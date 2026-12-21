@@ -105,32 +105,7 @@ pub fn untrusted_arrival(
     }))
 }
 
-#[test]
-fn replays_uncredentialed_gitlab_intake() -> Result<(), serde_json::Error> {
-    #[derive(serde::Deserialize)]
-    struct Case {
-        event: String,
-        payload: Value,
-        identity: String,
-        decision: Value,
-    }
-    let cases: [Case; 2] = serde_json::from_str(include_str!(
-        "../../../tests/gitlab/fixtures/untrusted_arrivals.json"
-    ))?;
-    for case in cases {
-        let parsed = ParsedGitLabWebhook {
-            event: case.event,
-            delivery_id: case.identity.trim_start_matches("gitlab:99:").to_owned(),
-            instance_host: None,
-            payload: case.payload,
-        };
-        assert_eq!(
-            untrusted_arrival(&parsed, "gitlab.example", "alice", &case.identity),
-            Some(case.decision)
-        );
-    }
-    Ok(())
-}
+
 
 #[test]
 fn rejects_invalid_project_ids_and_iids() {

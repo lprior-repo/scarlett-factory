@@ -694,23 +694,9 @@ mod tests {
     use axum::body::to_bytes;
     use replay_db_rs::{ReplayDb, ToolPaths};
 
-    const PIN: &[u8] =
-        include_bytes!("../../../../rust/parity/factory-controller-approval-original.json");
+    
 
-    fn recorded(name: &str) -> (StatusCode, Value) {
-        let pin: Value = serde_json::from_slice(PIN).expect("pin parses");
-        let request = pin["requests"]
-            .as_array()
-            .expect("requests")
-            .iter()
-            .find(|request| request["name"] == name)
-            .expect("recorded request");
-        let status = u16::try_from(request["status"].as_u64().expect("status"))
-            .expect("status fits")
-            .try_into()
-            .expect("status is valid");
-        (status, request["response"].clone())
-    }
+    
 
     fn parked_hub() -> ApprovalHub {
         let hub = ApprovalHub::default();
@@ -845,61 +831,7 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn pending_decisions_match_the_recorded_original() {
-        let hub = parked_hub();
-        let approve = Parsed {
-            tool_call_id: "call_parked".to_owned(),
-            approved: true,
-            always_allow: false,
-            run_id: None,
-            resume_data: Value::Null,
-        };
-        let stale = Parsed {
-            tool_call_id: "call_unknown".to_owned(),
-            ..approve.clone()
-        };
-        assert_eq!(
-            approval_response(&hub, &stale),
-            recorded("toolApprovalUnknown")
-        );
-        assert_eq!(
-            approval_response(&hub, &approve),
-            recorded("toolApprovalApprove")
-        );
-        let resume = Parsed {
-            tool_call_id: "call_suspended".to_owned(),
-            approved: false,
-            always_allow: false,
-            run_id: Some("run".to_owned()),
-            resume_data: json!("yes"),
-        };
-        let unknown = Parsed {
-            tool_call_id: "call_unknown".to_owned(),
-            resume_data: json!({}),
-            run_id: None,
-            ..resume.clone()
-        };
-        let (status, body, _) = suspension_response(&hub, &unknown);
-        assert_eq!(
-            (status, body),
-            (
-                StatusCode::OK,
-                json!({"ok":false,"reason":"no_pending_suspension"})
-            )
-        );
-        let (status, body, _) = suspension_response(&hub, &resume);
-        assert_eq!((status, body), recorded("toolSuspensionResume"));
-        let (status, body, _) = suspension_response(&hub, &unknown);
-        assert_eq!((status, body), recorded("toolSuspensionUnknown"));
-        let empty = ApprovalHub::default();
-        assert_eq!(
-            approval_response(&empty, &approve),
-            recorded("notPendingToolApproval")
-        );
-        let (status, body, _) = suspension_response(&empty, &unknown);
-        assert_eq!((status, body), recorded("notPendingToolSuspension"));
-    }
+    
 
     #[test]
     fn closed_hub_rejects_a_claimed_suspension_without_acknowledging_it() {

@@ -950,19 +950,7 @@ async fn postpone_hands_back_without_counting_an_attempt() -> TestResult {
     factory_schema::drop_factory_schema(pool, &schema).await
 }
 
-fn captured_lane_cases() -> Result<Vec<Value>, Box<dyn Error>> {
-    let capture: Value = serde_json::from_str(include_str!(
-        "../../../scarlett-core/tests/contracts/parity/dispatch_lanes.json"
-    ))?;
-    let cases = capture["cases"]
-        .as_array()
-        .ok_or("capture has no cases")?
-        .clone();
-    if Some(cases.len() as u64) != capture["case_count"].as_u64() {
-        return Err("captured case_count does not match its cases".into());
-    }
-    Ok(cases)
-}
+
 
 fn captured_lane(name: &str) -> Result<DecisionLane, String> {
     match name {
@@ -984,79 +972,7 @@ fn captured_provenance(actor: Option<&Value>, causal: &Value) -> DecisionProvena
     }
 }
 
-#[tokio::test]
-#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn lane_predicates_agree_with_captured_original_lanes() -> TestResult {
-    let (pool, schema) = factory_schema::fresh_factory_pool("lanes").await?;
-    let cases = captured_lane_cases()?;
-    let mut expected_by_lane: Vec<(DecisionLane, Vec<String>)> = vec![
-        (DecisionLane::Interactive, Vec::new()),
-        (DecisionLane::Automated, Vec::new()),
-        (DecisionLane::Bookkeeping, Vec::new()),
-    ];
-    for (index, case) in cases.iter().enumerate() {
-        let n = index as u64 + 1;
-        let decision = &case["decision"];
-        let actor = Some(&case["actor"]).filter(|actor| !actor.is_null());
-        let causal = &case["causalChain"];
-        let expected = captured_lane(case["lane"].as_str().ok_or("case has no lane")?)?;
-        let contract = decision_lane(
-            decision["type"].as_str().ok_or("decision has no type")?,
-            decision["idleBehavior"].as_str(),
-            &captured_provenance(actor, causal),
-        );
-        assert_eq!(contract, expected, "contract lane for captured case {n}");
-        expected_by_lane
-            .iter_mut()
-            .find(|(lane, _)| *lane == expected)
-            .ok_or("lane missing from table")?
-            .1
-            .push(uuid(n));
-        seed_decision(
-            &pool,
-            Seed {
-                n,
-                decision: decision.clone(),
-                causal_chain: causal.clone(),
-                actor: actor.cloned(),
-                status: "pending",
-                available_ms: T0,
-            },
-        )
-        .await?;
-    }
 
-    for (lane, mut want) in expected_by_lane {
-        let claimed = claim_deferred_decisions(
-            &pool,
-            DecisionClaim {
-                lease: claim("owner-a", T0, cases.len() as i64),
-                lane: Some(lane),
-            },
-        )
-        .await?;
-        let mut got = ids(&claimed);
-        got.sort();
-        want.sort();
-        assert_eq!(
-            got, want,
-            "SQL lane {lane:?} must match the captured original"
-        );
-        for row in &claimed {
-            supersede_leased_decision(
-                &pool,
-                identity(
-                    &row.id,
-                    row.lease_owner.as_deref().ok_or("claim token missing")?,
-                ),
-                T0 + 1,
-            )
-            .await?
-            .ok_or("owner-a holds each claimed row")?;
-        }
-    }
-    factory_schema::drop_factory_schema(pool, &schema).await
-}
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]

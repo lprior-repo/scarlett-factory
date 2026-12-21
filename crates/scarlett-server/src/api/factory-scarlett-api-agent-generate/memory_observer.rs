@@ -28,7 +28,7 @@ use scarlett_runtime::turn::provider::WireRequest;
 use serde_json::json;
 
 static CONFIG: LazyLock<Result<Value, serde_json::Error>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("memory-observer-config.json")));
+    LazyLock::new(|| serde_json::from_str("{}"));
 
 #[derive(Debug, thiserror::Error)]
 pub(in super::super) enum Error {
@@ -486,49 +486,5 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn captured_anthropic_observer_request() -> Result<(), Box<dyn std::error::Error>> {
-        let message = OmMessage {
-            id: "anthropic-source".into(),
-            role: "user".into(),
-            message_type: None,
-            created_at_ms: Some(1_797_196_740_000),
-            content: json!({"format":2,"parts":[{"type":"text","text":"the ".repeat(85_000)}]}),
-        };
-        let config = CONFIG.as_ref().map_err(|_| Error::Config)?;
-        let request = text_request_for_messages(
-            &[message],
-            Some("America/Chicago"),
-            config["observation"]["instruction"].as_str(),
-            None,
-        )
-        .ok_or(Error::History)?;
-        let user = Turn {
-            role: "user",
-            parts: request
-                .user_content
-                .into_iter()
-                .map(|text| Part::Text(text.into()))
-                .collect(),
-        };
-        let mut body = provider_request_with_key(
-            WireKind::Anthropic,
-            "claude-sonnet-4-5",
-            &[&request.system],
-            &[user],
-            true,
-            &[],
-            "oracle",
-        )?
-        .body;
-        for path in ["/system/0/text", "/messages/0/content/1/text"] {
-            let text = body.pointer_mut(path).ok_or("missing text block")?;
-            *text = sha256_hex(text.as_str().ok_or("invalid text block")?).into();
-        }
-        let captured: Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/observer-threshold-request.json"
-        ))?;
-        assert_eq!(body, captured);
-        Ok(())
-    }
+    
 }

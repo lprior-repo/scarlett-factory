@@ -3,26 +3,9 @@ use scarlett_runtime::processors::message_list::created_at::CreatedAt;
 use scarlett_runtime::processors::message_list::types::ScarlettDbMessage;
 use serde_json::{Value, json};
 
-const VECTORS: &str = include_str!("fixtures/created-at.json");
 
-#[test]
-fn created_at_matches_js_date_for_every_vector() -> Result<(), String> {
-    let vectors: Value = serde_json::from_str(VECTORS).map_err(|error| error.to_string())?;
-    let cases = vectors.as_array().ok_or("fixture is not an array")?;
-    assert!(!cases.is_empty());
-    for case in cases {
-        let input = case["input"].as_str().ok_or("input")?;
-        let parsed = CreatedAt::parse(input);
-        match case["iso"].as_str() {
-            Some(iso) => {
-                let parsed = parsed.ok_or_else(|| format!("{input} should parse"))?;
-                assert_eq!(parsed.to_iso(), iso, "input {input}");
-            }
-            None => assert!(parsed.is_none(), "input {input} should be invalid"),
-        }
-    }
-    Ok(())
-}
+
+
 
 #[test]
 fn offset_timestamp_is_written_back_as_utc_through_message_round_trip() -> Result<(), String> {

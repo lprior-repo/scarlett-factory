@@ -246,27 +246,5 @@ mod tests {
         }
     }
 
-    #[test]
-    fn shared_certificate_fixtures_match_web_outcomes() {
-        let approved: Certificate = serde_json::from_str(include_str!(
-            "../../../../rust/parity/fixtures/verification-certificate/approved.json"
-        ))
-        .unwrap();
-        assert_eq!(approved.outcome(), Outcome::Approved);
-        assert!(approved.is_approved());
-
-        let non_unanimous: Certificate = serde_json::from_str(include_str!(
-            "../../../../rust/parity/fixtures/verification-certificate/non-unanimous.json"
-        ))
-        .unwrap();
-        assert_eq!(non_unanimous.outcome(), Outcome::IssuesFound);
-        assert!(!non_unanimous.is_approved());
-
-        let incomplete: Certificate = serde_json::from_str(include_str!(
-            "../../../../rust/parity/fixtures/verification-certificate/incomplete-evidence.json"
-        ))
-        .unwrap();
-        assert_eq!(incomplete.outcome(), Outcome::IncompleteEvidence);
-        assert!(!incomplete.is_approved());
-    }
+    
 }

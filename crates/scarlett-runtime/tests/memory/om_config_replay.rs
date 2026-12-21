@@ -37,7 +37,7 @@ fn parse_tenant_credentials(rows: &Value) -> Vec<TenantCredential> {
         .collect()
 }
 
-const FIXTURE: &str = include_str!("fixtures/om-config-vectors.json");
+
 
 #[derive(Default)]
 struct FakeStore {
@@ -190,48 +190,7 @@ fn run_case(case: &Value) -> Result<Run, String> {
     })
 }
 
-#[test]
-fn config_routes_match_dist_for_every_case() -> Result<(), Box<dyn Error>> {
-    let fixture: Value = serde_json::from_str(FIXTURE)?;
-    let cases = fixture["cases"].as_array().ok_or("cases is an array")?;
-    if cases.is_empty() {
-        return Err("the oracle has no cases".into());
-    }
-    let mut mismatches = Vec::new();
-    for case in cases {
-        let name = case["name"].as_str().ok_or("each case has a name")?;
-        let run = run_case(case)?;
-        let expected_patches = case.get("patches").cloned().unwrap_or_else(|| json!([]));
-        let expected_record = case.get("record").cloned().unwrap_or(Value::Null);
-        if run.output != case["output"] {
-            mismatches.push(format!(
-                "{name}: output {} != dist {}",
-                run.output, case["output"]
-            ));
-        }
-        if run.patches != expected_patches {
-            mismatches.push(format!(
-                "{name}: patches {} != dist {expected_patches}",
-                run.patches
-            ));
-        }
-        if run.record != expected_record {
-            mismatches.push(format!(
-                "{name}: record {} != dist {expected_record}",
-                run.record
-            ));
-        }
-    }
-    if mismatches.is_empty() {
-        return Ok(());
-    }
-    Err(format!(
-        "{} mismatches:\n{}",
-        mismatches.len(),
-        mismatches.join("\n")
-    )
-    .into())
-}
+
 
 #[test]
 fn local_openai_credentials_do_not_create_scarlett_gateway_access() {

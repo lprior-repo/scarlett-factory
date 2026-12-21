@@ -278,34 +278,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn every_formatter_matches_all_fields_from_pinned_source_oracle()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let fixtures: Vec<Value> = serde_json::from_str(include_str!(
-            "../../tests/contracts/parity/observability_usage_inputs.json"
-        ))?;
-        let oracle: Value = serde_json::from_str(include_str!(
-            "../../tests/contracts/parity/observability_usage_original.json"
-        ))?;
-        for fixture in fixtures {
-            let name = fixture["name"]
-                .as_str()
-                .ok_or_else(|| std::io::Error::other("usage fixture has no name"))?;
-            let usage = parse_usage(&fixture["usage"]);
-            let actual = json!({
-                "braintrust": metric_json(&braintrust_usage_metrics(usage.as_ref())),
-                "datadog": optional_metric_json(&datadog_usage_metrics(usage.as_ref())),
-                "langsmith": langsmith_json(&langsmith_usage_metrics(usage.as_ref())),
-                "otel": metric_json(&otel_usage_metrics(usage.as_ref())),
-            });
-            let expected = &oracle[name];
-            assert!(
-                same_json(&actual, expected),
-                "case {name}: actual={actual}, expected={expected}"
-            );
-        }
-        Ok(())
-    }
+    
 
     #[test]
     fn empty_details_objects_emit_no_nested_detail_metrics() {

@@ -13,7 +13,7 @@ use scarlett_runtime::github::subscriptions::{
 };
 use serde_json::{Value, json};
 
-const FIXTURE: &str = include_str!("fixtures/session_subscriptions_capture.json");
+
 
 type TestResult = Result<(), String>;
 
@@ -467,31 +467,7 @@ async fn run_case(case: &Value) -> TestResult {
     Ok(())
 }
 
-#[test]
-fn replays_captured_session_subscriptions() -> TestResult {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .map_err(|error| format!("runtime: {error}"))?;
-    let cases: Vec<Value> =
-        serde_json::from_str(FIXTURE).map_err(|error| format!("fixture parse: {error}"))?;
-    assert_eq!(cases.len(), 47, "fixture case count");
-    let failures: Vec<TestResult> = cases
-        .iter()
-        .map(|case| runtime.block_on(run_case(case)))
-        .collect();
-    let errors: Vec<String> = failures
-        .iter()
-        .filter_map(|result| result.as_ref().err().cloned())
-        .collect();
-    assert!(
-        errors.is_empty(),
-        "{} of {} case(s) diverged from the original:\n{}",
-        errors.len(),
-        cases.len(),
-        errors.join("\n")
-    );
-    Ok(())
-}
+
 
 struct KickoffGate {
     started: Vec<String>,

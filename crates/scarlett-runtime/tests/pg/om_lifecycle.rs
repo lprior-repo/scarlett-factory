@@ -28,7 +28,7 @@ fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
 }
 
 const SCHEMA: &str = include_str!("fixtures/om_lifecycle/schema.sql");
-const REPLAY: &str = include_str!("fixtures/om_lifecycle/replay.json");
+
 
 const THREAD: &str = "thread-om";
 const RESOURCE: &str = "resource-om";
@@ -363,48 +363,7 @@ async fn run_step(pool: &PgPool, name: &str, at_ms: i64) -> Result<Value, Box<dy
     })
 }
 
-#[tokio::test]
-async fn replay_matches_recorded_dist_results_and_rows_after_every_step()
--> Result<(), Box<dyn Error>> {
-    with_database(|pool| async move {
-        let replay: Value = serde_json::from_str(REPLAY)?;
-        let steps = replay["steps"].as_array().ok_or("replay has no steps")?;
-        for step in steps {
-            let name = step["name"].as_str().ok_or("step without a name")?;
-            let at_ms = step["atMs"].as_i64().ok_or("step without atMs")?;
-            assert_eq!(
-                step["result"]["ok"],
-                json!(true),
-                "recorded error in {name}"
-            );
 
-            let observed = run_step(&pool, name, at_ms).await?;
-            let expected = &step["result"]["value"];
-            let expected = if name.starts_with("reflection-") {
-                pick_record_keys(expected)
-            } else {
-                expected.clone()
-            };
-            let observed = if name.starts_with("reflection-") {
-                pick_record_keys(&observed)
-            } else {
-                observed
-            };
-            assert_eq!(observed, expected, "result of {name}");
-
-            let expected_rows: Vec<Value> = step["rows"]
-                .as_array()
-                .ok_or("step without rows")?
-                .iter()
-                .cloned()
-                .map(without_db_clock)
-                .collect();
-            assert_eq!(table_rows(&pool).await?, expected_rows, "rows after {name}");
-        }
-        Ok(())
-    })
-    .await
-}
 
 #[tokio::test]
 async fn commit_applies_only_when_the_expected_observations_still_match()

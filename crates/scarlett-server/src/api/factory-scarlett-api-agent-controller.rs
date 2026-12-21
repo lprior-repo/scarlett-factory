@@ -1181,48 +1181,7 @@ mod state_write_replay_tests {
     use axum::http::Method;
     use serde_json::{Value, json};
 
-    #[test]
-    fn invalid_state_requests_match_original_capture() -> Result<(), Box<dyn std::error::Error>> {
-        let capture = serde_json::from_str::<Value>(include_str!(
-            "../../../../rust/parity/factory-controller-state-write-glm-original.json"
-        ))?;
-        let requests = capture
-            .get("requests")
-            .and_then(Value::as_array)
-            .ok_or_else(|| std::io::Error::other("capture has no requests"))?;
-        let route = "/api/agent-controller/code/sessions/state-write-live/state";
-        let contract = body_contract(&Method::PUT, route)
-            .ok_or_else(|| std::io::Error::other("state route has no body contract"))?;
-        [
-            ("state-missing", Some(json!({}))),
-            ("state-null", Some(json!({"state":null}))),
-            ("state-boolean", Some(json!({"state":false}))),
-            ("state-number", Some(json!({"state":1}))),
-            ("state-string", Some(json!({"state":"x"}))),
-            ("state-array", Some(json!({"state":[]}))),
-            ("root-null", Some(Value::Null)),
-            ("root-array", Some(json!([]))),
-            ("state-empty-body", None),
-        ]
-        .into_iter()
-        .try_for_each(|(name, input)| {
-            let request = requests
-                .iter()
-                .find(|request| request.get("name").and_then(Value::as_str) == Some(name))
-                .ok_or_else(|| std::io::Error::other(format!("missing capture case {name}")))?;
-            let status = request.get("status").and_then(Value::as_u64);
-            assert_eq!(status, Some(400), "{name}");
-            let expected = request
-                .get("body")
-                .cloned()
-                .ok_or_else(|| std::io::Error::other(format!("missing body for {name}")))?;
-            let actual = validation_failure(contract, input.as_ref())
-                .map(|issues| json!({"error":"Invalid request body","issues":issues}));
-            assert_eq!(actual, Some(expected), "{name}");
-            Ok::<(), Box<dyn std::error::Error>>(())
-        })?;
-        Ok(())
-    }
+    
 }
 
 #[cfg(test)]

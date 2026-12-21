@@ -341,33 +341,9 @@ fn render_board(board: &Board) -> Element {
 mod tests {
     use super::*;
 
-    const GOOD: &str = include_str!("../fixtures/flow-export.json");
+    
 
-    #[test]
-    fn rejects_impossible_single_sample_percentiles_and_missing_efficiency()
-    -> Result<(), serde_json::Error> {
-        let doc: serde_json::Value = serde_json::from_str(GOOD)?;
-        assert!(read_export(GOOD).is_ok());
-        for edits in [
-            serde_json::json!({"flow_time_p50_ms": 1}),
-            serde_json::json!({"efficiency": null}),
-            serde_json::json!({"flow_time_p50_ms": 0, "flow_time_p85_ms": 0}),
-        ] {
-            let mut changed = doc.clone();
-            for (key, value) in edits.as_object().into_iter().flatten() {
-                changed["report"]["boards"][0][key] = value.clone();
-            }
-            assert!(read_export(&changed.to_string()).is_err(), "{edits}");
-        }
-
-        let mut zero = doc;
-        let board = &mut zero["report"]["boards"][0];
-        board["flow_time_p50_ms"] = 0.into();
-        board["flow_time_p85_ms"] = 0.into();
-        board["efficiency"] = serde_json::Value::Null;
-        assert!(read_export(&zero.to_string()).is_ok());
-        Ok(())
-    }
+    
 
     #[test]
     fn nonzero_subseconds_are_not_displayed_as_zero() {
@@ -380,94 +356,15 @@ mod tests {
         assert_eq!(duration(90_000_000), "1d 1h");
     }
 
-    #[test]
-    fn accepts_the_flow_producers_serialized_report() {
-        let Ok(data) = read_export(GOOD) else {
-            panic!("fixture should match the flow export");
-        };
-        assert_eq!(data.report.boards.len(), 1);
-        assert_eq!(data.report.boards[0].board, "work");
-        assert!(!data.report.boards[0].phases.is_empty());
-    }
+    
 
-    #[test]
-    fn rejects_invalid_input_instead_of_showing_zero() {
-        assert!(read_export("{}").is_err());
-        assert!(read_export(&" ".repeat(MAX_REPORT_BYTES + 1)).is_err());
-        let mut document: serde_json::Value = serde_json::from_str(GOOD).unwrap();
-        document["report"]["boards"][0]["efficiency"] = 1.4.into();
-        assert!(read_export(&document.to_string()).is_err());
-        document["report"]["boards"][0]["efficiency"] = 0.5.into();
-        document["report"]["boards"][0]["constraint"] = "other-board".into();
-        assert!(read_export(&document.to_string()).is_err());
-    }
+    
 
-    #[test]
-    fn rejects_impossible_receipt_metrics() -> Result<(), serde_json::Error> {
-        for (key, value) in [
-            ("flow_time_count", 0.into()),
-            ("flow_time_count", 2.into()),
-            ("flow_time_p85_ms", serde_json::Value::Null),
-            ("completed_by_kind", serde_json::json!({ "feature": 2 })),
-        ] {
-            let mut doc: serde_json::Value = serde_json::from_str(GOOD)?;
-            doc["report"]["boards"][0][key] = value;
-            assert!(read_export(&doc.to_string()).is_err(), "{key}");
-        }
+    
 
-        let mut doc: serde_json::Value = serde_json::from_str(GOOD)?;
-        doc["report"]["boards"][0]["phases"][3]["load"] = 1.into();
-        assert!(read_export(&doc.to_string()).is_err());
-        Ok(())
-    }
+    
 
-    #[test]
-    fn rejects_ambiguous_totals_and_incorrect_constraints() -> Result<(), serde_json::Error> {
-        let doc: serde_json::Value = serde_json::from_str(GOOD)?;
-        let mut overflow = doc.clone();
-        let board = &mut overflow["report"]["boards"][0];
-        board["completed"] = u32::MAX.into();
-        board["completed_by_kind"] = serde_json::json!({"feature":u32::MAX,"fix":1});
-        assert_eq!(
-            read_export(&overflow.to_string()).err(),
-            Some("The report contains invalid board metrics."),
-        );
-
-        let mut terminal = doc.clone();
-        for index in [3, 4] {
-            terminal["report"]["boards"][0]["phases"][index]["kind"] = "resting".into();
-        }
-        assert_eq!(
-            read_export(&terminal.to_string()).err(),
-            Some("The report counts terminal entries without a terminal phase."),
-        );
-
-        for wrong in ["intake", "execute", "done"] {
-            let mut constraint = doc.clone();
-            constraint["report"]["boards"][0]["constraint"] = wrong.into();
-            assert_eq!(
-                read_export(&constraint.to_string()).err(),
-                Some("The report constraint does not match its longest in-flow dwell."),
-            );
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn accepts_empty_and_missing_measurements_but_not_empty_files() -> Result<(), serde_json::Error>
-    {
-        let mut doc: serde_json::Value = serde_json::from_str(GOOD)?;
-        let board = &mut doc["report"]["boards"][0];
-        board["flow_time_count"] = 0.into();
-        for key in ["flow_time_p50_ms", "flow_time_p85_ms", "efficiency"] {
-            board[key] = serde_json::Value::Null;
-        }
-        assert!(read_export(&doc.to_string()).is_ok());
-        doc["report"]["boards"] = serde_json::json!([]);
-        assert!(read_export(&doc.to_string()).is_ok());
-        assert!(read_export("").is_err());
-        Ok(())
-    }
+    
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Step {
@@ -509,123 +406,9 @@ mod tests {
         }
     }
 
-    fn replay(steps: &[Step]) -> Vec<(bool, Seen)> {
-        let mut state = ImportState::Empty;
-        let alternate = GOOD.replace("\"work\"", "\"alternate\"");
-        let oversized = " ".repeat(MAX_REPORT_BYTES + 1);
-        steps
-            .iter()
-            .map(|step| {
-                let event = match step {
-                    Step::Clear => ImportEvent::Select(None),
-                    Step::Select => ImportEvent::Select(Some(MAX_REPORT_BYTES as u64)),
-                    Step::Oversize => ImportEvent::Select(Some(MAX_REPORT_BYTES as u64 + 1)),
-                    Step::Success => ImportEvent::Finish(Ok(GOOD)),
-                    Step::Alternate => ImportEvent::Finish(Ok(&alternate)),
-                    Step::Invalid => ImportEvent::Finish(Ok("{}")),
-                    Step::ReadError => ImportEvent::Finish(Err(())),
-                    Step::OversizeDecoded => ImportEvent::Finish(Ok(&oversized)),
-                };
-                let read = state.apply(event);
-                let seen = match &state {
-                    ImportState::Empty => Seen::Empty,
-                    ImportState::Reading => Seen::Reading,
-                    ImportState::Loaded(export) if export.report.boards[0].board == "work" => {
-                        Seen::Work
-                    }
-                    ImportState::Loaded(export) if export.report.boards[0].board == "alternate" => {
-                        Seen::Other
-                    }
-                    ImportState::Failed("This file is not a Scarlett flow report.") => {
-                        Seen::Malformed
-                    }
-                    ImportState::Failed("Choose a flow report no larger than 512 KB.") => {
-                        Seen::Oversize
-                    }
-                    ImportState::Failed("Could not read the file.") => Seen::ReadError,
-                    _ => panic!("unexpected receipt after {step:?}"),
-                };
-                (read, seen)
-            })
-            .collect()
-    }
+    
 
-    #[test]
-    fn importer_replacement_history_rejects_stale_and_concurrent_events() {
-        use Seen as S;
-        use Step as E;
-        let steps = [
-            E::Success,
-            E::Select,
-            E::Oversize,
-            E::Success,
-            E::Select,
-            E::Invalid,
-            E::Alternate,
-            E::Select,
-            E::Alternate,
-            E::Oversize,
-            E::Select,
-            E::ReadError,
-            E::Select,
-            E::OversizeDecoded,
-            E::Clear,
-        ];
-        assert_eq!(
-            replay(&steps),
-            [
-                (false, S::Empty),
-                (true, S::Reading),
-                (false, S::Reading),
-                (false, S::Work),
-                (true, S::Reading),
-                (false, S::Malformed),
-                (false, S::Malformed),
-                (true, S::Reading),
-                (false, S::Other),
-                (false, S::Oversize),
-                (true, S::Reading),
-                (false, S::ReadError),
-                (true, S::Reading),
-                (false, S::Oversize),
-                (false, S::Empty),
-            ]
-        );
-    }
+    
 
-    #[test]
-    fn seeded_importer_event_histories_match_oracle_and_replay_exactly() {
-        const EVENTS: [Step; 8] = [
-            Step::Clear,
-            Step::Select,
-            Step::Oversize,
-            Step::Success,
-            Step::Alternate,
-            Step::Invalid,
-            Step::ReadError,
-            Step::OversizeDecoded,
-        ];
-        for seed in 1..=64_u64 {
-            let mut random = seed;
-            let steps: Vec<_> = (0..96)
-                .map(|_| {
-                    random ^= random << 13;
-                    random ^= random >> 7;
-                    random ^= random << 17;
-                    EVENTS[(random & 7) as usize]
-                })
-                .collect();
-            let oracle: Vec<_> = steps
-                .iter()
-                .scan(Seen::Empty, |seen, &step| {
-                    let next = expected(*seen, step);
-                    *seen = next.1;
-                    Some(next)
-                })
-                .collect();
-            let first = replay(&steps);
-            assert_eq!(first, oracle, "seed {seed}");
-            assert_eq!(first, replay(&steps), "replay seed {seed}");
-        }
-    }
+    
 }

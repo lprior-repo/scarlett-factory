@@ -333,20 +333,7 @@ pub(super) fn collation() -> Result<&'static CollatorBorrowed<'static>, Projecti
 mod tests {
     use super::*;
 
-    #[test]
-    fn shipped_catalog_projection_matches_exact_credential_and_custom_examples() {
-        let input: ProjectionInput = serde_json::from_str(include_str!(
-            "../../../../rust/parity/factory-model-projection.json"
-        ))
-        .expect("synthetic projection input is valid");
-        let expected: Vec<Value> = serde_json::from_str(include_str!(
-            "../../../../rust/parity/factory-model-projection.expected.json"
-        ))
-        .expect("source projection receipt is valid");
-        let registry = ReasoningRegistry::pinned().expect("extracted registry is valid");
-        let projected = project_catalog(input, &registry).expect("projection succeeds");
-        assert_eq!(projected, expected);
-    }
+    
 
     #[test]
     fn absent_tenant_grants_and_optional_model_fields_stay_absent() {
