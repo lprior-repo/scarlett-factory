@@ -11,7 +11,7 @@ use sqlx::{PgPool, Row};
 use super::factory_hono_query;
 use super::factory_scarlett_api_agents;
 use super::factory_scarlett_api_stored_agents::get_resolved;
-use super::factory_scarlett_api_workflows::workflow_map;
+use super::factory_scarlett_api_workflows::workflow_is_registered;
 use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{Original, ProjectReads, hono_decode_component, native_json};
 
@@ -641,8 +641,7 @@ async fn entity_error(
             }
         }
         "WORKFLOW" => {
-            let workflows = workflow_map().map_err(|error| error.to_string())?;
-            if workflows.get(entity_id).is_some() {
+            if workflow_is_registered(entity_id) {
                 Ok(None)
             } else {
                 Ok(Some((

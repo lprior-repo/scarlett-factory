@@ -30,7 +30,42 @@ pub(super) mod run_list;
 const ACTIONS: [&str; 2] = ["merge-template", "workflow-builder"];
 const CREATE_RUN_ERROR: &str = "Error creating workflow run";
 const CANCEL_RUN_ERROR: &str = "Error canceling workflow run";
-const BUILDER_GRAPHS: &str = "{}";
+fn builder_graph(workflow: &str) -> Option<Value> {
+    let step = |id: &str, can_suspend: bool| {
+        json!({"type":"step","step":{"id":id,"canSuspend":can_suspend}})
+    };
+    let mapping = |index: usize| json!({"type":"mapping","id":format!("mapping_{workflow}_{index}")});
+    match workflow {
+        "workflow-builder" => Some(Value::Array(vec![
+            step("workflow-discovery", false),
+            step("project-discovery", false),
+            step("workflow-research", false),
+            mapping(0),
+            json!({"type":"loop","step":{
+                "type":"workflow","id":"planning-and-approval","workflowId":"planning-and-approval",
+                "serializedStepFlow":[{"type":"loop","step":step("planning-iteration", true)}]
+            }}),
+            mapping(1),
+            step("task-execution", true),
+        ])),
+        "agent-builder-template" => {
+            let stages = [
+                step("clone-template", false),
+                json!({"type":"parallel","steps":[step("analyze-package", false),step("discover-units", false)]}),
+                step("order-units", false),
+                step("prepare-branch", false),
+                step("package-merge", false),
+                step("install", false),
+                step("programmatic-file-copy", false),
+                step("intelligent-merge", false),
+                step("validation-and-fix", false),
+            ];
+            Some(Value::Array(stages.into_iter().enumerate()
+                .flat_map(|(index, stage)| [stage, mapping(index)]).collect()))
+        }
+        _ => None,
+    }
+}
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CreateRunQuery {
@@ -415,9 +450,12 @@ fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Va
         return action_error(path).map(|error| (StatusCode::BAD_REQUEST, error));
     }
     match (method, path) {
-        ("GET", "/api/agent-builder") => serde_json::from_str("{}")
-        .ok()
-        .map(|body| (StatusCode::OK, body)),
+        ("GET", "/api/agent-builder") => {
+            let actions = ACTIONS.into_iter()
+                .filter_map(|id| actions::info(id).map(|info| (id.to_owned(), info)))
+                .collect();
+            Some((StatusCode::OK, Value::Object(actions)))
+        }
         ("GET", "/api/editor/builder/settings") => Some((
             StatusCode::OK,
             json!({"enabled": false, "modelPolicy": {"active": false}}),
@@ -445,10 +483,7 @@ async fn builder_create_run(
     let run_id = requested_run_id
         .filter(|value| !value.is_empty())
         .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
-    let graph = serde_json::from_str::<Value>(BUILDER_GRAPHS)
-        .ok()
-        .and_then(|mut graphs| graphs.as_object_mut()?.remove(workflow_id));
-    let Some(graph) = graph else {
+    let Some(graph) = builder_graph(workflow_id) else {
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":CREATE_RUN_ERROR}),

@@ -82,7 +82,7 @@ pub(in super::super) async fn persist_scheduled_processor(
     {
         return Err(StartError::ScheduleCollision);
     }
-    let workflows = workflow_map().map_err(|cause| sqlx::Error::Decode(Box::new(cause)))?;
+    let workflows = workflow_map();
     let workflow = workflows
         .get(start.workflow_id)
         .ok_or(sqlx::Error::RowNotFound)?;

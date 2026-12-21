@@ -27,7 +27,6 @@ use super::{
 };
 
 use super::factory_workflow_live_catalog as catalog;
-const WORKFLOWS: &str = "{}";
 
 #[path = "factory-scarlett-api-workflows-execution.rs"]
 mod execution;
@@ -64,12 +63,27 @@ pub(super) struct RunQuery {
     run_id: Option<String>,
 }
 
-pub(super) fn workflow_map() -> Result<Value, serde_json::Error> {
-    serde_json::from_str(WORKFLOWS)
+pub(super) fn workflow_map() -> Value {
+    let mut workflows = serde_json::Map::new();
+    for (id, step_ids) in PROCESSORS {
+        let mut steps = serde_json::Map::new();
+        let mut graph = Vec::with_capacity(step_ids.len());
+        for &step_id in step_ids {
+            let step = json!({"id":step_id,"component":"PROCESSOR","canSuspend":false});
+            graph.push(json!({"type":"step","step":step}));
+            steps.insert(step_id.to_owned(), step);
+        }
+        workflows.insert(id.to_owned(), json!({
+            "name":id,"origin":"code","isProcessorWorkflow":true,
+            "steps":steps,"allSteps":steps,"stepGraph":graph,
+            "options":{"validateInputs":false,"emitStepEvents":true,"localCancellationOnly":true}
+        }));
+    }
+    Value::Object(workflows)
 }
 
 pub(super) fn workflow_is_registered(workflow_id: &str) -> bool {
-    workflow_map().is_ok_and(|map| map.get(workflow_id).is_some())
+    is_processor_workflow(workflow_id)
 }
 
 fn error(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {
@@ -282,11 +296,13 @@ fn processor_phase_matches(workflow_id: &str, input: &Value) -> bool {
     )
 }
 
+pub(super) const PROCESSORS: [(&str, &[&str]); 2] = [
+    ("code-agent-input-processor", &INPUT_PROCESSOR_STEP_IDS),
+    ("code-agent-output-processor", &OUTPUT_PROCESSOR_STEP_IDS),
+];
+
 pub(super) fn is_processor_workflow(workflow_id: &str) -> bool {
-    matches!(
-        workflow_id,
-        "code-agent-input-processor" | "code-agent-output-processor"
-    )
+    PROCESSORS.iter().any(|(id, _)| *id == workflow_id)
 }
 
 fn js_truthy(value: Option<&Value>) -> bool {
@@ -458,16 +474,7 @@ pub(super) async fn handle(
     if !local_auth_host(&request) || !factory_catalog_routes::local_origin(headers) {
         return error(StatusCode::UNAUTHORIZED, "unauthorized", headers);
     }
-    let mut workflows = match workflow_map() {
-        Ok(workflows) => workflows,
-        Err(_) => {
-            return error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Error getting workflows",
-                headers,
-            );
-        }
-    };
+    let mut workflows = workflow_map();
     if path.is_none() {
         return error(StatusCode::NOT_FOUND, "Not Found", headers);
     }

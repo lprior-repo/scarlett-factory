@@ -4,7 +4,7 @@ use super::super::{
     factory_request_auth::resolve_request_auth, native_json,
 };
 use super::{
-    BUILDER_GRAPHS, duplicate_run_id_issue, invalid_query,
+    builder_graph, duplicate_run_id_issue, invalid_query,
     planning::{self, Checkpoint, Engine, Project, Transition},
 };
 use axum::{
@@ -47,8 +47,7 @@ impl Failure {
 
 pub(super) fn info(action: &str) -> Option<Value> {
     let name = super::action_workflow(action);
-    let mut graphs = serde_json::from_str::<Value>(BUILDER_GRAPHS).ok()?;
-    let graph = graphs.get_mut(name)?.take();
+    let graph = builder_graph(name)?;
     let mut steps = Map::new();
     fn collect(graph: &Value, steps: &mut Map<String, Value>) {
         if let Some(nodes) = graph.as_array() {
@@ -170,10 +169,9 @@ impl Job {
             Some(_) => Err(CONFLICT),
             None if self.operation == Operation::Start => Err(MISSING),
             None => {
-                let mut graph =
-                    serde_json::from_str::<Value>(BUILDER_GRAPHS).map_err(|_| STORE_ERROR)?;
+                let graph = builder_graph(WORKFLOW).ok_or(STORE_ERROR)?;
                 Ok((
-                    json!({"runId":self.id,"status":"pending","activePaths":[],"activeStepsPath":{},"waitingPaths":{},"resumeLabels":{},"suspendedPaths":{},"serializedStepGraph":graph[WORKFLOW].take(),"stepExecutionPath":[],"steps":{}}),
+                    json!({"runId":self.id,"status":"pending","activePaths":[],"activeStepsPath":{},"waitingPaths":{},"resumeLabels":{},"suspendedPaths":{},"serializedStepGraph":graph,"stepExecutionPath":[],"steps":{}}),
                     None,
                 ))
             }

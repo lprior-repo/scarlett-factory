@@ -28,7 +28,7 @@ type Tx<'a> = Transaction<'a, Postgres>;
 #[serde(deny_unknown_fields)]
 pub(super) struct Evidence {
     calls: Vec<Call>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     interrupted_calls: Vec<InterruptedCall>,
     incomplete: bool,
 }
