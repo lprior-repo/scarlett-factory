@@ -143,6 +143,30 @@ mod tests {
     }
 
     #[test]
+    fn pinned_read_keeps_its_snapshot_and_quarantines_a_changed_object() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = ArtifactStore::open(directory.path())?;
+        let digest = store.put(b"pinned image")?;
+        let mut pin = store.pin(&digest)?;
+        assert_eq!(pin.digest(), digest);
+        assert_eq!(pin.bytes(), b"pinned image");
+
+        fs::remove_file(store.object_path(&digest))?;
+        fs::write(store.object_path(&digest), b"replacement bytes")?;
+        assert_eq!(pin.bytes(), b"pinned image");
+        assert_eq!(
+            pin.finish().err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
+        assert!(!store.object_path(&digest).exists());
+        assert_eq!(
+            fs::read(quarantined_object_path(directory.path(), &digest))?,
+            b"replacement bytes"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn quarantines_corrupt_objects_and_preserves_evidence() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
         let store = ArtifactStore::open(directory.path())?;
@@ -313,6 +337,30 @@ mod tests {
     }
 
     #[test]
+    fn pinned_read_quarantines_a_replaced_index_and_keeps_snapshot_bytes() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = ArtifactStore::open(directory.path())?;
+        let digest = store.put(b"stable image")?;
+        let mut pin = store.pin(&digest)?;
+        let index_path = store.index_path(&digest);
+        fs::remove_file(&index_path)?;
+        fs::write(&index_path, b"replacement index")?;
+
+        assert_eq!(pin.bytes(), b"stable image");
+        assert_eq!(
+            pin.finish().err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
+        assert!(!index_path.exists());
+        assert_eq!(
+            fs::read(quarantined_index_path(directory.path(), &digest))?,
+            b"replacement index"
+        );
+        assert!(store.object_path(&digest).exists());
+        Ok(())
+    }
+
+    #[test]
     fn quarantines_corrupt_indexes_and_reingests_index() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
         let store = ArtifactStore::open(directory.path())?;
@@ -418,42 +466,69 @@ impl ArtifactStore {
     /// mutated bytes are never served again and the content address can be
     /// re-ingested. Missing entries propagate as `NotFound` without quarantine.
     pub fn get(&self, digest: &str) -> io::Result<Vec<u8>> {
+        self.pin(digest)?.finish()
+    }
+
+    pub fn pin(&self, digest: &str) -> io::Result<ArtifactPin> {
         validate_digest(digest)?;
-        let _reader = self.lock_shard(digest, false)?;
+        let reader = self.lock_shard(digest, false)?;
         let index_path = self.index_path(digest);
         let index = match read_artifact_index(&index_path) {
             Ok(index) => index,
-            Err(error) if error.kind() != io::ErrorKind::InvalidData => return Err(error),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                drop(reader);
+                self.quarantine_failed_pin(digest)?;
+                return Err(error);
+            }
+            Err(error) if error.kind() != io::ErrorKind::InvalidData => {
+                return Err(error);
+            }
             Err(error) => {
-                self.quarantine_index(digest)?;
+                drop(reader);
+                self.quarantine_failed_pin(digest)?;
                 return Err(error);
             }
         };
         if let Err(error) = validate_artifact_index(&index, digest) {
-            self.quarantine_index(digest)?;
+            drop(reader);
+            self.quarantine_failed_pin(digest)?;
             return Err(error);
         }
 
         let object_path = self.object_path(digest);
         let bytes = match read_bounded(&object_path, MAX_ARTIFACT_BYTES) {
             Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                drop(reader);
+                self.quarantine_failed_pin(digest)?;
+                return Err(error);
+            }
             Err(error) if error.kind() != io::ErrorKind::InvalidData => return Err(error),
             Err(error) => {
-                self.quarantine_object(digest)?;
+                drop(reader);
+                self.quarantine_failed_pin(digest)?;
                 return Err(error);
             }
         };
         if blake3::hash(&bytes).to_hex().as_str() != digest {
-            self.quarantine_object(digest)?;
+            drop(reader);
+            self.quarantine_failed_pin(digest)?;
             return Err(invalid_data(
                 "artifact content failed integrity verification",
             ));
         }
         if u64::try_from(bytes.len()).ok() != Some(index.length) {
-            self.quarantine_index(digest)?;
+            drop(reader);
+            self.quarantine_failed_pin(digest)?;
             return Err(invalid_data("artifact index length mismatch"));
         }
-        Ok(bytes)
+        Ok(ArtifactPin {
+            root: self.root.clone(),
+            digest: digest.to_owned(),
+            bytes,
+            reader: Some(reader),
+            completed: false,
+        })
     }
 
     // Keep a stale reader from unlinking a replacement after quarantine.
@@ -528,6 +603,92 @@ impl ArtifactStore {
 
     /// Moves a corrupt index out of the live slot, preserving it as
     /// quarantine evidence under the same content address.
+    fn finish_pin(&self, digest: &str, reader: File) -> io::Result<()> {
+        drop(reader);
+        let _writer = self.lock_shard(digest, true)?;
+        let index_path = self.index_path(digest);
+        let index = match read_artifact_index(&index_path) {
+            Ok(index) => index,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                drop(_writer);
+                self.quarantine_failed_pin(digest)?;
+                return Err(invalid_data("pinned artifact index disappeared"));
+            }
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                drop(_writer);
+                self.quarantine_failed_pin(digest)?;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+        if let Err(error) = validate_artifact_index(&index, digest) {
+            drop(_writer);
+            self.quarantine_failed_pin(digest)?;
+            return Err(error);
+        }
+
+        let object_path = self.object_path(digest);
+        let bytes = match read_bounded(&object_path, MAX_ARTIFACT_BYTES) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                drop(_writer);
+                self.quarantine_failed_pin(digest)?;
+                return Err(invalid_data("pinned artifact object disappeared"));
+            }
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                drop(_writer);
+                self.quarantine_failed_pin(digest)?;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+        if blake3::hash(&bytes).to_hex().as_str() != digest {
+            drop(_writer);
+            self.quarantine_failed_pin(digest)?;
+            return Err(invalid_data("pinned artifact changed during its lifetime"));
+        }
+        if u64::try_from(bytes.len()).ok() != Some(index.length) {
+            drop(_writer);
+            self.quarantine_failed_pin(digest)?;
+            return Err(invalid_data("pinned artifact index changed during its lifetime"));
+        }
+        drop(_writer);
+        Ok(())
+    }
+
+    fn quarantine_failed_pin(&self, digest: &str) -> io::Result<()> {
+        let _writer = self.lock_shard(digest, true)?;
+        let index_path = self.index_path(digest);
+        let index = match read_artifact_index(&index_path) {
+            Ok(index) => index,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                return self.quarantine_index(digest);
+            }
+            Err(error) => return Err(error),
+        };
+        if validate_artifact_index(&index, digest).is_err() {
+            return self.quarantine_index(digest);
+        }
+        let bytes = match read_bounded(&self.object_path(digest), MAX_ARTIFACT_BYTES) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return self.quarantine_object(digest);
+            }
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                return self.quarantine_object(digest);
+            }
+            Err(error) => return Err(error),
+        };
+        if blake3::hash(&bytes).to_hex().as_str() != digest {
+            return self.quarantine_object(digest);
+        }
+        if u64::try_from(bytes.len()).ok() != Some(index.length) {
+            return self.quarantine_index(digest);
+        }
+        Ok(())
+    }
+
     fn quarantine_index(&self, digest: &str) -> io::Result<()> {
         let destination = self
             .root
@@ -536,6 +697,78 @@ impl ArtifactStore {
             .join(&digest[..2])
             .join(format!("{digest}.rkyv"));
         quarantine_no_clobber(&self.index_path(digest), &destination)
+    }
+}
+
+#[must_use = "an artifact pin revalidates its live entry when released"]
+pub struct ArtifactPin {
+    root: PathBuf,
+    digest: String,
+    bytes: Vec<u8>,
+    reader: Option<File>,
+    completed: bool,
+}
+
+impl ArtifactPin {
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn verify(&mut self) -> io::Result<()> {
+        if self.completed {
+            return Ok(());
+        }
+        let store = ArtifactStore {
+            root: self.root.clone(),
+        };
+        let result = (|| {
+            let index = read_artifact_index(&store.index_path(&self.digest))?;
+            validate_artifact_index(&index, &self.digest)?;
+            let bytes = read_bounded(&store.object_path(&self.digest), MAX_ARTIFACT_BYTES)?;
+            if blake3::hash(&bytes).to_hex().as_str() != self.digest {
+                return Err(invalid_data("pinned artifact changed during its lifetime"));
+            }
+            if u64::try_from(bytes.len()).ok() != Some(index.length) {
+                return Err(invalid_data("pinned artifact index changed during its lifetime"));
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = self.verify_and_release();
+        }
+        result
+    }
+
+    pub fn finish(mut self) -> io::Result<Vec<u8>> {
+        self.verify_and_release()?;
+        Ok(std::mem::take(&mut self.bytes))
+    }
+
+    fn verify_and_release(&mut self) -> io::Result<()> {
+        if self.completed {
+            return Ok(());
+        }
+        if self.reader.is_none() {
+            self.completed = true;
+            return Ok(());
+        }
+        let reader = self.reader.take().expect("pin checked above");
+        let result = ArtifactStore {
+            root: self.root.clone(),
+        }
+        .finish_pin(&self.digest, reader);
+        self.completed = true;
+        result
+    }
+}
+
+impl Drop for ArtifactPin {
+    fn drop(&mut self) {
+        let _ = self.verify_and_release();
     }
 }
 

@@ -1,6 +1,7 @@
 use std::error::Error;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use scarlett_runtime::pg::controller_turn_budget::{
     MAX_LOGICAL_TURN_ID_BYTES, TurnBudget, TurnBudgetError, ensure_schema, reserve_turn_request,
@@ -25,6 +26,7 @@ const SCOPE: TurnScope<'static> = TurnScope {
 };
 
 static DB_SEQ: AtomicUsize = AtomicUsize::new(0);
+static TURN_ID_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 fn admin_url() -> Result<String, Box<dyn Error>> {
     let url = std::env::var("SCARLETT_PG_TEST_URL").unwrap_or_default();
@@ -148,6 +150,310 @@ async fn stored_rows(pool: &PgPool) -> Result<i64, Box<dyn Error>> {
         .fetch_one(pool)
         .await?;
     Ok(rows)
+}
+
+#[derive(Clone)]
+struct ApprovalResumeProvider {
+    calls: Arc<AtomicUsize>,
+    request_tokens: Arc<Mutex<Vec<usize>>>,
+}
+
+impl scarlett_runtime::turn::controller_chat::AsyncChatProvider for ApprovalResumeProvider {
+    fn stream<'a>(
+        &'a self,
+        body: &'a serde_json::Value,
+        _cancel: &'a scarlett_runtime::turn::controller_chat::CancelFlag,
+    ) -> scarlett_runtime::turn::controller_chat::TurnFuture<'a, Result<
+        scarlett_runtime::turn::controller_chat::AsyncChatReply,
+        scarlett_runtime::turn::FactoryError,
+    >> {
+        Box::pin(async move {
+            self.request_tokens
+                .lock()
+                .expect("request token capture lock")
+                .push(serde_json::to_vec(body).expect("serialize provider request").len().div_ceil(3));
+            let call = self.calls.fetch_add(1, Ordering::SeqCst);
+            let chunk = if call == 0 || call == 2 {
+                serde_json::json!({"choices": [{"delta": {"content": "initial response"}}]})
+            } else {
+                serde_json::json!({
+                    "choices": [{"delta": {"tool_calls": [{
+                        "index": 0,
+                        "id": "approval-call",
+                        "function": {
+                            "name": "echo",
+                            "arguments": serde_json::json!({"text": "approved"}).to_string()
+                        }
+                    }]}}]
+                })
+            };
+            let stream = futures::stream::iter([Ok::<_, scarlett_runtime::turn::FactoryError>(chunk)]);
+            Ok(scarlett_runtime::turn::controller_chat::AsyncChatReply::Stream(Box::pin(stream)))
+        })
+    }
+}
+
+struct ApprovalResumeGate {
+    decisions: usize,
+}
+
+impl scarlett_runtime::turn::controller_turn::AsyncApprovalGate for ApprovalResumeGate {
+    fn arm<'a>(
+        &'a mut self,
+        _call_id: &'a str,
+        _name: &'a str,
+        _args: &'a serde_json::Value,
+    ) -> scarlett_runtime::turn::controller_turn::TurnFuture<'a, Result<(), scarlett_runtime::turn::FactoryError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn decide<'a>(
+        &'a mut self,
+        _call_id: &'a str,
+        _name: &'a str,
+        _args: &'a serde_json::Value,
+    ) -> scarlett_runtime::turn::controller_turn::TurnFuture<'a, Result<
+        scarlett_runtime::turn::controller_turn::ApprovalDecision,
+        scarlett_runtime::turn::FactoryError,
+    >> {
+        Box::pin(async move {
+            self.decisions += 1;
+            Ok(scarlett_runtime::turn::controller_turn::ApprovalDecision::Approved)
+        })
+    }
+}
+
+struct ApprovalResumeTools {
+    runs: usize,
+}
+
+impl scarlett_runtime::turn::controller_turn::AsyncToolRunner for ApprovalResumeTools {
+    fn run<'a>(
+        &'a mut self,
+        _name: &'a str,
+        args: &'a serde_json::Value,
+    ) -> scarlett_runtime::turn::controller_turn::TurnFuture<'a, Result<serde_json::Value, scarlett_runtime::turn::FactoryError>> {
+        Box::pin(async move {
+            self.runs += 1;
+            Ok(serde_json::json!({"echoed": args["text"]}))
+        })
+    }
+}
+
+struct ApprovalResumeIds(usize);
+
+impl scarlett_runtime::turn::controller_turn::IdSource for ApprovalResumeIds {
+    fn next_id(&mut self) -> String {
+        let id = format!("approval-resume-{}", self.0);
+        self.0 += 1;
+        id
+    }
+}
+
+struct ApprovalResumeClock;
+
+impl scarlett_runtime::turn::controller_turn::Clock for ApprovalResumeClock {
+    fn now(&self) -> String {
+        THREAD_BASELINE.to_owned()
+    }
+}
+
+struct ApprovalResumeEvents;
+
+impl scarlett_runtime::turn::controller_turn::AsyncEventSink for ApprovalResumeEvents {
+    fn emit<'a>(
+        &'a mut self,
+        _event: serde_json::Value,
+    ) -> scarlett_runtime::turn::controller_turn::TurnFuture<'a, Result<(), scarlett_runtime::turn::FactoryError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+async fn run_approved_budget_turn(
+    pool: PgPool,
+    calls: Arc<AtomicUsize>,
+    turn_id: &str,
+    max_steps: usize,
+    user_text: &str,
+    request_tokens: Arc<Mutex<Vec<usize>>>,
+) -> Result<
+    (scarlett_runtime::turn::controller_turn::TurnCompletion, usize, usize),
+    scarlett_runtime::turn::FactoryError,
+> {
+    use scarlett_runtime::turn::controller_turn::{
+        AsyncTurnDeps, TurnConfig, send_async_streaming,
+    };
+    use scarlett_runtime::turn_pg::{scope::TurnStoreScope, sink::PgTurnRowSink};
+
+    let provider = ApprovalResumeProvider { calls, request_tokens };
+    let mut ids = ApprovalResumeIds(TURN_ID_SEQ.fetch_add(100, Ordering::Relaxed));
+    let clock = ApprovalResumeClock;
+    let history = scarlett_runtime::turn_pg::history::load_thread_history(&pool, SCOPE)
+        .await
+        .map_err(|error| scarlett_runtime::turn::FactoryError::new(error.to_string()))?;
+    let mut tools = ApprovalResumeTools { runs: 0 };
+    let mut approval = ApprovalResumeGate { decisions: 0 };
+    let tool = serde_json::json!({
+        "type": "function",
+        "function": {"name": "echo", "parameters": {"type": "object"}}
+    });
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut sink = PgTurnRowSink::new(
+        pool,
+        TurnStoreScope::new(THREAD_ID, RESOURCE_ID),
+    );
+    let mut events = ApprovalResumeEvents;
+    let config = TurnConfig {
+        model: "test-model".to_owned(),
+        provider: "test-provider".to_owned(),
+        instructions: "sys".to_owned(),
+        logical_turn_id: turn_id.to_owned(),
+        thread_id: THREAD_ID.to_owned(),
+        resource_id: RESOURCE_ID.to_owned(),
+        tools: vec![tool],
+        max_steps,
+        yolo: false,
+    };
+    let deps = AsyncTurnDeps {
+        provider: &provider,
+        ids: &mut ids,
+        clock: &clock,
+        tools: &mut tools,
+        approval: &mut approval,
+        cancel,
+        history: &history,
+        sink: &mut sink,
+    };
+    let completion = send_async_streaming(&config, user_text, deps, &mut events).await?;
+    Ok((completion, approval.decisions, tools.runs))
+}
+
+#[tokio::test]
+#[ignore = "requires the in-process disposable PostgreSQL lab"]
+async fn exhausted_budget_survives_controller_resume_after_approved_tool_call()
+-> Result<(), Box<dyn Error>> {
+    use scarlett_runtime::turn::controller_chat::build_chat_request;
+    use scarlett_runtime::turn::controller_turn::TurnTerminalReason;
+
+    let tool = serde_json::json!({
+        "type": "function",
+        "function": {"name": "echo", "parameters": {"type": "object"}}
+    });
+    let mut request = build_chat_request("test-model", &[], std::slice::from_ref(&tool));
+    request["messages"] = serde_json::json!([
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "hi"}
+    ]);
+    let first_request_tokens = serde_json::to_vec(&request)?.len().div_ceil(3);
+    request["messages"] = serde_json::json!([
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "initial response"},
+        {"role": "user", "content": "resume"}
+    ]);
+    let resumed_tool_request_tokens = serde_json::to_vec(&request)?.len().div_ceil(3);
+    let token_initial_tokens = i64::try_from(first_request_tokens + resumed_tool_request_tokens)?;
+    let rounds_initial_tokens = token_initial_tokens + 100_000;
+    for (case, initial_rounds, initial_tokens) in [
+        ("rounds", 2, rounds_initial_tokens),
+        ("tokens", 5, token_initial_tokens),
+    ] {
+        let pool = fresh_pool().await?;
+        seed_thread(&pool, THREAD_ID, RESOURCE_ID).await?;
+        let turn_id = format!("approval-resume-exhaustion-{case}");
+        sqlx::query(
+            "INSERT INTO public.scarlett_controller_turn_budgets
+             (thread_id, resource_id, logical_turn_id, initial_rounds, initial_tokens,
+              remaining_rounds, remaining_tokens)
+             VALUES ($1, $2, $3, $4, $5, $4, $5)",
+        )
+        .bind(THREAD_ID)
+        .bind(RESOURCE_ID)
+        .bind(&turn_id)
+        .bind(initial_rounds)
+        .bind(initial_tokens)
+        .execute(&pool)
+        .await?;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let request_tokens = Arc::new(Mutex::new(Vec::new()));
+        let (first_completion, first_approvals, first_tools) = run_approved_budget_turn(
+            pool.clone(),
+            Arc::clone(&calls),
+            &turn_id,
+            1,
+            "hi",
+            Arc::clone(&request_tokens),
+        )
+        .await?;
+        assert_eq!(first_completion.terminal, TurnTerminalReason::Complete);
+        assert_eq!(first_approvals, 0);
+        assert_eq!(first_tools, 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let first_debit = {
+            let captured_tokens = request_tokens.lock().expect("request token capture lock");
+            assert_eq!(captured_tokens[0], first_request_tokens);
+            i64::try_from(captured_tokens[0])?
+        };
+        let after_first = budget(
+            initial_rounds - 1,
+            initial_tokens - i64::try_from(first_debit)?,
+        );
+        assert_eq!(
+            stored(&pool, THREAD_ID, RESOURCE_ID, &turn_id).await?,
+            Some((initial_rounds, initial_tokens, after_first.remaining_rounds, after_first.remaining_tokens)),
+            "the first process has spent one real request before the controller resumes"
+        );
+
+        let (completion, approvals, tool_runs) = run_approved_budget_turn(
+            pool.clone(),
+            Arc::clone(&calls),
+            &turn_id,
+            5,
+            "resume",
+            Arc::clone(&request_tokens),
+        )
+        .await?;
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(approvals, 1, "the emitted tool call was approved");
+        assert_eq!(tool_runs, 1, "the approved tool ran before the exhausted follow-up");
+        assert_eq!(completion.terminal, TurnTerminalReason::BudgetExhausted);
+        let second_debit = {
+            let captured_tokens = request_tokens.lock().expect("request token capture lock");
+            assert_eq!(captured_tokens[1], resumed_tool_request_tokens);
+            i64::try_from(captured_tokens[1])?
+        };
+        let after_approval = budget(
+            initial_rounds - 2,
+            initial_tokens - i64::try_from(first_debit + second_debit)?,
+        );
+        assert_eq!(
+            stored(&pool, THREAD_ID, RESOURCE_ID, &turn_id).await?,
+            Some((initial_rounds, initial_tokens, after_approval.remaining_rounds, after_approval.remaining_tokens)),
+            "the approved request debits the actual durable counters"
+        );
+        assert_eq!(after_approval.remaining_rounds == 0, case == "rounds");
+        assert_eq!(after_approval.remaining_tokens == 0, case == "tokens");
+
+        let (resumed, resumed_approvals, resumed_tools) = run_approved_budget_turn(
+            pool.clone(),
+            Arc::clone(&calls),
+            &turn_id,
+            5,
+            "resume again",
+            Arc::clone(&request_tokens),
+        )
+        .await?;
+        assert_eq!(resumed.terminal, TurnTerminalReason::BudgetExhausted);
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "resume must not call the provider");
+        assert_eq!(resumed_approvals, 0, "no unbudgeted tool call reaches approval");
+        assert_eq!(resumed_tools, 0, "no unbudgeted tool call executes");
+        assert_eq!(
+            stored(&pool, THREAD_ID, RESOURCE_ID, &turn_id).await?,
+            Some((initial_rounds, initial_tokens, after_approval.remaining_rounds, after_approval.remaining_tokens)),
+            "a reconstructed controller cannot replenish an exhausted durable budget"
+        );
+    }
+    Ok(())
 }
 
 #[tokio::test]

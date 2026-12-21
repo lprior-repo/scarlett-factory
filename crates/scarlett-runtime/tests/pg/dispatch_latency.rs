@@ -5,8 +5,12 @@
 #[allow(dead_code)]
 #[path = "support/factory_schema.rs"]
 mod schema;
-use scarlett_runtime::pg::factory_dispatch_leases::{
-    DecisionClaim, LeaseClaim, LeaseIdentity, claim_deferred_decisions, complete_deferred_decision,
+use scarlett_runtime::pg::{
+    factory_dispatch_lease_renewal::with_lease,
+    factory_dispatch_leases::{
+        DecisionClaim, LeaseClaim, LeaseIdentity, claim_deferred_decisions,
+        complete_deferred_decision, renew_deferred_decision,
+    },
 };
 use serde_json::json;
 use sqlx::{PgPool, postgres::PgListener};
@@ -230,4 +234,128 @@ async fn committed_wakes_and_batch_sizes() -> Trial {
     .await;
     schema::drop_factory_schema(pool, &name).await?;
     result
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn dropped_wake_fallback_keeps_claim_renewed_until_worker_finishes() -> Trial {
+    let url = schema::disposable_test_url()?;
+    let channel = format!("renew_{}", Uuid::new_v4().simple());
+    let mut listener = PgListener::connect(&url).await?;
+    listener.listen(&channel).await?;
+    schema::with_factory_pool("renew-missed-wake", move |pool, _schema| async move {
+        let id = Uuid::new_v4().to_string();
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut insert = pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO factory_deferred_decisions
+             (id,org_id,factory_project_id,evaluation_id,idempotency_key,causal_chain,decision,
+              status,attempts,available_at,created_at,updated_at)
+             VALUES ($1::uuid,'org','project','eval','dropped-wake','[]',
+                     '{\"type\":\"invokeSkill\"}','pending',0,
+                     to_timestamp($2::float8 / 1000),clock_timestamp(),clock_timestamp())",
+        )
+        .bind(&id)
+        .bind(now as f64)
+        .execute(&mut *insert)
+        .await?;
+        sqlx::query("SELECT pg_notify($1, $2)")
+            .bind(&channel)
+            .bind(&id)
+            .execute(&mut *insert)
+            .await?;
+        insert.commit().await?;
+
+        let dropped = tokio::time::timeout(Duration::from_secs(2), listener.recv()).await??;
+        assert_eq!(dropped.payload(), id);
+        drop(dropped);
+        tokio::time::sleep(Duration::from_millis(25)).await;
+
+        const LEASE_MS: i64 = 1_200;
+        let owner = "polling-worker";
+        let claim_now = chrono::Utc::now().timestamp_millis();
+        let mut claim_tx = pool.begin().await?;
+        let mut rows = claim_deferred_decisions(
+            &mut *claim_tx,
+            DecisionClaim {
+                lease: LeaseClaim {
+                    owner_id: owner,
+                    now_ms: claim_now,
+                    lease_expires_at_ms: claim_now + LEASE_MS,
+                    limit: 1,
+                },
+                lane: None,
+            },
+        )
+        .await?;
+        claim_tx.commit().await?;
+        let row = rows.pop().ok_or("polling fallback did not claim the notified decision")?;
+        let owner_token = row.lease_owner.as_deref().ok_or("claim omitted lease token")?;
+        let identity = LeaseIdentity {
+            id: &row.id,
+            org_id: &row.org_id,
+            factory_project_id: &row.factory_project_id,
+            owner_id: owner_token,
+        };
+        let renew_pool = pool.clone();
+        let renew = move |expires_at_ms| {
+            let pool = renew_pool.clone();
+            async move {
+                renew_deferred_decision(
+                    &pool,
+                    identity,
+                    expires_at_ms,
+                    chrono::Utc::now().timestamp_millis(),
+                )
+                .await
+            }
+        };
+        let effect_pool = pool.clone();
+        let effect = async move {
+            tokio::time::sleep(Duration::from_millis(1_250)).await;
+            let rival_now = chrono::Utc::now().timestamp_millis();
+            let mut rival_tx = effect_pool.begin().await?;
+            let rival_rows = claim_deferred_decisions(
+                &mut *rival_tx,
+                DecisionClaim {
+                    lease: LeaseClaim {
+                        owner_id: "rival-worker",
+                        now_ms: rival_now,
+                        lease_expires_at_ms: rival_now + LEASE_MS,
+                        limit: 1,
+                    },
+                    lane: None,
+                },
+            )
+            .await?;
+            rival_tx.commit().await?;
+            assert!(
+                rival_rows.is_empty(),
+                "another worker reclaimed the lease after its original deadline despite renewal"
+            );
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            Ok::<(), sqlx::Error>(())
+        };
+        let outcome = with_lease(LEASE_MS, renew, effect).await;
+        assert!(outcome.is_ok(), "lease renewal or worker execution failed: {outcome:?}");
+
+        let comfortably_unexpired: bool = sqlx::query_scalar(
+            "SELECT lease_expires_at > clock_timestamp() + interval '100 milliseconds'
+             FROM factory_deferred_decisions WHERE id = $1::uuid AND status = 'leased'",
+        )
+        .bind(&row.id)
+        .fetch_one(&pool)
+        .await?;
+        assert!(comfortably_unexpired, "renewed lease was not durably extended");
+        complete_deferred_decision(
+            &pool,
+            identity,
+            chrono::Utc::now().timestamp_millis(),
+        )
+        .await?
+        .ok_or("renewed worker could not settle its decision")?;
+        Ok::<(), Box<dyn Error>>(())
+    })
+    .await?;
+    Ok(())
 }

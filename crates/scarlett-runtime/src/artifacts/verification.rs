@@ -222,7 +222,21 @@ impl VerificationCache {
             self.quarantine_if_corrupt_index(inputs, &input_key)?;
             return Err(error);
         }
-        let bytes = self.artifacts.get(&index.evidence_digest)?;
+        let bytes = match self.artifacts.pin(&index.evidence_digest) {
+            Ok(pin) => match pin.finish() {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    drop(_reader);
+                    self.invalidate_entry(&input_key, &index.evidence_digest)?;
+                    return Err(error);
+                }
+            },
+            Err(error) => {
+                drop(_reader);
+                self.invalidate_entry(&input_key, &index.evidence_digest)?;
+                return Err(error);
+            }
+        };
         Ok(Some(CachedEvidence {
             input_key,
             artifact_digest: index.evidence_digest,
@@ -288,7 +302,22 @@ impl VerificationCache {
                 ));
             }
         }
-        let bytes = self.artifacts.get(&evidence_digest)?;
+        let pin = match self.artifacts.pin(&evidence_digest) {
+            Ok(pin) => pin,
+            Err(error) => {
+                drop(_writer);
+                self.invalidate_entry(&input_key, &evidence_digest)?;
+                return Err(error);
+            }
+        };
+        let bytes = match pin.finish() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                drop(_writer);
+                self.invalidate_entry(&input_key, &evidence_digest)?;
+                return Err(error);
+            }
+        };
         Ok(CachedEvidence {
             input_key,
             artifact_digest: evidence_digest,
@@ -323,6 +352,21 @@ impl VerificationCache {
             shard.lock_shared()?;
         }
         Ok(shard)
+    }
+
+    fn invalidate_entry(&self, key: &str, evidence_digest: &str) -> io::Result<()> {
+        let _writer = self.lock_shard(key, true)?;
+        match read_cache_index(&self.entry_path(key)) {
+            Ok(index) if index.evidence_digest == evidence_digest => {
+                self.quarantine_entry_index(key)
+            }
+            Ok(_) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                self.quarantine_entry_index(key)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     fn quarantine_entry_index(&self, key: &str) -> io::Result<()> {
@@ -573,6 +617,47 @@ mod tests {
             b"original accepted evidence"
         );
         assert_eq!(std::fs::read(&quarantine_path)?, corrupt_index);
+        Ok(())
+    }
+
+    #[test]
+    fn intact_pinned_evidence_remains_cached_without_copying_a_repair() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let cache = VerificationCache::open(directory.path())?;
+        let inputs = VerificationInputs::new("tree", "compiler", "policy", [])?;
+        let accepted = cache.record_after_verification(&inputs, b"independently verified bytes")?;
+        assert_eq!(
+            cache.get(&inputs)?.map(|entry| entry.bytes),
+            Some(b"independently verified bytes".to_vec())
+        );
+        assert!(cache.entry_path(accepted.input_key()).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn quarantines_dependent_cache_entry_when_pinned_evidence_changes() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let cache = VerificationCache::open(directory.path())?;
+        let inputs = VerificationInputs::new("tree", "compiler", "policy", [])?;
+        let recorded = cache.record_after_verification(&inputs, b"verified evidence")?;
+        let object_path = cache.artifacts.object_path(recorded.artifact_digest());
+        std::fs::remove_file(&object_path)?;
+        std::fs::write(&object_path, b"untrusted replacement")?;
+
+        let error = cache.get(&inputs).err().ok_or_else(|| {
+            io::Error::other("cache returned evidence from a replaced artifact")
+        })?;
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(!cache.entry_path(recorded.input_key()).exists());
+        assert!(cache.quarantine_entry_path(recorded.input_key()).exists());
+        let quarantine_path = cache
+            .artifacts
+            .root
+            .join("quarantine/objects")
+            .join(&recorded.artifact_digest()[..2])
+            .join(recorded.artifact_digest());
+        assert_eq!(std::fs::read(quarantine_path)?, b"untrusted replacement");
+        assert!(cache.get(&inputs)?.is_none());
         Ok(())
     }
 

@@ -22,6 +22,8 @@ use std::error::Error;
 #[allow(dead_code)]
 #[path = "support/factory_schema.rs"]
 mod factory_schema;
+#[path = "factory_dispatch_leases_a11_fixture.rs"]
+mod a11_fixture;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -281,6 +283,97 @@ async fn expired_lease_is_reclaimed_and_old_owner_is_fenced() -> TestResult {
             .await?
             .is_none()
     );
+    factory_schema::drop_factory_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn two_workers_computing_the_same_result_only_accept_the_current_generation() -> TestResult {
+    let (pool, schema) = factory_schema::fresh_factory_pool("same-result-fenced-worker").await?;
+    let action = a11_fixture::authorized_action();
+    seed_decision(
+        &pool,
+        Seed {
+            n: 1,
+            decision: action.clone(),
+            causal_chain: json!(["a11"]),
+            actor: Some(root_actor()),
+            status: "pending",
+            available_ms: T0,
+        },
+    )
+    .await?;
+
+    let first = claim_deferred_decisions(
+        &pool,
+        DecisionClaim {
+            lease: claim("worker-a", T0, 1),
+            lane: None,
+        },
+    )
+    .await?;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].decision, action);
+    let result_a = a11_fixture::compute_authorized_action(&first[0].decision)?;
+
+    let second = claim_deferred_decisions(
+        &pool,
+        DecisionClaim {
+            lease: claim("worker-b", T0 + LEASE, 1),
+            lane: None,
+        },
+    )
+    .await?;
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].decision, action);
+    assert_eq!(second[0].attempts, 2);
+    assert_eq!(second[0].claim_generation, 2);
+    let result_b = a11_fixture::compute_authorized_action(&second[0].decision)?;
+    assert_eq!(result_a, result_b);
+    assert_eq!(result_a, json!({"stdout": "5", "value": 5}));
+
+    let stale_identity = identity(
+        &first[0].id,
+        first[0].lease_owner.as_deref().ok_or("first claim token missing")?,
+    );
+    assert!(
+        complete_deferred_decision(&pool, stale_identity, T0 + LEASE)
+            .await?
+            .is_none(),
+        "matching output content must not let the stale generation settle"
+    );
+
+    let current_identity = identity(
+        &second[0].id,
+        second[0]
+            .lease_owner
+            .as_deref()
+            .ok_or("second claim token missing")?,
+    );
+    let accepted = complete_deferred_decision(&pool, current_identity, T0 + LEASE).await?;
+    assert_eq!(accepted.as_ref().map(|row| row.status.as_str()), Some("succeeded"));
+    assert_eq!(accepted.as_ref().map(|row| row.decision.clone()), Some(action));
+    assert!(
+        complete_deferred_decision(&pool, current_identity, T0 + LEASE)
+            .await?
+            .is_none(),
+        "a completed result cannot be accepted a second time"
+    );
+
+    let (status, attempts, generation, owner) = sqlx::query_as::<
+        _,
+        (String, i32, i64, Option<String>),
+    >(
+        "SELECT status, attempts, claim_generation, lease_owner
+         FROM factory_deferred_decisions WHERE id = $1::uuid",
+    )
+    .bind(uuid(1))
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(status, "succeeded");
+    assert_eq!(attempts, 2);
+    assert_eq!(generation, 2);
+    assert_eq!(owner, None);
     factory_schema::drop_factory_schema(pool, &schema).await
 }
 

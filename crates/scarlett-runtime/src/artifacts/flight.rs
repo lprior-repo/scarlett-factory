@@ -361,7 +361,16 @@ impl ActionFlightLedger {
         artifact_digest: &str,
         store: &ArtifactStore,
     ) -> Result<bool, FlightError> {
-        let _verified_bytes = store.get(artifact_digest)?;
+        validate_artifact_digest(artifact_digest)?;
+        let mut verified_pin = match store.pin(artifact_digest) {
+            Ok(pin) => pin,
+            Err(error) => {
+                if matches!(error.kind(), io::ErrorKind::InvalidData | io::ErrorKind::NotFound) {
+                    self.invalidate_lease(lease).await?;
+                }
+                return Err(FlightError::ArtifactStore(error));
+            }
+        };
         let mut tx = self.pool.begin().await?;
         lock_action(&mut tx, &lease.action_key).await?;
         let row = sqlx::query(&format!(
@@ -392,7 +401,13 @@ impl ActionFlightLedger {
                 });
             }
             tx.commit().await?;
-            return Ok(false);
+            match verified_pin.finish() {
+                Ok(_) => return Ok(false),
+                Err(error) => {
+                    self.invalidate_action_result(&lease.action_key, artifact_digest).await?;
+                    return Err(FlightError::ArtifactStore(error));
+                }
+            }
         }
         let current_owner: Option<String> = row.try_get("owner_id")?;
         let lease_expires_at: Option<DateTime<Utc>> = row.try_get("lease_expires_at")?;
@@ -401,6 +416,11 @@ impl ActionFlightLedger {
             || !lease_expires_at.is_some_and(|expires_at| expires_at > database_now)
         {
             return Err(FlightError::LeaseLost);
+        }
+        if let Err(error) = verified_pin.verify() {
+            tx.rollback().await?;
+            self.invalidate_lease(lease).await?;
+            return Err(FlightError::ArtifactStore(error));
         }
         let accepted = sqlx::query(&format!(
             "UPDATE {FLIGHTS} \
@@ -421,7 +441,55 @@ impl ActionFlightLedger {
             return Err(FlightError::LeaseLost);
         }
         tx.commit().await?;
+        if let Err(error) = verified_pin.finish() {
+            self.invalidate_action_result(&lease.action_key, artifact_digest).await?;
+            return Err(FlightError::ArtifactStore(error));
+        }
         Ok(true)
+    }
+
+    async fn invalidate_lease(&self, lease: &ActionLease) -> Result<(), FlightError> {
+        sqlx::query(&format!(
+            "UPDATE {FLIGHTS} SET generation = CASE WHEN generation < 9223372036854775807 THEN generation + 1 ELSE generation END, \
+                 owner_id = NULL, lease_expires_at = NULL, artifact_digest = NULL, updated_at = clock_timestamp() \
+             WHERE action_key = $1 AND generation = $2 AND owner_id = $3"
+        ))
+        .bind(lease.action_key.as_slice())
+        .bind(lease.generation)
+        .bind(&lease.owner_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn invalidate_action_result(
+        &self,
+        key: &[u8; 32],
+        artifact_digest: &str,
+    ) -> Result<(), FlightError> {
+        sqlx::query(&format!(
+            "UPDATE {FLIGHTS} SET generation = CASE WHEN generation < 9223372036854775807 THEN generation + 1 ELSE generation END, \
+                 artifact_digest = NULL, owner_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp() \
+             WHERE action_key = $1 AND artifact_digest = $2"
+        ))
+        .bind(key.as_slice())
+        .bind(artifact_digest)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn invalidate_artifact(&self, artifact_digest: &str) -> Result<u64, FlightError> {
+        validate_artifact_digest(artifact_digest)?;
+        let result = sqlx::query(&format!(
+            "UPDATE {FLIGHTS} SET generation = CASE WHEN generation < 9223372036854775807 THEN generation + 1 ELSE generation END, \
+                 artifact_digest = NULL, owner_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp() \
+             WHERE artifact_digest = $1"
+        ))
+        .bind(artifact_digest)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
     }
 
     /// Returns a stored action result only after ArtifactStore verifies it.
@@ -441,12 +509,43 @@ impl ActionFlightLedger {
         .await?
         .flatten();
         if let Some(digest) = digest {
-            let _verified_bytes = store.get(&digest)?;
-            Ok(Some(digest))
+            if let Err(error) = validate_artifact_digest(&digest) {
+                self.invalidate_action_result(&key, &digest).await?;
+                return Err(error);
+            }
+            match store.pin(&digest) {
+                Ok(pin) => match pin.finish() {
+                    Ok(_) => Ok(Some(digest)),
+                    Err(error) => {
+                        self.invalidate_action_result(&key, &digest).await?;
+                        Err(FlightError::ArtifactStore(error))
+                    }
+                },
+                Err(error) => {
+                    if matches!(error.kind(), io::ErrorKind::InvalidData | io::ErrorKind::NotFound) {
+                        self.invalidate_action_result(&key, &digest).await?;
+                    }
+                    Err(FlightError::ArtifactStore(error))
+                }
+            }
         } else {
             Ok(None)
         }
     }
+}
+
+fn validate_artifact_digest(digest: &str) -> Result<(), FlightError> {
+    if digest.len() != 64
+        || !digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(FlightError::ArtifactStore(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "artifact digest must be 64 lowercase hexadecimal characters",
+        )));
+    }
+    Ok(())
 }
 
 fn action_key(inputs: &ActionInputs) -> Result<[u8; 32], FlightError> {
@@ -487,6 +586,128 @@ async fn lock_action(
         .execute(&mut **tx)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ActionFlightLedger, ClaimResult, FLIGHTS};
+    use crate::artifacts::{
+        action_key::{ActionIdentity, ActionInputs},
+        ArtifactStore,
+    };
+    use sqlx::postgres::PgPoolOptions;
+    use std::{io, str::FromStr, time::Duration};
+
+    #[tokio::test]
+    #[ignore = "requires disposable loopback SCARLETT_PG_TEST_URL"]
+    async fn corrupted_published_result_is_quarantined_and_generation_can_reclaim() -> Result<(), Box<dyn std::error::Error>> {
+        let url = std::env::var("SCARLETT_PG_TEST_URL")?;
+        let schema = format!("artifact_pin_lifecycle_{}", std::process::id());
+        let admin = PgPoolOptions::new().max_connections(1).connect(&url).await?;
+        sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(&admin).await?;
+        let options = sqlx::postgres::PgConnectOptions::from_str(&url)?
+            .options([("search_path", schema.as_str())]);
+        let pool = PgPoolOptions::new().max_connections(1).connect_with(options).await?;
+        let ledger = ActionFlightLedger::new(pool.clone());
+        let directory = tempfile::tempdir()?;
+        let store = ArtifactStore::open(directory.path())?;
+        let outcome = async {
+            ledger.initialize().await?;
+            let inputs = ActionInputs::new()
+                .tenant(ActionIdentity::immutable("tenant"))
+                .trust(ActionIdentity::immutable("trust"))
+                .producer(ActionIdentity::immutable("producer"))
+                .repository(ActionIdentity::absent())
+                .base(ActionIdentity::absent())
+                .candidate(ActionIdentity::absent())
+                .lockfile(ActionIdentity::absent())
+                .compiler(ActionIdentity::absent())
+                .system_image(ActionIdentity::absent())
+                .target(ActionIdentity::absent())
+                .features(ActionIdentity::absent())
+                .flags(ActionIdentity::absent())
+                .environment(ActionIdentity::immutable("host"))
+                .generator(ActionIdentity::immutable("generator"))
+                .tests(ActionIdentity::immutable("tests"))
+                .policy(ActionIdentity::immutable("policy"));
+            let lease = match ledger.claim(&inputs, "worker", Duration::from_secs(30)).await? {
+                ClaimResult::Acquired(lease) => lease,
+                other => return Err(io::Error::other(format!("expected acquired lease, got {other:?}")).into()),
+            };
+            let digest = store.put(b"verified flight output")?;
+            assert!(ledger.publish(&lease, &digest, &store).await?);
+            std::fs::remove_file(store.object_path(&digest))?;
+            std::fs::write(store.object_path(&digest), b"mutated flight output")?;
+            let quarantine_path = directory
+                .path()
+                .join("quarantine/objects")
+                .join(&digest[..2])
+                .join(&digest);
+            assert!(ledger.lookup(&inputs, &store).await.is_err());
+            assert_eq!(std::fs::read(quarantine_path)?, b"mutated flight output");
+            assert!(ledger.lookup(&inputs, &store).await?.is_none());
+            match ledger.claim(&inputs, "replacement-worker", Duration::from_secs(30)).await? {
+                ClaimResult::Acquired(replacement) => {
+                    assert_eq!(replacement.generation(), lease.generation() + 2)
+                }
+                other => {
+                    return Err(io::Error::other(format!(
+                        "expected reclaim after invalidation, got {other:?}"
+                    ))
+                    .into());
+                }
+            }
+            Ok::<(), Box<dyn std::error::Error>>(())
+        }
+        .await;
+        pool.close().await;
+        sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&admin).await?;
+        admin.close().await;
+        outcome
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable loopback SCARLETT_PG_TEST_URL"]
+    async fn invalidating_a_quarantined_digest_clears_dependent_action_results() -> Result<(), Box<dyn std::error::Error>> {
+        let url = std::env::var("SCARLETT_PG_TEST_URL")?;
+        let schema = format!("artifact_pin_{}", std::process::id());
+        let admin = PgPoolOptions::new().max_connections(1).connect(&url).await?;
+        sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(&admin).await?;
+        let options = sqlx::postgres::PgConnectOptions::from_str(&url)?
+            .options([("search_path", schema.as_str())]);
+        let pool = PgPoolOptions::new().max_connections(1).connect_with(options).await?;
+        let ledger = ActionFlightLedger::new(pool.clone());
+        let result = async {
+            ledger.initialize().await?;
+            let digest = blake3::hash(b"dependent result").to_hex().to_string();
+            sqlx::query(&format!(
+                "INSERT INTO {FLIGHTS} (action_key, generation, artifact_digest) VALUES ($1, 1, $2)"
+            ))
+            .bind([7_u8; 32].as_slice())
+            .bind(&digest)
+            .execute(&pool)
+            .await?;
+
+            assert_eq!(ledger.invalidate_artifact(&digest).await?, 1);
+            let row = sqlx::query(&format!(
+                "SELECT generation, artifact_digest FROM {FLIGHTS} WHERE action_key = $1"
+            ))
+            .bind([7_u8; 32].as_slice())
+            .fetch_one(&pool)
+            .await?;
+            let generation: i64 = sqlx::Row::try_get(&row, "generation")?;
+            let cleared: Option<String> = sqlx::Row::try_get(&row, "artifact_digest")?;
+            assert_eq!(generation, 2);
+            assert_eq!(cleared, None);
+            assert_eq!(ledger.invalidate_artifact(&digest).await?, 0);
+            Ok::<(), Box<dyn std::error::Error>>(())
+        }
+        .await;
+        pool.close().await;
+        sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&admin).await?;
+        admin.close().await;
+        result
+    }
 }
 
 async fn subscriber_count_in_tx(

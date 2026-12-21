@@ -70,6 +70,9 @@ const PROTECTED_ID_PREFIX: &str = "scarlett-queue:";
 #[path = "factory-fleet-turn-tests.rs"]
 mod fleet;
 
+#[path = "factory-controller-model-discovery-refusal-tests.rs"]
+mod model_discovery_refusal;
+
 fn fixture_runtime(storage: &ProjectReads, model_configured: bool) -> TurnRuntime {
     let (provider_url, model) = if model_configured {
         ("http://127.0.0.1:9/v1", "openai/synthetic-turn-model")

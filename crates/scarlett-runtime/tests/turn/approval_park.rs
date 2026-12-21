@@ -1,5 +1,6 @@
 use std::error::Error;
-use std::future::Future;
+use std::future::{Future, ready};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -9,6 +10,13 @@ use scarlett_runtime::turn::approval_park::{
     Resume,
 };
 use scarlett_runtime::turn::controller_turn::{ApprovalDecision, AsyncApprovalGate};
+use scarlett_runtime::turn::provider::{AsyncProvider, ProviderReply, WireRequest};
+use scarlett_runtime::turn::turn_loop::{
+    Authorization, Resume as TurnResume, ToolAuthorizer, Unrestricted, drive_turn, resume_turn,
+};
+use scarlett_runtime::turn::turn_registry::{Registry, TurnTools};
+use scarlett_runtime::turn::turn_tools::{Tool, ToolFuture, ToolHandler};
+use scarlett_runtime::turn::turn_wire::ModelConfig;
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -180,6 +188,194 @@ fn declined() -> ApprovalDecision {
     ApprovalDecision::Denied {
         reason: DECLINED.to_owned(),
     }
+}
+
+struct ResumeScript {
+    steps: Vec<Value>,
+    next: AtomicUsize,
+}
+
+impl ResumeScript {
+    fn new(steps: Vec<Value>) -> Self {
+        Self {
+            steps,
+            next: AtomicUsize::new(0),
+        }
+    }
+
+    fn reply(&self) -> Result<ProviderReply, FactoryError> {
+        let index = self.next.fetch_add(1, Ordering::SeqCst);
+        let step = self
+            .steps
+            .get(index)
+            .ok_or_else(|| FactoryError::new("provider script exhausted"))?;
+        let body = json!({
+            "id": "msg_x",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-test",
+            "content": step["content"],
+            "stop_reason": step["stop"],
+            "stop_sequence": null,
+            "usage": {"input_tokens": 3, "output_tokens": 2},
+        });
+        Ok(ProviderReply {
+            status: 200,
+            raw: body.to_string(),
+            body,
+        })
+    }
+}
+
+impl AsyncProvider for ResumeScript {
+    fn send(
+        &self,
+        _request: &WireRequest,
+    ) -> impl Future<Output = Result<ProviderReply, FactoryError>> + Send {
+        ready(self.reply())
+    }
+}
+
+struct ParkForApproval;
+
+impl ToolAuthorizer for ParkForApproval {
+    fn authorize(&self, _name: &str, _input: &Value) -> Authorization {
+        Authorization::Park
+    }
+}
+
+struct CountExecutions(Arc<AtomicUsize>);
+
+impl ToolHandler for CountExecutions {
+    fn call(&self, input: Value) -> ToolFuture {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Box::pin(ready(Ok(json!({"echoed": input["text"]}))))
+    }
+}
+
+fn resume_tools(executions: &Arc<AtomicUsize>) -> Result<TurnTools, FactoryError> {
+    Registry::new(vec![Tool {
+        name: "echo".to_owned(),
+        description: String::new(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+        }),
+        handler: Box::new(CountExecutions(Arc::clone(executions))),
+    }])?
+    .for_turn(None)
+}
+
+fn resume_config() -> ModelConfig {
+    ModelConfig {
+        model: "claude-test".to_owned(),
+        max_tokens: 1024,
+        instructions: None,
+        api_key: Some("test-key".to_owned()),
+    }
+}
+
+#[tokio::test]
+async fn duplicate_approval_after_resumed_execution_is_not_pending() -> TestResult {
+    let executions = Arc::new(AtomicUsize::new(0));
+    let tools = resume_tools(&executions)?;
+    let provider = ResumeScript::new(vec![
+        json!({
+            "content": [{"type": "tool_use", "id": "call-1", "name": "echo", "input": {"text": "run once"}}],
+            "stop": "tool_use",
+        }),
+        json!({
+            "content": [{"type": "text", "text": "finished"}],
+            "stop": "end_turn",
+        }),
+    ]);
+    let config = resume_config();
+    let parked = drive_turn(
+        &provider,
+        &ParkForApproval,
+        &Unrestricted,
+        &config,
+        "go",
+        &tools,
+    )
+    .await
+    .map_err(|_| "turn did not park")?;
+    let call = parked
+        .parked
+        .as_ref()
+        .ok_or("expected one parked tool call")?;
+    if call.id != "call-1" || call.name != "echo" || call.input != json!({"text": "run once"}) {
+        return Err(format!("unexpected parked call: {call:?}").into());
+    }
+
+    let hub = Arc::new(ApprovalHub::default());
+    let decision_rx = spawn_decide_payload(
+        &hub,
+        "call-1",
+        "run-1",
+        "echo",
+        call.input.clone(),
+    );
+    let outcome = async {
+        expect_parked(&hub, 1)?;
+        let accepted = hub.respond_to_approval(Response {
+            decision: Some("approve"),
+            call: Some("call-1"),
+            thread: Some(THREAD),
+            run: Some("run-1"),
+            ..Response::default()
+        })?;
+        if accepted != json!({"accepted": true}) {
+            return Err(format!("first approval was not accepted: {accepted}").into());
+        }
+        if recv(&decision_rx)? != ApprovalDecision::Approved {
+            return Err("approval gate did not deliver its decision".into());
+        }
+
+        let resumed = resume_turn(
+            &provider,
+            &Unrestricted,
+            &Unrestricted,
+            &config,
+            "go",
+            &tools,
+            TurnResume {
+                transcript: parked.transcript,
+                steps: parked.steps,
+                step_records: parked.step_records,
+                call_id: "call-1".to_owned(),
+                decision: Authorization::Allow,
+            },
+        )
+        .await
+        .map_err(|_| "approved parked call did not resume")?;
+        if resumed.text != "finished" || executions.load(Ordering::SeqCst) != 1 {
+            return Err(format!(
+                "resume result {:?}, executions {}",
+                resumed.text,
+                executions.load(Ordering::SeqCst)
+            )
+            .into());
+        }
+
+        let duplicate = hub.respond_to_approval(Response {
+            decision: Some("approve"),
+            call: Some("call-1"),
+            thread: Some(THREAD),
+            run: Some("run-1"),
+            ..Response::default()
+        })?;
+        if duplicate != json!({"accepted": false, "reason": "not_pending"}) {
+            return Err(format!("duplicate approval after execution: {duplicate}").into());
+        }
+        if executions.load(Ordering::SeqCst) != 1 {
+            return Err("duplicate approval caused another tool execution".into());
+        }
+        Ok(())
+    }
+    .await;
+    hub.close()?;
+    outcome
 }
 
 const WAIT: Duration = Duration::from_secs(5);

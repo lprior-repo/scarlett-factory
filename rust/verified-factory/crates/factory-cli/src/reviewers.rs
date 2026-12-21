@@ -212,6 +212,16 @@ fn fnv1a_64_workspace(files: &BTreeMap<String, String>) -> String {
     format!("{h:016x}")
 }
 
+pub async fn workspace_evidence_digest() -> Result<String, Vec<String>> {
+    let paths: std::collections::BTreeSet<_> = ReviewerRole::specialist_panel()
+        .into_iter()
+        .flat_map(|role| role.scope_files().iter().copied())
+        .collect();
+    let paths: Vec<_> = paths.into_iter().collect();
+    let files = read_scope(&paths).await?;
+    Ok(fnv1a_64_workspace(&files))
+}
+
 /// Layer A: Deterministic static validation for each specialist reviewer (Subagents 11–19).
 fn run_deterministic_audit(
     role: ReviewerRole,
