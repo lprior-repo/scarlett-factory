@@ -12,6 +12,7 @@ async fn mounted_stored_workflow_crud_round_trips_and_filters_definitions() -> T
     let original = json!({
         "id": "mounted-crud-workflow",
         "description": "Initial stored workflow",
+        "authorId": "alice",
         "inputSchema": {"type": "object", "properties": {"prompt": {"type": "string"}}},
         "outputSchema": {"type": "object", "properties": {"text": {"type": "string"}}},
         "graph": [{"type": "sleep", "id": "pause", "duration": 1}]
@@ -36,6 +37,7 @@ async fn mounted_stored_workflow_crud_round_trips_and_filters_definitions() -> T
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["id"], "mounted-crud-workflow");
     assert_eq!(detail["description"], "Initial stored workflow");
+    assert_eq!(detail["authorId"], "alice");
     assert_eq!(detail["status"], "active");
     assert_eq!(
         detail["inputSchema"]["properties"]["prompt"]["type"],
@@ -60,6 +62,18 @@ async fn mounted_stored_workflow_crud_round_trips_and_filters_definitions() -> T
         body["workflows"][0]["description"],
         "Initial stored workflow"
     );
+    let (status, by_author) = send(
+        &router,
+        Method::GET,
+        "/api/stored/workflows?authorId=alice",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(by_author["total"], 1);
+    assert_eq!(by_author["workflows"][0]["id"], "mounted-crud-workflow");
+    assert_eq!(by_author["workflows"][0]["authorId"], "alice");
+
     let (status, explicitly_empty) = send(
         &router,
         Method::GET,
@@ -112,7 +126,7 @@ async fn mounted_stored_workflow_crud_round_trips_and_filters_definitions() -> T
         detail["graph"],
         json!([{"type": "sleep", "id": "pause", "duration": 2}])
     );
-    assert!(detail.get("authorId").is_none());
+    assert_eq!(detail["authorId"], "alice");
 
     let (status, body) = send(&router, Method::GET, "/api/stored/workflows", None).await?;
     assert_eq!(status, StatusCode::OK);
@@ -192,7 +206,7 @@ async fn workflow_bundle_rolls_back_dependencies_when_root_write_fails() -> Test
     let path = "/api/stored/workflows";
     let (status, initial) = send(&router, Method::GET, path, None).await?;
     assert_eq!(status, StatusCode::OK, "{initial}");
-    sqlx::query("ALTER TABLE mastra_workflow_definitions ADD CONSTRAINT reject_root CHECK (id <> 'rejected-root')")
+    sqlx::query("ALTER TABLE scarlett_workflow_definitions ADD CONSTRAINT reject_root CHECK (id <> 'rejected-root')")
         .execute(&fx.pool).await?;
     let mut root = json!({
         "id":"rejected-root",

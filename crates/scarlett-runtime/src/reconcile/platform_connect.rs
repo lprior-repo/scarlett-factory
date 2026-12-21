@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use url::Url;
 
-pub const CONNECT_PROXY_TOKEN: &str = "mastra-connect";
+pub const CONNECT_PROXY_TOKEN: &str = "scarlett-connect";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HeaderList(BTreeMap<String, String>);
@@ -297,7 +297,7 @@ pub fn format_platform_log(record: &PlatformLogRecord) -> Result<String, serde_j
         format!(" {}", serde_json::to_string(&Value::Object(fields))?)
     };
     Ok(format!(
-        "[Mastra Factory] {} {}{}\n",
+        "[Scarlett Factory] {} {}{}\n",
         record.level.as_str(),
         record.message,
         metadata

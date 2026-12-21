@@ -21,7 +21,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 async fn seed_run(pool: &PgPool, workflow: &str, run_id: &str) -> Result<(), sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO public.mastra_workflow_runs
+        r#"INSERT INTO public.scarlett_workflow_runs
           (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq",
            "startStateSeq", "stateShared", "stateSeq", "statePatchCount", "statePatchBytes",
            "stateBytes", "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
@@ -45,7 +45,7 @@ async fn seed_step(
     result: Value,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO public.mastra_workflow_run_entries \
+        "INSERT INTO public.scarlett_workflow_run_entries \
          (workflow_name, run_id, seq, kind, step_id, payload) VALUES ($1, $2, $3, 'step', $4, $5)",
     )
     .bind(workflow)
@@ -55,7 +55,7 @@ async fn seed_step(
     .bind(Json(result))
     .execute(pool)
     .await?;
-    sqlx::query("UPDATE public.mastra_workflow_runs SET \"lastSeq\" = $3 WHERE workflow_name = $1 AND run_id = $2")
+    sqlx::query("UPDATE public.scarlett_workflow_runs SET \"lastSeq\" = $3 WHERE workflow_name = $1 AND run_id = $2")
         .bind(workflow)
         .bind(run_id)
         .bind(seq)
@@ -66,13 +66,13 @@ async fn seed_step(
 
 async fn clear_run(pool: &PgPool, workflow: &str, run_id: &str) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "DELETE FROM public.mastra_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2",
+        "DELETE FROM public.scarlett_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2",
     )
     .bind(workflow)
     .bind(run_id)
     .execute(pool)
     .await?;
-    sqlx::query("DELETE FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
+    sqlx::query("DELETE FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
         .bind(workflow)
         .bind(run_id)
         .execute(pool)
@@ -120,7 +120,7 @@ async fn step(
     step_id: &str,
 ) -> Result<Option<Value>, sqlx::Error> {
     let row = sqlx::query(
-        "SELECT payload FROM public.mastra_workflow_run_entries \
+        "SELECT payload FROM public.scarlett_workflow_run_entries \
          WHERE workflow_name = $1 AND run_id = $2 AND kind = 'step' AND step_id = $3 \
          ORDER BY seq DESC LIMIT 1",
     )
@@ -274,6 +274,17 @@ async fn missing_run_and_predecessor_claim_have_exact_guard_semantics() -> Resul
     )
     .await?;
     assert!(append.is_some());
+    let target = step(&pool, &workflow, &run_id, "target")
+        .await?
+        .ok_or("target step missing after guarded append")?;
+    assert_eq!(
+        target.pointer("/status"),
+        Some(&Value::String("running".to_owned()))
+    );
+    assert_eq!(
+        target.pointer("/metadata/startedBy"),
+        Some(&Value::String("next-event".to_owned()))
+    );
     let predecessor = step(&pool, &workflow, &run_id, "previous").await?;
     assert_eq!(
         predecessor.and_then(|value| value.pointer("/metadata/__continuationStarted").cloned()),
@@ -326,7 +337,7 @@ async fn completed_delivery_returns_stored_result_context_and_snapshot()
         }
         other => return Err(format!("expected completed conflict, got {other:?}").into()),
     }
-    let last_seq = sqlx::query_scalar::<_, i32>("SELECT \"lastSeq\" FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
+    let last_seq = sqlx::query_scalar::<_, i32>("SELECT \"lastSeq\" FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
         .bind(&workflow).bind(&run_id).fetch_one(&pool).await?;
     assert_eq!(last_seq, 1);
     clear_run(&pool, &workflow, &run_id).await?;
@@ -342,7 +353,7 @@ async fn prune_only_preserves_context_and_state_and_conflict_rolls_back()
     let (workflow, run_id) = unique_run();
     seed_run(&pool, &workflow, &run_id).await?;
     seed_step(&pool, &workflow, &run_id, "target", 1, json!({"status":"success", "output":{"stored":true}, "metadata":{"startedBy":"same-event","old":true}})).await?;
-    let before = sqlx::query("SELECT header, \"lastSeq\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \"stateBytes\" FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
+    let before = sqlx::query("SELECT header, \"lastSeq\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \"stateBytes\" FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
         .bind(&workflow).bind(&run_id).fetch_one(&pool).await?;
     let state = json!({"mutate":true});
     let context = Map::from_iter([("mutate".to_owned(), Value::Bool(true))]);
@@ -368,7 +379,7 @@ async fn prune_only_preserves_context_and_state_and_conflict_rolls_back()
             .await?
             .is_some()
     );
-    let after = sqlx::query("SELECT header, \"lastSeq\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \"stateBytes\" FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
+    let after = sqlx::query("SELECT header, \"lastSeq\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \"stateBytes\" FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
         .bind(&workflow).bind(&run_id).fetch_one(&pool).await?;
     let before_header: Json<Value> = before.try_get("header")?;
     let after_header: Json<Value> = after.try_get("header")?;
@@ -413,11 +424,11 @@ async fn prune_only_preserves_context_and_state_and_conflict_rolls_back()
     assert!(
         matches!(stale, Err(WorkflowGuardedAppendError::Conflict(conflict)) if conflict.reason == WorkflowStepConflictReason::Stale)
     );
-    let after_conflict = sqlx::query_scalar::<_, i32>("SELECT \"lastSeq\" FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
+    let after_conflict = sqlx::query_scalar::<_, i32>("SELECT \"lastSeq\" FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
         .bind(&workflow).bind(&run_id).fetch_one(&pool).await?;
     assert_eq!(after_conflict, after.try_get::<i32, _>("lastSeq")?);
     let collision = after_conflict - 1;
-    sqlx::query("UPDATE public.mastra_workflow_runs SET \"lastSeq\" = $3 WHERE workflow_name = $1 AND run_id = $2")
+    sqlx::query("UPDATE public.scarlett_workflow_runs SET \"lastSeq\" = $3 WHERE workflow_name = $1 AND run_id = $2")
         .bind(&workflow).bind(&run_id).bind(collision).execute(&pool).await?;
     let mut retry_steps = Map::new();
     retry_steps.insert(
@@ -435,7 +446,7 @@ async fn prune_only_preserves_context_and_state_and_conflict_rolls_back()
     )
     .await;
     assert!(matches!(failed, Err(WorkflowGuardedAppendError::Append(_))));
-    let rolled_back_seq = sqlx::query_scalar::<_, i32>("SELECT \"lastSeq\" FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
+    let rolled_back_seq = sqlx::query_scalar::<_, i32>("SELECT \"lastSeq\" FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
         .bind(&workflow).bind(&run_id).fetch_one(&pool).await?;
     assert_eq!(rolled_back_seq, collision);
     assert!(step(&pool, &workflow, &run_id, "retry").await?.is_none());

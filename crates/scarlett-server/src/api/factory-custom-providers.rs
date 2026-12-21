@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc};
 
 use axum::Extension;
 use axum::body::to_bytes;
@@ -10,6 +10,7 @@ use rig_reqwest::reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 
 use super::factory_catalog_custom_reads::url_problem;
+use super::factory_catalog_routes::{CustomProviders, custom_providers_unavailable};
 use super::factory_sandbox_env_input::{DecryptError, EncryptError, SecretKey};
 use super::{ProjectReads, native_json};
 
@@ -40,15 +41,15 @@ fn reserved_id(id: &str) -> bool {
             | "github-copilot"
             | "google-vertex"
             | "kimi-for-coding"
-            | "mastra"
-            | "mastra-gateway"
-            | "mastracode"
+            | "scarlett"
+            | "scarlett-gateway"
+            | "scarlettcode"
             | "openai-codex"
     ) || BUILT_IN_PROVIDERS.lines().any(|built_in| built_in == id)
 }
 
 pub(super) fn hosted_on_platform() -> bool {
-    std::env::var("MASTRA_DEPLOYMENT_ID").is_ok_and(|id| !id.trim().is_empty())
+    crate::launch_environment::var("SCARLETT_DEPLOYMENT_ID").is_some_and(|id| !id.trim().is_empty())
 }
 
 pub(super) struct TurnProvider {
@@ -165,6 +166,7 @@ pub(super) fn unauthorized(request: &Request) -> Response {
 
 pub(super) async fn save(
     Extension(storage): Extension<ProjectReads>,
+    Extension(domain): Extension<Arc<CustomProviders>>,
     request: Request,
 ) -> Response {
     if !super::factory_request_gate::local_request(&request) {
@@ -203,6 +205,9 @@ pub(super) async fn save(
                 "message": format!("\"{}\" is reserved for a built-in provider. Choose another name.", draft.name),
             }),
         );
+    }
+    if !domain.initialize_model_catalog().await {
+        return custom_providers_unavailable(&parts.headers);
     }
     let verified = if draft.check {
         let client = &storage.provider_check_client;
@@ -252,11 +257,15 @@ fn save_error(error: persist::SaveError, headers: &axum::http::HeaderMap) -> Res
 
 pub(super) async fn remove(
     Extension(storage): Extension<ProjectReads>,
+    Extension(domain): Extension<Arc<CustomProviders>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
     if !super::factory_request_gate::local_request(&request) {
         return unauthorized(&request);
+    }
+    if !domain.initialize_model_catalog().await {
+        return custom_providers_unavailable(request.headers());
     }
     let id = match path {
         Ok(Path(id)) => id,

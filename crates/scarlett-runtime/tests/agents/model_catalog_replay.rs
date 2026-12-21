@@ -8,9 +8,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use scarlett_runtime::agents::model_catalog::{
-    Access, CatalogError, CatalogPorts, CustomProviderRecord, GatewayModel, Mode, ModelEntry,
-    StoredCredential, TenantCredential, TenantRecord, TenantScope, build_model_catalog,
-    build_provider_access,
+    Access, CatalogError, CatalogPorts, CustomProviderRecord, Mode, ModelEntry, StoredCredential,
+    TenantCredential, TenantRecord, TenantScope, build_model_catalog, build_provider_access,
 };
 use serde_json::{Value, json};
 
@@ -21,7 +20,6 @@ struct World {
     oauth: Vec<String>,
     direct: BTreeMap<String, StoredCredential>,
     stored_api_key: Vec<String>,
-    gateway_key: Option<String>,
     reasoning: BTreeMap<String, Value>,
     custom: Vec<CustomProviderRecord>,
 }
@@ -94,7 +92,6 @@ fn world_of(input: &Value) -> World {
         oauth: strings(&auth["oauth"]),
         direct,
         stored_api_key: strings(&auth["storedApiKey"]),
-        gateway_key: opt_text(input, "gatewayKey"),
         reasoning,
         custom,
     }
@@ -104,9 +101,6 @@ impl CatalogPorts for World {
     fn available_models(&self) -> Result<Vec<ModelEntry>, CatalogError> {
         Ok(self.models.clone())
     }
-    fn gateway_models(&self) -> Result<Vec<GatewayModel>, CatalogError> {
-        Err(CatalogError("gateway fetch not captured".to_owned()))
-    }
     fn stored_credential(&self, provider_id: &str) -> Option<StoredCredential> {
         if self.oauth.iter().any(|id| id == provider_id) {
             return Some(StoredCredential::OAuth);
@@ -115,9 +109,6 @@ impl CatalogPorts for World {
     }
     fn has_stored_api_key(&self, provider: &str) -> bool {
         self.stored_api_key.iter().any(|p| p == provider)
-    }
-    fn gateway_api_key(&self) -> Option<String> {
-        self.gateway_key.clone()
     }
     fn reasoning_options(&self, model_id: &str) -> Option<Value> {
         self.reasoning.get(model_id).cloned()

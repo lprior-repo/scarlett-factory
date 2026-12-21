@@ -10,7 +10,7 @@ use crate::turn::controller_chat::CancelFlag;
 use crate::turn::http_provider::openai_endpoint;
 use crate::turn::http_transport::{HttpTransport, ResponseBody, TransportError};
 use crate::turn::provider::WireRequest;
-use crate::turn::provider_endpoint::{anthropic_title_user_agent, provider_http};
+use crate::turn::provider_endpoint::provider_http;
 use crate::turn::responses_wire::output_text;
 use crate::turn::rig_boundary::{Exchange, Speaker, Turn, anthropic_unary, responses_body};
 use crate::turn::turn_wire::WireKind;
@@ -33,11 +33,6 @@ impl ControllerTitle {
         let mut request = title_request(provider, model, api_key, transcript)?;
         let http = provider_http(provider, &mut request)
             .ok_or_else(|| FactoryError::new("missing title credential"))??;
-        if matches!(provider, WireKind::Anthropic) {
-            request
-                .headers
-                .insert("user-agent".into(), anthropic_title_user_agent());
-        }
         let body = send_json(&http, &request).await?;
         reject_error_envelope(&body)?;
         Ok(personal_title(provider, &body))

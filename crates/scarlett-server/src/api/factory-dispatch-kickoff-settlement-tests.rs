@@ -417,7 +417,7 @@ async fn kickoff_settlement_does_not_relaunch_an_open_attempt_with_unknown_outco
     let (_stop, shutdown) = tokio::sync::watch::channel(false);
     let effects = Effects {
         runtime: Runtime::new(fixture.pool.clone(), shutdown),
-        storage: crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
+        storage: crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
             &fixture._database.url(),
         ),
         feed: Default::default(),
@@ -813,7 +813,7 @@ async fn flag_off_recovery_parks_original_telemetry_until_enabled_startup() -> T
         .await?
     );
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.mastra_ai_spans")
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.scarlett_ai_spans")
             .fetch_one(&fixture.pool)
             .await?,
         0
@@ -849,7 +849,7 @@ async fn flag_off_recovery_parks_original_telemetry_until_enabled_startup() -> T
     let spans: Vec<(String, i64, i64)> = sqlx::query_as(
         r#"SELECT "spanType", (extract(epoch FROM "startedAtZ")*1000)::bigint,
                (extract(epoch FROM "endedAtZ")*1000)::bigint
-           FROM public.mastra_ai_spans ORDER BY "parentSpanId" NULLS FIRST"#,
+           FROM public.scarlett_ai_spans ORDER BY "parentSpanId" NULLS FIRST"#,
     )
     .fetch_all(&fixture.pool)
     .await?;
@@ -869,10 +869,10 @@ async fn flag_off_recovery_parks_original_telemetry_until_enabled_startup() -> T
     assert_eq!(
         metrics,
         [
-            ("mastra_model_input_cache_read_tokens".to_owned(), 5),
-            ("mastra_model_output_reasoning_tokens".to_owned(), 2),
-            ("mastra_model_total_input_tokens".to_owned(), 13),
-            ("mastra_model_total_output_tokens".to_owned(), 7)
+            ("scarlett_model_input_cache_read_tokens".to_owned(), 5),
+            ("scarlett_model_output_reasoning_tokens".to_owned(), 2),
+            ("scarlett_model_total_input_tokens".to_owned(), 13),
+            ("scarlett_model_total_output_tokens".to_owned(), 7)
         ]
     );
     assert_eq!(telemetry_settlement::drain(&fixture.pool).await?, 0);

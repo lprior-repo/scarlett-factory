@@ -139,7 +139,7 @@ button:disabled { opacity: .55; }
 .create-board-phases > li { border: 1px solid var(--rule); border-radius: .6rem; padding: 1rem; }
 .create-board-form button { justify-self: start; }
 .create-board-actions, .overview-range { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
-.overview > section { margin-block: 1.5rem; overflow-x: auto; }
+.overview > section { margin-block: 1.5rem; overflow-x: auto; min-width: 0; }
 .overview-table { border-collapse: collapse; }
 .overview-table caption, .overview-table th, .overview-table td {
   padding: .35rem .6rem;
@@ -477,15 +477,27 @@ button:disabled { opacity: .55; }
 .operations-status.good { color: var(--success, var(--primary)); }
 .operations-list, .operations-links { display: grid; gap: 8px; padding-inline-start: 20px; }
 .operations-list code { overflow-wrap: anywhere; }
-.operations-table-wrap { overflow-x: auto; }
+.operations-table-wrap { max-inline-size: 100%; overflow-x: auto; }
+.operations-inline-list { overflow-wrap: anywhere; }
+.overview-range input { min-inline-size: 0; }
 .operations-usage { min-width: 42rem; }
 .operations-outcomes { overflow-x: auto; }
 .operations-outcome-tiles { margin-block-end: 16px; }
+.operations-stage-table { min-width: 46rem; }
+.overview-range input[type="date"] { min-width: 0; }
+.overview-range button { min-height: 2.5rem; }
 @media (max-width: 550px) {
+  .overview-range { align-items: stretch; }
+  .overview-range .range-caption { flex-basis: 100%; }
+  .overview-range label { align-self: center; }
+  .overview-range input[type="date"] { width: min(100%, 11rem); }
   .operations-header { align-items: flex-start; }
   .operations-header .connection { order: 1; margin-inline-start: 0; }
   .operations-header button { order: 2; }
   .operations-card { padding: 12px; }
+  .overview-range { min-width: 0; }
+  .overview-range input { flex: 1 1 8rem; width: 100%; }
+  .metrics-tiles > div { padding-inline: 12px; }
 }
 
 .flow-snapshot-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }

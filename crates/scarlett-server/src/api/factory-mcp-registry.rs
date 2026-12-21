@@ -4,13 +4,13 @@ use super::{
     launch_environment, native_json,
 };
 
-const ID: &str = "mastra";
+const ID: &str = "scarlett";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub(in crate::units) struct Hosted(Arc<Server>);
 
 fn test_emit() -> bool {
-    launch_environment::var("MASTRA_DEV").as_deref() == Some("true")
+    launch_environment::var("SCARLETT_DEV").as_deref() == Some("true")
 }
 
 fn missing_tool(name: &str, headers: &HeaderMap) -> Response {
@@ -50,7 +50,7 @@ impl Hosted {
     }
 
     pub(in crate::units) fn info(&self) -> Value {
-        json!({"id":ID,"name":"Mastra","version_detail":{"version":VERSION,"release_date":self.0.release_date,"is_latest":true},"transports":["streamable-http"]})
+        json!({"id":ID,"name":"Scarlett","version_detail":{"version":VERSION,"release_date":self.0.release_date,"is_latest":true},"transports":["streamable-http"]})
     }
 
     pub(in crate::units) fn detail(&self, request: &Request) -> Response {

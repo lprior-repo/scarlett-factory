@@ -118,7 +118,7 @@ fn write_array(out: &mut String, items: &[Map<String, Value>]) {
 }
 
 async fn items(storage: &ProjectReads, query: &str) -> Result<String, ListedError> {
-    let cursors = decode_cursor(query_param(query, "cursor").as_deref())?;
+    let cursors = decode_cursor_query(query)?;
     let config = super::factory_intake_config::get_config(
         &storage.pool,
         "local",
@@ -232,6 +232,16 @@ fn js_truthy(value: Option<&Value>) -> bool {
         Some(Value::String(text)) => !text.is_empty(),
         Some(Value::Array(_)) | Some(Value::Object(_)) => true,
     }
+}
+
+fn decode_cursor_query(query: &str) -> Result<BTreeMap<String, String>, ListedError> {
+    let mut values = form_urlencoded::parse(query.as_bytes())
+        .filter_map(|(name, value)| (name == "cursor").then_some(value));
+    let cursor = values.next().map(|value| value.into_owned());
+    if values.next().is_some() {
+        return Err(ListedError::Cursor);
+    }
+    decode_cursor(cursor.as_deref())
 }
 
 fn decode_cursor(raw: Option<&str>) -> Result<BTreeMap<String, String>, ListedError> {

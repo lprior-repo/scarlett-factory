@@ -23,9 +23,24 @@ pub use crate::turn::controller_rows::{AuthenticatedTurn, AuthorId};
 const CONTROLLER_REQUEST_TOKEN_BUDGET: usize = 131_072;
 const REQUEST_BYTES_PER_ESTIMATED_TOKEN: usize = 3;
 
-fn remaining_request_budget(remaining_tokens: usize, serialized_bytes: usize) -> Option<usize> {
-    let estimated_tokens = serialized_bytes.div_ceil(REQUEST_BYTES_PER_ESTIMATED_TOKEN);
-    remaining_tokens.checked_sub(estimated_tokens)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RequestBudget {
+    pub remaining_tokens: usize,
+    pub remaining_rounds: usize,
+}
+
+impl RequestBudget {
+    #[must_use]
+    pub fn after_request(self, request_tokens: usize) -> Option<Self> {
+        Some(Self {
+            remaining_tokens: self.remaining_tokens.checked_sub(request_tokens)?,
+            remaining_rounds: self.remaining_rounds.checked_sub(1)?,
+        })
+    }
+}
+
+fn estimated_request_tokens(serialized_bytes: usize) -> usize {
+    serialized_bytes.div_ceil(REQUEST_BYTES_PER_ESTIMATED_TOKEN)
 }
 
 pub trait IdSource {
@@ -48,6 +63,10 @@ pub enum ApprovalDecision {
 }
 
 pub trait ApprovalGate {
+    fn arm(&mut self, _call_id: &str, _name: &str, _args: &Value) -> Result<(), FactoryError> {
+        Ok(())
+    }
+
     fn decide(
         &mut self,
         call_id: &str,
@@ -63,6 +82,15 @@ struct CallDone {
 
 pub trait RowSink {
     fn save(&mut self, rows: &[Value]) -> Result<(), FactoryError>;
+
+    fn reserve_request(
+        &mut self,
+        _logical_turn_id: &str,
+        current: RequestBudget,
+        request_tokens: usize,
+    ) -> Result<Option<RequestBudget>, FactoryError> {
+        Ok(current.after_request(request_tokens))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +98,7 @@ pub struct TurnConfig {
     pub model: String,
     pub provider: String,
     pub instructions: String,
+    pub logical_turn_id: String,
     pub thread_id: String,
     pub resource_id: String,
     pub tools: Vec<Value>,
@@ -208,6 +237,13 @@ impl StepFailure {
         }
     }
 
+    fn request_budget(error: FactoryError) -> Self {
+        Self {
+            name: "RequestBudgetError",
+            error,
+        }
+    }
+
     fn arguments(error: FactoryError) -> Self {
         Self {
             name: "ToolArgumentsError",
@@ -249,13 +285,14 @@ struct Turn<'a, 'sink> {
 
 enum ControllerEnd {
     Finish(&'static str),
+    BudgetExhausted,
     Detached,
 }
 
 struct ControllerRounds<'turn, 'a, 'sink> {
     turn: &'turn mut Turn<'a, 'sink>,
     chat: Vec<Value>,
-    remaining: usize,
+    remaining: RequestBudget,
     request: Value,
 }
 
@@ -283,10 +320,19 @@ fn controller_round(
     state.request["messages"] = Value::Array(std::mem::take(&mut state.chat));
     let serialized_bytes = crate::turn::thread_history::serialized_size(&state.request)
         .map_err(ControllerRoundError::Direct)?;
-    let Some(remaining) = remaining_request_budget(state.remaining, serialized_bytes) else {
-        return Ok(RoundControl::Break(ControllerEnd::Finish(
-            "budget_exhausted",
-        )));
+    let request_tokens = estimated_request_tokens(serialized_bytes);
+    let Some(remaining) = state
+        .turn
+        .deps
+        .sink
+        .reserve_request(
+            &state.turn.config.logical_turn_id,
+            state.remaining,
+            request_tokens,
+        )
+        .map_err(|error| ControllerRoundError::Persist(StepFailure::request_budget(error)))?
+    else {
+        return Ok(RoundControl::Break(ControllerEnd::BudgetExhausted));
     };
     state.remaining = remaining;
     let reply = state
@@ -356,6 +402,12 @@ impl Turn<'_, '_> {
         text: &str,
         authenticated: Option<AuthenticatedTurn<'_>>,
     ) -> Result<Vec<Value>, FactoryError> {
+        if self.config.logical_turn_id.is_empty()
+            || self.config.logical_turn_id.len() > 256
+            || self.config.logical_turn_id.contains('\0')
+        {
+            return Err(FactoryError::new("controller logical turn id is invalid"));
+        }
         self.start_user(text, authenticated);
         let mut chat = vec![json!({"role": "system", "content": self.config.instructions})];
         chat.extend(self.deps.history.prompt_messages()?);
@@ -365,7 +417,10 @@ impl Turn<'_, '_> {
             request: build_chat_request(&self.config.model, &[], &self.config.tools),
             turn: &mut self,
             chat,
-            remaining: CONTROLLER_REQUEST_TOKEN_BUDGET,
+            remaining: RequestBudget {
+                remaining_tokens: CONTROLLER_REQUEST_TOKEN_BUDGET,
+                remaining_rounds: max_steps,
+            },
         };
         let authenticated = authenticated.is_some();
         let result = futures_executor::block_on(round_driver::drive(&mut rounds, max_steps));
@@ -376,7 +431,9 @@ impl Turn<'_, '_> {
             Err(ControllerRoundError::Direct(error)) => return Err(error),
             Ok(exit) => match exit {
                 Some(ControllerEnd::Finish(reason)) => reason,
+                Some(ControllerEnd::BudgetExhausted) => "budget_exhausted",
                 Some(ControllerEnd::Detached) => {
+                    rounds.turn.close_open();
                     rounds.turn.persist_rows(authenticated)?;
                     return Ok(std::mem::take(&mut rounds.turn.rows));
                 }
@@ -610,8 +667,22 @@ impl Turn<'_, '_> {
         let mut wire_calls = Vec::with_capacity(ready.len());
         let mut tool_rows = Vec::with_capacity(ready.len());
         for (index, call) in ready.iter().enumerate() {
-            let Some(done) = self.run_call(&thread, mid, base + index, call, &now)? else {
-                return Ok(Next::Detached);
+            let done = match self.run_call(&thread, mid, base + index, call, &now) {
+                Ok(Some(done)) => done,
+                Ok(None) => {
+                    if !stored_parts.is_empty() {
+                        let content = (!text.is_empty()).then_some(text);
+                        self.store_step(mid, &now, stored_parts, content, base + wire_calls.len());
+                    }
+                    return Ok(Next::Detached);
+                }
+                Err(failure) => {
+                    if !stored_parts.is_empty() && !self.cancelled() {
+                        let content = (!text.is_empty()).then_some(text);
+                        self.store_step(mid, &now, stored_parts, content, base + wire_calls.len());
+                    }
+                    return Err(failure);
+                }
             };
             stored_parts.push(done.stored);
             wire_calls.push(json!({
@@ -689,7 +760,7 @@ impl Turn<'_, '_> {
         let metadata = json!({
             "modelId": self.config.model,
             "provider": self.config.provider,
-            "mastra": {"responseBoundary": true},
+            "scarlett": {"responseBoundary": true},
         });
         self.rows.push(stored_assistant(
             mid,
@@ -846,6 +917,10 @@ impl Turn<'_, '_> {
                 .run_approved(thread, mid, index, call, now, false)
                 .map(Some);
         }
+        self.deps
+            .approval
+            .arm(&call.id, &call.name, &call.args)
+            .map_err(StepFailure::approval)?;
         (self.emit)(json!({
             "type": "tool_approval_required",
             "threadId": thread,

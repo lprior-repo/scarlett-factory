@@ -99,7 +99,7 @@ pub(super) async fn handle(
     if !local {
         return Ok((
             StatusCode::NOT_IMPLEMENTED,
-            json!({"error": super::factory_mastra_api_observability::DOMAIN_UNAVAILABLE}),
+            json!({"error": super::factory_scarlett_api_observability::DOMAIN_UNAVAILABLE}),
         ));
     }
     let Some(Value::Object(root)) = body.as_ref() else {
@@ -283,7 +283,7 @@ fn build_rows_sql(plan: &RowsPlan) -> (String, Vec<Value>) {
     };
     let sql = format!(
         r#"WITH scoped_roots AS (
-        SELECT c.* FROM public.mastra_ai_spans c WHERE {COMPLETED_ROOTS_ALL_TIME} AND c."threadId" IS NOT NULL
+        SELECT c.* FROM public.scarlett_ai_spans c WHERE {COMPLETED_ROOTS_ALL_TIME} AND c."threadId" IS NOT NULL
     ), ranked AS (
         SELECT r.*,
           min(r."startedAt") OVER population AS "rowStartedAt",
@@ -391,7 +391,7 @@ fn build_legacy_sql(plan: &LegacyPlan) -> (String, Vec<Value>) {
     binds.push(json!(plan.page.limit + 1));
     let sql = format!(
         r#"WITH eligible_roots AS MATERIALIZED (
-      SELECT c.* FROM public.mastra_ai_spans c
+      SELECT c.* FROM public.scarlett_ai_spans c
       WHERE {COMPLETED_CURRENT_ROOTS_WHERE}
         AND c."threadId" IS NOT NULL AND ({trace_filter})
     ), thread_ids AS (

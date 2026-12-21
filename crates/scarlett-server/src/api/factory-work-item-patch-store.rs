@@ -1,10 +1,13 @@
+use axum::http::HeaderMap;
 use chrono::{SecondsFormat, Utc};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool, Row, types::Json};
 use thiserror::Error;
 
+use super::factory_audit_write;
 use super::factory_feed_events::bump_board_version;
 use super::factory_intake_registry::{RegistryError, registry};
+use super::factory_work_item_patch_input::FIELDS;
 use super::factory_work_item_card_update as card_update;
 use super::factory_work_item_parent::{self, Relation};
 use super::factory_work_item_patch_source::{self, json_changed, merge_metadata, text_changed};
@@ -18,6 +21,8 @@ pub(super) enum Error {
     Wire(#[from] CardWireError),
     #[error("work-item patch board registry failed: {0}")]
     Registry(#[from] RegistryError),
+    #[error("work-item patch audit write failed: {0}")]
+    Audit(#[from] factory_audit_write::Error),
     #[error("work-item patch state is invalid: {0}")]
     InvalidState(&'static str),
 }
@@ -53,6 +58,7 @@ pub(super) async fn patch(
     id: &str,
     patch: &Map<String, Value>,
     expected: Option<(u64, u64)>,
+    headers: &HeaderMap,
 ) -> Result<Outcome, Error> {
     let assignment = if let Some(key) = patch.get("board").and_then(Value::as_str) {
         let row = sqlx::query(
@@ -330,10 +336,23 @@ pub(super) async fn patch(
     } else {
         card_wire(&board, &work, &sources)?
     };
-    tx.commit().await?;
+    let fields: Vec<_> = FIELDS
+        .into_iter()
+        .filter(|field| patch.contains_key(*field))
+        .collect();
+    let event = factory_audit_write::Event {
+        org,
+        actor: org,
+        project: project.as_str(),
+        action: "factory.work_item.updated",
+        targets: json!([{"type":"work_item", "id":item["id"], "name":item["title"]}]),
+        metadata: json!({"fields":fields}),
+    };
+    factory_audit_write::record_tx(&mut *tx, event, headers).await?;
     if changed {
-        bump_board_version(pool, org, &project).await?;
+        bump_board_version(&mut *tx, org, &project).await?;
     }
+    tx.commit().await?;
     Ok(Outcome::Updated {
         item,
         project,
@@ -514,7 +533,16 @@ mod tests {
             async move {
                 let mut fields = Map::new();
                 fields.insert("title".into(), json!(name));
-                patch(pool, "local", "local", CARD, &fields, Some(version)).await
+                patch(
+                    pool,
+                    "local",
+                    "local",
+                    CARD,
+                    &fields,
+                    Some(version),
+                    &HeaderMap::new(),
+                )
+                .await
             }
         };
         let (first, second) = tokio::join!(edit("A", (3, 3)), edit("B", (3, 3)));
@@ -540,11 +568,75 @@ mod tests {
         lab.finish().await
     }
 
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn board_version_bump_failure_rolls_back_patch_and_retry_succeeds()
+    -> Result<(), Box<dyn Error>> {
+        let Some(lab) = Lab::open("patch_board_version_rollback").await? else {
+            return Ok(());
+        };
+        seed(&lab.pool, "{}").await?;
+        let before = durable_state(&lab.pool).await?;
+        sqlx::query(
+            "CREATE FUNCTION reject_patch_board_version() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN RAISE EXCEPTION 'injected board-version failure'; END $$",
+        )
+        .execute(&lab.pool)
+        .await?;
+        sqlx::query(
+            "CREATE TRIGGER reject_patch_board_version BEFORE INSERT OR UPDATE
+             ON factory_board_versions FOR EACH ROW
+             EXECUTE FUNCTION reject_patch_board_version()",
+        )
+        .execute(&lab.pool)
+        .await?;
+        let mut fields = Map::new();
+        fields.insert("title".into(), json!("Failed attempt"));
+        assert!(patch(&lab.pool, "local", "lewis", CARD, &fields, None, &HeaderMap::new())
+            .await
+            .is_err());
+        assert_eq!(durable_state(&lab.pool).await?, before);
+        sqlx::query("DROP TRIGGER reject_patch_board_version ON factory_board_versions")
+            .execute(&lab.pool)
+            .await?;
+        sqlx::query("DROP FUNCTION reject_patch_board_version()")
+            .execute(&lab.pool)
+            .await?;
+
+        fields.insert("title".into(), json!("Retried"));
+        assert!(matches!(
+            patch(
+                &lab.pool,
+                "local",
+                "lewis",
+                CARD,
+                &fields,
+                None,
+                &HeaderMap::new(),
+            )
+            .await?,
+            Outcome::Updated { changed: true, .. }
+        ));
+        let persisted: (String, i64, i64, i64) = sqlx::query_as(
+            "SELECT w.title, b.revision::bigint, w.revision::bigint,
+                    (SELECT count(*) FROM factory_board_versions v
+                     WHERE v.org_id = b.org_id AND v.factory_project_id = b.factory_project_id)
+             FROM factory_board_items b
+             JOIN factory_work_items w ON w.id::text = b.work_item_id
+             WHERE b.id = $1::uuid",
+        )
+        .bind(CARD)
+        .fetch_one(&lab.pool)
+        .await?;
+        assert_eq!(persisted, ("Retried".to_owned(), 4, 4, 1));
+        lab.finish().await
+    }
+
     async fn patch_sessions(pool: &PgPool, sessions: Value) -> Result<Outcome, Box<dyn Error>> {
         let Value::Object(map) = json!({"sessions": sessions}) else {
             return Err("patch must be a JSON object".into());
         };
-        Ok(patch(pool, "local", "lewis", CARD, &map, None).await?)
+        Ok(patch(pool, "local", "lewis", CARD, &map, None, &HeaderMap::new()).await?)
     }
 
     #[tokio::test]

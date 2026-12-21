@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn mounted_send_tool_approval_executes_a_persisted_tool_once() -> TestResult {
-    use crate::units::factory_mastra_api_agent_generate::ProviderEndpointOverride;
+    use crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride;
     use axum::{Json, routing::post};
 
     let fx = fixture().await?;
@@ -92,7 +92,7 @@ async fn mounted_send_tool_approval_executes_a_persisted_tool_once() -> TestResu
     assert!(initial.contains("tool-call-approval"), "{initial}");
     assert!(!initial.contains("tool-result"), "{initial}");
     let absent = sqlx::query_scalar::<_, String>(
-        r#"SELECT "value"::text FROM mastra_thread_state WHERE "threadId"=$1 AND "type"='task'"#,
+        r#"SELECT "value"::text FROM scarlett_thread_state WHERE "threadId"=$1 AND "type"='task'"#,
     )
     .bind(thread_id)
     .fetch_optional(&fx.pool)
@@ -145,7 +145,7 @@ async fn mounted_send_tool_approval_executes_a_persisted_tool_once() -> TestResu
     timeout(Duration::from_secs(5), resumed).await?;
 
     let persisted = sqlx::query_scalar::<_, String>(
-        r#"SELECT "value"::text FROM mastra_thread_state WHERE "threadId"=$1 AND "type"='task'"#,
+        r#"SELECT "value"::text FROM scarlett_thread_state WHERE "threadId"=$1 AND "type"='task'"#,
     )
     .bind(thread_id)
     .fetch_optional(&fx.pool)

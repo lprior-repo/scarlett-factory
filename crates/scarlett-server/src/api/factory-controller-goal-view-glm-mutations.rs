@@ -13,27 +13,27 @@ use super::GOAL_STATE_TYPE;
 use crate::units::hono_decode_component;
 
 const WRITE_GOAL_SQL: &str = r#"WITH owner AS (
-    SELECT id FROM mastra_threads WHERE id = $1 AND "resourceId" = $2 FOR KEY SHARE
+    SELECT id FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2 FOR KEY SHARE
 ), stamp AS (
     SELECT date_trunc('milliseconds', clock_timestamp()) AS at
 )
-INSERT INTO mastra_thread_state ("threadId", type, value, "createdAt", "updatedAt")
+INSERT INTO scarlett_thread_state ("threadId", type, value, "createdAt", "updatedAt")
 SELECT $1, $3, $4, stamp.at, stamp.at FROM owner, stamp
 ON CONFLICT ("threadId", type) DO UPDATE
 SET value = EXCLUDED.value, "updatedAt" = EXCLUDED."updatedAt"
 RETURNING value"#;
-const READ_GOAL_FOR_UPDATE_SQL: &str = r#"SELECT s.value FROM mastra_thread_state s
-JOIN mastra_threads t ON t.id = s."threadId" AND t."resourceId" = $2
+const READ_GOAL_FOR_UPDATE_SQL: &str = r#"SELECT s.value FROM scarlett_thread_state s
+JOIN scarlett_threads t ON t.id = s."threadId" AND t."resourceId" = $2
 WHERE s."threadId" = $1 AND s.type = $3 FOR UPDATE OF s"#;
-const UPDATE_GOAL_SQL: &str = r#"UPDATE mastra_thread_state s
+const UPDATE_GOAL_SQL: &str = r#"UPDATE scarlett_thread_state s
 SET value = $3, "updatedAt" = date_trunc('milliseconds', clock_timestamp())
-FROM mastra_threads t
+FROM scarlett_threads t
 WHERE s."threadId" = $1 AND t.id = s."threadId" AND t."resourceId" = $2 AND s.type = $4
 RETURNING s.value"#;
-const DELETE_GOAL_SQL: &str = r#"DELETE FROM mastra_thread_state s USING mastra_threads t
+const DELETE_GOAL_SQL: &str = r#"DELETE FROM scarlett_thread_state s USING scarlett_threads t
 WHERE s."threadId" = $1 AND t.id = s."threadId" AND t."resourceId" = $2 AND s.type = $3"#;
 
-pub(in crate::units::factory_mastra_api_agent_controller) async fn handle(
+pub(in crate::units::factory_scarlett_api_agent_controller) async fn handle(
     storage: &ProjectReads,
     registry: &Registry,
     controller_id: &str,
@@ -151,9 +151,9 @@ pub(in crate::units) fn validation_error(
         validate_field(
             fields,
             "maxRuns",
-            "number",
+            "positive integer",
             false,
-            Value::is_number,
+            valid_max_runs,
             &mut issues,
         );
     }
@@ -192,6 +192,10 @@ fn validate_field(
     if !is_valid(value) {
         issues.push(type_issue(field, expected, json_kind(value)));
     }
+}
+
+fn valid_max_runs(value: &Value) -> bool {
+    value.as_u64().is_some_and(|runs| runs > 0)
 }
 
 fn type_issue(field: &str, expected: &str, received: &str) -> Value {
@@ -238,9 +242,7 @@ pub(in crate::units) async fn set_goal(
     {
         goal.insert("judgeModelId".to_owned(), json!(model));
     }
-    if let Some(max_runs) = fields
-        .get("maxRuns")
-        .filter(|value| value.as_f64().is_some_and(|runs| runs > 0.0))
+    if let Some(max_runs) = fields.get("maxRuns").filter(|value| valid_max_runs(value))
     {
         goal.insert("maxRuns".to_owned(), max_runs.clone());
     }
@@ -271,23 +273,9 @@ pub(in crate::units) async fn update_goal(
         return Ok(None);
     };
     let fields = body.unwrap_or(&Value::Null);
-    let was_paused = goal.get("status").and_then(Value::as_str) == Some("paused");
-    if let Some(model) = fields.get("judgeModelId") {
-        goal["judgeModelId"] = model.clone();
-    }
-    if let Some(max_runs) = fields
-        .get("maxRuns")
-        .filter(|value| value.as_f64().is_some_and(|runs| runs > 0.0))
-    {
-        goal["maxRuns"] = max_runs.clone();
-    }
-    if let Some(status) = fields.get("status").and_then(Value::as_str) {
-        goal["status"] = json!(status);
-        if (status != "paused" || !was_paused)
-            && let Some(fields) = goal.as_object_mut()
-        {
-            fields.remove("pausedReason");
-        }
+    if !apply_goal_update(&mut goal, fields) {
+        transaction.commit().await?;
+        return Ok(Some(goal));
     }
     goal["updatedAt"] = json!(chrono::Utc::now().timestamp_millis());
     let updated = sqlx::query_scalar::<_, Value>(UPDATE_GOAL_SQL)
@@ -299,6 +287,36 @@ pub(in crate::units) async fn update_goal(
         .await?;
     transaction.commit().await?;
     Ok(updated)
+}
+
+fn apply_goal_update(goal: &mut Value, fields: &Value) -> bool {
+    let was_paused = goal.get("status").and_then(Value::as_str) == Some("paused");
+    let mut changed = false;
+    if let Some(model) = fields.get("judgeModelId")
+        && goal.get("judgeModelId") != Some(model)
+    {
+        goal["judgeModelId"] = model.clone();
+        changed = true;
+    }
+    if let Some(max_runs) = fields.get("maxRuns").filter(|value| valid_max_runs(value))
+        && goal.get("maxRuns") != Some(max_runs)
+    {
+        goal["maxRuns"] = max_runs.clone();
+        changed = true;
+    }
+    if let Some(status) = fields.get("status").and_then(Value::as_str) {
+        if goal.get("status").and_then(Value::as_str) != Some(status) {
+            goal["status"] = json!(status);
+            changed = true;
+        }
+        if (status != "paused" || !was_paused)
+            && let Some(fields) = goal.as_object_mut()
+            && fields.remove("pausedReason").is_some()
+        {
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn valid_goal(value: &Value) -> bool {
@@ -330,7 +348,7 @@ fn goal_response(goal: Value, headers: &HeaderMap) -> Response {
     native_json(StatusCode::OK, json!({"goal":api_goal(goal)}), headers)
 }
 
-fn api_goal(goal: Value) -> Value {
+pub(super) fn api_goal(goal: Value) -> Value {
     let Value::Object(mut fields) = goal else {
         return Value::Null;
     };
@@ -351,6 +369,62 @@ fn api_goal(goal: Value) -> Value {
         }
     }
     Value::Object(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::{HeaderMap, Method};
+    use serde_json::json;
+
+    use super::{apply_goal_update, validation_error};
+
+    #[test]
+    fn max_runs_must_be_positive_for_goal_set_and_update() {
+        let headers = HeaderMap::new();
+        for method in [Method::POST, Method::PUT] {
+            for max_runs in [json!(0), json!(-1), json!(0.5), json!(2.5)] {
+                let body = json!({"objective":"ship","maxRuns":max_runs});
+                let response = validation_error(method.clone(), Some(&body), &headers);
+                assert!(response.is_some());
+            }
+            let body = json!({"objective":"ship","maxRuns":1});
+            assert!(validation_error(method, Some(&body), &headers).is_none());
+        }
+    }
+
+    #[test]
+    fn identical_goal_fields_are_not_marked_changed() {
+        let mut goal = json!({
+            "objective":"ship",
+            "status":"active",
+            "runsUsed":0,
+            "startedAt":10,
+            "updatedAt":20,
+            "judgeModelId":"model-a",
+            "maxRuns":5
+        });
+        let before = goal.clone();
+        assert!(!apply_goal_update(
+            &mut goal,
+            &json!({"judgeModelId":"model-a","maxRuns":5,"status":"active"})
+        ));
+        assert_eq!(goal, before);
+    }
+
+    #[test]
+    fn goal_update_applies_fields_without_rewriting_timestamp_itself() {
+        let mut goal = json!({
+            "objective":"ship",
+            "status":"active",
+            "runsUsed":0,
+            "startedAt":10,
+            "updatedAt":20,
+            "maxRuns":5
+        });
+        assert!(apply_goal_update(&mut goal, &json!({"maxRuns":8})));
+        assert_eq!(goal["maxRuns"], json!(8));
+        assert_eq!(goal["updatedAt"], json!(20));
+    }
 }
 
 fn operation_error(method: &Method) -> &'static str {

@@ -26,12 +26,6 @@
       "hasApiKey": true
     },
     {
-      "id": "mastra/openai/gpt-5.4:fast",
-      "provider": "mastra",
-      "modelName": "Gateway Fast Selection",
-      "hasApiKey": true
-    },
-    {
       "id": "anthropic/claude-synthetic",
       "provider": "anthropic",
       "modelName": "Claude Synthetic",
@@ -54,12 +48,10 @@
     {"provider": "amazon-bedrock", "access": "apikey"},
     {"provider": "openai", "access": "oauth"},
     {"provider": "anthropic", "access": "apikey"},
-    {"provider": "google", "access": false},
-    {"provider": "mastra", "access": "apikey"}
+    {"provider": "google", "access": false}
   ],
   "deployment_providers": ["amazon-bedrock"],
   "tenant_credentials": [
-    {"provider": "mastra-gateway", "scope": "org", "kind": "api_key"},
     {"provider": "openai-codex", "scope": "org", "kind": "api_key"},
     {"provider": "openai-codex", "scope": "user", "kind": "oauth"},
     {"provider": "anthropic", "scope": "org", "kind": "api_key"}

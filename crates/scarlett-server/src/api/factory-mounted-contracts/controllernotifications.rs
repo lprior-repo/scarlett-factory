@@ -36,7 +36,7 @@ async fn controller_om_observes_only_each_sessions_owned_thread() -> TestResult 
         assert_eq!(created["threadId"], thread_id);
         if let (Some(record_id), Some(observations)) = (record_id, observations) {
             sqlx::query(
-                r#"INSERT INTO mastra_observational_memory
+                r#"INSERT INTO scarlett_observational_memory
                    (id, "lookupKey", scope, "resourceId", "threadId", "activeObservations", "originType",
                     config, "generationCount", "pendingMessageTokens", "totalTokensObserved",
                     "observationTokenCount", "isObserving", "isReflecting", "isBufferingObservation",
@@ -242,7 +242,7 @@ async fn controller_notification_submission_persists_with_session_ownership() ->
     let stored = sqlx::query(
         r#"SELECT id, "threadId", "resourceId", source, kind, summary, priority, "sourceId",
                   "dedupeKey", payload, attributes, metadata
-           FROM mastra_notifications WHERE id = $1"#,
+           FROM scarlett_notifications WHERE id = $1"#,
     )
     .bind(notification_id)
     .fetch_one(&fx.pool)

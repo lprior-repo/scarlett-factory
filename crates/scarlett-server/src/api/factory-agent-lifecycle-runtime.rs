@@ -37,7 +37,7 @@ impl Journal {
     ) -> Result<Self, Response> {
         let (resource, thread) = scope.unzip();
         if resume {
-            let row = sqlx::query_as::<_,(i32,i64)>(r#"UPDATE public.mastra_workflow_snapshot SET snapshot=snapshot || '{"status":"running"}'::jsonb,"updatedAt"=now(),"updatedAtZ"=now()
+            let row = sqlx::query_as::<_,(i32,i64)>(r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=snapshot || '{"status":"running"}'::jsonb,"updatedAt"=now(),"updatedAtZ"=now()
                 WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4
                 AND snapshot->>'status'='suspended' AND "resourceId" IS NOT DISTINCT FROM $5 AND snapshot->>'threadId' IS NOT DISTINCT FROM $6
                 RETURNING (snapshot->>'count')::int, (snapshot->>'bytes')::bigint"#)
@@ -67,7 +67,7 @@ impl Journal {
         }
         let snapshot = json!({"agentId":agent_id,"owner":owner,"status":"running","threadId":thread,"count":0});
         let result = sqlx::query(
-            r#"INSERT INTO public.mastra_workflow_snapshot
+            r#"INSERT INTO public.scarlett_workflow_snapshot
             (workflow_name,run_id,"resourceId",snapshot,"createdAt","updatedAt")
             VALUES ($1,$2,$3,$4,now(),now()) ON CONFLICT (workflow_name,run_id) DO NOTHING"#,
         )
@@ -136,13 +136,13 @@ impl Journal {
         }
         let next = self.index + events.len() as i32;
         let inserted: i32 = sqlx::query_scalar(r#"WITH advanced AS (
-            UPDATE public.mastra_workflow_snapshot SET
+            UPDATE public.scarlett_workflow_snapshot SET
                 snapshot=snapshot || jsonb_build_object('count',$4::int,'status',$5::text,'bytes',$7::bigint),
                 "updatedAt"=now(),"updatedAtZ"=now()
             WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'status'='running'
               AND (snapshot->>'count')::int=$3 RETURNING run_id
         ), appended AS (
-            INSERT INTO public.mastra_workflow_run_entries (workflow_name,run_id,seq,kind,payload)
+            INSERT INTO public.scarlett_workflow_run_entries (workflow_name,run_id,seq,kind,payload)
             SELECT $1,advanced.run_id,$3 + part.ord::int - 1,'agent-event',part.event
             FROM advanced CROSS JOIN jsonb_array_elements($6::jsonb) WITH ORDINALITY AS part(event,ord)
         ) SELECT $4::int FROM advanced"#)
@@ -163,7 +163,7 @@ impl Journal {
 }
 
 async fn close_run(pool: &PgPool, run_id: &str, status: &str) -> Result<(), sqlx::Error> {
-    sqlx::query(r#"UPDATE public.mastra_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{status}',to_jsonb($3::text)),
+    sqlx::query(r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{status}',to_jsonb($3::text)),
         "updatedAt"=now(),"updatedAtZ"=now() WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'status'='running'"#)
         .bind(WORKFLOW).bind(run_id).bind(status).execute(pool).await?;
     Ok(())
@@ -198,7 +198,7 @@ pub(super) async fn status(
     run_id: &str,
     owner: &str,
 ) -> Result<Option<bool>, sqlx::Error> {
-    sqlx::query_scalar("SELECT snapshot->>'status' = 'running' FROM public.mastra_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'agentId'=$3 AND snapshot->>'owner'=$4")
+    sqlx::query_scalar("SELECT (snapshot::jsonb)->>'status' = 'running' FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND (snapshot::jsonb)->>'agentId'=$3 AND (snapshot::jsonb)->>'owner'=$4")
         .bind(WORKFLOW).bind(run_id).bind(agent_id).bind(owner).fetch_optional(pool).await
 }
 
@@ -213,12 +213,12 @@ impl Cursor {
     async fn next(&mut self) -> Result<Option<String>, sqlx::Error> {
         loop {
             let (status, count, events): (String, i32, Value) = sqlx::query_as(
-                r#"SELECT snapshot->>'status',(snapshot->>'count')::int,
+                r#"SELECT (snapshot::jsonb)->>'status',((snapshot::jsonb)->>'count')::int,
                 COALESCE((SELECT jsonb_agg(page.payload ORDER BY page.seq) FROM (
-                    SELECT seq,payload FROM public.mastra_workflow_run_entries
+                    SELECT seq,payload FROM public.scarlett_workflow_run_entries
                     WHERE workflow_name=$1 AND run_id=$2 AND seq >= $3 AND kind='agent-event'
                     ORDER BY seq LIMIT 64) page),'[]'::jsonb)
-                FROM public.mastra_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2"#,
+                FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2"#,
             )
             .bind(WORKFLOW)
             .bind(&self.run_id)
@@ -266,3 +266,7 @@ pub(super) fn observe(pool: &PgPool, run_id: String, offset: i32, headers: &Head
     );
     response
 }
+
+#[cfg(test)]
+#[path = "factory-agent-lifecycle-runtime-tests.rs"]
+mod tests;

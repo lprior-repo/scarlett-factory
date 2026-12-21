@@ -148,7 +148,7 @@ fn push_filter(qb: &mut QueryBuilder<'_, Postgres>, filter: ThreadFilter<'_>) {
 }
 
 async fn count_threads(pool: &PgPool, filter: ThreadFilter<'_>) -> Result<i64, MemoryThreadError> {
-    let mut qb = QueryBuilder::new("SELECT COUNT(*) FROM public.mastra_threads");
+    let mut qb = QueryBuilder::new("SELECT COUNT(*) FROM public.scarlett_threads");
     push_filter(&mut qb, filter);
     Ok(qb.build_query_scalar::<i64>().fetch_one(pool).await?)
 }
@@ -160,7 +160,7 @@ async fn fetch_page(
     offset: i64,
 ) -> Result<Vec<MemoryThread>, MemoryThreadError> {
     let mut qb = QueryBuilder::new(format!(
-        "SELECT {THREAD_COLUMNS} FROM public.mastra_threads"
+        "SELECT {THREAD_COLUMNS} FROM public.scarlett_threads"
     ));
     push_filter(&mut qb, args.filter);
     let (column, direction) = order_sql(args.order_by);

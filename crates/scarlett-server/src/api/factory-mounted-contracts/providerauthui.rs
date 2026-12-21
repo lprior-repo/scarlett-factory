@@ -7,6 +7,13 @@ mod oauthgrants;
 async fn provider_key_put_and_delete_mutate_only_requested_credential_scopes() -> TestResult {
     let fx = fixture().await?;
     let router = catalog_router(&fx);
+    sqlx::query(
+        "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'key-fixture', 'Key fixture', 'http://127.0.0.1:9/not-called', NULL, NULL, $2::jsonb, now(), now())",
+    )
+    .bind("00000000-0000-4000-8000-0000000000a1")
+    .bind(json!(["synthetic-model"]))
+    .execute(&fx.pool)
+    .await?;
 
     for (scope, marker) in [
         ("user", "test-only-not-a-real-user-credential"),
@@ -15,13 +22,13 @@ async fn provider_key_put_and_delete_mutate_only_requested_credential_scopes() -
         let (status, body) = send(
             &router,
             Method::PUT,
-            "/web/config/providers/mastra/key",
+            "/web/config/providers/key-fixture/key",
             Some(json!({"key": marker, "scope": scope})),
         )
         .await?;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["ok"], true);
-        assert_eq!(body["provider"]["provider"], "mastra");
+        assert_eq!(body["provider"]["provider"], "key-fixture");
         assert_eq!(body["provider"]["source"], "stored-user");
         assert_eq!(body["provider"]["userCredential"], "api_key");
         if scope == "org" {
@@ -30,22 +37,12 @@ async fn provider_key_put_and_delete_mutate_only_requested_credential_scopes() -
             assert!(body["provider"]["orgCredential"].is_null());
         }
         assert!(!body.to_string().contains(marker));
-        let (status, connected) = send(
-            &router,
-            Method::POST,
-            "/web/config/providers/mastra/connect",
-            Some(json!({"scope":scope})),
-        )
-        .await?;
-        assert_eq!(status, StatusCode::OK, "{connected}");
-        assert_eq!(connected["provider"], body["provider"]);
-        assert!(!connected.to_string().contains(marker));
     }
 
     let (status, body) = send(
         &router,
         Method::DELETE,
-        "/web/config/providers/mastra/key?scope=user",
+        "/web/config/providers/key-fixture/key?scope=user",
         None,
     )
     .await?;
@@ -55,13 +52,13 @@ async fn provider_key_put_and_delete_mutate_only_requested_credential_scopes() -
     assert_eq!(body["provider"]["orgCredential"], "api_key");
     let user_rows: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM model_provider_credentials \
-         WHERE org_id = 'local' AND provider = 'mastra-gateway' AND user_id = 'local'",
+         WHERE org_id = 'local' AND provider = 'key-fixture' AND user_id = 'local'",
     )
     .fetch_one(&fx.pool)
     .await?;
     let org_rows: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM model_provider_credentials \
-         WHERE org_id = 'local' AND provider = 'mastra-gateway' AND user_id IS NULL",
+         WHERE org_id = 'local' AND provider = 'key-fixture' AND user_id IS NULL",
     )
     .fetch_one(&fx.pool)
     .await?;
@@ -71,7 +68,7 @@ async fn provider_key_put_and_delete_mutate_only_requested_credential_scopes() -
     let (status, body) = send(
         &router,
         Method::DELETE,
-        "/web/config/providers/mastra/key?scope=org",
+        "/web/config/providers/key-fixture/key?scope=org",
         None,
     )
     .await?;
@@ -79,11 +76,36 @@ async fn provider_key_put_and_delete_mutate_only_requested_credential_scopes() -
     assert_eq!(body["provider"]["source"], "none");
     let remaining: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM model_provider_credentials \
-         WHERE org_id = 'local' AND provider = 'mastra-gateway'",
+         WHERE org_id = 'local' AND provider = 'key-fixture'",
     )
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(remaining, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn removed_scarlett_gateway_routes_are_not_found() -> TestResult<()> {
+    let fx = fixture().await?;
+    let router = catalog_router(&fx);
+
+    let (status, _) = send(
+        &router,
+        Method::POST,
+        "/web/config/providers/scarlett/connect",
+        Some(json!({})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "connect");
+
+    let (status, _) = send(
+        &router,
+        Method::GET,
+        "/web/config/providers/scarlett/credits",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "credits");
     Ok(())
 }
 
@@ -203,6 +225,21 @@ async fn oauth_complete_poll_and_credential_delete_validate_inputs_and_scope() -
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong_kind_poll}");
     assert_eq!(wrong_kind_poll, json!({"error": "wrong_session_kind"}));
+    for (session_id, expected_kind) in [
+        ("oauth-complete-wrong-kind", "device-code"),
+        ("oauth-poll-wrong-kind", "paste-code"),
+    ] {
+        let stored_kind: Option<String> =
+            sqlx::query_scalar("SELECT kind FROM oauth_login_sessions WHERE session_id = $1")
+                .bind(session_id)
+                .fetch_optional(&fx.pool)
+                .await?;
+        assert_eq!(
+            stored_kind.as_deref(),
+            Some(expected_kind),
+            "wrong-kind request must leave {session_id} stored"
+        );
+    }
 
     for (scope, marker) in [
         ("user", "test-only-not-a-real-oauth-user-credential"),

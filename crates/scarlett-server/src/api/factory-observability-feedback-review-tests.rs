@@ -23,7 +23,7 @@ async fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     crate::units::observability_store::install(&pool).await?;
     let storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let router = crate::units::test_app(storage).layer(Extension(
         crate::units::observability_store::LocalObservabilityForTest,
     ));
@@ -125,6 +125,29 @@ async fn outbox_count(pool: &sqlx::PgPool, id: &str) -> Result<i64, sqlx::Error>
     .await
 }
 
+async fn wait_for_blocked_feedback_patches(
+    pool: &sqlx::PgPool,
+    blocker_pid: i32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut ticks = tokio::time::interval(Duration::from_millis(20));
+    for _ in 0..100 {
+        ticks.tick().await;
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity
+             WHERE state = 'active'
+               AND query LIKE '%SELECT payload FROM scarlett_observability_events%FOR UPDATE%'
+               AND $1 = ANY(pg_blocking_pids(pid))",
+        )
+        .bind(blocker_pid)
+        .fetch_one(pool)
+        .await?;
+        if blocked >= 2 {
+            return Ok(());
+        }
+    }
+    Err("both feedback PATCH requests did not block on the locked row".into())
+}
+
 #[tokio::test]
 async fn success_returns_updated_record_directly_and_preserves_unchanged_fields()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -155,8 +178,35 @@ async fn real_update_drives_existing_outbox_trigger_with_exactly_one_new_marker(
     )
     .await?;
     assert_eq!(outbox_count(&fx.pool, "fb-delta").await?, 1);
-    let (status, _) = patch(&fx.pool, "fb-delta", br#"{"reviewStatus":"reviewed"}"#).await?;
-    assert_eq!(status, StatusCode::OK);
+    let mut blocker = fx.pool.begin().await?;
+    sqlx::query(
+        "SELECT id FROM scarlett_observability_events WHERE kind='feedback' AND id=$1 FOR UPDATE",
+    )
+    .bind("fb-delta")
+    .fetch_one(&mut *blocker)
+    .await?;
+    let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *blocker)
+        .await?;
+    let first = patch(&fx.pool, "fb-delta", br#"{"reviewStatus":"reviewed"}"#);
+    let second = patch(&fx.pool, "fb-delta", br#"{"reviewStatus":"reviewed"}"#);
+    tokio::pin!(first);
+    tokio::pin!(second);
+    let blocked = wait_for_blocked_feedback_patches(&fx.pool, blocker_pid);
+    tokio::pin!(blocked);
+    tokio::select! {
+        result = &mut first => return Err(format!("first PATCH finished before both requests blocked: {result:?}").into()),
+        result = &mut second => return Err(format!("second PATCH finished before both requests blocked: {result:?}").into()),
+        result = &mut blocked => result?,
+    }
+    blocker.commit().await?;
+    let (first, second) = tokio::join!(first, second);
+    for result in [first, second] {
+        let (status, body) = result?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["reviewStatus"], json!("reviewed"));
+        assert_eq!(body["comment"], json!("keep-me"));
+    }
     assert_eq!(outbox_count(&fx.pool, "fb-delta").await?, 2);
     let (delta_status, delta) = timeout(
         REQUEST_TIMEOUT,
@@ -176,6 +226,34 @@ async fn real_update_drives_existing_outbox_trigger_with_exactly_one_new_marker(
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["reviewStatus"], json!("reviewed"));
     assert_eq!(items[0]["comment"], json!("keep-me"));
+    let held_cursor = delta["deltaCursor"]
+        .as_str()
+        .ok_or("missing delta cursor after real status change")?
+        .to_owned();
+    let (first, second) = tokio::join!(
+        patch(&fx.pool, "fb-delta", br#"{"reviewStatus":"reviewed"}"#),
+        patch(&fx.pool, "fb-delta", br#"{"reviewStatus":"reviewed"}"#),
+    );
+    for result in [first, second] {
+        let (repeat_status, repeated) = result?;
+        assert_eq!(repeat_status, StatusCode::OK);
+        assert_eq!(repeated["reviewStatus"], json!("reviewed"));
+        assert_eq!(repeated["comment"], json!("keep-me"));
+    }
+    assert_eq!(outbox_count(&fx.pool, "fb-delta").await?, 2);
+    let (replay_status, replay) = timeout(
+        REQUEST_TIMEOUT,
+        super::super::observability_signal_delta::read_delta(
+            &fx.pool,
+            "/api/observability/feedback",
+            &format!("mode=delta&after={held_cursor}"),
+        ),
+    )
+    .await
+    .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?
+    .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+    assert_eq!(replay_status, StatusCode::OK);
+    assert_eq!(replay["feedback"], json!([]));
     Ok(())
 }
 
@@ -362,6 +440,7 @@ async fn missing_feedback_is_404_without_writes() -> Result<(), Box<dyn std::err
         stored_review_status(&fx.pool, "fb-present").await?,
         Some("needs-review".to_owned())
     );
+    assert_eq!(outbox_count(&fx.pool, "fb-present").await?, 1);
     assert_eq!(outbox_count(&fx.pool, "fb-absent").await?, 0);
     Ok(())
 }

@@ -1,5 +1,5 @@
 //! Delta polling for the native trace list, mirroring `listTracesDelta` in
-//! @mastra/pg. One statement takes the snapshot and enforces these SQL
+//! @scarlett/pg. One statement takes the snapshot and enforces these SQL
 //! invariants:
 //!
 //! - The tuple index identifies traces with at least one committed marker
@@ -173,7 +173,7 @@ eff AS (
     FROM candidates c
     CROSS JOIN LATERAL (
         SELECT root."traceId", root."spanId", marker.xact_id AS root_xact, marker.cursor_id AS root_cursor
-        FROM public.mastra_ai_spans root
+        FROM public.scarlett_ai_spans root
         CROSS JOIN LATERAL (
             SELECT event.xact_id, event.cursor_id
             FROM public.scarlett_span_changes event
@@ -207,7 +207,7 @@ eff AS (
               -- Existing v1 markers have no removed flag. The latest marker
               -- for a key no longer present as a live root was a removal.
               AND NOT EXISTS (
-                  SELECT 1 FROM public.mastra_ai_spans live
+                  SELECT 1 FROM public.scarlett_ai_spans live
                   WHERE live."traceId" = lost.trace_id AND live."spanId" = lost.span_id
                     AND live."parentSpanId" IS NULL
               )
@@ -227,7 +227,7 @@ fn delta_sql() -> String {
 page AS (
     SELECT {fields} AS item, e.eff_xact AS xact_id, e.eff_cursor AS cursor_id
     FROM eff e
-    JOIN public.mastra_ai_spans s USING ("traceId", "spanId")
+    JOIN public.scarlett_ai_spans s USING ("traceId", "spanId")
     WHERE {scope}
       AND ({fields}) @> $3::jsonb
       AND ($4::text IS NULL OR CASE WHEN s.error IS NOT NULL THEN 'error' WHEN s."endedAt" IS NULL THEN 'running' ELSE 'success' END = $4)

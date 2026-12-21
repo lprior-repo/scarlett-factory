@@ -139,6 +139,10 @@ fn replays_captured_controller_title_request_and_response() -> TestResult {
         seen.headers.get("content-type").map(String::as_str),
         Some("application/json")
     );
+    assert_eq!(
+        seen.headers.get("user-agent").map(String::as_str),
+        Some(concat!("Scarlett/", env!("CARGO_PKG_VERSION")))
+    );
     assert_eq!(seen.body, expected_body);
     assert!(seen.body.get("stream").is_none());
     assert_eq!(actual_title.as_deref(), Some(expected_title));

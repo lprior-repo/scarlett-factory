@@ -57,7 +57,10 @@ pub async fn advance_tool_result_cursor(
              org_id = EXCLUDED.org_id,
              factory_project_id = EXCLUDED.factory_project_id,
              last_message_created_at = EXCLUDED.last_message_created_at,
-             updated_at = EXCLUDED.updated_at",
+             updated_at = EXCLUDED.updated_at
+         WHERE factory_tool_result_cursors.org_id <> EXCLUDED.org_id
+            OR factory_tool_result_cursors.factory_project_id <> EXCLUDED.factory_project_id
+            OR factory_tool_result_cursors.last_message_created_at <= EXCLUDED.last_message_created_at",
     )
     .bind(key.binding_id)
     .bind(key.org_id)

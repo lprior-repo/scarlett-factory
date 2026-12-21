@@ -59,7 +59,7 @@ fn explain_run_error(
         "another model"
     };
     match facts.kind() {
-        ProviderFailureKind::Quota => describe_quota(facts, memory_failure, other_model),
+        ProviderFailureKind::Quota => describe_quota(facts, memory_failure),
         ProviderFailureKind::Auth => description(
             "Provider access failed",
             after_provider_reason(
@@ -120,24 +120,7 @@ fn explain_run_error(
     }
 }
 
-fn describe_quota(
-    facts: &ProviderErrorFacts<'_>,
-    memory_failure: bool,
-    other_model: &str,
-) -> BaseDescription {
-    if facts.is_mastra_gateway_error() {
-        return description(
-            "Out of Mastra Gateway credits",
-            format!(
-                "Your organization has no gateway credits left. Add credits, then continue the run, or choose {other_model}."
-            ),
-            vec![
-                RunErrorRecovery::Credits,
-                RunErrorRecovery::Continue,
-                RunErrorRecovery::Model,
-            ],
-        );
-    }
+fn describe_quota(facts: &ProviderErrorFacts<'_>, memory_failure: bool) -> BaseDescription {
     description(
         "Provider quota exhausted",
         after_provider_reason(

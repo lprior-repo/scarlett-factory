@@ -219,7 +219,7 @@ pub fn run_outer(args: &[String]) -> Result<()> {
 
     let lab = run_root.join("lab/original");
     copy_dir_recursive(&lab_source, &lab, &[])?;
-    for scratch in [".mastra", ".cache", "tmp", "logs", "pgdata", "pgsock"] {
+    for scratch in [".scarlett", ".cache", "tmp", "logs", "pgdata", "pgsock"] {
         let p = lab.join(scratch);
         let _ = fs::remove_dir_all(&p);
         let _ = fs::remove_file(&p);
@@ -400,13 +400,13 @@ pub fn run_outer(args: &[String]) -> Result<()> {
         "FACTORY_STATE_SECRET",
         "scarlett-isolated-replay",
         "--setenv",
-        "MASTRA_TELEMETRY_DISABLED",
+        "SCARLETT_TELEMETRY_DISABLED",
         "1",
         "--setenv",
-        "MASTRA_OFFLINE",
+        "SCARLETT_OFFLINE",
         "true",
         "--setenv",
-        "MASTRA_AUTO_REFRESH_PROVIDERS",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS",
         "false",
     ]);
     if let Ok(tc) = env::var("RUSTUP_TOOLCHAIN")
@@ -695,8 +695,8 @@ fn prepare_template_db(
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         )
         .env("FACTORY_STATE_SECRET", "scarlett-isolated-replay")
-        .env("MASTRA_OFFLINE", "true")
-        .env("MASTRA_AUTO_REFRESH_PROVIDERS", "false");
+        .env("SCARLETT_OFFLINE", "true")
+        .env("SCARLETT_AUTO_REFRESH_PROVIDERS", "false");
     let mut server = ServerGuard::spawn(cmd, &warmup_log)?;
     wait_for_health(
         warmup_port,

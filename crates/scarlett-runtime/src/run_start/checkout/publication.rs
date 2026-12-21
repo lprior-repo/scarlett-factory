@@ -25,6 +25,27 @@ pub(super) struct ReceiptBinding<'a> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawReceipt {
+    policy: Option<String>,
+    task_id: Option<String>,
+    generation: Option<u64>,
+    worker_id: Option<String>,
+    tree: Option<String>,
+    base: Option<String>,
+    branch: Option<String>,
+    repository: Option<String>,
+    package: Option<String>,
+    passed: Option<u64>,
+    failed: Option<u64>,
+    ignored: Option<u64>,
+    approved: Option<bool>,
+    toolchain: Option<String>,
+    expires: Option<i64>,
+    artifact_id: Option<String>,
+    #[serde(default)]
+    required_tests: Option<Vec<String>>,
+}
+
 struct Receipt {
     policy: String,
     task_id: String,
@@ -42,15 +63,60 @@ struct Receipt {
     toolchain: String,
     expires: i64,
     artifact_id: String,
-    #[serde(default)]
     required_tests: Option<Vec<String>>,
 }
 
-/// Typed internal rejection reasons for an otherwise validly signed receipt.
+impl TryFrom<RawReceipt> for Receipt {
+    type Error = ReceiptRejection;
+
+    fn try_from(raw: RawReceipt) -> Result<Self, Self::Error> {
+        Ok(Self {
+            policy: required_text(raw.policy)?,
+            task_id: required_text(raw.task_id)?,
+            generation: required(raw.generation)?,
+            worker_id: required_text(raw.worker_id)?,
+            tree: required_text(raw.tree)?,
+            base: required_text(raw.base)?,
+            branch: required_text(raw.branch)?,
+            repository: required_text(raw.repository)?,
+            package: required_text(raw.package)?,
+            passed: required(raw.passed)?,
+            failed: required(raw.failed)?,
+            ignored: required(raw.ignored)?,
+            approved: required(raw.approved)?,
+            toolchain: required_text(raw.toolchain)?,
+            expires: required(raw.expires)?,
+            artifact_id: required_text(raw.artifact_id)?,
+            required_tests: raw.required_tests,
+        })
+    }
+}
+
+fn required<T>(value: Option<T>) -> Result<T, ReceiptRejection> {
+    value.ok_or(ReceiptRejection::MissingBinding)
+}
+
+fn required_text(value: Option<String>) -> Result<String, ReceiptRejection> {
+    value
+        .filter(|value| !value.trim().is_empty())
+        .ok_or(ReceiptRejection::MissingBinding)
+}
+
+fn parse_receipt(bytes: &[u8]) -> Result<Receipt, ReceiptRejection> {
+    let raw: RawReceipt =
+        serde_json::from_slice(bytes).map_err(|_| ReceiptRejection::InvalidReceipt)?;
+    raw.try_into()
+}
+
+/// Typed internal rejection reasons for a receipt refused before publication.
 /// Every variant is classified before any push is attempted so publication can
-/// name why a signed receipt was refused instead of reporting one lump error.
+/// distinguish malformed, incomplete, stale, and mismatched evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReceiptRejection {
+    /// The signed bytes could not be parsed as the closed receipt schema.
+    InvalidReceipt,
+    /// A mandatory receipt claim was absent or a mandatory identity was blank.
+    MissingBinding,
     /// Signed under a policy other than the accepted publication policy.
     Policy,
     /// Signed for a different worktree tree than the one being published.
@@ -58,26 +124,32 @@ enum ReceiptRejection {
     /// Signed without approval authority for this publication: wrong worker
     /// or the independent approval bit is unset.
     Authority,
-    /// Validly signed but stale: expired, or fenced out by a superseded
-    /// generation lease.
+    /// Validly signed but fenced out by a superseded generation lease.
     Stale,
-    /// Signed but some other bound field (task, base, branch, repository,
-    /// package, test evidence, toolchain, artifact) does not match exactly.
+    /// The expiry is outside the accepted time window.
+    Expiry,
+    /// The receipt is bound to a different task identity.
+    IdentityMismatch,
+    /// Signed but some other bound field (base, branch, repository, package,
+    /// test evidence, toolchain, artifact) does not match exactly.
     Mismatch,
 }
 
 impl ReceiptRejection {
     fn message(self) -> &'static str {
         match self {
+            Self::InvalidReceipt | Self::MissingBinding => "Invalid receipt JSON",
             Self::Policy => "Verification receipt policy is not scarlett-cargo-v1",
             Self::Tree => "Verification receipt tree does not match the published tree",
             Self::Authority => {
                 "Verification receipt worker approval does not authorize this publication"
             }
-            Self::Stale => {
+            Self::Stale | Self::Expiry => {
                 "Verification receipt is signed stale: expired or fenced by a newer generation"
             }
-            Self::Mismatch => "Verification receipt does not match this publication",
+            Self::IdentityMismatch | Self::Mismatch => {
+                "Verification receipt does not match this publication"
+            }
         }
     }
 }
@@ -86,7 +158,7 @@ pub(super) fn verify_receipt(bytes: &[u8], binding: ReceiptBinding<'_>) -> Resul
     UnparsedPublicKey::new(&ED25519, binding.public_key)
         .verify(bytes, binding.signature)
         .map_err(|_| "Independent receipt signature is invalid")?;
-    let receipt: Receipt = serde_json::from_slice(bytes).map_err(|_| "Invalid receipt JSON")?;
+    let receipt = parse_receipt(bytes).map_err(|rejection| rejection.message().to_owned())?;
     let expires_in_window =
         receipt.expires > binding.now && receipt.expires <= binding.now.saturating_add(3600);
     let matches = receipt.policy == "scarlett-cargo-v1"
@@ -131,11 +203,12 @@ fn receipt_rejection(
         ReceiptRejection::Tree
     } else if receipt.worker_id != binding.worker_id || !receipt.approved {
         ReceiptRejection::Authority
-    } else if binding.generation == 0
-        || receipt.generation != binding.generation
-        || !expires_in_window
-    {
+    } else if binding.generation == 0 || receipt.generation != binding.generation {
         ReceiptRejection::Stale
+    } else if !expires_in_window {
+        ReceiptRejection::Expiry
+    } else if receipt.task_id != binding.task_id {
+        ReceiptRejection::IdentityMismatch
     } else {
         ReceiptRejection::Mismatch
     }
@@ -333,6 +406,105 @@ mod tests {
             ..expected
         };
         assert!(verify_signed(&bytes, wrong_branch).is_err());
+    }
+
+    #[test]
+    fn receipt_rejects_missing_mandatory_bindings_during_acceptance() {
+        let expected = binding();
+        let bytes = receipt(expected);
+        let base: serde_json::Value = serde_json::from_slice(&bytes).expect("valid JSON");
+        for key in [
+            "policy",
+            "task_id",
+            "generation",
+            "worker_id",
+            "tree",
+            "base",
+            "branch",
+            "repository",
+            "package",
+            "passed",
+            "failed",
+            "ignored",
+            "approved",
+            "toolchain",
+            "expires",
+            "artifact_id",
+        ] {
+            let mut missing = base.clone();
+            missing
+                .as_object_mut()
+                .expect("receipt is an object")
+                .remove(key);
+            let missing = serde_json::to_vec(&missing).expect("test JSON serializes");
+            assert!(
+                matches!(
+                    parse_receipt(&missing),
+                    Err(ReceiptRejection::MissingBinding)
+                ),
+                "{key} must be mandatory"
+            );
+            assert_eq!(
+                verify_signed(&missing, expected),
+                Err("Invalid receipt JSON".to_owned()),
+                "{key} must be rejected at the acceptance boundary"
+            );
+        }
+
+        for key in [
+            "policy",
+            "task_id",
+            "worker_id",
+            "tree",
+            "base",
+            "branch",
+            "repository",
+            "package",
+            "toolchain",
+            "artifact_id",
+        ] {
+            let mut blank = base.clone();
+            blank[key] = json!("  \t ");
+            let blank = serde_json::to_vec(&blank).expect("test JSON serializes");
+            assert!(
+                matches!(parse_receipt(&blank), Err(ReceiptRejection::MissingBinding)),
+                "{key} must not be blank"
+            );
+            assert!(verify_signed(&blank, expected).is_err(), "{key}");
+        }
+
+        let mut null_required = base;
+        null_required["approved"] = serde_json::Value::Null;
+        let null_required = serde_json::to_vec(&null_required).expect("test JSON serializes");
+        assert!(matches!(
+            parse_receipt(&null_required),
+            Err(ReceiptRejection::MissingBinding)
+        ));
+    }
+
+    #[test]
+    fn receipt_classifies_identity_mismatch_and_expiry_as_typed_rejections() {
+        let expected = binding();
+        let base: serde_json::Value =
+            serde_json::from_slice(&receipt(expected)).expect("valid JSON");
+
+        let mut wrong_identity = base.clone();
+        wrong_identity["task_id"] = json!("other-task");
+        let wrong_identity = serde_json::to_vec(&wrong_identity).expect("test JSON serializes");
+        let wrong_identity = parse_receipt(&wrong_identity).expect("receipt schema is complete");
+        assert_eq!(
+            receipt_rejection(&wrong_identity, expected, true),
+            ReceiptRejection::IdentityMismatch
+        );
+
+        let mut expired = base;
+        expired["expires"] = json!(expected.now);
+        let expired = serde_json::to_vec(&expired).expect("test JSON serializes");
+        let expired = parse_receipt(&expired).expect("receipt schema is complete");
+        assert_eq!(
+            receipt_rejection(&expired, expected, false),
+            ReceiptRejection::Expiry
+        );
     }
 
     #[test]

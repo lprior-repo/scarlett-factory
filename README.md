@@ -1,6 +1,6 @@
 # Scarlett — native Rust Factory candidate
 
-Scarlett is a self-hosted Rust implementation of selected [Mastra Factory](https://factory.mastra.ai/) behavior, customized for velvet-ballistics beads. The native server and workers are installed from `install-native-user-service`. The Rust migration is incomplete; see the port and route gap ledgers under `rust/` before using it for a workload.
+Scarlett is a self-hosted Rust software factory for velvet-ballistics beads. The native server and workers are installed from `install-native-user-service`. The implementation is incomplete; review the [web route gaps](rust/parity/web-route-native-gaps.md) and [native UI gaps](rust/parity/ui-native-only-gaps.md) before using it for a workload.
 
 The application shares a root Cargo.lock. `scarlett-core` owns deterministic
 decisions, `scarlett-runtime` runs adapters and workers, `scarlett-server`
@@ -10,6 +10,10 @@ to check the package boundaries and count physical Rust lines. Append
 `-- /path/to/baseline` for a before/after comparison. Application counts
 exclude dedicated tests, examples and proofs but include inline tests.
 See [verified publication](docs/verified-one.md) for the isolated operator flow.
+
+## Scarlett Factory v4 specification
+
+The normalized [Scarlett Factory specification](verification/scarlett-v4/ScarlettFactory.md) contains the endpoint contract, requirements, implementation status, and verification artifacts. The source bundle is available locally at `~/Downloads/12-19-Scarlett-v4-cleaned.zip`; do not copy it into this repository. Extract it outside the checkout only if you need an artifact not included with the normalized specification. Archived status and check results describe the `42db5275` baseline, not the current checkout. A passing contract model does not establish that the Rust implementation passes the same cases.
 
 ## Verified Factory reviews
 
@@ -151,13 +155,9 @@ The legacy feeder may still be installed separately and reads `FACTORY_URL` from
 
 The velvet beads database server logs to `~/src/velvet-ballistics/.beads/dolt-server.log`.
 
-## Upstream template
+## Configuration
 
-Mastra Factory is an open source environment for building software with coding agents. Connect your repository to turn issues into plans, implementations, and reviewed pull requests.
-
-This template runs the Factory Server entirely on infrastructure you operate, with no Mastra platform services. Keep it separate from the repository you want agents to change.
-
-Read the [documentation](https://factory.mastra.ai/) or [watch the Mastra Factory overview](https://youtu.be/iMA-Xkhj7fU).
+Use the [normalized Scarlett Factory specification](verification/scarlett-v4/ScarlettFactory.md) for interface contracts and configuration details. The source bundle is available locally at `~/Downloads/12-19-Scarlett-v4-cleaned.zip`; do not copy it into this repository. Extract it outside the checkout only if you need an artifact not included with the normalized specification.
 
 ## What it uses
 
@@ -171,7 +171,7 @@ The native service uses Rust crates under `rust/`:
 | Sandboxes   | Local — agent commands run on this machine | —                                   |
 | Secrets     | AES encryption of stored credentials       | `FACTORY_CREDENTIAL_ENCRYPTION_KEY` |
 
-Coverage and known gaps are tracked in [rust/MAP.md](rust/MAP.md) and [rust/MASTRA-INVENTORY.md](rust/MASTRA-INVENTORY.md).
+Coverage and known gaps are tracked in the [route gap ledger](rust/parity/web-route-native-gaps.md) and [native UI gap ledger](rust/parity/ui-native-only-gaps.md).
 
 > [!WARNING]
 > Local sandboxes run agent commands as the server's user, with access to its files and network. Use them only on a machine dedicated to this Factory. For shared or multi-tenant hosts, replace `LocalFactorySandbox` with an isolated provider such as `E2BFactorySandbox`.
@@ -186,19 +186,7 @@ The native candidate is installed and managed through `install-native-user-servi
 1. Create a small GitHub issue, such as adding contribution guidance to the repository's README.
 1. Find the issue in **Work → Intake**, select **Investigate**, and open its session to follow the agent's work.
 
-Continue with the [issue-to-pull-request walkthrough](https://factory.mastra.ai/#create-your-first-pull-request).
-
-## Configure your Factory
-
-| Configuration                                              | What you can change                                                       |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------- |
-| [Models](https://factory.mastra.ai/configure/models)       | Provider access, personal or organization credentials, and default model. |
-| [GitHub](https://factory.mastra.ai/configure/github)       | Repository access and personal issue intake.                              |
-| [Linear](https://factory.mastra.ai/configure/linear)       | Add a `LinearIntegration` to `integrations`.                              |
-| [Slack](https://factory.mastra.ai/configure/slack)         | Add a `SlackIntegration` to `integrations`.                              |
-| [Auth](https://factory.mastra.ai/configure/auth)           | Replace `LocalFactoryAuth` with a hosted auth provider for multi-user use. |
-| [Storage](https://factory.mastra.ai/configure/storage)     | Replace `PgFactoryStorage` with another Factory storage adapter.          |
-| [Sandboxes](https://factory.mastra.ai/configure/sandboxes) | Replace `LocalFactorySandbox`, for example with `E2BFactorySandbox`.      |
+See the [normalized Scarlett Factory specification](verification/scarlett-v4/ScarlettFactory.md) for interface contracts, model providers, repository integrations, authentication, storage, and sandbox options.
 
 ## Opt-in native service candidate
 
@@ -206,13 +194,13 @@ The native Rust server still has unported Factory routes. Its startup checks and
 
 Create a separate evaluation database and protect its environment file. Preserve any existing configuration when repeating setup.
 
-The native unit sets `MASTRA_SKIP_DOTENV=true`. It reads `~/.config/scarlett/native.env` and skips the checkout’s dotenv files. Transfer only the settings you need. Keep the environment file private.
+The native unit sets `SCARLETT_SKIP_DOTENV=true`. It reads `~/.config/scarlett/native.env` and skips the checkout’s dotenv files. Transfer only the settings you need. Keep the environment file private.
 
 | Integration | Settings |
 | --- | --- |
 | GitHub | `GITHUB_ACCESS_TOKEN` or the GitHub App settings `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_SLUG` and `GITHUB_APP_WEBHOOK_SECRET` |
 | GitLab | `GITLAB_ACCESS_TOKEN`, `GITLAB_ACCESS_TOKEN_TYPE`, `GITLAB_BASE_URL`, `GITLAB_WEBHOOK_SECRET` |
-| MCP | `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER` |
+| MCP | `SCARLETT_FACTORY_MCP_AUTHORIZATION_SERVER` |
 
 ```bash
 mkdir -p ~/.config/scarlett
@@ -293,9 +281,9 @@ systemctl --user stop scarlett-native-velvet-{feeder,merge}.service
 
 - **Service:** Check `scarlett-native.service` status and logs, then query `/health` and `/ready` on port 4112.
 - **Port changes:** The shipped native service binds to loopback port 4112.
-- **Missing issues:** Check repository access and your **Work Intake** selections. See [intake troubleshooting](https://factory.mastra.ai/troubleshooting#intake-is-empty).
+- **Missing issues:** Check repository access and your **Work Intake** selections.
 
-See [Troubleshooting](https://factory.mastra.ai/troubleshooting) or [Environment variables](https://factory.mastra.ai/reference/configuration).
+See the [native service configuration](deploy/native.env.example) and [normalized specification](verification/scarlett-v4/ScarlettFactory.md) for additional details.
 
 ## License
 

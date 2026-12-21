@@ -59,7 +59,7 @@ pub fn record_workspace_phase(metrics: &mut FactoryMetrics, phase: &str, ms: f64
     };
     metrics.observe(
         GROUP,
-        "mastra_factory_sandbox_phase_ms",
+        "scarlett_factory_sandbox_phase_ms",
         ms,
         &labels(&[
             ("phase", label),
@@ -71,7 +71,7 @@ pub fn record_workspace_phase(metrics: &mut FactoryMetrics, phase: &str, ms: f64
 pub fn record_sandbox_command(metrics: &mut FactoryMetrics, phase: &str, ms: f64, outcome: &str) {
     metrics.observe(
         GROUP,
-        "mastra_factory_sandbox_command_ms",
+        "scarlett_factory_sandbox_command_ms",
         ms,
         &labels(&[("step", command_step_label(phase)), ("outcome", outcome)]),
     );

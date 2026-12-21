@@ -21,7 +21,7 @@ async fn add_revision(
     metadata: Value,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        r#"UPDATE public.mastra_dataset_items SET "validTo" = $2
+        r#"UPDATE public.scarlett_dataset_items SET "validTo" = $2
            WHERE id = $1 AND "datasetId" = 'ds' AND "validTo" IS NULL"#,
     )
     .bind(id)
@@ -29,7 +29,7 @@ async fn add_revision(
     .execute(pool)
     .await?;
     sqlx::query(
-        r#"INSERT INTO public.mastra_dataset_items
+        r#"INSERT INTO public.scarlett_dataset_items
            (id, "datasetId", "datasetVersion", "validTo", input, "groundTruth", "requestContext", metadata)
            VALUES ($1, 'ds', $2, NULL, $3, $4, $5, $6)"#,
     )
@@ -73,7 +73,7 @@ async fn pinned_dataset_enumeration_is_stable_across_edits_and_reconnect()
         )
         .await?;
         sqlx::query(
-            r#"INSERT INTO public.mastra_dataset_items
+            r#"INSERT INTO public.scarlett_dataset_items
                (id, "datasetId", "datasetVersion", input, "groundTruth", "requestContext", metadata)
                VALUES ('gamma', 'ds', 3, '{"prompt":"gamma-v3"}', '{"answer":"gamma"}', '{"actor":"published"}', '{"tag":"gamma"}')"#,
         )
@@ -152,7 +152,7 @@ async fn pinned_dataset_enumeration_is_stable_across_edits_and_reconnect()
         assert_eq!(current.next_cursor, None);
 
         sqlx::query(
-            r#"INSERT INTO public.mastra_dataset_items
+            r#"INSERT INTO public.scarlett_dataset_items
                (id, "datasetId", "datasetVersion", input)
                SELECT 'capped-' || lpad(n::text, 3, '0'), 'cap-ds', 3, jsonb_build_object('n', n)
                FROM generate_series(1, 257) AS n"#,

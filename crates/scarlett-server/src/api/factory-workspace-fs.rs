@@ -408,10 +408,9 @@ fn codebase(root: &Path, path: &str) -> Result<Value, (StatusCode, String)> {
         },
     };
     let default_id = format!("{}-{}", slug(&name), short_hash(&id_source));
-    let config_path = Path::new(&root_path).join(".mastracode/database.json");
-    let global_config = home_root().join(".mastracode/database.json");
-    let resource_id = std::env::var("MASTRA_RESOURCE_ID")
-        .ok()
+    let config_path = Path::new(&root_path).join(".scarlettcode/database.json");
+    let global_config = home_root().join(".scarlettcode/database.json");
+    let resource_id = crate::launch_environment::var("SCARLETT_RESOURCE_ID")
         .filter(|value| !value.is_empty())
         .or_else(|| string_override(&config_path))
         .or_else(|| string_override(&global_config))
@@ -622,6 +621,95 @@ mod tests {
     use std::os::unix::fs::symlink;
     use tempfile::TempDir;
     use tower::ServiceExt;
+
+    const RESOURCE_TEST_CHILD: &str = "SCARLETT_WORKSPACE_RESOURCE_TEST_CHILD";
+
+    fn run_resource_test_child(
+        test_name: &str,
+        scarlett_resource_id: Option<&str>,
+        legacy_resource_id: Option<&str>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let test = format!("{}::{test_name}", module_path!());
+        let home = tempfile::tempdir()?;
+        let mut command = Command::new(std::env::current_exe()?);
+        command
+            .args(["--exact", &test, "--nocapture"])
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").ok_or("missing PATH")?)
+            .env("HOME", home.path())
+            .env("SCARLETT_SKIP_DOTENV", "true")
+            .env(RESOURCE_TEST_CHILD, test_name);
+        if let Some(value) = scarlett_resource_id {
+            command.env("SCARLETT_RESOURCE_ID", value);
+        }
+        if let Some(value) = legacy_resource_id {
+            command.env("SCARLETT_LEGACY_RESOURCE_ID", value);
+        }
+        let output = command.output()?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{stderr}"
+        );
+        Ok(())
+    }
+
+    fn workspace_with_resource_id(
+        root: &Path,
+        workspace: &str,
+        resource_id: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let config = root.join(workspace).join(".scarlettcode/database.json");
+        fs::create_dir_all(
+            config
+                .parent()
+                .ok_or("workspace config has no parent directory")?,
+        )?;
+        fs::write(&config, json!({"resourceId":resource_id}).to_string())?;
+        Ok(())
+    }
+
+    #[test]
+    fn codebase_prefers_native_resource_id_over_legacy_and_workspace_setting()
+    -> Result<(), Box<dyn std::error::Error>> {
+        const TEST_NAME: &str =
+            "codebase_prefers_native_resource_id_over_legacy_and_workspace_setting";
+        if std::env::var(RESOURCE_TEST_CHILD).as_deref() != Ok(TEST_NAME) {
+            return run_resource_test_child(
+                TEST_NAME,
+                Some("native-resource"),
+                Some("legacy-resource"),
+            );
+        }
+
+        let temp = TempDir::new()?;
+        workspace_with_resource_id(temp.path(), "project", "project-resource")?;
+        let result = codebase(temp.path(), "project")
+            .map_err(|(_, message)| std::io::Error::other(message))?;
+        assert_eq!(result["resourceId"], json!("native-resource"));
+        Ok(())
+    }
+
+    #[test]
+    fn codebase_keeps_resource_ids_isolated_between_workspace_configs()
+    -> Result<(), Box<dyn std::error::Error>> {
+        const TEST_NAME: &str = "codebase_keeps_resource_ids_isolated_between_workspace_configs";
+        if std::env::var(RESOURCE_TEST_CHILD).as_deref() != Ok(TEST_NAME) {
+            return run_resource_test_child(TEST_NAME, None, Some("legacy-resource"));
+        }
+
+        let temp = TempDir::new()?;
+        workspace_with_resource_id(temp.path(), "first", "first-project-resource")?;
+        workspace_with_resource_id(temp.path(), "second", "second-project-resource")?;
+        let first = codebase(temp.path(), "first")
+            .map_err(|(_, message)| std::io::Error::other(message))?;
+        let second = codebase(temp.path(), "second")
+            .map_err(|(_, message)| std::io::Error::other(message))?;
+        assert_eq!(first["resourceId"], json!("first-project-resource"));
+        assert_eq!(second["resourceId"], json!("second-project-resource"));
+        Ok(())
+    }
 
     #[test]
     fn confinement_rejects_traversal_absolute_nul_and_symlink_escape()

@@ -96,7 +96,7 @@ async fn insert_detail(
     row: DetailRow<'_>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO mastra_ai_spans
+        r#"INSERT INTO scarlett_ai_spans
              ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt",
               "parentSpanId","entityId","organizationId","userId","input","output","attributes","error")
            VALUES ($1,$2,$3,$4,false,$5::text::timestamp,$6::text::timestamp,$5::text::timestamp,

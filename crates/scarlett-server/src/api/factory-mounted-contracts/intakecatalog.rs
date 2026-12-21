@@ -6,7 +6,7 @@ const REPOSITORY: &str = "a6300000-0000-4000-8000-000000000001";
 
 async fn intake_router(fx: &Fixture) -> TestResult<Router> {
     let mut storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.session_repository_registered = true;
     storage.native_features = true;
@@ -270,6 +270,38 @@ async fn intake_bindings_config_and_removed_label_routes_preserve_their_contract
 }
 
 #[tokio::test]
+async fn intake_reads_do_not_fold_legacy_state() -> TestResult {
+    let fx = fixture().await?;
+    let router = intake_router(&fx).await?;
+    seed_catalog(&fx.pool).await?;
+    sqlx::query(
+        "CREATE TABLE intake_settings (id uuid PRIMARY KEY, org_id text NOT NULL, user_id text NOT NULL, config jsonb NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)",
+    )
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO intake_settings (id, org_id, user_id, config, created_at, updated_at) VALUES (gen_random_uuid(), 'local', 'local', '{\"github\":{\"enabled\":true,\"sourceIds\":[\"legacy\"]}}'::jsonb, now(), now())",
+    )
+    .execute(&fx.pool)
+    .await?;
+    for path in [
+        "/web/intake/config",
+        "/web/intake/bindings",
+        "/web/intake/items",
+        "/web/intake/sources",
+    ] {
+        let (status, body) = send(&router, Method::GET, path, None).await?;
+        assert!(status.is_success(), "{path}: {body}");
+    }
+    let folded: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM intake_org_settings WHERE org_id='local'")
+            .fetch_one(&fx.pool)
+            .await?;
+    assert_eq!(folded, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn intake_sources_items_and_method_errors_are_bounded_and_round_trip_configuration()
 -> TestResult {
     let fx = fixture().await?;
@@ -320,7 +352,7 @@ async fn intake_sources_items_and_method_errors_are_bounded_and_round_trip_confi
     let (status, repeated_cursor) = send(
         &router,
         Method::GET,
-        "/web/intake/items?cursor=a&cursor=b",
+        "/web/intake/items?cursor=eyJnaXRodWIiOiJjdXJzb3IifQ&cursor=eyJnaXRodWIiOiJvdGhlciJ9",
         None,
     )
     .await?;

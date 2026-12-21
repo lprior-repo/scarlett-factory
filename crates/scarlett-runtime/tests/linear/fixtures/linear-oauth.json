@@ -1,7 +1,7 @@
 {
  "capturedFrom": {
   "file": "dist/integrations/linear/integration.js (LinearIntegration OAuth: buildAuthorizeUrl, exchangeOAuthCode, getFreshAccessToken, canPostComments)",
-  "package": "@mastra/factory",
+  "package": "@scarlett/factory",
   "version": "0.32.0-alpha.12",
   "runtime": "node v24.14.0",
   "driver": "tests/capture_linear.mjs"

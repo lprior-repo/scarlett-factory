@@ -9,7 +9,7 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
     let peer_thread_id = format!("mounted-agent-objective-peer-{}", uuid::Uuid::new_v4());
     for (id, resource_id) in [(&thread_id, "local"), (&peer_thread_id, "local")] {
         sqlx::query(
-            r#"INSERT INTO mastra_threads (id, "resourceId", title, "createdAt", "updatedAt")
+            r#"INSERT INTO scarlett_threads (id, "resourceId", title, "createdAt", "updatedAt")
                VALUES ($1, $2, 'objective contract fixture', now(), now())"#,
         )
         .bind(id)

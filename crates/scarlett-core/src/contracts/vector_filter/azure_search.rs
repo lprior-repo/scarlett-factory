@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-const MATCH_NONE: &str = "(id eq '__mastra_none__' and id ne '__mastra_none__')";
+const MATCH_NONE: &str = "(id eq '__scarlett_none__' and id ne '__scarlett_none__')";
 
 pub fn translate(input: Option<&Value>) -> Result<Option<Value>, String> {
     let Some(filter) = input else {

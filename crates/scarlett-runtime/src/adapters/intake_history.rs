@@ -48,14 +48,14 @@ pub async fn not_routed(
     query.push(" AND outcome = 'not_routed' AND resolved_at IS NULL");
     if let Some((epoch_ms, id)) = cursor {
         query
-            .push(" AND (decided_at, id) > (TIMESTAMPTZ 'epoch' + ")
+            .push(" AND (date_trunc('milliseconds', decided_at), id) > (TIMESTAMPTZ 'epoch' + ")
             .push_bind(epoch_ms)
             .push("::bigint * interval '1 millisecond', ")
             .push_bind(id)
             .push("::text::uuid)");
     }
     query
-        .push(" ORDER BY decided_at ASC, id ASC LIMIT ")
+        .push(" ORDER BY date_trunc('milliseconds', decided_at) ASC, id ASC LIMIT ")
         .push_bind(i64::from(limit) + 1);
     let mut decisions = query.build_query_as::<Decision>().fetch_all(pool).await?;
     let count = limit as usize;

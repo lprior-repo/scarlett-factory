@@ -67,7 +67,7 @@ pub(super) async fn switch(
         None => session_id.as_ref(),
     };
     let stored_thread =
-        sqlx::query("SELECT 1 FROM mastra_threads WHERE id = $1 AND \"resourceId\" = $2")
+        sqlx::query("SELECT 1 FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2")
             .bind(thread_id)
             .bind(&resource)
             .fetch_optional(&storage.pool)
@@ -123,7 +123,7 @@ async fn persist_mode(
 ) -> Result<String, sqlx::Error> {
     let mut transaction = pool.begin().await?;
     let prior = sqlx::query(
-        "SELECT metadata FROM mastra_threads WHERE id = $1 AND \"resourceId\" = $2 FOR UPDATE",
+        "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2 FOR UPDATE",
     )
     .bind(thread_id)
     .bind(resource)
@@ -138,7 +138,7 @@ async fn persist_mode(
         None => "build".to_owned(),
     };
     sqlx::query(r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
-        UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END) || $3::jsonb,
+        UPDATE scarlett_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END) || $3::jsonb,
         "updatedAt" = at AT TIME ZONE 'UTC', "updatedAtZ" = at FROM stamp WHERE id = $1 AND "resourceId" = $2"#)
         .bind(thread_id)
         .bind(resource)
@@ -522,7 +522,7 @@ mod tests {
         .await;
 
         let persisted = sqlx::query(
-            r#"SELECT id, "resourceId", title, metadata FROM mastra_threads WHERE id = $1"#,
+            r#"SELECT id, "resourceId", title, metadata FROM scarlett_threads WHERE id = $1"#,
         )
         .bind("mode-oracle-thread")
         .fetch_one(&super::super::test_support::storage().pool)

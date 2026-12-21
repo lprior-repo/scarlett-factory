@@ -2,13 +2,13 @@ use super::*;
 
 const MAX_CONTEXT_DEPTH: i64 = 4_096;
 const CONTEXT_SQL: &str = "WITH RECURSIVE root AS MATERIALIZED (
-    SELECT s.* FROM mastra_ai_spans s
+    SELECT s.* FROM scarlett_ai_spans s
     WHERE s.\"traceId\"=$1 AND s.\"parentSpanId\" IS NULL
       AND (s.\"organizationId\" IS NULL OR s.\"organizationId\"='local')
       AND (s.\"userId\" IS NULL OR s.\"userId\"='local')
     ORDER BY s.\"endedAt\" DESC NULLS LAST, s.\"spanId\" DESC LIMIT 1
 ), target AS MATERIALIZED (
-    SELECT s.* FROM mastra_ai_spans s
+    SELECT s.* FROM scarlett_ai_spans s
     WHERE s.\"traceId\"=$1 AND (($2::text IS NOT NULL AND s.\"spanId\"=$2) OR ($2::text IS NULL AND s.\"spanId\"=(SELECT \"spanId\" FROM root)))
       AND (s.\"organizationId\" IS NULL OR s.\"organizationId\"='local')
       AND (s.\"userId\" IS NULL OR s.\"userId\"='local')
@@ -17,7 +17,7 @@ const CONTEXT_SQL: &str = "WITH RECURSIVE root AS MATERIALIZED (
     SELECT target.*, 0::bigint AS depth FROM target
     UNION ALL
     SELECT parent.*, lineage.depth + 1 FROM lineage
-    JOIN mastra_ai_spans parent ON parent.\"traceId\"=lineage.\"traceId\" AND parent.\"spanId\"=lineage.\"parentSpanId\"
+    JOIN scarlett_ai_spans parent ON parent.\"traceId\"=lineage.\"traceId\" AND parent.\"spanId\"=lineage.\"parentSpanId\"
     WHERE lineage.depth < $3
       AND (parent.\"organizationId\" IS NULL OR parent.\"organizationId\"='local')
       AND (parent.\"userId\" IS NULL OR parent.\"userId\"='local')

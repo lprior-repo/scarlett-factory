@@ -18,8 +18,8 @@ async fn mounted_agent_skill_read_returns_only_assigned_published_skill_content(
             .env("PATH", std::env::var_os("PATH").ok_or("missing PATH")?)
             .env("SKILLS_BASE_DIR", base.path())
             .env("SCARLETT_ASSIGNED_SKILL_CONTRACT", name)
-            .env("MASTRA_SKIP_DOTENV", "true")
-            .env("MASTRA_OFFLINE", "true")
+            .env("SCARLETT_SKIP_DOTENV", "true")
+            .env("SCARLETT_OFFLINE", "true")
             .output()
             .await?;
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -202,7 +202,7 @@ async fn mounted_agent_skill_read_returns_only_assigned_published_skill_content(
         "Instructions actually assigned to this agent."
     );
     sqlx::query(
-        r#"UPDATE mastra_skills SET "authorId"='another',visibility='private' WHERE id=$1"#,
+        r#"UPDATE scarlett_skills SET "authorId"='another',visibility='private' WHERE id=$1"#,
     )
     .bind(assigned_id)
     .execute(&fx.pool)

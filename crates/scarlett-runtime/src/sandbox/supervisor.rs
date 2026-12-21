@@ -124,7 +124,7 @@ pub async fn run(
     let scope = Scope::new(isolated_roots)?;
     crate::sandbox::bwrap::ensure_isolated_root()?;
     let images = CompilerImageStore::from_environment()?;
-    let (toolchain, image_key) = images.prepare_toolchain(&spec.toolchain, |destination| {
+    let pinned_toolchain = images.prepare_toolchain_pinned(&spec.toolchain, |destination| {
         stage_toolchain_to(&spec.toolchain, destination)
     })?;
     if *cancel.borrow() {
@@ -150,7 +150,7 @@ pub async fn run(
         None => scope.worktree().to_path_buf(),
     };
     stage_vendor(&cargo_directory, scope.temp(), spec.staging_limit_bytes)?;
-    let plan = BwrapPlan::build_with_toolchain(&cached_spec, &scope, &toolchain)?;
+    let plan = BwrapPlan::build_with_pinned_toolchain(&cached_spec, &scope)?;
     let vendor = scope.temp().join("vendor");
     let vendor = vendor.is_dir().then_some(vendor.as_path());
     let target_dir = scope.temp().join("target");
@@ -162,7 +162,7 @@ pub async fn run(
         _ = cancel_watched(&mut cancel) => return Ok(cancelled_outcome(started)),
         cache = images.prepare_target(
             scope.worktree(), &cargo_directory, source_digest.as_deref(), vendor,
-            &image_key, &spec.request, &target_dir,
+            &pinned_toolchain.image_key, &spec.request, &target_dir,
         ) => cache?,
     };
     fs::set_permissions(&target_dir, fs::Permissions::from_mode(0o700))
@@ -181,10 +181,18 @@ pub async fn run(
         command.args(plan.argv().iter().skip(1));
         command
     };
+    // The plan's `--ro-bind-fd 0 /toolchain` reads this descriptor from stdin and
+    // bwrap closes it after mounting, so the job runs on the directory that was
+    // verified even if its cache path was swapped since. Safe Rust can hand a
+    // child only fds 0-2; stdin is the one this job never needs.
+    let toolchain_fd = pinned_toolchain
+        .try_clone_file()
+        .map_err(|error| staging_error(Path::new("/toolchain"), error))?;
     command
         .env_clear()
         .current_dir(&temp_root)
         .process_group(0)
+        .stdin(Stdio::from(toolchain_fd))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let Some(mut child) = spawn_if_active(&mut command, &cancel)? else {

@@ -445,7 +445,7 @@ mod tests {
             json!([{"name":"Authorization","value":"secret","secret":true}])
         );
 
-        let malformed = "mastra:factory-secret:v1:bm90IGFuIGVudmVsb3Bl";
+        let malformed = "scarlett:factory-secret:v1:bm90IGFuIGVudmVsb3Bl";
         assert!(matches!(
             keyed.decrypt(malformed),
             Err(FactorySecretError::Read(ReadError::InvalidEnvelope))
@@ -561,7 +561,7 @@ mod tests {
             "INSERT INTO user_custom_providers
              (id, org_id, user_id, created_by, provider_id, name, url, api_key, models, created_at, updated_at)
              VALUES ('00000000-0000-4000-8000-000000000003', 'readiness-test', 'fixture-user', 'fixture', 'user', 'user',
-                     'http://localhost', 'mastra:factory-secret:v1:bm90IGFuIGVudmVsb3Bl', '[]', now(), now()) RETURNING id::text",
+                     'http://localhost', 'scarlett:factory-secret:v1:bm90IGFuIGVudmVsb3Bl', '[]', now(), now()) RETURNING id::text",
         )
         .fetch_one(&pool)
         .await

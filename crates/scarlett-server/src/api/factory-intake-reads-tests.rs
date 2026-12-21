@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::{decode_cursor, github, gitlab};
+use super::{decode_cursor, decode_cursor_query, github, gitlab};
 
 const PIN: &str = include_str!("../../../../rust/parity/web-intake-read-original.json");
 
@@ -164,6 +164,30 @@ fn base64url(text: &str) -> String {
 }
 
 #[test]
+fn repeated_valid_cursor_parameters_are_rejected() {
+    let first = base64url(r#"{"github":"cursor"}"#);
+    let second = base64url(r#"{"github":"other"}"#);
+    assert_eq!(
+        decode_cursor(Some(&first))
+            .unwrap()
+            .get("github")
+            .map(String::as_str),
+        Some("cursor")
+    );
+    assert_eq!(
+        decode_cursor(Some(&second))
+            .unwrap()
+            .get("github")
+            .map(String::as_str),
+        Some("other")
+    );
+
+    let query = format!("cursor={first}&cursor={second}");
+    assert!(matches!(
+        decode_cursor_query(&query),
+        Err(super::ListedError::Cursor)
+    ));
+}
 fn cursor_decoding_matches_the_recorded_cases() {
     let pin = pin();
     for (name, cursor) in [

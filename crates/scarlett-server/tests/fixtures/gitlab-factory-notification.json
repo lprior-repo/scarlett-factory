@@ -10,7 +10,7 @@
         },
         "createdAt": 1797180357412,
         "providerMetadata": {
-          "mastra": {
+          "scarlett": {
             "tokenEstimate": {
               "v": 8,
               "source": "v8:tokenx",
@@ -32,7 +32,7 @@
           "openai": {
             "itemId": "msg_efe3cb01138b293fb185"
           },
-          "mastra": {
+          "scarlett": {
             "tokenEstimate": {
               "v": 8,
               "source": "v8:tokenx",

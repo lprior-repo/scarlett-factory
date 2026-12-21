@@ -107,7 +107,7 @@
                   "id": "local"
                 },
                 "providerOptions": {
-                  "mastra": {
+                  "scarlett": {
                     "author": {
                       "id": "local"
                     }
@@ -128,7 +128,7 @@
                 "id": "local"
               },
               "providerOptions": {
-                "mastra": {
+                "scarlett": {
                   "author": {
                     "id": "local"
                   }
@@ -232,7 +232,7 @@
               "text": "oracle:live controller oracle",
               "createdAt": 1796802792412,
               "providerMetadata": {
-                "mastra": {
+                "scarlett": {
                   "tokenEstimate": {
                     "v": 8,
                     "source": "v8:tokenx",
@@ -264,7 +264,7 @@
               "text": "live controller oracle",
               "createdAt": 1796802792336,
               "providerMetadata": {
-                "mastra": {
+                "scarlett": {
                   "tokenEstimate": {
                     "v": 8,
                     "source": "v8:tokenx",
@@ -276,7 +276,7 @@
             }
           ],
           "providerMetadata": {
-            "mastra": {
+            "scarlett": {
               "author": {
                 "id": "local"
               }
@@ -319,7 +319,7 @@
             "text": "live controller oracle",
             "createdAt": 1796802792336,
             "providerMetadata": {
-              "mastra": {
+              "scarlett": {
                 "tokenEstimate": {
                   "v": 8,
                   "source": "v8:tokenx",
@@ -331,7 +331,7 @@
           }
         ],
         "providerMetadata": {
-          "mastra": {
+          "scarlett": {
             "author": {
               "id": "local"
             }
@@ -365,7 +365,7 @@
             "text": "oracle:live controller oracle",
             "createdAt": 1796802792412,
             "providerMetadata": {
-              "mastra": {
+              "scarlett": {
                 "tokenEstimate": {
                   "v": 8,
                   "source": "v8:tokenx",

@@ -14,11 +14,35 @@ use crate::units::{
 };
 
 const LOCAL: &str = "local";
-const WRITE_STATE_SQL: &str = r#"UPDATE mastra_threads
-SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb,
-    "updatedAt" = date_trunc('milliseconds', clock_timestamp())
-WHERE id = $1 AND "resourceId" = $3"#;
-const READ_METADATA_SQL: &str = r#"SELECT COALESCE(metadata, '{}'::jsonb) FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#;
+const SUPPORTED_STATE_KEYS: &[&str] = &[
+    "thinkingLevel",
+    "notifications",
+    "permissionRules",
+    "observerModelId",
+    "reflectorModelId",
+    "observerModelSelection",
+    "reflectorModelSelection",
+    "observationThreshold",
+    "reflectionThreshold",
+    "cavemanObservations",
+    "observeAttachments",
+];
+const WRITE_STATE_SQL: &str = r#"WITH stored AS MATERIALIZED (
+    SELECT CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END AS previous
+    FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2 FOR UPDATE
+), stamp AS (
+    SELECT date_trunc('milliseconds', clock_timestamp()) AS at
+), updated AS (
+    UPDATE scarlett_threads
+    SET metadata = stored.previous || $3::jsonb,
+        "updatedAt" = stamp.at AT TIME ZONE 'UTC',
+        "updatedAtZ" = stamp.at
+    FROM stored, stamp
+    WHERE id = $1 AND "resourceId" = $2
+      AND (stored.previous || $3::jsonb) IS DISTINCT FROM stored.previous
+    RETURNING stored.previous
+)
+SELECT stored.previous FROM stored LEFT JOIN updated ON TRUE"#;
 
 pub(super) async fn handle(
     storage: &ProjectReads,
@@ -44,7 +68,15 @@ pub(super) async fn handle(
         let received = request.get("state").map_or("undefined", json_kind);
         return invalid_body("state", "record", received, headers);
     };
+    if let Some(key) = updates.keys().find(|key| !persisted_key(key)) {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Unsupported controller state key","key":key}),
+            headers,
+        );
+    }
     let session = hono_decode_component(session_id);
+    let _transition = registry.transition_guard(&session).await;
     let live_resource = match registry.resource_for(&session).await {
         Some(resource) => resource,
         None => {
@@ -142,19 +174,11 @@ fn persisted_state(updates: &Map<String, Value>) -> Map<String, Value> {
 }
 
 fn persisted_key(key: &str) -> bool {
-    matches!(
-        key,
-        "thinkingLevel"
-            | "notifications"
-            | "permissionRules"
-            | "observerModelId"
-            | "reflectorModelId"
-            | "observerModelSelection"
-            | "reflectorModelSelection"
-            | "observationThreshold"
-            | "reflectionThreshold"
-    ) || key == "subagentModelId"
-        || key.starts_with("subagentModelId_")
+    SUPPORTED_STATE_KEYS.contains(&key)
+        || key == "subagentModelId"
+        || key.strip_prefix("subagentModelId_").is_some_and(|name| {
+            !name.is_empty() && !name.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
+        })
 }
 
 async fn persist_state(
@@ -163,23 +187,13 @@ async fn persist_state(
     resource: &str,
     updates: &Map<String, Value>,
 ) -> Result<Option<Value>, sqlx::Error> {
-    let previous = sqlx::query_scalar::<_, Value>(READ_METADATA_SQL)
+    let previous = sqlx::query_scalar::<_, Value>(WRITE_STATE_SQL)
         .bind(thread)
         .bind(resource)
+        .bind(Value::Object(updates.clone()))
         .fetch_optional(pool)
         .await?;
-    let Some(previous) = previous else {
-        return Ok(None);
-    };
-    if !updates.is_empty() {
-        sqlx::query(WRITE_STATE_SQL)
-            .bind(thread)
-            .bind(Value::Object(updates.clone()))
-            .bind(resource)
-            .execute(pool)
-            .await?;
-    }
-    Ok(Some(previous))
+    Ok(previous)
 }
 
 async fn publish_state(
@@ -216,7 +230,7 @@ async fn publish_state(
 }
 
 async fn thread_id(pool: &PgPool, session: &str) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar::<_, String>("SELECT id FROM mastra_threads WHERE id = $1")
+    sqlx::query_scalar::<_, String>("SELECT id FROM scarlett_threads WHERE id = $1")
         .bind(session)
         .fetch_optional(pool)
         .await

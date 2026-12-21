@@ -1,5 +1,5 @@
 {
- "source": "@mastra/factory dist/session/session-unloader.js",
+ "source": "@scarlett/factory dist/session/session-unloader.js",
  "scenarios": [
   {
    "name": "idle_unload_after_timeout",

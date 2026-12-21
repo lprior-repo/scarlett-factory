@@ -231,7 +231,10 @@ impl Checkout {
                     continue;
                 }
                 budget = budget.checked_sub(1).ok_or(FsError::Limit)?;
-                if name == b".git" || name.starts_with(b".scarlett-write-") {
+                if name == b".git"
+                    || name.starts_with(b".scarlett-write-")
+                    || name.starts_with(b".skill-stage-")
+                {
                     continue;
                 }
                 let Some(node) = self.entry(path, &parent, entry.file_name().to_str().ok())? else {

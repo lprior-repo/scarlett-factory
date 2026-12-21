@@ -10,19 +10,19 @@
       "meaningful": false
     },
     {
-      "name": "mastra_workspace_custom",
+      "name": "scarlett_workspace_custom",
       "meaningful": true
     },
     {
-      "name": "mastra_workspace_",
+      "name": "scarlett_workspace_",
       "meaningful": true
     },
     {
-      "name": "mastra_workspace",
+      "name": "scarlett_workspace",
       "meaningful": false
     },
     {
-      "name": "mastra_workspaceX_custom",
+      "name": "scarlett_workspaceX_custom",
       "meaningful": false
     },
     {
@@ -180,7 +180,7 @@
         {
           "type": "tool_start",
           "toolCallId": "workspace",
-          "toolName": "mastra_workspace_custom"
+          "toolName": "scarlett_workspace_custom"
         },
         {
           "type": "tool_suspended",
@@ -463,7 +463,7 @@
         {
           "type": "tool_start",
           "toolCallId": "first",
-          "toolName": "mastra_workspace_custom"
+          "toolName": "scarlett_workspace_custom"
         },
         {
           "type": "tool_end",

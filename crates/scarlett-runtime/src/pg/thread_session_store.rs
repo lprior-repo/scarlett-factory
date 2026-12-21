@@ -28,7 +28,7 @@ pub struct SuspendedRun {
 pub async fn load_thread(pool: &PgPool, thread_id: &str) -> Result<Option<Thread>, sqlx::Error> {
     let row = sqlx::query(
         "SELECT id, \"resourceId\", (EXTRACT(EPOCH FROM \"updatedAt\") * 1000)::bigint AS updated_at_ms \
-         FROM mastra_threads WHERE id = $1",
+         FROM scarlett_threads WHERE id = $1",
     )
     .bind(thread_id)
     .fetch_optional(pool)

@@ -1,7 +1,7 @@
 [
   {
     "op": "sql",
-    "sql": "INSERT INTO public.mastra_memory_run_fences (\"runId\", generation, \"ownerId\") VALUES ('run-1', 5, 'owner-a')"
+    "sql": "INSERT INTO public.scarlett_memory_run_fences (\"runId\", generation, \"ownerId\") VALUES ('run-1', 5, 'owner-a')"
   },
   {
     "op": "saveThread",
@@ -706,7 +706,7 @@
   },
   {
     "op": "sql",
-    "sql": "INSERT INTO public.mastra_messages (id, thread_id, content, role, type, \"createdAt\", \"createdAtZ\", \"resourceId\") VALUES ('legacy-1', 't-a', 'plain legacy text', 'user', 'text', '2026-04-02T00:00:00.000Z', '2026-04-02T00:00:00.000Z', 'r-1')"
+    "sql": "INSERT INTO public.scarlett_messages (id, thread_id, content, role, type, \"createdAt\", \"createdAtZ\", \"resourceId\") VALUES ('legacy-1', 't-a', 'plain legacy text', 'user', 'text', '2026-04-02T00:00:00.000Z', '2026-04-02T00:00:00.000Z', 'r-1')"
   },
   {
     "op": "listMessages",
@@ -883,11 +883,11 @@
   },
   {
     "op": "sql",
-    "sql": "INSERT INTO public.mastra_messages (id, thread_id, content, role, type, \"createdAt\", \"resourceId\") VALUES ('legacy-text','t-a','plain hi é','user','text','2026-04-07 00:00:00','r-1'),('legacy-empty','t-a','','user','text','2026-04-07 00:00:00','r-1')"
+    "sql": "INSERT INTO public.scarlett_messages (id, thread_id, content, role, type, \"createdAt\", \"resourceId\") VALUES ('legacy-text','t-a','plain hi é','user','text','2026-04-07 00:00:00','r-1'),('legacy-empty','t-a','','user','text','2026-04-07 00:00:00','r-1')"
   },
   {
     "op": "sql",
-    "sql": "INSERT INTO public.mastra_messages (id, thread_id, content, role, type, \"createdAt\", \"resourceId\") VALUES ('a-lower','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"a-lower\"}]}','user','text','2026-04-07 00:00:00','r-1'),('A-upper','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"A-upper\"}]}','user','text','2026-04-07 00:00:00','r-1'),('b-mix','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"b-mix\"}]}','user','text','2026-04-07 00:00:00','r-1'),('B-mix','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"B-mix\"}]}','user','text','2026-04-07 00:00:00','r-1'),('_under','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"_under\"}]}','user','text','2026-04-07 00:00:00','r-1'),('10','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"10\"}]}','user','text','2026-04-07 00:00:00','r-1'),('émile','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"émile\"}]}','user','text','2026-04-07 00:00:00','r-1'),('Émile','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"Émile\"}]}','user','text','2026-04-07 00:00:00','r-1'),('Zed','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"Zed\"}]}','user','text','2026-04-07 00:00:00','r-1'),('zed','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"zed\"}]}','user','text','2026-04-07 00:00:00','r-1')"
+    "sql": "INSERT INTO public.scarlett_messages (id, thread_id, content, role, type, \"createdAt\", \"resourceId\") VALUES ('a-lower','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"a-lower\"}]}','user','text','2026-04-07 00:00:00','r-1'),('A-upper','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"A-upper\"}]}','user','text','2026-04-07 00:00:00','r-1'),('b-mix','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"b-mix\"}]}','user','text','2026-04-07 00:00:00','r-1'),('B-mix','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"B-mix\"}]}','user','text','2026-04-07 00:00:00','r-1'),('_under','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"_under\"}]}','user','text','2026-04-07 00:00:00','r-1'),('10','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"10\"}]}','user','text','2026-04-07 00:00:00','r-1'),('émile','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"émile\"}]}','user','text','2026-04-07 00:00:00','r-1'),('Émile','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"Émile\"}]}','user','text','2026-04-07 00:00:00','r-1'),('Zed','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"Zed\"}]}','user','text','2026-04-07 00:00:00','r-1'),('zed','t-a','{\"format\":2,\"parts\":[{\"type\":\"text\",\"text\":\"zed\"}]}','user','text','2026-04-07 00:00:00','r-1')"
   },
   {
     "op": "listMessages",
@@ -941,7 +941,7 @@
   },
   {
     "op": "sql",
-    "sql": "INSERT INTO public.mastra_messages (id, thread_id, content, role, type, \"createdAt\", \"resourceId\") VALUES ('legacy-num','t-c','42','user','text','2026-04-07 00:00:00','r-1'),('legacy-bool','t-c','true','user','text','2026-04-07 00:00:00','r-1'),('legacy-null','t-c','null','user','text','2026-04-07 00:00:00','r-1'),('legacy-arr','t-c','[1,\"x\"]','user','text','2026-04-07 00:00:00','r-1')"
+    "sql": "INSERT INTO public.scarlett_messages (id, thread_id, content, role, type, \"createdAt\", \"resourceId\") VALUES ('legacy-num','t-c','42','user','text','2026-04-07 00:00:00','r-1'),('legacy-bool','t-c','true','user','text','2026-04-07 00:00:00','r-1'),('legacy-null','t-c','null','user','text','2026-04-07 00:00:00','r-1'),('legacy-arr','t-c','[1,\"x\"]','user','text','2026-04-07 00:00:00','r-1')"
   },
   {
     "op": "updateMessages",
@@ -1097,7 +1097,7 @@
   },
   {
     "op": "sql",
-    "sql": "INSERT INTO public.mastra_messages (id, thread_id, content, role, type, \"createdAt\", \"resourceId\") VALUES ('legacy-emoji','t-a','hi 😀','user','text','2026-04-08 00:00:00','r-1'),('legacy-astral','t-a','😀','user','text','2026-04-08 00:00:01','r-1')"
+    "sql": "INSERT INTO public.scarlett_messages (id, thread_id, content, role, type, \"createdAt\", \"resourceId\") VALUES ('legacy-emoji','t-a','hi 😀','user','text','2026-04-08 00:00:00','r-1'),('legacy-astral','t-a','😀','user','text','2026-04-08 00:00:01','r-1')"
   },
   {
     "op": "updateMessages",

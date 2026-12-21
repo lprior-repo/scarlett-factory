@@ -539,6 +539,12 @@ where
             .map_or(0, |subscription| subscription.drain_wakes())
             > 0)
             || wake.notified().now_or_never().is_some();
+        // A busy ready queue may take several bounded claim cycles to fill all
+        // configured credits. Let active handlers run between batches so their
+        // completion and lease-renewal futures are not starved by intake.
+        if cycle_produced && !in_flight.is_empty() {
+            tokio::task::yield_now().await;
+        }
         if external_wake {
             dispatcher.wake();
             maintenance.wake();

@@ -19,7 +19,7 @@ use crate::pg::{
     workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_write_fence},
 };
 
-const RUNS_TABLE: &str = "\"public\".\"mastra_workflow_runs\"";
+const RUNS_TABLE: &str = "\"public\".\"scarlett_workflow_runs\"";
 
 #[derive(Clone, Copy, Debug)]
 pub struct WorkflowStepPreviousGuard<'a> {

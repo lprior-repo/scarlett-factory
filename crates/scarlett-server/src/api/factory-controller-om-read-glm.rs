@@ -29,7 +29,7 @@ pub(in crate::units) const RECORD_COLUMNS: &str = r#"
            to_char("lastBufferedAtTime", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS last_buffered_at_time,
            to_char("createdAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
            to_char("updatedAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at
-    FROM public.mastra_observational_memory
+    FROM public.scarlett_observational_memory
 "#;
 
 const LOCAL: &str = "local";
@@ -38,10 +38,10 @@ const REMOVED_SCOPE: &str = "sessionScope was removed; address the session by se
 
 const VALID_MODE_IDS: [&str; 1] = ["build"];
 
-const META_SQL: &str = "SELECT metadata FROM mastra_threads WHERE id = $1";
+const META_SQL: &str = "SELECT metadata FROM scarlett_threads WHERE id = $1";
 
 const TASK_STATE_SQL: &str =
-    "SELECT value FROM mastra_thread_state WHERE \"threadId\" = $1 AND \"type\" = $2";
+    "SELECT value FROM scarlett_thread_state WHERE \"threadId\" = $1 AND \"type\" = $2";
 
 #[derive(Debug, thiserror::Error)]
 pub(in crate::units) enum ReadError {

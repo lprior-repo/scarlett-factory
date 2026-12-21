@@ -56,7 +56,7 @@ fn replay(tape: &str, translate: Translate, wire: Wire) -> Result<(), Box<dyn Er
                                 | "RangeError"
                                 | "SyntaxError"
                                 | "ValidationError"
-                                | "MastraError"
+                                | "ScarlettError"
                         )
                     })
                     .map_or(("Error", actual.as_str()), |parts| parts);

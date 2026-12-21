@@ -148,11 +148,11 @@ pub(super) fn OverviewScreen(project_id: String) -> Element {
     let mut draft = use_signal(Range::default);
     let mut applied = use_signal(Range::default);
     let metrics_url = metrics_url(&project_id, &applied.read());
-    let thresholds = use_resource(use_reactive!(|project_id| async move {
+    let mut thresholds = use_resource(use_reactive!(|project_id| async move {
         load_thresholds(&project_id).await
     }));
     let reversed = draft.read().is_reversed();
-    let thresholds = thresholds.read();
+    let thresholds_state = thresholds.read();
 
     rsx! {
         main { class: "overview operations-page", "data-testid": "factory-operations",
@@ -195,9 +195,17 @@ pub(super) fn OverviewScreen(project_id: String) -> Element {
             crate::operations::OperationsPanel { project_id: project_id.clone(), range: applied() }
             section { class: "overview-thresholds", "aria-labelledby": "overview-thresholds-title",
                 h2 { id: "overview-thresholds-title", "Queue-health thresholds" }
-                match &*thresholds {
+                match &*thresholds_state {
                     None => rsx! { p { role: "status", "Loading thresholds…" } },
-                    Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+                    Some(Err(error)) => rsx! {
+                        ErrorNotice { message: format!("Queue-health thresholds unavailable: {error}") }
+                        button {
+                            r#type: "button",
+                            "data-testid": "retry-queue-health-thresholds",
+                            onclick: move |_| thresholds.restart(),
+                            "Retry queue-health thresholds"
+                        }
+                    },
                     Some(Ok(values)) if values.is_empty() => rsx! { p { class: "muted", "No queue-health thresholds are configured." } },
                     Some(Ok(values)) => rsx! {
                         table { class: "overview-table",
@@ -226,7 +234,7 @@ pub(super) fn OverviewScreen(project_id: String) -> Element {
 
 #[component]
 fn ScopedMetrics(url: String) -> Element {
-    let metrics = use_resource(move || {
+    let mut metrics = use_resource(move || {
         let url = url.clone();
         async move {
             api::get::<MetricsResponse>(&url)
@@ -234,10 +242,19 @@ fn ScopedMetrics(url: String) -> Element {
                 .map(|body| body.metrics)
         }
     });
-    match &*metrics.read() {
+    let metrics_state = metrics.read();
+    match &*metrics_state {
         None => rsx! { p { role: "status", "Loading delivery metrics…" } },
         Some(Err(error)) => {
-            rsx! { ErrorNotice { message: format!("Delivery metrics unavailable: {error}") } }
+            rsx! {
+                ErrorNotice { message: format!("Delivery metrics unavailable: {error}") }
+                button {
+                    r#type: "button",
+                    "data-testid": "retry-delivery-metrics",
+                    onclick: move |_| metrics.restart(),
+                    "Retry delivery metrics"
+                }
+            }
         }
         Some(Ok(metrics)) => rsx! { MetricsBody { metrics: metrics.clone() } },
     }
@@ -262,6 +279,19 @@ fn MetricsBody(metrics: Metrics) -> Element {
     else {
         return rsx! { ErrorNotice { message: "Outcome totals exceed the supported range." } };
     };
+    let empty = completed == 0
+        && metrics.wip_total == 0
+        && lead.samples == 0
+        && metrics.source_mix.is_empty()
+        && metrics.agent_coverage.is_empty();
+    if empty {
+        return rsx! {
+            section { class: "overview-summary overview-empty", aria_labelledby: "overview-summary-title",
+                h2 { id: "overview-summary-title", class: "visually-hidden", "Delivery outcomes" }
+                p { class: "muted", role: "status", "No delivery metrics were recorded for this period." }
+            }
+        };
+    }
     let day_max = metrics
         .throughput
         .iter()
@@ -270,6 +300,9 @@ fn MetricsBody(metrics: Metrics) -> Element {
         .unwrap_or(1)
         .max(1);
     rsx! {
+        if metrics.throughput.is_empty() && metrics.lead_time.samples == 0 && metrics.agent_coverage.is_empty() {
+            p { class: "muted", role: "status", "No completions, lead-time samples, or stage passes are reported for this period. Current work in progress is shown separately." }
+        }
         section { class: "overview-summary", aria_labelledby: "overview-summary-title",
             h2 { id: "overview-summary-title", class: "visually-hidden", "Delivery outcomes" }
             dl { class: "metrics-tiles",
@@ -292,29 +325,31 @@ fn MetricsBody(metrics: Metrics) -> Element {
             if metrics.agent_coverage.is_empty() {
                 p { class: "muted", "No stage passes were recorded in this period." }
             } else {
-                table { class: "overview-table",
-                    caption { "Stage passes and agent-finished share" }
-                    thead { tr {
-                        th { scope: "col", "Stage" }
-                        th { scope: "col", "Passes" }
-                        th { scope: "col", "Agent-finished" }
-                        th { scope: "col", "Coverage" }
-                        th { scope: "col", "Done" }
-                        th { scope: "col", "Canceled" }
-                        th { scope: "col", "Reworked" }
-                        th { scope: "col", "In flight" }
-                    } }
-                    tbody {
-                        for stage in &metrics.agent_coverage {
-                            tr { key: "{stage.stage}",
-                                th { scope: "row", "{stage.stage}" }
-                                td { "{stage.passes}" }
-                                td { "{stage.by_agent}" }
-                                td { {coverage(stage.by_agent, stage.passes)} }
-                                td { "{stage.outcomes.done}" }
-                                td { "{stage.outcomes.canceled}" }
-                                td { "{stage.outcomes.reworked}" }
-                                td { "{stage.outcomes.in_flight}" }
+                div { class: "operations-table-wrap",
+                    table { class: "overview-table operations-stage-table",
+                        caption { "Stage passes and agent-finished share" }
+                        thead { tr {
+                            th { scope: "col", "Stage" }
+                            th { scope: "col", "Passes" }
+                            th { scope: "col", "Agent-finished" }
+                            th { scope: "col", "Coverage" }
+                            th { scope: "col", "Done" }
+                            th { scope: "col", "Canceled" }
+                            th { scope: "col", "Reworked" }
+                            th { scope: "col", "In flight" }
+                        } }
+                        tbody {
+                            for stage in &metrics.agent_coverage {
+                                tr { key: "{stage.stage}",
+                                    th { scope: "row", "{stage.stage}" }
+                                    td { "{stage.passes}" }
+                                    td { "{stage.by_agent}" }
+                                    td { {coverage(stage.by_agent, stage.passes)} }
+                                    td { "{stage.outcomes.done}" }
+                                    td { "{stage.outcomes.canceled}" }
+                                    td { "{stage.outcomes.reworked}" }
+                                    td { "{stage.outcomes.in_flight}" }
+                                }
                             }
                         }
                     }
@@ -323,7 +358,7 @@ fn MetricsBody(metrics: Metrics) -> Element {
         }
         section { aria_labelledby: "overview-throughput-title",
             h2 { id: "overview-throughput-title", "Completed by day" }
-            if metrics.throughput.is_empty() {
+            if completed == 0 {
                 p { class: "muted", "No completions in this period." }
             } else {
                 div { class: "operations-table-wrap",
@@ -347,9 +382,11 @@ fn MetricsBody(metrics: Metrics) -> Element {
                 }
             }
         }
-        if !metrics.source_mix.is_empty() {
-            section { aria_labelledby: "overview-sources-title",
-                h2 { id: "overview-sources-title", "Work item sources" }
+        section { aria_labelledby: "overview-sources-title",
+            h2 { id: "overview-sources-title", "Work item sources" }
+            if metrics.source_mix.is_empty() {
+                p { class: "muted", "No work item source data is available for this period." }
+            } else {
                 ul { class: "operations-inline-list",
                     for source in &metrics.source_mix {
                         li { key: "{source.source}", "{source.source}: {source.count}" }

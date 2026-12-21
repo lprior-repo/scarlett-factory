@@ -199,7 +199,7 @@ async fn oversized_tickets_and_unscoped_or_unsafe_navigations_are_rejected() -> 
 
 #[tokio::test]
 async fn model_calls_reach_thread_browser_tools_for_stream_and_generate() -> TestResult {
-    use crate::units::factory_mastra_api_agent_generate::ProviderEndpointOverride;
+    use crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride;
     use axum::{Json, response::IntoResponse, routing::post};
     let fx = fixture().await?;
     let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));

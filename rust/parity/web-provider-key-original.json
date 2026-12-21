@@ -65,12 +65,12 @@
       }
     },
     {
-      "name": "put_mastra_alias",
+      "name": "put_scarlett_alias",
       "status": 200,
       "body": {
         "ok": true,
         "provider": {
-          "provider": "mastra",
+          "provider": "scarlett",
           "source": "stored-user",
           "orgKey": false,
           "userCredential": "api_key"
@@ -270,7 +270,7 @@
     {
       "orgId": "local",
       "userId": "local",
-      "provider": "mastra-gateway",
+      "provider": "scarlett-gateway",
       "type": "api_key",
       "data": "encrypted",
       "refreshFailed": false,

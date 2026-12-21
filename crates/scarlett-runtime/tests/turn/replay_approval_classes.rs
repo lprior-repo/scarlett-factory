@@ -1,5 +1,5 @@
 use scarlett_runtime::turn::approval_park::{
-    ApprovalRegistry, DEFAULT_DECLINE_REASON, Field, GateScope, Response,
+    ApprovalHub, ApprovalRegistry, DEFAULT_DECLINE_REASON, Field, GateScope, Response,
 };
 use scarlett_runtime::turn::controller_turn::ApprovalDecision;
 use scarlett_runtime::turn::suspension_mirror::{Suspension, SuspensionMirror};
@@ -63,6 +63,23 @@ fn every_class_scenario_replays_to_the_fixture() -> Result<(), String> {
         assert_eq!(&Value::Array(scenario()), want, "scenario {name}");
     }
     Ok(())
+}
+
+#[test]
+fn closed_hub_does_not_resume_a_claimed_suspension() {
+    let hub = ApprovalHub::default();
+    hub.with_state(|state| state.register_suspension("call-1", "thread-1", "run-1"))
+        .expect("suspension registers");
+    let claim = hub
+        .with_state(|state| state.claim_suspension(Some("call-1"), Some("run-1")))
+        .expect("suspension is claimed");
+    assert_eq!(claim["accepted"], true);
+
+    hub.close().expect("hub closes");
+    let resume = hub
+        .respond_to_suspension(json!("answer"), Some("call-1"), Some("run-1"))
+        .expect("response call succeeds");
+    assert!(resume.is_none(), "closed hub must not produce a resume");
 }
 
 fn resp<'a>(decision: &'a str, call: &'a str, thread: &'a str, run: &'a str) -> Response<'a> {

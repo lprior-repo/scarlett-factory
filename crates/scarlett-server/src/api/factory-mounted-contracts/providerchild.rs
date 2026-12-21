@@ -20,8 +20,8 @@ pub(super) async fn run_with_provider(base: &str, key: &str) -> TestResult {
             .env("SCARLETT_TURN_PROVIDER_URL", base)
             .env("SCARLETT_TURN_PROVIDER_KEY", key)
             .env("SCARLETT_TURN_MODEL", "openai/gentitle-test-model")
-            .env("MASTRA_SKIP_DOTENV", "true")
-            .env("MASTRA_OFFLINE", "true")
+            .env("SCARLETT_SKIP_DOTENV", "true")
+            .env("SCARLETT_OFFLINE", "true")
             .kill_on_drop(true)
             .output(),
     )

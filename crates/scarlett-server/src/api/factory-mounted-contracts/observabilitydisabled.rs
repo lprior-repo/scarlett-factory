@@ -5,7 +5,7 @@ use crate::units::observability_traces::delta_tests::router_without_local_store;
 async fn unavailable_store_refuses_mutations_without_touching_events_or_spans() -> TestResult {
     let fx = fixture().await?;
     let router = router_without_local_store(&fx);
-    sqlx::query(r#"INSERT INTO mastra_ai_spans ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt") VALUES ('keep','root','keep','agent_run',false,now(),now())"#).execute(&fx.pool).await?;
+    sqlx::query(r#"INSERT INTO scarlett_ai_spans ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt") VALUES ('keep','root','keep','agent_run',false,now(),now())"#).execute(&fx.pool).await?;
     sqlx::query(r#"INSERT INTO scarlett_observability_events(kind,id,payload,timestamp) VALUES ('feedback','prior','{"feedbackId":"prior","traceId":"keep","feedbackType":"rating","value":1}',now()),('score','old','{"scoreId":"old","traceId":"keep","score":1}',now())"#).execute(&fx.pool).await?;
     let domain = json!({"error":"Observability storage domain is not available"});
     for (method, route, body) in [
@@ -65,7 +65,7 @@ async fn unavailable_store_refuses_mutations_without_touching_events_or_spans() 
         json!({"prior":{"feedbackId":"prior","traceId":"keep","feedbackType":"rating","value":1},"old":{"scoreId":"old","traceId":"keep","score":1}})
     );
     let root: String =
-        sqlx::query_scalar(r#"SELECT "spanId" FROM mastra_ai_spans WHERE "traceId"='keep'"#)
+        sqlx::query_scalar(r#"SELECT "spanId" FROM scarlett_ai_spans WHERE "traceId"='keep'"#)
             .fetch_one(&fx.pool)
             .await?;
     assert_eq!(root, "root");
@@ -85,7 +85,13 @@ async fn unavailable_store_distinguishes_thread_and_span_contracts() -> TestResu
         ),
         (
             "spans/aggregate",
-            json!({"timeRange":range,"measures":["count"],"groupBy":["environment"],"limit":10}),
+            json!({
+                "timeRange": range,
+                "groupBy": ["provider", "model"],
+                "measures": ["count", "tokens.input.sum", "tokens.output.sum", "cost.sum", "errorCount"],
+                "orderBy": {"field": "cost.sum", "direction": "desc"},
+                "limit": 100
+            }),
             json!({"code":"SPAN_AGGREGATE_UNSUPPORTED","message":"Observability storage domain is not available"}),
         ),
     ] {

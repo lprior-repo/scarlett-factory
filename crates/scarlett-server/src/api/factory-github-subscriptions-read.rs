@@ -203,7 +203,7 @@ mod tests {
                 ('gitlab','local','session','resource','thread','27')) v(integration,org,sess,resource,thread,number)")
             .execute(&pool).await?;
         let mut storage =
-            crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
         storage.integrations = &["github"];
         let (_stop, stopped) = tokio::sync::watch::channel(false);
         let router = super::super::router(

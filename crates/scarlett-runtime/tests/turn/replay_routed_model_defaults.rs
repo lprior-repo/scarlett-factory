@@ -236,6 +236,7 @@ fn anonymous_scenario(name: &str) -> Option<Case> {
         ),
         "anonymous-state-project-no-session" => anon_case(
             Some(Ctrl {
+                session_id: None,
                 state_project: Some(PROJECT_ID.into()),
                 ..ctrl()
             }),

@@ -10,7 +10,7 @@ const STEP_IDS: [&str; 9] = [
     "processor:factory-work-item",
     "processor:plan-rejection-abort",
     "processor:agents-md-injector",
-    "processor:mastracode-account-start-notice",
+    "processor:scarlettcode-account-start-notice",
 ];
 
 #[tokio::test]
@@ -64,7 +64,7 @@ async fn push_workflow_start_executes_and_persists_registered_processor() -> Tes
     assert_eq!(detail["steps"][STEP_IDS[0]]["status"], "success");
     let (last_seq, stored_header, resource_id): (i32, sqlx::types::Json<Value>, Option<String>) =
         sqlx::query_as(
-            r#"SELECT "lastSeq", header, "resourceId" FROM public.mastra_workflow_runs
+            r#"SELECT "lastSeq", header, "resourceId" FROM public.scarlett_workflow_runs
                WHERE workflow_name = $1 AND run_id = $2"#,
         )
         .bind(WORKFLOW)
@@ -85,7 +85,7 @@ async fn push_workflow_start_executes_and_persists_registered_processor() -> Tes
     assert_eq!(status, StatusCode::OK, "{duplicate}");
     assert_eq!(duplicate, json!({"ok":true}));
     let new_last_seq: i32 = sqlx::query_scalar(
-        r#"SELECT "lastSeq" FROM public.mastra_workflow_runs
+        r#"SELECT "lastSeq" FROM public.scarlett_workflow_runs
            WHERE workflow_name = $1 AND run_id = $2"#,
     )
     .bind(WORKFLOW)
@@ -136,7 +136,7 @@ async fn push_event_rejects_a_live_run_owner() -> TestResult {
     .await?;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     let stored_status: String = sqlx::query_scalar(
-        "SELECT status FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+        "SELECT status FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
     )
     .bind(WORKFLOW)
     .bind(run_id)
@@ -204,7 +204,7 @@ async fn broker_events_preserve_scope_and_cannot_replace_terminal_results() -> T
         );
         event["event"]["data"]["runId"] = json!(run);
         for (owner, code) in [("peer", StatusCode::FORBIDDEN), ("local", StatusCode::OK)] {
-            sqlx::query(r#"UPDATE public.mastra_workflow_runs SET "resourceId"=$1 WHERE run_id=$2 AND status='pending'"#)
+            sqlx::query(r#"UPDATE public.scarlett_workflow_runs SET "resourceId"=$1 WHERE run_id=$2 AND status='pending'"#)
                 .bind(owner).bind(run).execute(&fx.pool).await?;
             let (status, reply) = send(&router, Method::POST, path, Some(event.clone())).await?;
             assert_eq!(status, code, "{reply}");
@@ -219,7 +219,7 @@ async fn broker_events_preserve_scope_and_cannot_replace_terminal_results() -> T
             StatusCode::OK
         );
         let (status, header): (String, Value) = sqlx::query_as(
-            "SELECT status, header FROM public.mastra_workflow_runs WHERE run_id=$1",
+            "SELECT status, header FROM public.scarlett_workflow_runs WHERE run_id=$1",
         )
         .bind(run)
         .fetch_one(&fx.pool)

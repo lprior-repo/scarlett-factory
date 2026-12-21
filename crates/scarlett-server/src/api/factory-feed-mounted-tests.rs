@@ -86,7 +86,7 @@ impl TransitionFixture {
     async fn start(next: Option<Value>) -> Result<Self, Box<dyn Error>> {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let mut storage =
-            crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
         storage.native_features = true;
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
@@ -419,12 +419,34 @@ async fn mounted_transition_rejects_unknown_destination_and_replays_its_receipt(
             before.2, before.2
         )
     );
-    assert_eq!(f.effects(id).await?, (0, 0, 0));
+    assert_eq!(f.effects(id).await?, (1, 0, 0));
+    let stale_replay = f
+        .move_to("not-a-phase", before.2 + 1, id, StatusCode::CONFLICT)
+        .await?;
+    assert_eq!(stale_replay, stale);
+    assert_eq!(f.effects(id).await?, (1, 0, 0));
+    let changed_revision = request(
+        &f.router,
+        Method::POST,
+        &f.path,
+        Some(json!({"board":"move-test","stage":"not-a-phase","expectedRevision":before.2,
+            "requestId":id.to_string(),"cause":"Move from mounted fixture"})),
+    )
+    .await?;
+    let changed_revision_status = changed_revision.status();
+    let changed_revision_body = timeout(
+        REQUEST_LIMIT,
+        to_bytes(changed_revision.into_body(), 64 * 1024),
+    )
+    .await??;
+    assert_eq!(changed_revision_status, StatusCode::CONFLICT);
+    assert_eq!(serde_json::from_slice::<Value>(&changed_revision_body)?["error"], "request_id_conflict");
+    let invalid_id = uuid::Uuid::new_v4();
     let invalid = f
         .move_to(
             "not-a-phase",
             before.2,
-            id,
+            invalid_id,
             StatusCode::UNPROCESSABLE_ENTITY,
         )
         .await?;
@@ -435,12 +457,27 @@ async fn mounted_transition_rejects_unknown_destination_and_replays_its_receipt(
         "The Move Test board does not allow moving from queued to not-a-phase. Next stages declared from queued: held, busy, done."
     );
     let replay = f
-        .move_to("held", before.2 + 1, id, StatusCode::UNPROCESSABLE_ENTITY)
+        .move_to("not-a-phase", before.2, id, StatusCode::UNPROCESSABLE_ENTITY)
         .await?;
     assert_eq!(replay, invalid);
     assert_eq!(f.placement().await?, before);
-    assert_eq!(f.effects(id).await?, (1, 1, 0));
+    assert_eq!(f.effects(invalid_id).await?, (1, 1, 0));
     let version = f.board_version().await?;
+    let conflict = request(
+        &f.router,
+        Method::POST,
+        &f.path,
+        Some(json!({"board":"move-test","stage":"done","expectedRevision":before.2,
+            "requestId":id.to_string(),"cause":"Move from mounted fixture"})),
+    )
+    .await?;
+    let conflict_status = conflict.status();
+    let conflict_body = timeout(REQUEST_LIMIT, to_bytes(conflict.into_body(), 64 * 1024)).await??;
+    assert_eq!(conflict_status, StatusCode::CONFLICT);
+    assert_eq!(serde_json::from_slice::<Value>(&conflict_body)?["error"], "request_id_conflict");
+    assert_eq!(f.placement().await?, before);
+    assert_eq!(f.effects(id).await?, (1, 0, 0));
+    assert_eq!(f.effects(invalid_id).await?, (1, 1, 0));
     let mut feed = subscribe(&f.router, &f.project).await?;
     let accepted = f
         .move_to("held", before.2, uuid::Uuid::new_v4(), StatusCode::OK)
@@ -467,6 +504,52 @@ async fn mounted_transition_rejects_unknown_destination_and_replays_its_receipt(
     Ok(())
 }
 
+#[tokio::test]
+async fn mounted_transition_retries_same_request_id_after_board_version_failure()
+-> Result<(), Box<dyn Error>> {
+    let f = TransitionFixture::start(None).await?;
+    let before = f.placement().await?;
+    let initial_version = f.board_version().await?;
+    let id = uuid::Uuid::new_v4();
+    sqlx::raw_sql(
+        "CREATE FUNCTION public.reject_mounted_transition_board_version() RETURNS trigger
+         LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'reject transition board version'; END $$;
+         CREATE TRIGGER reject_mounted_transition_board_version
+         BEFORE INSERT OR UPDATE ON public.factory_board_versions
+         FOR EACH ROW EXECUTE FUNCTION public.reject_mounted_transition_board_version();",
+    )
+    .execute(&f.pool)
+    .await?;
+    let failed = request(
+        &f.router,
+        Method::POST,
+        &f.path,
+        Some(json!({"board":"move-test","stage":"held","expectedRevision":before.2,
+            "requestId":id.to_string(),"cause":"Move from mounted fixture"})),
+    )
+    .await?;
+    assert_eq!(failed.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(f.placement().await?, before);
+    assert_eq!(f.effects(id).await?, (0, 0, 0));
+    assert_eq!(f.board_version().await?, initial_version);
+    sqlx::raw_sql(
+        "DROP TRIGGER reject_mounted_transition_board_version ON public.factory_board_versions;
+         DROP FUNCTION public.reject_mounted_transition_board_version();",
+    )
+    .execute(&f.pool)
+    .await?;
+    let retry = f
+        .move_to("held", before.2, id, StatusCode::OK)
+        .await?;
+    assert_eq!(retry["status"], "accepted");
+    assert_eq!(retry["revision"], before.2 + 1);
+    assert_eq!(f.effects(id).await?, (1, 1, 1));
+    let after = f.placement().await?;
+    assert_eq!(after.0, json!(["held"]));
+    assert_eq!(after.2, before.2 + 1);
+    assert_ne!(f.board_version().await?, initial_version);
+    Ok(())
+}
 #[tokio::test]
 async fn concurrent_retries_share_a_receipt_and_other_stale_moves_report_the_terminal_stage()
 -> Result<(), Box<dyn Error>> {
@@ -608,7 +691,7 @@ async fn mounted_feed_delivers_to_uppercase_subscription_without_notifying_other
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     let router = crate::units::test_app(storage);

@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use crate::live_sessions::session_sandbox_start::HostError;
 
-const ADDITIONAL_PROJECT_WARNING: &str = "[Mastra Factory] Creating more than one Factory project in an organization is deprecated: each organization will have one Factory project. The project is still created; see the README \"One project per Factory\" section.";
+const ADDITIONAL_PROJECT_WARNING: &str = "[Scarlett Factory] Creating more than one Factory project in an organization is deprecated: each organization will have one Factory project. The project is still created; see the README \"One project per Factory\" section.";
 const BOARDS_WARNING: &str = "[factory] could not store the boards of a new project:";
 const SCHEDULE_WARNING: &str =
     "[factory] could not delete the environment build schedule of a deleted project:";

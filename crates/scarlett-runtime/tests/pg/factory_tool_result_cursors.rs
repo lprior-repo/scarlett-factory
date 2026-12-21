@@ -7,7 +7,7 @@ use serde::Deserialize;
 use sqlx::{PgPool, postgres::PgConnectOptions};
 
 const FIXTURE: &str = include_str!("parity/factory-tool-result-cursors.json");
-const SCHEMA: &str = include_str!("../../../../migrations/whole-schema-mastra.sql");
+const SCHEMA: &str = include_str!("../../../../migrations/whole-schema-scarlett.sql");
 const CURSOR_TABLE: &str = "CREATE TABLE IF NOT EXISTS factory_tool_result_cursors";
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -64,7 +64,91 @@ async fn replay(pool: &PgPool) -> TestResult {
         }
     }
     assert_eq!(seen, fixture.expected);
+    concurrent_stale_advance_does_not_regress(pool).await?;
     Ok(())
+}
+
+async fn concurrent_stale_advance_does_not_regress(pool: &PgPool) -> TestResult {
+    let key = ToolResultCursorKey {
+        org_id: "org-concurrent",
+        factory_project_id: "project-concurrent",
+        binding_id: "binding-concurrent",
+    };
+    let cursor_at = |last_message_created_at_ms, updated_at_ms| ToolResultCursor {
+        last_message_created_at_ms,
+        updated_at_ms,
+    };
+    let original = cursor_at(100, 1_000);
+    let stale = cursor_at(200, 2_000);
+    let newest = cursor_at(300, 3_000);
+    advance_tool_result_cursor(pool, key, original).await?;
+
+    let mut blocker = pool.begin().await?;
+    let blocker_pid = sqlx::query_scalar::<_, i32>(
+        "SELECT pg_backend_pid() FROM factory_tool_result_cursors
+         WHERE binding_id = $1 FOR UPDATE",
+    )
+    .bind(key.binding_id)
+    .fetch_one(&mut *blocker)
+    .await?;
+
+    let stale_pool = pool.clone();
+    let stale_advance =
+        tokio::spawn(async move { advance_tool_result_cursor(&stale_pool, key, stale).await });
+    let waiting = wait_for_blocked_cursor_advance(pool, blocker_pid).await;
+    if let Err(error) = waiting {
+        blocker.rollback().await?;
+        stale_advance.await??;
+        return Err(error);
+    }
+
+    sqlx::query(
+        "UPDATE factory_tool_result_cursors
+         SET last_message_created_at = to_timestamp($2::float8 / 1000),
+             updated_at = to_timestamp($3::float8 / 1000)
+         WHERE binding_id = $1",
+    )
+    .bind(key.binding_id)
+    .bind(newest.last_message_created_at_ms as f64)
+    .bind(newest.updated_at_ms as f64)
+    .execute(&mut *blocker)
+    .await?;
+    blocker.commit().await?;
+    stale_advance.await??;
+
+    let actual = get_tool_result_cursor(pool, key)
+        .await?
+        .map(|cursor| [cursor.last_message_created_at_ms, cursor.updated_at_ms]);
+    assert_eq!(
+        actual,
+        Some([newest.last_message_created_at_ms, newest.updated_at_ms,])
+    );
+    Ok(())
+}
+
+async fn wait_for_blocked_cursor_advance(pool: &PgPool, blocker_pid: i32) -> TestResult {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let waiting = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (
+                SELECT 1 FROM pg_stat_activity
+                WHERE datname = current_database()
+                  AND wait_event_type = 'Lock'
+                  AND query LIKE 'INSERT INTO factory_tool_result_cursors%'
+                  AND $1 = ANY(pg_blocking_pids(pid))
+            )",
+        )
+        .bind(blocker_pid)
+        .fetch_one(pool)
+        .await?;
+        if waiting {
+            return Ok(());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err("stale cursor advance did not block on the cursor row".into());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
 }
 
 #[tokio::test]

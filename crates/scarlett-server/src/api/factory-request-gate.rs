@@ -84,6 +84,14 @@ pub(super) fn response(request: &Request) -> Option<Response> {
     if allowed.is_some() {
         return None;
     }
+    if matches!(
+        first.path,
+        "/web/factory/projects/{id}/decisions/{decision_id}/approve"
+            | "/web/factory/projects/{id}/decisions/{decision_id}/dismiss"
+            | "/web/factory/projects/{id}/decisions/{decision_id}/retry"
+    ) {
+        return Some(not_found(request));
+    }
     if super::factory_route_registry::should_serve_spa_fallback(
         request.method(),
         request.uri().path(),
@@ -137,7 +145,7 @@ fn unmatched(request: &Request) -> Option<Response> {
         || matches!(
             path,
             "/manifest.webmanifest"
-                | "/mastra.svg"
+                | "/scarlett.svg"
                 | "/pwa-192.png"
                 | "/pwa-512.png"
                 | "/apple-touch-icon.png"
@@ -205,6 +213,16 @@ enum AuthMode {
 fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
     match path {
         "/web/factory/skills" => Some(AuthMode::SkillCatalog),
+        "/web/config/custom-providers" => (method == "POST").then_some(AuthMode::Standard),
+        "/web/config/default-model" | "/web/config/model-packs" => {
+            (method == "PUT").then_some(AuthMode::Standard)
+        }
+        "/web/factory/projects/{id}/skills" => {
+            (method == "POST").then_some(AuthMode::Standard)
+        }
+        "/web/factory/projects/{id}/skills/{name}" => {
+            matches!(method, "PUT" | "DELETE").then_some(AuthMode::Standard)
+        }
         "/web/source-control/projects/{id}/sessions" => Some(AuthMode::AuthRequired),
         "/web/factory/projects/{id}/sessions" | "/web/user-sessions/{session_id}/title" => {
             Some(AuthMode::AuthRequired)
@@ -216,16 +234,11 @@ fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
         "/health"
         | "/ready"
         | "/web/config/features"
-        | "/web/config/default-model"
-        | "/web/config/model-packs"
-        | "/web/config/custom-providers"
         | "/web/config/providers"
         | "/web/config/models"
         | "/web/github/status"
         | "/web/linear/status"
-        | "/web/channel-accounts"
-        | "/web/factory/projects/{id}/skills"
-        | "/web/factory/projects/{id}/skills/{name}" => None,
+        | "/web/channel-accounts" => None,
         _ => Some(AuthMode::Standard),
     }
 }
@@ -378,6 +391,16 @@ mod tests {
             .expect("valid request")
     }
 
+    fn request(method: &str, path: &str, host: &str, origin: &str) -> Request {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", host)
+            .header("origin", origin)
+            .body(Body::empty())
+            .expect("valid request")
+    }
+
     const PROJECT: &str = "/web/factory/projects/a1000000-0000-4000-8000-000000000001";
 
     #[test]
@@ -429,5 +452,58 @@ mod tests {
         let request = local("PUT", &format!("{PROJECT}/intake-routes/reorder"));
         let gated = response(&request).expect("PUT reorder has no route");
         assert_eq!(gated.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn factory_mutations_enforce_local_host_and_origin() {
+        let project_skills = format!("{PROJECT}/skills");
+        let named_skill = format!("{project_skills}/example");
+        let mutations = [
+            ("POST", "/web/config/custom-providers".to_owned()),
+            ("PUT", "/web/config/default-model".to_owned()),
+            ("PUT", "/web/config/model-packs".to_owned()),
+            ("POST", project_skills),
+            ("PUT", named_skill.clone()),
+            ("DELETE", named_skill),
+        ];
+        for (method, path) in mutations {
+            let remote_host = request(method, &path, "example.com", "http://localhost");
+            let gated = response(&remote_host).expect("factory mutation must be gated");
+            assert_eq!(
+                gated.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {path} accepted a remote Host"
+            );
+
+            let remote_origin = request(method, &path, "127.0.0.1:4111", "https://example.com");
+            let gated = response(&remote_origin).expect("factory mutation must be gated");
+            assert_eq!(
+                gated.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {path} accepted a remote Origin"
+            );
+
+            let local_origin = request(method, &path, "127.0.0.1:4111", "http://localhost:4111");
+            assert!(
+                response(&local_origin).is_none(),
+                "{method} {path} rejected a local Host and Origin"
+            );
+        }
+    }
+
+    #[test]
+    fn factory_reads_do_not_require_a_local_origin_at_the_gate() {
+        let project_skills = format!("{PROJECT}/skills");
+        for (method, path) in [
+            ("GET", "/web/config/custom-providers".to_owned()),
+            ("GET", "/web/config/default-model".to_owned()),
+            ("GET", project_skills),
+        ] {
+            let remote_origin = request(method, &path, "127.0.0.1:4111", "https://example.com");
+            assert!(
+                response(&remote_origin).is_none(),
+                "{method} {path} was gated as a mutation"
+            );
+        }
     }
 }

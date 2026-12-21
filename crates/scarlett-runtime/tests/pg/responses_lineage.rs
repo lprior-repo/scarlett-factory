@@ -1,7 +1,7 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use scarlett_runtime::pg::mastra_memory::{NewMessage, ensure_thread, raw};
+use scarlett_runtime::pg::scarlett_memory::{NewMessage, ensure_thread, raw};
 use scarlett_runtime::pg::memory_threads::delete_thread_locked;
 use scarlett_runtime::pg::responses_lineage::{
     LineageError, NewResponse, StoredResponse, append_in, check_turn_in, content_in, delete_in,
@@ -11,7 +11,7 @@ use scarlett_runtime::pg::thread_transfer::{ThreadTransfer, update_thread_resour
 use sqlx::PgPool;
 
 const DDL: &str = include_str!("fixtures/memory_threads_ddl.sql");
-const BODY: &str = r#"{"format":2,"metadata":{"mastra":{"response":{"agentId":"claimed"}}}}"#;
+const BODY: &str = r#"{"format":2,"metadata":{"scarlett":{"response":{"agentId":"claimed"}}}}"#;
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -43,14 +43,14 @@ async fn schema_install_accepts_fresh_and_complete_states() -> TestResult<()> {
         ensure_schema_in(&mut tx).await?;
         tx.commit().await?;
         let complete: bool = sqlx::query_scalar(
-            r#"SELECT to_regclass('public.mastra_responses') IS NOT NULL
-                AND to_regclass('public.mastra_response_members') IS NOT NULL
-                AND to_regclass('public.mastra_responses_conversation_idx') IS NOT NULL
-                AND to_regprocedure('public.mastra_retire_response_membership()') IS NOT NULL
+            r#"SELECT to_regclass('public.scarlett_responses') IS NOT NULL
+                AND to_regclass('public.scarlett_response_members') IS NOT NULL
+                AND to_regclass('public.scarlett_responses_conversation_idx') IS NOT NULL
+                AND to_regprocedure('public.scarlett_retire_response_membership()') IS NOT NULL
                 AND EXISTS (
                     SELECT 1 FROM pg_trigger
-                    WHERE tgrelid = to_regclass('public.mastra_messages')
-                      AND tgname = 'mastra_retire_response_membership'
+                    WHERE tgrelid = to_regclass('public.scarlett_messages')
+                      AND tgname = 'scarlett_retire_response_membership'
                       AND NOT tgisinternal
                 )"#,
         )
@@ -62,7 +62,7 @@ async fn schema_install_accepts_fresh_and_complete_states() -> TestResult<()> {
     .await?;
 
     support::with_scratch_database(DDL, |pool| async move {
-        sqlx::query("CREATE TABLE public.mastra_responses (response_id text PRIMARY KEY)")
+        sqlx::query("CREATE TABLE public.scarlett_responses (response_id text PRIMARY KEY)")
             .execute(&pool)
             .await?;
         let mut tx = pool.begin().await?;
@@ -70,13 +70,13 @@ async fn schema_install_accepts_fresh_and_complete_states() -> TestResult<()> {
         assert!(matches!(result, Err(sqlx::Error::Protocol(_))));
         tx.rollback().await?;
         let untouched: bool = sqlx::query_scalar(
-            r#"SELECT to_regclass('public.mastra_response_members') IS NULL
-                AND to_regclass('public.mastra_responses_conversation_idx') IS NULL
-                AND to_regprocedure('public.mastra_retire_response_membership()') IS NULL
+            r#"SELECT to_regclass('public.scarlett_response_members') IS NULL
+                AND to_regclass('public.scarlett_responses_conversation_idx') IS NULL
+                AND to_regprocedure('public.scarlett_retire_response_membership()') IS NULL
                 AND NOT EXISTS (
                     SELECT 1 FROM pg_trigger
-                    WHERE tgrelid = to_regclass('public.mastra_messages')
-                      AND tgname = 'mastra_retire_response_membership'
+                    WHERE tgrelid = to_regclass('public.scarlett_messages')
+                      AND tgname = 'scarlett_retire_response_membership'
                       AND NOT tgisinternal
                 )"#,
         )
@@ -166,7 +166,7 @@ async fn deletion_does_not_reattach_reused_members_or_reparent_descendants() -> 
         ));
         delete_in(&mut tx, &root).await?;
         let surviving: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM public.mastra_messages ORDER BY id")
+            sqlx::query_scalar("SELECT id FROM public.scarlett_messages ORDER BY id")
                 .fetch_all(&mut *tx)
                 .await?;
         assert_eq!(
@@ -212,7 +212,7 @@ async fn deletion_does_not_reattach_reused_members_or_reparent_descendants() -> 
         let mut tx = pool.begin().await?;
         assert!(get_in(&mut tx, "child").await?.is_none());
         let child_input: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM public.mastra_messages WHERE id = 'child-input')",
+            "SELECT EXISTS (SELECT 1 FROM public.scarlett_messages WHERE id = 'child-input')",
         )
         .fetch_one(&mut *tx)
         .await?;
@@ -239,7 +239,7 @@ async fn transfer_changes_authority_without_rewriting_native_content() -> TestRe
         assert_eq!(lock_in(&mut locked, "root").await?, Some(root.clone()));
         let mut concurrent = pool.begin().await?;
         let try_lock = sqlx::query(
-            "SELECT id FROM public.mastra_threads WHERE id = 'thread' FOR UPDATE NOWAIT",
+            "SELECT id FROM public.scarlett_threads WHERE id = 'thread' FOR UPDATE NOWAIT",
         )
         .execute(&mut *concurrent)
         .await;
@@ -280,7 +280,7 @@ async fn transfer_changes_authority_without_rewriting_native_content() -> TestRe
         assert_eq!(content_in(&mut tx, &current, cap).await?, BODY);
         check_turn_in(&mut tx, &current).await?;
         let transcript: (String, String) = sqlx::query_as(
-            r#"SELECT "resourceId", content FROM public.mastra_messages WHERE id = 'root'"#,
+            r#"SELECT "resourceId", content FROM public.scarlett_messages WHERE id = 'root'"#,
         )
         .fetch_one(&mut *tx)
         .await?;
@@ -324,14 +324,14 @@ async fn a_generic_rehome_cannot_reattach_a_member_and_failed_append_is_atomic()
         .await;
         assert!(matches!(rejected, Err(LineageError::Transcript(_))));
         let ids: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM public.mastra_messages ORDER BY id")
+            sqlx::query_scalar("SELECT id FROM public.scarlett_messages ORDER BY id")
                 .fetch_all(&mut *tx)
                 .await?;
         assert_eq!(ids, ["input", "root"]);
         tx.commit().await?;
 
         for thread in ["different", "thread"] {
-            sqlx::query("UPDATE public.mastra_messages SET thread_id = $1 WHERE id = 'input'")
+            sqlx::query("UPDATE public.scarlett_messages SET thread_id = $1 WHERE id = 'input'")
                 .bind(thread)
                 .execute(&pool)
                 .await?;
@@ -342,7 +342,7 @@ async fn a_generic_rehome_cannot_reattach_a_member_and_failed_append_is_atomic()
             Err(LineageError::Changed)
         ));
         delete_in(&mut tx, &root).await?;
-        let id: String = sqlx::query_scalar("SELECT id FROM public.mastra_messages")
+        let id: String = sqlx::query_scalar("SELECT id FROM public.scarlett_messages")
             .fetch_one(&mut *tx)
             .await?;
         assert_eq!(id, "input");

@@ -298,10 +298,10 @@
           "persistedSession": true,
           "server": {
             "id": "factory-project-older",
-            "name": "Mastra Factory",
+            "name": "Scarlett Factory",
             "version": "1.0.0",
-            "description": "Manage work items, sessions and decisions in a Mastra Factory.",
-            "instructions": "A Mastra Factory tracks software work as work items on a board; agent sessions plan and build them. Start with `factory_list_attention` for what needs a person, or `search` and `fetch` to find a work item. Work item tools file, update, move and follow items; session tools start, message and follow the agent sessions working on them. Every call runs as the signed-in user. When the Factory has a repository, session tools act from a private connector session of theirs.",
+            "description": "Manage work items, sessions and decisions in a Scarlett Factory.",
+            "instructions": "A Scarlett Factory tracks software work as work items on a board; agent sessions plan and build them. Start with `factory_list_attention` for what needs a person, or `search` and `fetch` to find a work item. Work item tools file, update, move and follow items; session tools start, message and follow the agent sessions working on them. Every call runs as the signed-in user. When the Factory has a repository, session tools act from a private connector session of theirs.",
             "legacy": "stateless"
           },
           "activity": {
@@ -411,8 +411,8 @@
             "id": "factory-project-empty-name",
             "name": " Factory",
             "version": "1.0.0",
-            "description": "Manage work items, sessions and decisions in a Mastra Factory.",
-            "instructions": "A Mastra Factory tracks software work as work items on a board; agent sessions plan and build them. Start with `factory_list_attention` for what needs a person, or `search` and `fetch` to find a work item. Work item tools file, update, move and follow items; session tools start, message and follow the agent sessions working on them. Every call runs as the signed-in user. When the Factory has a repository, session tools act from a private connector session of theirs.",
+            "description": "Manage work items, sessions and decisions in a Scarlett Factory.",
+            "instructions": "A Scarlett Factory tracks software work as work items on a board; agent sessions plan and build them. Start with `factory_list_attention` for what needs a person, or `search` and `fetch` to find a work item. Work item tools file, update, move and follow items; session tools start, message and follow the agent sessions working on them. Every call runs as the signed-in user. When the Factory has a repository, session tools act from a private connector session of theirs.",
             "legacy": "stateless"
           },
           "activity": {

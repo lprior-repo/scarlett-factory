@@ -4,6 +4,83 @@ const PROMPT_BLOCKS: &str = "/api/stored/prompt-blocks";
 const PROMPT_ID: &str = "mounted-prompt-version-lifecycle";
 
 #[tokio::test]
+async fn manual_prompt_snapshot_uses_restored_draft_when_active_version_differs() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let parent = format!("{PROMPT_BLOCKS}/mounted-prompt-restored-draft-snapshot");
+
+    let (status, created) = send(
+        &router,
+        Method::POST,
+        PROMPT_BLOCKS,
+        Some(json!({"id":"mounted-prompt-restored-draft-snapshot","name":"Snapshot prompt","content":"Active content"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let active_id = created["resolvedVersionId"]
+        .as_str()
+        .ok_or("prompt creation omitted its initial version id")?
+        .to_owned();
+
+    let (status, edited) = send(
+        &router,
+        Method::PATCH,
+        &parent,
+        Some(json!({"content":"Welcome {{name}}"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    let draft_id = edited["resolvedVersionId"]
+        .as_str()
+        .ok_or("prompt edit omitted its version id")?
+        .to_owned();
+
+    let (status, activated) = send(
+        &router,
+        Method::POST,
+        &format!("{parent}/versions/{active_id}/activate"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{activated}");
+    let (status, restored) = send(
+        &router,
+        Method::POST,
+        &format!("{parent}/versions/{draft_id}/restore"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    assert_eq!(restored["content"], "Welcome {{name}}");
+
+    let (status, snapshot) = send(
+        &router,
+        Method::POST,
+        &format!("{parent}/versions"),
+        Some(json!({"changeMessage":"Snapshot restored draft"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{snapshot}");
+    assert_eq!(snapshot["content"], "Welcome {{name}}");
+
+    let (status, active) = send(&router, Method::GET, &parent, None).await?;
+    assert_eq!(status, StatusCode::OK, "{active}");
+    assert_eq!(active["content"], "Active content");
+    assert_eq!(active["activeVersionId"], active_id);
+    let (status, draft) = send(
+        &router,
+        Method::GET,
+        &format!("{parent}?status=draft"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{draft}");
+    assert_eq!(draft["content"], "Welcome {{name}}");
+    assert_eq!(draft["resolvedVersionId"], snapshot["id"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_prompt_versions_create_compare_activate_restore_delete_and_persist() -> TestResult
 {
     let fx = fixture().await?;

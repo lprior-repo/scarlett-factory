@@ -4,6 +4,7 @@ const PROJECT: &str = "e5520000-0000-4000-8000-000000000001";
 const ROUTE_ITEM: &str = "e5530000-0000-4000-8000-000000000001";
 const ROUTE_CARD: &str = "e5540000-0000-4000-8000-000000000001";
 const ROUTE_SOURCE: &str = "e5550000-0000-4000-8000-000000000001";
+const ROUTE: &str = "e5560000-0000-4000-8000-000000000001";
 
 fn project_path(suffix: &str) -> String {
     format!("/web/factory/projects/{PROJECT}{suffix}")
@@ -29,6 +30,81 @@ async fn route_ids(router: &Router, board: &str) -> TestResult<Vec<String>> {
                 .ok_or_else(|| "intake route omitted id".into())
         })
         .collect::<TestResult<Vec<_>>>()?)
+}
+
+#[tokio::test]
+async fn project_intake_route_read_does_not_prepare_registry() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) \
+         VALUES ($1::uuid, 'local', 'local', 'Read only intake routes', now(), now())",
+    )
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    crate::units::factory_intake_registry::seed_new_project(&fx.pool, "local", PROJECT).await?;
+    sqlx::query(
+        "DELETE FROM factory_board_definition_versions WHERE org_id='local' AND factory_project_id=$1",
+    )
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_intake_routes
+            (id, org_id, factory_project_id, name, enabled, position, when_condition,
+             board_key, phase_key, on_events, join_closed_issue, opened_files_pull_requests,
+             outsider_pull_requests_gated, move_to_board_key, revision, created_by, created_at, updated_by, updated_at)
+         VALUES ($1::uuid, 'local', $2, 'Read only route', true, 0, NULL, 'work', 'intake',
+                 '[\"work_item.opened\"]'::jsonb, false, true, false, NULL, 1,
+                 'local', now(), 'local', now())",
+    )
+    .bind(ROUTE)
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    let before_routes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_intake_routes WHERE org_id='local' AND factory_project_id=$1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    let before_boards: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_boards WHERE org_id='local' AND factory_project_id=$1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    let (status, body) = send(
+        &router,
+        Method::GET,
+        &project_path(&format!("/intake-routes/{ROUTE}")),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let versions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_board_definition_versions WHERE org_id='local' AND factory_project_id=$1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(versions, 0);
+    let after_routes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_intake_routes WHERE org_id='local' AND factory_project_id=$1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(after_routes, before_routes);
+    let after_boards: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_boards WHERE org_id='local' AND factory_project_id=$1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(after_boards, before_boards);
+    Ok(())
 }
 
 #[tokio::test]
@@ -210,8 +286,7 @@ async fn project_intake_routes_orders_and_reroutes_round_trip() -> TestResult {
         .iter()
         .map(|board| board["boardKey"].as_str().unwrap_or_default())
         .collect();
-    assert_eq!(returned_order.first(), Some(&"triage"));
-    assert_eq!(returned_order.len(), requested_order.len());
+    assert_eq!(returned_order, requested_order);
     let (status, rejected_order) = send(
         &router,
         Method::PUT,
@@ -230,6 +305,7 @@ async fn project_intake_routes_orders_and_reroutes_round_trip() -> TestResult {
         .map(|board| board["boardKey"].as_str().unwrap_or_default())
         .collect();
     assert_eq!(persisted_order, returned_order);
+    assert_eq!(persisted_order, requested_order);
 
     let initial_phase: String = sqlx::query_scalar(
         "SELECT phase_key FROM factory_board_phases \

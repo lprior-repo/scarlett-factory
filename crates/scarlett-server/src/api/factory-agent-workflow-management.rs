@@ -4,8 +4,8 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use super::{ProjectReads, factory_mastra_api_stored_extra, native_json};
-use crate::units::factory_mastra_api_workflows::dynamic;
+use super::{ProjectReads, factory_scarlett_api_stored_extra, native_json};
+use crate::units::factory_scarlett_api_workflows::dynamic;
 
 pub(super) async fn run(
     services: &dynamic::Services<'_>,
@@ -28,15 +28,15 @@ pub(super) async fn run(
     if let Some(mut context) = context {
         let thread = uuid::Uuid::new_v4().to_string();
         let resource = context
-            .pointer("/MastraMemory/resourceId")
-            .or_else(|| context.get("mastra__resourceId"))
+            .pointer("/ScarlettMemory/resourceId")
+            .or_else(|| context.get("scarlett__resourceId"))
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        context["MastraMemory"] = json!({"thread":{"id":thread},"resourceId":resource});
-        context["mastra__threadId"] = json!(thread);
+        context["ScarlettMemory"] = json!({"thread":{"id":thread},"resourceId":resource});
+        context["scarlett__threadId"] = json!(thread);
         if !resource.is_empty() {
-            context["mastra__resourceId"] = json!(resource);
+            context["scarlett__resourceId"] = json!(resource);
         }
         body["requestContext"] = context;
     }
@@ -57,12 +57,12 @@ pub(super) async fn run(
 
 pub(super) async fn execute(
     storage: &ProjectReads,
-    readiness: &factory_mastra_api_stored_extra::Readiness,
+    readiness: &factory_scarlett_api_stored_extra::Readiness,
     tool_id: &str,
     data: &Value,
     headers: &HeaderMap,
 ) -> Response {
-    if factory_mastra_api_stored_extra::ensure_tables(&storage.pool, readiness)
+    if factory_scarlett_api_stored_extra::ensure_tables(&storage.pool, readiness)
         .await
         .is_err()
     {
@@ -152,14 +152,14 @@ async fn get_workflow(storage: &ProjectReads, data: &Value, headers: &HeaderMap)
 
 async fn delete_workflow(
     storage: &ProjectReads,
-    readiness: &factory_mastra_api_stored_extra::Readiness,
+    readiness: &factory_scarlett_api_stored_extra::Readiness,
     data: &Value,
     headers: &HeaderMap,
 ) -> Response {
     let Some(id) = data.get("id").and_then(Value::as_str) else {
         return invalid_id(headers);
     };
-    if crate::units::factory_mastra_api_stored_extra::delete_workflow_definition(
+    if crate::units::factory_scarlett_api_stored_extra::delete_workflow_definition(
         &storage.pool,
         readiness,
         id,

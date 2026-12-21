@@ -4,16 +4,14 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::agents::model_catalog::{
-    CatalogError, CatalogPorts, CustomProviderRecord, GatewayModel, ModelEntry, StoredCredential,
+    CatalogError, CatalogPorts, CustomProviderRecord, ModelEntry, StoredCredential,
 };
 use crate::agents::model_reasoning::ReasoningCatalog;
 
 #[derive(Debug, Clone)]
 pub struct CatalogSnapshot {
     pub available_models: Result<Vec<ModelEntry>, CatalogError>,
-    pub gateway_models: Result<Vec<GatewayModel>, CatalogError>,
     pub stored_credentials: HashMap<String, StoredCredential>,
-    pub gateway_api_key: Option<String>,
     pub custom_providers: Result<Vec<CustomProviderRecord>, CatalogError>,
 }
 
@@ -37,10 +35,6 @@ impl CatalogPorts for LocalCatalog {
         self.snapshot.available_models.clone()
     }
 
-    fn gateway_models(&self) -> Result<Vec<GatewayModel>, CatalogError> {
-        self.snapshot.gateway_models.clone()
-    }
-
     fn stored_credential(&self, provider_id: &str) -> Option<StoredCredential> {
         self.snapshot.stored_credentials.get(provider_id).cloned()
     }
@@ -50,10 +44,6 @@ impl CatalogPorts for LocalCatalog {
             self.snapshot.stored_credentials.get(provider),
             Some(StoredCredential::ApiKey { .. })
         )
-    }
-
-    fn gateway_api_key(&self) -> Option<String> {
-        self.snapshot.gateway_api_key.clone()
     }
 
     fn reasoning_options(&self, model_id: &str) -> Option<Value> {
@@ -106,7 +96,6 @@ mod tests {
     fn snapshot() -> CatalogSnapshot {
         CatalogSnapshot {
             available_models: Ok(Vec::new()),
-            gateway_models: Ok(Vec::new()),
             stored_credentials: HashMap::from([
                 (
                     "openai".to_owned(),
@@ -116,7 +105,6 @@ mod tests {
                 ),
                 ("anthropic".to_owned(), StoredCredential::OAuth),
             ]),
-            gateway_api_key: None,
             custom_providers: Err(CatalogError("store offline".to_owned())),
         }
     }

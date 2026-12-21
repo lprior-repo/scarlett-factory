@@ -48,31 +48,24 @@ pub(in crate::units) async fn execute(
                 headers,
             ))
         }
-        Action::Listener | Action::Listen(_) => {
+        Action::Listener => match selection(storage, headers, None).await {
+            Ok(_) => Some(native_json(
+                StatusCode::OK,
+                json!({"enabled":true}),
+                headers,
+            )),
+            Err(response) if response.status() == StatusCode::BAD_REQUEST => None,
+            Err(response) => Some(response),
+        },
+        Action::Listen(body) => {
+            let (audio, filetype) = match validated_audio(&body, headers) {
+                Ok(audio) => audio,
+                Err(response) => return Some(response),
+            };
             let selected = match selection(storage, headers, None).await {
                 Ok(selected) => selected,
                 Err(response) if response.status() == StatusCode::BAD_REQUEST => return None,
                 Err(response) => return Some(response),
-            };
-            let Action::Listen(body) = action else {
-                return Some(native_json(
-                    StatusCode::OK,
-                    json!({"enabled":true}),
-                    headers,
-                ));
-            };
-            let Some(audio) = decode_audio(body.get("audio")).filter(|a| !a.is_empty()) else {
-                return Some(user_error(headers, "Invalid audio data."));
-            };
-            let options = body.get("options");
-            let filetype = match options.and_then(|o| o.get("filetype")) {
-                None => "mp3",
-                Some(Value::String(t))
-                    if AUDIO_FILETYPES.iter().any(|(_, ext)| *ext == t.as_str()) =>
-                {
-                    t.as_str()
-                }
-                _ => return Some(user_error(headers, "Unsupported audio file type.")),
             };
             if let Some(response) = rate_limited(&selected.rate_key, true) {
                 return Some(cors(response, headers));
@@ -84,7 +77,7 @@ pub(in crate::units) async fn execute(
                 selected.entry.model,
                 &audio,
                 filetype,
-                options,
+                body.get("options"),
             )
             .await;
             Some(match result {
@@ -97,6 +90,30 @@ pub(in crate::units) async fn execute(
             })
         }
     }
+}
+
+fn validated_audio<'a>(
+    body: &'a Map<String, Value>,
+    headers: &HeaderMap,
+) -> Result<(Vec<u8>, &'a str), Response> {
+    let Some(audio) = decode_audio(body.get("audio")).filter(|audio| !audio.is_empty()) else {
+        return Err(user_error(headers, "Invalid audio data."));
+    };
+    let filetype = match body
+        .get("options")
+        .and_then(|options| options.get("filetype"))
+    {
+        None => "mp3",
+        Some(Value::String(filetype))
+            if AUDIO_FILETYPES
+                .iter()
+                .any(|(_, extension)| *extension == filetype.as_str()) =>
+        {
+            filetype.as_str()
+        }
+        _ => return Err(user_error(headers, "Unsupported audio file type.")),
+    };
+    Ok((audio, filetype))
 }
 
 fn decode_audio(audio: Option<&Value>) -> Option<Vec<u8>> {

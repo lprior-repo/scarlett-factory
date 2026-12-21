@@ -1,5 +1,5 @@
 {
-  "generator": "rust/mastra-om/tests/fixtures/dump-om-observe-cycle.mjs",
+  "generator": "rust/scarlett-om/tests/fixtures/dump-om-observe-cycle.mjs",
   "scenarios": [
     {
       "name": "committed",
@@ -3450,7 +3450,7 @@
                 "type": "text",
                 "text": "c2a text",
                 "providerMetadata": {
-                  "mastra": {
+                  "scarlett": {
                     "tokenEstimate": {
                       "v": 8,
                       "source": "v8:tokenx",
@@ -3476,7 +3476,7 @@
                 "type": "text",
                 "text": "c2b text",
                 "providerMetadata": {
-                  "mastra": {
+                  "scarlett": {
                     "tokenEstimate": {
                       "v": 8,
                       "source": "v8:tokenx",
@@ -3488,7 +3488,7 @@
               }
             ],
             "metadata": {
-              "mastra": {
+              "scarlett": {
                 "sealed": true
               }
             }
@@ -3572,7 +3572,7 @@
           "input": {
             "id": "thread-cycle",
             "metadata": {
-              "mastra": {
+              "scarlett": {
                 "om": {
                   "suggestedResponse": "continue-1",
                   "currentTask": "task-1",
@@ -3672,7 +3672,7 @@
           "input": {
             "id": "thread-cycle",
             "metadata": {
-              "mastra": {
+              "scarlett": {
                 "om": {
                   "extracted": {},
                   "currentTask": "task-2",
@@ -7181,7 +7181,7 @@
             "resourceId": "resource-cycle",
             "title": "cycle thread",
             "metadata": {
-              "mastra": {
+              "scarlett": {
                 "om": {
                   "extracted": {},
                   "currentTask": "task-2",
@@ -10650,7 +10650,7 @@
                 "type": "text",
                 "text": "c2a text",
                 "providerMetadata": {
-                  "mastra": {
+                  "scarlett": {
                     "tokenEstimate": {
                       "v": 8,
                       "source": "v8:tokenx",
@@ -10676,7 +10676,7 @@
                 "type": "text",
                 "text": "c2b text",
                 "providerMetadata": {
-                  "mastra": {
+                  "scarlett": {
                     "tokenEstimate": {
                       "v": 8,
                       "source": "v8:tokenx",
@@ -10688,7 +10688,7 @@
               }
             ],
             "metadata": {
-              "mastra": {
+              "scarlett": {
                 "sealed": true
               }
             }
@@ -10772,7 +10772,7 @@
           "input": {
             "id": "thread-cycle",
             "metadata": {
-              "mastra": {
+              "scarlett": {
                 "om": {
                   "suggestedResponse": "continue-1",
                   "currentTask": "task-1",
@@ -10929,7 +10929,7 @@
             "resourceId": "resource-cycle",
             "title": "cycle thread",
             "metadata": {
-              "mastra": {
+              "scarlett": {
                 "om": {
                   "extracted": {},
                   "currentTask": "task-1",
@@ -14398,7 +14398,7 @@
                 "type": "text",
                 "text": "c2a text",
                 "providerMetadata": {
-                  "mastra": {
+                  "scarlett": {
                     "tokenEstimate": {
                       "v": 8,
                       "source": "v8:tokenx",
@@ -14424,7 +14424,7 @@
                 "type": "text",
                 "text": "c2b text",
                 "providerMetadata": {
-                  "mastra": {
+                  "scarlett": {
                     "tokenEstimate": {
                       "v": 8,
                       "source": "v8:tokenx",
@@ -14436,7 +14436,7 @@
               }
             ],
             "metadata": {
-              "mastra": {
+              "scarlett": {
                 "sealed": true
               }
             }
@@ -14520,7 +14520,7 @@
           "input": {
             "id": "thread-cycle",
             "metadata": {
-              "mastra": {
+              "scarlett": {
                 "om": {
                   "suggestedResponse": "continue-1",
                   "currentTask": "task-1",
@@ -14620,7 +14620,7 @@
           "input": {
             "id": "thread-cycle",
             "metadata": {
-              "mastra": {
+              "scarlett": {
                 "om": {
                   "extracted": {},
                   "currentTask": "task-2",
@@ -18129,7 +18129,7 @@
             "resourceId": "resource-cycle",
             "title": "cycle thread",
             "metadata": {
-              "mastra": {
+              "scarlett": {
                 "om": {
                   "extracted": {},
                   "currentTask": "task-2",
@@ -21598,7 +21598,7 @@
                 "type": "text",
                 "text": "c2a text",
                 "providerMetadata": {
-                  "mastra": {
+                  "scarlett": {
                     "tokenEstimate": {
                       "v": 8,
                       "source": "v8:tokenx",
@@ -21624,7 +21624,7 @@
                 "type": "text",
                 "text": "c2b text",
                 "providerMetadata": {
-                  "mastra": {
+                  "scarlett": {
                     "tokenEstimate": {
                       "v": 8,
                       "source": "v8:tokenx",
@@ -21636,7 +21636,7 @@
               }
             ],
             "metadata": {
-              "mastra": {
+              "scarlett": {
                 "sealed": true
               }
             }
@@ -21720,7 +21720,7 @@
           "input": {
             "id": "thread-cycle",
             "metadata": {
-              "mastra": {
+              "scarlett": {
                 "om": {
                   "suggestedResponse": "continue-1",
                   "currentTask": "task-1",
@@ -21820,7 +21820,7 @@
           "input": {
             "id": "thread-cycle",
             "metadata": {
-              "mastra": {
+              "scarlett": {
                 "om": {
                   "extracted": {},
                   "currentTask": "task-2",
@@ -25329,7 +25329,7 @@
             "resourceId": "resource-cycle",
             "title": "cycle thread",
             "metadata": {
-              "mastra": {
+              "scarlett": {
                 "om": {
                   "extracted": {},
                   "currentTask": "task-2",

@@ -39,7 +39,7 @@ const ADMIN_URL: &str = "postgres://factory:factory@127.0.0.1:54339/postgres";
 const SCHEMA: &str = include_str!("../pg/fixtures/om_lifecycle/schema.sql");
 
 const THREAD_SCHEMA: &str = r#"
-CREATE TABLE public.mastra_threads (
+CREATE TABLE public.scarlett_threads (
     id text NOT NULL PRIMARY KEY,
     "resourceId" text NOT NULL,
     title text,
@@ -634,7 +634,7 @@ fn cycle_processed(observations: &str) -> ProcessedObservations<'static> {
 
 async fn seed_thread(pool: &PgPool) -> Result<(), Box<dyn Error>> {
     sqlx::query(
-        r#"INSERT INTO public.mastra_threads (id, "resourceId", "createdAt", "updatedAt")
+        r#"INSERT INTO public.scarlett_threads (id, "resourceId", "createdAt", "updatedAt")
            VALUES ($1, $2, now(), now())"#,
     )
     .bind(THREAD)
@@ -646,7 +646,7 @@ async fn seed_thread(pool: &PgPool) -> Result<(), Box<dyn Error>> {
 
 async fn thread_row(pool: &PgPool) -> Result<(Option<String>, Option<Value>), Box<dyn Error>> {
     let (title, metadata): (Option<String>, Option<String>) =
-        sqlx::query_as("SELECT title, metadata::text FROM public.mastra_threads WHERE id = $1")
+        sqlx::query_as("SELECT title, metadata::text FROM public.scarlett_threads WHERE id = $1")
             .bind(THREAD)
             .fetch_one(pool)
             .await?;

@@ -188,13 +188,13 @@ SELECT (
     FROM (
         SELECT e.seq, e.kind, e.payload,
             MAX(CASE WHEN e.kind IN ('state', 'state-base') THEN e.seq END) OVER () AS base_seq
-        FROM public.mastra_workflow_run_entries e
+        FROM public.scarlett_workflow_run_entries e
         WHERE e.workflow_name = r.workflow_name AND e.run_id = r.run_id
             AND e.kind NOT IN ('step', 'step-patch') AND ($3::int IS NULL OR e.seq <= $3::int)
     ) x
     WHERE $4 OR (x.kind <> 'state-draft' AND (x.base_seq IS NULL OR x.seq >= x.base_seq))
 )
-FROM public.mastra_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2
+FROM public.scarlett_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2
 "#;
 
 async fn fetch_state_entries(
@@ -268,7 +268,7 @@ impl JournalReadBudget {
         self.reads -= 1;
         let (entries, bytes) = sqlx::query_as::<_, (i64, i64)>(r#"
             WITH version_entries AS MATERIALIZED (
-                SELECT seq FROM public.mastra_workflow_run_entries
+                SELECT seq FROM public.scarlett_workflow_run_entries
                 WHERE workflow_name = $1 AND run_id = $2
                   AND ($3::int IS NULL OR (seq <= $3 AND kind NOT IN ('step', 'step-patch')))
                 LIMIT ($4::bigint + 1)
@@ -279,7 +279,7 @@ impl JournalReadBudget {
                 SELECT COALESCE(sum(CASE WHEN pg_column_size(e.payload) > $5::bigint THEN pg_column_size(e.payload)::bigint
                     ELSE COALESCE(octet_length(e.payload::text), 0)::bigint END
                     + COALESCE(octet_length(e.step_id), 0)), 0)::bigint
-                FROM version_entries v JOIN public.mastra_workflow_run_entries e
+                FROM version_entries v JOIN public.scarlett_workflow_run_entries e
                   ON e.workflow_name = $1 AND e.run_id = $2 AND e.seq = v.seq
             ) END
             FROM entry_count

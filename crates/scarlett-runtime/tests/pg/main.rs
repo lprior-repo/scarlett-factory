@@ -1,5 +1,6 @@
 mod agent_turn_admission;
 mod board_workflow_acceptance;
+mod controller_turn_budget;
 mod controller_turn_messages;
 mod dataset_items;
 mod dispatch_latency;
@@ -14,7 +15,7 @@ mod factory_open_runs;
 mod factory_run_bindings;
 mod factory_run_start_replay;
 mod factory_tool_result_cursors;
-mod mastra_memory_append_turn;
+mod scarlett_memory_append_turn;
 mod memory_messages;
 mod memory_settings;
 mod memory_threads;

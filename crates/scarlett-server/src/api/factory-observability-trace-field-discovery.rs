@@ -660,7 +660,7 @@ fn field_expr(scope: Scope, path: &str, alias: &str) -> String {
 
 fn observed_query(plan: &Plan) -> (String, Vec<Value>) {
     let mut sql = format!(
-        "WITH root_scope AS (SELECT c.* FROM public.mastra_ai_spans c WHERE {})\nSELECT 'metadata.' || entry.key AS path, count(*)::bigint AS occurrences\nFROM root_scope r\nCROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(r.\"metadata\") = 'object' THEN r.\"metadata\" ELSE '{{}}'::jsonb END) entry\nWHERE jsonb_typeof(entry.value) = 'string'\n  AND btrim(entry.value #>> '{{}}', {JS_TRIM_CHARS}) <> ''\n  AND entry.key <> ''\n  AND strpos(entry.key, '.') = 0\n  AND octet_length('metadata.' || entry.key) <= {}\n  AND octet_length(entry.value #>> '{{}}') <= {}",
+        "WITH root_scope AS (SELECT c.* FROM public.scarlett_ai_spans c WHERE {})\nSELECT 'metadata.' || entry.key AS path, count(*)::bigint AS occurrences\nFROM root_scope r\nCROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(r.\"metadata\") = 'object' THEN r.\"metadata\" ELSE '{{}}'::jsonb END) entry\nWHERE jsonb_typeof(entry.value) = 'string'\n  AND btrim(entry.value #>> '{{}}', {JS_TRIM_CHARS}) <> ''\n  AND entry.key <> ''\n  AND strpos(entry.key, '.') = 0\n  AND octet_length('metadata.' || entry.key) <= {}\n  AND octet_length(entry.value #>> '{{}}') <= {}",
         super::observability_traces::COMPLETED_CURRENT_ROOTS_WHERE,
         PATH_MAX_BYTES,
         VALUE_MAX_BYTES
@@ -680,7 +680,7 @@ fn observed_query(plan: &Plan) -> (String, Vec<Value>) {
 
 fn values_query(plan: &Plan) -> (String, Vec<Value>) {
     let roots = format!(
-        "root_scope AS (SELECT c.* FROM public.mastra_ai_spans c WHERE {})",
+        "root_scope AS (SELECT c.* FROM public.scarlett_ai_spans c WHERE {})",
         super::observability_traces::COMPLETED_CURRENT_ROOTS_WHERE
     );
     let mut binds: Vec<Value> = Vec::with_capacity(3);
@@ -701,7 +701,7 @@ fn values_query(plan: &Plan) -> (String, Vec<Value>) {
             field_expr(plan.scope, path, "r")
         ),
         Scope::Spans => format!(
-            "SELECT {}::text AS value FROM public.mastra_ai_spans s WHERE s.\"traceId\" IN (SELECT \"traceId\" FROM root_scope) AND {RELATED_SCOPE}",
+            "SELECT {}::text AS value FROM public.scarlett_ai_spans s WHERE s.\"traceId\" IN (SELECT \"traceId\" FROM root_scope) AND {RELATED_SCOPE}",
             field_expr(plan.scope, path, "s")
         ),
         Scope::Scores | Scope::Feedback => {

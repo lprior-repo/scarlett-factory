@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use super::config::auth_provider_id;
-use super::config_routes::{CatalogModel, FIXED_ACCESS_PROVIDERS, MASTRA_PROVIDER, js_trim};
+use super::config_routes::{CatalogModel, FIXED_ACCESS_PROVIDERS, js_trim};
 
 const DEPLOYMENT_MODEL_PROVIDERS: [&str; 2] = ["amazon-bedrock", "google-vertex"];
 
@@ -28,23 +28,12 @@ pub struct TenantAccess<'a> {
     pub records: Vec<&'a TenantCredential>,
     pub deployment_providers: &'a [String],
     pub catalog: &'a [CatalogModel],
-    pub gateway_models: &'a [CatalogModel],
-    pub gateway_key: bool,
 }
 
 impl TenantAccess<'_> {
-    fn models(&self) -> impl Iterator<Item = &CatalogModel> + '_ {
-        let gateway: &[CatalogModel] = if self.catalog.iter().any(|m| m.provider == MASTRA_PROVIDER)
-        {
-            &[]
-        } else {
-            self.gateway_models
-        };
-        self.catalog.iter().chain(gateway)
-    }
-
     fn has_model_key(&self, provider: &str) -> bool {
-        self.models()
+        self.catalog
+            .iter()
             .any(|m| m.provider == provider && m.has_api_key)
     }
 
@@ -65,15 +54,15 @@ impl TenantAccess<'_> {
             .map(|r| &r.kind);
         match granting {
             Some(TenantCredentialKind::OAuth) => true,
-            Some(TenantCredentialKind::ApiKey(key)) if !js_trim(key).is_empty() => true,
-            _ => provider == MASTRA_PROVIDER && self.gateway_key,
+            Some(TenantCredentialKind::ApiKey(key)) => !js_trim(key).is_empty(),
+            None => false,
         }
     }
 
     pub fn reachable_providers(&self) -> HashSet<String> {
         FIXED_ACCESS_PROVIDERS
             .into_iter()
-            .chain(self.models().map(|m| m.provider.as_str()))
+            .chain(self.catalog.iter().map(|m| m.provider.as_str()))
             .filter(|provider| self.reachable(provider))
             .map(str::to_owned)
             .collect()

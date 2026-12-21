@@ -11,7 +11,7 @@ async fn seed_thread(
     metadata: Value,
 ) -> TestResult {
     sqlx::query(
-        r#"INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
            VALUES ($1, $2, $3, $4, $5::timestamptz AT TIME ZONE 'UTC', $5::timestamptz AT TIME ZONE 'UTC', $5::timestamptz, $5::timestamptz)"#,
     )
     .bind(id)
@@ -35,7 +35,7 @@ async fn seed_message(
 ) -> TestResult {
     let content = json!({"format":2,"parts":[{"type":"text","text":text}]}).to_string();
     sqlx::query(
-        r#"INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+        r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
            VALUES ($1, $2, $3, $4, 'v2', $5::timestamptz AT TIME ZONE 'UTC', $5::timestamptz, $6)"#,
     )
     .bind(id)
@@ -261,7 +261,7 @@ async fn mounted_memory_thread_transfer_moves_history_and_leaves_other_threads_u
                    'role', m.role, 'content', m.content::json
                ) ORDER BY m."createdAt", m.id) FILTER (WHERE m.id IS NOT NULL), '[]'::jsonb)
            )
-           FROM mastra_threads t LEFT JOIN mastra_messages m ON m.thread_id=t.id
+           FROM scarlett_threads t LEFT JOIN scarlett_messages m ON m.thread_id=t.id
            WHERE t.id=$1 GROUP BY t.id"#,
     )
     .bind("mounted-memoryclone-transfer")
@@ -296,7 +296,7 @@ async fn mounted_memory_thread_transfer_moves_history_and_leaves_other_threads_u
 
     let unrelated = sqlx::query_scalar::<_, Value>(
         r#"SELECT jsonb_build_object('resourceId',t."resourceId",'messageResourceId',m."resourceId",'text',m.content::json #>> '{parts,0,text}')
-           FROM mastra_threads t JOIN mastra_messages m ON m.thread_id=t.id WHERE t.id=$1"#,
+           FROM scarlett_threads t JOIN scarlett_messages m ON m.thread_id=t.id WHERE t.id=$1"#,
     )
     .bind("mounted-memoryclone-unrelated")
     .fetch_one(&fx.pool)

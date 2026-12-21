@@ -21,7 +21,7 @@ fn substitute(template: &str, root: &Path) -> String {
 
 fn scratch_root(name: &str) -> PathBuf {
     let root =
-        std::env::temp_dir().join(format!("mastra-settings-resolve-{}-{name}", process::id()));
+        std::env::temp_dir().join(format!("scarlett-settings-resolve-{}-{name}", process::id()));
     let _ = fs::remove_dir_all(&root);
     root
 }

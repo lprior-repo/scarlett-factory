@@ -24,7 +24,7 @@ pub fn protected_resource_metadata(public_origin: &str, authorization_servers: &
         "resource": factory_mcp_resource(public_origin),
         "authorization_servers": authorization_servers,
         "bearer_methods_supported": ["header"],
-        "resource_name": "Mastra Factory",
+        "resource_name": "Scarlett Factory",
     })
 }
 

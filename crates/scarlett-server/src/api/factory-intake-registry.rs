@@ -488,6 +488,17 @@ pub(super) async fn registry(
     Ok(registry_snapshot(pool, org, project).await?.compile())
 }
 
+pub(super) async fn read_only_registry(
+    pool: &PgPool,
+    org: &str,
+    project: &str,
+) -> Result<Vec<RegisteredBoard>, RegistryError> {
+    let mut connection = pool.acquire().await?;
+    Ok(snapshot(&mut connection, Scope { org, project }, false)
+        .await?
+        .compile())
+}
+
 pub(crate) async fn preload(pool: &PgPool) {
     const PRELOAD_CONCURRENCY: usize = 8;
     let projects: Vec<(String, String)> = match sqlx::query_as(

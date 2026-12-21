@@ -392,10 +392,6 @@
         methods: &["GET", "POST"],
     },
     Route {
-        path: "/web/github/projects/{id}/sessions",
-        methods: &["GET", "POST"],
-    },
-    Route {
         path: "/web/user-sessions/{session_id}",
         methods: &["GET", "DELETE"],
     },
@@ -417,7 +413,7 @@
     },
     Route {
         path: "/web/user-sessions/{session_id}/title",
-        methods: &["PUT", "POST"],
+        methods: &["PUT"],
     },
     Route {
         path: "/web/source-control/projects/{id}/settings",

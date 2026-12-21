@@ -74,7 +74,7 @@ pub struct MessageContentV2 {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct MastraDbMessage {
+pub struct ScarlettDbMessage {
     pub id: String,
     pub role: Role,
     pub created_at: CreatedAt,
@@ -84,7 +84,7 @@ pub struct MastraDbMessage {
     pub content: MessageContentV2,
 }
 
-impl MastraDbMessage {
+impl ScarlettDbMessage {
     pub fn from_value(value: &Value) -> Result<Self, String> {
         let record = value.as_object().ok_or("message is not an object")?;
         let text = |key: &str| -> Result<String, String> {

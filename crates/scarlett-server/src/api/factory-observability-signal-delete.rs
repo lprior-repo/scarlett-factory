@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use sqlx::{Connection as _, PgPool};
 
 use super::factory_js_text::json_type as received;
-use super::factory_mastra_api_observability::DOMAIN_UNAVAILABLE;
+use super::factory_scarlett_api_observability::DOMAIN_UNAVAILABLE;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {

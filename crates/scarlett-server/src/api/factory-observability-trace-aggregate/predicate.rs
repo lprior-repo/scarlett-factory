@@ -141,7 +141,7 @@ pub(super) fn compile_where(plan: &Planned, binds: &mut Vec<Value>) -> Option<St
             let mut idx = binds.len() + 1;
             let child = compile_root(predicate, "s", &mut idx, binds);
             let exists = format!(
-                "EXISTS (SELECT 1 FROM public.mastra_ai_spans s WHERE s.\"traceId\" = c.\"traceId\" AND {RELATED_SCOPE} AND ({child}))"
+                "EXISTS (SELECT 1 FROM public.scarlett_ai_spans s WHERE s.\"traceId\" = c.\"traceId\" AND {RELATED_SCOPE} AND ({child}))"
             );
             if quantifier == "none" {
                 format!("NOT ({exists})")

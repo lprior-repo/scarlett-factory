@@ -71,7 +71,10 @@ impl<'a> DateBound<'a> {
     fn push(self, query: &mut QueryBuilder<'a, Postgres>) {
         match self {
             Self::Zoned(text) => {
-                query.push_bind(text).push("::text::timestamptz");
+                query
+                    .push("(")
+                    .push_bind(text)
+                    .push("::text::timestamptz AT TIME ZONE 'UTC')");
             }
             Self::WallMillis(ms) => {
                 query
@@ -102,7 +105,7 @@ struct V2ListPlan<'a> {
 impl<'a> V2ListPlan<'a> {
     fn new(schema: &str, scope: RunScope<'a>) -> Self {
         let table = format!(
-            r#""{}"."mastra_workflow_runs""#,
+            r#""{}"."scarlett_workflow_runs""#,
             schema.replace('"', "\"\"")
         );
         Self { table, scope }

@@ -176,7 +176,7 @@ impl SmokeRun {
                 "INSERT INTO scarlett_observability_events(kind,id,payload,\"timestamp\") VALUES\n",
                 "{events}\n",
                 "ON CONFLICT(kind,id) DO UPDATE SET payload=EXCLUDED.payload, \"timestamp\"=EXCLUDED.\"timestamp\";\n",
-                "INSERT INTO mastra_ai_spans(\"traceId\",\"spanId\",name,\"spanType\",\"isEvent\",\"startedAt\",\"organizationId\",\"userId\",\"entityType\",\"entityId\",\"entityName\",\"serviceName\",environment,tags,\"createdAt\",attributes,input,output)\n",
+                "INSERT INTO scarlett_ai_spans(\"traceId\",\"spanId\",name,\"spanType\",\"isEvent\",\"startedAt\",\"organizationId\",\"userId\",\"entityType\",\"entityId\",\"entityName\",\"serviceName\",environment,tags,\"createdAt\",attributes,input,output)\n",
                 "VALUES ('{trace}','{span}','{span_name}','agent_run',false,'2026-01-01T00:00:00','local','local','agent','{entity}','{entity_name}','{service}','{environment}','[\"{tag}\"]'::jsonb,'2026-01-01T00:00:00','{{\"smoke\":\"{prefix}\"}}','{{\"input\":\"{prefix}\"}}','{{\"output\":\"{prefix}\"}}'),\n",
                 "('{trace}-foreign','{span}-foreign','{foreign_span}','agent_run',false,'2026-01-01T00:00:00','other-org','other-user','agent','{foreign_entity}','{foreign_entity_name}','{foreign_service}','{foreign_environment}','[\"{foreign_tag}\"]'::jsonb,'2026-01-01T00:00:00','{{\"smoke\":\"{prefix}-foreign\"}}','{{}}','{{}}')\n",
                 "ON CONFLICT(\"traceId\",\"spanId\") DO UPDATE SET name=EXCLUDED.name;",
@@ -210,8 +210,8 @@ impl SmokeRun {
         format!(
             concat!(
                 "DELETE FROM scarlett_observability_events WHERE id IN ({ids});\n",
-                "DELETE FROM mastra_ai_spans WHERE \"traceId\" = '{trace}' AND \"spanId\" = '{span}' AND \"organizationId\" = 'local' AND \"userId\" = 'local';\n",
-                "DELETE FROM mastra_ai_spans WHERE \"traceId\" = '{trace}-foreign' AND \"spanId\" = '{span}-foreign' AND \"organizationId\" = 'other-org' AND \"userId\" = 'other-user';\n",
+                "DELETE FROM scarlett_ai_spans WHERE \"traceId\" = '{trace}' AND \"spanId\" = '{span}' AND \"organizationId\" = 'local' AND \"userId\" = 'local';\n",
+                "DELETE FROM scarlett_ai_spans WHERE \"traceId\" = '{trace}-foreign' AND \"spanId\" = '{span}-foreign' AND \"organizationId\" = 'other-org' AND \"userId\" = 'other-user';\n",
             ),
             ids = ids.join(","),
             trace = self.trace,

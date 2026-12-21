@@ -8,13 +8,26 @@ use serde_json::{Value, json};
 use std::error::Error;
 use tower::ServiceExt;
 
-use crate::units::factory_mastra_api_agent_controller::test_support::storage_at;
+use crate::units::factory_scarlett_api_agent_controller::test_support::storage_at;
 
 const PROJECT: &str = "a1000000-0000-4000-8000-000000000001";
 const SOURCE: &str = "d7000000-0000-4000-8000-000000000001";
 
 async fn action(router: &Router, suffix: &str) -> Result<(StatusCode, Value), Box<dyn Error>> {
     send(router, Method::POST, &format!("/{suffix}")).await
+}
+
+async fn status(
+    router: &Router,
+    method: Method,
+    suffix: &str,
+) -> Result<StatusCode, Box<dyn Error>> {
+    let request = Request::builder()
+        .method(method)
+        .uri(format!("/web/factory/projects/{PROJECT}/attention{suffix}"))
+        .header("host", "localhost")
+        .body(Body::empty())?;
+    Ok(router.clone().oneshot(request).await?.status())
 }
 
 async fn send(
@@ -44,9 +57,60 @@ async fn attention_archive_is_preserved_by_read_all_and_cleared_by_restore()
         "../../../../rust/parity/sql/attention-receipts-fixtures.sql"
     ))
     .await?;
-    let router = crate::units::test_app(storage);
+    let router = crate::units::test_app(storage.clone());
 
     let route = format!("automation-failed/{SOURCE}/1");
+    let receipts_before: Value = sqlx::query_scalar(
+        "SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb) \
+         FROM factory_attention_receipts r WHERE factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&storage.pool)
+    .await?;
+    let mut read_all_statuses = Vec::new();
+    for method in [Method::GET, Method::PUT, Method::PATCH, Method::DELETE] {
+        read_all_statuses.push(status(&router, method, "/read-all").await?);
+    }
+    let receipts_after: Value = sqlx::query_scalar(
+        "SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb) \
+         FROM factory_attention_receipts r WHERE factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&storage.pool)
+    .await?;
+    assert!(
+        read_all_statuses
+            .iter()
+            .all(|status| *status == StatusCode::NOT_FOUND),
+        "unsupported read-all methods unexpectedly reached the handler: {read_all_statuses:?}"
+    );
+    assert_eq!(receipts_after, receipts_before, "unsupported read-all methods changed persisted receipts");
+    let before: Value = sqlx::query_scalar(
+        "SELECT to_jsonb(r) FROM factory_attention_receipts r \
+         WHERE org_id = 'local' AND factory_project_id = $1 AND user_id = 'local' \
+           AND kind = 'automation-failed' AND source_id = $2 AND occurrence = 1",
+    )
+    .bind(PROJECT)
+    .bind(SOURCE)
+    .fetch_one(&storage.pool)
+    .await?;
+    for action in ["archive", "read", "restore"] {
+        for method in [Method::GET, Method::PUT, Method::PATCH, Method::DELETE] {
+            let response_status = status(&router, method.clone(), &format!("/{route}/{action}")).await?;
+            assert_eq!(response_status, StatusCode::NOT_FOUND, "{method} {route}/{action}");
+        }
+    }
+    let after: Value = sqlx::query_scalar(
+        "SELECT to_jsonb(r) FROM factory_attention_receipts r \
+         WHERE org_id = 'local' AND factory_project_id = $1 AND user_id = 'local' \
+           AND kind = 'automation-failed' AND source_id = $2 AND occurrence = 1",
+    )
+    .bind(PROJECT)
+    .bind(SOURCE)
+    .fetch_one(&storage.pool)
+    .await?;
+    assert_eq!(after, before, "unsupported methods changed persisted receipt");
+
     let (status, archived) = action(&router, &format!("{route}/archive")).await?;
     assert_eq!(status, StatusCode::OK, "{archived}");
     let key = format!("factory:{PROJECT}:attention:automation-failed:{SOURCE}:1");

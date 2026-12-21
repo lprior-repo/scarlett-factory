@@ -4,11 +4,13 @@ use std::sync::{Arc, Mutex};
 use tokio::task::JoinHandle;
 
 const DATASET_ID: &str = "datasetmodel-generation-positive";
+const SHORT_DATASET_ID: &str = "datasetmodel-generation-short";
 const MODEL_KEY: &str = "datasetmodel-loopback-key";
 
 #[derive(Clone)]
 struct ModelState {
     requests: Arc<Mutex<Vec<Value>>>,
+    generated_item_count: usize,
 }
 
 struct ModelServer {
@@ -19,11 +21,16 @@ struct ModelServer {
 
 impl ModelServer {
     async fn start() -> TestResult<Self> {
+        Self::start_with_generated_item_count(2).await
+    }
+
+    async fn start_with_generated_item_count(generated_item_count: usize) -> TestResult<Self> {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let app = Router::new()
             .route("/v1/responses", post(complete))
             .with_state(ModelState {
                 requests: Arc::clone(&requests),
+                generated_item_count,
             });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let base = format!("http://{}/v1", listener.local_addr()?);
@@ -68,12 +75,11 @@ async fn complete(
         .and_then(|message| message["content"].as_str())
         .unwrap_or_default();
     let structured = if system.contains("test data generation expert") {
-        json!({
-            "items":[
-                {"input":"{\"request\":\"refund a duplicate charge\"}","groundTruth":"{\"resolution\":\"refund duplicate\"}"},
-                {"input":"{\"request\":\"refund an item returned after the deadline\"}","groundTruth":"{\"resolution\":\"explain return window\"}"}
-            ]
-        })
+        let items = vec![
+            json!({"input":"{\"request\":\"refund a duplicate charge\"}","groundTruth":"{\"resolution\":\"refund duplicate\"}"}),
+            json!({"input":"{\"request\":\"refund an item returned after the deadline\"}","groundTruth":"{\"resolution\":\"explain return window\"}"}),
+        ];
+        json!({"items":items.into_iter().take(state.generated_item_count).collect::<Vec<_>>()})
     } else {
         json!({
             "clusters":[{
@@ -182,7 +188,7 @@ async fn generate_items_returns_structured_schema_fitting_output_without_implici
     );
 
     let count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM mastra_dataset_items WHERE \"datasetId\"=$1 AND \"validTo\" IS NULL AND NOT \"isDeleted\"",
+        "SELECT count(*) FROM scarlett_dataset_items WHERE \"datasetId\"=$1 AND \"validTo\" IS NULL AND NOT \"isDeleted\"",
     )
     .bind(DATASET_ID)
     .fetch_one(&fx.pool)
@@ -207,12 +213,51 @@ async fn generate_items_returns_structured_schema_fitting_output_without_implici
     assert_eq!(stored["input"], generated["items"][0]["input"]);
     assert_eq!(stored["groundTruth"], generated["items"][0]["groundTruth"]);
     let count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM mastra_dataset_items WHERE \"datasetId\"=$1 AND \"validTo\" IS NULL AND NOT \"isDeleted\"",
+        "SELECT count(*) FROM scarlett_dataset_items WHERE \"datasetId\"=$1 AND \"validTo\" IS NULL AND NOT \"isDeleted\"",
     )
     .bind(DATASET_ID)
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(count, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn generate_items_rejects_provider_output_shorter_than_requested_count() -> TestResult {
+    if std::env::var_os("SCARLETT_LOOPBACK_CONTRACT").is_none() {
+        let model = ModelServer::start_with_generated_item_count(1).await?;
+        run_with_provider(&model.base, MODEL_KEY).await?;
+        let requests = model.captured();
+        assert_eq!(requests.len(), 1);
+        // OpenAI strict schemas cannot carry `minItems`/`maxItems`, so the exact
+        // requested count reaches the model as a description note instead.
+        assert_eq!(
+            requests[0]["text"]["format"]["schema"]["properties"]["items"]["description"],
+            "exact length 2"
+        );
+        return Ok(());
+    }
+
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    create_dataset(&router, SHORT_DATASET_ID).await?;
+
+    let (status, response) = send(
+        &router,
+        Method::POST,
+        &format!("/api/datasets/{SHORT_DATASET_ID}/generate-items"),
+        Some(json!({
+            "modelId":"openai/fixture-dataset-model",
+            "prompt":"Cover duplicate-charge refunds and late returns.",
+            "count":2
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{response}");
+    assert_eq!(
+        response["error"],
+        "Structured output validation failed: - items: Too small: expected array to have >=2 items"
+    );
     Ok(())
 }
 
@@ -299,7 +344,7 @@ async fn cluster_failures_returns_structured_evidence_based_groups_without_mutat
     );
 
     let count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM mastra_dataset_items WHERE \"datasetId\"=$1 AND \"validTo\" IS NULL AND NOT \"isDeleted\"",
+        "SELECT count(*) FROM scarlett_dataset_items WHERE \"datasetId\"=$1 AND \"validTo\" IS NULL AND NOT \"isDeleted\"",
     )
     .bind(dataset_id)
     .fetch_one(&fx.pool)

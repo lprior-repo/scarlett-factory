@@ -103,15 +103,15 @@
     "bearer_methods_supported": [
       "header"
     ],
-    "resource_name": "Mastra Factory"
+    "resource_name": "Scarlett Factory"
   },
   "authorizationServers": [
     {
-      "providerName": "mastra-studio",
+      "providerName": "scarlett-studio",
       "config": null,
       "env": {},
       "output": [
-        "https://auth-kit.mastra.ai"
+        "https://auth-kit.scarlett.ai"
       ]
     },
     {
@@ -129,7 +129,7 @@
       "output": []
     },
     {
-      "providerName": "mastra-studio",
+      "providerName": "scarlett-studio",
       "config": {
         "authorizationServers": [
           "https://x.example"
@@ -144,7 +144,7 @@
       "providerName": "other",
       "config": null,
       "env": {
-        "MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER": "  https://env.example/  "
+        "SCARLETT_FACTORY_MCP_AUTHORIZATION_SERVER": "  https://env.example/  "
       },
       "output": [
         "https://env.example/"
@@ -154,17 +154,17 @@
       "providerName": "other",
       "config": null,
       "env": {
-        "MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER": "   "
+        "SCARLETT_FACTORY_MCP_AUTHORIZATION_SERVER": "   "
       },
       "output": []
     },
     {
-      "providerName": "mastra-studio",
+      "providerName": "scarlett-studio",
       "config": {
         "authorizationServers": []
       },
       "env": {
-        "MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER": "https://env2.example"
+        "SCARLETT_FACTORY_MCP_AUTHORIZATION_SERVER": "https://env2.example"
       },
       "output": [
         "https://env2.example"

@@ -7,6 +7,98 @@ const DISMISS_ID: &str = "a9200000-0000-4000-8000-000000000002";
 const RETRY_ID: &str = "a9200000-0000-4000-8000-000000000003";
 const FAILED_ID: &str = "a9200000-0000-4000-8000-000000000004";
 
+async fn mutation_snapshot(pool: &sqlx::PgPool) -> TestResult<Value> {
+    Ok(sqlx::query_scalar(
+        "SELECT jsonb_build_object(\
+            'decisions', (SELECT COALESCE(jsonb_agg(to_jsonb(d) ORDER BY d.id), '[]'::jsonb) \
+                FROM factory_deferred_decisions d WHERE d.factory_project_id = $1), \
+            'receipts', (SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]'::jsonb) \
+                FROM factory_attention_receipts r WHERE r.factory_project_id = $1), \
+            'audits', (SELECT COALESCE(jsonb_agg(to_jsonb(a) ORDER BY a.id), '[]'::jsonb) \
+                FROM audit_events a WHERE a.factory_project_id = $1))",
+    )
+    .bind(PROJECT)
+    .fetch_one(pool)
+    .await?)
+}
+
+#[tokio::test]
+async fn failed_attention_pagination_follows_completion_order_without_gaps_or_duplicates() -> TestResult {
+    let fx = fixture().await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) \
+         VALUES ($1::uuid, 'local', 'local', 'Attention sort', now(), now())",
+    )
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    crate::units::factory_intake_registry::seed_new_project(&fx.pool, "local", PROJECT).await?;
+    sqlx::query(
+        "INSERT INTO factory_deferred_decisions \
+         (id, org_id, factory_project_id, evaluation_id, idempotency_key, causal_chain, \
+          decision, status, attempts, failure_occurrence, failure_code, last_error, \
+          available_at, created_at, updated_at, completed_at) VALUES \
+          ($1::uuid, 'local', $4, 'attention-sort-1', 'attention-sort-1', '[]', \
+           '{\"type\":\"sendMessage\"}', 'failed', 1, 1, 'run_failed', 'target first', now(), \
+           '2026-01-01T00:00:00Z', '2026-01-03T00:00:00Z', '2026-01-01T00:00:00.000900Z'), \
+          ($2::uuid, 'local', $4, 'attention-sort-2', 'attention-sort-2', '[]', \
+           '{\"type\":\"sendMessage\"}', 'failed', 1, 1, 'run_failed', 'target second', now(), \
+           '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z', '2026-01-01T00:00:00.000100Z'), \
+          ($3::uuid, 'local', $4, 'attention-sort-3', 'attention-sort-3', '[]', \
+           '{\"type\":\"sendMessage\"}', 'failed', 1, 1, 'run_failed', 'target third', now(), \
+           '2026-01-03T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00.000500Z')",
+    )
+    .bind(APPROVE_ID)
+    .bind(DISMISS_ID)
+    .bind(RETRY_ID)
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_deferred_decisions \
+         (id, org_id, factory_project_id, evaluation_id, idempotency_key, causal_chain, \
+          decision, status, attempts, failure_occurrence, failure_code, last_error, \
+          available_at, created_at, updated_at, completed_at) \
+         SELECT ('a9220000-0000-4000-8000-' || lpad(to_hex(n), 12, '0'))::uuid, \
+                'local', $1::uuid, 'attention-distractor-' || n, 'attention-distractor-' || n, '[]', \
+                '{\"type\":\"sendMessage\"}'::jsonb, 'failed', 1, 1, 'run_failed', 'unmatched', now(), \
+                '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z' \
+         FROM generate_series(1, 51) AS n",
+    )
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+
+    let router = router_for(&fx).await?;
+    let expected = [RETRY_ID, DISMISS_ID, APPROVE_ID];
+    let mut actual = Vec::with_capacity(expected.len());
+    let mut before = None;
+    for _ in 0..expected.len() {
+        let path = before.as_ref().map_or_else(
+            || format!("/web/factory/projects/{PROJECT}/attention?kind=automation-failed&search=target&limit=1"),
+            |cursor: &String| format!("/web/factory/projects/{PROJECT}/attention?kind=automation-failed&search=target&limit=1&before={cursor}"),
+        );
+        let (status, body) = send(&router, Method::GET, &path, None).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let items = body["items"].as_array().ok_or("attention items missing")?;
+        assert_eq!(items.len(), 1, "{body}");
+        actual.push(
+            items[0]["decisionId"]
+                .as_str()
+                .ok_or("decision id missing")?
+                .to_owned(),
+        );
+        before = body["nextCursor"].as_str().map(str::to_owned);
+        if actual.len() < expected.len() {
+            assert!(before.is_some(), "pagination stopped before all failures: {body}");
+        } else {
+            assert!(before.is_none(), "pagination continued after all failures: {body}");
+        }
+    }
+    assert_eq!(actual, expected);
+    Ok(())
+}
+
 #[tokio::test]
 async fn project_decisions_and_attention_routes_preserve_action_state() -> TestResult {
     let fx = fixture().await?;
@@ -69,6 +161,25 @@ async fn project_decisions_and_attention_routes_preserve_action_state() -> TestR
     .await?;
 
     let router = router_for(&fx).await?;
+    let before_wrong_methods = mutation_snapshot(&fx.pool).await?;
+    for (decision, action) in [
+        (APPROVE_ID, "approve"),
+        (DISMISS_ID, "dismiss"),
+        (RETRY_ID, "retry"),
+    ] {
+        let path = format!("/web/factory/projects/{PROJECT}/decisions/{decision}/{action}");
+        for method in [
+            Method::GET,
+            Method::HEAD,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ] {
+            let (status, _, _) = raw(&router, method.clone(), &path, None).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+        }
+    }
+    assert_eq!(mutation_snapshot(&fx.pool).await?, before_wrong_methods);
     let (status, attention) = send(
         &router,
         Method::GET,

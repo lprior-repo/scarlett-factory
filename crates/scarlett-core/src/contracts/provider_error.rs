@@ -4,7 +4,6 @@ use serde_json::Value;
 
 const MAX_OBJECT_DEPTH: usize = 4;
 const MAX_PERSISTED_TEXT_LENGTH: usize = 2_000;
-const MASTRA_GATEWAY_PREFIX: &str = "mastra/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderFailureKind {
@@ -87,21 +86,6 @@ impl<'a> ProviderErrorFacts<'a> {
 
     pub fn model_id(&self) -> Option<&str> {
         provider_model_id(self.error)
-    }
-
-    pub fn is_mastra_gateway_error(&self) -> bool {
-        if self
-            .model_id()
-            .is_some_and(|model| model.starts_with(MASTRA_GATEWAY_PREFIX))
-        {
-            return true;
-        }
-        if called_mastra_gateway(self.error, 0) {
-            return true;
-        }
-        self.reason()
-            .or_else(|| self.error.get("message").and_then(Value::as_str))
-            .is_some_and(|message| message.contains("gateway.mastra.ai"))
     }
 }
 
@@ -291,28 +275,6 @@ fn model_id_of(error: &Value) -> Option<&str> {
 fn non_blank(value: Option<&str>) -> Option<&str> {
     let value = value?.trim();
     (!value.is_empty()).then_some(value)
-}
-
-fn called_mastra_gateway(error: &Value, depth: usize) -> bool {
-    if depth > MAX_OBJECT_DEPTH || !error.is_object() {
-        return false;
-    }
-    error
-        .get("url")
-        .and_then(Value::as_str)
-        .is_some_and(mastra_gateway_url)
-        || cause_of(error).is_some_and(|cause| called_mastra_gateway(cause, depth + 1))
-}
-
-fn mastra_gateway_url(url: &str) -> bool {
-    url::Url::parse(url).is_ok_and(|parsed| {
-        parsed.host_str().is_some_and(|host| {
-            host == "gateway.mastra.ai"
-                || host.ends_with(".gateway.mastra.ai")
-                || host == "gateway-api.mastra.ai"
-                || host.ends_with(".gateway-api.mastra.ai")
-        })
-    })
 }
 
 fn starts_markup_or_json(value: &str) -> bool {

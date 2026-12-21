@@ -387,7 +387,7 @@ mod working_pr_pg_regression {
 
     async fn working_pr_fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
         let mut storage =
-            crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
         storage.session_repository_registered = true;
         let pool = storage.pool.clone();
         let router = crate::units::test_app(storage);
@@ -610,6 +610,44 @@ mod working_pr_pg_regression {
     async fn working_pull_request_selects_the_open_pr_and_persists_it() {
         let db = replay_db().await;
         let (router, pool) = working_pr_fixture(&db).await.expect("working PR fixture");
+        let before: Value = sqlx::query_scalar(
+            "SELECT jsonb_build_object(\
+                'card', (SELECT to_jsonb(b) FROM factory_board_items b WHERE b.id = $1::uuid), \
+                'versions', (SELECT COALESCE(jsonb_agg(to_jsonb(v) ORDER BY v.id), '[]'::jsonb) \
+                    FROM factory_board_versions v WHERE v.factory_project_id = $2), \
+                'audit', (SELECT COALESCE(jsonb_agg(to_jsonb(a) ORDER BY a.id), '[]'::jsonb) \
+                    FROM audit_events a WHERE a.factory_project_id = $2))",
+        )
+        .bind(CARD)
+        .bind(PROJECT)
+        .fetch_one(&pool)
+        .await
+        .expect("pre-request state");
+        for method in [Method::GET, Method::POST, Method::PATCH, Method::DELETE] {
+            let (status, _) = send(
+                &router,
+                method,
+                &working_pr_uri(PROJECT, CARD),
+                json!({"pullRequest": OPEN_PULL_REQUEST, "expectedRevision": 1}),
+            )
+            .await
+            .expect("unsupported working PR method");
+            assert_eq!(status, StatusCode::NOT_FOUND);
+        }
+        let after: Value = sqlx::query_scalar(
+            "SELECT jsonb_build_object(\
+                'card', (SELECT to_jsonb(b) FROM factory_board_items b WHERE b.id = $1::uuid), \
+                'versions', (SELECT COALESCE(jsonb_agg(to_jsonb(v) ORDER BY v.id), '[]'::jsonb) \
+                    FROM factory_board_versions v WHERE v.factory_project_id = $2), \
+                'audit', (SELECT COALESCE(jsonb_agg(to_jsonb(a) ORDER BY a.id), '[]'::jsonb) \
+                    FROM audit_events a WHERE a.factory_project_id = $2))",
+        )
+        .bind(CARD)
+        .bind(PROJECT)
+        .fetch_one(&pool)
+        .await
+        .expect("post-request state");
+        assert_eq!(after, before, "unsupported methods changed working PR state");
         let (status, body) = send(
             &router,
             Method::PUT,

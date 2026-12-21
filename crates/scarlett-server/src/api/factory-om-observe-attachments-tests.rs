@@ -14,7 +14,7 @@ use tower::ServiceExt;
 
 use crate::{
     catalog_environment::CatalogState,
-    units::{self, factory_mastra_api_agent_controller::test_support::storage_at},
+    units::{self, factory_scarlett_api_agent_controller::test_support::storage_at},
 };
 
 const READ: &str = "/web/config/om";
@@ -336,7 +336,7 @@ async fn live_model_and_shared_local_provider_affect_projection_not_row_address(
     assert_eq!(status, StatusCode::OK, "{created}");
     let thread = created["threadId"].as_str().expect("live thread id");
     sqlx::query(
-        r#"UPDATE public.mastra_threads SET metadata = metadata || '{"currentModelId":"deepseek/deepseek-v4-pro"}'::jsonb WHERE id = $1"#,
+        r#"UPDATE public.scarlett_threads SET metadata = metadata || '{"currentModelId":"deepseek/deepseek-v4-pro"}'::jsonb WHERE id = $1"#,
     )
     .bind(thread)
     .execute(&fixture.pool)
@@ -636,28 +636,77 @@ async fn mounted_threshold_and_model_rejections_do_not_change_settings() -> Test
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mounted_om_writes_honor_catalog_readiness_before_persisting() -> TestResult {
+async fn mounted_om_writes_do_not_require_a_gateway_environment_key() -> TestResult {
     let fixture = Fixture::start_with_catalog_state(CatalogState::GatewayV2NoKey).await?;
-    for (path, body) in [
-        (
+    seed_scopes(&fixture).await?;
+    let factory_read = format!("{READ}?factoryId={FACTORY}");
+    fixture
+        .read(READ, offline(json!("auto"), BUILD_EFFECTIVE, 34_678))
+        .await?;
+
+    let mut expected = offline(json!("auto"), FACTORY_EFFECTIVE, 37_001);
+    expected["reflectionThreshold"] = json!(1500);
+    fixture
+        .write_at(
             THRESHOLDS,
-            json!({"factoryId":FACTORY,"observationThreshold":2100}),
-        ),
-        (
-            REFLECTOR_MODEL,
-            json!({"factoryId":FACTORY,"modelId":"anthropic/claude-x"}),
-        ),
-        (WRITE, json!({"factoryId":FACTORY,"value":false})),
-    ] {
-        assert_eq!(
-            fixture.send(Method::PUT, path, &body.to_string()).await?,
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":"Missing MASTRA_GATEWAY_API_KEY environment variable"}),
-            ),
-            "{path}",
-        );
-    }
-    assert!(fixture.rows().await?.is_empty());
+            json!({"factoryId":FACTORY,"observationThreshold":37000.6,"reflectionThreshold":1500.4}),
+            expected.clone(),
+        )
+        .await?;
+    expected["observeAttachments"] = json!(false);
+    fixture
+        .write(json!({"factoryId":FACTORY,"value":false}), expected.clone())
+        .await?;
+    fixture.read(&factory_read, expected).await?;
+    assert_eq!(
+        fixture.rows().await?,
+        vec![
+            row(FACTORY_OWNER, Some(json!(false)), Some(37_001)),
+            row("local", None, Some(34_678)),
+        ],
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explicit_role_models_are_available_only_from_provider_settings() -> TestResult {
+    let fixture = Fixture::start().await?;
+    seed_scopes(&fixture).await?;
+    seed_custom_provider(&fixture).await?;
+    let factory_read = format!("{READ}?factoryId={FACTORY}");
+
+    let unsupported = "unsupported-provider/model";
+    let mut expected = offline(json!("auto"), FACTORY_EFFECTIVE, 30_000);
+    set_explicit(&mut expected, "observer", unsupported, "unavailable");
+    fixture
+        .write_at(
+            OBSERVER_MODEL,
+            json!({"factoryId":FACTORY,"modelId":unsupported}),
+            expected.clone(),
+        )
+        .await?;
+    fixture.read(&factory_read, expected).await?;
+
+    let supported = "offline-provider/synthetic";
+    let mut expected = offline(json!("auto"), FACTORY_EFFECTIVE, 30_000);
+    set_explicit(&mut expected, "observer", supported, "available");
+    fixture
+        .write_at(
+            OBSERVER_MODEL,
+            json!({"factoryId":FACTORY,"modelId":supported}),
+            expected.clone(),
+        )
+        .await?;
+    fixture.read(&factory_read, expected).await?;
+    assert_eq!(
+        fixture.rows().await?,
+        vec![
+            Row {
+                observer_model_id: Some(supported.to_owned()),
+                ..row(FACTORY_OWNER, None, None)
+            },
+            row("local", None, Some(34_678)),
+        ],
+    );
     Ok(())
 }

@@ -1,5 +1,5 @@
 {
-  "source": "installed @mastra/factory dist, integrations/linear",
+  "source": "installed @scarlett/factory dist, integrations/linear",
   "scenarios": [
     {
       "name": "intake_list_sources",

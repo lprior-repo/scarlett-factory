@@ -3,8 +3,7 @@ use serde_json::Value;
 pub const FALLBACK_OM_MODEL_ID: &str = "google/gemini-3.5-flash";
 pub const OM_MODEL_ENV: &str = "DEFAULT_OM_MODEL_ID";
 
-const ROUTE_PREFIX: &str = "mastra/";
-const CUSTOM_PROVIDER_PREFIX: &str = "mastracode/";
+const CUSTOM_PROVIDER_PREFIX: &str = "scarlettcode/";
 
 pub fn default_om_model_id(env_value: Option<&str>) -> String {
     env_value.unwrap_or(FALLBACK_OM_MODEL_ID).to_owned()
@@ -29,15 +28,9 @@ pub fn resolve_auto_model_id(
         return Some(google_model.to_owned());
     }
     let main = main_model_id.filter(|id| !id.is_empty())?;
-    let prefix = if main.starts_with(ROUTE_PREFIX) {
-        ROUTE_PREFIX
-    } else {
-        ""
-    };
-    let rest = &main[prefix.len()..];
-    let provider = rest.split('/').next().unwrap_or("");
+    let provider = main.split('/').next().unwrap_or("");
     match auto_model_for_provider(provider, google_model) {
-        Some(pick) => Some(format!("{prefix}{pick}")),
+        Some(pick) => Some(pick.to_owned()),
         None => Some(main.to_owned()),
     }
 }
@@ -219,12 +212,10 @@ fn route_memory_outcome(input: &OmRoleInput<'_>) -> RouteMemoryOutcome {
     }
 }
 
-const GATEWAY_PREFIX: &str = "mastra/";
 const OPENAI_PREFIX: &str = "openai/";
 
 pub fn remap_openai_model_for_codex_oauth(model_id: &str) -> String {
-    let normalized = model_id.strip_prefix(GATEWAY_PREFIX).unwrap_or(model_id);
-    let Some(openai_id) = normalized.strip_prefix(OPENAI_PREFIX) else {
+    let Some(openai_id) = model_id.strip_prefix(OPENAI_PREFIX) else {
         return model_id.to_owned();
     };
     if openai_id.contains("-codex") {
@@ -233,12 +224,7 @@ pub fn remap_openai_model_for_codex_oauth(model_id: &str) -> String {
     let Some(codex_id) = codex_model_remap(openai_id) else {
         return model_id.to_owned();
     };
-    let remapped = format!("{OPENAI_PREFIX}{codex_id}");
-    if model_id.starts_with(GATEWAY_PREFIX) {
-        format!("{GATEWAY_PREFIX}{remapped}")
-    } else {
-        remapped
-    }
+    format!("{OPENAI_PREFIX}{codex_id}")
 }
 
 fn codex_model_remap(openai_model_id: &str) -> Option<&'static str> {
@@ -297,15 +283,15 @@ mod tests {
                 "deepseek/deepseek-v4-flash",
             ),
             (
-                Some("mastracode/anthropic/claude-opus-4-5"),
+                Some("scarlettcode/anthropic/claude-opus-4-5"),
                 &none_usable,
                 "anthropic/claude-haiku-4-5",
             ),
             (Some("xai/grok-4"), &none_usable, "xai/grok-4"),
             (
-                Some("mastra/anthropic/claude-sonnet-4-5"),
+                Some("scarlett/anthropic/claude-sonnet-4-5"),
                 &none_usable,
-                "mastra/anthropic/claude-haiku-4-5",
+                "scarlett/anthropic/claude-sonnet-4-5",
             ),
             (
                 Some("anthropic/claude-sonnet-4-5"),
@@ -506,18 +492,15 @@ mod tests {
             ("openai/gpt-5.4", "openai/gpt-5.4"),
             ("openai/gpt-5-codex", "openai/gpt-5-codex"),
             ("openai/gpt-5.3-codex", "openai/gpt-5.3-codex"),
-            ("mastra/openai/gpt-5", "mastra/openai/gpt-5-codex"),
-            (
-                "mastra/openai/gpt-5.1-mini",
-                "mastra/openai/gpt-5.1-codex-mini",
-            ),
-            ("mastra/openai/gpt-6-luna", "mastra/openai/gpt-6-luna"),
+            ("scarlett/openai/gpt-5", "scarlett/openai/gpt-5"),
+            ("scarlett/openai/gpt-5.1-mini", "scarlett/openai/gpt-5.1-mini"),
+            ("scarlett/openai/gpt-6-luna", "scarlett/openai/gpt-6-luna"),
             ("openai-codex/gpt-5", "openai-codex/gpt-5"),
             ("anthropic/claude-haiku-4-5", "anthropic/claude-haiku-4-5"),
             ("openai/gpt-5.1-mini:fast", "openai/gpt-5.1-mini:fast"),
             (
-                "mastra/anthropic/claude-haiku-4-5",
-                "mastra/anthropic/claude-haiku-4-5",
+                "scarlett/anthropic/claude-haiku-4-5",
+                "scarlett/anthropic/claude-haiku-4-5",
             ),
         ];
         for (input, expected) in cases {

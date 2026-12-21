@@ -23,8 +23,8 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 const OPS: &str = include_str!("fixtures/memory_messages_ops.json");
 const EXPECTED: &str = include_str!("fixtures/memory_messages_out.json");
 const DDL: &str = include_str!("fixtures/memory_threads_ddl.sql");
-const RESET: &str = "DROP TABLE IF EXISTS public.mastra_threads, public.mastra_messages, \
-    public.mastra_memory_run_fences, public.memory_messages_3 CASCADE";
+const RESET: &str = "DROP TABLE IF EXISTS public.scarlett_threads, public.scarlett_messages, \
+    public.scarlett_memory_run_fences, public.memory_messages_3 CASCADE";
 const TS: &str = r#"'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'"#;
 
 trait IntoJs {
@@ -75,7 +75,7 @@ macro_rules! js_obj {
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
-async fn message_operations_match_mastra_pg_returns_and_rows()
+async fn message_operations_match_scarlett_pg_returns_and_rows()
 -> Result<(), Box<dyn std::error::Error>> {
     let url = std::env::var("SCARLETT_PG_TEST_URL").unwrap_or_default();
     assert!(
@@ -359,16 +359,16 @@ async fn dump_rows(pool: &PgPool) -> Result<JsValue, sqlx::Error> {
                to_char("createdAtZ" AT TIME ZONE 'UTC', {TS}) AS "createdAtZ",
                to_char("updatedAt", {TS}) AS "updatedAt",
                to_char("updatedAtZ" AT TIME ZONE 'UTC', {TS}) AS "updatedAtZ"
-           FROM public.mastra_threads"#
+           FROM public.scarlett_threads"#
     );
     let messages = format!(
         r#"SELECT id, thread_id, content, role, type, "resourceId",
                to_char("createdAt", {TS}) AS "createdAt",
                to_char("createdAtZ" AT TIME ZONE 'UTC', {TS}) AS "createdAtZ"
-           FROM public.mastra_messages"#
+           FROM public.scarlett_messages"#
     );
     let fences = r#"SELECT "runId", generation::text AS generation, "ownerId",
-           "retiredAt"::text AS "retiredAt" FROM public.mastra_memory_run_fences"#;
+           "retiredAt"::text AS "retiredAt" FROM public.scarlett_memory_run_fences"#;
     let vector = vector_rows(pool).await?;
     Ok(js_obj! {
         "threads" => json_rows(pool, &threads).await?,

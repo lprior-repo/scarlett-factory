@@ -275,7 +275,7 @@ fn invalid_cpu_intervals_do_not_emit_negative_or_spurious_cores() {
             report
                 .emitted
                 .iter()
-                .find(|entry| entry.name == "mastra_factory_process_cpu_cores")
+                .find(|entry| entry.name == "scarlett_factory_process_cpu_cores")
                 .map(|entry| entry.value),
             expected,
         );
@@ -283,7 +283,7 @@ fn invalid_cpu_intervals_do_not_emit_negative_or_spurious_cores() {
             report
                 .emitted
                 .iter()
-                .any(|entry| entry.name == "mastra_factory_process_uptime_ms")
+                .any(|entry| entry.name == "scarlett_factory_process_uptime_ms")
         );
     }
 }

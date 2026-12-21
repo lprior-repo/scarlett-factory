@@ -26,7 +26,7 @@
       "ready_probe": "GET /health",
       "ready_timeout_secs": 60,
       "input_files": [
-        "factory-mastra-api-agent-controller-inputs.jsonl"
+        "factory-scarlett-api-agent-controller-inputs.jsonl"
       ],
       "sql_files": [
         "factory-agent-controller-reach-fixtures.sql"
@@ -34,8 +34,8 @@
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -74,8 +74,8 @@
       "inline_sql_file": null,
       "env_vars": {
         "FACTORY_STATE_SECRET": "scarlett-agent-skills-method",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
@@ -115,9 +115,9 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "scarlett-api-root",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_OFFLINE": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_OFFLINE": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
@@ -192,7 +192,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/attention-receipts.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -232,8 +232,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "legacy-automation-runs-parity-only",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -272,8 +272,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "automation-ingress-private-oracle",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -339,7 +339,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/board-create-split-dry-run.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -407,7 +407,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/board-create.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -444,8 +444,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "legacy-delete-parity-only",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -481,7 +481,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/board-delete.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -552,8 +552,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "board-phases-legacy-private-oracle",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -596,8 +596,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "board-phases-private-oracle",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -633,7 +633,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/board-reads.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false"
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false"
       },
       "cargo_test": null,
       "delegate_target": null,
@@ -666,7 +666,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/board-replace-split-dry-run.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -702,7 +702,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/board-replace.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -736,7 +736,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/board-reset-methods.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -772,7 +772,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/board-reset.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -837,7 +837,7 @@
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -921,7 +921,7 @@
       "input_files": [],
       "sql_files": [
         "whole-schema-intake-integrations.sql",
-        "whole-schema-mastra.sql",
+        "whole-schema-scarlett.sql",
         "whole-schema-projects-runs.sql"
       ],
       "fixture_bundles": [],
@@ -956,7 +956,7 @@
       "sql_files": [
         "schema.sql",
         "whole-schema-intake-integrations.sql",
-        "whole-schema-mastra.sql",
+        "whole-schema-scarlett.sql",
         "whole-schema-projects-runs.sql"
       ],
       "fixture_bundles": [],
@@ -990,7 +990,7 @@
       "input_files": [],
       "sql_files": [
         "whole-schema-intake-integrations.sql",
-        "whole-schema-mastra.sql",
+        "whole-schema-scarlett.sql",
         "whole-schema-projects-runs.sql"
       ],
       "fixture_bundles": [],
@@ -1025,7 +1025,7 @@
       "sql_files": [
         "whole-schema-boards.sql",
         "whole-schema-intake-integrations.sql",
-        "whole-schema-mastra.sql",
+        "whole-schema-scarlett.sql",
         "whole-schema-projects-runs.sql",
         "whole-schema-work-items.sql"
       ],
@@ -1060,7 +1060,7 @@
       "input_files": [],
       "sql_files": [
         "whole-schema-intake-integrations.sql",
-        "whole-schema-mastra.sql",
+        "whole-schema-scarlett.sql",
         "whole-schema-projects-runs.sql"
       ],
       "fixture_bundles": [],
@@ -1094,7 +1094,7 @@
       "input_files": [],
       "sql_files": [
         "whole-schema-intake-integrations.sql",
-        "whole-schema-mastra.sql",
+        "whole-schema-scarlett.sql",
         "whole-schema-projects-runs.sql"
       ],
       "fixture_bundles": [],
@@ -1144,8 +1144,8 @@
       "inline_sql_file": null,
       "env_vars": {
         "FACTORY_STATE_SECRET": "scarlett-provider-mutations",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
@@ -1186,8 +1186,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "scarlett-provider-settings",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
@@ -1230,8 +1230,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "scarlett-model-catalog",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
@@ -1305,7 +1305,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/environment-patch.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -1343,7 +1343,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/factory-attention-bulk.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -1441,7 +1441,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/factory-decision-actions.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false"
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false"
       },
       "cargo_test": null,
       "delegate_target": null,
@@ -1476,7 +1476,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/factory-decision-dismiss.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -1652,7 +1652,7 @@
         "factory-intake-order-legacy-reroute-apply.jsonl"
       ],
       "sql_files": [
-        "whole-schema-mastra.sql",
+        "whole-schema-scarlett.sql",
         "whole-schema-boards.sql",
         "whole-schema-projects-runs.sql",
         "whole-schema-work-items.sql",
@@ -1662,7 +1662,7 @@
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -1741,7 +1741,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/factory-intake-order.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -1784,7 +1784,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/factory-intake-reroute.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -1851,7 +1851,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/factory-intake-route-again.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -2026,7 +2026,7 @@
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
-        "MASTRA_TELEMETRY_DISABLED": "1",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
         "TZ": "UTC"
       },
       "cargo_test": {
@@ -2143,7 +2143,7 @@
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "TZ": "UTC"
       },
       "cargo_test": null,
@@ -2219,7 +2219,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/factory-sandbox-envs.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -2288,7 +2288,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/factory-skill-writes.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -2334,8 +2334,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "scarlett-source-control",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
@@ -2380,8 +2380,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "scarlett-source-control",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
@@ -2443,7 +2443,7 @@
       "inline_sql_file": null,
       "env_vars": {},
       "cargo_test": null,
-      "delegate_target": "run-factory-mastra-api-agent-generate-http-oracle.sh",
+      "delegate_target": "run-factory-scarlett-api-agent-generate-http-oracle.sh",
       "session_null_ref_field": null
     },
     {
@@ -2503,8 +2503,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "work-item-creation-parity-only",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -2538,7 +2538,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/factory-work-item-delete.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -2578,8 +2578,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "legacy-delete-parity-only",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -2617,8 +2617,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "legacy-list-cache-parity-only",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -2657,7 +2657,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/factory-work-item-patch.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -2694,8 +2694,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "source-card-parity-only",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -2734,8 +2734,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "work-item-starters-private-oracle",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -2776,8 +2776,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "work-item-starters-private-oracle",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -2813,8 +2813,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "legacy-transition-parity-only",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -2851,8 +2851,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "legacy-working-pr-parity-only",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -2887,8 +2887,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "github-pat-native-replay",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_OFFLINE": "1",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_OFFLINE": "1",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
@@ -2926,9 +2926,9 @@
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_OFFLINE": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_OFFLINE": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
       },
@@ -2965,9 +2965,9 @@
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_OFFLINE": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_OFFLINE": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
       },
@@ -3007,7 +3007,7 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "gitlab-project-identity-cold-replay",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
       },
@@ -3047,7 +3047,7 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "gitlab-project-identity-replay",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
       },
@@ -3086,8 +3086,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "gitlab-projects-native-replay",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_OFFLINE": "1",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_OFFLINE": "1",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
       },
@@ -3125,8 +3125,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "gitlab-status-native-replay",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_OFFLINE": "1",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_OFFLINE": "1",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
       },
@@ -3160,9 +3160,9 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/gitlab-subscriptions.sql",
       "env_vars": {
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_OFFLINE": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_OFFLINE": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
       },
@@ -3201,7 +3201,7 @@
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false"
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false"
       },
       "cargo_test": null,
       "delegate_target": null,
@@ -3236,9 +3236,9 @@
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_OFFLINE": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_OFFLINE": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -3275,8 +3275,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "integration-readiness-oracle",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_OFFLINE": "1",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_OFFLINE": "1",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
@@ -3313,8 +3313,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "integration-readiness-native-replay",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_OFFLINE": "1",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_OFFLINE": "1",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
@@ -3355,8 +3355,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "manual-run-preflight-parity-only",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -3396,8 +3396,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "manual-run-preflight-parity-only",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -3439,8 +3439,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "manual-run-start-parity-only",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -3479,9 +3479,9 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "scarlett-mcp-metadata",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_OFFLINE": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_OFFLINE": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
@@ -3525,8 +3525,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "scarlett-oauth-poll",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
@@ -3572,8 +3572,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "scarlett-oauth-start",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
@@ -3614,7 +3614,7 @@
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -3684,7 +3684,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/project-delete.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -3747,8 +3747,8 @@
       "inline_sql_file": null,
       "env_vars": {
         "FACTORY_STATE_SECRET": "scarlett-provider-keys",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
@@ -3819,8 +3819,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "resting-transition-parity-only",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -3862,8 +3862,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "oracle-local-only",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -3950,7 +3950,7 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "session-activity-shapes-private-oracle",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -3992,7 +3992,7 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "session-activity-private-oracle",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -4026,7 +4026,7 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "oracle-local-only",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -4072,8 +4072,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "session-mutations-private",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -4111,8 +4111,8 @@
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -4148,7 +4148,7 @@
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -4191,8 +4191,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "session-sandbox-start-private",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -4233,7 +4233,7 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "session-sandbox-private",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -4277,7 +4277,7 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "session-title-private-oracle",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -4312,7 +4312,7 @@
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -4346,7 +4346,7 @@
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -4457,8 +4457,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "user-session-detail-private",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },
@@ -4531,9 +4531,9 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "scarlett-web-not-found",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_OFFLINE": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_OFFLINE": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC",
         "LANG": "C.UTF-8"
@@ -4575,8 +4575,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "oracle-local-only",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false"
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false"
       },
       "cargo_test": null,
       "delegate_target": null,
@@ -4610,7 +4610,7 @@
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "TZ": "UTC"
       },
       "cargo_test": null,
@@ -4651,7 +4651,7 @@
       "fixture_bundles": [],
       "inline_sql_file": null,
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "TZ": "UTC"
       },
       "cargo_test": null,
@@ -4688,8 +4688,8 @@
       "env_vars": {
         "FACTORY_STATE_SECRET": "legacy-starters-parity-only",
         "FACTORY_CREDENTIAL_ENCRYPTION_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "MASTRA_TELEMETRY_DISABLED": "1",
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_TELEMETRY_DISABLED": "1",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes"
       },
       "cargo_test": null,
@@ -4725,7 +4725,7 @@
       "fixture_bundles": [],
       "inline_sql_file": "sql/working-pull-request.sql",
       "env_vars": {
-        "MASTRA_AUTO_REFRESH_PROVIDERS": "false",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS": "false",
         "SCARLETT_PARITY_NATIVE_ONLY": "yes",
         "TZ": "UTC"
       },

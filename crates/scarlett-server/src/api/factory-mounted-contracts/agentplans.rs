@@ -2,7 +2,7 @@ use super::*;
 use std::os::unix::fs::symlink;
 
 const FILE: &str = "/api/agents/planner/plans/file";
-const PLAN: &str = ".mastracode/plans/nested/example.md";
+const PLAN: &str = ".scarlettcode/plans/nested/example.md";
 
 async fn create_planner(fx: &Fixture, bound: bool) -> TestResult<Value> {
     let mut body = json!({"id":"planner","name":"Planner","instructions":"Plan",
@@ -47,7 +47,7 @@ async fn submitted_plan_uses_the_selected_version_and_registered_checkout() -> T
         .await?;
     assert_eq!(status, StatusCode::OK, "{updated}");
     assert_eq!(fx.request(Method::GET, &uri, None).await?, missing);
-    fs::create_dir_all(fx.checkout.join(".mastracode/plans/nested"))?;
+    fs::create_dir_all(fx.checkout.join(".scarlettcode/plans/nested"))?;
     fs::write(fx.checkout.join(PLAN), "# Current plan\n")?;
     fx.publish().await?;
     assert_eq!(
@@ -95,7 +95,7 @@ async fn plan_read_requires_capability_and_rejects_invalid_or_oversized_paths() 
     let fx = Fixture::new().await?;
     create_planner(&fx, true).await?;
     fx.publish().await?;
-    let plans = fx.checkout.join(".mastracode/plans");
+    let plans = fx.checkout.join(".scarlettcode/plans");
     fs::create_dir_all(&plans)?;
     fs::write(fx.checkout.join("private.md"), "not a plan")?;
     symlink("../../private.md", plans.join("escape.md"))?;
@@ -128,7 +128,7 @@ async fn plan_read_requires_capability_and_rejects_invalid_or_oversized_paths() 
         let (status, body) = fx
             .request(
                 Method::GET,
-                &format!("{FILE}?path=.mastracode/plans/{tail}"),
+                &format!("{FILE}?path=.scarlettcode/plans/{tail}"),
                 None,
             )
             .await?;

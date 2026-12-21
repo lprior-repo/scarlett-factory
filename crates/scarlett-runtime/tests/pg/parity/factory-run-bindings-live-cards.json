@@ -1,5 +1,5 @@
 {
-  "capture": "Run by executing shipped @mastra/factory WorkItemsStorage.revokeStaleRunBindings under Node 20 against PgFactoryStorage on PostgreSQL; cards created with WorkItemsStorage.upsert, terminal predicate = stage 'done'",
+  "capture": "Run by executing shipped @scarlett/factory WorkItemsStorage.revokeStaleRunBindings under Node 20 against PgFactoryStorage on PostgreSQL; cards created with WorkItemsStorage.upsert, terminal predicate = stage 'done'",
   "olderThanMs": 1799996400000,
   "nowMs": 1800000000000,
   "cards": [

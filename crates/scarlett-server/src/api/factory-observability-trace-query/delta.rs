@@ -280,7 +280,7 @@ fn build_sql(predicate: Option<&Planned>) -> (String, Vec<Value>) {
 keys AS MATERIALIZED (
     SELECT c."traceId", c."spanId", e.eff_xact, e.eff_cursor
     FROM eff e
-    JOIN public.mastra_ai_spans c USING ("traceId", "spanId")
+    JOIN public.scarlett_ai_spans c USING ("traceId", "spanId")
     WHERE {SCOPE}
       AND c."endedAt" IS NOT NULL
       AND c."startedAt" >= ($3::timestamptz AT TIME ZONE 'UTC')
@@ -294,7 +294,7 @@ keys AS MATERIALIZED (
     SELECT k.eff_xact, k.eff_cursor, k.position,
            CASE WHEN k.position < ${limit}::bigint THEN {projection} END AS trace
     FROM page k
-    LEFT JOIN public.mastra_ai_spans p ON k.position < ${limit}::bigint
+    LEFT JOIN public.scarlett_ai_spans p ON k.position < ${limit}::bigint
         AND p."traceId" = k."traceId" AND p."spanId" = k."spanId"
 )
 SELECT eff_xact::text::bigint, eff_cursor, position = ${limit}::bigint,

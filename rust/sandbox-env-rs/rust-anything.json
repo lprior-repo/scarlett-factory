@@ -1,6 +1,6 @@
 {
   "schema": "rust-anything/bridge@1",
-  "root": "/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules/@mastra/factory/dist/sandbox",
+  "root": "/home/lewis/.cache/factory-lab/node_modules/factory/dist/sandbox",
   "unit": "sandbox-env.js",
   "language": "ts",
   "kind": "napi",

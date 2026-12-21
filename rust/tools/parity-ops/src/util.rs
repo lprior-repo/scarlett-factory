@@ -229,7 +229,7 @@ pub fn copy_app_tree(src: &Path, dst: &Path) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| format!("failed to create {}: {e}", dst.display()))?;
     let excludes = [
         "node_modules",
-        ".mastra",
+        ".scarlett",
         ".git",
         ".beads",
         "tmp",

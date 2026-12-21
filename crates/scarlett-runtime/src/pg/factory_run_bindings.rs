@@ -18,6 +18,31 @@ pub struct RunBinding {
     pub created_at_ms: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RunBindingScope<'a> {
+    pub org_id: &'a str,
+    pub factory_project_id: &'a str,
+    pub work_item_id: Option<&'a str>,
+    pub role: &'a str,
+    pub thread_id: &'a str,
+    pub resource_id: &'a str,
+    pub session_id: &'a str,
+    pub branch: &'a str,
+}
+
+impl RunBinding {
+    pub(crate) fn matches_scope(&self, scope: RunBindingScope<'_>) -> bool {
+        self.org_id == scope.org_id
+            && self.factory_project_id == scope.factory_project_id
+            && scope.work_item_id.is_none_or(|id| self.work_item_id == id)
+            && self.role == scope.role
+            && self.thread_id == scope.thread_id
+            && self.resource_id == scope.resource_id
+            && self.session_id == scope.session_id
+            && self.branch == scope.branch
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TerminalRunBindingRecord {
     pub id: String,

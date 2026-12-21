@@ -13,7 +13,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 async fn mounted() -> TestResult<(axum::Router, ReplayDb)> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     let policy = FleetPolicy::new(400, 99, ResourceBudget::UNLIMITED)?;
     scarlett_runtime::pg::fleet::ensure_fleet_schema_in(&storage.pool, "public", policy).await?;

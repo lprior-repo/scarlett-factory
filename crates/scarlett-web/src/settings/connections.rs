@@ -4,78 +4,12 @@ use serde_json::Value;
 
 use crate::api;
 
-const SLACK_SETUP_URL: &str = "https://factory.mastra.ai/configure/slack#create-your-own-slack-app";
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default)]
-struct LinearStatus {
-    enabled: bool,
-    connected: bool,
-    workspace: Value,
-    reason: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default)]
-struct Accounts {
-    accounts: Vec<Account>,
-    #[serde(rename = "canConnect")]
-    can_connect: bool,
-    reason: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default)]
-struct Account {
-    platform: String,
-    #[serde(rename = "displayName")]
-    display_name: Option<String>,
-    name: Option<String>,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 struct Card {
     name: &'static str,
     description: String,
     connected: Vec<String>,
     guidance: String,
-    setup_link: bool,
-}
-
-fn workspace_name(workspace: &Value) -> Option<String> {
-    match workspace {
-        Value::String(name) => Some(name.clone()),
-        Value::Object(fields) => ["name", "urlKey", "id"]
-            .into_iter()
-            .find_map(|key| fields.get(key)?.as_str().map(str::to_owned)),
-        _ => None,
-    }
-}
-
-fn linear_card(status: &LinearStatus) -> Card {
-    let connected = status.enabled && status.connected;
-    let description = if !status.enabled {
-        "Linear is not configured on this server."
-    } else if status.reason.as_deref() == Some("unavailable") {
-        "Couldn't load Linear status."
-    } else if !connected && status.reason.as_deref() == Some("migration_required") {
-        "Linear workspaces are moving to Mastra Connect."
-    } else if !connected {
-        "No Linear workspace is connected."
-    } else {
-        "Linear issues sync into this factory."
-    };
-    Card {
-        name: "Linear",
-        description: description.into(),
-        connected: if connected {
-            workspace_name(&status.workspace).into_iter().collect()
-        } else {
-            Vec::new()
-        },
-        guidance: "Linear workspace authorization is unavailable here.".into(),
-        setup_link: false,
-    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -120,7 +54,6 @@ fn github_card(status: &GithubStatus) -> Card {
             .filter_map(installation_name)
             .collect(),
         guidance: "Set GITHUB_ACCESS_TOKEN or run gh auth login for the service account, then restart the service. GitHub App installation is unavailable here.".into(),
-        setup_link: false,
     }
 }
 
@@ -153,7 +86,6 @@ fn gitlab_card(status: &GitlabStatus) -> Card {
             "Set GITLAB_ACCESS_TOKEN in the native service environment. Set GITLAB_ACCESS_TOKEN_TYPE=group for a group token and GITLAB_BASE_URL for a self-managed instance, then restart. This page cannot start GitLab OAuth."
         }
         .into(),
-        setup_link: false,
     }
 }
 
@@ -163,39 +95,6 @@ fn gitlab_unavailable_card() -> Card {
         description: "Couldn't verify GitLab status.".into(),
         connected: Vec::new(),
         guidance: "Check the native service environment. GitLab uses GITLAB_ACCESS_TOKEN, optional GITLAB_ACCESS_TOKEN_TYPE=group, and optional GITLAB_BASE_URL. Restart the service after changes.".into(),
-        setup_link: false,
-    }
-}
-
-fn slack_card(accounts: &Accounts) -> Card {
-    let connected: Vec<String> = accounts
-        .accounts
-        .iter()
-        .filter(|account| account.platform == "slack")
-        .map(|account| {
-            account
-                .display_name
-                .as_ref()
-                .or(account.name.as_ref())
-                .cloned()
-                .unwrap_or_else(|| "Slack account".into())
-        })
-        .collect();
-    let description = if accounts.reason.as_deref() == Some("not_registered") {
-        "Slack is not set up for this factory."
-    } else if !connected.is_empty() {
-        "Slack accounts connected to this factory."
-    } else if accounts.can_connect {
-        "No Slack accounts are connected."
-    } else {
-        "Slack accounts can't be connected from here."
-    };
-    Card {
-        name: "Slack",
-        description: description.into(),
-        connected,
-        guidance: "Slack account authorization is unavailable here.".into(),
-        setup_link: accounts.reason.as_deref() == Some("not_registered"),
     }
 }
 
@@ -212,9 +111,6 @@ fn CardView(card: Card) -> Element {
                         li { key: "{account}", "{account}" }
                     }
                 }
-            }
-            if card.setup_link {
-                a { href: SLACK_SETUP_URL, target: "_blank", rel: "noopener noreferrer", "Set up Slack" }
             }
         }
     }
@@ -403,6 +299,114 @@ fn GithubPatSettings() -> Element {
     }
 }
 
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+struct LinearStatus {
+    enabled: bool,
+    connected: bool,
+    workspace: Value,
+    reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+struct Accounts {
+    accounts: Vec<Account>,
+    #[serde(rename = "canConnect")]
+    can_connect: bool,
+    reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+struct Account {
+    platform: String,
+    #[serde(rename = "externalTeamName")]
+    external_team_name: Option<String>,
+    #[serde(rename = "externalUserName")]
+    external_user_name: Option<String>,
+}
+
+fn workspace_name(workspace: &Value) -> Option<String> {
+    match workspace {
+        Value::String(name) => Some(name.clone()),
+        Value::Object(fields) => ["name", "urlKey", "id"]
+            .into_iter()
+            .find_map(|key| fields.get(key)?.as_str().map(str::to_owned)),
+        _ => None,
+    }
+}
+
+fn linear_card(status: &LinearStatus) -> Card {
+    let connected = status.enabled && status.connected;
+    let description = if !status.enabled {
+        "Linear is not configured for this server."
+    } else if status.reason.as_deref() == Some("unavailable") {
+        "Couldn't load Linear status."
+    } else if connected {
+        "A Linear workspace is connected to this server."
+    } else {
+        "No Linear workspace is connected."
+    };
+    Card {
+        name: "Linear",
+        description: description.into(),
+        connected: if connected {
+            workspace_name(&status.workspace).into_iter().collect()
+        } else {
+            Vec::new()
+        },
+        guidance: "Linear status is read from the native service; this page does not initiate authorization.".into(),
+    }
+}
+
+fn slack_card(accounts: &Accounts) -> Card {
+    let connected: Vec<String> = accounts
+        .accounts
+        .iter()
+        .filter(|account| account.platform == "slack")
+        .map(|account| {
+            let team = account
+                .external_team_name
+                .as_deref()
+                .filter(|name| !name.is_empty());
+            let user = account
+                .external_user_name
+                .as_deref()
+                .filter(|name| !name.is_empty());
+            match (team, user) {
+                (Some(team), Some(user)) => format!("{team} · {user}"),
+                (Some(team), None) => team.to_owned(),
+                (None, Some(user)) => user.to_owned(),
+                (None, None) => "Slack account".into(),
+            }
+        })
+        .collect();
+    let description = if !connected.is_empty() {
+        "Slack accounts connected to this factory."
+    } else if accounts.reason.as_deref() == Some("not_registered") {
+        "Slack is not registered with this service."
+    } else if accounts.can_connect {
+        "No Slack accounts are connected."
+    } else {
+        "No Slack accounts are registered with this service."
+    };
+    Card {
+        name: "Slack",
+        description: description.into(),
+        connected,
+        guidance: "Slack account status is read from the native service; this page does not initiate authorization.".into(),
+    }
+}
+fn slack_resource() -> Resource<Result<Card, String>> {
+    use_resource(|| async {
+        api::get::<Accounts>("/web/channel-accounts")
+            .await
+            .map(|accounts| slack_card(&accounts))
+            .map_err(|error| error.to_string())
+    })
+}
+
 #[component]
 pub(super) fn Connections() -> Element {
     let linear = use_resource(|| async {
@@ -411,6 +415,7 @@ pub(super) fn Connections() -> Element {
             .map(|status| linear_card(&status))
             .map_err(|error| error.to_string())
     });
+    let slack = slack_resource();
     let github = use_resource(|| async {
         api::get::<GithubStatus>("/web/github/status")
             .await
@@ -426,25 +431,16 @@ pub(super) fn Connections() -> Element {
             Err(_) => Ok(gitlab_unavailable_card()),
         }
     });
-    let slack = slack_resource();
 
     rsx! {
         h1 { "Connections" }
-        p { class: "muted", "Accounts this factory syncs work from." }
+        p { class: "muted", "Accounts this factory syncs work from, plus source-control connections available to this deployment." }
         Status { name: "Linear", card: linear.read().clone() }
-        Status { name: "Slack", card: slack.read().clone().map(|result| result.map(|accounts| slack_card(&accounts)).map_err(|error| error.to_string())) }
+        Status { name: "Slack", card: slack.read().clone() }
         Status { name: "GitHub", card: github.read().clone() }
         GithubPatSettings {}
         Status { name: "GitLab", card: gitlab.read().clone() }
     }
-}
-
-fn slack_resource() -> Resource<Result<Accounts, String>> {
-    use_resource(|| async {
-        api::get::<Accounts>("/web/channel-accounts")
-            .await
-            .map_err(|error| error.to_string())
-    })
 }
 
 #[component]
@@ -452,14 +448,12 @@ pub(super) fn SlackConnection() -> Element {
     let slack = slack_resource();
     rsx! {
         h1 { "Slack" }
-        Status { name: "Slack", card: slack.read().clone().map(|result| result.map(|accounts| slack_card(&accounts)).map_err(|error| error.to_string())) }
+        Status { name: "Slack", card: slack.read().clone() }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     fn parse<T: for<'de> Deserialize<'de>>(body: &str) -> T {
@@ -475,10 +469,8 @@ mod tests {
         assert_eq!(card.connected, ["gitlab.example"]);
         assert!(card.guidance.contains("GITLAB_ACCESS_TOKEN"));
         assert!(!card.guidance.contains("OAuth"));
-        assert!(!card.setup_link);
         let unavailable = gitlab_unavailable_card();
         assert!(unavailable.guidance.contains("GITLAB_ACCESS_TOKEN"));
-        assert!(!unavailable.setup_link);
 
         let github: GithubStatus = parse(
             r#"{"enabled":false,"connected":false,"installations":[],"reason":"missing_config"}"#,
@@ -486,7 +478,6 @@ mod tests {
         let card = github_card(&github);
         assert!(card.guidance.contains("GITHUB_ACCESS_TOKEN"));
         assert!(!card.guidance.contains("Connect GitHub"));
-        assert!(!card.setup_link);
     }
 
     #[test]
@@ -498,17 +489,49 @@ mod tests {
     }
 
     #[test]
-    fn connected_linear_workspace_and_slack_accounts_are_named() {
-        let linear = LinearStatus {
-            enabled: true,
-            connected: true,
-            workspace: json!({"id": "w1", "name": "Acme"}),
-            ..LinearStatus::default()
-        };
-        assert_eq!(linear_card(&linear).connected, ["Acme"]);
-        let accounts: Accounts = parse(
-            r#"{"accounts":[{"platform":"slack","displayName":"Acme HQ"},{"platform":"discord","displayName":"Other"}],"canConnect":true}"#,
+    fn linear_card_names_the_workspace_only_while_enabled_and_connected() {
+        let named: LinearStatus = parse(
+            r#"{"enabled":true,"connected":true,"workspace":{"id":"w1","urlKey":"acme-co","name":"Acme"}}"#,
         );
-        assert_eq!(slack_card(&accounts).connected, ["Acme HQ"]);
+        assert_eq!(linear_card(&named).connected, ["Acme"]);
+        let url_key_only: LinearStatus = parse(
+            r#"{"enabled":true,"connected":true,"workspace":{"id":"w1","urlKey":"acme-co"}}"#,
+        );
+        assert_eq!(linear_card(&url_key_only).connected, ["acme-co"]);
+
+        let not_configured: LinearStatus = parse(
+            r#"{"enabled":false,"connected":false,"workspace":null,"reason":"missing_config"}"#,
+        );
+        assert!(linear_card(&not_configured).connected.is_empty());
+        let stale: LinearStatus =
+            parse(r#"{"enabled":false,"connected":true,"workspace":{"name":"Acme"}}"#);
+        assert!(linear_card(&stale).connected.is_empty());
+    }
+
+    #[test]
+    fn slack_card_names_slack_accounts_and_tells_service_states_apart() {
+        let accounts: Accounts = parse(
+            r#"{"accounts":[
+                {"platform":"slack","externalTeamName":"Acme HQ","externalUserName":"ada"},
+                {"platform":"slack","externalTeamName":"Acme HQ"},
+                {"platform":"slack","externalTeamName":"","externalUserName":"grace"},
+                {"platform":"slack"},
+                {"platform":"discord","externalTeamName":"Other"}
+            ],"canConnect":true}"#,
+        );
+        assert_eq!(
+            slack_card(&accounts).connected,
+            ["Acme HQ · ada", "Acme HQ", "grace", "Slack account"]
+        );
+
+        let unregistered: Accounts =
+            parse(r#"{"accounts":[],"canConnect":false,"reason":"not_registered"}"#);
+        let unconnectable: Accounts = parse(r#"{"accounts":[],"canConnect":false}"#);
+        let connectable: Accounts = parse(r#"{"accounts":[],"canConnect":true}"#);
+        let [first, second, third] = [unregistered, unconnectable, connectable]
+            .map(|accounts| slack_card(&accounts).description);
+        assert_ne!(first, second);
+        assert_ne!(second, third);
+        assert_ne!(first, third);
     }
 }

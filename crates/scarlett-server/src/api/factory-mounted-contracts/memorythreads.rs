@@ -220,7 +220,7 @@ async fn memory_thread_detail_and_patch_enforce_resource_ownership() -> TestResu
     .await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "{denied_patch}");
     let mut owner_blocker = fx.pool.begin().await?;
-    sqlx::query(r#"SELECT "resourceId" FROM mastra_threads WHERE id=$1 FOR UPDATE"#)
+    sqlx::query(r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 FOR UPDATE"#)
         .bind(id)
         .execute(&mut *owner_blocker)
         .await?;
@@ -258,7 +258,7 @@ async fn memory_thread_detail_and_patch_enforce_resource_ownership() -> TestResu
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let blocked: bool = sqlx::query_scalar(
-                r#"SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%mastra_threads WHERE id%' AND $1=ANY(pg_blocking_pids(pid)))"#,
+                r#"SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%scarlett_threads WHERE id%' AND $1=ANY(pg_blocking_pids(pid)))"#,
             )
             .bind(blocker_pid)
             .fetch_one(&fx.pool)
@@ -271,7 +271,7 @@ async fn memory_thread_detail_and_patch_enforce_resource_ownership() -> TestResu
         Ok::<_, sqlx::Error>(())
     })
     .await??;
-    sqlx::query(r#"UPDATE mastra_threads SET "resourceId"='other' WHERE id=$1"#)
+    sqlx::query(r#"UPDATE scarlett_threads SET "resourceId"='other' WHERE id=$1"#)
         .bind(id)
         .execute(&mut *owner_blocker)
         .await?;
@@ -279,7 +279,7 @@ async fn memory_thread_detail_and_patch_enforce_resource_ownership() -> TestResu
     let race_result = blocked_patch.await.map_err(std::io::Error::other)?;
     let (status, race_patch) = race_result.map_err(std::io::Error::other)?;
     assert_eq!(status, StatusCode::FORBIDDEN, "{race_patch}");
-    sqlx::query(r#"UPDATE mastra_threads SET "resourceId"='local' WHERE id=$1"#)
+    sqlx::query(r#"UPDATE scarlett_threads SET "resourceId"='local' WHERE id=$1"#)
         .bind(id)
         .execute(&fx.pool)
         .await?;
@@ -421,7 +421,7 @@ async fn memory_working_memory_merge_atomically_persists_deep_updates() -> TestR
     assert_eq!(left_status, StatusCode::OK, "{left_response}");
     assert_eq!(right_status, StatusCode::OK, "{right_response}");
     let stored = sqlx::query_scalar::<_, Option<String>>(
-        r#"SELECT "workingMemory" FROM mastra_resources WHERE id=$1"#,
+        r#"SELECT "workingMemory" FROM scarlett_resources WHERE id=$1"#,
     )
     .bind(resource)
     .fetch_one(&fx.pool)
@@ -432,6 +432,72 @@ async fn memory_working_memory_merge_atomically_persists_deep_updates() -> TestR
             json!({"profile":{"name":"Ada","city":"Paris"},"tags":["second"],"left":"kept","right":"kept"})
         )
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn resource_working_memory_round_trips_without_resource_id_and_stays_owner_scoped()
+-> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let threads = [
+        (
+            "mounted-memory-wm-owner-a-thread",
+            "mounted-memory-wm-owner-a",
+            "owner A memory",
+        ),
+        (
+            "mounted-memory-wm-owner-b-thread",
+            "mounted-memory-wm-owner-b",
+            "owner B memory",
+        ),
+    ];
+    let memory_config = json!({"workingMemory":{"enabled":true,"scope":"resource"}});
+    let encoded_config = url::form_urlencoded::byte_serialize(memory_config.to_string().as_bytes())
+        .collect::<String>();
+
+    for &(id, resource_id, expected) in &threads {
+        let (status, created) = send(
+            &router,
+            Method::POST,
+            "/api/memory/threads?agentId=code-agent",
+            Some(json!({"threadId":id,"resourceId":resource_id,"title":"Owner-scoped memory"})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{created}");
+
+        let (status, updated) = send(
+            &router,
+            Method::POST,
+            &format!("/api/memory/threads/{id}/working-memory?agentId=code-agent"),
+            Some(json!({"workingMemory":expected,"memoryConfig":memory_config})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+
+        let (status, read_back) = send(
+            &router,
+            Method::GET,
+            &format!("/api/memory/threads/{id}/working-memory?agentId=code-agent&memoryConfig={encoded_config}"),
+            None,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{read_back}");
+        assert_eq!(read_back["workingMemory"], expected);
+        assert_eq!(read_back["source"], "resource");
+        assert_eq!(read_back["threadExists"], true);
+    }
+
+    let (thread_id, _, _) = threads[0];
+    let (_, other_resource_id, _) = threads[1];
+    let (status, cross_owner) = send(
+        &router,
+        Method::GET,
+        &format!("/api/memory/threads/{thread_id}/working-memory?agentId=code-agent&resourceId={other_resource_id}&memoryConfig={encoded_config}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{cross_owner}");
     Ok(())
 }
 

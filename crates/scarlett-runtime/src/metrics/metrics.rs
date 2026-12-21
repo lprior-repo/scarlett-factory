@@ -260,7 +260,7 @@ impl FactoryMetrics {
             sink.used += 1.0;
             let dropped = sink.dropped;
             sink.out.push(Emitted {
-                name: "mastra_factory_metrics_dropped_total".to_owned(),
+                name: "scarlett_factory_metrics_dropped_total".to_owned(),
                 value: dropped,
                 labels: BTreeMap::from([("service".to_owned(), self.service.as_str().to_owned())]),
             });

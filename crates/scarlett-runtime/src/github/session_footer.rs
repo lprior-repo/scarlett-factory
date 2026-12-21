@@ -1,6 +1,6 @@
 use crate::github::js::is_js_whitespace;
 
-const MARKER: &str = "<!-- mastra-factory-session -->";
+const MARKER: &str = "<!-- scarlett-factory-session -->";
 const OPEN: &str = "<sub>[Factory session](";
 const CLOSE: &str = ")</sub>";
 

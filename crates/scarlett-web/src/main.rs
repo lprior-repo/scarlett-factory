@@ -993,6 +993,10 @@ mod tests {
             route("/factories/f1/settings/board?board=ops"),
             Route::SettingsBoard { board: Some(board), .. } if board == "ops"
         ));
+        assert!(matches!(
+            route("/factories/f1/settings/connections/slack"),
+            Route::SettingsSlack { project_id } if project_id == "f1"
+        ));
         for page in ["models", "preferences"] {
             assert!(matches!(
                 route(&format!("/factories/f1/settings/{page}")),

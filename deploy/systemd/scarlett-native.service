@@ -10,10 +10,10 @@ RuntimeDirectoryMode=0700
 EnvironmentFile=-%h/.config/scarlett/fleet.env
 EnvironmentFile=%h/.config/scarlett/native.env
 Environment=SCARLETT_SANDBOX_TEMP=%t/scarlett-native
-Environment=MASTRA_SKIP_DOTENV=true
-Environment=MASTRA_AUTO_REFRESH_PROVIDERS=false
+Environment=SCARLETT_SKIP_DOTENV=true
+Environment=SCARLETT_AUTO_REFRESH_PROVIDERS=false
 Environment=PORT=4112
-Environment=MASTRACODE_UI_DIST=ui
+Environment=SCARLETT_UI_DIST=ui
 Environment=SCARLETT_DIOXUS_UI_DIST=ui
 UMask=0077
 ExecStart=%h/.local/lib/scarlett-native/current/scarlett-native

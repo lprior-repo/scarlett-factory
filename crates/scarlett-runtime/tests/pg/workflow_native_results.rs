@@ -146,7 +146,7 @@ async fn concurrent_native_completion_commits_one_delivery_and_reports_the_winne
         assert_eq!(rejected.stored_result.as_ref(), Some(&winner));
         assert_eq!(rejected.stored_snapshot.as_ref(), Some(&stored));
         let last_seq: i32 = sqlx::query_scalar(
-            "SELECT \"lastSeq\" FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+            "SELECT \"lastSeq\" FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
         )
         .bind(WORKFLOW)
         .bind(RUN)
@@ -227,7 +227,7 @@ async fn native_completion_does_not_fall_back_to_a_legacy_only_run() -> Result<(
         initialize_public_workflow_schema(&pool).await?;
         let snapshot = json!({"status":"running","context":{"step":{"status":"running","metadata":{"startedBy":"event"}}}});
         sqlx::query(
-            "INSERT INTO public.mastra_workflow_snapshot (workflow_name, run_id, snapshot, \"createdAt\", \"updatedAt\") VALUES ($1, $2, $3, NOW(), NOW())",
+            "INSERT INTO public.scarlett_workflow_snapshot (workflow_name, run_id, snapshot, \"createdAt\", \"updatedAt\") VALUES ($1, $2, $3, NOW(), NOW())",
         )
         .bind(WORKFLOW)
         .bind(RUN)
@@ -256,7 +256,7 @@ async fn native_completion_does_not_fall_back_to_a_legacy_only_run() -> Result<(
         .is_none());
         assert!(read_v2_workflow_run_detail(&pool, WORKFLOW, RUN).await?.is_none());
         let stored: Value = sqlx::query_scalar(
-            "SELECT snapshot FROM public.mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
+            "SELECT snapshot FROM public.scarlett_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
         )
         .bind(WORKFLOW)
         .bind(RUN)

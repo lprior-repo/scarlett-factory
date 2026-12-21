@@ -65,11 +65,13 @@ CREATE TABLE factory_pending_starts (
 );
 ";
 
-async fn fresh_pool(label: &str) -> Result<Option<(PgPool, String)>, Box<dyn Error>> {
-    let Ok(url) = std::env::var("SCARLETT_PG_TEST_URL") else {
-        eprintln!("skipping {label}: SCARLETT_PG_TEST_URL is not set");
-        return Ok(None);
-    };
+async fn fresh_pool(label: &str) -> Result<(PgPool, String), Box<dyn Error>> {
+    let url = std::env::var("SCARLETT_PG_TEST_URL")
+        .map_err(|_| "SCARLETT_PG_TEST_URL must point to a disposable PostgreSQL database")?;
+    assert!(
+        !url.is_empty(),
+        "SCARLETT_PG_TEST_URL must point to a disposable PostgreSQL database"
+    );
     let schema = format!("dispatcher_{}", label.replace('-', "_"));
     let admin = PgPool::connect(&url).await?;
     sqlx::query(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE"))
@@ -95,7 +97,7 @@ async fn fresh_pool(label: &str) -> Result<Option<(PgPool, String)>, Box<dyn Err
         .connect(&url)
         .await?;
     sqlx::raw_sql(DDL).execute(&pool).await?;
-    Ok(Some((pool, schema)))
+    Ok((pool, schema))
 }
 
 async fn drop_schema(pool: PgPool, schema: &str) -> TestResult {
@@ -230,9 +232,7 @@ async fn wake_while_idle_starts_a_cycle_and_coalesces() -> TestResult {
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn future_decision_does_not_block_ready_decision_across_workers() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("due-time-order").await? else {
-        return Ok(());
-    };
+    let (pool, schema) = fresh_pool("due-time-order").await?;
     let mut future = automated_seed(1);
     future.available_ms = T0 + LEASE;
     seed_decision(&pool, future).await?;
@@ -274,10 +274,83 @@ async fn future_decision_does_not_block_ready_decision_across_workers() -> TestR
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+async fn supported_cycle_claims_only_configured_org() -> TestResult {
+    let (pool, schema) = fresh_pool("supported-org-scope").await?;
+    for (n, org, project) in [(1, "local", "proj-local"), (2, "org-1", "proj-foreign")] {
+        sqlx::query(
+            "INSERT INTO factory_deferred_decisions (
+                id, org_id, factory_project_id, evaluation_id, idempotency_key,
+                causal_chain, work_item_id, decision, status, attempts, available_at,
+                created_at, updated_at)
+             VALUES ($1::uuid, $2, $3, 'eval-1', $4, '[]', 'work-1',
+                '{\"type\":\"invokeSkill\"}', 'pending', 0,
+                to_timestamp($5::float8 / 1000.0),
+                to_timestamp($5::float8 / 1000.0), to_timestamp($5::float8 / 1000.0))",
+        )
+        .bind(uuid(n))
+        .bind(org)
+        .bind(project)
+        .bind(format!("key-{n}"))
+        .bind(T0 as f64)
+        .execute(&pool)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO factory_pending_starts (
+                id, org_id, factory_project_id, binding_id, kickoff_key, message,
+                status, attempts, available_at, created_at, updated_at)
+             VALUES ($1::uuid, $2, $3, 'binding-1', $4, 'start run', 'pending', 0,
+                to_timestamp($5::float8 / 1000.0),
+                to_timestamp($5::float8 / 1000.0), to_timestamp($5::float8 / 1000.0))",
+        )
+        .bind(uuid(n + 10))
+        .bind(org)
+        .bind(project)
+        .bind(format!("kickoff-{n}"))
+        .bind(T0 as f64)
+        .execute(&pool)
+        .await?;
+    }
+
+    let mut dispatcher = Dispatcher::new("owner-a", pool.clone()).with_supported_claims("local");
+    let claims = dispatcher.run_cycle(T0).await?;
+    assert_eq!(claimed_ids(&claims), vec![uuid(1)]);
+    assert_eq!(claims.pending_starts.len(), 1);
+    assert_eq!(claims.pending_starts[0].id, uuid(11));
+    assert_eq!(claims.slots.run, 2);
+
+    let decision_rows: Vec<(String, String, i32)> = sqlx::query_as(
+        "SELECT org_id, status, attempts FROM factory_deferred_decisions ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(
+        decision_rows,
+        vec![
+            ("local".to_owned(), "leased".to_owned(), 1),
+            ("org-1".to_owned(), "pending".to_owned(), 0),
+        ]
+    );
+
+    let pending_rows: Vec<(String, String, i32)> =
+        sqlx::query_as("SELECT org_id, status, attempts FROM factory_pending_starts ORDER BY id")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(
+        pending_rows,
+        vec![
+            ("local".to_owned(), "leased".to_owned(), 1),
+            ("org-1".to_owned(), "pending".to_owned(), 0),
+        ]
+    );
+
+    drop_schema(pool, &schema).await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn two_workers_race_one_ready_queue_produces_exactly_one_lease() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("two-worker-race").await? else {
-        return Ok(());
-    };
+    let (pool, schema) = fresh_pool("two-worker-race").await?;
     seed_decision(&pool, automated_seed(1)).await?;
 
     let mut worker_a = Dispatcher::new("owner-a", pool.clone());
@@ -333,9 +406,7 @@ async fn two_workers_race_one_ready_queue_produces_exactly_one_lease() -> TestRe
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn wake_while_idle_is_not_lost() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("wake-idle").await? else {
-        return Ok(());
-    };
+    let (pool, schema) = fresh_pool("wake-idle").await?;
     seed_decision(&pool, automated_seed(1)).await?;
 
     let mut dispatcher = Dispatcher::new("owner-a", pool.clone());
@@ -374,9 +445,7 @@ async fn wake_while_idle_is_not_lost() -> TestResult {
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn kill_restart_recovers_expired_lease() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("kill-restart").await? else {
-        return Ok(());
-    };
+    let (pool, schema) = fresh_pool("kill-restart").await?;
     seed_decision(&pool, automated_seed(1)).await?;
     let id = uuid(1);
 
@@ -418,10 +487,7 @@ async fn kill_restart_recovers_expired_lease() -> TestResult {
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn shutdown_restart_recovers_an_expired_pending_start_lease() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("pending-restart").await? else {
-        eprintln!("skipping pending-start restart proof: SCARLETT_PG_TEST_URL is not set");
-        return Ok(());
-    };
+    let (pool, schema) = fresh_pool("pending-restart").await?;
     let id = uuid(1);
     sqlx::query(
         "INSERT INTO factory_pending_starts (
@@ -527,9 +593,7 @@ async fn shutdown_restart_recovers_an_expired_pending_start_lease() -> TestResul
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
 async fn full_slots_block_claims_until_a_slot_is_released() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("release-slot").await? else {
-        return Ok(());
-    };
+    let (pool, schema) = fresh_pool("release-slot").await?;
     for n in 1..=10 {
         seed_decision(&pool, automated_seed(n)).await?;
     }

@@ -70,6 +70,8 @@ async fn mounted_model_preferences_round_trip_defaults_and_packs() -> TestResult
     let (status, unchanged) = send(&router, Method::GET, "/web/config/default-model", None).await?;
     assert_eq!(status, StatusCode::OK, "{unchanged}");
     assert_eq!(unchanged["defaultModelPackId"], "synthetic-fast");
+    assert_eq!(unchanged["modelId"], saved_packs["modelId"]);
+    assert_eq!(unchanged["modelPacks"], saved_packs["modelPacks"]);
     Ok(())
 }
 
@@ -204,7 +206,7 @@ async fn mounted_model_catalog_and_status_routes_expose_local_data() -> TestResu
     let (status, versions) = send(&router, Method::GET, "/web/config/versions", None).await?;
     assert_eq!(status, StatusCode::OK, "{versions}");
     assert_eq!(versions["nodeVersion"], "v24.14.0");
-    assert_eq!(versions["packages"][0]["name"], "@mastra/code-sdk");
+    assert_eq!(versions["packages"][0]["name"], "@scarlett/code-sdk");
     assert_eq!(versions["packages"][0]["version"], "1.22.0-alpha.12");
 
     sqlx::query(
@@ -290,7 +292,7 @@ async fn mounted_session_model_selection_persists_the_selected_synthetic_model()
     );
 
     let metadata: Value = sqlx::query_scalar(
-        "SELECT metadata FROM mastra_threads WHERE id = $1 AND \"resourceId\" = $2",
+        "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2",
     )
     .bind(THREAD)
     .bind(PROJECT)
@@ -341,7 +343,7 @@ async fn mounted_session_model_selection_rejects_stale_pack_without_changing_thr
     assert_eq!(status, StatusCode::OK, "{started}");
 
     let initial: Value = sqlx::query_scalar(
-        "SELECT metadata FROM mastra_threads WHERE id = $1 AND \"resourceId\" = $2",
+        "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2",
     )
     .bind(THREAD)
     .bind(PROJECT)
@@ -357,7 +359,7 @@ async fn mounted_session_model_selection_rejects_stale_pack_without_changing_thr
     assert_eq!(status, StatusCode::NOT_FOUND, "{stale}");
     assert_eq!(stale["error"], "model_pack_not_found");
     let after: Value = sqlx::query_scalar(
-        "SELECT metadata FROM mastra_threads WHERE id = $1 AND \"resourceId\" = $2",
+        "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2",
     )
     .bind(THREAD)
     .bind(PROJECT)

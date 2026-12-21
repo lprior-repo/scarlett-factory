@@ -1,4 +1,4 @@
-use super::super::factory_mastra_api_observability_span_query::planner::{
+use super::super::factory_scarlett_api_observability_span_query::planner::{
     Issue as PredicateIssue, Planned, Planner, plan_predicate, shape_failures,
 };
 use serde_json::{Value, json};
@@ -447,8 +447,8 @@ pub(super) fn validate(parsed: Option<Value>) -> Result<Plan, (String, Vec<Value
         Some(range)
             if range.len() == 2 && range.contains_key("from") && range.contains_key("to") =>
         {
-            let from = range.get("from").and_then(Value::as_str).and_then(super::super::factory_mastra_api_observability_span_query::planner::parse_offset_datetime);
-            let to = range.get("to").and_then(Value::as_str).and_then(super::super::factory_mastra_api_observability_span_query::planner::parse_offset_datetime);
+            let from = range.get("from").and_then(Value::as_str).and_then(super::super::factory_scarlett_api_observability_span_query::planner::parse_offset_datetime);
+            let to = range.get("to").and_then(Value::as_str).and_then(super::super::factory_scarlett_api_observability_span_query::planner::parse_offset_datetime);
             match (from, to) {
                 (Some(from), Some(to))
                     if from < to && to.signed_duration_since(from) <= MAX_RANGE =>

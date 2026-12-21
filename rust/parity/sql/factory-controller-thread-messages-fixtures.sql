@@ -6,19 +6,19 @@ BEGIN
   IF current_database() <> 'scarlett_rust_parity' THEN
     RAISE EXCEPTION 'use the disposable Scarlett parity database';
   END IF;
-  IF to_regclass('mastra_threads') IS NULL
-     OR to_regclass('mastra_messages') IS NULL THEN
+  IF to_regclass('scarlett_threads') IS NULL
+     OR to_regclass('scarlett_messages') IS NULL THEN
     RAISE EXCEPTION 'load transcript-fixtures.sql before factory-controller-thread-messages-fixtures.sql';
   END IF;
 END $$;
 
 -- Remove only this fixture's rows, children first.
-DELETE FROM mastra_messages WHERE thread_id IN ('scarlett-tm-thread', 'scarlett-tm-wrong-thread', 'scarlett-tm-empty');
-DELETE FROM mastra_threads WHERE id IN ('scarlett-tm-thread', 'scarlett-tm-wrong-thread', 'scarlett-tm-empty');
+DELETE FROM scarlett_messages WHERE thread_id IN ('scarlett-tm-thread', 'scarlett-tm-wrong-thread', 'scarlett-tm-empty');
+DELETE FROM scarlett_threads WHERE id IN ('scarlett-tm-thread', 'scarlett-tm-wrong-thread', 'scarlett-tm-empty');
 DELETE FROM source_control_sessions WHERE session_id IN ('scarlett-tm-thread', 'scarlett-tm-wrong-thread');
 
 -- Threads. scarlett-tm-thread is the owner's readable thread; scarlett-tm-wrong-thread is on a peer resource.
-INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt") VALUES
+INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt") VALUES
   ('scarlett-tm-thread', 'local', 'Messages order fixture', '{}', '2026-03-01 00:00:00+00', '2026-03-01 00:00:00+00'),
   ('scarlett-tm-wrong-thread', 'peer-user', 'Messages wrong thread', '{}', '2026-03-01 00:00:00+00', '2026-03-01 00:00:00+00'),
   ('scarlett-tm-empty', 'local', 'Messages empty thread', '{}', '2026-03-01 00:00:00+00', '2026-03-01 00:00:00+00');
@@ -37,7 +37,7 @@ INSERT INTO source_control_sessions (
 
 -- Messages. Five rows with distinct createdAtZ so ASC/DESC order is observable; one system row
 -- (dropped by the native role allowlist) and varied types for the type modeling case.
-INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId") VALUES
+INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId") VALUES
   ('tm-msg-1', 'scarlett-tm-thread',
    '{"format":2,"parts":[{"type":"text","text":"Order message one"}]}', 'user', 'text',
    '2026-03-01 00:00:01+00', '2026-03-01 00:00:01+00', 'local'),

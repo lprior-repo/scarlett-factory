@@ -20,12 +20,6 @@ pub struct ModelEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GatewayModel {
-    pub name: String,
-    pub release_date: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CustomProviderRecord {
     pub provider_id: String,
     pub user_id: Option<String>,
@@ -73,10 +67,8 @@ pub enum Access {
 
 pub trait CatalogPorts {
     fn available_models(&self) -> Result<Vec<ModelEntry>, CatalogError>;
-    fn gateway_models(&self) -> Result<Vec<GatewayModel>, CatalogError>;
     fn stored_credential(&self, provider_id: &str) -> Option<StoredCredential>;
     fn has_stored_api_key(&self, provider: &str) -> bool;
-    fn gateway_api_key(&self) -> Option<String>;
     fn reasoning_options(&self, model_id: &str) -> Option<Value>;
     fn custom_providers(&self) -> Result<Vec<CustomProviderRecord>, CatalogError>;
 }
@@ -127,7 +119,7 @@ fn is_deployment_model_provider(provider: &str) -> bool {
 }
 
 fn strip_gateway_prefix(model_id: &str) -> &str {
-    model_id.strip_prefix("mastra/").unwrap_or(model_id)
+    model_id
 }
 
 fn fast_selection_model(model_id: &str) -> Option<&str> {
@@ -159,24 +151,8 @@ pub fn with_codex_fast_models(models: Vec<CatalogModel>, codex_oauth: bool) -> V
     listed
 }
 
-fn list_catalog_models(
-    ports: &impl CatalogPorts,
-    mode: Mode<'_>,
-) -> Result<Vec<ModelEntry>, CatalogError> {
-    let mut models = ports.available_models()?;
-    if matches!(mode, Mode::Local) || models.iter().any(|m| m.provider == "mastra") {
-        return Ok(models);
-    }
-    for gateway in ports.gateway_models()? {
-        models.push(ModelEntry {
-            id: format!("mastra/{}", gateway.name),
-            provider: "mastra".to_owned(),
-            model_name: gateway.name,
-            has_api_key: false,
-            release_date: gateway.release_date,
-        });
-    }
-    Ok(models)
+fn list_catalog_models(ports: &impl CatalogPorts) -> Result<Vec<ModelEntry>, CatalogError> {
+    ports.available_models()
 }
 
 fn granting_record<'a>(records: &'a [TenantRecord], auth_id: &str) -> Option<&'a TenantRecord> {
@@ -201,7 +177,6 @@ fn has_model_key(models: &[ModelEntry], provider: &str) -> bool {
 }
 
 fn tenant_access(
-    ports: &impl CatalogPorts,
     records: &[TenantRecord],
     models: &[ModelEntry],
     deployment_providers: &BTreeSet<String>,
@@ -218,8 +193,7 @@ fn tenant_access(
         }
         _ => {}
     }
-    (provider == "mastra" && ports.gateway_api_key().is_some_and(|key| !key.is_empty()))
-        .then_some(Access::ApiKey)
+    None
 }
 
 fn local_access(
@@ -250,9 +224,7 @@ fn access_from_models(
 ) -> BTreeMap<String, Option<Access>> {
     let access_level = |provider: &str| -> Option<Access> {
         match mode {
-            Mode::Tenant(records) => {
-                tenant_access(ports, records, models, deployment_providers, provider)
-            }
+            Mode::Tenant(records) => tenant_access(records, models, deployment_providers, provider),
             Mode::Local => local_access(ports, models, provider),
         }
     };
@@ -273,7 +245,7 @@ pub fn build_provider_access(
     mode: Mode<'_>,
     deployment_providers: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, Option<Access>>, CatalogError> {
-    let models = list_catalog_models(ports, mode)?;
+    let models = list_catalog_models(ports)?;
     Ok(access_from_models(
         ports,
         &models,
@@ -314,7 +286,7 @@ pub fn build_model_catalog(
     mode: Mode<'_>,
     deployment_providers: &BTreeSet<String>,
 ) -> Result<Vec<CatalogModel>, CatalogError> {
-    let models = list_catalog_models(ports, mode)?;
+    let models = list_catalog_models(ports)?;
     let access = access_from_models(ports, &models, mode, deployment_providers);
     let usable = |provider: &str| access.get(provider).copied().flatten().is_some();
     let codex_oauth = access.get("openai").copied().flatten() == Some(Access::OAuth);

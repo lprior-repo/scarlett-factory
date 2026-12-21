@@ -86,6 +86,7 @@ fn runtime(config: FleetConfig, pool: sqlx::PgPool) -> TurnRuntime {
         instructions: String::new(),
         sandbox: None,
         live_runs: Arc::new(LiveRunRegistry::default()),
+        cancellations: Default::default(),
     }
 }
 
@@ -133,7 +134,7 @@ struct Fixture {
 
 async fn fixture() -> TestResult<Fixture> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     let workspace = tempfile::tempdir()?;
     let config = runtime_config(workspace.path())?;
@@ -236,7 +237,7 @@ async fn admitted_fleet_dispatch_child() -> TestResult {
     if std::env::var("SCARLETT_TURN_PROVIDER_URL")? != provider_url {
         return Err("fleet provider endpoint does not match loopback endpoint".into());
     }
-    let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db_url);
+    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db_url);
     let workspace = std::path::PathBuf::from(workspace_root);
     let config = runtime_config(&workspace)?;
     scarlett_runtime::pg::fleet::ensure_fleet_schema_in(&storage.pool, "public", config.policy()).await?;
@@ -291,13 +292,13 @@ async fn admitted_fleet_dispatch_child() -> TestResult {
         super::ROLE_REPOSITORY,
     )
     .await?;
-    sqlx::query(r#"UPDATE mastra_threads SET metadata=metadata || $2::jsonb, "updatedAt"=now() WHERE id=$1"#)
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata || $2::jsonb, "updatedAt"=now() WHERE id=$1"#)
         .bind(&run.thread_id)
         .bind(json!({"factorySessionId": run.session_id, "currentModelId": "openai/conflicting-session-default", "factoryModelSelection": {"kind": "model"}}))
         .execute(&storage.pool)
         .await?;
     sqlx::query(
-        "INSERT INTO mastra_messages (id, thread_id, content, role, type, \"createdAt\", \"createdAtZ\", \"resourceId\") \
+        "INSERT INTO scarlett_messages (id, thread_id, content, role, type, \"createdAt\", \"createdAtZ\", \"resourceId\") \
          VALUES ('fleet-dispatch-prompt', $1, $2, 'user', 'text', now() AT TIME ZONE 'UTC', now(), $3)",
     )
     .bind(&run.thread_id)

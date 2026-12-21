@@ -24,9 +24,9 @@ pub(crate) fn catalog_state() -> CatalogState {
     if env::args_os().nth(1).is_some() {
         return CatalogState::Unavailable;
     }
-    let deployment = launch_environment::var("MASTRA_DEPLOYMENT_ID").is_some();
-    let key = launch_environment::var("MASTRA_GATEWAY_API_KEY").is_some();
-    let v2 = launch_environment::var("MASTRA_GATEWAY_VERSION").as_deref() == Some("v2");
+    let deployment = launch_environment::var("SCARLETT_DEPLOYMENT_ID").is_some();
+    let key = launch_environment::var("SCARLETT_GATEWAY_API_KEY").is_some();
+    let v2 = launch_environment::var("SCARLETT_GATEWAY_VERSION").as_deref() == Some("v2");
     match (deployment, key, v2) {
         (true, false, false) => CatalogState::Deployment,
         (false, true, false) => CatalogState::GatewayKey,
@@ -37,19 +37,14 @@ pub(crate) fn catalog_state() -> CatalogState {
     }
 }
 
-pub(crate) fn server_gateway_key() -> bool {
-    launch_environment::var("MASTRA_GATEWAY_API_KEY").is_some_and(|key| !key.is_empty())
-        || app_data_dir().is_some_and(|dir| auth_file_holds_gateway_key(&dir.join("auth.json")))
-}
-
 fn no_auth_credentials() -> bool {
     app_data_dir().is_some_and(|dir| auth_file_holds_no_credentials(&dir.join("auth.json")))
 }
 
 pub(crate) fn app_data_dir() -> Option<PathBuf> {
-    nonempty_launch_path("MASTRA_APP_DATA_DIR")
-        .or_else(|| nonempty_launch_path("XDG_DATA_HOME").map(|path| path.join("mastracode")))
-        .or_else(|| nonempty_launch_path("HOME").map(|path| path.join(".local/share/mastracode")))
+    nonempty_launch_path("SCARLETT_APP_DATA_DIR")
+        .or_else(|| nonempty_launch_path("XDG_DATA_HOME").map(|path| path.join("scarlettcode")))
+        .or_else(|| nonempty_launch_path("HOME").map(|path| path.join(".local/share/scarlettcode")))
 }
 
 fn nonempty_launch_path(name: &str) -> Option<PathBuf> {
@@ -60,17 +55,6 @@ fn nonempty_launch_path(name: &str) -> Option<PathBuf> {
 
 fn stored_api_keys_only() -> bool {
     app_data_dir().is_some_and(|dir| auth_file_holds_only_stored_api_keys(&dir.join("auth.json")))
-}
-
-fn auth_file_holds_gateway_key(path: &Path) -> bool {
-    std::fs::read(path)
-        .ok()
-        .and_then(|bytes| auth_entries(&bytes))
-        .is_some_and(|entries| {
-            entries
-                .get("apikey:mastra-gateway")
-                .is_some_and(|value| is_stored_api_key_entry("apikey:mastra-gateway", value))
-        })
 }
 
 fn auth_file_holds_no_credentials(path: &Path) -> bool {

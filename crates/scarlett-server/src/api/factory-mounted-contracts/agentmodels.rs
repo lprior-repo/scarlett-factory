@@ -49,7 +49,7 @@ async fn mounted_model_selection_and_reset_are_visible_to_agent_reads_and_genera
         .with_state(Arc::clone(&captured));
     let server = tokio::spawn(async move { axum::serve(listener, provider).await });
     let router = router_for(&fx).await?.layer(axum::Extension(
-        crate::units::factory_mastra_api_agent_generate::ProviderEndpointOverride {
+        crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride {
             base,
             key: "agent-model-selection-test".to_owned(),
         },
@@ -253,5 +253,81 @@ async fn mounted_model_selection_rejects_invalid_bodies_and_unknown_configs_with
         send(&router, Method::GET, &format!("/api/agents/{AGENT}"), None).await?;
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(detail["modelList"][0]["model"]["modelId"], "gpt-4o-mini");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_model_selection_rejects_blank_provider_or_model_without_replacing_prior_values()
+-> TestResult {
+    let fx = fixture().await?;
+
+    let router = router_for(&fx).await?;
+    seed_agent(&router).await?;
+
+    let (status, selected) = send(
+        &router,
+        Method::POST,
+        &format!("/api/agents/{AGENT}/model"),
+        Some(json!({"provider":"openai","modelId":"gpt-4.1"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{selected}");
+
+    for invalid in [
+        json!({"provider":"","modelId":"gpt-4.2"}),
+        json!({"provider":"   ","modelId":"gpt-4.2"}),
+        json!({"provider":"openai","modelId":""}),
+        json!({"provider":"openai","modelId":" \t "}),
+    ] {
+        let (status, response) = send(
+            &router,
+            Method::POST,
+            &format!("/api/agents/{AGENT}/model"),
+            Some(invalid),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+
+        let (status, detail) =
+            send(&router, Method::GET, &format!("/api/agents/{AGENT}"), None).await?;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["provider"], "openai");
+        assert_eq!(detail["modelId"], "gpt-4.1");
+    }
+
+    let (status, edited) = send(
+        &router,
+        Method::POST,
+        &format!("/api/agents/{AGENT}/models/primary"),
+        Some(
+            json!({"model":{"provider":"anthropic","modelId":"claude-3-7-sonnet"},"maxRetries":3}),
+        ),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+
+    let (status, rejected) = send(
+        &router,
+        Method::POST,
+        &format!("/api/agents/{AGENT}/models/primary"),
+        Some(json!({"model":{"provider":" ","modelId":"invalid-model"},"maxRetries":9})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+
+    let (status, draft) = send(
+        &router,
+        Method::GET,
+        &format!("/api/stored/agents/{AGENT}?status=draft"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{draft}");
+    assert_eq!(draft["modelList"][0]["model"]["provider"], "anthropic");
+    assert_eq!(
+        draft["modelList"][0]["model"]["modelId"],
+        "claude-3-7-sonnet"
+    );
+    assert_eq!(draft["modelList"][0]["maxRetries"], 3);
     Ok(())
 }

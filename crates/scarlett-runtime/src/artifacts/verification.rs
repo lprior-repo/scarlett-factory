@@ -197,16 +197,31 @@ impl VerificationCache {
     /// A cache hit only returns the previously recorded evidence; consumers
     /// must still enforce their current-tree and independent-verification
     /// publication contract. A changed tree, compiler, policy, or extra input
-    /// necessarily selects a different entry.
+    /// necessarily selects a different entry. Corrupt indexes fail closed and
+    /// are quarantined so independent verification can repopulate the cache.
     pub fn get(&self, inputs: &VerificationInputs) -> io::Result<Option<CachedEvidence>> {
         let input_key = inputs.key()?;
         let path = self.entry_path(&input_key);
-        let index = match read_cache_index(&path) {
-            Ok(index) => index,
+        let _reader = match self.lock_shard(&input_key, false) {
+            Ok(reader) => reader,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        validate_cache_index(&index, inputs, &input_key)?;
+        let index = match read_cache_index(&path) {
+            Ok(index) => index,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                drop(_reader);
+                self.quarantine_if_corrupt_index(inputs, &input_key)?;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+        if let Err(error) = validate_cache_index(&index, inputs, &input_key) {
+            drop(_reader);
+            self.quarantine_if_corrupt_index(inputs, &input_key)?;
+            return Err(error);
+        }
         let bytes = self.artifacts.get(&index.evidence_digest)?;
         Ok(Some(CachedEvidence {
             input_key,
@@ -244,12 +259,32 @@ impl VerificationCache {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
+        let _writer = self.lock_shard(&input_key, true)?;
         if !publish_immutable(&path, &encoded)? {
-            let existing = read_cache_index(&path)?;
-            validate_cache_index(&existing, inputs, &input_key)?;
-            if existing.evidence_digest != evidence_digest {
+            let existing = match read_cache_index(&path) {
+                Ok(existing) => match validate_cache_index(&existing, inputs, &input_key) {
+                    Ok(()) => Some(existing),
+                    Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                        self.quarantine_entry_index(&input_key)?;
+                        None
+                    }
+                    Err(error) => return Err(error),
+                },
+                Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                    self.quarantine_entry_index(&input_key)?;
+                    None
+                }
+                Err(error) => return Err(error),
+            };
+            if let Some(existing) = existing {
+                if existing.evidence_digest != evidence_digest {
+                    return Err(invalid_data(
+                        "conflicting evidence for identical verification inputs",
+                    ));
+                }
+            } else if !publish_immutable(&path, &encoded)? {
                 return Err(invalid_data(
-                    "conflicting evidence for identical verification inputs",
+                    "verification cache index changed during repair",
                 ));
             }
         }
@@ -266,6 +301,75 @@ impl VerificationCache {
             .join("entries")
             .join(&key[..2])
             .join(format!("{key}.rkyv"))
+    }
+
+    fn quarantine_entry_path(&self, key: &str) -> PathBuf {
+        self.root
+            .join("quarantine")
+            .join("entries")
+            .join(&key[..2])
+            .join(format!("{key}.rkyv"))
+    }
+
+    fn lock_shard(&self, key: &str, write: bool) -> io::Result<fs::File> {
+        let path = self.root.join("entries").join(&key[..2]);
+        if write {
+            fs::create_dir_all(&path)?;
+        }
+        let shard = fs::File::open(path)?;
+        if write {
+            shard.lock()?;
+        } else {
+            shard.lock_shared()?;
+        }
+        Ok(shard)
+    }
+
+    fn quarantine_entry_index(&self, key: &str) -> io::Result<()> {
+        quarantine_index_no_clobber(&self.entry_path(key), &self.quarantine_entry_path(key))
+    }
+
+    fn quarantine_if_corrupt_index(
+        &self,
+        inputs: &VerificationInputs,
+        key: &str,
+    ) -> io::Result<()> {
+        let _writer = self.lock_shard(key, true)?;
+        match read_cache_index(&self.entry_path(key)) {
+            Ok(index) => match validate_cache_index(&index, inputs, key) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                    self.quarantine_entry_index(key)
+                }
+                Err(error) => Err(error),
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                self.quarantine_entry_index(key)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+fn quarantine_index_no_clobber(source: &Path, destination: &Path) -> io::Result<()> {
+    let parent = destination
+        .parent()
+        .ok_or_else(|| invalid_input("verification cache quarantine path has no parent"))?;
+    fs::create_dir_all(parent)?;
+    match fs::hard_link(source, destination) {
+        Ok(()) => remove_file_if_exists(source),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => remove_file_if_exists(source),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn remove_file_if_exists(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
     }
 }
 
@@ -299,16 +403,20 @@ fn validate_cache_index(
     inputs: &VerificationInputs,
     input_key: &str,
 ) -> io::Result<()> {
-    if index.version != CACHE_VERSION
-        || index.input_key != input_key
-        || index.inputs != *inputs
-        || index.inputs.key()? != input_key
-    {
+    if index.version != CACHE_VERSION {
+        return Err(invalid_data("unsupported verification cache index version"));
+    }
+    let indexed_key = index
+        .inputs
+        .key()
+        .map_err(|_| invalid_data("verification cache index contains invalid inputs"))?;
+    if index.input_key != input_key || indexed_key != index.input_key || index.inputs != *inputs {
         return Err(invalid_data(
             "verification cache index does not match its exact inputs",
         ));
     }
     validate_digest(&index.evidence_digest)
+        .map_err(|_| invalid_data("verification cache index contains an invalid evidence digest"))
 }
 
 fn validate_field(field: &str) -> io::Result<()> {
@@ -339,6 +447,7 @@ mod tests {
                 ("artifact".to_owned(), approved_artifact.clone()),
                 ("base".to_owned(), "commit-a".to_owned()),
                 ("lockfile".to_owned(), "lock-a".to_owned()),
+                ("required_tests".to_owned(), "test_a,test_b".to_owned()),
             ],
         )?;
         assert!(cache.get(&original)?.is_none());
@@ -404,6 +513,18 @@ mod tests {
                 ),
                 ("base".to_owned(), "commit-a".to_owned()),
                 ("lockfile".to_owned(), "lock-a".to_owned()),
+                ("required_tests".to_owned(), "test_a,test_b".to_owned()),
+            ],
+        )?;
+        let changed_test_manifest = VerificationInputs::new(
+            "tree-a",
+            "rustc -Vv: rustc 1.80.0",
+            "policy-1",
+            [
+                ("artifact".to_owned(), approved_artifact.clone()),
+                ("base".to_owned(), "commit-a".to_owned()),
+                ("lockfile".to_owned(), "lock-a".to_owned()),
+                ("required_tests".to_owned(), "test_a,test_c".to_owned()),
             ],
         )?;
         assert!(cache.get(&changed_tree)?.is_none());
@@ -411,6 +532,100 @@ mod tests {
         assert!(cache.get(&changed_policy)?.is_none());
         assert!(cache.get(&changed_dependency)?.is_none());
         assert!(cache.get(&changed_approved_bytes)?.is_none());
+        assert!(cache.get(&changed_test_manifest)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn quarantines_corrupt_index_and_recovers_after_independent_verification() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let cache = VerificationCache::open(directory.path())?;
+        let inputs = VerificationInputs::new("tree", "compiler", "policy", [])?;
+        let pinned = cache.record_after_verification(&inputs, b"original accepted evidence")?;
+        let index_path = cache.entry_path(pinned.input_key());
+        let quarantine_path = cache.quarantine_entry_path(pinned.input_key());
+        let corrupt_index = b"corrupted cache index";
+        std::fs::write(&index_path, corrupt_index)?;
+
+        let error = cache
+            .get(&inputs)
+            .err()
+            .ok_or_else(|| io::Error::other("cache served evidence from a corrupt index"))?;
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(!index_path.exists());
+        assert_eq!(std::fs::read(&quarantine_path)?, corrupt_index);
+        assert_eq!(pinned.bytes(), b"original accepted evidence");
+        assert_eq!(
+            cache.artifacts.get(pinned.artifact_digest())?,
+            b"original accepted evidence"
+        );
+        assert!(cache.get(&inputs)?.is_none());
+
+        let recovered =
+            cache.record_after_verification(&inputs, b"new independently accepted evidence")?;
+        assert_ne!(recovered.artifact_digest(), pinned.artifact_digest());
+        assert_eq!(
+            cache.get(&inputs)?.map(|evidence| evidence.bytes),
+            Some(b"new independently accepted evidence".to_vec())
+        );
+        assert_eq!(
+            cache.artifacts.get(pinned.artifact_digest())?,
+            b"original accepted evidence"
+        );
+        assert_eq!(std::fs::read(&quarantine_path)?, corrupt_index);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_cached_evidence_with_mismatched_candidate_provenance() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let cache = VerificationCache::open(directory.path())?;
+        let expected = VerificationInputs::new(
+            "tree-a",
+            "rustc -Vv: rustc 1.80.0",
+            "policy-1",
+            [
+                (
+                    "artifact".to_owned(),
+                    blake3::hash(b"approved patch v1").to_hex().to_string(),
+                ),
+                ("required_tests".to_owned(), "test_a,test_b".to_owned()),
+            ],
+        )?;
+        let other_candidate = VerificationInputs::new(
+            "tree-a",
+            "rustc -Vv: rustc 1.80.0",
+            "policy-1",
+            [
+                (
+                    "artifact".to_owned(),
+                    blake3::hash(b"approved patch v2").to_hex().to_string(),
+                ),
+                ("required_tests".to_owned(), "test_a,test_b".to_owned()),
+            ],
+        )?;
+        let recorded = cache.record_after_verification(&expected, b"evidence for patch v1")?;
+        let entry_path = cache.entry_path(recorded.input_key());
+        let mut index = super::read_cache_index(&entry_path)?;
+        let valid_index = super::encode_cache_index(&index)?;
+        index.inputs = other_candidate.clone();
+        std::fs::write(&entry_path, super::encode_cache_index(&index)?)?;
+
+        let error = cache.get(&expected).err().ok_or_else(|| {
+            io::Error::other("cache accepted evidence with a different candidate provenance")
+        })?;
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+
+        index.inputs = expected.clone();
+        index.input_key = other_candidate.key()?;
+        std::fs::write(&entry_path, super::encode_cache_index(&index)?)?;
+        let error = cache.get(&expected).err().ok_or_else(|| {
+            io::Error::other("cache accepted an index key from a different candidate")
+        })?;
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+
+        std::fs::write(&entry_path, valid_index)?;
+        assert!(cache.get(&expected)?.is_some());
         Ok(())
     }
 

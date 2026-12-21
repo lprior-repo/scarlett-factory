@@ -46,7 +46,7 @@ use std::sync::Arc;
 const WEBHOOK_BODY_LIMIT: usize = 10 * 1024 * 1024;
 const PERMISSION_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
-const FACTORY_TRIAGE_COMMENT_MARKER: &str = "<!-- mastra-factory-triage -->";
+const FACTORY_TRIAGE_COMMENT_MARKER: &str = "<!-- scarlett-factory-triage -->";
 const LINKED_PROJECTS_SQL: &str = r#"SELECT DISTINCT p.org_id, p.id::text, i.provider_metadata->>'host'
     FROM source_control_installations i
     JOIN source_control_repositories r ON r.installation_id = i.id::text AND r.external_id = $3
@@ -110,7 +110,7 @@ const PULL_REQUEST_SUBSCRIPTIONS_SQL: &str = r#"SELECT session_id, resource_id, 
     FROM integration_subscriptions
     WHERE integration_id = 'github' AND target_key = $1 AND ($2 OR status = 'open')
     ORDER BY created_at ASC"#;
-const THREAD_EXISTS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM mastra_threads WHERE id = $1)";
+const THREAD_EXISTS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM scarlett_threads WHERE id = $1)";
 
 enum GithubIngress {
     Acknowledged(bool),
@@ -169,7 +169,7 @@ pub(super) async fn github(
         }
         Ok(GithubIngress::Proxy) => route_to_ingress(original, parts, body).await,
         Err(error) => {
-            eprintln!("[Mastra Factory] POST /web/github/webhook failed: {error}");
+            eprintln!("[Scarlett Factory] POST /web/github/webhook failed: {error}");
             let message = match &error {
                 OrderError::Database(sqlx::Error::Database(database)) => {
                     database.message().to_owned()

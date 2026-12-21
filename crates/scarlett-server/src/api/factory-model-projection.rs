@@ -32,10 +32,6 @@ pub(super) struct CatalogModel {
     pub(super) model_name: Option<String>,
     #[serde(rename = "releaseDate")]
     pub(super) release_date: Option<String>,
-    #[serde(skip)]
-    pub(super) has_api_key: bool,
-    #[serde(skip)]
-    pub(super) api_key_env_var: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -258,7 +254,6 @@ fn granting_tenant_record<'a>(
 
 pub(super) fn get_auth_provider_id(provider: &str) -> &str {
     match provider {
-        "mastra" => "mastra-gateway",
         "openai" => "openai-codex",
         "kimi-code-plan-cn" => "kimi-for-coding",
         _ => provider,
@@ -287,7 +282,6 @@ fn provider_display_name(provider: &str) -> String {
         "anthropic" => "Anthropic".into(),
         "github-copilot" => "GitHub Copilot".into(),
         "kimi-code-plan-cn" => "Kimi".into(),
-        "mastra" => "Mastra Gateway".into(),
         "openai" | "openai-codex" => "OpenAI".into(),
         "xai" => "xAI".into(),
         _ => provider
@@ -307,12 +301,7 @@ fn capitalize_first(part: &str) -> String {
 }
 
 fn is_codex_fast_selection(id: &str) -> bool {
-    let selection = match id.strip_prefix("mastra/") {
-        Some(stripped) => stripped,
-        None => id,
-    };
-    selection
-        .strip_prefix("openai/")
+    id.strip_prefix("openai/")
         .and_then(|model| model.strip_suffix(":fast"))
         .is_some_and(|model| !model.is_empty() && !model.contains(['/', ':']))
 }
@@ -367,8 +356,6 @@ mod tests {
                 provider: "anthropic".into(),
                 model_name: None,
                 release_date: None,
-                has_api_key: false,
-                api_key_env_var: None,
             }],
             provider_access: vec![ProviderAccess {
                 provider: "anthropic".into(),

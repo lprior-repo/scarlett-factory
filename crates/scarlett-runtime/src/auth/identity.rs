@@ -3,9 +3,9 @@ use std::collections::HashSet;
 use serde_json::Value;
 use uuid::Uuid;
 
-pub const ORGANIZATION_ID_HEADER: &str = "X-Mastra-Organization-Id";
-pub const RETURN_TO_COOKIE: &str = "mastra_factory_return_to";
-pub const MASTRA_MESSAGE_AUTHOR_KEY: &str = "mastra__messageAuthor";
+pub const ORGANIZATION_ID_HEADER: &str = "X-Scarlett-Organization-Id";
+pub const RETURN_TO_COOKIE: &str = "scarlett_factory_return_to";
+pub const SCARLETT_MESSAGE_AUTHOR_KEY: &str = "scarlett__messageAuthor";
 
 pub fn sanitize_return_to(raw: &str) -> String {
     if raw.is_empty() {

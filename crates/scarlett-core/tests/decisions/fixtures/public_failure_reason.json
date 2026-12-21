@@ -13,7 +13,7 @@
     "IncidentioApiError",
     "LinearGraphqlError",
     "LinearReauthRequiredError",
-    "MastraGatewayError",
+    "ScarlettGatewayError",
     "MaterializeError",
     "PlatformConnectionNotConnectedError",
     "PullRequestClosedError",
@@ -494,13 +494,13 @@
       "causeName": null
     },
     {
-      "name": "factory_name_MastraGatewayError",
+      "name": "factory_name_ScarlettGatewayError",
       "code": "run_failed",
       "error": {
-        "name": "MastraGatewayError",
+        "name": "ScarlettGatewayError",
         "message": "PRIVATE factory detail"
       },
-      "result": "Agent run ended in error (MastraGatewayError)",
+      "result": "Agent run ended in error (ScarlettGatewayError)",
       "providerCall": false,
       "providerKind": "unknown",
       "causePresent": false,

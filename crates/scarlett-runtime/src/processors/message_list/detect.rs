@@ -32,7 +32,7 @@ fn part_type(part: &Value) -> Option<&str> {
 }
 
 impl TypeDetector {
-    pub fn is_mastra_db_message(msg: &Map<String, Value>) -> Detect<bool> {
+    pub fn is_scarlett_db_message(msg: &Map<String, Value>) -> Detect<bool> {
         let content = match msg.get("content") {
             Some(content) if truthy(Some(content)) => content,
             _ => return Ok(false),
@@ -43,31 +43,31 @@ impl TypeDetector {
         Ok(has(content, "format")? && content.get("format").and_then(Value::as_f64) == Some(2.0))
     }
 
-    pub fn is_mastra_message_v1(msg: &Map<String, Value>) -> Detect<bool> {
-        Ok(!Self::is_mastra_db_message(msg)?
+    pub fn is_scarlett_message_v1(msg: &Map<String, Value>) -> Detect<bool> {
+        Ok(!Self::is_scarlett_db_message(msg)?
             && (msg.contains_key("threadId") || msg.contains_key("resourceId")))
     }
 
-    pub fn is_mastra_message(msg: &Map<String, Value>) -> Detect<bool> {
-        Ok(Self::is_mastra_db_message(msg)? || Self::is_mastra_message_v1(msg)?)
+    pub fn is_scarlett_message(msg: &Map<String, Value>) -> Detect<bool> {
+        Ok(Self::is_scarlett_db_message(msg)? || Self::is_scarlett_message_v1(msg)?)
     }
 
     pub fn is_aiv4_ui_message(msg: &Map<String, Value>) -> Detect<bool> {
-        Ok(!Self::is_mastra_message(msg)?
+        Ok(!Self::is_scarlett_message(msg)?
             && !Self::is_aiv4_core_message(msg)?
             && msg.contains_key("parts")
             && !Self::has_aiv5_ui_message_characteristics(msg)?)
     }
 
     pub fn is_aiv6_ui_message(msg: &Map<String, Value>) -> Detect<bool> {
-        Ok(!Self::is_mastra_message(msg)?
+        Ok(!Self::is_scarlett_message(msg)?
             && !Self::is_aiv4_core_message(msg)?
             && msg.contains_key("parts")
             && Self::has_aiv6_ui_message_characteristics(msg)?)
     }
 
     pub fn is_aiv5_ui_message(msg: &Map<String, Value>) -> Detect<bool> {
-        Ok(!Self::is_mastra_message(msg)?
+        Ok(!Self::is_scarlett_message(msg)?
             && !Self::is_aiv6_ui_message(msg)?
             && !Self::is_aiv5_core_message(msg)?
             && msg.contains_key("parts")
@@ -75,21 +75,21 @@ impl TypeDetector {
     }
 
     pub fn is_aiv4_core_message(msg: &Map<String, Value>) -> Detect<bool> {
-        Ok(!Self::is_mastra_message(msg)?
+        Ok(!Self::is_scarlett_message(msg)?
             && !msg.contains_key("parts")
             && msg.contains_key("content")
             && !Self::has_aiv5_core_message_characteristics(msg)?)
     }
 
     pub fn is_aiv6_core_message(msg: &Map<String, Value>) -> Detect<bool> {
-        Ok(!Self::is_mastra_message(msg)?
+        Ok(!Self::is_scarlett_message(msg)?
             && !msg.contains_key("parts")
             && msg.contains_key("content")
             && Self::has_aiv6_core_message_characteristics(msg)?)
     }
 
     pub fn is_aiv5_core_message(msg: &Map<String, Value>) -> Detect<bool> {
-        Ok(!Self::is_mastra_message(msg)?
+        Ok(!Self::is_scarlett_message(msg)?
             && !Self::is_aiv6_core_message(msg)?
             && !msg.contains_key("parts")
             && msg.contains_key("content")

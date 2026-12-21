@@ -7,7 +7,7 @@ pub async fn lock_workflow_run(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "SELECT pg_advisory_xact_lock(hashtextextended(\
-            jsonb_build_array('mastra:workflow-run'::text, $1::text, $2::text)::text, 0))",
+            jsonb_build_array('scarlett:workflow-run'::text, $1::text, $2::text)::text, 0))",
     )
     .bind(workflow_name)
     .bind(run_id)

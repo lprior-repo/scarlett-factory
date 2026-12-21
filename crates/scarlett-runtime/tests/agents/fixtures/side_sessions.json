@@ -3,7 +3,7 @@
     "files": [
       "dist/tools/side-sessions.js"
     ],
-    "package": "@mastra/factory",
+    "package": "@scarlett/factory",
     "version": "0.32.0-alpha.12",
     "runtime": "node v24.14.0",
     "driver": "tests/capture_side_sessions.mjs"

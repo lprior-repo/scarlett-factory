@@ -7,9 +7,11 @@ use scarlett_runtime::pg::{
         recover_nested_runs,
     },
     workflow_owner_leases::claim_run_ownership,
+    workflow_run_checkpoints::{WorkflowRunCheckpointRequest, write_workflow_run_checkpoint},
     workflow_schema::initialize_public_workflow_schema,
+    workflow_snapshot_compat::read_v2_workflow_run_detail,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 #[path = "support/mod.rs"]
@@ -25,7 +27,7 @@ fn candidate(flow: &str, run_id: &str, parent_flow: &str, parent_id: &str) -> Ne
 
 async fn seed_v2(pool: &PgPool, flow: &str, run_id: &str, status: &str) -> Result<(), sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO public.mastra_workflow_runs
+        r#"INSERT INTO public.scarlett_workflow_runs
         (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
          "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
         VALUES ($1, $2, $3, $4, 0, 0, false, 0, 0, 0, 'recovery-fixture', now(), now())"#,
@@ -51,13 +53,34 @@ async fn terminal_parent_cancels_only_child_with_unchanged_status_and_no_live_dr
         for (flow, id, status) in [
             (finished, "parent", "success"),
             (active, "parent", "running"),
-            (children, "cancel", "running"),
             (children, "live", "running"),
             (children, "raced", "suspended"),
             (children, "skip", "running"),
         ] {
             seed_v2(&pool, flow, id, status).await?;
         }
+        let cancel_state = json!({"keep":"state"});
+        let cancel_step = json!({"status":"success","output":7});
+        let cancel_header = json!({"status":"running","other":{"keep":[1,2,3]}});
+        let cancel_steps = Map::from_iter([("step".to_owned(), cancel_step.clone())]);
+        write_workflow_run_checkpoint(
+            &pool,
+            WorkflowRunCheckpointRequest {
+                workflow_name: children,
+                run_id: "cancel",
+                resource_id: None,
+                thread_id: None,
+                header: &cancel_header,
+                steps: &cancel_steps,
+                state: Some(&cancel_state),
+                state_base: None,
+                state_patch: None,
+                expected_status: None,
+                fence: None,
+            },
+        )
+        .await?
+        .ok_or("cancel child checkpoint missing")?;
         assert!(
             claim_run_ownership(&pool, "live", "driver", 60_000, false, None)
                 .await?
@@ -107,7 +130,7 @@ async fn terminal_parent_cancels_only_child_with_unchanged_status_and_no_live_dr
             );
         }
         let header: Value = sqlx::query_scalar(
-            "SELECT header FROM public.mastra_workflow_runs WHERE workflow_name=$1 AND run_id=$2",
+            "SELECT header FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2",
         )
         .bind(children)
         .bind("cancel")
@@ -116,6 +139,18 @@ async fn terminal_parent_cancels_only_child_with_unchanged_status_and_no_live_dr
         assert_eq!(
             header,
             json!({"status":"canceled","other":{"keep":[1,2,3]}})
+        );
+        let canceled = read_v2_workflow_run_detail(&pool, children, "cancel")
+            .await?
+            .ok_or("canceled native child detail missing")?;
+        assert_eq!(
+            canceled.snapshot,
+            json!({
+                "status":"canceled",
+                "other":{"keep":[1,2,3]},
+                "context":{"step":cancel_step},
+                "value":cancel_state
+            })
         );
         Ok(())
     })
@@ -128,7 +163,7 @@ async fn a_failed_parent_lookup_does_not_block_unrelated_native_children()
 -> Result<(), Box<dyn Error>> {
     support::with_scratch_database("", |pool| async move {
         initialize_public_workflow_schema(&pool).await?;
-        sqlx::query("DROP TABLE public.mastra_workflow_snapshot")
+        sqlx::query("DROP TABLE public.scarlett_workflow_snapshot")
             .execute(&pool)
             .await?;
         let parents = "recovery-parents";

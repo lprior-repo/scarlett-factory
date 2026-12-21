@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::oneshot;
-use tokio::time::{Instant, interval_at};
+use tokio::time::{Instant, MissedTickBehavior, interval_at};
 
 #[derive(Debug)]
 pub enum LeaseFailure<R> {
@@ -60,6 +60,8 @@ where
     RenewFut: Future<Output = Result<bool, R>>,
 {
     let mut ticks = interval_at(Instant::now() + period, period);
+    // Rebase after a slow renewal instead of immediately running an overdue tick.
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut failure = None;
     loop {
         let ticked = tokio::select! {

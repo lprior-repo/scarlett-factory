@@ -80,7 +80,7 @@ fn annotated_text_parts(messages: &Value) -> Vec<(&str, &Value)> {
                     let text = part.get("text")?.as_str()?;
                     let annotation = part
                         .get("providerMetadata")?
-                        .get("mastra")?
+                        .get("scarlett")?
                         .get("tokenEstimate")?;
                     Some((text, annotation))
                 })

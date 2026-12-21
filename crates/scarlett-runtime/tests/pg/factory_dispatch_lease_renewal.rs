@@ -1,8 +1,10 @@
 use scarlett_runtime::pg::factory_dispatch_lease_renewal::{LeaseError, LeaseFailure, with_lease};
 use std::error::Error;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
+use tokio::time::Instant;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -26,6 +28,42 @@ async fn quick_effect_never_renews() -> TestResult {
     let outcome = with_lease(LEASE_MS, renew, async { Ok::<u8, String>(7) }).await;
     assert!(matches!(outcome, Ok(7)), "got {outcome:?}");
     assert_eq!(renewals.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_renewal_does_not_burst_missed_ticks() -> TestResult {
+    let renewal_starts = Arc::new(Mutex::new(Vec::new()));
+    let recorded_starts = Arc::clone(&renewal_starts);
+    let renewals = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&renewals);
+    let renew = move |_expires_at: i64| {
+        let counter = Arc::clone(&counter);
+        let recorded_starts = Arc::clone(&recorded_starts);
+        async move {
+            let call = counter.fetch_add(1, Ordering::SeqCst);
+            recorded_starts.lock().unwrap().push(Instant::now());
+            if call == 0 {
+                nap(45).await;
+            }
+            Ok::<bool, String>(true)
+        }
+    };
+    let effect = async {
+        nap(110).await;
+        Ok::<(), String>(())
+    };
+    let outcome = with_lease(LEASE_MS, renew, effect).await;
+    assert!(matches!(outcome, Ok(())), "got {outcome:?}");
+    let starts = renewal_starts.lock().unwrap();
+    assert!(
+        starts.len() >= 3,
+        "the test must exercise renewals after a slow call"
+    );
+    assert!(
+        starts[2].duration_since(starts[1]) >= Duration::from_millis(20),
+        "after one overdue renewal, subsequent calls must not replay the remaining missed ticks: {starts:?}"
+    );
     Ok(())
 }
 

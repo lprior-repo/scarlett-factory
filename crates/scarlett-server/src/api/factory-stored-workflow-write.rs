@@ -4,9 +4,9 @@ fn err(status: StatusCode, message: impl Into<String>) -> (StatusCode, Value) {
     (status, json!({"error":message.into()}))
 }
 
-const SAVE: &str = r#"INSERT INTO mastra_workflow_definitions
-    (id,description,metadata,"inputSchema","outputSchema","stateSchema","requestContextSchema",graph,schedule,status,source,"createdAt","updatedAt")
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'active','storage',now(),now())
+const SAVE: &str = r#"INSERT INTO scarlett_workflow_definitions
+    (id,description,metadata,"inputSchema","outputSchema","stateSchema","requestContextSchema",graph,schedule,status,source,"authorId","createdAt","updatedAt")
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'active','storage',$10,now(),now())
     ON CONFLICT (id) DO UPDATE SET description=EXCLUDED.description, metadata=EXCLUDED.metadata,
         "inputSchema"=EXCLUDED."inputSchema", "outputSchema"=EXCLUDED."outputSchema",
         "stateSchema"=EXCLUDED."stateSchema", "requestContextSchema"=EXCLUDED."requestContextSchema",
@@ -89,6 +89,7 @@ async fn persist<'a>(
             .bind(definition.get("requestContextSchema"))
             .bind(&definition["graph"])
             .bind(definition.get("schedule"))
+            .bind(definition["authorId"].as_str())
             .execute(&mut *tx)
             .await?;
     }

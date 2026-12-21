@@ -11,6 +11,7 @@ use crate::turn::controller_title::ControllerTitle;
 use crate::turn::http_transport::{
     HttpTransport, MAX_SSE_EVENT_BYTES, ResponseBody, StreamBody, TransportError,
 };
+use crate::turn::provider_endpoint::SCARLETT_USER_AGENT;
 use crate::turn::retry::{RetryPolicy, now_epoch_ms};
 use crate::turn::{FactoryError, ResolvedEndpoint};
 
@@ -76,9 +77,11 @@ pub(crate) fn openai_endpoint(
         .map_err(|error| FactoryError::new(format!("provider authorization: {error}")))?;
     let content_type = HeaderValue::from_str("application/json")
         .map_err(|error| FactoryError::new(format!("provider content type: {error}")))?;
+    let user_agent = HeaderValue::from_static(SCARLETT_USER_AGENT);
     Ok(ResolvedEndpoint::resolve(base_url, "/chat/completions")?
         .with_header(HeaderName::from_static("authorization"), authorization)
-        .with_header(HeaderName::from_static("content-type"), content_type))
+        .with_header(HeaderName::from_static("content-type"), content_type)
+        .with_header(HeaderName::from_static("user-agent"), user_agent))
 }
 
 impl ChatProvider for HttpChatProvider {

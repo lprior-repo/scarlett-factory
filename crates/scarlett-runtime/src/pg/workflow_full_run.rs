@@ -196,7 +196,7 @@ SELECT jsonb_build_object(
             MAX(CASE WHEN e.kind = 'step' THEN e.seq END) OVER (PARTITION BY e.step_id) AS step_seq,
             MAX(CASE WHEN e.kind = 'step-patch' THEN e.seq END) OVER (PARTITION BY e.step_id) AS patch_seq,
             MAX(CASE WHEN e.kind IN ('state', 'state-base') THEN e.seq END) OVER () AS base_seq
-        FROM public.mastra_workflow_run_entries e
+        FROM public.scarlett_workflow_run_entries e
         WHERE e.workflow_name = r.workflow_name AND e.run_id = r.run_id AND e.kind <> 'state-draft'
     ) x
     WHERE CASE x.kind
@@ -205,5 +205,5 @@ SELECT jsonb_build_object(
         ELSE x.base_seq IS NULL OR x.seq >= x.base_seq
     END
 ) AS entries
-FROM public.mastra_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2
+FROM public.scarlett_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2
 "#;

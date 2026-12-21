@@ -14,6 +14,7 @@ use crate::turn::rig_http::RawReply;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StructuredError {
     InvalidModelId(String),
+    RetiredProvider { provider: String, model: String },
     MissingConfig { provider: String, model: String },
     MissingApiKey { env: String, model: String },
     ProviderFailed,
@@ -37,6 +38,9 @@ impl fmt::Display for StructuredError {
                 f,
                 "Attempted to parse provider/model from {model} but this ID doesn't appear to contain a provider"
             ),
+            Self::RetiredProvider { provider, model } => {
+                write!(f, "Provider {provider} is retired for model id {model}")
+            }
             Self::MissingConfig { provider, model } => write!(
                 f,
                 "Could not find config for provider {provider} with model id {model}"
@@ -61,6 +65,12 @@ pub async fn structured_output_text(
     schema: &Value,
 ) -> Result<Option<String>, StructuredError> {
     let (provider, model_id) = split_model_id(model)?;
+    if provider == "scarlett" {
+        return Err(StructuredError::RetiredProvider {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+        });
+    }
     if provider == "openai" {
         let body = json!({
             "model": model_id,
@@ -77,13 +87,6 @@ pub async fn structured_output_text(
         });
         let response = rig_json(post_responses(body).await)?;
         return Ok(output_text(&response).map(str::to_owned));
-    }
-    if provider == "mastra" {
-        let api_key = std::env::var("MASTRA_GATEWAY_API_KEY")
-            .ok()
-            .filter(|key| !key.is_empty())
-            .ok_or_else(|| missing_config(provider, model))?;
-        return mastra_gateway_text(model_id, system, user, schema, &api_key).await;
     }
     let api_key = models_dev_api_key(provider, model)?;
     if provider == "anthropic" {
@@ -127,11 +130,10 @@ async fn post_chat_completions(
     chat_content(&response)
 }
 
-/// Gateways (OpenRouter via Mastra, DeepSeek upstreams) can return HTTP 200
-/// carrying an error envelope. Reject it as a malformed provider response so
-/// callers classify it as a gateway failure instead of a schema problem or a
-/// silent fallback. A truly content-less 200 stays `Ok(None)` so goal_judge's
-/// inline fallback is unchanged.
+/// Some chat-completions providers can return HTTP 200 carrying an error
+/// envelope. Reject it as a malformed provider response so callers classify it
+/// as a gateway failure instead of a schema problem or silent fallback. A truly
+/// content-less 200 stays `Ok(None)` so goal_judge's inline fallback is unchanged.
 fn chat_content(response: &Value) -> Result<Option<String>, StructuredError> {
     if response.get("error").is_some_and(|error| !error.is_null()) {
         return Err(StructuredError::InvalidResponse);
@@ -139,34 +141,6 @@ fn chat_content(response: &Value) -> Result<Option<String>, StructuredError> {
     Ok(response["choices"][0]["message"]["content"]
         .as_str()
         .map(str::to_owned))
-}
-
-async fn mastra_gateway_text(
-    model_id: &str,
-    system: &str,
-    user: &str,
-    schema: &Value,
-    api_key: &str,
-) -> Result<Option<String>, StructuredError> {
-    let base_url = crate::turn::provider_endpoint::mastra_gateway_base()
-        .map_err(|_| StructuredError::ProviderFailed)?;
-    let body = openrouter_chat_body(model_id, system, user, schema);
-    post_chat_completions("mastra", &base_url, api_key, &body).await
-}
-
-fn openrouter_chat_body(model_id: &str, system: &str, user: &str, schema: &Value) -> Value {
-    json!({
-        "model": model_id,
-        "messages": [
-            {"role":"system","content":[{"type":"text","text":system}]},
-            {"role":"user","content":user}
-        ],
-        "response_format": {"type":"json_schema","json_schema":{
-            "schema":openai_strict_schema(schema),
-            "strict":true,
-            "name":"response"
-        }}
-    })
 }
 
 const GOOGLE_DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
@@ -324,6 +298,12 @@ pub fn missing_models_dev_api_key(provider: &str, model: &str) -> Option<Structu
 }
 
 pub fn unknown_provider_error(provider: &str, model: &str) -> Option<StructuredError> {
+    if provider == "scarlett" {
+        return Some(StructuredError::RetiredProvider {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+        });
+    }
     models_dev::provider(provider)
         .is_none()
         .then(|| missing_config(provider, model))
@@ -478,6 +458,22 @@ fn array_length_note(map: &Map<String, Value>, dialect: Dialect) -> Option<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn retired_scarlett_selection_is_rejected_before_request() {
+        let error = structured_output_text("scarlett/model", "system", "user", &json!({}))
+            .await
+            .expect_err("retired providers must not be contacted");
+        let expected = StructuredError::RetiredProvider {
+            provider: "scarlett".to_owned(),
+            model: "scarlett/model".to_owned(),
+        };
+        assert_eq!(error, expected);
+        assert_eq!(
+            unknown_provider_error("scarlett", "scarlett/model"),
+            Some(expected)
+        );
+    }
 
     #[test]
     fn chat_content_rejects_200_error_envelope() {

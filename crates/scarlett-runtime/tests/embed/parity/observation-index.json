@@ -1,5 +1,5 @@
 {
-  "source": "@mastra/memory indexObservation via @mastra/pg PgVector (installed dist)",
+  "source": "@scarlett/memory indexObservation via @scarlett/pg PgVector (installed dist)",
   "index_name": "memory_observations_384",
   "dimension": 384,
   "calls": [

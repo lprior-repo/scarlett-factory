@@ -49,6 +49,14 @@ fn progress(retired: u32) -> WorkflowHistoryImportPage {
         retired: NonZeroU32::new(retired).unwrap(),
     }
 }
+async fn drain(
+    import_page: impl AsyncFnMut(
+        NonZeroU32,
+    ) -> Result<WorkflowHistoryImportPage, WorkflowHistoryImportError>,
+    wall_budget: Duration,
+) -> Result<u64, BootImportError> {
+    drain_with_completion_check(import_page, async || Ok(false), wall_budget).await
+}
 
 #[tokio::test]
 async fn fresh_boot_accepts_an_empty_source() {
@@ -193,6 +201,30 @@ async fn full_page_budget_fails_closed_and_restart_drains_the_remaining_head() {
 }
 
 #[tokio::test]
+async fn exactly_512_rows_use_the_bounded_completion_check() {
+    let mut page_calls = 0;
+    let mut completion_checks = 0;
+    let retired = drain_with_completion_check(
+        async |limit| {
+            assert_eq!(limit, PAGE_SIZE);
+            page_calls += 1;
+            Ok(progress(PAGE_SIZE.get()))
+        },
+        async || {
+            completion_checks += 1;
+            Ok(true)
+        },
+        WALL_BUDGET,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(retired, 512);
+    assert_eq!(page_calls, MAX_PAGES);
+    assert_eq!(completion_checks, 1);
+}
+
+#[tokio::test]
 async fn expired_deadline_never_admits_a_page() {
     let error = drain(
         async |_| panic!("expired deadline admitted a page"),
@@ -282,6 +314,67 @@ async fn repeated_lock_timeouts_fail_closed_after_three_attempts() {
     assert!(pages.next().is_none());
 }
 
+async fn seed_boot_source(rows: i32) -> Result<(ReplayDb, PgPool), Box<dyn std::error::Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let pool = PgPool::connect(&db.url()).await?;
+    initialize_public_workflow_schema(&pool).await?;
+    sqlx::query(
+        r#"INSERT INTO public.scarlett_workflow_snapshot
+        (workflow_name, run_id, snapshot, "createdAt", "updatedAt")
+        SELECT 'boot-budget', 'run-' || lpad(n::text, 3, '0'), '{"status":"success"}', now(), now()
+        FROM generate_series(1, $1::integer) AS seed(n)"#,
+    )
+    .bind(rows)
+    .execute(&pool)
+    .await?;
+    Ok((db, pool))
+}
+
+async fn boot_source_and_native_counts(pool: &PgPool) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query_as(
+        "SELECT (SELECT count(*) FROM public.scarlett_workflow_snapshot),
+                (SELECT count(*) FROM public.scarlett_workflow_runs
+                 WHERE workflow_name = 'boot-budget' AND status = 'success')",
+    )
+    .fetch_one(pool)
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires local initdb and pg_ctl for a private replay database"]
+async fn postgres_boot_accepts_exactly_512_source_rows() -> Result<(), Box<dyn std::error::Error>> {
+    let (db, pool) = seed_boot_source(512).await?;
+
+    assert_eq!(complete(&pool).await?, 512);
+    assert_eq!(boot_source_and_native_counts(&pool).await?, (0, 512));
+
+    pool.close().await;
+    db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires local initdb and pg_ctl for a private replay database"]
+async fn postgres_boot_rejects_513_source_rows_until_restart()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (db, pool) = seed_boot_source(513).await?;
+
+    assert!(matches!(
+        complete(&pool).await,
+        Err(BootImportError::PageBudget { retired: 512 })
+    ));
+    assert_eq!(boot_source_and_native_counts(&pool).await?, (1, 512));
+
+    pool.close().await;
+    let pool = PgPool::connect(&db.url()).await?;
+    assert_eq!(complete(&pool).await?, 1);
+    assert_eq!(boot_source_and_native_counts(&pool).await?, (0, 513));
+
+    pool.close().await;
+    db.stop().await?;
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires local initdb and pg_ctl for a private replay database"]
 async fn native_delete_stays_deleted_on_next_boot() -> Result<(), Box<dyn std::error::Error>> {
@@ -289,7 +382,7 @@ async fn native_delete_stays_deleted_on_next_boot() -> Result<(), Box<dyn std::e
     let pool = PgPool::connect(&db.url()).await?;
     initialize_public_workflow_schema(&pool).await?;
     db.apply(
-        r#"INSERT INTO public.mastra_workflow_snapshot
+        r#"INSERT INTO public.scarlett_workflow_snapshot
         (workflow_name, run_id, snapshot, "createdAt", "updatedAt")
         VALUES ('history-proof', 'legacy-run', '{"status":"success"}', now(), now())"#,
     )
@@ -297,7 +390,7 @@ async fn native_delete_stays_deleted_on_next_boot() -> Result<(), Box<dyn std::e
 
     assert_eq!(complete(&pool).await?, 1);
     let status: String = sqlx::query_scalar(
-        "SELECT status FROM public.mastra_workflow_runs WHERE workflow_name = 'history-proof' AND run_id = 'legacy-run'",
+        "SELECT status FROM public.scarlett_workflow_runs WHERE workflow_name = 'history-proof' AND run_id = 'legacy-run'",
     )
     .fetch_one(&pool)
     .await?;
@@ -316,7 +409,7 @@ async fn native_delete_stays_deleted_on_next_boot() -> Result<(), Box<dyn std::e
     let pool = PgPool::connect(&db.url()).await?;
     assert_eq!(complete(&pool).await?, 0);
     let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM public.mastra_workflow_runs WHERE workflow_name = 'history-proof' AND run_id = 'legacy-run')",
+        "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_runs WHERE workflow_name = 'history-proof' AND run_id = 'legacy-run')",
     )
     .fetch_one(&pool)
     .await?;
@@ -333,7 +426,7 @@ async fn boot_stops_without_retiring_running_source() -> Result<(), Box<dyn std:
     let pool = PgPool::connect(&db.url()).await?;
     initialize_public_workflow_schema(&pool).await?;
     db.apply(
-        r#"INSERT INTO public.mastra_workflow_snapshot
+        r#"INSERT INTO public.scarlett_workflow_snapshot
         (workflow_name, run_id, snapshot, "createdAt", "updatedAt")
         VALUES ('history-proof', 'running', '{"status":"running"}', now(), now())"#,
     )
@@ -346,9 +439,9 @@ async fn boot_stops_without_retiring_running_source() -> Result<(), Box<dyn std:
         }) if status == "running"
     ));
     let (source, native): (Option<String>, i64) = sqlx::query_as(
-        "SELECT (SELECT snapshot ->> 'status' FROM public.mastra_workflow_snapshot
+        "SELECT (SELECT snapshot ->> 'status' FROM public.scarlett_workflow_snapshot
                  WHERE workflow_name = 'history-proof' AND run_id = 'running'),
-                (SELECT count(*) FROM public.mastra_workflow_runs)",
+                (SELECT count(*) FROM public.scarlett_workflow_runs)",
     )
     .fetch_one(&pool)
     .await?;

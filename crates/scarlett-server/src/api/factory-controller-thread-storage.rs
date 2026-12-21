@@ -35,7 +35,7 @@ pub(super) async fn lookup_thread(
     sqlx::query_as::<_, StoredThread>(r#"SELECT id, "resourceId" AS resource_id,
         CASE WHEN "resourceId" = $2 THEN metadata ELSE NULL END AS metadata,
         CAST(EXTRACT(EPOCH FROM date_trunc('milliseconds', COALESCE("updatedAtZ", "updatedAt" AT TIME ZONE 'UTC'))) * 1000 AS bigint) AS updated_at_ms
-        FROM mastra_threads WHERE id = $1 FOR SHARE"#)
+        FROM scarlett_threads WHERE id = $1 FOR SHARE"#)
         .bind(thread).bind(resource).fetch_optional(conn).await.map(|row| row.map(ThreadRow::from))
 }
 
@@ -46,7 +46,7 @@ pub(super) async fn latest_thread(
 ) -> Result<Option<ThreadRow>, sqlx::Error> {
     sqlx::query_as::<_, StoredThread>(r#"SELECT id, "resourceId" AS resource_id, metadata,
         CAST(EXTRACT(EPOCH FROM date_trunc('milliseconds', COALESCE("updatedAtZ", "updatedAt" AT TIME ZONE 'UTC'))) * 1000 AS bigint) AS updated_at_ms
-        FROM mastra_threads WHERE "resourceId" = $1
+        FROM scarlett_threads WHERE "resourceId" = $1
         AND COALESCE(metadata, '{}'::jsonb) @> $2::jsonb
         AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
         ORDER BY "updatedAt" DESC, id DESC LIMIT 1 FOR SHARE"#)
@@ -61,7 +61,7 @@ pub(super) async fn insert_thread(
 ) -> Result<String, CreateError> {
     let inserted = sqlx::query_scalar::<_, String>(r#"WITH stamp AS (
         SELECT date_trunc('milliseconds', clock_timestamp()) AS at
-    ) INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+    ) INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
         SELECT COALESCE($1, gen_random_uuid()::text), $2, '', $3, at AT TIME ZONE 'UTC', at AT TIME ZONE 'UTC', at, at
         FROM stamp ON CONFLICT (id) DO NOTHING RETURNING id"#)
         .bind(thread).bind(resource).bind(Value::Object(metadata)).fetch_optional(&mut *conn).await?;

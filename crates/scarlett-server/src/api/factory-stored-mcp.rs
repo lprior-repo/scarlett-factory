@@ -39,7 +39,7 @@ fn resolved_status_query(uri: &axum::http::Uri) -> Result<String, String> {
 }
 
 async fn resolved_mcp(pool: &PgPool, id: &str, status: &str) -> Result<Option<Value>, sqlx::Error> {
-    let row = sqlx::query("SELECT to_jsonb(c) AS parent,to_jsonb(v) AS version FROM mastra_mcp_clients c LEFT JOIN mastra_mcp_client_versions v ON v.id=CASE WHEN $2='draft' THEN (SELECT x.id FROM mastra_mcp_client_versions x WHERE x.\"mcpClientId\"=c.id ORDER BY x.\"versionNumber\" DESC LIMIT 1) ELSE COALESCE(c.\"activeVersionId\",(SELECT x.id FROM mastra_mcp_client_versions x WHERE x.\"mcpClientId\"=c.id ORDER BY x.\"versionNumber\" DESC LIMIT 1)) END WHERE c.id=$1")
+    let row = sqlx::query("SELECT to_jsonb(c) AS parent,to_jsonb(v) AS version FROM scarlett_mcp_clients c LEFT JOIN scarlett_mcp_client_versions v ON v.id=CASE WHEN $2='draft' THEN (SELECT x.id FROM scarlett_mcp_client_versions x WHERE x.\"mcpClientId\"=c.id ORDER BY x.\"versionNumber\" DESC LIMIT 1) ELSE COALESCE(c.\"activeVersionId\",(SELECT x.id FROM scarlett_mcp_client_versions x WHERE x.\"mcpClientId\"=c.id ORDER BY x.\"versionNumber\" DESC LIMIT 1)) END WHERE c.id=$1")
         .bind(id).bind(status).fetch_optional(pool).await?;
     Ok(row.map(|row| {
         let mut parent = value(&row, "parent");
@@ -58,17 +58,34 @@ async fn create_mcp_version(
     config: &Value,
     changed: Value,
     message: Option<&str>,
-) -> Result<Value, sqlx::Error> {
-    let row = sqlx::query("INSERT INTO mastra_mcp_client_versions (id,\"mcpClientId\",\"versionNumber\",name,description,servers,\"changedFields\",\"changeMessage\",\"createdAt\") VALUES (gen_random_uuid()::text,$1,COALESCE((SELECT MAX(\"versionNumber\")+1 FROM mastra_mcp_client_versions WHERE \"mcpClientId\"=$1),1),COALESCE($2::jsonb->>'name',''),$2::jsonb->>'description',COALESCE($2::jsonb->'servers','{}'::jsonb),$3,$4,now()) RETURNING to_jsonb(mastra_mcp_client_versions.*) AS record")
-        .bind(id).bind(config).bind(changed).bind(message).fetch_one(pool).await?;
-    Ok(response_version(
+) -> Result<Option<Value>, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let parent = sqlx::query_scalar::<_, String>(
+        "SELECT id FROM scarlett_mcp_clients WHERE id=$1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    if parent.is_none() {
+        transaction.rollback().await?;
+        return Ok(None);
+    }
+    let row = sqlx::query("INSERT INTO scarlett_mcp_client_versions (id,\"mcpClientId\",\"versionNumber\",name,description,servers,\"changedFields\",\"changeMessage\",\"createdAt\") VALUES (gen_random_uuid()::text,$1,COALESCE((SELECT MAX(\"versionNumber\")+1 FROM scarlett_mcp_client_versions WHERE \"mcpClientId\"=$1),1),COALESCE($2::jsonb->>'name',''),$2::jsonb->>'description',COALESCE($2::jsonb->'servers','{}'::jsonb),$3,$4,now()) RETURNING to_jsonb(scarlett_mcp_client_versions.*) AS record")
+        .bind(id)
+        .bind(config)
+        .bind(changed)
+        .bind(message)
+        .fetch_one(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+    Ok(Some(response_version(
         value(&row, "record"),
         &["description", "changedFields", "changeMessage"],
-    ))
+    )))
 }
 
 async fn latest_mcp_version(pool: &PgPool, id: &str) -> Result<Option<Value>, sqlx::Error> {
-    let row = sqlx::query("SELECT to_jsonb(v) AS record FROM mastra_mcp_client_versions v WHERE v.\"mcpClientId\"=$1 ORDER BY v.\"versionNumber\" DESC LIMIT 1")
+    let row = sqlx::query("SELECT to_jsonb(v) AS record FROM scarlett_mcp_client_versions v WHERE v.\"mcpClientId\"=$1 ORDER BY v.\"versionNumber\" DESC LIMIT 1")
         .bind(id)
         .fetch_optional(pool)
         .await?;
@@ -81,7 +98,7 @@ async fn latest_mcp_version(pool: &PgPool, id: &str) -> Result<Option<Value>, sq
 }
 
 async fn list_versions_mcp(pool: &PgPool, id: &str) -> Result<Vec<Value>, sqlx::Error> {
-    let rows = sqlx::query("SELECT to_jsonb(v) AS record FROM mastra_mcp_client_versions v WHERE v.\"mcpClientId\"=$1 ORDER BY v.\"versionNumber\" DESC")
+    let rows = sqlx::query("SELECT to_jsonb(v) AS record FROM scarlett_mcp_client_versions v WHERE v.\"mcpClientId\"=$1 ORDER BY v.\"versionNumber\" DESC")
         .bind(id).fetch_all(pool).await?;
     Ok(rows
         .into_iter()
@@ -103,7 +120,7 @@ async fn collection_mcp(pool: &PgPool, uri: &axum::http::Uri, headers: &HeaderMa
     let (order_column, direction) = collection_order(uri);
     let (page, per_page) = pagination(uri);
     let sql = format!(
-        "SELECT to_jsonb(c) AS parent,to_jsonb(v) AS version FROM mastra_mcp_clients c LEFT JOIN mastra_mcp_client_versions v ON v.id=CASE WHEN $1='draft' THEN (SELECT x.id FROM mastra_mcp_client_versions x WHERE x.\"mcpClientId\"=c.id ORDER BY x.\"versionNumber\" DESC LIMIT 1) ELSE COALESCE(c.\"activeVersionId\",(SELECT x.id FROM mastra_mcp_client_versions x WHERE x.\"mcpClientId\"=c.id ORDER BY x.\"versionNumber\" DESC LIMIT 1)) END WHERE c.status=$1 AND (NOT $2::boolean OR c.\"authorId\"=$3) AND ($4::jsonb IS NULL OR c.metadata @> $4) ORDER BY c.\"{order_column}\" {direction} OFFSET $5 LIMIT $6"
+        "SELECT to_jsonb(c) AS parent,to_jsonb(v) AS version FROM scarlett_mcp_clients c LEFT JOIN scarlett_mcp_client_versions v ON v.id=CASE WHEN $1='draft' THEN (SELECT x.id FROM scarlett_mcp_client_versions x WHERE x.\"mcpClientId\"=c.id ORDER BY x.\"versionNumber\" DESC LIMIT 1) ELSE COALESCE(c.\"activeVersionId\",(SELECT x.id FROM scarlett_mcp_client_versions x WHERE x.\"mcpClientId\"=c.id ORDER BY x.\"versionNumber\" DESC LIMIT 1)) END WHERE c.status=$1 AND (NOT $2::boolean OR c.\"authorId\"=$3) AND ($4::jsonb IS NULL OR c.metadata @> $4) ORDER BY c.\"{order_column}\" {direction} OFFSET $5 LIMIT $6"
     );
     let rows = match sqlx::query(&sql)
         .bind(&status)
@@ -125,7 +142,7 @@ async fn collection_mcp(pool: &PgPool, uri: &axum::http::Uri, headers: &HeaderMa
         }
     };
     let total = match sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM mastra_mcp_clients WHERE status=$1 AND (NOT $2::boolean OR \"authorId\"=$3) AND ($4::jsonb IS NULL OR metadata @> $4)",
+        "SELECT COUNT(*) FROM scarlett_mcp_clients WHERE status=$1 AND (NOT $2::boolean OR \"authorId\"=$3) AND ($4::jsonb IS NULL OR metadata @> $4)",
     )
     .bind(&status)
     .bind(author_filter_present)
@@ -200,7 +217,7 @@ async fn create_mcp(pool: &PgPool, request: Request, headers: &HeaderMap) -> Res
         );
     }
     let exists = match sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM mastra_mcp_clients WHERE id=$1)",
+        "SELECT EXISTS(SELECT 1 FROM scarlett_mcp_clients WHERE id=$1)",
     )
     .bind(&id)
     .fetch_one(pool)
@@ -222,7 +239,7 @@ async fn create_mcp(pool: &PgPool, request: Request, headers: &HeaderMap) -> Res
             headers,
         );
     }
-    let parent = sqlx::query("INSERT INTO mastra_mcp_clients (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\") VALUES ($1,'draft',$2,$3,now(),now()) RETURNING to_jsonb(mastra_mcp_clients.*) AS record")
+    let parent = sqlx::query("INSERT INTO scarlett_mcp_clients (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\") VALUES ($1,'draft',$2,$3,now(),now()) RETURNING to_jsonb(scarlett_mcp_clients.*) AS record")
         .bind(&id).bind(config.get("authorId").and_then(Value::as_str)).bind(config.get("metadata").cloned()).fetch_one(pool).await;
     if parent.is_err() {
         return err(
@@ -232,15 +249,22 @@ async fn create_mcp(pool: &PgPool, request: Request, headers: &HeaderMap) -> Res
         );
     }
     let changed = json!(["name", "description", "servers"]);
-    if create_mcp_version(pool, &id, &config, changed, Some("Initial version"))
-        .await
-        .is_err()
-    {
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        );
+    match create_mcp_version(pool, &id, &config, changed, Some("Initial version")).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return err(
+                StatusCode::NOT_FOUND,
+                format!("Stored MCP client with id {id} not found"),
+                headers,
+            );
+        }
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     }
     match resolved_mcp(pool, &id, "draft").await {
         Ok(Some(client)) => native_json(StatusCode::OK, client, headers),
@@ -297,18 +321,25 @@ async fn update_mcp(pool: &PgPool, id: &str, request: Request, headers: &HeaderM
     let resolved_metadata = resolve_metadata_patch(&current, &changes);
     if !changed_fields.is_empty() {
         let changed = serde_json::to_value(&changed_fields).unwrap_or_else(|_| json!([]));
-        if create_mcp_version(pool, id, &config, changed, Some("Auto-saved after edit"))
-            .await
-            .is_err()
-        {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
+        match create_mcp_version(pool, id, &config, changed, Some("Auto-saved after edit")).await {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return err(
+                    StatusCode::NOT_FOUND,
+                    format!("Stored MCP client with id {id} not found"),
+                    headers,
+                );
+            }
+            Err(_) => {
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    headers,
+                );
+            }
         }
     }
-    if sqlx::query("UPDATE mastra_mcp_clients SET \"authorId\"=COALESCE($2,\"authorId\"),metadata=COALESCE($3,metadata),\"updatedAt\"=now() WHERE id=$1").bind(id).bind(changes.get("authorId").and_then(Value::as_str)).bind(resolved_metadata.as_ref()).execute(pool).await.is_err() { return err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers); }
+    if sqlx::query("UPDATE scarlett_mcp_clients SET \"authorId\"=COALESCE($2,\"authorId\"),metadata=COALESCE($3,metadata),\"updatedAt\"=now() WHERE id=$1").bind(id).bind(changes.get("authorId").and_then(Value::as_str)).bind(resolved_metadata.as_ref()).execute(pool).await.is_err() { return err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers); }
     match resolved_mcp(pool, id, "draft").await {
         Ok(Some(value)) => native_json(StatusCode::OK, value, headers),
         Ok(None) => err(
@@ -325,24 +356,43 @@ async fn update_mcp(pool: &PgPool, id: &str, request: Request, headers: &HeaderM
 }
 
 async fn delete_mcp(pool: &PgPool, id: &str, headers: &HeaderMap) -> Response {
-    let result = async {
-        sqlx::query("DELETE FROM mastra_mcp_client_versions WHERE \"mcpClientId\"=$1")
+    let result: Result<bool, sqlx::Error> = async {
+        let mut transaction = pool.begin().await?;
+        let parent = sqlx::query_scalar::<_, String>(
+            "SELECT id FROM scarlett_mcp_clients WHERE id=$1 FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        if parent.is_none() {
+            transaction.rollback().await?;
+            return Ok(false);
+        }
+        sqlx::query("DELETE FROM scarlett_mcp_client_versions WHERE \"mcpClientId\"=$1")
             .bind(id)
-            .execute(pool)
+            .execute(&mut *transaction)
             .await?;
-        sqlx::query("DELETE FROM mastra_mcp_clients WHERE id=$1")
+        let deleted = sqlx::query("DELETE FROM scarlett_mcp_clients WHERE id=$1")
             .bind(id)
-            .execute(pool)
-            .await
+            .execute(&mut *transaction)
+            .await?
+            .rows_affected()
+            > 0;
+        if !deleted {
+            transaction.rollback().await?;
+            return Ok(false);
+        }
+        transaction.commit().await?;
+        Ok(true)
     }
     .await;
     match result {
-        Ok(result) if result.rows_affected() > 0 => native_json(
+        Ok(true) => native_json(
             StatusCode::OK,
             json!({"success":true,"message":format!("MCP client {id} deleted successfully")}),
             headers,
         ),
-        Ok(_) => err(
+        Ok(false) => err(
             StatusCode::NOT_FOUND,
             format!("Stored MCP client with id {id} not found"),
             headers,
@@ -369,27 +419,35 @@ async fn mcp_versions(
         && method == Method::GET
     {
         if let Some(body) =
-            crate::units::factory_mastra_api_stored_resources::compare_query_validation(
+            crate::units::factory_scarlett_api_stored_resources::compare_query_validation(
                 request.uri().query(),
             )
         {
             return native_json(StatusCode::BAD_REQUEST, body, headers);
         }
     }
-    if !matches!(
-        sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM mastra_mcp_clients WHERE id=$1)"
-        )
-        .bind(id)
-        .fetch_one(pool)
-        .await,
-        Ok(true)
-    ) {
-        return err(
-            StatusCode::NOT_FOUND,
-            format!("Stored MCP client with id {id} not found"),
-            headers,
-        );
+    match sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM scarlett_mcp_clients WHERE id=$1)",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            return err(
+                StatusCode::NOT_FOUND,
+                format!("Stored MCP client with id {id} not found"),
+                headers,
+            );
+        }
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     }
     if segments.len() == 2 && segments[1] == "versions" && method == Method::GET {
         let uri = request.uri().clone();
@@ -514,7 +572,14 @@ async fn mcp_versions(
         )
         .await
         {
-            Ok(value) => value,
+            Ok(Some(value)) => value,
+            Ok(None) => {
+                return err(
+                    StatusCode::NOT_FOUND,
+                    format!("Stored MCP client with id {id} not found"),
+                    headers,
+                );
+            }
             Err(_) => {
                 return err(
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -526,36 +591,79 @@ async fn mcp_versions(
         return native_json(StatusCode::OK, version, headers);
     }
     if segments.len() == 3 && segments[1] == "versions" && method == Method::DELETE {
+        enum DeleteVersionOutcome {
+            ParentMissing,
+            VersionMissing,
+            Active,
+            Deleted(Value),
+        }
+
         let version_id = segments[2];
-        let Some(version)= (match version_record(pool,"SELECT to_jsonb(v) AS record FROM mastra_mcp_client_versions v WHERE v.\"mcpClientId\"=$1 AND v.id=$2",id,version_id).await { Ok(value)=>value,Err(_)=>return err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers) }) else { return err(StatusCode::NOT_FOUND,format!("Version with id {version_id} not found"),headers); };
-        let active = sqlx::query_scalar::<_, bool>(
-            "SELECT \"activeVersionId\"=$2 FROM mastra_mcp_clients WHERE id=$1",
-        )
-        .bind(id)
-        .bind(version_id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or(false);
-        if active {
-            return err(
+        let result: Result<DeleteVersionOutcome, sqlx::Error> = async {
+            let mut transaction = pool.begin().await?;
+            let parent = sqlx::query_scalar::<_, String>(
+                "SELECT id FROM scarlett_mcp_clients WHERE id=$1 FOR UPDATE",
+            )
+            .bind(id)
+            .fetch_optional(&mut *transaction)
+            .await?;
+            if parent.is_none() {
+                transaction.rollback().await?;
+                return Ok(DeleteVersionOutcome::ParentMissing);
+            }
+            let version = sqlx::query(
+                "SELECT to_jsonb(v) AS record FROM scarlett_mcp_client_versions v WHERE v.\"mcpClientId\"=$1 AND v.id=$2",
+            )
+            .bind(id)
+            .bind(version_id)
+            .fetch_optional(&mut *transaction)
+            .await?
+            .map(|row| value(&row, "record"));
+            let Some(version) = version else {
+                transaction.rollback().await?;
+                return Ok(DeleteVersionOutcome::VersionMissing);
+            };
+            let active = sqlx::query_scalar::<_, bool>(
+                "SELECT COALESCE(\"activeVersionId\"=$2, false) FROM scarlett_mcp_clients WHERE id=$1",
+            )
+            .bind(id)
+            .bind(version_id)
+            .fetch_one(&mut *transaction)
+            .await?;
+            if active {
+                transaction.rollback().await?;
+                return Ok(DeleteVersionOutcome::Active);
+            }
+            sqlx::query(
+                "DELETE FROM scarlett_mcp_client_versions WHERE \"mcpClientId\"=$1 AND id=$2",
+            )
+            .bind(id)
+            .bind(version_id)
+            .execute(&mut *transaction)
+            .await?;
+            transaction.commit().await?;
+            Ok(DeleteVersionOutcome::Deleted(version))
+        }
+        .await;
+        return match result {
+            Ok(DeleteVersionOutcome::Deleted(version)) => native_json(
+                StatusCode::OK,
+                json!({"success":true,"message":format!("Version {} deleted successfully",version.get("versionNumber").and_then(Value::as_i64).unwrap_or_default())}),
+                headers,
+            ),
+            Ok(DeleteVersionOutcome::Active) => err(
                 StatusCode::BAD_REQUEST,
                 "Cannot delete the active version. Activate a different version first.",
                 headers,
-            );
-        }
-        let result = sqlx::query(
-            "DELETE FROM mastra_mcp_client_versions WHERE \"mcpClientId\"=$1 AND id=$2",
-        )
-        .bind(id)
-        .bind(version_id)
-        .execute(pool)
-        .await;
-        return match result {
-            Ok(_) => native_json(
-                StatusCode::OK,
-                json!({"success":true,"message":format!("Version {} deleted successfully",version.get("versionNumber").and_then(Value::as_i64).unwrap_or_default())}),
+            ),
+            Ok(DeleteVersionOutcome::ParentMissing) => err(
+                StatusCode::NOT_FOUND,
+                format!("Stored MCP client with id {id} not found"),
+                headers,
+            ),
+            Ok(DeleteVersionOutcome::VersionMissing) => err(
+                StatusCode::NOT_FOUND,
+                format!("Version with id {version_id} not found"),
                 headers,
             ),
             Err(_) => err(
@@ -571,15 +679,68 @@ async fn mcp_versions(
         && method == Method::POST
     {
         let version_id = segments[2];
-        let Some(version)= (match version_record(pool,"SELECT to_jsonb(v) AS record FROM mastra_mcp_client_versions v WHERE v.\"mcpClientId\"=$1 AND v.id=$2",id,version_id).await { Ok(value)=>value,Err(_)=>return err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers) }) else { return err(StatusCode::NOT_FOUND,format!("Version with id {version_id} not found for MCP client {id}"),headers); };
         if segments[3] == "activate" {
-            if sqlx::query("UPDATE mastra_mcp_clients SET status='published',\"activeVersionId\"=$2,\"updatedAt\"=now() WHERE id=$1").bind(id).bind(version_id).execute(pool).await.is_err() { return err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers); }
+            let activation: Result<Option<Value>, sqlx::Error> = async {
+                let mut transaction = pool.begin().await?;
+                sqlx::query_scalar::<_, String>(
+                    "SELECT id FROM scarlett_mcp_clients WHERE id=$1 FOR UPDATE",
+                )
+                .bind(id)
+                .fetch_optional(&mut *transaction)
+                .await?
+                .ok_or(sqlx::Error::RowNotFound)?;
+                let version = sqlx::query(
+                    "SELECT to_jsonb(v) AS record FROM scarlett_mcp_client_versions v WHERE v.\"mcpClientId\"=$1 AND v.id=$2",
+                )
+                .bind(id)
+                .bind(version_id)
+                .fetch_optional(&mut *transaction)
+                .await?
+                .map(|row| value(&row, "record"));
+                let Some(version) = version else {
+                    transaction.rollback().await?;
+                    return Ok(None);
+                };
+                sqlx::query("UPDATE scarlett_mcp_clients SET status='published',\"activeVersionId\"=$2,\"updatedAt\"=now() WHERE id=$1")
+                    .bind(id)
+                    .bind(version_id)
+                    .execute(&mut *transaction)
+                    .await?;
+                transaction.commit().await?;
+                Ok(Some(version))
+            }
+            .await;
+            let version = match activation {
+                Ok(Some(version)) => version,
+                Ok(None) => {
+                    return err(
+                        StatusCode::NOT_FOUND,
+                        format!("Version with id {version_id} not found for MCP client {id}"),
+                        headers,
+                    );
+                }
+                Err(sqlx::Error::RowNotFound) => {
+                    return err(
+                        StatusCode::NOT_FOUND,
+                        format!("Stored MCP client with id {id} not found"),
+                        headers,
+                    );
+                }
+                Err(_) => {
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Internal Server Error",
+                        headers,
+                    );
+                }
+            };
             return native_json(
                 StatusCode::OK,
                 json!({"success":true,"message":format!("Version {} is now active",version.get("versionNumber").and_then(Value::as_i64).unwrap_or_default()),"activeVersionId":version_id}),
                 headers,
             );
         }
+        let Some(version)= (match version_record(pool,"SELECT to_jsonb(v) AS record FROM scarlett_mcp_client_versions v WHERE v.\"mcpClientId\"=$1 AND v.id=$2",id,version_id).await { Ok(value)=>value,Err(_)=>return err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers) }) else { return err(StatusCode::NOT_FOUND,format!("Version with id {version_id} not found for MCP client {id}"),headers); };
         let mut config = obj();
         for field in ["name", "description", "servers"] {
             if let Some(value) = version.get(field) {
@@ -614,7 +775,12 @@ async fn mcp_versions(
         );
         let changed = serde_json::to_value(changed).unwrap_or_else(|_| json!([]));
         return match create_mcp_version(pool, id, &config, changed, Some(&message)).await {
-            Ok(value) => native_json(StatusCode::OK, value, headers),
+            Ok(Some(value)) => native_json(StatusCode::OK, value, headers),
+            Ok(None) => err(
+                StatusCode::NOT_FOUND,
+                format!("Stored MCP client with id {id} not found"),
+                headers,
+            ),
             Err(_) => err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal Server Error",
@@ -623,7 +789,7 @@ async fn mcp_versions(
         };
     }
     if segments.len() == 3 && segments[1] == "versions" && method == Method::GET {
-        return match version_record(pool,"SELECT to_jsonb(v) AS record FROM mastra_mcp_client_versions v WHERE v.\"mcpClientId\"=$1 AND v.id=$2",id,segments[2]).await { Ok(Some(value))=>native_json(StatusCode::OK,response_version(value,&["description","changedFields","changeMessage"]),headers),Ok(None)=>err(StatusCode::NOT_FOUND,format!("Version with id {} not found",segments[2]),headers),Err(_)=>err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers) };
+        return match version_record(pool,"SELECT to_jsonb(v) AS record FROM scarlett_mcp_client_versions v WHERE v.\"mcpClientId\"=$1 AND v.id=$2",id,segments[2]).await { Ok(Some(value))=>native_json(StatusCode::OK,response_version(value,&["description","changedFields","changeMessage"]),headers),Ok(None)=>err(StatusCode::NOT_FOUND,format!("Version with id {} not found",segments[2]),headers),Err(_)=>err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers) };
     }
     err(StatusCode::NOT_FOUND, "Not Found", headers)
 }

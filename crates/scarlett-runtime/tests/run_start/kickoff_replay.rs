@@ -38,6 +38,7 @@ struct ReplayHost {
     stop_requested: bool,
     consume_error: Option<String>,
     trace: Vec<Value>,
+    record_start_ids: Vec<String>,
 }
 
 impl ReplayHost {
@@ -59,6 +60,7 @@ impl ReplayHost {
             stop_requested: input["stopRequested"].as_bool().unwrap_or(false),
             trace: Vec::new(),
             consume_error: None,
+            record_start_ids: Vec::new(),
         }
     }
 }
@@ -287,9 +289,23 @@ fn replay(case: &Value) -> Result<(), String> {
         &mut watch,
         &record,
         &request_context(&input["context"]),
-        async |_: &mut ReplayHost, _: &RunWatch, _: &str| Ok(()),
+        async |host: &mut ReplayHost, _: &RunWatch, kickoff_id: &str| {
+            host.record_start_ids.push(kickoff_id.to_owned());
+            Ok(())
+        },
     ));
     run_watch::close(&mut host, &mut watch);
+    let expected_record_start_ids = if settled.is_ok() {
+        vec![format!("factory-kickoff:k1:{attempts}")]
+    } else {
+        Vec::new()
+    };
+    if host.record_start_ids != expected_record_start_ids {
+        return Err(format!(
+            "expected record_start kickoff ids {expected_record_start_ids:?}, got {:?}",
+            host.record_start_ids
+        ));
+    }
     let result = settled.and_then(|settled| settled);
     let actual = json!({"trace": host.trace, "outcome": outcome(result, attempts)?});
     let expected = json!({"trace": case["trace"], "outcome": case["outcome"]});

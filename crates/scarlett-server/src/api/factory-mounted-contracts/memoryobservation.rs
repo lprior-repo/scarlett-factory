@@ -2,7 +2,7 @@ use super::*;
 
 async fn seed_thread(pool: &sqlx::PgPool, id: &str, resource_id: &str) -> TestResult {
     sqlx::query(
-        r#"INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
            VALUES ($1, $2, $3, '{}'::jsonb, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"#,
     )
     .bind(id)
@@ -25,7 +25,7 @@ async fn seed_message(
         "parts": [{"type": "text", "text": content}]
     });
     sqlx::query(
-        r#"INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+        r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
            VALUES ($1, $2, $3, 'user', 'v2', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', $4)"#,
     )
     .bind(id)
@@ -45,7 +45,7 @@ async fn seed_observation(
     observations: &str,
 ) -> TestResult {
     sqlx::query(
-        r#"INSERT INTO mastra_observational_memory
+        r#"INSERT INTO scarlett_observational_memory
            (id, "lookupKey", scope, "resourceId", "threadId", "activeObservations", "activeObservationsPendingUpdate",
             "originType", config, "generationCount", "pendingMessageTokens", "totalTokensObserved",
             "observationTokenCount", "isObserving", "isReflecting", "isBufferingObservation",
@@ -162,7 +162,7 @@ async fn mounted_memory_search_uses_only_first_text_part_as_searchable_content()
         "content": "Primary searchable phrase Secondary searchable phrase"
     });
     sqlx::query(
-        r#"INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+        r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
            VALUES ($1, $2, $3, 'user', 'v2', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', $4)"#,
     )
     .bind("memory-search-parts-message")

@@ -12,7 +12,7 @@ async fn stored_scorer_detail_resolves_latest_without_publishing_it_in_the_list(
         "name":"Mounted scorer",
         "description":"Original description",
         "type":"llm-judge",
-        "model":{"provider":"mastra","name":"openai/fixture-judge"},
+        "model":{"provider":"scarlett","name":"openai/fixture-judge"},
         "instructions":"Use the original rubric.",
         "scoreRange":{"min":0,"max":1},
         "metadata":{"origin":"mounted-contract"}
@@ -95,10 +95,21 @@ async fn stored_scorer_detail_resolves_latest_without_publishing_it_in_the_list(
     assert_eq!(updated["instructions"], "Use the revised rubric.");
     assert_eq!(
         updated["model"],
-        json!({"provider":"mastra","name":"openai/fixture-judge"})
+        json!({"provider":"scarlett","name":"openai/fixture-judge"})
     );
     assert_eq!(updated["scoreRange"], json!({"min":0,"max":1}));
     assert_eq!(updated["metadata"]["origin"], "mounted-contract");
+    let versions_path = "/api/stored/scorers/mounted-stored-scorer/versions";
+    let (status, versions) = send(&router, Method::GET, versions_path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{versions}");
+    let latest_version = versions["versions"]
+        .as_array()
+        .and_then(|versions| versions.first())
+        .ok_or("missing updated scorer version")?;
+    assert_eq!(
+        latest_version["changedFields"],
+        json!(["description", "instructions"])
+    );
     assert_eq!(updated["metadata"]["reviewed"], true);
 
     let (status, reloaded) = send(

@@ -18,6 +18,7 @@ pub enum ResolveError {
     InvalidSandboxProvider,
     MissingAccessToken,
     MissingProjectId,
+    MissingWorkspaceProxyUrl,
 }
 
 impl ResolveError {
@@ -28,6 +29,7 @@ impl ResolveError {
             }
             Self::MissingAccessToken => "accessToken is required",
             Self::MissingProjectId => "projectId is required",
+            Self::MissingWorkspaceProxyUrl => "workspaceProxyUrl is required",
         }
     }
 }
@@ -47,7 +49,6 @@ pub struct Environment<'a> {
     pub platform_secret_key: Option<&'a str>,
     pub project_id: Option<&'a str>,
     pub workspace_proxy_url: Option<&'a str>,
-    pub platform_region: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
@@ -109,7 +110,7 @@ pub fn resolve_platform_options<'a>(
         options.project_id.or(environment.project_id),
         ResolveError::MissingProjectId,
     )?;
-    let proxy_url = resolve_proxy_url(environment);
+    let proxy_url = resolve_proxy_url(environment)?;
     let acting_user_id = options
         .acting_user_id
         .map(js_trim)
@@ -131,20 +132,13 @@ fn require_option(value: Option<&str>, error: ResolveError) -> Result<&str, Reso
     value.filter(|value| !value.is_empty()).ok_or(error)
 }
 
-fn resolve_proxy_url(environment: Environment<'_>) -> &str {
-    let override_url = environment
+fn resolve_proxy_url(environment: Environment<'_>) -> Result<&str, ResolveError> {
+    let proxy_url = environment
         .workspace_proxy_url
         .map(js_trim)
-        .filter(|value| !value.is_empty());
-    let base = override_url.map_or_else(
-        || match environment.platform_region.map(js_trim) {
-            Some(region) if region.eq_ignore_ascii_case("us") => "https://workspaces.us.mastra.ai",
-            Some(region) if region.eq_ignore_ascii_case("eu") => "https://workspaces.eu.mastra.ai",
-            _ => "https://workspaces.mastra.ai",
-        },
-        |value| value,
-    );
-    base.strip_suffix('/').map_or(base, |value| value)
+        .filter(|value| !value.is_empty())
+        .ok_or(ResolveError::MissingWorkspaceProxyUrl)?;
+    Ok(proxy_url.strip_suffix('/').map_or(proxy_url, |value| value))
 }
 
 #[cfg(test)]
@@ -182,7 +176,6 @@ mod tests {
                 platform_access_token: Some("env-token"),
                 project_id: Some("env-project"),
                 workspace_proxy_url: Some(" https://override.example/// "),
-                platform_region: Some("EU"),
                 ..Environment::default()
             },
         );
@@ -205,7 +198,7 @@ mod tests {
                 platform_secret_key: Some(" secret "),
                 project_id: Some("project"),
                 sandbox_provider: Some(" railway "),
-                platform_region: Some(" us "),
+                workspace_proxy_url: Some(" https://operator.workspace.example/ "),
                 ..Environment::default()
             },
         );
@@ -216,7 +209,7 @@ mod tests {
                 resolved.sandbox_provider
             )) == Ok((
                 "secret",
-                "https://workspaces.us.mastra.ai",
+                "https://operator.workspace.example",
                 SandboxProvider::Railway
             ))
         );
@@ -252,7 +245,39 @@ mod tests {
     }
 
     #[test]
-    fn proxy_region_and_optional_identity_match_pinned_defaults() {
+    fn missing_proxy_endpoint_fails_closed() {
+        let result = resolve_platform_options(
+            PlatformOptionsInput {
+                access_token: Some("t"),
+                project_id: Some("p"),
+                ..PlatformOptionsInput::default()
+            },
+            Environment::default(),
+        );
+        assert!(matches!(
+            result,
+            Err(ResolveError::MissingWorkspaceProxyUrl)
+        ));
+
+        let blank_endpoint = resolve_platform_options(
+            PlatformOptionsInput {
+                access_token: Some("t"),
+                project_id: Some("p"),
+                ..PlatformOptionsInput::default()
+            },
+            Environment {
+                workspace_proxy_url: Some(" \t "),
+                ..Environment::default()
+            },
+        );
+        assert!(matches!(
+            blank_endpoint,
+            Err(ResolveError::MissingWorkspaceProxyUrl)
+        ));
+    }
+
+    #[test]
+    fn explicit_native_proxy_endpoint_and_optional_identity_are_preserved() {
         let result = resolve_platform_options(
             PlatformOptionsInput {
                 access_token: Some("t"),
@@ -263,7 +288,7 @@ mod tests {
                 ..PlatformOptionsInput::default()
             },
             Environment {
-                platform_region: Some("eu"),
+                workspace_proxy_url: Some(" https://workspace.operator.example/api/// "),
                 ..Environment::default()
             },
         );
@@ -275,7 +300,7 @@ mod tests {
                 resolved.thread_id
             )) == Ok((
                 Some("user-1"),
-                "https://workspaces.eu.mastra.ai",
+                "https://workspace.operator.example/api//",
                 Some("s"),
                 Some("th")
             ))

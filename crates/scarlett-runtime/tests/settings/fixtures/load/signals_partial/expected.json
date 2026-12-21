@@ -56,7 +56,6 @@
     "customProviders": [],
     "modelUseCounts": {},
     "updateDismissedVersion": null,
-    "memoryGateway": {},
     "browser": {
       "enabled": false,
       "provider": "stagehand",

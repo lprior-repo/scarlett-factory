@@ -7,6 +7,7 @@ async fn mounted_stored_mcp_version_get_returns_updated_persisted_version_only_f
     let router = router_for(&fx).await?;
     let first_id = "mcp-version-get-owner";
     let second_id = "mcp-version-get-other";
+    let mut initial_version_id = None;
 
     for (id, name, url) in [
         (first_id, "Initial owner config", "http://127.0.0.1:43131"),
@@ -26,7 +27,16 @@ async fn mounted_stored_mcp_version_get_returns_updated_persisted_version_only_f
         .await?;
         assert_eq!(status, StatusCode::OK, "{created}");
         assert_eq!(created["id"], id);
+        if id == first_id {
+            initial_version_id = Some(
+                created["resolvedVersionId"]
+                    .as_str()
+                    .ok_or("initial create did not expose its persisted version id")?
+                    .to_owned(),
+            );
+        }
     }
+    let initial_version_id = initial_version_id.ok_or("owner MCP client was not created")?;
 
     let base = format!("/api/stored/mcp-clients/{first_id}");
     let (status, updated) = send(
@@ -46,6 +56,19 @@ async fn mounted_stored_mcp_version_get_returns_updated_persisted_version_only_f
         .ok_or("PATCH did not expose its persisted version id")?
         .to_owned();
 
+    let initial_detail_path = format!("{base}/versions/{initial_version_id}");
+    let (status, initial_detail) = send(&router, Method::GET, &initial_detail_path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{initial_detail}");
+    assert_eq!(initial_detail["id"], initial_version_id);
+    assert_eq!(initial_detail["mcpClientId"], first_id);
+    assert_eq!(initial_detail["versionNumber"], 1);
+    assert_eq!(initial_detail["name"], "Initial owner config");
+    assert_eq!(initial_detail["description"], "Created snapshot");
+    assert_eq!(
+        initial_detail["servers"]["local"]["url"],
+        "http://127.0.0.1:43131"
+    );
+
     let detail_path = format!("{base}/versions/{version_id}");
     let (status, detail) = send(&router, Method::GET, &detail_path, None).await?;
     assert_eq!(status, StatusCode::OK, "{detail}");
@@ -62,7 +85,7 @@ async fn mounted_stored_mcp_version_get_returns_updated_persisted_version_only_f
     assert_eq!(detail["changeMessage"], "Auto-saved after edit");
 
     let persisted: Value = sqlx::query_scalar(
-        "SELECT to_jsonb(v) FROM mastra_mcp_client_versions v WHERE v.id=$1 AND v.\"mcpClientId\"=$2",
+        "SELECT to_jsonb(v) FROM scarlett_mcp_client_versions v WHERE v.id=$1 AND v.\"mcpClientId\"=$2",
     )
     .bind(&version_id)
     .bind(first_id)

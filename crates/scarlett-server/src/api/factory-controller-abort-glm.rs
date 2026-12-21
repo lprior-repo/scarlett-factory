@@ -12,9 +12,9 @@ use super::{
 };
 use crate::units::hono_decode_component;
 
-const THREAD_RESOURCE_SQL: &str = r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1"#;
+const THREAD_RESOURCE_SQL: &str = r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#;
 
-const SCOPED_THREAD_SQL: &str = r#"SELECT 1 FROM mastra_threads WHERE "resourceId" = $1
+const SCOPED_THREAD_SQL: &str = r#"SELECT 1 FROM scarlett_threads WHERE "resourceId" = $1
     AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
     LIMIT 1"#;
 
@@ -25,6 +25,7 @@ pub(super) async fn handle(
     session_id: &str,
     body: Body,
     headers: &HeaderMap,
+    runtime: Option<&super::TurnRuntime>,
 ) -> Response {
     let controller_id = hono_decode_component(controller_id);
     let session_id = hono_decode_component(session_id);
@@ -39,7 +40,14 @@ pub(super) async fn handle(
         );
     }
     match resumable(registry, &storage.pool, &session_id).await {
-        Ok(true) => native_json(StatusCode::OK, json!({"ok": true}), headers),
+        Ok(true) => {
+            if let Some(runtime) = runtime
+                && let Some(thread_id) = registry.thread_for(&session_id).await
+            {
+                runtime.abort_session_thread(&session_id, &thread_id);
+            }
+            native_json(StatusCode::OK, json!({"ok": true}), headers)
+        }
         Ok(false) => native_json(
             StatusCode::NOT_FOUND,
             session_not_started(&session_id),
@@ -81,7 +89,7 @@ async fn resumable(
 #[cfg(test)]
 mod tests {
     use super::super::BODY_LIMIT;
-    use super::super::test_support::{registry, storage};
+    use super::super::test_support::{registry, storage, storage_at};
     use super::*;
     use axum::body::to_bytes;
     use axum::http::{Method, Request};
@@ -110,6 +118,7 @@ mod tests {
             session_id,
             body,
             &parts.headers,
+            None,
         )
         .await;
         let status = u64::from(response.status().as_u16());
@@ -118,6 +127,98 @@ mod tests {
             .expect("body reads");
         let value = serde_json::from_slice(&bytes).expect("json body");
         (status, value)
+    }
+
+    #[tokio::test]
+    async fn abort_cancels_live_turn_for_resumable_session() {
+        use scarlett_runtime::turn::controller_turn::ApprovalDecision;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let tools = replay_db_rs::ToolPaths::from_path().expect("PostgreSQL tools available");
+        let db = replay_db_rs::ReplayDb::start(tools)
+            .await
+            .expect("test database started");
+        let storage = storage_at(&db.url());
+        let mut conn = storage.pool.acquire().await.expect("test database connected");
+        crate::fresh_schema::ensure_public_schema(&mut conn)
+            .await
+            .expect("test schema installed");
+        drop(conn);
+        let session_id = format!("controller-abort-{}", uuid::Uuid::new_v4());
+        let registry = registry();
+        let thread_id = session_id.clone();
+        super::super::lifecycle::ensure_thread(&storage.pool, &session_id, "local", "")
+            .await
+            .expect("session thread created");
+        let live_session = super::super::lifecycle::Session {
+            resource: "local".to_owned(),
+            thread: thread_id.clone(),
+            tags: serde_json::Map::new(),
+            stream: None,
+            hub: Arc::new(scarlett_runtime::turn::approval_park::ApprovalHub::default()),
+        };
+        registry.shard(&session_id).lock().await.insert(session_id.clone(), live_session);
+        let live_runs = Arc::new(scarlett_runtime::live_sessions::live_runs::LiveRunRegistry::default());
+        let runtime =
+            super::super::TurnRuntime::from_env(storage.pool.clone(), Arc::clone(&live_runs), None);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let hub = Arc::new(scarlett_runtime::turn::approval_park::ApprovalHub::default());
+        let call_id = "controller-abort-approval";
+        let run_id = "controller-abort-run";
+        hub.with_state(|state| state.arm(call_id, "shell", &thread_id, run_id, &Value::Null))
+            .expect("approval gate armed");
+        let registration = runtime.register_cancellation(
+            session_id.clone(),
+            Arc::clone(&cancel),
+            Arc::clone(&hub),
+            thread_id.clone(),
+            run_id.to_owned(),
+            None,
+        );
+        let sibling_cancel = Arc::new(AtomicBool::new(false));
+        let _sibling = runtime.register_cancellation(
+            session_id.clone(),
+            Arc::clone(&sibling_cancel),
+            Arc::new(scarlett_runtime::turn::approval_park::ApprovalHub::default()),
+            "controller-abort-sibling-thread".to_owned(),
+            "controller-abort-sibling-run".to_owned(),
+            None,
+        );
+        let response = handle(
+            &registry,
+            &storage,
+            "code",
+            &session_id,
+            Body::from("{}"),
+            &HeaderMap::new(),
+            Some(&runtime),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(cancel.load(Ordering::Relaxed));
+        assert!(
+            hub.with_state(|state| matches!(
+                state.decision_for(call_id, &thread_id, run_id),
+                Some(ApprovalDecision::Denied { .. })
+            ))
+            .expect("approval decision readable")
+        );
+        assert!(!sibling_cancel.load(Ordering::Relaxed));
+        drop(registration);
+        let response = handle(
+            &registry,
+            &storage,
+            "code",
+            &session_id,
+            Body::from("{}"),
+            &HeaderMap::new(),
+            Some(&runtime),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!sibling_cancel.load(Ordering::Relaxed));
+        assert!(!runtime.abort_session_thread(&session_id, "missing-controller-abort-thread"));
     }
 
     #[tokio::test]

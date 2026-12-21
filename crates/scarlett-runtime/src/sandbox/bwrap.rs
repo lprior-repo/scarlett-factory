@@ -11,6 +11,12 @@ const NAME_MAX_LEN: usize = 64;
 const ARGV_CAPACITY: usize = 64;
 const LIB64: &str = "/lib64";
 
+#[derive(Clone, Copy)]
+enum ToolchainBinding<'a> {
+    Path(&'a Path),
+    Stdin,
+}
+
 pub struct BwrapPlan {
     argv: Vec<OsString>,
     cwd: PathBuf,
@@ -26,6 +32,21 @@ impl BwrapPlan {
         scope: &Scope,
         toolchain: &Path,
     ) -> Result<Self, SandboxError> {
+        Self::build_with_binding(spec, scope, ToolchainBinding::Path(toolchain))
+    }
+
+    pub(crate) fn build_with_pinned_toolchain(
+        spec: &JobSpec,
+        scope: &Scope,
+    ) -> Result<Self, SandboxError> {
+        Self::build_with_binding(spec, scope, ToolchainBinding::Stdin)
+    }
+
+    fn build_with_binding(
+        spec: &JobSpec,
+        scope: &Scope,
+        binding: ToolchainBinding<'_>,
+    ) -> Result<Self, SandboxError> {
         let cwd = match &spec.directory {
             Some(directory) => {
                 let host = scope.cargo_directory(directory)?;
@@ -39,7 +60,7 @@ impl BwrapPlan {
         ensure_present(BWRAP)?;
         let mut argv = Vec::with_capacity(ARGV_CAPACITY);
         argv.push(OsString::from(BWRAP));
-        argv.extend(policy_ops(scope, &cwd, toolchain));
+        argv.extend(policy_ops(scope, &cwd, binding));
         argv.push(OsString::from("--"));
         argv.extend(request_ops(&spec.request, scope)?);
         Ok(Self { argv, cwd })
@@ -54,7 +75,7 @@ impl BwrapPlan {
     }
 }
 
-fn policy_ops(scope: &Scope, cwd: &Path, toolchain: &Path) -> Vec<OsString> {
+fn policy_ops(scope: &Scope, cwd: &Path, toolchain: ToolchainBinding<'_>) -> Vec<OsString> {
     let temp = scope.temp();
     let mut argv: Vec<OsString> = Vec::with_capacity(ARGV_CAPACITY);
     argv.extend(
@@ -87,7 +108,16 @@ fn policy_ops(scope: &Scope, cwd: &Path, toolchain: &Path) -> Vec<OsString> {
         &temp.join("target"),
         Path::new("/target"),
     ));
-    argv.extend(bind_ops("--ro-bind", toolchain, Path::new("/toolchain")));
+    match toolchain {
+        ToolchainBinding::Path(path) => {
+            argv.extend(bind_ops("--ro-bind", path, Path::new("/toolchain")));
+        }
+        ToolchainBinding::Stdin => argv.extend([
+            OsString::from("--ro-bind-fd"),
+            OsString::from("0"),
+            OsString::from("/toolchain"),
+        ]),
+    }
     argv.extend(dir_ops(scope));
     argv.extend(flag_value("--chdir", cwd));
     argv.extend(env_ops(scope));
@@ -299,7 +329,42 @@ pub fn ensure_isolated_root() -> Result<(), SandboxError> {
 fn probe_isolated_root() -> Result<(), SandboxError> {
     ensure_present(BWRAP)?;
     ensure_present(SH)?;
-    let mut command = std::process::Command::new("/usr/bin/bwrap");
+    let output = run_probe(
+        None,
+        "test -x /usr/bin/sh && test ! -e /home && test ! -e /etc/passwd",
+    )?;
+    if !output.status.success() {
+        return Err(SandboxError::Isolation {
+            message: format!(
+                "the bubblewrap jail does not hide the host root (status {}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        });
+    }
+    // Every job mounts its compiler image from an open directory handed over
+    // on stdin, which needs `--ro-bind-fd`.
+    let directory = fs::File::open("/usr").map_err(|error| SandboxError::Isolation {
+        message: format!("could not open /usr for the bubblewrap descriptor probe: {error}"),
+    })?;
+    let output = run_probe(Some(directory), "test -x /pinned/bin/sh")?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(SandboxError::Isolation {
+        message: format!(
+            "bubblewrap 0.10.0 or newer is required for --ro-bind-fd (status {}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
+    })
+}
+
+fn run_probe(
+    directory: Option<fs::File>,
+    script: &str,
+) -> Result<std::process::Output, SandboxError> {
+    let mut command = std::process::Command::new(BWRAP);
     command
         .arg("--unshare-all")
         .arg("--die-with-parent")
@@ -310,23 +375,14 @@ fn probe_isolated_root() -> Result<(), SandboxError> {
     for (target, link) in merged_usr_symlinks() {
         command.arg("--symlink").arg(target).arg(link);
     }
-    command
-        .arg("--")
-        .arg(SH)
-        .arg("-c")
-        .arg("test -x /usr/bin/sh && test ! -e /home && test ! -e /etc/passwd");
-    let output = command.output().map_err(|error| SandboxError::Isolation {
-        message: format!("could not run the bubblewrap isolation probe: {error}"),
-    })?;
-    if output.status.success() {
-        return Ok(());
+    if let Some(directory) = directory {
+        command
+            .stdin(std::process::Stdio::from(directory))
+            .args(["--ro-bind-fd", "0", "/pinned"]);
     }
-    Err(SandboxError::Isolation {
-        message: format!(
-            "the bubblewrap jail does not hide the host root (status {}): {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ),
+    command.arg("--").arg(SH).arg("-c").arg(script);
+    command.output().map_err(|error| SandboxError::Isolation {
+        message: format!("could not run the bubblewrap isolation probe: {error}"),
     })
 }
 
@@ -472,6 +528,44 @@ mod tests {
             "tiny".into(),
         ]);
         assert_eq!(plan.argv(), expected.as_slice());
+        Ok(())
+    }
+
+    #[test]
+    fn pinned_toolchain_uses_open_fd_instead_of_cache_path() -> Result<(), Box<dyn Error>> {
+        let (_legacy, scope, worktree, temp) = build_with(JobRequest::CargoCheck {
+            package: "tiny".into(),
+        })?;
+        let spec = JobSpec {
+            directory: None,
+            roots: AllowedRoots {
+                worktree: worktree.path().to_path_buf(),
+                temp: temp.path().to_path_buf(),
+            },
+            toolchain: Toolchain {
+                cargo: PathBuf::from("/staged/cargo"),
+                rustc: PathBuf::from("/staged/rustc"),
+            },
+            request: JobRequest::CargoCheck {
+                package: "tiny".into(),
+            },
+            timeout: Duration::from_secs(1),
+            output_limit_bytes: 1024,
+            staging_limit_bytes: crate::sandbox::DEFAULT_STAGING_LIMIT_BYTES,
+            cpu_seconds: None,
+        };
+        let plan = BwrapPlan::build_with_pinned_toolchain(&spec, &scope)?;
+        let argv = plan.argv();
+        assert!(argv.windows(3).any(|args| {
+            args[0] == OsStr::new("--ro-bind-fd")
+                && args[1] == OsStr::new("0")
+                && args[2] == OsStr::new("/toolchain")
+        }));
+        assert!(
+            !argv
+                .iter()
+                .any(|arg| arg == &scope.temp().join("toolchain").into_os_string())
+        );
         Ok(())
     }
 

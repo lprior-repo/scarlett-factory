@@ -1,5 +1,5 @@
 use super::{Execution, Services, error, native_json};
-use crate::units::{factory_mastra_api_workflows as workflows, factory_request_auth};
+use crate::units::{factory_scarlett_api_workflows as workflows, factory_request_auth};
 use axum::{
     body::to_bytes,
     extract::Request,
@@ -65,7 +65,7 @@ async fn authorized_graph(
     let row = sqlx::query_as::<_, (bool, Option<Value>)>(
         "SELECT (\"resourceId\" IS NULL OR \"resourceId\" = $3), \
          CASE WHEN (\"resourceId\" IS NULL OR \"resourceId\" = $3) THEN header->'serializedStepGraph' END \
-         FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2"
+         FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2"
     ).bind(workflow).bind(run).bind(user).fetch_optional(&services.storage.pool).await;
     match row {
         Ok(Some((true, Some(graph)))) if graph.is_array() => Ok(graph),
@@ -144,10 +144,10 @@ async fn execute(
         }
     }
     step.request_context.retain(|key, _| {
-        !key.starts_with("mastra__") && !key.starts_with("__mastra_") && key != "controller"
+        !key.starts_with("scarlett__") && !key.starts_with("__scarlett_") && key != "controller"
     });
     step.request_context
-        .insert("mastra__resourceId".into(), json!(user));
+        .insert("scarlett__resourceId".into(), json!(user));
     let mut execution = Execution {
         services,
         run_id,
@@ -190,7 +190,7 @@ async fn execute(
     })
 }
 
-pub(in crate::units::factory_mastra_api_workflows) async fn handle(
+pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
     storage: &super::ProjectReads,
     readiness: super::Arc<super::store::Readiness>,
     workflow: &str,

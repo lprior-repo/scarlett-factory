@@ -2,7 +2,7 @@ use super::Feed;
 use super::ProjectReads;
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_intake_sample::{CARD_SQL, card_wire_for_facts};
-use super::factory_mastra_api_agent_controller::{
+use super::factory_scarlett_api_agent_controller::{
     FleetAdmission, FleetKickoff, FleetPrepareError, Registry, TurnDisposition, TurnMeter,
     TurnRuntime,
 };
@@ -76,6 +76,21 @@ impl Drop for ShutdownControllersOnDrop {
     }
 }
 
+async fn supervise_with_drain<T, D: Future<Output = ()>>(
+    supervisor: impl Future<Output = T>,
+    drain: impl FnOnce(watch::Receiver<bool>) -> D,
+) -> T {
+    let (stop, receiver) = watch::channel(false);
+    let (result, ()) = tokio::join!(
+        async {
+            let result = supervisor.await;
+            stop.send_replace(true);
+            result
+        },
+        drain(receiver),
+    );
+    result
+}
 
 impl Runtime {
     pub(crate) fn new(pool: PgPool, shutdown: watch::Receiver<bool>) -> Self {
@@ -121,11 +136,6 @@ impl Runtime {
             let _shutdown_on_drop = shutdown_on_drop;
             let telemetry_enabled = super::observability_store::enabled();
             let telemetry_pool = storage.pool.clone();
-            let telemetry = telemetry_settlement::run_drain(
-                telemetry_pool.clone(),
-                shutdown.clone(),
-                telemetry_enabled,
-            );
             let owner = format!("factory:{}", uuid::Uuid::new_v4());
             eprintln!("Factory dispatcher online: {owner}");
             let dispatcher = Dispatcher::with_ledger(
@@ -145,8 +155,8 @@ impl Runtime {
             let broker = MemoryBroker::new();
             let worker_effects = effects.clone();
             let worker_owner = owner.clone();
-            let settled = super::factory_dispatch_supervisor::supervise_dispatcher(
-                shutdown.clone(),
+            let supervisor = super::factory_dispatch_supervisor::supervise_dispatcher(
+                shutdown,
                 move |mut dispatcher_shutdown_rx| async move {
                     let mut dispatcher = dispatcher;
                     serve(Serve {
@@ -161,10 +171,18 @@ impl Runtime {
                     })
                     .await
                 },
+            );
+            let settled = supervise_with_drain(
+                async {
+                    let settled = supervisor.await;
+                    effects.runtime.registry.signal_shutdown();
+                    settled
+                },
+                |stop| {
+                    telemetry_settlement::run_drain(telemetry_pool.clone(), stop, telemetry_enabled)
+                },
             )
             .await;
-            effects.runtime.registry.signal_shutdown();
-            let () = telemetry.await;
             if telemetry_enabled {
                 loop {
                     match telemetry_settlement::drain(&telemetry_pool).await {
@@ -418,29 +436,29 @@ impl Effects {
             .await
         {
             Ok(()) => {}
-            Err(super::factory_mastra_api_agent_controller::TurnReadinessError::ModelUnavailable)
-            | Err(super::factory_mastra_api_agent_controller::TurnReadinessError::CredentialUnavailable) => {
+            Err(super::factory_scarlett_api_agent_controller::TurnReadinessError::ModelUnavailable)
+            | Err(super::factory_scarlett_api_agent_controller::TurnReadinessError::CredentialUnavailable) => {
                 return Ok(defer_kickoff());
             }
-            Err(super::factory_mastra_api_agent_controller::TurnReadinessError::MissingFleetRoute) => {
+            Err(super::factory_scarlett_api_agent_controller::TurnReadinessError::MissingFleetRoute) => {
                 return Err(StartError::failed(
                     FailureCode::RunConfigurationInvalid,
                     "Configured fleet project has no route for this role",
                 ));
             }
-            Err(super::factory_mastra_api_agent_controller::TurnReadinessError::SessionUnavailable) => {
+            Err(super::factory_scarlett_api_agent_controller::TurnReadinessError::SessionUnavailable) => {
                 return Err(StartError::failed(
                     FailureCode::SessionUnavailable,
                     "Binding session unavailable or mismatched",
                 ));
             }
-            Err(super::factory_mastra_api_agent_controller::TurnReadinessError::ThreadReserved) => {
+            Err(super::factory_scarlett_api_agent_controller::TurnReadinessError::ThreadReserved) => {
                 return Err(StartError::failed(
                     FailureCode::RunConfigurationInvalid,
-                    super::factory_mastra_api_agent_generate::RESERVED_QUEUE_THREAD_ERROR,
+                    super::factory_scarlett_api_agent_generate::RESERVED_QUEUE_THREAD_ERROR,
                 ));
             }
-            Err(super::factory_mastra_api_agent_controller::TurnReadinessError::Internal) => {
+            Err(super::factory_scarlett_api_agent_controller::TurnReadinessError::Internal) => {
                 return Err(StartError::unknown("Controller model preflight failed"));
             }
         }
@@ -451,13 +469,14 @@ impl Effects {
             .await
         {
             Ok(admission) => admission,
-            Err(super::factory_mastra_api_agent_controller::FleetAdmissionFailure::Preflight(
-                super::factory_mastra_api_agent_controller::FleetPreflightError::PressureDeferred {
+            Err(super::factory_scarlett_api_agent_controller::FleetAdmissionFailure::Preflight(
+                super::factory_scarlett_api_agent_controller::FleetPreflightError::PressureDeferred {
                     available_at_ms,
                 },
             )) => return Ok(PendingStartDisposition::Defer { available_at_ms }),
             Err(error) => return Err(StartError::unknown(error.to_string())),
         };
+        let opened = Arc::new(Notify::new());
         let (admission, kickoff) = match admission {
             FleetAdmission::Deferred { available_at_ms } => {
                 return Ok(PendingStartDisposition::Defer { available_at_ms });
@@ -469,6 +488,7 @@ impl Effects {
                 let run = run.clone();
                 let feed = Arc::clone(&self.feed);
                 let project = record.factory_project_id.clone();
+                let opened = Arc::clone(&opened);
                 let kickoff = Some(Box::new(move |fence, _context| {
                     let future = async move {
                         let attempt = Attempt { record: &record, owner: &owner };
@@ -476,6 +496,7 @@ impl Effects {
                             .open(&pool, &run, SystemClock::now_ms())
                             .await
                             .map_err(FleetPrepareError::Kickoff)?;
+                        opened.notify_one();
                         feed.touch(&project);
                         Ok(fence)
                     };
@@ -497,11 +518,12 @@ impl Effects {
                 if let Err(error) = attempt.open(pool, &run, now).await {
                     return settlement_failure(error);
                 }
+                opened.notify_one();
                 self.changed(&record.factory_project_id);
                 (FleetAdmission::Unconfigured, None)
             }
         };
-        self.run_provider(attempt, binding, &run, message, admission, kickoff)
+        self.run_provider(attempt, binding, &run, message, (admission, kickoff), &opened)
             .await
     }
 
@@ -511,8 +533,8 @@ impl Effects {
         binding: &RunBinding,
         run: &FactoryOpenRun,
         message: &str,
-        admission: FleetAdmission,
-        kickoff: Option<FleetKickoff<FleetPrepareError>>,
+        (admission, kickoff): (FleetAdmission, Option<FleetKickoff<FleetPrepareError>>),
+        opened: &Notify,
     ) -> Result<PendingStartDisposition, StartError> {
         let pool = &self.storage.pool;
         let turn = self.runtime.turns.dispatch(
@@ -526,10 +548,16 @@ impl Effects {
             kickoff,
         );
         tokio::pin!(turn);
+        let mut opened = Some(opened);
         let turn_result = loop {
             tokio::select! {
                 result = &mut turn => break result,
-                _ = tokio::time::sleep(Duration::from_secs(10)) => {
+                _ = async {
+                    if let Some(opened) = opened.take() {
+                        opened.notified().await;
+                    }
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                } => {
                     match attempt.heartbeat(pool, &run.kickoff_id, SystemClock::now_ms()).await {
                         Ok(()) => {}
                         Err(kickoff_settlement::Error::OwnershipLost) => return Err(StartError::Stopped),
@@ -997,7 +1025,7 @@ mod tests {
     {
         use futures_util::FutureExt;
 
-        let storage = super::super::factory_mastra_api_agent_controller::test_support::storage_at(
+        let storage = super::super::factory_scarlett_api_agent_controller::test_support::storage_at(
             "postgres://localhost/scarlett_test",
         );
         let (_external_shutdown, shutdown) = watch::channel(false);
@@ -1022,6 +1050,37 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn dispatch_drain_runs_before_supervisor_exit_and_finishes_after_it()
+    -> Result<(), DispatchError> {
+        let (drain_started, started) = tokio::sync::oneshot::channel();
+        let mut drained_after_stop = false;
+        let settled = tokio::time::timeout(
+            Duration::from_secs(1),
+            supervise_with_drain(
+                async {
+                    started.await?;
+                    Ok::<_, tokio::sync::oneshot::error::RecvError>(17)
+                },
+                |mut stop| {
+                    let drained_after_stop = &mut drained_after_stop;
+                    async move {
+                        assert!(!*stop.borrow());
+                        drain_started.send(()).expect("supervisor still running");
+                        stop.wait_for(|stopped| *stopped)
+                            .await
+                            .expect("supervisor signalled drain shutdown");
+                        *drained_after_stop = true;
+                    }
+                },
+            ),
+        )
+        .await??;
+        assert_eq!(settled, 17);
+        assert!(drained_after_stop);
+        Ok(())
+    }
+
     #[test]
     fn dropped_parent_dispatcher_guard_signals_child_watch() {
         let (sender, receiver) = watch::channel(false);
@@ -1031,7 +1090,7 @@ mod tests {
 
     #[tokio::test]
     async fn dropping_dispatcher_future_signals_controller_shutdown() -> Result<(), DispatchError> {
-        let storage = super::super::factory_mastra_api_agent_controller::test_support::storage_at(
+        let storage = super::super::factory_scarlett_api_agent_controller::test_support::storage_at(
             "postgres://localhost/scarlett_test",
         );
         let (_external_shutdown, shutdown) = watch::channel(false);
@@ -1144,7 +1203,7 @@ mod tests {
         let (_, shutdown) = watch::channel(false);
         let effects = Effects {
             runtime: Runtime::new(pool.clone(), shutdown),
-            storage: super::super::factory_mastra_api_agent_controller::test_support::storage_at(
+            storage: super::super::factory_scarlett_api_agent_controller::test_support::storage_at(
                 &database.url(),
             ),
             feed,

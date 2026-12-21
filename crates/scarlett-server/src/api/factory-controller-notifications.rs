@@ -26,7 +26,7 @@ const FIELDS: &[&str] = &[
     "metadata",
 ];
 const SESSION_THREAD_SQL: &str = r#"
-    SELECT id FROM mastra_threads
+    SELECT id FROM scarlett_threads
     WHERE "resourceId" = $2
       AND (id = $1 OR metadata->>'factorySessionId' = $1)
       AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
@@ -36,7 +36,7 @@ const SESSION_THREAD_SQL: &str = r#"
     LIMIT 1
 "#;
 const OWNED_THREAD_SQL: &str =
-    r#"SELECT EXISTS (SELECT 1 FROM mastra_threads WHERE id = $1 AND "resourceId" = $2)"#;
+    r#"SELECT EXISTS (SELECT 1 FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2)"#;
 
 pub(super) async fn handle(
     storage: &ProjectReads,

@@ -143,7 +143,7 @@ async fn move_thread_resource(
     thread_id: &str,
     resource_id: &str,
 ) -> Result<(), Box<dyn Error>> {
-    sqlx::query(r#"UPDATE public.mastra_threads SET "resourceId" = $2 WHERE id = $1"#)
+    sqlx::query(r#"UPDATE public.scarlett_threads SET "resourceId" = $2 WHERE id = $1"#)
         .bind(thread_id)
         .bind(resource_id)
         .execute(pool)
@@ -161,7 +161,7 @@ async fn seed_message(
     created_at: &str,
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query(
-        r#"INSERT INTO public.mastra_messages
+        r#"INSERT INTO public.scarlett_messages
                (id, thread_id, content, role, type, "resourceId", "createdAt", "createdAtZ")
            VALUES ($1, $2, '{}'::text, $3, $4, $5, ($6::timestamptz AT TIME ZONE 'UTC'), $6::timestamptz)"#,
     )
@@ -183,7 +183,7 @@ async fn seed_fence(
     owner_id: &str,
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query(
-        r#"INSERT INTO public.mastra_memory_run_fences ("runId", generation, "ownerId")
+        r#"INSERT INTO public.scarlett_memory_run_fences ("runId", generation, "ownerId")
            VALUES ($1, $2, $3)"#,
     )
     .bind(run_id)
@@ -229,7 +229,7 @@ fn assert_signal_consumed(message: &MemoryMessage) -> Result<(), Box<dyn Error>>
     assert_eq!(consumed_text(message, 0)?, "live controller oracle");
     let author = js_path(
         &message.content,
-        &["providerMetadata", "mastra", "author", "id"],
+        &["providerMetadata", "scarlett", "author", "id"],
     );
     assert!(
         author.is_some_and(|author| same_as_json(author, &Value::String("local".into()))),
@@ -251,7 +251,7 @@ fn assert_signal_consumed(message: &MemoryMessage) -> Result<(), Box<dyn Error>>
         .and_then(|part| {
             js_path(
                 part,
-                &["providerMetadata", "mastra", "tokenEstimate", "tokens"],
+                &["providerMetadata", "scarlett", "tokenEstimate", "tokens"],
             )
         });
     assert!(
@@ -373,7 +373,7 @@ async fn scoped_turn_resave_is_idempotent_and_only_success_bumps_the_thread()
         "a successful save must bump the parent thread: {first_bump}"
     );
 
-    save_turn_messages(&pool, SCOPE, &[signal, assistant], None).await?;
+    save_turn_messages(&pool, SCOPE, &[signal, assistant, signal], None).await?;
     let after = load_turn_messages(&pool, SCOPE).await?;
     assert_eq!(
         after, before,
@@ -416,6 +416,55 @@ async fn scoped_turn_resave_is_idempotent_and_only_success_bumps_the_thread()
         untouched, second_bump,
         "a rejected batch must not bump the parent thread"
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires the in-process disposable PostgreSQL lab"]
+async fn scoped_turn_replay_rejects_conflicting_durable_message_content()
+-> Result<(), Box<dyn Error>> {
+    let pool = fresh_pool().await?;
+    seed_thread(&pool, THREAD_ID, RESOURCE_ID).await?;
+    let capture = capture()?;
+    let signal = turn_message(&capture, SIGNAL_ID)?;
+    save_turn_messages(&pool, SCOPE, &[signal], None).await?;
+    let before = load_turn_messages(&pool, SCOPE).await?;
+    let before_bump = thread_updated_at(&pool, THREAD_ID).await?;
+
+    let conflicting_content = serde_json::json!({
+        "format": 2,
+        "parts": [{"type": "text", "text": "different durable message"}],
+    });
+    let conflicts = [
+        NewMessage {
+            content: &conflicting_content,
+            ..signal
+        },
+        NewMessage {
+            role: "assistant",
+            ..signal
+        },
+        NewMessage {
+            msg_type: Some("unexpected"),
+            ..signal
+        },
+        NewMessage {
+            created_at: "2026-12-09T07:53:12.337Z",
+            ..signal
+        },
+    ];
+    for conflict in conflicts {
+        let result = save_turn_messages(&pool, SCOPE, &[conflict], None).await;
+        assert!(matches!(
+            result,
+            Err(TurnStoreError::IdConflict { message_id }) if message_id == SIGNAL_ID
+        ));
+        assert_eq!(load_turn_messages(&pool, SCOPE).await?, before);
+        assert_eq!(thread_updated_at(&pool, THREAD_ID).await?, before_bump);
+    }
+
+    save_turn_messages(&pool, SCOPE, &[signal], None).await?;
+    assert_eq!(load_turn_messages(&pool, SCOPE).await?, before);
     Ok(())
 }
 
@@ -658,8 +707,16 @@ async fn scoped_turn_concurrent_overlapping_batches_commit_without_deadlock()
         save_turn_messages(&pool, SCOPE, &first, None),
         save_turn_messages(&pool, SCOPE, &second, None),
     );
-    first_result?;
-    second_result?;
+    let winner = match (&first_result, &second_result) {
+        (Ok(()), Err(TurnStoreError::IdConflict { .. })) => &first,
+        (Err(TurnStoreError::IdConflict { .. }), Ok(())) => &second,
+        _ => {
+            return Err(format!(
+                "expected one committed batch and one ID conflict: {first_result:?}, {second_result:?}"
+            )
+            .into());
+        }
+    };
     let rows = load_turn_messages(&pool, SCOPE).await?;
     assert_eq!(
         rows.len(),
@@ -675,11 +732,32 @@ async fn scoped_turn_concurrent_overlapping_batches_commit_without_deadlock()
             js_stringify(&row.content)
         );
     }
-    let before_bump = thread_updated_at(&pool, THREAD_ID).await?;
     assert_eq!(
         rows[0].content, rows[1].content,
         "the winning batch must be atomic"
     );
+    let expected_content = if winner[0].content == first[0].content {
+        &first_js
+    } else {
+        &second_js
+    };
+    assert!(
+        rows.iter().all(|row| row.content == *expected_content),
+        "both IDs must retain the one committed batch's payload"
+    );
+    let before_replay_bump = thread_updated_at(&pool, THREAD_ID).await?;
+    let replay_result = save_turn_messages(&pool, SCOPE, winner, None).await;
+    replay_result?;
+    assert_eq!(
+        load_turn_messages(&pool, SCOPE).await?,
+        rows,
+        "an identical replay of the winning batch must preserve durable rows"
+    );
+    assert!(
+        thread_updated_at(&pool, THREAD_ID).await? >= before_replay_bump,
+        "an identical replay is still a successful save"
+    );
+    let before_bump = thread_updated_at(&pool, THREAD_ID).await?;
     let duplicate = [
         first[0],
         NewMessage {

@@ -1,0 +1,907 @@
+use std::{error::Error, time::Duration};
+
+use axum::http::{Method, StatusCode};
+use replay_db_rs::{ReplayDb, ToolPaths};
+use rig_reqwest::reqwest::Client;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tokio::{net::TcpListener, task::JoinHandle, time::timeout};
+
+const AGENTS: &str = "/api/stored/agents";
+const AGENT: &str = "/api/stored/agents/subject";
+const VERSIONS: &str = "/api/stored/agents/subject/versions";
+const GATE: i64 = 1427;
+const INSERT_GATE: &str = r#"
+    CREATE FUNCTION wait_for_version_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+        PERFORM pg_advisory_xact_lock(1427);
+        RETURN NEW;
+    END $$;
+    CREATE TRIGGER wait_for_version_insert BEFORE INSERT ON scarlett_agent_versions
+        FOR EACH ROW EXECUTE FUNCTION wait_for_version_insert();
+"#;
+const DELETE_GATE: &str = r#"
+    CREATE FUNCTION wait_for_version_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+        PERFORM pg_advisory_xact_lock(1427);
+        RETURN OLD;
+    END $$;
+    CREATE TRIGGER wait_for_version_delete BEFORE DELETE ON scarlett_agent_versions
+        FOR EACH ROW EXECUTE FUNCTION wait_for_version_delete();
+"#;
+const ACTIVATE_GATE: &str = r#"
+    CREATE FUNCTION wait_for_activation() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+        PERFORM pg_advisory_xact_lock(1427);
+        RETURN NEW;
+    END $$;
+    CREATE TRIGGER wait_for_activation BEFORE UPDATE OF "activeVersionId" ON scarlett_agents
+        FOR EACH ROW EXECUTE FUNCTION wait_for_activation();
+"#;
+const FAIL_INSERT: &str = r#"
+    CREATE FUNCTION fail_version_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+        RAISE EXCEPTION 'test refusal of version insert';
+    END $$;
+    CREATE TRIGGER fail_version_insert BEFORE INSERT ON scarlett_agent_versions
+        FOR EACH ROW WHEN (NEW."agentId" IN ('subject','rejected'))
+        EXECUTE FUNCTION fail_version_insert();
+"#;
+const FAIL_PUBLISH: &str = r#"
+    CREATE FUNCTION fail_agent_publish() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+        RAISE EXCEPTION 'test refusal of publish';
+    END $$;
+    CREATE TRIGGER fail_agent_publish BEFORE UPDATE OF "activeVersionId" ON scarlett_agents
+        FOR EACH ROW WHEN (NEW.id IN ('subject','rejected'))
+        EXECUTE FUNCTION fail_agent_publish();
+"#;
+
+type TestError = Box<dyn Error>;
+type Reply = (StatusCode, Value);
+
+struct Mounted {
+    server: JoinHandle<std::io::Result<()>>,
+    client: Client,
+    origin: String,
+    pool: PgPool,
+    _db: ReplayDb,
+}
+
+impl Drop for Mounted {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+impl Mounted {
+    async fn start() -> Result<Self, TestError> {
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let storage =
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+        crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+        let pool = storage.pool.clone();
+        let router = crate::units::test_app(storage);
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let origin = format!("http://{}", listener.local_addr()?);
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(15))
+            .build()?;
+        let server = tokio::spawn(async move { axum::serve(listener, router).await });
+        let mounted = Self {
+            server,
+            client,
+            origin,
+            pool,
+            _db: db,
+        };
+        let (status, body) = mounted.send(Method::GET, AGENTS, None).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        Ok(mounted)
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Reply, TestError> {
+        let request = self
+            .client
+            .request(method, format!("{}{path}", self.origin));
+        let request = match body {
+            Some(value) => request.json(&value),
+            None => request,
+        };
+        let response = request.send().await?;
+        Ok((response.status(), response.json().await?))
+    }
+
+    async fn seed_agent(&self) -> Result<String, TestError> {
+        let (status, created) = self
+            .send(Method::POST, AGENTS, Some(agent_body("subject")))
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        assert_eq!(created["status"], "published");
+        assert_eq!(created["activeVersionId"], created["resolvedVersionId"]);
+        Ok(created["activeVersionId"]
+            .as_str()
+            .ok_or("missing active version")?
+            .to_owned())
+    }
+
+    async fn seed_draft(&self) -> Result<String, TestError> {
+        let (status, draft) = self
+            .send(
+                Method::POST,
+                VERSIONS,
+                Some(json!({"changeMessage":"candidate"})),
+            )
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{draft}");
+        assert_eq!(draft["versionNumber"], 2);
+        Ok(draft["id"]
+            .as_str()
+            .ok_or("missing candidate version")?
+            .to_owned())
+    }
+
+    async fn install(&self, sql: &str) -> sqlx::Result<()> {
+        sqlx::raw_sql(sql).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    async fn ordered(
+        &self,
+        first: (Method, &str, Option<Value>),
+        second: (Method, &str, Option<Value>),
+    ) -> Result<(Reply, Reply), TestError> {
+        let mut gate = self.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(GATE)
+            .execute(&mut *gate)
+            .await?;
+        let gate_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *gate)
+            .await?;
+        let leader = self.send(first.0, first.1, first.2);
+        let follow = async {
+            let leader_pid = wait_for_blocked(&self.pool, gate_pid).await?;
+            let follower = self.send(second.0, second.1, second.2);
+            let release_gate = async move {
+                wait_for_blocked(&self.pool, leader_pid).await?;
+                gate.commit().await?;
+                Ok::<(), TestError>(())
+            };
+            let (reply, ()) = tokio::try_join!(follower, release_gate)?;
+            Ok::<Reply, TestError>(reply)
+        };
+        tokio::try_join!(leader, follow)
+    }
+
+    async fn assert_active(&self, expected: &str) -> sqlx::Result<()> {
+        let active: String =
+            sqlx::query_scalar(r#"SELECT "activeVersionId" FROM scarlett_agents WHERE id='subject'"#)
+                .fetch_one(&self.pool)
+                .await?;
+        assert_eq!(active, expected);
+        let invalid: i64 = sqlx::query_scalar(
+            r#"SELECT count(*) FROM scarlett_agents a
+               LEFT JOIN scarlett_agent_versions v ON v.id=a."activeVersionId" AND v."agentId"=a.id
+               WHERE a."activeVersionId" IS NOT NULL AND v.id IS NULL"#,
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        assert_eq!(
+            invalid, 0,
+            "all active versions must resolve for their parent"
+        );
+        Ok(())
+    }
+}
+
+async fn wait_for_blocked(pool: &PgPool, blocker: i32) -> Result<i32, TestError> {
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let waiting: Option<i32> = sqlx::query_scalar(
+                "SELECT pid FROM pg_stat_activity WHERE datname=current_database()
+                 AND wait_event_type='Lock' AND $1=ANY(pg_blocking_pids(pid))",
+            )
+            .bind(blocker)
+            .fetch_optional(pool)
+            .await?;
+            if let Some(pid) = waiting {
+                return Ok::<_, sqlx::Error>(pid);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .map_err(|_| format!("no request backend waiting on PostgreSQL backend {blocker}"))?
+    .map_err(Into::into)
+}
+
+fn agent_body(id: &str) -> Value {
+    json!({"id":id,"name":"Agent","instructions":"initial instructions",
+           "model":{"provider":"openai","name":"gpt-4o-mini"},"metadata":{"original":true}})
+}
+
+async fn persisted_numbers(pool: &PgPool) -> sqlx::Result<Vec<i32>> {
+    sqlx::query_scalar(
+        r#"SELECT "versionNumber" FROM scarlett_agent_versions WHERE "agentId"='subject' ORDER BY 1"#,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+async fn snapshot(pool: &PgPool, id: &str) -> sqlx::Result<(Option<Value>, Vec<Value>)> {
+    let agent = sqlx::query_scalar("SELECT to_jsonb(a) FROM scarlett_agents a WHERE id=$1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    let versions = sqlx::query_scalar(
+        r#"SELECT to_jsonb(v) FROM scarlett_agent_versions v WHERE "agentId"=$1 ORDER BY "versionNumber",id"#,
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+    Ok((agent, versions))
+}
+
+#[tokio::test]
+async fn replayed_activation_and_patch_preserve_updated_at() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    let initial = app.seed_agent().await?;
+    let candidate = app.seed_draft().await?;
+    sqlx::query(
+        r#"UPDATE scarlett_agents SET "updatedAt"=TIMESTAMPTZ '2000-01-01 00:00:00+00'
+           WHERE id='subject'"#,
+    )
+    .execute(&app.pool)
+    .await?;
+    let timestamp = |snapshot: &Option<Value>| {
+        snapshot
+            .as_ref()
+            .and_then(|agent| agent["updatedAt"].as_str())
+            .map(str::to_owned)
+    };
+    let before = timestamp(&snapshot(&app.pool, "subject").await?.0).ok_or("missing timestamp")?;
+    sqlx::query(r#"UPDATE scarlett_agents SET metadata=NULL,"updatedAt"=TIMESTAMPTZ '2000-01-01 00:00:00+00' WHERE id='subject'"#)
+        .execute(&app.pool)
+        .await?;
+    let legacy_before = snapshot(&app.pool, "subject").await?;
+    assert_eq!(legacy_before.0.as_ref().map(|agent| &agent["metadata"]), Some(&Value::Null));
+    let legacy_timestamp = timestamp(&legacy_before.0).ok_or("missing legacy timestamp")?;
+    let (status, legacy_patch) = app.send(Method::PATCH, AGENT, Some(json!({"instructions":"initial instructions"}))).await?;
+    assert_eq!(status, StatusCode::OK, "{legacy_patch}");
+    let legacy_after = snapshot(&app.pool, "subject").await?;
+    assert_eq!(timestamp(&legacy_after.0).as_deref(), Some(legacy_timestamp.as_str()));
+    assert_eq!(legacy_after.0.as_ref().map(|agent| &agent["metadata"]), Some(&Value::Null));
+    assert_eq!(legacy_after.1, legacy_before.1);
+
+    let patch = json!({
+        "instructions":"changed once",
+        "metadata":{"original":true,"added":true},
+        "autoPublish":false
+    });
+    let (status, first_patch) = app.send(Method::PATCH, AGENT, Some(patch.clone())).await?;
+    assert_eq!(status, StatusCode::OK, "{first_patch}");
+    let after_patch = snapshot(&app.pool, "subject").await?;
+    let patched_agent = after_patch.0.as_ref().ok_or("agent missing after patch")?;
+    assert_eq!(patched_agent["metadata"], json!({"original":true,"added":true}));
+    assert_eq!(patched_agent["activeVersionId"], initial.as_str());
+    let versioned_patch = after_patch
+        .1
+        .iter()
+        .find(|version| version["versionNumber"] == 3)
+        .ok_or("missing config patch version")?;
+    assert_eq!(versioned_patch["instructions"], "changed once");
+    assert_eq!(versioned_patch["changedFields"], json!(["instructions"]));
+    assert_eq!(first_patch["resolvedVersionId"], versioned_patch["id"]);
+    assert_eq!(first_patch["instructions"], "changed once");
+    let patch_timestamp = timestamp(&after_patch.0).ok_or("missing timestamp after patch")?;
+    assert_ne!(patch_timestamp, before);
+    assert_eq!(after_patch.1.len(), 3);
+    let (status, repeated_patch) = app.send(Method::PATCH, AGENT, Some(patch)).await?;
+    assert_eq!(status, StatusCode::OK, "{repeated_patch}");
+    let replayed_patch = snapshot(&app.pool, "subject").await?;
+    assert_eq!(repeated_patch["resolvedVersionId"], versioned_patch["id"]);
+    assert_eq!(repeated_patch["instructions"], "changed once");
+    assert_eq!(replayed_patch, after_patch);
+
+    let metadata_patch = json!({"metadata":{"added":false}});
+    let (status, changed_metadata) = app
+        .send(Method::PATCH, AGENT, Some(metadata_patch.clone()))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{changed_metadata}");
+    let after_metadata = snapshot(&app.pool, "subject").await?;
+    let updated_metadata_agent = after_metadata.0.as_ref().ok_or("agent missing after metadata patch")?;
+    assert_eq!(changed_metadata["instructions"], "changed once");
+    assert_eq!(changed_metadata["resolvedVersionId"], versioned_patch["id"]);
+    assert_eq!(updated_metadata_agent["metadata"], json!({"original":true,"added":false}));
+    assert_eq!(after_metadata.1, after_patch.1);
+    let metadata_timestamp = timestamp(&after_metadata.0).ok_or("missing metadata timestamp")?;
+    assert_ne!(metadata_timestamp, patch_timestamp);
+    let (status, repeated_metadata) = app
+        .send(Method::PATCH, AGENT, Some(metadata_patch))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{repeated_metadata}");
+    let replayed_metadata = snapshot(&app.pool, "subject").await?;
+    assert_eq!(replayed_metadata, after_metadata);
+
+    sqlx::query(
+        r#"UPDATE scarlett_agents SET "updatedAt"=TIMESTAMPTZ '2000-01-01 00:00:00+00'
+           WHERE id='subject'"#,
+    )
+    .execute(&app.pool)
+    .await?;
+    let before_activation = snapshot(&app.pool, "subject").await?;
+    let before_activation_timestamp =
+        timestamp(&before_activation.0).ok_or("missing pre-activation timestamp")?;
+    let (status, activated) = app
+        .send(Method::POST, &format!("{VERSIONS}/{candidate}/activate"), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{activated}");
+    let after_activation = snapshot(&app.pool, "subject").await?;
+    let activation_timestamp =
+        timestamp(&after_activation.0).ok_or("missing activation timestamp")?;
+    assert_ne!(activation_timestamp, before_activation_timestamp);
+    let (status, repeated_activation) = app
+        .send(Method::POST, &format!("{VERSIONS}/{candidate}/activate"), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{repeated_activation}");
+    let replayed_activation = snapshot(&app.pool, "subject").await?;
+    assert_eq!(after_activation.1, after_metadata.1);
+    assert_eq!(replayed_activation, after_activation);
+    assert_eq!(replayed_activation.0.as_ref().map(|agent| agent["activeVersionId"].as_str()), Some(Some(candidate.as_str())));
+    assert_ne!(initial, candidate);
+    Ok(())
+}
+
+#[tokio::test]
+async fn editor_discovery_only_advertises_owned_stored_agent_operations() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    app.seed_agent().await?;
+
+    let (status, listing) = app.send(Method::GET, "/api/agents", None).await?;
+    assert_eq!(status, StatusCode::OK, "{listing}");
+    assert_eq!(listing["subject"]["source"], "stored");
+    assert_eq!(
+        listing["subject"]["editor"],
+        json!({"instructions":true,"tools":{"description":true},"model":true}),
+    );
+
+    let unauthorized = app
+        .client
+        .patch(format!("{}{AGENT}", app.origin))
+        .header(
+            rig_reqwest::reqwest::header::ORIGIN,
+            "https://foreign.example",
+        )
+        .json(&json!({"instructions":"cross-origin mutation"}))
+        .send()
+        .await?;
+    assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+    let (agent, versions) = snapshot(&app.pool, "subject").await?;
+    assert_eq!(
+        agent.as_ref().and_then(|value| value["authorId"].as_str()),
+        Some("local")
+    );
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0]["instructions"], "initial instructions");
+
+    let (status, detail) = app
+        .send(Method::GET, "/api/agents/subject?status=published", None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["source"], "stored");
+    assert_eq!(detail["editor"], listing["subject"]["editor"]);
+    let (status, saved_override) = app
+        .send(
+            Method::POST,
+            AGENTS,
+            Some(json!({
+                "id":"code-agent",
+                "name":"Stored code agent configuration",
+                "instructions":"Persist without changing the registered agent",
+                "autoPublish":false
+            })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{saved_override}");
+    assert_eq!(saved_override["status"], "draft");
+    let (_, built_in) = app
+        .send(Method::GET, "/api/agents/code-agent", None)
+        .await?;
+    assert_ne!(built_in["source"], "stored");
+
+    let edit = json!({
+        "instructions":"edited under the advertised contract",
+        "tools":{"fixture":{"id":"fixture","description":"edited description"}},
+        "model":{"provider":"openai","name":"gpt-4o"}
+    });
+    let (status, changed) = app.send(Method::PATCH, AGENT, Some(edit)).await?;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    let (status, readback) = app
+        .send(Method::GET, "/api/agents/subject?status=draft", None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{readback}");
+    assert_eq!(
+        readback["instructions"],
+        "edited under the advertised contract"
+    );
+    assert_eq!(
+        readback["tools"]["fixture"]["description"],
+        "edited description"
+    );
+    assert_eq!(readback["model"]["name"], "gpt-4o");
+
+    sqlx::query(r#"UPDATE scarlett_agents SET "authorId"='other-org' WHERE id='subject'"#)
+        .execute(&app.pool)
+        .await?;
+    let (status, listing) = app.send(Method::GET, "/api/agents", None).await?;
+    assert_eq!(status, StatusCode::OK, "{listing}");
+    assert!(listing.get("subject").is_none());
+    let (status, catalog) = app.send(Method::GET, AGENTS, None).await?;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    assert_eq!(catalog["agents"], json!([]));
+    let version_id = readback["resolvedVersionId"]
+        .as_str()
+        .ok_or("missing draft version id")?;
+    for path in [
+        AGENT.to_owned(),
+        format!("{AGENT}?status=draft"),
+        format!("{AGENT}/dependents"),
+        VERSIONS.to_owned(),
+        format!("{VERSIONS}/{version_id}"),
+    ] {
+        assert_eq!(
+            app.send(Method::GET, &path, None).await?.0,
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        app.send(Method::POST, &format!("{AGENT}/export"), Some(json!({})))
+            .await?
+            .0,
+        StatusCode::NOT_FOUND,
+    );
+    sqlx::query(r#"UPDATE scarlett_agents SET visibility='public' WHERE id='subject'"#)
+        .execute(&app.pool)
+        .await?;
+    let (status, published) = app.send(Method::GET, AGENT, None).await?;
+    assert_eq!(status, StatusCode::OK, "{published}");
+    assert_eq!(published["instructions"], "initial instructions");
+    assert_eq!(
+        app.send(Method::GET, &format!("{AGENT}?status=draft"), None)
+            .await?
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.send(Method::GET, "/api/agents/subject", None).await?.0,
+        StatusCode::NOT_FOUND,
+    );
+    assert_eq!(
+        app.send(
+            Method::PATCH,
+            AGENT,
+            Some(json!({"instructions":"unauthorized"}))
+        )
+        .await?
+        .0,
+        StatusCode::NOT_FOUND,
+    );
+    assert_eq!(
+        app.send(Method::DELETE, AGENT, None).await?.0,
+        StatusCode::NOT_FOUND
+    );
+    let (agent, versions) = snapshot(&app.pool, "subject").await?;
+    assert_eq!(
+        agent.as_ref().and_then(|value| value["authorId"].as_str()),
+        Some("other-org")
+    );
+    assert_eq!(versions.len(), 2);
+    assert_eq!(versions[0]["instructions"], "initial instructions");
+    assert_eq!(
+        versions[1]["instructions"],
+        "edited under the advertised contract"
+    );
+    assert_eq!(
+        versions[1]["tools"]["fixture"]["description"],
+        "edited description"
+    );
+    assert_eq!(versions[1]["model"]["name"], "gpt-4o");
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_before_activation_returns_not_found() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    let active = app.seed_agent().await?;
+    let candidate = app.seed_draft().await?;
+    let version = format!("{VERSIONS}/{candidate}");
+    let activate = format!("{version}/activate");
+    app.install(DELETE_GATE).await?;
+    let (deleted, rejected) = app
+        .ordered(
+            (Method::DELETE, &version, None),
+            (Method::POST, &activate, None),
+        )
+        .await?;
+    assert_eq!(
+        deleted,
+        (
+            StatusCode::OK,
+            json!({"success":true,"message":"Version 2 deleted successfully"})
+        ),
+    );
+    assert_eq!(rejected, missing_version(&candidate));
+    assert_eq!(persisted_numbers(&app.pool).await?, [1]);
+    app.assert_active(&active).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn activation_before_delete_rejects_deleting_active_version() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    app.seed_agent().await?;
+    let candidate = app.seed_draft().await?;
+    let version = format!("{VERSIONS}/{candidate}");
+    let activate = format!("{version}/activate");
+    app.install(ACTIVATE_GATE).await?;
+    let (activated, rejected) = app
+        .ordered(
+            (Method::POST, &activate, None),
+            (Method::DELETE, &version, None),
+        )
+        .await?;
+    assert_eq!(
+        activated,
+        (
+            StatusCode::OK,
+            json!({"success":true,"activeVersionId":candidate,"message":"Version 2 is now active"})
+        ),
+    );
+    assert_eq!(
+        rejected,
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Cannot delete the active version. Activate a different version first."})
+        ),
+    );
+    assert_eq!(persisted_numbers(&app.pool).await?, [1, 2]);
+    app.assert_active(&candidate).await?;
+    Ok(())
+}
+
+fn missing_version(version_id: &str) -> Reply {
+    (
+        StatusCode::NOT_FOUND,
+        json!({"error": format!("Version with id {version_id} not found")}),
+    )
+}
+
+#[tokio::test]
+async fn second_concurrent_delete_does_not_report_success() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    let active = app.seed_agent().await?;
+    let candidate = app.seed_draft().await?;
+    let version = format!("{VERSIONS}/{candidate}");
+    app.install(DELETE_GATE).await?;
+    let (deleted, missing) = app
+        .ordered(
+            (Method::DELETE, &version, None),
+            (Method::DELETE, &version, None),
+        )
+        .await?;
+    assert_eq!(deleted.0, StatusCode::OK, "{}", deleted.1);
+    assert_eq!(missing, missing_version(&candidate));
+    assert_eq!(persisted_numbers(&app.pool).await?, [1]);
+    app.assert_active(&active).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn version_mutations_reject_versions_from_another_agent() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    let active = app.seed_agent().await?;
+    let (status, other) = app
+        .send(Method::POST, AGENTS, Some(agent_body("other")))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{other}");
+    let foreign = other["activeVersionId"].as_str().ok_or("missing version")?;
+    let version = format!("{VERSIONS}/{foreign}");
+    let before = snapshot(&app.pool, "other").await?;
+    for (method, path) in [
+        (Method::POST, format!("{version}/activate")),
+        (Method::POST, format!("{version}/restore")),
+        (Method::DELETE, version),
+    ] {
+        assert_eq!(
+            app.send(method, &path, None).await?,
+            (
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("Version with id {foreign} not found for agent subject")}),
+            ),
+        );
+    }
+    assert_eq!(snapshot(&app.pool, "other").await?, before);
+    assert_eq!(persisted_numbers(&app.pool).await?, [1]);
+    app.assert_active(&active).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_reports_not_found_when_postgres_deletes_no_row() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    let active = app.seed_agent().await?;
+    let candidate = app.seed_draft().await?;
+    let version = format!("{VERSIONS}/{candidate}");
+    app.install(
+        r#"
+        CREATE FUNCTION skip_version_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RETURN NULL;
+        END $$;
+        CREATE TRIGGER skip_version_delete BEFORE DELETE ON scarlett_agent_versions
+            FOR EACH ROW EXECUTE FUNCTION skip_version_delete();
+        "#,
+    )
+    .await?;
+    assert_eq!(
+        app.send(Method::DELETE, &version, None).await?,
+        missing_version(&candidate),
+    );
+    assert_eq!(persisted_numbers(&app.pool).await?, [1, 2]);
+    app.assert_active(&active).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn version_create_cannot_append_after_concurrent_agent_delete() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    app.seed_agent().await?;
+    app.install(DELETE_GATE).await?;
+    let (deleted, missing) = app
+        .ordered(
+            (Method::DELETE, AGENT, None),
+            (Method::POST, VERSIONS, Some(json!({}))),
+        )
+        .await?;
+    assert_eq!(deleted.0, StatusCode::OK, "{}", deleted.1);
+    assert_eq!(
+        missing,
+        (
+            StatusCode::NOT_FOUND,
+            json!({"error":"Agent with id subject not found"})
+        ),
+    );
+    assert_eq!(snapshot(&app.pool, "subject").await?, (None, vec![]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn restore_rechecks_source_after_concurrent_delete() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    let active = app.seed_agent().await?;
+    let candidate = app.seed_draft().await?;
+    let version = format!("{VERSIONS}/{candidate}");
+    let restore = format!("{version}/restore");
+    app.install(DELETE_GATE).await?;
+    let (deleted, missing) = app
+        .ordered(
+            (Method::DELETE, &version, None),
+            (Method::POST, &restore, None),
+        )
+        .await?;
+    assert_eq!(deleted.0, StatusCode::OK, "{}", deleted.1);
+    assert_eq!(missing, missing_version(&candidate));
+    assert_eq!(persisted_numbers(&app.pool).await?, [1]);
+    app.assert_active(&active).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_patch_and_version_create_use_fresh_draft_and_next_numbers()
+-> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    app.seed_agent().await?;
+    app.install(
+        r#"
+        INSERT INTO scarlett_agent_versions (id,"agentId","versionNumber",name,instructions,model,"createdAt")
+        SELECT 'legacy-duplicate',"agentId","versionNumber",name,instructions,model,now()
+        FROM scarlett_agent_versions WHERE "agentId"='subject';
+        "#,
+    )
+    .await?;
+    app.install(INSERT_GATE).await?;
+    let (patched, appended) = app
+        .ordered(
+            (
+                Method::PATCH,
+                AGENT,
+                Some(json!({"instructions":"changed under lock","autoPublish":true})),
+            ),
+            (
+                Method::POST,
+                VERSIONS,
+                Some(json!({"changeMessage":"copy current draft"})),
+            ),
+        )
+        .await?;
+    assert_eq!(patched.0, StatusCode::OK, "{}", patched.1);
+    assert_eq!(appended.0, StatusCode::OK, "{}", appended.1);
+    assert_eq!(appended.1["versionNumber"], 3);
+    assert_eq!(appended.1["instructions"], "changed under lock");
+    assert_eq!(persisted_numbers(&app.pool).await?, [1, 1, 2, 3]);
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        r#"SELECT id,instructions FROM scarlett_agent_versions WHERE "agentId"='subject' AND "versionNumber">1 ORDER BY "versionNumber""#,
+    )
+    .fetch_all(&app.pool)
+    .await?;
+    let [(published, patch), (draft, copy)] = rows.as_slice() else {
+        return Err("missing versions 2 and 3".into());
+    };
+    assert_eq!(patch, "changed under lock");
+    assert_eq!(copy, patch);
+    assert_eq!(appended.1["id"], *draft);
+    assert_eq!(patched.1["resolvedVersionId"], *published);
+    app.assert_active(published).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn second_patch_reads_config_and_metadata_after_first_patch_commits() -> Result<(), TestError>
+{
+    let app = Mounted::start().await?;
+    let active = app.seed_agent().await?;
+    app.install(INSERT_GATE).await?;
+    let (first, second) = app
+        .ordered(
+            (
+                Method::PATCH,
+                AGENT,
+                Some(json!({"instructions":"first patch","metadata":{"first":true}})),
+            ),
+            (
+                Method::PATCH,
+                AGENT,
+                Some(json!({"description":"second patch","metadata":{"second":true}})),
+            ),
+        )
+        .await?;
+    assert_eq!(first.0, StatusCode::OK, "{}", first.1);
+    assert_eq!(second.0, StatusCode::OK, "{}", second.1);
+    let (parent, versions) = snapshot(&app.pool, "subject").await?;
+    let parent = parent.ok_or("parent missing after patches")?;
+    assert_eq!(
+        parent["metadata"],
+        json!({"original":true,"first":true,"second":true}),
+    );
+    let [_, first_draft, second_draft] = versions.as_slice() else {
+        return Err("expected initial version and two patches".into());
+    };
+    assert_eq!(first_draft["versionNumber"], 2);
+    assert_eq!(second_draft["versionNumber"], 3);
+    assert_eq!(second_draft["instructions"], "first patch");
+    assert_eq!(second_draft["description"], "second patch");
+    assert_eq!(second.1["resolvedVersionId"], second_draft["id"]);
+    app.assert_active(&active).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_version_create_and_restore_allocate_distinct_numbers() -> Result<(), TestError>
+{
+    let app = Mounted::start().await?;
+    let initial = app.seed_agent().await?;
+    let (status, patched) = app
+        .send(
+            Method::PATCH,
+            AGENT,
+            Some(json!({"instructions":"later draft"})),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    app.install(INSERT_GATE).await?;
+    let restore = format!("{VERSIONS}/{initial}/restore");
+    let (appended, restored) = app
+        .ordered(
+            (Method::POST, VERSIONS, Some(json!({}))),
+            (Method::POST, &restore, None),
+        )
+        .await?;
+    assert_eq!(appended.0, StatusCode::OK, "{}", appended.1);
+    assert_eq!(appended.1["versionNumber"], 3);
+    assert_eq!(appended.1["instructions"], "later draft");
+    assert_eq!(restored.0, StatusCode::OK, "{}", restored.1);
+    assert_eq!(restored.1["versionNumber"], 4);
+    assert_eq!(restored.1["instructions"], "initial instructions");
+    assert_eq!(restored.1["changeMessage"], "Restored from version 1");
+    assert_eq!(persisted_numbers(&app.pool).await?, [1, 2, 3, 4]);
+    let (_, versions) = snapshot(&app.pool, "subject").await?;
+    let [_, _, copied, restored_version] = versions.as_slice() else {
+        return Err("expected four committed versions".into());
+    };
+    assert_eq!(copied["id"], appended.1["id"]);
+    assert_eq!(copied["instructions"], "later draft");
+    assert_eq!(restored_version["id"], restored.1["id"]);
+    assert_eq!(restored_version["instructions"], "initial instructions");
+    app.assert_active(&initial).await?;
+    Ok(())
+}
+
+async fn assert_create_and_patch_rollback(
+    trigger: &str,
+    drop_trigger: &str,
+) -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    let active = app.seed_agent().await?;
+    let draft = app.seed_draft().await?;
+    let before = snapshot(&app.pool, "subject").await?;
+    app.install(trigger).await?;
+    let failure = (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":"Internal Server Error"}),
+    );
+    assert_eq!(
+        app.send(Method::POST, AGENTS, Some(agent_body("rejected")))
+            .await?,
+        failure,
+    );
+    assert_eq!(snapshot(&app.pool, "rejected").await?, (None, vec![]));
+    let patch = json!({"metadata":{"updated":true},"instructions":"new config","autoPublish":true});
+    assert_eq!(
+        app.send(Method::PATCH, AGENT, Some(patch.clone())).await?,
+        failure
+    );
+    assert_eq!(snapshot(&app.pool, "subject").await?, before);
+    app.assert_active(&active).await?;
+    let (status, current) = app
+        .send(Method::GET, &format!("{AGENT}?status=draft"), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{current}");
+    assert_eq!(current["resolvedVersionId"], draft);
+    assert_eq!(current["instructions"], "initial instructions");
+    assert_eq!(current["metadata"], json!({"original":true}));
+    app.install(drop_trigger).await?;
+    let (retry_status, retried) = app
+        .send(Method::POST, AGENTS, Some(agent_body("rejected")))
+        .await?;
+    assert_eq!(retry_status, StatusCode::OK, "{retried}");
+    let (created, versions) = snapshot(&app.pool, "rejected").await?;
+    let created = created.ok_or("parent missing after successful retry")?;
+    let [initial] = versions.as_slice() else {
+        return Err("expected one initial version after successful retry".into());
+    };
+    assert_eq!(created["activeVersionId"], initial["id"]);
+    assert_eq!(initial["versionNumber"], 1);
+    let (status, updated) = app.send(Method::PATCH, AGENT, Some(patch)).await?;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["instructions"], "new config");
+    assert_eq!(updated["metadata"], json!({"original":true,"updated":true}));
+    assert_eq!(updated["activeVersionId"], updated["resolvedVersionId"]);
+    assert_eq!(persisted_numbers(&app.pool).await?, [1, 2, 3]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_and_patch_roll_back_when_version_insert_fails() -> Result<(), TestError> {
+    assert_create_and_patch_rollback(
+        FAIL_INSERT,
+        "DROP TRIGGER fail_version_insert ON scarlett_agent_versions",
+    )
+    .await
+}
+
+#[tokio::test]
+async fn create_and_patch_roll_back_when_publish_fails() -> Result<(), TestError> {
+    assert_create_and_patch_rollback(
+        FAIL_PUBLISH,
+        "DROP TRIGGER fail_agent_publish ON scarlett_agents",
+    )
+    .await
+}

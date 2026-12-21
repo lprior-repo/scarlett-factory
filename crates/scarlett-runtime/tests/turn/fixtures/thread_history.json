@@ -1,5 +1,5 @@
 {
-  "capture": "Captured from the original @mastra/core AgentController (two sendMessage calls on one thread) against the stub OpenAI-compatible provider. history is the thread rows the JS stored after turn 1; requests are the wire bodies and scripted responses the JS sent on turn 2.",
+  "capture": "Captured from the original @scarlett/core AgentController (two sendMessage calls on one thread) against the stub OpenAI-compatible provider. history is the thread rows the JS stored after turn 1; requests are the wire bodies and scripted responses the JS sent on turn 2.",
   "config": {
     "model": "stub-model",
     "provider": "stub.chat",
@@ -307,7 +307,7 @@
             "metadata": {
               "modelId": "stub-model",
               "provider": "stub.chat",
-              "mastra": {
+              "scarlett": {
                 "responseBoundary": true
               }
             }
@@ -1415,7 +1415,7 @@
             "metadata": {
               "modelId": "stub-model",
               "provider": "stub.chat",
-              "mastra": {
+              "scarlett": {
                 "responseBoundary": true
               }
             }

@@ -115,7 +115,7 @@ impl Mounted {
     }
 
     async fn thread_resource(&self, thread: &str) -> sqlx::Result<Option<String>> {
-        sqlx::query_scalar(r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1"#)
+        sqlx::query_scalar(r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#)
             .bind(thread)
             .fetch_optional(&self.pool)
             .await
@@ -162,7 +162,7 @@ impl Mounted {
     }
 
     async fn thread_count(&self) -> sqlx::Result<i64> {
-        sqlx::query_scalar("SELECT count(*) FROM mastra_threads")
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_threads")
             .fetch_one(&self.pool)
             .await
     }

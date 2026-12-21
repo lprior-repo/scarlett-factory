@@ -10,7 +10,7 @@ async fn mounted_memory_save_and_delete_roundtrip_handles_generated_missing_and_
         ("memory-messages-b", "other-resource"),
     ] {
         sqlx::query(
-            r#"INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+            r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
                VALUES ($1, $2, 'mounted messages', '{}'::jsonb, NOW(), NOW(), NOW(), NOW())"#,
         )
         .bind(id)
@@ -76,7 +76,7 @@ async fn mounted_memory_save_and_delete_roundtrip_handles_generated_missing_and_
 
     let saved_generated: Value = sqlx::query_scalar(
         r#"SELECT json_build_object('id', id, 'threadId', thread_id, 'resourceId', "resourceId", 'role', role, 'content', content::json)
-           FROM mastra_messages WHERE id = $1"#,
+           FROM scarlett_messages WHERE id = $1"#,
     )
     .bind(generated_id)
     .fetch_optional(&fx.pool)
@@ -90,7 +90,7 @@ async fn mounted_memory_save_and_delete_roundtrip_handles_generated_missing_and_
 
     let saved_other: Value = sqlx::query_scalar(
         r#"SELECT json_build_object('id', id, 'threadId', thread_id, 'resourceId', "resourceId", 'role', role, 'content', content::json)
-           FROM mastra_messages WHERE id = $1"#,
+           FROM scarlett_messages WHERE id = $1"#,
     )
     .bind("memory-messages-other-resource")
     .fetch_optional(&fx.pool)
@@ -99,6 +99,20 @@ async fn mounted_memory_save_and_delete_roundtrip_handles_generated_missing_and_
     assert_eq!(saved_other["threadId"], "memory-messages-b");
     assert_eq!(saved_other["resourceId"], "other-resource");
     assert_eq!(saved_other["content"], second_content);
+
+    let thread_ids = vec![
+        "memory-messages-a".to_owned(),
+        "memory-messages-b".to_owned(),
+    ];
+    sqlx::query(
+        r#"UPDATE scarlett_threads
+           SET "updatedAt" = TIMESTAMP '2000-01-01 00:00:00',
+               "updatedAtZ" = TIMESTAMPTZ '2000-01-01 00:00:00Z'
+           WHERE id = ANY($1)"#,
+    )
+    .bind(&thread_ids)
+    .execute(&fx.pool)
+    .await?;
 
     let (status, deleted) = send(
         &router,
@@ -113,13 +127,25 @@ async fn mounted_memory_save_and_delete_roundtrip_handles_generated_missing_and_
         json!({"success": true, "message": "3 messages deleted successfully"})
     );
 
+    let advanced_threads: Vec<String> = sqlx::query_scalar(
+        r#"SELECT id FROM scarlett_threads
+           WHERE id = ANY($1)
+             AND "updatedAt" > TIMESTAMP '2000-01-01 00:00:00'
+             AND "updatedAtZ" > TIMESTAMPTZ '2000-01-01 00:00:00Z'
+           ORDER BY id"#,
+    )
+    .bind(&thread_ids)
+    .fetch_all(&fx.pool)
+    .await?;
+    assert_eq!(advanced_threads, thread_ids);
+
     for id in [
         generated_id,
         "memory-messages-other-resource",
         "absent-message-id",
     ] {
         let remaining: Option<String> =
-            sqlx::query_scalar("SELECT id FROM mastra_messages WHERE id = $1")
+            sqlx::query_scalar("SELECT id FROM scarlett_messages WHERE id = $1")
                 .bind(id)
                 .fetch_optional(&fx.pool)
                 .await?;
@@ -130,7 +156,7 @@ async fn mounted_memory_save_and_delete_roundtrip_handles_generated_missing_and_
     }
     let retained: Value = sqlx::query_scalar(
         r#"SELECT json_build_object('threadId', thread_id, 'resourceId', "resourceId", 'content', content::json)
-           FROM mastra_messages WHERE id = 'memory-messages-retained'"#,
+           FROM scarlett_messages WHERE id = 'memory-messages-retained'"#,
     )
     .fetch_optional(&fx.pool)
     .await?

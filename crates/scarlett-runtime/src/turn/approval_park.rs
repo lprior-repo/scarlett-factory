@@ -543,13 +543,8 @@ impl ParkingApprovalGate {
     }
 }
 
-impl ApprovalGate for ParkingApprovalGate {
-    fn decide(
-        &mut self,
-        call_id: &str,
-        name: &str,
-        args: &Value,
-    ) -> Result<ApprovalDecision, FactoryError> {
+impl ParkingApprovalGate {
+    fn register_gate(&self, call_id: &str, name: &str, args: &Value) -> Result<(), FactoryError> {
         let mut state = self.hub.lock()?;
         if state.closed {
             return Err(FactoryError::new(
@@ -568,6 +563,17 @@ impl ApprovalGate for ParkingApprovalGate {
         }
         state.arm(call_id, name, &self.thread, &self.run, args);
         self.hub.changed.notify_all();
+        Ok(())
+    }
+
+    fn wait_for_decision(
+        &self,
+        call_id: &str,
+        name: &str,
+        args: &Value,
+    ) -> Result<ApprovalDecision, FactoryError> {
+        let key = owner(call_id, Some(&self.thread), Some(&self.run));
+        let mut state = self.hub.lock()?;
         loop {
             if state.closed {
                 return Err(FactoryError::new(
@@ -579,5 +585,21 @@ impl ApprovalGate for ParkingApprovalGate {
             }
             state = self.hub.wait(state)?;
         }
+    }
+}
+
+impl ApprovalGate for ParkingApprovalGate {
+    fn arm(&mut self, call_id: &str, name: &str, args: &Value) -> Result<(), FactoryError> {
+        self.register_gate(call_id, name, args)
+    }
+
+    fn decide(
+        &mut self,
+        call_id: &str,
+        name: &str,
+        args: &Value,
+    ) -> Result<ApprovalDecision, FactoryError> {
+        self.register_gate(call_id, name, args)?;
+        self.wait_for_decision(call_id, name, args)
     }
 }

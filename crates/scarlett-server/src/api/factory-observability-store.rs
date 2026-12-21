@@ -77,7 +77,7 @@ pub(super) async fn record_review(
     let trace = Uuid::new_v4().simple().to_string();
     let span = Uuid::new_v4().simple().to_string()[..16].to_owned();
     let mut tx = pool.begin().await?;
-    sqlx::query(r#"INSERT INTO mastra_ai_spans
+    sqlx::query(r#"INSERT INTO scarlett_ai_spans
         ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "endedAt", "createdAt",
          "entityType", "entityId", "entityName", "serviceName", environment, tags, output, "startedAtZ", "endedAtZ", "createdAtZ")
         VALUES ($1,$2,'Verification review','workflow_run',false,$3,$4,$4,
@@ -116,7 +116,7 @@ pub(super) async fn record_review(
         event["tags"] = json!(["verification"]);
         if kind == "score" {
             sqlx::query(
-                r#"INSERT INTO public.mastra_scorers
+                r#"INSERT INTO public.scarlett_scorers
                     (id, "userId", "organizationId", "scorerId", "entityId", "entityType",
                      "runId", "traceId", "spanId", scorer, score, input, output, entity, source,
                      "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")

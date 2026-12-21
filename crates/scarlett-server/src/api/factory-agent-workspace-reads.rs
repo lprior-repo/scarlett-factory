@@ -21,7 +21,7 @@ pub(super) async fn execute(
     tool_id: &str,
     request: axum::extract::Request,
 ) -> Response {
-    use crate::units::factory_mastra_api_workspaces::registrations;
+    use crate::units::factory_scarlett_api_workspaces::registrations;
     use crate::units::factory_request_auth::{RequestAuthError, resolve_request_auth};
     let auth = match resolve_request_auth(&request) {
         Ok(auth) => auth,

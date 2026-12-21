@@ -14,8 +14,8 @@ async fn cold_workspace_restores_its_draft_not_another_sessions_thread()
     let host = "sc-fixture-session-local";
     let resource = "5c000000-0000-4000-8000-0000000000c1";
     let draft = "workspace-draft";
-    open_sandbox_thread(&storage.pool, host, resource, "mastra-code").await?;
-    let metadata: Value = sqlx::query_scalar("SELECT metadata FROM mastra_threads WHERE id = $1")
+    open_sandbox_thread(&storage.pool, host, resource, "scarlett-code").await?;
+    let metadata: Value = sqlx::query_scalar("SELECT metadata FROM scarlett_threads WHERE id = $1")
         .bind(host)
         .fetch_one(&storage.pool)
         .await?;
@@ -228,7 +228,7 @@ async fn replay_captured_lifecycle_receipts() -> Result<(), Box<dyn std::error::
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     let registry = registry();
     sqlx::query(
-        "INSERT INTO mastra_threads (id,\"resourceId\",title,metadata,\"createdAt\",\"updatedAt\") \
+        "INSERT INTO scarlett_threads (id,\"resourceId\",title,metadata,\"createdAt\",\"updatedAt\") \
          VALUES ('lifecycle-foreign-thread','foreign-synthetic','Private synthetic','{}',now(),now())",
     )
     .execute(&storage.pool)

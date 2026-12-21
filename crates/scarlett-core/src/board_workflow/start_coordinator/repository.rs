@@ -382,7 +382,7 @@ fn resolve_environment_repositories(args: &RepositoryArgs) -> Result<Vec<Value>,
             };
             warn(
                 args.ports,
-                "[Mastra Factory] Environment repository link cannot be resolved; skipping it",
+                "[Scarlett Factory] Environment repository link cannot be resolved; skipping it",
                 object(vec![
                     ("orgId", args.org_id.cloned()),
                     ("factoryProjectId", args.factory_project_id.cloned()),

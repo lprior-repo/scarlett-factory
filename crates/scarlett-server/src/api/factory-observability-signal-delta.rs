@@ -1,5 +1,5 @@
 //! Native signal delta polling for the four observability list routes
-//! (`logs`, `metrics`, `scores`, `feedback`). The pinned `@mastra/pg`
+//! (`logs`, `metrics`, `scores`, `feedback`). The pinned `@scarlett/pg`
 //! `listSignalDelta` reads the transactional outbox `scarlett_signal_changes`
 //! (installed by `factory-observability-signal-changes.sql`), orders rows by
 //! `(xact_id, cursor_id)`, and applies the row-tuple cursor plus the

@@ -2,7 +2,6 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use crate::contracts::gateway_catalog::{CatalogError, decode_v2_catalog_response};
 use crate::contracts::provider_merge::MergedRegistry;
 use crate::contracts::provider_registry::{
     capability_files, generate_types_content, registry_json,
@@ -12,7 +11,6 @@ pub const REFRESH_INTERVAL_MS: i64 = 3_600_000;
 pub const MAX_FETCH_ATTEMPTS: u32 = 3;
 
 const NETLIFY_DOC_URL: &str = "https://docs.netlify.com/build/ai-gateway/overview/";
-const MASTRA_DOC_URL: &str = "https://mastra.ai/docs/gateway";
 pub const MODELS_DEV_CATALOG_URL: &str = "https://models.dev/api.json";
 pub const NETLIFY_PROVIDERS_URL: &str = "https://api.netlify.com/api/v1/ai-gateway/providers";
 
@@ -21,27 +19,22 @@ fn is_true_flag(value: Option<&str>) -> bool {
 }
 
 #[must_use]
-pub fn is_dynamic(mastra_dev: Option<&str>) -> bool {
-    is_true_flag(mastra_dev)
+pub fn is_dynamic(dev: Option<&str>) -> bool {
+    is_true_flag(dev)
 }
 
 #[must_use]
-pub fn is_offline(mastra_offline: Option<&str>) -> bool {
-    is_true_flag(mastra_offline)
+pub fn is_offline(offline: Option<&str>) -> bool {
+    is_true_flag(offline)
 }
 
 #[must_use]
 pub fn should_autostart(
-    mastra_dev: Option<&str>,
-    mastra_offline: Option<&str>,
+    dev: Option<&str>,
+    offline: Option<&str>,
     auto_refresh: Option<&str>,
 ) -> bool {
-    !is_offline(mastra_offline) && is_dynamic(mastra_dev) && auto_refresh != Some("false")
-}
-
-#[must_use]
-pub fn mastra_gateway_enabled(api_key: Option<&str>) -> bool {
-    api_key.is_some_and(|key| !key.is_empty())
+    !is_offline(offline) && is_dynamic(dev) && auto_refresh != Some("false")
 }
 
 #[must_use]
@@ -118,7 +111,6 @@ pub fn stamp_text(now_ms: i64) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefreshError {
     InvalidGatewayResponse { gateway: &'static str },
-    Catalog(CatalogError),
     Merge(crate::contracts::provider_merge::MergeError),
     Json(String),
 }
@@ -129,7 +121,6 @@ impl std::fmt::Display for RefreshError {
             Self::InvalidGatewayResponse { gateway } => {
                 write!(f, "{gateway} response has an invalid shape")
             }
-            Self::Catalog(error) => write!(f, "{error}"),
             Self::Merge(error) => write!(f, "{error}"),
             Self::Json(message) => write!(f, "{message}"),
         }
@@ -137,12 +128,6 @@ impl std::fmt::Display for RefreshError {
 }
 
 impl std::error::Error for RefreshError {}
-
-impl From<CatalogError> for RefreshError {
-    fn from(error: CatalogError) -> Self {
-        Self::Catalog(error)
-    }
-}
 
 impl From<crate::contracts::provider_merge::MergeError> for RefreshError {
     fn from(error: crate::contracts::provider_merge::MergeError) -> Self {
@@ -152,7 +137,6 @@ impl From<crate::contracts::provider_merge::MergeError> for RefreshError {
 
 pub const MODELS_DEV_GATEWAY: &str = "models.dev";
 pub const NETLIFY_GATEWAY: &str = "netlify";
-pub const MASTRA_GATEWAY: &str = "mastra";
 
 pub fn netlify_providers(data: &Value) -> Result<Map<String, Value>, RefreshError> {
     let invalid = || RefreshError::InvalidGatewayResponse {
@@ -184,56 +168,6 @@ pub fn netlify_providers(data: &Value) -> Result<Map<String, Value>, RefreshErro
     let mut out = Map::new();
     out.insert(NETLIFY_GATEWAY.to_owned(), config);
     Ok(out)
-}
-
-#[must_use]
-pub fn mastra_providers(
-    models: Vec<String>,
-    model_release_dates: Option<Map<String, Value>>,
-) -> Map<String, Value> {
-    let mut config = Map::new();
-    config.insert("apiKeyEnvVar".to_owned(), json!("MASTRA_GATEWAY_API_KEY"));
-    config.insert("apiKeyHeader".to_owned(), json!("Authorization"));
-    config.insert("name".to_owned(), json!("Gateway"));
-    config.insert("gateway".to_owned(), json!(MASTRA_GATEWAY));
-    config.insert(
-        "models".to_owned(),
-        Value::Array(models.into_iter().map(Value::String).collect()),
-    );
-    if let Some(dates) = model_release_dates {
-        config.insert("modelReleaseDates".to_owned(), Value::Object(dates));
-    }
-    config.insert("docUrl".to_owned(), json!(MASTRA_DOC_URL));
-    let mut out = Map::new();
-    out.insert(MASTRA_GATEWAY.to_owned(), Value::Object(config));
-    out
-}
-
-#[must_use]
-pub fn v1_models_from_registry(
-    providers: &Map<String, Value>,
-) -> (Vec<String>, Option<Map<String, Value>>) {
-    let Some(openrouter) = providers.get("openrouter") else {
-        return (Vec::new(), None);
-    };
-    let models = openrouter
-        .get("models")
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(|model| model.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default();
-    let dates = openrouter
-        .get("modelReleaseDates")
-        .and_then(Value::as_object)
-        .cloned();
-    (models, dates)
-}
-
-pub fn mastra_v2_models(status: u16, body: &str) -> Result<Vec<String>, RefreshError> {
-    Ok(decode_v2_catalog_response(status, body)?)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -349,13 +283,6 @@ mod tests {
     }
 
     #[test]
-    fn mastra_gateway_needs_non_empty_key() {
-        assert!(!mastra_gateway_enabled(None));
-        assert!(!mastra_gateway_enabled(Some("")));
-        assert!(mastra_gateway_enabled(Some("msk-gateway-x")));
-    }
-
-    #[test]
     fn retry_backoff_is_1s_then_2s_then_stops() {
         assert_eq!(retry_delay(1), Some(Duration::from_millis(1000)));
         assert_eq!(retry_delay(2), Some(Duration::from_millis(2000)));
@@ -407,28 +334,6 @@ mod tests {
     #[test]
     fn netlify_rejects_missing_providers() {
         assert!(netlify_providers(&json!({})).is_err());
-    }
-
-    #[test]
-    fn mastra_v1_config_carries_release_dates() {
-        let dates = Map::from_iter([("m".to_owned(), json!("2025-01-01"))]);
-        let out = mastra_providers(vec!["m".to_owned()], Some(dates));
-        let keys: Vec<&str> = out["mastra"]
-            .as_object()
-            .map(|map| map.keys().map(String::as_str).collect())
-            .unwrap_or_default();
-        assert_eq!(
-            keys,
-            [
-                "apiKeyEnvVar",
-                "apiKeyHeader",
-                "name",
-                "gateway",
-                "models",
-                "modelReleaseDates",
-                "docUrl"
-            ]
-        );
     }
 
     #[test]

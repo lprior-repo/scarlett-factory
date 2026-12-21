@@ -8,7 +8,7 @@ use sqlx::{PgPool, Row, postgres::PgPoolOptions};
 type TestResult = Result<(), Box<dyn Error>>;
 
 const DDL: &str = r#"
-CREATE TABLE mastra_threads (
+CREATE TABLE scarlett_threads (
     id text PRIMARY KEY,
     "resourceId" text NOT NULL,
     title text,
@@ -18,7 +18,7 @@ CREATE TABLE mastra_threads (
     "createdAtZ" timestamptz,
     "updatedAtZ" timestamptz
 );
-CREATE TABLE mastra_messages (
+CREATE TABLE scarlett_messages (
     id text PRIMARY KEY,
     thread_id text NOT NULL,
     content text NOT NULL,
@@ -64,13 +64,13 @@ async fn fresh_pool(schema: &str) -> Result<PgPool, Box<dyn Error>> {
 
 async fn seed(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO mastra_threads (id, "resourceId", title) VALUES
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title) VALUES
            ('t-moving', 'res-old', 'moving'), ('t-other', 'res-keep', 'other')"#,
     )
     .execute(pool)
     .await?;
     sqlx::query(
-        r#"INSERT INTO mastra_messages (id, thread_id, content, role, "resourceId") VALUES
+        r#"INSERT INTO scarlett_messages (id, thread_id, content, role, "resourceId") VALUES
            ('m1', 't-moving', 'a', 'user', 'res-old'),
            ('m2', 't-moving', 'b', 'assistant', 'res-old'),
            ('m3', 't-other', 'c', 'user', 'res-keep')"#,
@@ -81,7 +81,7 @@ async fn seed(pool: &PgPool) -> Result<(), sqlx::Error> {
 }
 
 async fn resource_of_thread(pool: &PgPool, id: &str) -> Result<String, sqlx::Error> {
-    sqlx::query_scalar(r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1"#)
+    sqlx::query_scalar(r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#)
         .bind(id)
         .fetch_one(pool)
         .await
@@ -89,7 +89,7 @@ async fn resource_of_thread(pool: &PgPool, id: &str) -> Result<String, sqlx::Err
 
 async fn message_resources(pool: &PgPool, thread_id: &str) -> Result<Vec<String>, sqlx::Error> {
     let rows =
-        sqlx::query(r#"SELECT "resourceId" FROM mastra_messages WHERE thread_id = $1 ORDER BY id"#)
+        sqlx::query(r#"SELECT "resourceId" FROM scarlett_messages WHERE thread_id = $1 ORDER BY id"#)
             .bind(thread_id)
             .fetch_all(pool)
             .await?;
@@ -124,6 +124,7 @@ async fn same_resource_is_a_no_op() -> TestResult {
     let outcome = update_thread_resource_id(&pool, "t-moving", "res-old").await?;
 
     assert_eq!(outcome, ThreadTransfer::Unchanged);
+    assert_eq!(resource_of_thread(&pool, "t-moving").await?, "res-old");
     assert_eq!(
         message_resources(&pool, "t-moving").await?,
         vec!["res-old", "res-old"]

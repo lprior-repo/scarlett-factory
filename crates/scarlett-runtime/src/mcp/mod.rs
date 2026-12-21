@@ -14,7 +14,7 @@ pub use caller::{
     OrganizationMembershipStatus, WorkosMcpCaller, WorkosMcpCallerError, WorkosMcpCallerPorts,
     WorkosMcpCallerRequest, WorkosUser, resolve_workos_mcp_caller,
 };
-pub use config::{PLATFORM_MCP_AUTHORIZATION_SERVER, js_trim, resolve_authorization_servers};
+pub use config::{js_trim, resolve_authorization_servers};
 pub use connector_session::{
     ConnectorSessionPorts, ConnectorSessionResult, SessionVisibility, SourceSessionFailure,
     SourceSessionRequest, ensure_connector_session,

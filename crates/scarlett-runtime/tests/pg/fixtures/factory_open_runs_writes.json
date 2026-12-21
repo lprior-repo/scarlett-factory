@@ -1,6 +1,6 @@
 {
   "capture": {
-    "source": "/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules/@mastra/factory/dist/storage/domains/open-runs/base.js",
+    "source": "/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules/@scarlett/factory/dist/storage/domains/open-runs/base.js",
     "node": "v24.14.0",
     "scenarios": 6,
     "boundaryCalls": 46,

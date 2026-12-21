@@ -133,7 +133,7 @@ async fn select_v2_run(
                 ELSE octet_length(header::text) END::bigint AS header_bytes,
             {created} AS created_ms, {updated} AS updated_ms,
             "createdAtZ" IS NULL AS created_local, "updatedAtZ" IS NULL AS updated_local
-        FROM public.mastra_workflow_runs
+        FROM public.scarlett_workflow_runs
         WHERE workflow_name = $1 AND run_id = $2
           AND ($3::boolean OR "resourceId" IS NOT DISTINCT FROM $4::text)
         "#

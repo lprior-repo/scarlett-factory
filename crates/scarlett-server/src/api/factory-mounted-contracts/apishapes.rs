@@ -15,7 +15,7 @@ async fn openapi_document_and_swagger_ui_are_served_by_the_production_router() -
     );
     let document: Value = serde_json::from_slice(&body)?;
     assert_eq!(document["openapi"], "3.1.0");
-    assert_eq!(document["info"]["title"], "Mastra API");
+    assert_eq!(document["info"]["title"], "Scarlett Factory API");
     assert_eq!(document["servers"][0]["url"], "/api");
     assert_eq!(
         document["paths"]["/agents"]["get"]["summary"],

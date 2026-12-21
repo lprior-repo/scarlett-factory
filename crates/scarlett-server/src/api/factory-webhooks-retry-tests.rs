@@ -92,7 +92,7 @@ async fn mounted() -> TestResult<Mounted> {
     let requester = local_requester().await?;
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let mut storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     storage.integrations = INTEGRATIONS;
     storage.native_features = true;
     storage.gitlab_webhook_secret = WEBHOOK_SECRET.to_owned();

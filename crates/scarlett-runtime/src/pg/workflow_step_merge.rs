@@ -88,7 +88,7 @@ async fn lock_run(
     run_id: &str,
 ) -> Result<bool, sqlx::Error> {
     Ok(sqlx::query(
-        "SELECT 1 FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2 FOR UPDATE",
+        "SELECT 1 FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 FOR UPDATE",
     )
     .bind(workflow_name)
     .bind(run_id)

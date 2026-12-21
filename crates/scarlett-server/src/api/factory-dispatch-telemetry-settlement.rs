@@ -4,7 +4,7 @@ use rig_core::completion::Cost;
 use scarlett_runtime::events::{RunCompletion, RunOutcome};
 use scarlett_runtime::pg::factory_dispatch_leases::begin_claim_transaction;
 use scarlett_runtime::pg::factory_open_runs::FactoryOpenRun;
-use scarlett_runtime::providers::CompletedUsage;
+use scarlett_runtime::providers::{CompletedUsage, PartialUsage};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -17,10 +17,10 @@ use super::TurnMeter;
 
 const MAX_CALLS: usize = 12;
 const LOCAL: &str = "local";
-const INPUT: &str = "mastra_model_total_input_tokens";
-const OUTPUT: &str = "mastra_model_total_output_tokens";
-const CACHE_READ: &str = "mastra_model_input_cache_read_tokens";
-const REASONING: &str = "mastra_model_output_reasoning_tokens";
+const INPUT: &str = "scarlett_model_total_input_tokens";
+const OUTPUT: &str = "scarlett_model_total_output_tokens";
+const CACHE_READ: &str = "scarlett_model_input_cache_read_tokens";
+const REASONING: &str = "scarlett_model_output_reasoning_tokens";
 
 type Tx<'a> = Transaction<'a, Postgres>;
 
@@ -28,6 +28,8 @@ type Tx<'a> = Transaction<'a, Postgres>;
 #[serde(deny_unknown_fields)]
 pub(super) struct Evidence {
     calls: Vec<Call>,
+    #[serde(default)]
+    interrupted_calls: Vec<InterruptedCall>,
     incomplete: bool,
 }
 
@@ -45,12 +47,47 @@ struct Call {
     price: Option<Price>,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InterruptedCall {
+    started_at_ms: i64,
+    interrupted_at_ms: i64,
+    provider: Option<Provider>,
+    model: Option<String>,
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    cache_read_tokens: Option<NonZeroU64>,
+    reasoning_tokens: Option<NonZeroU64>,
+    price: Option<Price>,
+}
+
+impl From<&PartialUsage> for InterruptedCall {
+    fn from(completion: &PartialUsage) -> Self {
+        let usage = &completion.usage;
+        let provider = completion.provider.as_deref().and_then(Provider::parse);
+        let model = provider.and_then(|provider| provider.model(completion.model.as_deref()?));
+        let interrupted_at_ms = DateTime::<Utc>::from(completion.interrupted_at).timestamp_millis();
+        Self {
+            started_at_ms: DateTime::<Utc>::from(completion.started_at)
+                .timestamp_millis()
+                .min(interrupted_at_ms),
+            interrupted_at_ms,
+            provider,
+            model,
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cache_read_tokens: usage.cached_input_tokens.and_then(NonZeroU64::new),
+            reasoning_tokens: usage.reasoning_tokens.and_then(NonZeroU64::new),
+            price: usage.cost.map(Price::from),
+        }
+    }
+}
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Provider {
     Openai,
     Anthropic,
-    Mastra,
+    Scarlett,
 }
 
 impl Provider {
@@ -58,7 +95,7 @@ impl Provider {
         match value {
             "openai" => Some(Self::Openai),
             "anthropic" => Some(Self::Anthropic),
-            "mastra" => Some(Self::Mastra),
+            "scarlett" => Some(Self::Scarlett),
             _ => None,
         }
     }
@@ -73,7 +110,7 @@ impl Provider {
         match self {
             Self::Openai => "openai",
             Self::Anthropic => "anthropic",
-            Self::Mastra => "mastra",
+            Self::Scarlett => "scarlett",
         }
     }
 }
@@ -121,10 +158,35 @@ impl From<&CompletedUsage> for Call {
 }
 
 pub(super) fn capture(meter: &TurnMeter) -> Option<Evidence> {
-    let calls = meter.completions();
-    (!calls.is_empty() && super::super::observability_store::enabled()).then(|| Evidence {
+    if !super::super::observability_store::enabled() {
+        return None;
+    }
+    capture_usage(
+        meter.completions(),
+        meter.interrupted_completions(),
+        meter.completion_overflow() || meter.interrupted_completion_overflow(),
+    )
+}
+
+fn capture_usage(
+    calls: &[CompletedUsage],
+    interrupted_calls: &[PartialUsage],
+    overflow: bool,
+) -> Option<Evidence> {
+    if calls.is_empty() && interrupted_calls.is_empty() {
+        return None;
+    }
+    Some(Evidence {
         calls: calls.iter().take(MAX_CALLS).map(Call::from).collect(),
-        incomplete: meter.completion_overflow() || calls.len() > MAX_CALLS,
+        interrupted_calls: interrupted_calls
+            .iter()
+            .take(MAX_CALLS)
+            .map(InterruptedCall::from)
+            .collect(),
+        incomplete: overflow
+            || !interrupted_calls.is_empty()
+            || calls.len() > MAX_CALLS
+            || interrupted_calls.len() > MAX_CALLS,
     })
 }
 
@@ -191,8 +253,9 @@ pub(super) async fn settle(
         || staged.factory_project_id != run.factory_project_id
         || staged.attempt != attempt
         || staged.at_ms != receipt.at_ms
-        || evidence.calls.is_empty()
+        || (evidence.calls.is_empty() && evidence.interrupted_calls.is_empty())
         || evidence.calls.len() > MAX_CALLS
+        || evidence.interrupted_calls.len() > MAX_CALLS
     {
         return Err(invalid_receipt());
     }
@@ -293,7 +356,11 @@ pub(super) async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
             continue;
         };
         let evidence = match serde_json::from_value::<Evidence>(row.evidence) {
-            Ok(evidence) if !evidence.calls.is_empty() && evidence.calls.len() <= MAX_CALLS => {
+            Ok(evidence)
+                if (!evidence.calls.is_empty() || !evidence.interrupted_calls.is_empty())
+                    && evidence.calls.len() <= MAX_CALLS
+                    && evidence.interrupted_calls.len() <= MAX_CALLS =>
+            {
                 evidence
             }
             Ok(_) => {
@@ -339,19 +406,26 @@ pub(super) async fn drain(pool: &PgPool) -> Result<u64, sqlx::Error> {
 }
 
 fn drainable(evidence: &Evidence) -> bool {
-    let Some(first) = evidence.calls.first() else {
+    if evidence.calls.is_empty() && evidence.interrupted_calls.is_empty() {
         return false;
-    };
-    DateTime::<Utc>::from_timestamp_millis(first.started_at_ms).is_some()
-        && evidence.calls.iter().all(|call| {
-            match (
-                DateTime::<Utc>::from_timestamp_millis(call.started_at_ms),
-                DateTime::<Utc>::from_timestamp_millis(call.ended_at_ms),
-            ) {
-                (Some(started), Some(ended)) => started <= ended,
-                _ => false,
-            }
-        })
+    }
+    evidence.calls.iter().all(|call| {
+        match (
+            DateTime::<Utc>::from_timestamp_millis(call.started_at_ms),
+            DateTime::<Utc>::from_timestamp_millis(call.ended_at_ms),
+        ) {
+            (Some(started), Some(ended)) => started <= ended,
+            _ => false,
+        }
+    }) && evidence.interrupted_calls.iter().all(|call| {
+        match (
+            DateTime::<Utc>::from_timestamp_millis(call.started_at_ms),
+            DateTime::<Utc>::from_timestamp_millis(call.interrupted_at_ms),
+        ) {
+            (Some(started), Some(interrupted)) => started <= interrupted,
+            _ => false,
+        }
+    })
 }
 
 fn trace_id(org_id: &str, factory_project_id: &str, kickoff_id: &str, attempt: i64) -> String {
@@ -386,7 +460,19 @@ async fn emit(
     evidence: &Evidence,
 ) -> Result<(), sqlx::Error> {
     let started = started
-        .or_else(|| DateTime::<Utc>::from_timestamp_millis(evidence.calls.first()?.started_at_ms))
+        .or_else(|| {
+            evidence
+                .calls
+                .first()
+                .map(|call| call.started_at_ms)
+                .or_else(|| {
+                    evidence
+                        .interrupted_calls
+                        .first()
+                        .map(|call| call.started_at_ms)
+                })
+                .and_then(DateTime::<Utc>::from_timestamp_millis)
+        })
         .ok_or_else(invalid_receipt)?
         .min(ended);
     let root = span_id(trace, 0);
@@ -405,6 +491,33 @@ async fn emit(
     }
     .insert(tx, trace)
     .await?;
+    let complete_offset = evidence.calls.len();
+    for (index, call) in evidence.interrupted_calls.iter().enumerate() {
+        let id = span_id(trace, complete_offset + index + 1);
+        let started = DateTime::<Utc>::from_timestamp_millis(call.started_at_ms)
+            .ok_or_else(invalid_receipt)?;
+        let interrupted = DateTime::<Utc>::from_timestamp_millis(call.interrupted_at_ms)
+            .ok_or_else(invalid_receipt)?;
+        if started > interrupted {
+            return Err(invalid_receipt());
+        }
+        Span {
+            id: &id,
+            parent: Some(&root),
+            kind: "model_generation",
+            name: "Model generation",
+            started,
+            ended: interrupted,
+            outcome: "interrupted",
+            error: Some(json!({"code":"provider_turn_interrupted"})),
+            provider: call.provider,
+            model: call.model.as_deref(),
+            attributes: Some(json!({"usageIncomplete":true})),
+        }
+        .insert(tx, trace)
+        .await?;
+        call.emit_metrics(tx, trace, &id, interrupted).await?;
+    }
     for (index, call) in evidence.calls.iter().enumerate() {
         let id = span_id(trace, index + 1);
         let started = DateTime::<Utc>::from_timestamp_millis(call.started_at_ms)
@@ -451,7 +564,7 @@ struct Span<'a> {
 
 impl Span<'_> {
     async fn insert(self, tx: &mut Tx<'_>, trace: &str) -> Result<(), sqlx::Error> {
-        sqlx::query(r#"INSERT INTO public.mastra_ai_spans
+        sqlx::query(r#"INSERT INTO public.scarlett_ai_spans
             ("traceId","spanId","parentSpanId",name,"spanType","isEvent",
              "startedAt","endedAt","createdAt","startedAtZ","endedAtZ","createdAtZ",
              "organizationId","userId","serviceName",environment,provider,model,outcome,error,attributes)
@@ -462,6 +575,62 @@ impl Span<'_> {
             .bind(self.provider.map(Provider::name)).bind(self.model)
             .bind(self.outcome).bind(self.error).bind(self.attributes)
             .execute(&mut **tx).await?;
+        Ok(())
+    }
+}
+
+impl InterruptedCall {
+    fn metrics(&self) -> impl Iterator<Item = (&'static str, u64, Option<Price>)> {
+        let carrier = if self.input_tokens.is_some() {
+            INPUT
+        } else {
+            OUTPUT
+        };
+        [
+            (INPUT, self.input_tokens),
+            (OUTPUT, self.output_tokens),
+            (CACHE_READ, self.cache_read_tokens.map(NonZeroU64::get)),
+            (REASONING, self.reasoning_tokens.map(NonZeroU64::get)),
+        ]
+        .into_iter()
+        .filter_map(move |(name, value)| {
+            Some((
+                name,
+                value?,
+                if name == carrier { self.price } else { None },
+            ))
+        })
+    }
+
+    async fn emit_metrics(
+        &self,
+        tx: &mut Tx<'_>,
+        trace: &str,
+        span: &str,
+        ended: DateTime<Utc>,
+    ) -> Result<(), sqlx::Error> {
+        let usage_id = format!("{trace}:{span}");
+        for (name, value, price) in self.metrics() {
+            let id = format!("{usage_id}:{name}");
+            let mut payload = json!({
+                "metricId": id, "usageId": usage_id, "traceId": trace, "spanId": span,
+                "name": name, "value": value, "timestamp": ended.to_rfc3339(),
+                "organizationId": LOCAL, "userId": LOCAL, "environment": LOCAL,
+                "serviceName": "scarlett",
+            });
+            if let Some(provider) = self.provider {
+                payload["provider"] = json!(provider.name());
+            }
+            if let Some(model) = &self.model {
+                payload["model"] = json!(model);
+            }
+            payload["labels"] = json!({"usageIncomplete":"true"});
+            if let Some(price) = price {
+                price.allocate(&mut payload);
+            }
+            sqlx::query("INSERT INTO public.scarlett_observability_events (kind,id,payload,timestamp) VALUES ('metric',$1,$2,$3)")
+                .bind(id).bind(payload).bind(ended).execute(&mut **tx).await?;
+        }
         Ok(())
     }
 }

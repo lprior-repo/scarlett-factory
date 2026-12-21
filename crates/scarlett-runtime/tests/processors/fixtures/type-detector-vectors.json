@@ -15,9 +15,9 @@
    }
   },
   "predicates": {
-   "isMastraDBMessage": true,
-   "isMastraMessageV1": false,
-   "isMastraMessage": true,
+   "isScarlettDBMessage": true,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": true,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -41,9 +41,9 @@
    }
   },
   "predicates": {
-   "isMastraDBMessage": true,
-   "isMastraMessageV1": false,
-   "isMastraMessage": true,
+   "isScarlettDBMessage": true,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": true,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -68,9 +68,9 @@
    }
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -96,9 +96,9 @@
    "threadId": "t"
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": true,
-   "isMastraMessage": true,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": true,
+   "isScarlettMessage": true,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -126,9 +126,9 @@
    "format": 2
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -150,9 +150,9 @@
    "content": null
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -174,9 +174,9 @@
    "threadId": "t"
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": true,
-   "isMastraMessage": true,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": true,
+   "isScarlettMessage": true,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -198,9 +198,9 @@
    "resourceId": "r"
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": true,
-   "isMastraMessage": true,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": true,
+   "isScarlettMessage": true,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -221,9 +221,9 @@
    "content": "hi"
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -243,9 +243,9 @@
    "role": "user"
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -265,9 +265,9 @@
    "content": "x"
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -295,9 +295,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -328,9 +328,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -358,9 +358,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -388,9 +388,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -419,9 +419,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -452,9 +452,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -481,9 +481,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -511,9 +511,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -540,9 +540,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -569,9 +569,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -597,9 +597,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -626,9 +626,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -657,9 +657,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -686,9 +686,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -715,9 +715,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -743,9 +743,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -766,9 +766,9 @@
    "content": []
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -795,9 +795,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": true,
    "isAIV5UIMessage": false,
@@ -826,9 +826,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": true,
    "isAIV5UIMessage": false,
@@ -855,9 +855,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": true,
    "isAIV5UIMessage": false,
@@ -884,9 +884,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": true,
    "isAIV5UIMessage": false,
@@ -913,9 +913,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": true,
    "isAIV5UIMessage": false,
@@ -946,9 +946,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": true,
@@ -975,9 +975,9 @@
    "toolInvocations": []
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1005,9 +1005,9 @@
    "data": {}
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1035,9 +1035,9 @@
    "experimental_attachments": []
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1067,9 +1067,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1096,9 +1096,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": true,
@@ -1129,9 +1129,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": true,
@@ -1163,9 +1163,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1192,9 +1192,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": true,
@@ -1220,9 +1220,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1253,9 +1253,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1280,9 +1280,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1309,9 +1309,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": true,
@@ -1338,9 +1338,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1367,9 +1367,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": true,
@@ -1390,9 +1390,9 @@
    "parts": []
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1413,9 +1413,9 @@
    "parts": null
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1436,9 +1436,9 @@
    "parts": false
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1459,9 +1459,9 @@
    "parts": ""
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1488,9 +1488,9 @@
    "reasoning": "x"
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1517,9 +1517,9 @@
    "annotations": []
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1546,9 +1546,9 @@
    "experimental_attachments": []
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1569,9 +1569,9 @@
    "content": "sys"
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1592,9 +1592,9 @@
    "content": "sig"
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1615,9 +1615,9 @@
    "content": "x"
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1644,9 +1644,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": true,
-   "isMastraMessage": true,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": true,
+   "isScarlettMessage": true,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1673,9 +1673,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": true,
-   "isMastraMessage": true,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": true,
+   "isScarlettMessage": true,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1706,9 +1706,9 @@
    }
   },
   "predicates": {
-   "isMastraDBMessage": true,
-   "isMastraMessageV1": false,
-   "isMastraMessage": true,
+   "isScarlettDBMessage": true,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": true,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1743,9 +1743,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": true,
-   "isMastraMessageV1": false,
-   "isMastraMessage": true,
+   "isScarlettDBMessage": true,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": true,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -1771,9 +1771,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": true,
@@ -1794,9 +1794,9 @@
    "content": 5
   },
   "predicates": {
-   "isMastraDBMessage": "throws",
-   "isMastraMessageV1": "throws",
-   "isMastraMessage": "throws",
+   "isScarlettDBMessage": "throws",
+   "isScarlettMessageV1": "throws",
+   "isScarlettMessage": "throws",
    "isAIV4UIMessage": "throws",
    "isAIV6UIMessage": "throws",
    "isAIV5UIMessage": "throws",
@@ -1817,9 +1817,9 @@
    "content": true
   },
   "predicates": {
-   "isMastraDBMessage": "throws",
-   "isMastraMessageV1": "throws",
-   "isMastraMessage": "throws",
+   "isScarlettDBMessage": "throws",
+   "isScarlettMessageV1": "throws",
+   "isScarlettMessage": "throws",
    "isAIV4UIMessage": "throws",
    "isAIV6UIMessage": "throws",
    "isAIV5UIMessage": "throws",
@@ -1840,9 +1840,9 @@
    "parts": 5
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": "throws",
    "isAIV6UIMessage": "throws",
    "isAIV5UIMessage": "throws",
@@ -1865,9 +1865,9 @@
    }
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": "throws",
    "isAIV6UIMessage": "throws",
    "isAIV5UIMessage": "throws",
@@ -1888,9 +1888,9 @@
    "parts": "ab"
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": "throws",
    "isAIV6UIMessage": "throws",
    "isAIV5UIMessage": "throws",
@@ -1913,9 +1913,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": "throws",
    "isAIV6UIMessage": "throws",
    "isAIV5UIMessage": "throws",
@@ -1938,9 +1938,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": "throws",
    "isAIV6UIMessage": "throws",
    "isAIV5UIMessage": "throws",
@@ -1967,9 +1967,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": "throws",
    "isAIV6UIMessage": "throws",
    "isAIV5UIMessage": "throws",
@@ -1995,9 +1995,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": "throws",
    "isAIV6UIMessage": true,
    "isAIV5UIMessage": false,
@@ -2020,9 +2020,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": true,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -2048,9 +2048,9 @@
    ]
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,
@@ -2071,9 +2071,9 @@
    "content": "x"
   },
   "predicates": {
-   "isMastraDBMessage": false,
-   "isMastraMessageV1": false,
-   "isMastraMessage": false,
+   "isScarlettDBMessage": false,
+   "isScarlettMessageV1": false,
+   "isScarlettMessage": false,
    "isAIV4UIMessage": false,
    "isAIV6UIMessage": false,
    "isAIV5UIMessage": false,

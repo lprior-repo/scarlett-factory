@@ -1,5 +1,5 @@
 {
-  "source": "@mastra/memory dist src-CHDmfrJu.js (ObservationStrategy methods extracted verbatim via acorn; see dump-persist-thread-tag-vectors.mjs)",
+  "source": "@scarlett/memory dist src-CHDmfrJu.js (ObservationStrategy methods extracted verbatim via acorn; see dump-persist-thread-tag-vectors.mjs)",
   "timezone": "UTC",
   "obscureIds": [
     {

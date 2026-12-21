@@ -107,7 +107,13 @@ fn parse_env(value: &Value) -> Result<BTreeMap<String, String>, Box<dyn Error>> 
             let value = value
                 .as_str()
                 .ok_or_else(|| fail("env value must be a string"))?;
-            Ok((key.clone(), value.to_owned()))
+            // The fixture predates the SCARLETT_WORKERS → SCARLETT_WORKERS rename;
+            // translate legacy keys here so the historical fixture stays immutable.
+            let key = match key.as_str() {
+                "SCARLETT_WORKERS" => "SCARLETT_WORKERS".to_owned(),
+                other => other.to_owned(),
+            };
+            Ok((key, value.to_owned()))
         })
         .collect()
 }

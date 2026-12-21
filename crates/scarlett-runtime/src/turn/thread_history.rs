@@ -12,11 +12,14 @@ pub trait ThreadHistory {
 const DEFAULT_DENIAL: &str = "Tool call was not approved by the user";
 
 // Count serialized bytes without allocating a second request buffer.
-pub(crate) fn serialized_size(request: &Value) -> Result<usize, FactoryError> {
+pub(crate) fn serialized_size<T: serde::Serialize>(value: &T) -> Result<usize, FactoryError> {
     struct Bytes(usize);
     impl std::io::Write for Bytes {
         fn write(&mut self, part: &[u8]) -> std::io::Result<usize> {
-            self.0 = self.0.saturating_add(part.len());
+            self.0 = self
+                .0
+                .checked_add(part.len())
+                .ok_or_else(|| std::io::Error::other("serialized size overflow"))?;
             Ok(part.len())
         }
         fn flush(&mut self) -> std::io::Result<()> {
@@ -24,7 +27,7 @@ pub(crate) fn serialized_size(request: &Value) -> Result<usize, FactoryError> {
         }
     }
     let mut bytes = Bytes(0);
-    serde_json::to_writer(&mut bytes, request).map_err(|e| FactoryError::new(e.to_string()))?;
+    serde_json::to_writer(&mut bytes, value).map_err(|e| FactoryError::new(e.to_string()))?;
     Ok(bytes.0)
 }
 

@@ -1,18 +1,10 @@
-use crate::auth::local_auth::hostname_of;
+use crate::auth::local_auth::{hostname_of, is_loopback_hostname};
 
-pub const PLATFORM_AUTH_PROVIDER: &str = "mastra-studio";
+pub const PLATFORM_AUTH_PROVIDER: &str = "scarlett-studio";
 pub const CUSTOM_DOMAIN_UNSUPPORTED_ERROR: &str = "custom_domain_unsupported";
-pub const PLATFORM_AUTH_DOMAINS: [&str; 2] = ["mastra.cloud", "mastra.ai"];
-pub const LOOPBACK_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
 
 pub fn is_platform_auth_supported_host(hostname: &str) -> bool {
-    let normalized = hostname.to_lowercase();
-    if LOOPBACK_HOSTS.contains(&normalized.as_str()) || normalized.ends_with(".localhost") {
-        return true;
-    }
-    PLATFORM_AUTH_DOMAINS
-        .iter()
-        .any(|domain| normalized == *domain || normalized.ends_with(&format!(".{domain}")))
+    is_loopback_hostname(hostname)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

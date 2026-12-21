@@ -2,7 +2,7 @@ use super::*;
 use scarlett_runtime::pg::agent_turn_admission::{
     ClaimOutcome, Settlement, begin_effect, claim_next_turn, settle_admission_turn,
 };
-use scarlett_runtime::pg::mastra_memory::{NewMessage, Order};
+use scarlett_runtime::pg::scarlett_memory::{NewMessage, Order};
 use serde_json::json;
 
 #[tokio::test]
@@ -12,7 +12,7 @@ async fn terminal_replay_diverges_on_each_fingerprint_field_alone()
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "replay-divergence";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {
@@ -129,6 +129,24 @@ async fn terminal_replay_diverges_on_each_fingerprint_field_alone()
             "a diverged row id must conflict, got {id_diverged:?}"
         );
 
+        let assistant_id_diverged = settle_with(
+            base_detail.clone(),
+            "msg-rd-user",
+            "msg-rd-assistant-2",
+            v2_text_body("rd prompt"),
+            v2_text_body("rd answer"),
+            "2026-12-16T10:00:00.000Z",
+            "2026-12-16T10:00:01.000Z",
+        )
+        .await;
+        assert!(
+            matches!(
+                assistant_id_diverged,
+                Err(QueueAdmissionError::ConflictingSettlement)
+            ),
+            "a diverged assistant row id must conflict, got {assistant_id_diverged:?}"
+        );
+
         let body_diverged = settle_with(
             base_detail.clone(),
             "msg-rd-user",
@@ -175,10 +193,10 @@ async fn terminal_replay_diverges_on_each_fingerprint_field_alone()
         .await?;
         assert!(exact.already_settled);
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             2
         );
-        let messages = scarlett_runtime::pg::mastra_memory::list_messages(
+        let messages = scarlett_runtime::pg::scarlett_memory::list_messages(
             &pool,
             THREAD,
             RESOURCE,
@@ -202,7 +220,7 @@ async fn known_failed_settlement_writes_no_transcript_and_replays_idempotently()
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "known-failed-delta";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {
@@ -220,7 +238,7 @@ async fn known_failed_settlement_writes_no_transcript_and_replays_idempotently()
         .await?;
 
         let thread_updated_before: String =
-            sqlx::query_scalar("SELECT \"updatedAt\"::text FROM mastra_threads WHERE id=$1")
+            sqlx::query_scalar("SELECT \"updatedAt\"::text FROM scarlett_threads WHERE id=$1")
                 .bind(THREAD)
                 .fetch_one(&pool)
                 .await?;
@@ -240,7 +258,7 @@ async fn known_failed_settlement_writes_no_transcript_and_replays_idempotently()
         assert!(!failed.already_settled);
 
         let thread_updated_after: String =
-            sqlx::query_scalar("SELECT \"updatedAt\"::text FROM mastra_threads WHERE id=$1")
+            sqlx::query_scalar("SELECT \"updatedAt\"::text FROM scarlett_threads WHERE id=$1")
                 .bind(THREAD)
                 .fetch_one(&pool)
                 .await?;
@@ -249,7 +267,7 @@ async fn known_failed_settlement_writes_no_transcript_and_replays_idempotently()
             "a known_failed settlement must not touch the thread row"
         );
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             0,
             "a known_failed settlement writes no transcript rows"
         );
@@ -268,7 +286,7 @@ async fn known_failed_settlement_writes_no_transcript_and_replays_idempotently()
         );
         assert_eq!(replayed.state, AdmissionState::KnownFailed);
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             0,
             "the replayed known_failed receipt must add no transcript rows"
         );

@@ -102,7 +102,7 @@ fn without_db_clock(mut row: Value) -> Value {
 
 async fn table_rows(pool: &PgPool) -> Result<Vec<Value>, Box<dyn Error>> {
     let rows: Vec<Value> = sqlx::query_scalar(
-        "SELECT to_jsonb(t) FROM public.mastra_observational_memory t ORDER BY id",
+        "SELECT to_jsonb(t) FROM public.scarlett_observational_memory t ORDER BY id",
     )
     .fetch_all(pool)
     .await?;
@@ -162,7 +162,7 @@ async fn current(pool: &PgPool) -> Result<ObservationalMemoryRecord, Box<dyn Err
 
 async fn set_last_observed_at(pool: &PgPool, id: &str, at: &str) -> Result<(), Box<dyn Error>> {
     sqlx::query(
-        r#"UPDATE public.mastra_observational_memory
+        r#"UPDATE public.scarlett_observational_memory
         SET "lastObservedAt" = $1::timestamp, "lastObservedAtZ" = $1::timestamptz
         WHERE id = $2"#,
     )
@@ -616,7 +616,7 @@ async fn pending_tokens_on_a_superseded_record_resolve_to_the_live_head()
         assert_eq!(live.id, R2);
         assert_eq!(live.pending_message_tokens, 10);
         let stored_old: i64 = sqlx::query_scalar(
-            "SELECT \"pendingMessageTokens\"::bigint FROM public.mastra_observational_memory WHERE id = $1",
+            "SELECT \"pendingMessageTokens\"::bigint FROM public.scarlett_observational_memory WHERE id = $1",
         )
         .bind(R1)
         .fetch_one(&pool)
@@ -746,7 +746,7 @@ async fn reflection_takes_its_clock_reading_after_the_lookup_lock() -> Result<()
         let mut held = holder.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
             .bind(format!(
-                r#""public"."mastra_observational_memory":{}"#,
+                r#""public"."scarlett_observational_memory":{}"#,
                 lookup_key(snapshot.thread_id.as_deref(), &snapshot.resource_id)
             ))
             .execute(&mut *held)

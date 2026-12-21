@@ -1,5 +1,5 @@
 \ir ../project-storage-fixtures.sql
-INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
+INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
 VALUES
   ('om-read-glm-foreign','foreign-synthetic','Foreign synthetic','{}',now(),now()),
   ('om-read-glm-no-record','local','Thread without a record synthetic','{}',now(),now()),
@@ -9,7 +9,7 @@ VALUES
   ('om-read-glm-string-chunks','local','String chunks synthetic','{}',now(),now()),
   ('om-read-glm-resource','om-read-glm-resource','Resource-scoped synthetic','{}',now(),now()),
   ('om-read-glm-retired','local','Superseded record synthetic','{}',now(),now());
-INSERT INTO mastra_observational_memory
+INSERT INTO scarlett_observational_memory
   (id,"lookupKey",scope,"resourceId","threadId",
    "activeObservations","activeObservationsPendingUpdate","originType",config,"generationCount",
    "totalTokensObserved","observationTokenCount","pendingMessageTokens",
@@ -47,7 +47,7 @@ VALUES
    NULL,NULL,NULL,NULL,
    NULL,NULL,NULL,NULL,
    NULL,'2026-01-01 00:00:00.001','2026-01-01 00:00:00.001','2026-01-01 00:00:00.001+00','2026-01-01 00:00:00.001+00');
-INSERT INTO mastra_observational_memory
+INSERT INTO scarlett_observational_memory
   (id,"lookupKey",scope,"resourceId","threadId",
    "activeObservations","activeObservationsPendingUpdate","originType",config,"generationCount",
    "totalTokensObserved","observationTokenCount","pendingMessageTokens",
@@ -62,7 +62,7 @@ VALUES
    0,NULL,NULL,NULL,
    NULL,NULL,NULL,NULL,
    NULL,'2025-12-31 00:00:00.001','2025-12-31 00:00:00.001','2025-12-31 00:00:00.001+00','2025-12-31 00:00:00.001+00');
-INSERT INTO mastra_observational_memory
+INSERT INTO scarlett_observational_memory
   (id,"lookupKey",scope,"resourceId","threadId",
    "activeObservations","activeObservationsPendingUpdate","originType",config,"generationCount",
    "totalTokensObserved","observationTokenCount","pendingMessageTokens",
@@ -89,4 +89,4 @@ VALUES
    0,NULL,NULL,NULL,
    NULL,NULL,NULL,
    NULL,'2026-01-01 00:00:00.001','2026-01-01 00:00:00.001','2026-01-01 00:00:00.001+00','2026-01-01 00:00:00.001+00');
-UPDATE mastra_observational_memory SET "supersededBy" = 'om-read-glm-full' WHERE id = 'om-read-glm-retired';
+UPDATE scarlett_observational_memory SET "supersededBy" = 'om-read-glm-full' WHERE id = 'om-read-glm-retired';

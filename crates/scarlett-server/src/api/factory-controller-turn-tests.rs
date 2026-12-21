@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::SystemTime;
 
 use rig_core::completion::Usage;
@@ -15,8 +16,9 @@ use super::super::ProjectReads;
 use super::super::lifecycle::{Session, ensure_thread};
 use super::super::test_support::{registry, storage_at};
 use super::{
-    SavedError, TurnMeter, TurnReadinessError, TurnRowSink, TurnRuntime, TurnStartError,
-    TurnTerminal, attach_persisted_error, readiness_error,
+    ReauthorizingProvider, RouteAuthorization, SavedError, StreamProvider, TurnMeter,
+    TurnReadinessError, TurnRowSink, TurnRuntime, TurnStartError, TurnTerminal,
+    attach_persisted_error, readiness_error, require_same_authorization,
 };
 
 const PROTECTED_ID_PREFIX: &str = "scarlett-queue:";
@@ -40,6 +42,7 @@ fn fixture_runtime(storage: &ProjectReads, model_configured: bool) -> TurnRuntim
         instructions: String::new(),
         sandbox: None,
         live_runs: Arc::new(LiveRunRegistry::default()),
+        cancellations: Arc::new(super::TurnCancellationRegistry::default()),
     }
 }
 
@@ -66,6 +69,119 @@ fn text_row(id: &str) -> Value {
 }
 
 #[test]
+fn cancelling_a_session_thread_cancels_its_registered_turns_but_not_siblings() {
+    let registry = Arc::new(super::TurnCancellationRegistry::default());
+    let first_cancel = Arc::new(AtomicBool::new(false));
+    let second_cancel = Arc::new(AtomicBool::new(false));
+    let unrelated_cancel = Arc::new(AtomicBool::new(false));
+    let make = |cancel: Arc<AtomicBool>| super::TurnCancellation {
+        cancel,
+        hub: Arc::new(ApprovalHub::default()),
+        thread: "thread".to_owned(),
+        run: "run".to_owned(),
+        sandbox: None,
+    };
+    let _first = registry.register("session-a".to_owned(), make(Arc::clone(&first_cancel)));
+    let _second = registry.register("session-a".to_owned(), make(Arc::clone(&second_cancel)));
+    let _unrelated = registry.register(
+        "session-b".to_owned(),
+        make(Arc::clone(&unrelated_cancel)),
+    );
+
+    assert!(registry.cancel_session_thread("session-a", "thread"));
+    assert!(!registry.cancel_session_thread("session-a", "other-thread"));
+    assert!(first_cancel.load(Ordering::Relaxed));
+    assert!(second_cancel.load(Ordering::Relaxed));
+    assert!(!unrelated_cancel.load(Ordering::Relaxed));
+}
+
+#[test]
+fn cancellation_registry_cancels_only_the_requested_session_thread() {
+    let registry = Arc::new(super::TurnCancellationRegistry::default());
+    let target_cancel = Arc::new(AtomicBool::new(false));
+    let sibling_cancel = Arc::new(AtomicBool::new(false));
+    let other_session_cancel = Arc::new(AtomicBool::new(false));
+    let make = |cancel: Arc<AtomicBool>, thread: &str| super::TurnCancellation {
+        cancel,
+        hub: Arc::new(ApprovalHub::default()),
+        thread: thread.to_owned(),
+        run: "run".to_owned(),
+        sandbox: None,
+    };
+    let _target = registry.register(
+        "session-a".to_owned(),
+        make(Arc::clone(&target_cancel), "thread-a"),
+    );
+    let _sibling = registry.register(
+        "session-a".to_owned(),
+        make(Arc::clone(&sibling_cancel), "thread-b"),
+    );
+    let _other_session = registry.register(
+        "session-b".to_owned(),
+        make(Arc::clone(&other_session_cancel), "thread-a"),
+    );
+
+    assert!(registry.cancel_session_thread("session-a", "thread-a"));
+    assert!(target_cancel.load(Ordering::Relaxed));
+    assert!(!sibling_cancel.load(Ordering::Relaxed));
+    assert!(!other_session_cancel.load(Ordering::Relaxed));
+    assert!(!registry.cancel_session_thread("session-a", "missing-thread"));
+}
+
+#[test]
+fn cancellation_registry_is_session_scoped_and_removes_only_its_own_registration() {
+    let registry = Arc::new(super::TurnCancellationRegistry::default());
+    let first_cancel = Arc::new(AtomicBool::new(false));
+    let other_cancel = Arc::new(AtomicBool::new(false));
+    let make_cancellation = |cancel: Arc<AtomicBool>| super::TurnCancellation {
+        cancel,
+        hub: Arc::new(ApprovalHub::default()),
+        thread: "thread-a".to_owned(),
+        run: "run-a".to_owned(),
+        sandbox: None,
+    };
+
+    let first = registry.register("session-a".to_owned(), make_cancellation(Arc::clone(&first_cancel)));
+    let other = registry.register("session-b".to_owned(), make_cancellation(Arc::clone(&other_cancel)));
+    assert!(!registry.cancel_session_thread("session-c", "thread-a"));
+    assert!(registry.cancel_session_thread("session-a", "thread-a"));
+    assert!(first_cancel.load(Ordering::Relaxed));
+    assert!(!other_cancel.load(Ordering::Relaxed));
+    drop(first);
+    assert!(!registry.cancel_session_thread("session-a", "thread-a"));
+    assert!(registry.cancel_session_thread("session-b", "thread-a"));
+    assert!(other_cancel.load(Ordering::Relaxed));
+    drop(other);
+    assert!(!registry.cancel_session_thread("session-b", "thread-a"));
+}
+
+#[test]
+fn stale_cancellation_registration_does_not_remove_replacement_turn() {
+    let registry = Arc::new(super::TurnCancellationRegistry::default());
+    let stale_cancel = Arc::new(AtomicBool::new(false));
+    let replacement_cancel = Arc::new(AtomicBool::new(false));
+    let make_cancellation = |cancel: Arc<AtomicBool>| super::TurnCancellation {
+        cancel,
+        hub: Arc::new(ApprovalHub::default()),
+        thread: "thread-a".to_owned(),
+        run: "run-a".to_owned(),
+        sandbox: None,
+    };
+
+    let stale = registry.register("session-a".to_owned(), make_cancellation(Arc::clone(&stale_cancel)));
+    let replacement = registry.register(
+        "session-a".to_owned(),
+        make_cancellation(Arc::clone(&replacement_cancel)),
+    );
+    drop(stale);
+    assert!(registry.cancel_session_thread("session-a", "thread-a"));
+    assert!(!stale_cancel.load(Ordering::Relaxed));
+    assert!(replacement_cancel.load(Ordering::Relaxed));
+    drop(replacement);
+    assert!(!registry.cancel_session_thread("session-a", "thread-a"));
+}
+
+#[test]
 fn timeout_drops_late_frames_and_never_publishes_a_second_terminal() {
     let terminal = TurnTerminal::default();
     let mut frames = Vec::new();
@@ -74,6 +190,100 @@ fn timeout_drops_late_frames_and_never_publishes_a_second_terminal() {
     terminal.publish(false, || frames.push("late assistant delta"));
     terminal.publish(true, || frames.push("late completion"));
     assert_eq!(frames, ["user message", "timeout"]);
+}
+
+struct CountingProvider(Arc<AtomicUsize>);
+
+impl scarlett_runtime::turn::controller_chat::ChatProvider for CountingProvider {
+    fn stream(
+        &self,
+        _body: &Value,
+        _cancel: &scarlett_runtime::turn::controller_chat::CancelFlag,
+    ) -> Result<scarlett_runtime::turn::controller_chat::ChatReply, FactoryError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(scarlett_runtime::turn::controller_chat::ChatReply::Status {
+            status: 200,
+            url: String::new(),
+            headers: Default::default(),
+            body: String::new(),
+        })
+    }
+}
+
+#[test]
+fn later_provider_calls_fail_closed_when_route_authority_changes() {
+    use scarlett_runtime::turn::controller_chat::{CancelFlag, ChatProvider};
+
+    let expected = RouteAuthorization {
+        provider: "openai".to_owned(),
+        model: "fixture-model".to_owned(),
+        endpoint: "https://provider.example/v1".to_owned(),
+        scope: Some(scarlett_core::contracts::model_selection::CredentialScope::Factory),
+        owner: Some("fixture-owner".to_owned()),
+    };
+    let changed = Arc::new(AtomicBool::new(false));
+    let effects = Arc::new(AtomicUsize::new(0));
+    let resolve_changed = Arc::clone(&changed);
+    let resolve_effects = Arc::clone(&effects);
+    let provider = ReauthorizingProvider::new(
+        expected.clone(),
+        Box::new(move |expected| {
+            let mut current = expected.clone();
+            if resolve_changed.load(Ordering::SeqCst) {
+                current.owner = Some("different-owner".to_owned());
+            }
+            require_same_authorization(expected, &current)?;
+            Ok(Box::new(CountingProvider(Arc::clone(&resolve_effects))) as StreamProvider)
+        }),
+    );
+    let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+    assert!(provider.stream(&json!({}), &cancel).is_ok());
+    assert_eq!(effects.load(Ordering::SeqCst), 1);
+
+    changed.store(true, Ordering::SeqCst);
+    let error = match provider.stream(&json!({}), &cancel) {
+        Ok(_) => panic!("changed authority must deny a later provider request"),
+        Err(error) => error,
+    };
+    assert_eq!(error.to_string(), "session model authorization changed");
+    assert_eq!(effects.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn explicitly_retired_gateway_selection_is_unavailable_before_provider_effects()
+-> Result<(), Box<dyn std::error::Error>> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    let session = "retired-explicit-model-session";
+    ensure_thread(&storage.pool, session, "local", "").await?;
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata || $2::jsonb WHERE id=$1"#)
+        .bind(session)
+        .bind(json!({
+            "currentModelId": "scarlett/retired-model",
+            "factoryModelSelection": {"kind":"model"}
+        }))
+        .execute(&storage.pool)
+        .await?;
+
+    let registry = registry();
+    let runtime = fixture_runtime(&storage, false);
+    assert!(matches!(
+        runtime
+            .start(
+                &registry,
+                &storage,
+                session,
+                None,
+                None,
+                "retired-run",
+                "hello"
+            )
+            .await,
+        Err(TurnStartError::ModelUnavailable)
+    ));
+    assert!(runtime.live_runs.active_thread_ids().is_empty());
+    Ok(())
 }
 
 #[test]
@@ -380,7 +590,7 @@ async fn mounted_controller_refuses_reserved_resolved_thread()
     );
     assert!(runs.blocking_run_on(thread).is_none());
     let messages: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM mastra_messages WHERE thread_id=$1")
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_messages WHERE thread_id=$1")
             .bind(thread)
             .fetch_one(&pool)
             .await?;
@@ -686,7 +896,7 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
 
     let storage = storage_at(&database.url());
     let persisted: Vec<Value> = sqlx::query_scalar(
-        "SELECT content::jsonb FROM mastra_messages WHERE thread_id=$1 AND \"resourceId\"=$2",
+        "SELECT content::jsonb FROM scarlett_messages WHERE thread_id=$1 AND \"resourceId\"=$2",
     )
     .bind(ROLE_THREAD)
     .bind(ROLE_PROJECT)
@@ -715,6 +925,19 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
     .fetch_one(&storage.pool)
     .await?;
     assert_eq!(phase_outcome, None, "a denied tool must not execute");
+    // The two provider requests above were charged to the kickoff's durable
+    // budget, which a retried attempt of the same pending start resumes.
+    let rounds = i64::try_from(super::MAX_STEPS)?;
+    let budget: (i64, i64) = sqlx::query_as(
+        "SELECT initial_rounds, remaining_rounds FROM public.scarlett_controller_turn_budgets \
+         WHERE thread_id=$1 AND resource_id=$2 AND logical_turn_id=$3",
+    )
+    .bind(ROLE_THREAD)
+    .bind(ROLE_PROJECT)
+    .bind(format!("factory-kickoff:{ROLE_PENDING}"))
+    .fetch_one(&storage.pool)
+    .await?;
+    assert_eq!(budget, (rounds, rounds - 2));
     Ok(())
 }
 
@@ -729,7 +952,7 @@ async fn resumed_role_child() -> RoleTestResult {
     let mut storage = storage_at(&database);
     storage.integrations = &["github"];
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-    crate::fresh_schema::reconcile_mastra_tables(&storage.pool).await?;
+    crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
     crate::units::factory_custom_provider_readiness::ensure_schemas(
         &mut *storage.pool.acquire().await?,
     )
@@ -788,7 +1011,7 @@ async fn resumed_role_child() -> RoleTestResult {
     // Cold lookup resolves the resource through the session's original thread.
     ensure_thread(&storage.pool, ROLE_SESSION, ROLE_PROJECT, ROLE_REPOSITORY).await?;
     ensure_thread(&storage.pool, ROLE_THREAD, ROLE_PROJECT, ROLE_REPOSITORY).await?;
-    sqlx::query(r#"UPDATE mastra_threads SET metadata=metadata || $2::jsonb, "updatedAt"=now() WHERE id=$1"#)
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata || $2::jsonb, "updatedAt"=now() WHERE id=$1"#)
         .bind(ROLE_THREAD)
         .bind(json!({
             "factorySessionId": ROLE_SESSION,
@@ -798,7 +1021,7 @@ async fn resumed_role_child() -> RoleTestResult {
         .execute(&storage.pool)
         .await?;
     sqlx::query(
-        "INSERT INTO mastra_messages \
+        "INSERT INTO scarlett_messages \
          (id, thread_id, content, role, type, \"createdAt\", \"createdAtZ\", \"resourceId\") \
          VALUES ('controller-role-persisted-plan', $1, $2, 'user', 'text', now() AT TIME ZONE 'UTC', now(), $3)",
     )

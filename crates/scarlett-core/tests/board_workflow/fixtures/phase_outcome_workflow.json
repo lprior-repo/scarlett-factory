@@ -1,7 +1,7 @@
 {
   "capturedWith": {
     "node": "v24.14.0",
-    "oracle": "@mastra/factory/dist/board-engine/workflow-engine.js + phase-outcome-move.js",
+    "oracle": "@scarlett/factory/dist/board-engine/workflow-engine.js + phase-outcome-move.js",
     "adapters": "local in-memory workflow/storage/transitions; no network"
   },
   "phases": {

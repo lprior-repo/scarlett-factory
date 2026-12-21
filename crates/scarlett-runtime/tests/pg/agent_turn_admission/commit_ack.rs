@@ -3,7 +3,7 @@ use scarlett_runtime::pg::agent_turn_admission::{
     ClaimOutcome, GuardedCheckout, QueueWrite, Settlement, begin_effect, claim_next_turn,
     read_admission, settle_admission_turn,
 };
-use scarlett_runtime::pg::mastra_memory::NewMessage;
+use scarlett_runtime::pg::scarlett_memory::NewMessage;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
@@ -170,7 +170,7 @@ async fn rolled_back_commit_attempt_settles_for_real_on_retry()
         const ASSISTANT_BODY: &str = "ack answer";
         const USER_TS: &str = "2026-12-16T10:00:00.000Z";
         const ASSISTANT_TS: &str = "2026-12-16T10:00:01.000Z";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {
@@ -223,11 +223,11 @@ async fn rolled_back_commit_attempt_settles_for_real_on_retry()
             "a cut connection must surface the settlement failure, got {first:?}"
         );
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             0
         );
         let state: String = sqlx::query_scalar(
-            "SELECT state FROM mastra_agent_turn_admissions WHERE admission_id=$1",
+            "SELECT state FROM scarlett_agent_turn_admissions WHERE admission_id=$1",
         )
         .bind(&admitted.admission_id)
         .fetch_one(&pool)
@@ -267,14 +267,14 @@ async fn rolled_back_commit_attempt_settles_for_real_on_retry()
         assert!(!settled.already_settled);
         assert_eq!(settled.state, AdmissionState::Completed);
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             2
         );
 
         // The stored fingerprint matches the replicated production digest
         // over the exact stored bytes and normalized UTC milliseconds.
         let stored: Vec<u8> = sqlx::query_scalar(
-            "SELECT settlement_fingerprint FROM mastra_agent_turn_admissions WHERE admission_id=$1",
+            "SELECT settlement_fingerprint FROM scarlett_agent_turn_admissions WHERE admission_id=$1",
         )
         .bind(&admitted.admission_id)
         .fetch_one(&pool)
@@ -315,7 +315,7 @@ async fn committed_attempt_with_lost_ack_replays_from_durable_receipt()
         const ASSISTANT_BODY: &str = "la answer";
         const USER_TS: &str = "2026-12-16T10:00:00.000Z";
         const ASSISTANT_TS: &str = "2026-12-16T10:00:01.000Z";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {
@@ -403,7 +403,7 @@ async fn committed_attempt_with_lost_ack_replays_from_durable_receipt()
         );
         assert_eq!(retried.state, AdmissionState::Completed);
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             2
         );
 
@@ -424,7 +424,7 @@ async fn committed_attempt_with_lost_ack_replays_from_durable_receipt()
             .ok_or_else(|| io::Error::other("durable receipt missing from a fresh pool"))?;
         assert_eq!(receipt.state, AdmissionState::Completed);
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&fresh, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&fresh, THREAD, RESOURCE).await?,
             2
         );
 
@@ -461,7 +461,7 @@ async fn committed_attempt_with_lost_ack_replays_from_durable_receipt()
             "a byte-different retry must conflict, got {conflicting:?}"
         );
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             2
         );
         Ok(())
@@ -478,7 +478,7 @@ async fn cancelled_settlement_leaves_no_partial_state_then_settles_cleanly()
         const RESOURCE: &str = "resource-alpha";
         const USER_BODY: &str = "cancel prompt";
         const ASSISTANT_BODY: &str = "cancel answer";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {
@@ -500,7 +500,7 @@ async fn cancelled_settlement_leaves_no_partial_state_then_settles_cleanly()
         // pinned transaction open.
         let mut blocker = PgConnection::connect_with(&options.clone()).await?;
         sqlx::query("BEGIN").execute(&mut blocker).await?;
-        sqlx::query(r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1 FOR UPDATE"#)
+        sqlx::query(r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1 FOR UPDATE"#)
             .bind(THREAD)
             .execute(&mut blocker)
             .await?;
@@ -605,7 +605,7 @@ async fn cancelled_settlement_leaves_no_partial_state_then_settles_cleanly()
 
         // No partial state: the receipt is untouched and no pair landed.
         let state: String = sqlx::query_scalar(
-            "SELECT state FROM mastra_agent_turn_admissions WHERE admission_id=$1",
+            "SELECT state FROM scarlett_agent_turn_admissions WHERE admission_id=$1",
         )
         .bind(&admission_id)
         .fetch_one(&pool)
@@ -615,7 +615,7 @@ async fn cancelled_settlement_leaves_no_partial_state_then_settles_cleanly()
             "a cancelled settle must leave the receipt parked"
         );
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             0
         );
         sqlx::query("COMMIT").execute(&mut blocker).await?;
@@ -650,7 +650,7 @@ async fn cancelled_settlement_leaves_no_partial_state_then_settles_cleanly()
         assert!(!settled.already_settled);
         assert_eq!(settled.state, AdmissionState::Completed);
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             2
         );
 
@@ -776,7 +776,7 @@ async fn whitespace_only_retry_conflicts_with_committed_receipt()
         const RESOURCE: &str = "resource-alpha";
         const USER_TS: &str = "2026-12-16T10:00:00.000Z";
         const ASSISTANT_TS: &str = "2026-12-16T10:00:01.000Z";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {
@@ -858,12 +858,12 @@ async fn whitespace_only_retry_conflicts_with_committed_receipt()
 
         // The committed bytes are untouched by the rejected retry.
         let stored_assistant: String =
-            sqlx::query_scalar("SELECT content FROM mastra_messages WHERE id='msg-ws-a'")
+            sqlx::query_scalar("SELECT content FROM scarlett_messages WHERE id='msg-ws-a'")
                 .fetch_one(&pool)
                 .await?;
         assert_eq!(stored_assistant, v2_text_body("ws answer "));
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             2
         );
         Ok(())
@@ -926,7 +926,7 @@ async fn settlement_pins_read_committed_and_synchronous_commit_on_the_wire()
         assert_eq!(hostile_check.0, "serializable");
         assert_eq!(hostile_check.1, "off");
 
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {
@@ -1067,14 +1067,14 @@ async fn settlement_pins_read_committed_and_synchronous_commit_on_the_wire()
 
         // And the settlement landed durably on the direct pool.
         let state: String = sqlx::query_scalar(
-            "SELECT state FROM mastra_agent_turn_admissions WHERE admission_id=$1",
+            "SELECT state FROM scarlett_agent_turn_admissions WHERE admission_id=$1",
         )
         .bind(&admitted.admission_id)
         .fetch_one(&pool)
         .await?;
         assert_eq!(state, "completed");
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             2
         );
         Ok(())

@@ -42,7 +42,7 @@
     "expected": {
       "title": "Plan the rollout",
       "metadata": {
-        "mastra": {
+        "scarlett": {
           "om": {
             "suggestedResponse": "continue",
             "currentTask": "ship it",
@@ -87,7 +87,7 @@
     "expected": {
       "metadata": {
         "titlePinned": true,
-        "mastra": {
+        "scarlett": {
           "om": {
             "threadTitle": "A better title",
             "extracted": {}
@@ -122,7 +122,7 @@
     "messages": [],
     "expected": {
       "metadata": {
-        "mastra": {
+        "scarlett": {
           "om": {
             "threadTitle": "ab",
             "extracted": {}
@@ -139,7 +139,7 @@
         "other": {
           "keep": true
         },
-        "mastra": {
+        "scarlett": {
           "keep": 1,
           "om": {
             "currentTask": "old task",
@@ -184,7 +184,7 @@
         "other": {
           "keep": true
         },
-        "mastra": {
+        "scarlett": {
           "keep": 1,
           "om": {
             "extracted": {
@@ -206,7 +206,7 @@
     "thread": {
       "title": null,
       "metadata": {
-        "mastra": {
+        "scarlett": {
           "om": {
             "currentTask": "gone",
             "threadTitle": "gone",
@@ -238,7 +238,7 @@
     ],
     "expected": {
       "metadata": {
-        "mastra": {
+        "scarlett": {
           "om": {
             "extracted": {}
           }
@@ -290,7 +290,7 @@
     ],
     "expected": {
       "metadata": {
-        "mastra": {
+        "scarlett": {
           "om": {
             "extracted": {},
             "lastObservedMessageCursor": {

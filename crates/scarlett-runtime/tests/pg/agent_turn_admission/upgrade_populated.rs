@@ -1,9 +1,9 @@
 use super::*;
 use scarlett_runtime::pg::agent_turn_admission::{
-    ClaimOutcome, Settlement, begin_effect, claim_next_turn, ensure_admission_schema,
-    settle_admission_turn,
+    ClaimOutcome, QueueAdmissionError, Settlement, begin_effect, claim_next_turn,
+    ensure_admission_schema, settle_admission_turn,
 };
-use scarlett_runtime::pg::mastra_memory::NewMessage;
+use scarlett_runtime::pg::scarlett_memory::{NewMessage, Order};
 use serde_json::json;
 
 #[tokio::test]
@@ -13,43 +13,93 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "legacy-upgrade";
         const RESOURCE: &str = "resource-alpha";
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
 
-        // The harness installed the current schema; strip the settlement
-        // migration to simulate a populated predecessor database.
-        sqlx::query("ALTER TABLE mastra_agent_turn_admissions DROP COLUMN settlement_fingerprint")
+        // Prepare a real in-flight turn and retain its effect permission. The
+        // predecessor version can settle the turn, but has no fingerprint
+        // column to bind that terminal receipt to its transcript.
+        let legacy_admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 0})).await?;
+        let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-legacy", 600_000).await?;
+        let ClaimOutcome::Claimed(_, _) = claimed else {
+            return Err(io::Error::other(format!("expected Claimed, got {claimed:?}")).into());
+        };
+        let legacy_permission = begin_effect(
+            &pool,
+            RESOURCE,
+            THREAD,
+            &legacy_admitted.admission_id,
+            1,
+            "owner-legacy",
+            600_000,
+        )
+        .await?;
+        let legacy_detail = json!({"status": "legacy"});
+        let legacy_user = NewMessage {
+            id: "msg-up-legacy-user",
+            thread_id: THREAD,
+            resource_id: RESOURCE,
+            role: "user",
+            content: v2_text_body("legacy prompt"),
+            created_at: Some("2026-12-16T10:00:00.000Z"),
+        };
+        let legacy_assistant = NewMessage {
+            id: "msg-up-legacy-assistant",
+            thread_id: THREAD,
+            resource_id: RESOURCE,
+            role: "assistant",
+            content: v2_text_body("legacy answer"),
+            created_at: Some("2026-12-16T10:00:01.000Z"),
+        };
+
+        // Strip the settlement migration and atomically simulate a populated
+        // predecessor's terminal receipt plus its already-written transcript.
+        sqlx::query("ALTER TABLE scarlett_agent_turn_admissions DROP COLUMN settlement_fingerprint")
             .execute(&pool)
             .await?;
         sqlx::query(
-            "ALTER TABLE mastra_agent_turn_admissions DROP CONSTRAINT IF EXISTS mastra_agent_turn_admissions_settlement_fingerprint_check",
+            "ALTER TABLE scarlett_agent_turn_admissions DROP CONSTRAINT IF EXISTS scarlett_agent_turn_admissions_settlement_fingerprint_check",
         )
         .execute(&pool)
         .await?;
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
-
-        // A legacy terminal receipt with jsonb detail and no fingerprint.
-        sqlx::query(
-            r#"INSERT INTO mastra_agent_turn_admissions
-                   (admission_id, thread_id, resource_id, seq, state, payload, created_at, updated_at, settled_at, outcome_detail)
-               VALUES ('legacy-admission', $1, $2, 1, 'completed', $3::jsonb, 1765872000000, 1765872001000, 1765872001000, $4::jsonb)"#,
+        let mut predecessor_tx = pool.begin().await?;
+        let transitioned = sqlx::query(
+            r#"WITH tick AS MATERIALIZED (
+                   SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint AS ms
+               )
+               UPDATE scarlett_agent_turn_admissions
+                  SET state='completed', outcome_detail=$2::jsonb,
+                      settled_at=tick.ms, updated_at=tick.ms
+                 FROM tick
+                WHERE admission_id=$1 AND state='effect_started'"#,
         )
-        .bind(THREAD)
-        .bind(RESOURCE)
-        .bind(json!({"turn": 0}))
-        .bind(json!({"status": "legacy"}))
-        .execute(&pool)
+        .bind(&legacy_admitted.admission_id)
+        .bind(&legacy_detail)
+        .execute(&mut *predecessor_tx)
         .await?;
+        assert_eq!(
+            transitioned.rows_affected(),
+            1,
+            "the predecessor must settle its active turn"
+        );
+        scarlett_runtime::pg::scarlett_memory::append_turn_in(
+            &mut predecessor_tx,
+            &[legacy_user, legacy_assistant],
+            None,
+        )
+        .await?;
+        predecessor_tx.commit().await?;
 
         // The legacy receipt stays readable through the redacted surface.
-        let legacy = read_admission(&pool, RESOURCE, THREAD, "legacy-admission")
+        let legacy = read_admission(&pool, RESOURCE, THREAD, &legacy_admitted.admission_id)
             .await?
             .ok_or_else(|| io::Error::other("legacy admission vanished"))?;
         assert_eq!(legacy.state, AdmissionState::Completed);
-        assert_eq!(legacy.outcome_detail, Some(json!({"status": "legacy"})));
+        assert_eq!(legacy.outcome_detail, Some(legacy_detail.clone()));
 
         // The populated upgrade contract assumes a quiesced queue: only
         // terminal receipts may exist when the installer re-runs.
         let non_terminal: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM mastra_agent_turn_admissions \
+            "SELECT count(*) FROM scarlett_agent_turn_admissions \
              WHERE state NOT IN ('completed', 'known_failed')",
         )
         .fetch_one(&pool)
@@ -82,7 +132,8 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
             .execute(&pool)
             .await?;
         let legacy_after: Option<Vec<u8>> =
-            sqlx::query_scalar("SELECT settlement_fingerprint FROM mastra_agent_turn_admissions WHERE admission_id='legacy-admission'")
+            sqlx::query_scalar("SELECT settlement_fingerprint FROM scarlett_agent_turn_admissions WHERE admission_id=$1")
+                .bind(&legacy_admitted.admission_id)
                 .fetch_one(&pool)
                 .await?;
         assert_eq!(
@@ -90,6 +141,55 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
             None,
             "legacy terminal receipts keep a NULL fingerprint and never match a replayed digest"
         );
+
+        // A retry with the original live permission and exact settlement must
+        // still conflict: a legacy terminal row has no transcript fingerprint
+        // proving that this pair is the one it previously committed.
+        let legacy_replay = settle_admission_turn(
+            &pool,
+            RESOURCE,
+            THREAD,
+            &legacy_permission,
+            &Settlement::Completed {
+                detail: legacy_detail.clone(),
+                user: legacy_user,
+                assistant: legacy_assistant,
+            },
+        )
+        .await;
+        assert!(
+            matches!(
+                legacy_replay,
+                Err(QueueAdmissionError::ConflictingSettlement)
+            ),
+            "an identical-looking retry cannot be proven against a predecessor receipt, got {legacy_replay:?}"
+        );
+        let messages = scarlett_runtime::pg::scarlett_memory::list_messages(
+            &pool,
+            THREAD,
+            RESOURCE,
+            0,
+            10,
+            Order::Asc,
+        )
+        .await?;
+        assert_eq!(messages.len(), 2, "the rejected retry must append no rows");
+        assert_eq!(messages[0]["id"], json!("msg-up-legacy-user"));
+        assert_eq!(messages[0]["role"], json!("user"));
+        assert_eq!(messages[0]["content"]["content"], json!("legacy prompt"));
+        assert_eq!(messages[1]["id"], json!("msg-up-legacy-assistant"));
+        assert_eq!(messages[1]["role"], json!("assistant"));
+        assert_eq!(messages[1]["content"]["content"], json!("legacy answer"));
+        let legacy_after_replay = read_admission(
+            &pool,
+            RESOURCE,
+            THREAD,
+            &legacy_admitted.admission_id,
+        )
+        .await?
+            .ok_or_else(|| io::Error::other("legacy admission vanished after replay"))?;
+        assert_eq!(legacy_after_replay.state, AdmissionState::Completed);
+        assert_eq!(legacy_after_replay.outcome_detail, Some(legacy_detail));
 
         // A fresh settlement on the same thread records its 32-byte digest.
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
@@ -135,7 +235,7 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
         .await?;
         assert!(!settled.already_settled);
         let fresh_digest: Vec<u8> =
-            sqlx::query_scalar("SELECT settlement_fingerprint FROM mastra_agent_turn_admissions WHERE admission_id=$1")
+            sqlx::query_scalar("SELECT settlement_fingerprint FROM scarlett_agent_turn_admissions WHERE admission_id=$1")
                 .bind(&admitted.admission_id)
                 .fetch_one(&pool)
                 .await?;
@@ -143,9 +243,9 @@ async fn populated_predecessor_schema_upgrades_with_null_fingerprint_and_strict_
 
         // The reinstated constraint rejects a non-32-byte digest.
         let bad_digest = sqlx::query(
-            "UPDATE mastra_agent_turn_admissions SET settlement_fingerprint=$2 WHERE admission_id=$1",
+            "UPDATE scarlett_agent_turn_admissions SET settlement_fingerprint=$2 WHERE admission_id=$1",
         )
-        .bind("legacy-admission")
+        .bind(&legacy_admitted.admission_id)
         .bind(vec![7u8; 31])
         .execute(&pool)
         .await;

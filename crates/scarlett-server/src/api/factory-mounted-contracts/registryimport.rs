@@ -1,5 +1,5 @@
 use super::*;
-use crate::units::factory_mastra_api_workspaces::SkillsRegistry;
+use crate::units::factory_scarlett_api_workspaces::SkillsRegistry;
 use axum::{Json, routing::get};
 
 const EDITOR: &str = "/api/editor/builder/registries/skills-sh";
@@ -144,7 +144,7 @@ async fn enabled_registry_browses_and_imports_one_complete_draft() -> TestResult
         json!({"type":"skills-sh","owner":"demo","repo":"reviews","skillName":"audit"})
     );
     let counts = sqlx::query_as::<_, (i64, i64)>(
-        "SELECT (SELECT count(*) FROM mastra_skills), (SELECT count(*) FROM mastra_skill_versions)",
+        "SELECT (SELECT count(*) FROM scarlett_skills), (SELECT count(*) FROM scarlett_skill_versions)",
     )
     .fetch_one(&fx.pool)
     .await?;

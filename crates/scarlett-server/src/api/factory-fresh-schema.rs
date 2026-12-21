@@ -16,10 +16,25 @@ const MESSAGE_METADATA_DECODER: &str = r#"
         RETURN NULL;
     END;
     $fn$"#;
-const NATIVE_AGENT_OUTSTANDING_INDEX: &str = "
-    CREATE INDEX IF NOT EXISTS idx_mastra_schedule_triggers_native_agent_outstanding
-    ON public.mastra_schedule_triggers (actual_fire_at, id)
-    WHERE outcome IN ('native-agent-pending', 'native-agent-running', 'native-agent-detached-running')";
+/// Indexes added after the pinned fragments shipped, as `(name, definition after ON)`. Each is
+/// installed only when absent and is never unique, so upgrading a populated database cannot fail
+/// on existing rows or tighten a constraint.
+///
+/// `factory_pending_starts_kickoff_key_idx` serves the cross-scope reuse probe in run start,
+/// which filters on `kickoff_key` alone and so cannot use the tenant-unique
+/// `(org_id, factory_project_id, kickoff_key)` index. The same key stays legal in different
+/// scopes at the storage layer; run start rejects that reuse itself.
+const ADDITIVE_INDEXES: [(&str, &str); 2] = [
+    (
+        "idx_scarlett_schedule_triggers_native_agent_outstanding",
+        "public.scarlett_schedule_triggers (actual_fire_at, id) \
+         WHERE outcome IN ('native-agent-pending', 'native-agent-running', 'native-agent-detached-running')",
+    ),
+    (
+        "factory_pending_starts_kickoff_key_idx",
+        "public.factory_pending_starts (kickoff_key)",
+    ),
+];
 
 #[derive(Debug, Error)]
 pub enum StartupSchemaError {
@@ -82,6 +97,7 @@ pub async fn ensure_public_schema(
         ensure_claim_generation_column(&mut transaction, table).await?;
     }
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
+    scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
     sqlx::query(
         r#"CREATE TABLE IF NOT EXISTS public.scarlett_provider_accounts (
             "authorId" text NOT NULL, "providerId" text NOT NULL, "connectionId" text NOT NULL,
@@ -89,13 +105,15 @@ pub async fn ensure_public_schema(
             PRIMARY KEY ("authorId", "providerId", "connectionId"),
             UNIQUE ("providerId", account_id),
             FOREIGN KEY ("authorId", "providerId", "connectionId")
-                REFERENCES public.mastra_tool_provider_connections ("authorId", "providerId", "connectionId")
+                REFERENCES public.scarlett_tool_provider_connections ("authorId", "providerId", "connectionId")
                 ON DELETE CASCADE
         )"#,
     )
     .execute(&mut *transaction)
     .await?;
-    ensure_native_agent_index(&mut transaction).await?;
+    for (name, definition) in ADDITIVE_INDEXES {
+        ensure_index(&mut transaction, name, definition).await?;
+    }
     let has_decoder: bool = sqlx::query_scalar(
         "SELECT to_regprocedure('public.scarlett_message_metadata(text)') IS NOT NULL",
     )
@@ -134,16 +152,23 @@ async fn ensure_claim_generation_column(
     Ok(())
 }
 
-async fn ensure_native_agent_index(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
-    let exists: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.idx_mastra_schedule_triggers_native_agent_outstanding') IS NOT NULL",
-    )
-    .fetch_one(&mut **tx)
-    .await?;
+async fn ensure_index(
+    tx: &mut Transaction<'_, Postgres>,
+    name: &str,
+    definition: &str,
+) -> Result<(), sqlx::Error> {
+    // The catalog probe keeps an already-upgraded database from queueing behind writers for the
+    // table lock CREATE INDEX takes.
+    let exists: bool = sqlx::query_scalar("SELECT to_regclass('public.' || $1::text) IS NOT NULL")
+        .bind(name)
+        .fetch_one(&mut **tx)
+        .await?;
     if !exists {
-        sqlx::query(NATIVE_AGENT_OUTSTANDING_INDEX)
-            .execute(&mut **tx)
-            .await?;
+        sqlx::query(&format!(
+            "CREATE INDEX IF NOT EXISTS {name} ON {definition}"
+        ))
+        .execute(&mut **tx)
+        .await?;
     }
     Ok(())
 }
@@ -158,8 +183,8 @@ pub(crate) async fn lock_schema_initialization(
     Ok(())
 }
 
-pub async fn reconcile_mastra_tables(pool: &sqlx::PgPool) -> Result<usize, sqlx::Error> {
-    let schemas = mastra_schemas::all_mastra_schemas();
+pub async fn reconcile_scarlett_tables(pool: &sqlx::PgPool) -> Result<usize, sqlx::Error> {
+    let schemas = scarlett_schemas::all_scarlett_schemas();
     let mut altered = 0;
     for schema in schemas {
         let before = table_shape(pool, schema.name).await?;
@@ -199,7 +224,7 @@ async fn apply(
 mod sources;
 
 use scarlett_runtime::pg::collection as pg_collection;
-use scarlett_runtime::pg::mastra_schemas;
+use scarlett_runtime::pg::scarlett_schemas;
 
 pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 271;
 

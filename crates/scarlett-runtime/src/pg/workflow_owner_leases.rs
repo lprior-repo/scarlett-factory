@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
-const TABLE: &str = "public.mastra_workflow_run_owners";
+const TABLE: &str = "public.scarlett_workflow_run_owners";
 const NOW_MS: &str = "(EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint";
 const OWNER_COLUMNS: &str = "generation, \"ownerId\", \"leaseExpiresAt\", \"updatedAt\", (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint AS \"nowMs\"";
 
@@ -82,7 +82,7 @@ pub(crate) async fn lock_run_ownership_claim(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"SELECT pg_advisory_xact_lock(hashtextextended(
-            jsonb_build_array('mastra:workflow-owner'::text, $1::text)::text, 0))"#,
+            jsonb_build_array('scarlett:workflow-owner'::text, $1::text)::text, 0))"#,
     )
     .bind(run_id)
     .execute(&mut **tx)
@@ -203,7 +203,7 @@ pub async fn renew_run_ownership(
     let sql = format!(
         "UPDATE {TABLE} SET \"leaseExpiresAt\" = {NOW_MS} + $4, \"updatedAt\" = {NOW_MS} \
          WHERE \"runId\" = $1 AND generation = $2 AND \"ownerId\" = $3 \
-         AND \"leaseExpiresAt\" IS NOT NULL RETURNING {OWNER_COLUMNS}"
+         AND \"leaseExpiresAt\" > {NOW_MS} RETURNING {OWNER_COLUMNS}"
     );
     let result = async {
         let mut tx = pool.begin().await?;
@@ -238,16 +238,41 @@ pub async fn renew_run_ownership(
     result.map_err(|error| WorkflowOwnerLeaseError::new("renew", run_id, error))
 }
 
+#[derive(Clone, Copy)]
+enum ReleaseMode {
+    Release,
+    RequireLive,
+    Retire,
+}
+
 pub async fn release_run_ownership(
     pool: &PgPool,
     run_id: &str,
     generation: i64,
     owner_id: &str,
 ) -> Result<bool, WorkflowOwnerLeaseError> {
+    release(pool, run_id, generation, owner_id, ReleaseMode::Release).await
+}
+
+pub(super) async fn release_live_run_ownership(
+    pool: &PgPool,
+    run_id: &str,
+    generation: i64,
+    owner_id: &str,
+) -> Result<bool, WorkflowOwnerLeaseError> {
+    release(pool, run_id, generation, owner_id, ReleaseMode::RequireLive).await
+}
+
+async fn release(
+    pool: &PgPool,
+    run_id: &str,
+    generation: i64,
+    owner_id: &str,
+    mode: ReleaseMode,
+) -> Result<bool, WorkflowOwnerLeaseError> {
     let result = async {
         let mut tx = pool.begin().await?;
-        let released =
-            release_run_ownership_in_tx(&mut tx, run_id, generation, owner_id, false).await?;
+        let released = release_inner(&mut tx, run_id, generation, owner_id, mode).await?;
         tx.commit().await?;
         Ok(released)
     }
@@ -262,17 +287,51 @@ pub(crate) async fn release_run_ownership_in_tx(
     owner_id: &str,
     retire_generation: bool,
 ) -> Result<bool, sqlx::Error> {
+    let mode = if retire_generation {
+        ReleaseMode::Retire
+    } else {
+        ReleaseMode::Release
+    };
+    release_inner(tx, run_id, generation, owner_id, mode).await
+}
+
+async fn release_inner(
+    tx: &mut Transaction<'_, Postgres>,
+    run_id: &str,
+    generation: i64,
+    owner_id: &str,
+    mode: ReleaseMode,
+) -> Result<bool, sqlx::Error> {
     lock_run_ownership_claim(tx, run_id).await?;
+    let require_live = matches!(mode, ReleaseMode::RequireLive);
+    if require_live {
+        let lock_sql = format!(
+            "SELECT 1 FROM {TABLE} WHERE \"runId\" = $1 AND generation = $2 \
+             AND \"ownerId\" = $3 FOR UPDATE"
+        );
+        if sqlx::query(&lock_sql)
+            .bind(run_id)
+            .bind(generation)
+            .bind(owner_id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .is_none()
+        {
+            return Ok(false);
+        }
+    }
     let sql = format!(
         "UPDATE {TABLE} SET generation = generation + ($4::boolean)::int, \
          \"leaseExpiresAt\" = NULL, \"updatedAt\" = {NOW_MS} \
-         WHERE \"runId\" = $1 AND generation = $2 AND \"ownerId\" = $3 RETURNING \"runId\""
+         WHERE \"runId\" = $1 AND generation = $2 AND \"ownerId\" = $3 \
+         AND (NOT $5::boolean OR \"leaseExpiresAt\" > {NOW_MS}) RETURNING \"runId\""
     );
     Ok(sqlx::query(&sql)
         .bind(run_id)
         .bind(generation)
         .bind(owner_id)
-        .bind(retire_generation)
+        .bind(matches!(mode, ReleaseMode::Retire))
+        .bind(require_live)
         .fetch_optional(&mut **tx)
         .await?
         .is_some())

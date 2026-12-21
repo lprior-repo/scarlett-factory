@@ -61,7 +61,7 @@ fn run_case(case: &Path) -> Result<(), String> {
     .map_err(|e| format!("{name}: {e}"))?;
 
     let app_dir = std::env::temp_dir().join(format!(
-        "mastra-settings-oracle-{name}-{}",
+        "scarlett-settings-oracle-{name}-{}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&app_dir);

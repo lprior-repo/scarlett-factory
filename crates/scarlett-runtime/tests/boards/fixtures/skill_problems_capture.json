@@ -2,25 +2,25 @@
   "capturedFrom": {
     "driver": "tests/capture_skill_problems.mjs",
     "node": "v24.14.0",
-    "package": "@mastra/factory 0.32.0-alpha.12"
+    "package": "@scarlett/factory 0.32.0-alpha.12"
   },
-  "pkgRoot": "/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules/@mastra/factory",
-  "bundledPath": "/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules/@mastra/factory/factory-skills",
+  "pkgRoot": "/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules/@scarlett/factory",
+  "bundledPath": "/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules/@scarlett/factory/factory-skills",
   "layout": [
     {
-      "path": "app/src/mastra/factory-skills/first-root-skill/SKILL.md",
+      "path": "app/src/scarlett/factory-skills/first-root-skill/SKILL.md",
       "type": "file"
     },
     {
-      "path": "app/src/mastra/factory-skills/local-skill/SKILL.md",
+      "path": "app/src/scarlett/factory-skills/local-skill/SKILL.md",
       "type": "file"
     },
     {
-      "path": "app/src/mastra/factory-skills/no-skill-md",
+      "path": "app/src/scarlett/factory-skills/no-skill-md",
       "type": "dir"
     },
     {
-      "path": "app/src/mastra/factory-skills/dir-skill-md/SKILL.md",
+      "path": "app/src/scarlett/factory-skills/dir-skill-md/SKILL.md",
       "type": "dirfile"
     },
     {
@@ -36,7 +36,7 @@
       "type": "file"
     },
     {
-      "path": "legacy/src/mastra/public/factory-skills/legacy-skill/SKILL.md",
+      "path": "legacy/src/scarlett/public/factory-skills/legacy-skill/SKILL.md",
       "type": "file"
     },
     {
@@ -225,18 +225,18 @@
       "name": "first-candidate-wins-over-later-candidates",
       "base": "app",
       "localSkillsPath": "__resolved__",
-      "resolvedRoot": "app/src/mastra/factory-skills",
+      "resolvedRoot": "app/src/scarlett/factory-skills",
       "problems": [
-        "Board 'skillcheck' phase 'ghost' runs skill 'ghost-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/ghost-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'dirless' runs skill 'no-skill-md', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/no-skill-md/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'ghost' runs skill 'ghost-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/ghost-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'dirless' runs skill 'no-skill-md', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/no-skill-md/SKILL.md, or create it in Settings › Skills.",
         "Board 'skillcheck' phase 'reviewseat' runs review skill 'factory-review' in the 'work' context; review skills only load in the 'review' context.",
-        "Board 'skillcheck' phase 'second' runs skill 'second-root-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/second-root-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'output' runs skill 'output-only-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/output-only-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'secondonly' runs skill 'second-only-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/second-only-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'pubparent' runs skill 'public-parent-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/public-parent-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'pubcwd' runs skill 'public-cwd-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/public-cwd-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'ownpub' runs skill 'own-pub-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/own-pub-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'legacy' runs skill 'legacy-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/legacy-skill/SKILL.md, or create it in Settings › Skills."
+        "Board 'skillcheck' phase 'second' runs skill 'second-root-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/second-root-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'output' runs skill 'output-only-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/output-only-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'secondonly' runs skill 'second-only-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/second-only-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'pubparent' runs skill 'public-parent-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/public-parent-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'pubcwd' runs skill 'public-cwd-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/public-cwd-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'ownpub' runs skill 'own-pub-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/own-pub-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'legacy' runs skill 'legacy-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/legacy-skill/SKILL.md, or create it in Settings › Skills."
       ]
     },
     {
@@ -245,38 +245,38 @@
       "localSkillsPath": "__resolved__",
       "resolvedRoot": "only-second/factory-skills",
       "problems": [
-        "Board 'skillcheck' phase 'ghost' runs skill 'ghost-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/ghost-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'local' runs skill 'local-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/local-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'dirless' runs skill 'no-skill-md', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/no-skill-md/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'weird' runs skill 'dir-skill-md', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/dir-skill-md/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'ghost' runs skill 'ghost-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/ghost-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'local' runs skill 'local-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/local-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'dirless' runs skill 'no-skill-md', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/no-skill-md/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'weird' runs skill 'dir-skill-md', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/dir-skill-md/SKILL.md, or create it in Settings › Skills.",
         "Board 'skillcheck' phase 'reviewseat' runs review skill 'factory-review' in the 'work' context; review skills only load in the 'review' context.",
-        "Board 'skillcheck' phase 'first' runs skill 'first-root-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/first-root-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'second' runs skill 'second-root-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/second-root-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'output' runs skill 'output-only-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/output-only-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'pubparent' runs skill 'public-parent-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/public-parent-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'pubcwd' runs skill 'public-cwd-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/public-cwd-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'ownpub' runs skill 'own-pub-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/own-pub-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'legacy' runs skill 'legacy-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/legacy-skill/SKILL.md, or create it in Settings › Skills."
+        "Board 'skillcheck' phase 'first' runs skill 'first-root-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/first-root-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'second' runs skill 'second-root-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/second-root-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'output' runs skill 'output-only-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/output-only-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'pubparent' runs skill 'public-parent-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/public-parent-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'pubcwd' runs skill 'public-cwd-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/public-cwd-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'ownpub' runs skill 'own-pub-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/own-pub-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'legacy' runs skill 'legacy-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/legacy-skill/SKILL.md, or create it in Settings › Skills."
       ]
     },
     {
       "name": "legacy-public-src-cwd",
       "base": "legacy",
       "localSkillsPath": "__resolved__",
-      "resolvedRoot": "legacy/src/mastra/public/factory-skills",
+      "resolvedRoot": "legacy/src/scarlett/public/factory-skills",
       "problems": [
-        "Board 'skillcheck' phase 'ghost' runs skill 'ghost-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/ghost-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'local' runs skill 'local-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/local-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'dirless' runs skill 'no-skill-md', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/no-skill-md/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'weird' runs skill 'dir-skill-md', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/dir-skill-md/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'ghost' runs skill 'ghost-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/ghost-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'local' runs skill 'local-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/local-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'dirless' runs skill 'no-skill-md', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/no-skill-md/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'weird' runs skill 'dir-skill-md', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/dir-skill-md/SKILL.md, or create it in Settings › Skills.",
         "Board 'skillcheck' phase 'reviewseat' runs review skill 'factory-review' in the 'work' context; review skills only load in the 'review' context.",
-        "Board 'skillcheck' phase 'first' runs skill 'first-root-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/first-root-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'second' runs skill 'second-root-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/second-root-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'output' runs skill 'output-only-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/output-only-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'secondonly' runs skill 'second-only-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/second-only-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'pubparent' runs skill 'public-parent-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/public-parent-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'pubcwd' runs skill 'public-cwd-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/public-cwd-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'ownpub' runs skill 'own-pub-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/own-pub-skill/SKILL.md, or create it in Settings › Skills."
+        "Board 'skillcheck' phase 'first' runs skill 'first-root-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/first-root-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'second' runs skill 'second-root-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/second-root-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'output' runs skill 'output-only-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/output-only-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'secondonly' runs skill 'second-only-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/second-only-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'pubparent' runs skill 'public-parent-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/public-parent-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'pubcwd' runs skill 'public-cwd-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/public-cwd-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'ownpub' runs skill 'own-pub-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/own-pub-skill/SKILL.md, or create it in Settings › Skills."
       ]
     },
     {
@@ -285,18 +285,18 @@
       "localSkillsPath": "__resolved__",
       "resolvedRoot": "factory-skills",
       "problems": [
-        "Board 'skillcheck' phase 'ghost' runs skill 'ghost-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/ghost-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'local' runs skill 'local-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/local-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'dirless' runs skill 'no-skill-md', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/no-skill-md/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'weird' runs skill 'dir-skill-md', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/dir-skill-md/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'ghost' runs skill 'ghost-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/ghost-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'local' runs skill 'local-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/local-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'dirless' runs skill 'no-skill-md', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/no-skill-md/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'weird' runs skill 'dir-skill-md', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/dir-skill-md/SKILL.md, or create it in Settings › Skills.",
         "Board 'skillcheck' phase 'reviewseat' runs review skill 'factory-review' in the 'work' context; review skills only load in the 'review' context.",
-        "Board 'skillcheck' phase 'first' runs skill 'first-root-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/first-root-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'second' runs skill 'second-root-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/second-root-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'output' runs skill 'output-only-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/output-only-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'secondonly' runs skill 'second-only-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/second-only-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'pubcwd' runs skill 'public-cwd-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/public-cwd-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'ownpub' runs skill 'own-pub-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/own-pub-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'legacy' runs skill 'legacy-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/legacy-skill/SKILL.md, or create it in Settings › Skills."
+        "Board 'skillcheck' phase 'first' runs skill 'first-root-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/first-root-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'second' runs skill 'second-root-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/second-root-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'output' runs skill 'output-only-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/output-only-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'secondonly' runs skill 'second-only-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/second-only-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'pubcwd' runs skill 'public-cwd-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/public-cwd-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'ownpub' runs skill 'own-pub-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/own-pub-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'legacy' runs skill 'legacy-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/legacy-skill/SKILL.md, or create it in Settings › Skills."
       ]
     },
     {
@@ -305,19 +305,19 @@
       "localSkillsPath": "__resolved__",
       "resolvedRoot": null,
       "problems": [
-        "Board 'skillcheck' phase 'ghost' runs skill 'ghost-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/ghost-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'local' runs skill 'local-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/local-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'dirless' runs skill 'no-skill-md', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/no-skill-md/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'weird' runs skill 'dir-skill-md', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/dir-skill-md/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'ghost' runs skill 'ghost-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/ghost-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'local' runs skill 'local-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/local-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'dirless' runs skill 'no-skill-md', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/no-skill-md/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'weird' runs skill 'dir-skill-md', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/dir-skill-md/SKILL.md, or create it in Settings › Skills.",
         "Board 'skillcheck' phase 'reviewseat' runs review skill 'factory-review' in the 'work' context; review skills only load in the 'review' context.",
-        "Board 'skillcheck' phase 'first' runs skill 'first-root-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/first-root-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'second' runs skill 'second-root-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/second-root-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'output' runs skill 'output-only-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/output-only-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'secondonly' runs skill 'second-only-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/second-only-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'pubparent' runs skill 'public-parent-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/public-parent-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'pubcwd' runs skill 'public-cwd-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/public-cwd-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'ownpub' runs skill 'own-pub-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/own-pub-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'legacy' runs skill 'legacy-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/legacy-skill/SKILL.md, or create it in Settings › Skills."
+        "Board 'skillcheck' phase 'first' runs skill 'first-root-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/first-root-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'second' runs skill 'second-root-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/second-root-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'output' runs skill 'output-only-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/output-only-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'secondonly' runs skill 'second-only-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/second-only-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'pubparent' runs skill 'public-parent-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/public-parent-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'pubcwd' runs skill 'public-cwd-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/public-cwd-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'ownpub' runs skill 'own-pub-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/own-pub-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'legacy' runs skill 'legacy-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/legacy-skill/SKILL.md, or create it in Settings › Skills."
       ]
     },
     {
@@ -326,18 +326,18 @@
       "localSkillsPath": "app/factory-skills",
       "resolvedRoot": "app/factory-skills",
       "problems": [
-        "Board 'skillcheck' phase 'ghost' runs skill 'ghost-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/ghost-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'local' runs skill 'local-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/local-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'dirless' runs skill 'no-skill-md', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/no-skill-md/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'weird' runs skill 'dir-skill-md', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/dir-skill-md/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'ghost' runs skill 'ghost-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/ghost-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'local' runs skill 'local-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/local-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'dirless' runs skill 'no-skill-md', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/no-skill-md/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'weird' runs skill 'dir-skill-md', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/dir-skill-md/SKILL.md, or create it in Settings › Skills.",
         "Board 'skillcheck' phase 'reviewseat' runs review skill 'factory-review' in the 'work' context; review skills only load in the 'review' context.",
-        "Board 'skillcheck' phase 'first' runs skill 'first-root-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/first-root-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'output' runs skill 'output-only-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/output-only-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'secondonly' runs skill 'second-only-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/second-only-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'pubparent' runs skill 'public-parent-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/public-parent-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'pubcwd' runs skill 'public-cwd-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/public-cwd-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'ownpub' runs skill 'own-pub-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/own-pub-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'legacy' runs skill 'legacy-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/legacy-skill/SKILL.md, or create it in Settings › Skills."
+        "Board 'skillcheck' phase 'first' runs skill 'first-root-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/first-root-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'output' runs skill 'output-only-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/output-only-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'secondonly' runs skill 'second-only-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/second-only-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'pubparent' runs skill 'public-parent-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/public-parent-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'pubcwd' runs skill 'public-cwd-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/public-cwd-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'ownpub' runs skill 'own-pub-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/own-pub-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'legacy' runs skill 'legacy-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/legacy-skill/SKILL.md, or create it in Settings › Skills."
       ]
     },
     {
@@ -346,19 +346,19 @@
       "localSkillsPath": null,
       "resolvedRoot": null,
       "problems": [
-        "Board 'skillcheck' phase 'ghost' runs skill 'ghost-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/ghost-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'local' runs skill 'local-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/local-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'dirless' runs skill 'no-skill-md', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/no-skill-md/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'weird' runs skill 'dir-skill-md', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/dir-skill-md/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'ghost' runs skill 'ghost-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/ghost-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'local' runs skill 'local-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/local-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'dirless' runs skill 'no-skill-md', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/no-skill-md/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'weird' runs skill 'dir-skill-md', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/dir-skill-md/SKILL.md, or create it in Settings › Skills.",
         "Board 'skillcheck' phase 'reviewseat' runs review skill 'factory-review' in the 'work' context; review skills only load in the 'review' context.",
-        "Board 'skillcheck' phase 'first' runs skill 'first-root-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/first-root-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'second' runs skill 'second-root-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/second-root-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'output' runs skill 'output-only-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/output-only-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'secondonly' runs skill 'second-only-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/second-only-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'pubparent' runs skill 'public-parent-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/public-parent-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'pubcwd' runs skill 'public-cwd-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/public-cwd-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'ownpub' runs skill 'own-pub-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/own-pub-skill/SKILL.md, or create it in Settings › Skills.",
-        "Board 'skillcheck' phase 'legacy' runs skill 'legacy-skill', but no such skill exists. Pass it in MastraFactory({ skills }), add factory-skills/legacy-skill/SKILL.md, or create it in Settings › Skills."
+        "Board 'skillcheck' phase 'first' runs skill 'first-root-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/first-root-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'second' runs skill 'second-root-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/second-root-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'output' runs skill 'output-only-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/output-only-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'secondonly' runs skill 'second-only-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/second-only-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'pubparent' runs skill 'public-parent-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/public-parent-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'pubcwd' runs skill 'public-cwd-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/public-cwd-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'ownpub' runs skill 'own-pub-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/own-pub-skill/SKILL.md, or create it in Settings › Skills.",
+        "Board 'skillcheck' phase 'legacy' runs skill 'legacy-skill', but no such skill exists. Pass it in ScarlettFactory({ skills }), add factory-skills/legacy-skill/SKILL.md, or create it in Settings › Skills."
       ]
     }
   ],
@@ -367,7 +367,7 @@
       "name": "first-existing-candidate-wins",
       "base": "app",
       "bundled": null,
-      "resolvedRoot": "app/src/mastra/factory-skills"
+      "resolvedRoot": "app/src/scarlett/factory-skills"
     },
     {
       "name": "second-root-when-first-missing",
@@ -379,7 +379,7 @@
       "name": "legacy-public-src-cwd",
       "base": "legacy",
       "bundled": null,
-      "resolvedRoot": "legacy/src/mastra/public/factory-skills"
+      "resolvedRoot": "legacy/src/scarlett/public/factory-skills"
     },
     {
       "name": "public-parent-wins-over-own-folders",

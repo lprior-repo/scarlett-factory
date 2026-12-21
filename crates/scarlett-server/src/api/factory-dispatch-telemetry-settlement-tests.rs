@@ -23,7 +23,7 @@ use tokio::{
 use tower::ServiceExt;
 
 use super::{CACHE_READ, Call, INPUT, OUTPUT, Price, REASONING};
-use crate::units::{self, factory_mastra_api_agent_controller::test_support::storage_at};
+use crate::units::{self, factory_scarlett_api_agent_controller::test_support::storage_at};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -175,7 +175,7 @@ async fn mounted(mode: &str) -> TestResult {
     storage.integrations = &["github"];
     let pool = &storage.pool;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-    crate::fresh_schema::reconcile_mastra_tables(pool).await?;
+    crate::fresh_schema::reconcile_scarlett_tables(pool).await?;
     units::observability_store::ensure_schema(pool).await?;
     scarlett_runtime::events::ensure_schema(pool).await?;
     sqlx::raw_sql(include_str!(
@@ -187,7 +187,7 @@ async fn mounted(mode: &str) -> TestResult {
     if retry {
         sqlx::query(
             "ALTER TABLE scarlett_observability_events ADD CONSTRAINT reject_reasoning
-            CHECK (payload->>'name' <> 'mastra_model_output_reasoning_tokens')",
+            CHECK (payload->>'name' <> 'scarlett_model_output_reasoning_tokens')",
         )
         .execute(pool)
         .await?;
@@ -252,7 +252,7 @@ async fn mounted(mode: &str) -> TestResult {
     assert_eq!(receipt_counts(pool).await?, (0, 0, 0));
     if mode == "disabled" {
         assert_eq!(
-            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.mastra_ai_spans")
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.scarlett_ai_spans")
                 .fetch_one(pool)
                 .await?,
             0
@@ -401,7 +401,7 @@ async fn receipt_counts(pool: &PgPool) -> TestResult<(i64, i64, i64)> {
 
 async fn counts(pool: &PgPool) -> TestResult<(i64, i64)> {
     Ok(sqlx::query_as(
-        "SELECT (SELECT count(*) FROM public.mastra_ai_spans),
+        "SELECT (SELECT count(*) FROM public.scarlett_ai_spans),
         (SELECT count(*) FROM public.scarlett_observability_events)",
     )
     .fetch_one(pool)
@@ -466,7 +466,7 @@ async fn assert_spans(
     expected_stamp: DateTime<Utc>,
 ) -> TestResult<(String, String)> {
     let spans: Vec<Value> = sqlx::query_scalar(
-        r#"SELECT to_jsonb(s) FROM public.mastra_ai_spans s ORDER BY "parentSpanId" NULLS FIRST"#,
+        r#"SELECT to_jsonb(s) FROM public.scarlett_ai_spans s ORDER BY "parentSpanId" NULLS FIRST"#,
     )
     .fetch_all(pool)
     .await?;

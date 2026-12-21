@@ -20,7 +20,7 @@ pub(crate) fn deprecation_notice(decl: &BoardDecl) -> Option<String> {
         return None;
     }
     Some(format!(
-        "[Mastra Factory] Board \"{}\" {}",
+        "[Scarlett Factory] Board \"{}\" {}",
         decl.id,
         parts.join(" It also ")
     ))

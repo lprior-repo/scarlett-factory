@@ -43,10 +43,14 @@ impl Boards for Board0 {
 }
 
 #[derive(Default)]
-struct Recorded(RefCell<Vec<Result<Value, String>>>);
+struct Recorded {
+    answers: RefCell<Vec<Result<Value, String>>>,
+    requests: RefCell<Vec<MoveRequest>>,
+}
 impl Transitions for Recorded {
-    fn transition(&self, _request: &MoveRequest) -> Result<Value, String> {
-        self.0.borrow_mut().remove(0)
+    fn transition(&self, request: &MoveRequest) -> Result<Value, String> {
+        self.requests.borrow_mut().push(request.clone());
+        self.answers.borrow_mut().remove(0)
     }
 }
 
@@ -205,6 +209,23 @@ async fn board_workflow_acceptance_replays_through_pg_bridge_with_restart()
     };
 
     let mut expected_revision = seeded.get("revision").and_then(Value::as_u64).unwrap_or(0);
+    let expected_first_request = MoveRequest {
+        org_id: ORG.to_owned(),
+        factory_project_id: PROJ.to_owned(),
+        work_item_id: CARD.to_owned(),
+        board: BOARD.to_owned(),
+        stage: "planning".to_owned(),
+        expected_revision: 0,
+        actor: Actor::Human,
+        actor_id: Some(ACTOR_ID.to_owned()),
+        actor_binding_id: None,
+        actor_role: None,
+        ingress: Some(MoveIngress {
+            kind: "human".to_owned(),
+            identity: "alice:intake->planning:1".to_owned(),
+        }),
+        cause: None,
+    };
 
     for step in steps {
         let name = step.get("name").and_then(Value::as_str).unwrap_or("");
@@ -221,8 +242,8 @@ async fn board_workflow_acceptance_replays_through_pg_bridge_with_restart()
             }
             "move" => {
                 let answered = answered_of(step)?;
-                recorded.0.borrow_mut().clear();
-                recorded.0.borrow_mut().push(answered.clone());
+                recorded.answers.borrow_mut().clear();
+                recorded.answers.borrow_mut().push(answered.clone());
                 apply_entry(&items, step);
                 let request = move_request(step, expected_revision)?;
                 let got = engine.request_move(&request);
@@ -262,5 +283,10 @@ async fn board_workflow_acceptance_replays_through_pg_bridge_with_restart()
             other => return Err(format!("unknown journal step {other:?}").into()),
         }
     }
+    assert_eq!(
+        recorded.requests.borrow().first(),
+        Some(&expected_first_request),
+        "the transition adapter receives the fixture's initial planning move request"
+    );
     Ok(())
 }

@@ -113,6 +113,18 @@ async fn configured_agent_and_web_audio_use_scoped_credentials_and_the_selected_
         assert_eq!(requests[4].path, "/v1/audio/transcriptions");
         assert!(
             requests[4]
+                .content_type
+                .as_deref()
+                .is_some_and(|value| value.starts_with("multipart/form-data; boundary=")),
+            "direct upload should be multipart"
+        );
+        let wire = String::from_utf8_lossy(&requests[4].body);
+        assert!(
+            wire.contains("gpt-4o-mini-transcribe") && wire.contains("audio.wav"),
+            "direct upload must retain the selected model and filename: {wire}"
+        );
+        assert!(
+            requests[4]
                 .body
                 .windows(AUDIO.len())
                 .any(|chunk| chunk == AUDIO)
@@ -142,30 +154,33 @@ async fn configured_agent_and_web_audio_use_scoped_credentials_and_the_selected_
         (StatusCode::OK, json!({"enabled":true}))
     );
     use base64::Engine as _;
-    for (prefix, options, audio) in [
+    let (status, voices) = send(
+        &router,
+        Method::GET,
+        "/api/agents/code-agent/voice/speakers",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{voices}");
+    assert!(
+        voices
+            .as_array()
+            .is_some_and(|a| a.iter().any(|s| s["voiceId"] == "nova"))
+    );
+    for (options, audio) in [
         (
-            "voice/",
             json!({"speaker":"nova","speed":1.2}),
             json!(base64::engine::general_purpose::STANDARD.encode(AUDIO)),
         ),
         (
-            "",
             json!({"speed":1.2}),
             json!({"type":"Buffer","data":AUDIO}),
         ),
     ] {
-        let base = format!("/api/agents/code-agent/{prefix}");
-        let (status, voices) = send(&router, Method::GET, &format!("{base}speakers"), None).await?;
-        assert_eq!(status, StatusCode::OK, "{voices}");
-        assert!(
-            voices
-                .as_array()
-                .is_some_and(|a| a.iter().any(|s| s["voiceId"] == "nova"))
-        );
         let (status, h, bytes) = raw(
             &router,
             Method::POST,
-            &format!("{base}speak"),
+            "/api/agents/code-agent/voice/speak",
             Some(json!({"text":"Hello sound","speakerId":"onyx","options":options})),
         )
         .await?;
@@ -175,7 +190,7 @@ async fn configured_agent_and_web_audio_use_scoped_credentials_and_the_selected_
         let (status, result) = send(
             &router,
             Method::POST,
-            &format!("{base}listen"),
+            "/api/agents/code-agent/voice/listen",
             Some(json!({"audio":audio,"options":{"filetype":"wav","language":"en"}})),
         )
         .await?;

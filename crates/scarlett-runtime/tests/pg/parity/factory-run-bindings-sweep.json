@@ -1,5 +1,5 @@
 {
-  "capture": "Run by executing shipped @mastra/factory WorkItemsStorage.revokeStaleRunBindings under Node 20 against PgFactoryStorage on PostgreSQL; work items are absent, so get() returns null",
+  "capture": "Run by executing shipped @scarlett/factory WorkItemsStorage.revokeStaleRunBindings under Node 20 against PgFactoryStorage on PostgreSQL; work items are absent, so get() returns null",
   "olderThanMs": 1799996400000,
   "nowMs": 1800000000000,
   "input": [

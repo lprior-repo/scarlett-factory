@@ -29,7 +29,7 @@ pub fn journal_entries<'a>(
     let mut entries = Vec::with_capacity(
         steps.len()
             + step_patches.len()
-            + usize::from(state.state.is_some() || state.state_base.is_some() || checkpoint)
+            + usize::from(state.state.is_some() || is_truthy(state.state_base) || checkpoint)
             + usize::from(state.state.is_none() && state.state_patch.is_some()),
     );
     append_step_entries(&mut entries, steps, "step");
@@ -40,7 +40,7 @@ pub fn journal_entries<'a>(
             step_id: None,
             payload: Some(Cow::Borrowed(payload)),
         });
-    } else if let Some(payload) = state.state_base {
+    } else if let Some(payload) = state.state_base.filter(|payload| is_truthy(Some(*payload))) {
         entries.push(JournalWriteEntry {
             kind: "state-base",
             step_id: None,
@@ -148,7 +148,7 @@ fn merge_output(existing: &Value, result: &Map<String, Value>) -> Option<(Vec<Va
 
 fn is_pending_marker(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
-        object.len() == 1 && object.get("__mastra_pending__") == Some(&Value::Bool(true))
+        object.len() == 1 && object.get("__scarlett_pending__") == Some(&Value::Bool(true))
     })
 }
 
@@ -159,7 +159,7 @@ fn can_reset_with_pending_marker(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         let suspended_step = object.get("status").and_then(Value::as_str) == Some("suspended")
             && (object.contains_key("suspendPayload") || object.contains_key("suspendedAt"));
-        let queued = object.get("__mastra_foreach_queued__") == Some(&Value::Bool(true));
+        let queued = object.get("__scarlett_foreach_queued__") == Some(&Value::Bool(true));
         suspended_step || queued
     })
 }

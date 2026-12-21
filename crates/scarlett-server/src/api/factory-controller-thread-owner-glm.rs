@@ -9,12 +9,12 @@ use sqlx::{PgPool, Row};
 use super::{ProjectReads, Registry, controller_not_found, malformed_json_body, native_json};
 use crate::units::hono_decode_component;
 
-const THREAD_RESOURCE_SQL: &str = r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1"#;
+const THREAD_RESOURCE_SQL: &str = r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#;
 
-const THREAD_READ_SQL: &str = r#"SELECT "resourceId", COALESCE(metadata, '{}'::jsonb) AS metadata FROM mastra_threads WHERE id = $1"#;
+const THREAD_READ_SQL: &str = r#"SELECT "resourceId", COALESCE(metadata, '{}'::jsonb) AS metadata FROM scarlett_threads WHERE id = $1"#;
 
 const OWNER_TRANSFER_SQL: &str = r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
-        UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END) || $2::jsonb,
+        UPDATE scarlett_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END) || $2::jsonb,
         "updatedAt" = at AT TIME ZONE 'UTC', "updatedAtZ" = at FROM stamp
         WHERE id = $1 AND "resourceId" = $3"#;
 
@@ -223,7 +223,7 @@ mod tests {
         let toctou_storage = storage();
         let pool = &toctou_storage.pool;
         sqlx::query(
-            r#"INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
+            r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
                VALUES ('owner-toctou-thread', 'owner-toctou-res-a', 'Toctou synthetic', '{}'::jsonb, now(), now())
                ON CONFLICT (id) DO UPDATE SET "resourceId" = EXCLUDED."resourceId", metadata = '{}'::jsonb"#,
         )
@@ -232,7 +232,7 @@ mod tests {
         .expect("seed thread");
         let mut mover = pool.begin().await.expect("mover transaction opens");
         sqlx::query(
-            r#"UPDATE mastra_threads SET "resourceId" = 'owner-toctou-res-b' WHERE id = 'owner-toctou-thread'"#,
+            r#"UPDATE scarlett_threads SET "resourceId" = 'owner-toctou-res-b' WHERE id = 'owner-toctou-thread'"#,
         )
         .execute(&mut *mover)
         .await
@@ -264,7 +264,7 @@ mod tests {
             .expect("handler task joins");
         assert_eq!(u64::from(response.status().as_u16()), 404);
         let metadata: Option<Value> = sqlx::query_scalar(
-            r#"SELECT metadata FROM mastra_threads WHERE id = 'owner-toctou-thread'"#,
+            r#"SELECT metadata FROM scarlett_threads WHERE id = 'owner-toctou-thread'"#,
         )
         .fetch_one(pool)
         .await

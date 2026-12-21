@@ -294,7 +294,7 @@ impl Lab {
                 .env("FACTORY_CREDENTIAL_ENCRYPTION_KEY", &self.key)
                 .env("SCARLETT_VERIFIER_PUBLIC_KEY", self.file("verifier.pub"))
                 .env("SCARLETT_COMPILER_IMAGE_DIR", self.file("worker-images"))
-                .env("MASTRA_SKIP_DOTENV", "true")
+                .env("SCARLETT_SKIP_DOTENV", "true")
                 .env("SCARLETT_TURN_PROVIDER_URL", format!("{provider}/v1"))
                 .env("SCARLETT_TURN_PROVIDER_KEY", "synthetic")
                 .env("SCARLETT_TURN_MODEL", model)

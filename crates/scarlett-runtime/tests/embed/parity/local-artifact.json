@@ -2,7 +2,7 @@
   "selector": "BAAI/bge-small-en-v1.5",
   "embedding_space_sha256": "aa6415f2ee70dcc57204c2882172d87fc28b99d50c4fc7fb1d5a8c2a53d3ab55",
   "dimension": 384,
-  "model_dir": ".cache/mastra/fastembed-models/fast-bge-small-en-v1.5",
+  "model_dir": ".cache/scarlett/fastembed-models/fast-bge-small-en-v1.5",
   "ort_dylib": ".cache/tmp/scarlett-merge.yJKUtmn4/node-retirement/libonnxruntime.so.1",
   "oracle_model": "bge-small-en-v1.5",
   "artifact_digests": {

@@ -158,7 +158,7 @@ fn replay_guard(scenario: &Value) -> TestResult {
                 }
             }
             let context: Vec<Value> = resource_context
-                .map(|value| json!(["mastra__resourceId", value]))
+                .map(|value| json!(["scarlett__resourceId", value]))
                 .into_iter()
                 .collect();
             (json!({ "kind": "next", "body": body }), context)

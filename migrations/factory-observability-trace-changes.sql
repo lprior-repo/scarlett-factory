@@ -1,6 +1,6 @@
--- scarlett_span_changes: transactional root-change outbox on public.mastra_ai_spans.
+-- scarlett_span_changes: transactional root-change outbox on public.scarlett_ai_spans.
 -- Versioned, idempotent migration. Execute inside one transaction that already
--- holds ACCESS EXCLUSIVE on public.mastra_ai_spans (see
+-- holds ACCESS EXCLUSIVE on public.scarlett_ai_spans (see
 -- factory-observability-trace-changes.rs install). Seeds current roots once;
 -- reruns never re-seed because the version marker gates the backfill.
 
@@ -68,9 +68,9 @@ BEGIN
 END;
 $$;
 
-DROP TRIGGER IF EXISTS scarlett_span_changes_root_audit ON public.mastra_ai_spans;
+DROP TRIGGER IF EXISTS scarlett_span_changes_root_audit ON public.scarlett_ai_spans;
 CREATE TRIGGER scarlett_span_changes_root_audit
-    AFTER INSERT OR UPDATE OR DELETE ON public.mastra_ai_spans
+    AFTER INSERT OR UPDATE OR DELETE ON public.scarlett_ai_spans
     FOR EACH ROW EXECUTE FUNCTION public.scarlett_span_changes_audit();
 
 -- Deterministic backfill of current roots, exactly once: the version marker
@@ -84,7 +84,7 @@ WITH seeded AS (
 )
 INSERT INTO public.scarlett_span_changes (trace_id, span_id)
 SELECT s."traceId", s."spanId"
-FROM public.mastra_ai_spans s
+FROM public.scarlett_ai_spans s
 WHERE s."parentSpanId" IS NULL
   AND EXISTS (SELECT 1 FROM seeded)
 ORDER BY s."startedAt", s."traceId", s."spanId";

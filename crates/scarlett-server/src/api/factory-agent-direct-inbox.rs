@@ -3,12 +3,12 @@ use std::collections::HashSet;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::Utc;
-use scarlett_runtime::pg::mastra_memory::{self, NewMessage};
+use scarlett_runtime::pg::scarlett_memory::{self, NewMessage};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::units::{
-    ProjectReads, factory_mastra_api_agent_generate::notification,
+    ProjectReads, factory_scarlett_api_agent_generate::notification,
     factory_request_auth::RequestAuth, factory_session_reads::reaches_resource, native_json,
 };
 
@@ -252,7 +252,7 @@ async fn owned_resource(
         return Ok(None);
     }
     let resource = sqlx::query_scalar::<_, Option<String>>(
-        r#"SELECT "resourceId" FROM mastra_threads WHERE id=$1"#,
+        r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1"#,
     )
     .bind(thread)
     .fetch_optional(pool)
@@ -295,7 +295,7 @@ async fn page<'a>(
     let lock = if read { "FOR UPDATE" } else { "" };
     let projection = if read { RECORD } else { LIST_RECORD };
     let sql = format!(
-        r#"SELECT {projection} FROM mastra_notifications WHERE "threadId"=$1 AND "resourceId"=$2
+        r#"SELECT {projection} FROM scarlett_notifications WHERE "threadId"=$1 AND "resourceId"=$2
         AND ($3::text[] IS NULL OR status=ANY($3)) AND ($4::text IS NULL OR priority=$4)
         AND ($5::text IS NULL OR source=$5) AND ($6::text IS NULL OR summary ILIKE '%' || $6 || '%' OR kind ILIKE '%' || $6 || '%')
         ORDER BY "updatedAt" DESC, id LIMIT $7 {lock}"#
@@ -359,7 +359,7 @@ async fn mark_many_seen(
         return Ok(Vec::new());
     }
     sqlx::query_scalar::<_, String>(
-        r#"WITH stamp AS (SELECT clock_timestamp() AS at) UPDATE mastra_notifications n SET status='seen',
+        r#"WITH stamp AS (SELECT clock_timestamp() AS at) UPDATE scarlett_notifications n SET status='seen',
            "seenAt"=stamp.at AT TIME ZONE 'UTC', "seenAtZ"=stamp.at,
            "updatedAt"=stamp.at AT TIME ZONE 'UTC', "updatedAtZ"=stamp.at
            FROM stamp WHERE n."threadId"=$1 AND n."resourceId"=$2 AND n.id=ANY($3)
@@ -381,7 +381,7 @@ async fn read(
     let mut tx = pool.begin().await?;
     let records = if let Some(id) = input.id {
         let sql = format!(
-            r#"SELECT {RECORD} FROM mastra_notifications WHERE "threadId"=$1 AND id=$2 AND "resourceId"=$3 FOR UPDATE"#
+            r#"SELECT {RECORD} FROM scarlett_notifications WHERE "threadId"=$1 AND id=$2 AND "resourceId"=$3 FOR UPDATE"#
         );
         let record = sqlx::query_scalar::<_, Value>(&sql)
             .bind(input.thread)
@@ -447,7 +447,7 @@ async fn deliver(
     let content = notification::content(record, notification_id, &signal_id);
     let now = Utc::now().to_rfc3339();
     let content = content.to_string();
-    mastra_memory::append_turn_in(
+    scarlett_memory::append_turn_in(
         transaction,
         &[NewMessage {
             id: &signal_id,
@@ -479,7 +479,7 @@ async fn set_seen(
     signal_id: Option<&str>,
 ) -> sqlx::Result<()> {
     sqlx::query(
-        r#"WITH stamp AS (SELECT clock_timestamp() AS at) UPDATE mastra_notifications n SET status='seen',
+        r#"WITH stamp AS (SELECT clock_timestamp() AS at) UPDATE scarlett_notifications n SET status='seen',
            "seenAt"=stamp.at AT TIME ZONE 'UTC', "seenAtZ"=stamp.at,
            "deliveredSignalId"=COALESCE($4,"deliveredSignalId"),
            "updatedAt"=stamp.at AT TIME ZONE 'UTC', "updatedAtZ"=stamp.at
@@ -507,7 +507,7 @@ async fn update_one(
     })?;
 
     let sql = format!(
-        "WITH stamp AS (SELECT clock_timestamp() AS at) UPDATE mastra_notifications n SET status=$4, \"{status}At\"=stamp.at AT TIME ZONE 'UTC', \"{status}AtZ\"=stamp.at, \"updatedAt\"=stamp.at AT TIME ZONE 'UTC', \"updatedAtZ\"=stamp.at FROM stamp WHERE n.\"threadId\"=$1 AND n.id=$2 AND n.\"resourceId\"=$3 RETURNING {RECORD} AS record"
+        "WITH stamp AS (SELECT clock_timestamp() AS at) UPDATE scarlett_notifications n SET status=$4, \"{status}At\"=stamp.at AT TIME ZONE 'UTC', \"{status}AtZ\"=stamp.at, \"updatedAt\"=stamp.at AT TIME ZONE 'UTC', \"updatedAtZ\"=stamp.at FROM stamp WHERE n.\"threadId\"=$1 AND n.id=$2 AND n.\"resourceId\"=$3 RETURNING {RECORD} AS record"
     );
     let record = sqlx::query_scalar::<_, Value>(&sql)
         .bind(input.thread)

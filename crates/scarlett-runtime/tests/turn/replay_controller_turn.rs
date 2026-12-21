@@ -417,6 +417,7 @@ fn turn_config(fixture: &Value) -> TurnConfig {
             .as_str()
             .unwrap_or_default()
             .to_owned(),
+        logical_turn_id: "controller-turn-replay".to_owned(),
         thread_id: config_json["threadId"]
             .as_str()
             .unwrap_or_default()
@@ -989,13 +990,17 @@ struct LiveGate<'a> {
 }
 
 impl ApprovalGate for LiveGate<'_> {
+    fn arm(&mut self, call_id: &str, name: &str, args: &Value) -> Result<(), FactoryError> {
+        self.gate.arm(call_id, name, args)
+    }
+
     fn decide(
         &mut self,
         call_id: &str,
         name: &str,
         args: &Value,
     ) -> Result<ApprovalDecision, FactoryError> {
-        let announced = self.events.borrow().last().is_some_and(|event| {
+        let announced = self.events.borrow().iter().any(|event| {
             event["type"] == "tool_approval_required" && event["toolCallId"] == call_id
         });
         if !announced {

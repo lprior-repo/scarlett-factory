@@ -26,7 +26,7 @@
     },
     "processorCalls": [],
     "logs": [
-      "[Mastra Factory] WARN Platform GitLab event dropped: the platform could not verify its signature {\"connectionId\":\"conn-1\",\"eventId\":\"evt-1\",\"eventType\":\"Issue Hook\"}\n"
+      "[Scarlett Factory] WARN Platform GitLab event dropped: the platform could not verify its signature {\"connectionId\":\"conn-1\",\"eventId\":\"evt-1\",\"eventType\":\"Issue Hook\"}\n"
     ],
     "droppedCount": 1,
     "errors": []
@@ -57,7 +57,7 @@
     },
     "processorCalls": [],
     "logs": [
-      "[Mastra Factory] WARN Platform GitLab event dropped: the platform could not verify its signature {\"connectionId\":\"conn-1\",\"eventId\":\"evt-2\",\"eventType\":\"Issue Hook\"}\n"
+      "[Scarlett Factory] WARN Platform GitLab event dropped: the platform could not verify its signature {\"connectionId\":\"conn-1\",\"eventId\":\"evt-2\",\"eventType\":\"Issue Hook\"}\n"
     ],
     "droppedCount": 0,
     "errors": []
@@ -79,7 +79,7 @@
     },
     "processorCalls": [],
     "logs": [
-      "[Mastra Factory] WARN Platform GitLab event dropped: the platform could not verify its signature {\"connectionId\":\"conn-1\",\"eventId\":\"evt-3\",\"eventType\":\"Issue Hook\"}\n"
+      "[Scarlett Factory] WARN Platform GitLab event dropped: the platform could not verify its signature {\"connectionId\":\"conn-1\",\"eventId\":\"evt-3\",\"eventType\":\"Issue Hook\"}\n"
     ],
     "droppedCount": 1,
     "errors": []
@@ -246,7 +246,7 @@
       }
     ],
     "logs": [
-      "[Mastra Factory] INFO Platform GitLab event was not accepted by the webhook processor {\"connectionId\":\"conn-1\",\"deliveryId\":\"platform:conn-1:dedupe-1\",\"status\":500}\n"
+      "[Scarlett Factory] INFO Platform GitLab event was not accepted by the webhook processor {\"connectionId\":\"conn-1\",\"deliveryId\":\"platform:conn-1:dedupe-1\",\"status\":500}\n"
     ],
     "droppedCount": 0,
     "errors": []
@@ -309,7 +309,7 @@
       }
     ],
     "logs": [
-      "[Mastra Factory] WARN Platform GitLab event delivery failed for a subscription {\"deliveryId\":\"platform:conn-1:dedupe-1\",\"subscriptionId\":\"sub-1\",\"threadId\":\"thread-1\",\"error\":\"target boom\"}\n"
+      "[Scarlett Factory] WARN Platform GitLab event delivery failed for a subscription {\"deliveryId\":\"platform:conn-1:dedupe-1\",\"subscriptionId\":\"sub-1\",\"threadId\":\"thread-1\",\"error\":\"target boom\"}\n"
     ],
     "droppedCount": 0,
     "errors": []

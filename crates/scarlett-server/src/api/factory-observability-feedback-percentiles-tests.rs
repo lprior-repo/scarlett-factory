@@ -34,7 +34,7 @@ impl Fixture {
     }
 
     fn router(&self, enable: bool) -> Router {
-        let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
+        let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
             &self.db.url(),
         );
         let router = crate::units::test_app(storage);

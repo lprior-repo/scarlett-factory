@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::sessions::warn_on_persist_failure;
 
-const WORKSPACE_TOOLS_PREFIX: &str = "mastra_workspace_";
+const WORKSPACE_TOOLS_PREFIX: &str = "scarlett_workspace_";
 const MEANINGFUL_TOOL_NAMES: &[&str] = &[
     "view",
     "write_file",

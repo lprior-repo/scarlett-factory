@@ -35,11 +35,11 @@ mod tests {
             }
             let env = &case["env"];
             let linear = linear_issue_reconciliation_interval(
-                env["MASTRACODE_LINEAR_ISSUE_RECONCILE_INTERVAL_MS"].as_str(),
-                env["MASTRACODE_LINEAR_RECONCILE_INTERVAL_MS"].as_str(),
+                env["SCARLETTCODE_LINEAR_ISSUE_RECONCILE_INTERVAL_MS"].as_str(),
+                env["SCARLETTCODE_LINEAR_RECONCILE_INTERVAL_MS"].as_str(),
             );
             let incidentio = incidentio_reconciliation_interval(
-                env["MASTRACODE_INCIDENT_IO_RECONCILE_INTERVAL_MS"].as_str(),
+                env["SCARLETTCODE_INCIDENT_IO_RECONCILE_INTERVAL_MS"].as_str(),
             );
             assert_eq!(json!(linear), case["linear"], "{name}");
             assert_eq!(json!(incidentio), case["incidentio"], "{name}");

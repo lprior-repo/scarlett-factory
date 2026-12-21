@@ -6,10 +6,7 @@ use serde_json::{Map, Value};
 
 pub fn providers() -> Option<&'static Map<String, Value>> {
     static REGISTRY: LazyLock<Option<Value>> = LazyLock::new(|| {
-        serde_json::from_str(include_str!(
-            "../assets/factory-mastra-provider-registry.json"
-        ))
-        .ok()
+        serde_json::from_str(include_str!("../assets/factory-provider-registry.json")).ok()
     });
     REGISTRY.as_ref()?.get("providers")?.as_object()
 }

@@ -11,21 +11,21 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
     let (status, listing) = send(&router, Method::GET, "/api/mcp/v0/servers", None).await?;
     assert_eq!(status, StatusCode::OK, "{listing}");
     assert_eq!(listing["total_count"], 1);
-    assert_eq!(listing["servers"][0]["id"], "mastra");
-    assert_eq!(listing["servers"][0]["name"], "Mastra");
+    assert_eq!(listing["servers"][0]["id"], "scarlett");
+    assert_eq!(listing["servers"][0]["name"], "Scarlett");
     assert_eq!(
         listing["servers"][0]["transports"],
         json!(["streamable-http"])
     );
 
-    let (status, detail) = send(&router, Method::GET, "/api/mcp/v0/servers/mastra", None).await?;
+    let (status, detail) = send(&router, Method::GET, "/api/mcp/v0/servers/scarlett", None).await?;
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(
         detail["version_detail"]["version"],
         env!("CARGO_PKG_VERSION")
     );
 
-    let (status, tools) = send(&router, Method::GET, "/api/mcp/mastra/tools", None).await?;
+    let (status, tools) = send(&router, Method::GET, "/api/mcp/scarlett/tools", None).await?;
     assert_eq!(status, StatusCode::OK, "{tools}");
     assert!(
         tools["tools"]
@@ -36,7 +36,7 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
     let (status, descriptor) = send(
         &router,
         Method::GET,
-        "/api/mcp/mastra/tools/list_agents",
+        "/api/mcp/scarlett/tools/list_agents",
         None,
     )
     .await?;
@@ -46,7 +46,7 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
     let (status, execution) = send(
         &router,
         Method::POST,
-        "/api/mcp/mastra/tools/list_agents/execute",
+        "/api/mcp/scarlett/tools/list_agents/execute",
         Some(json!({"data":{"query":"CODE-AGENT"}})),
     )
     .await?;
@@ -57,21 +57,22 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
             .is_some_and(|agents| agents.iter().any(|agent| agent["id"] == "code-agent"))
     );
 
-    let (status, resources) = send(&router, Method::GET, "/api/mcp/mastra/resources", None).await?;
+    let (status, resources) =
+        send(&router, Method::GET, "/api/mcp/scarlett/resources", None).await?;
     assert_eq!(status, StatusCode::OK, "{resources}");
     assert_eq!(resources, json!({"resources":[]}));
 
     let (status, missing_resource) = send(
         &router,
         Method::POST,
-        "/api/mcp/mastra/resources/read",
+        "/api/mcp/scarlett/resources/read",
         Some(json!({"uri":"ui://not-configured"})),
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{missing_resource}");
     assert_eq!(
         missing_resource["error"],
-        "Server 'mastra' does not support reading resources"
+        "Server 'scarlett' does not support reading resources"
     );
     assert_eq!(listing["servers"][0], detail);
     for query in ["page=1&perPage=1", "offset=1&limit=1"] {
@@ -88,7 +89,7 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
     let (status, version) = send(
         &router,
         Method::GET,
-        "/api/mcp/v0/servers/mastra?version=missing",
+        "/api/mcp/v0/servers/scarlett?version=missing",
         None,
     )
     .await?;
@@ -100,7 +101,7 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
     );
     let scoped = rpc(
         &router,
-        "/api/mcp/mastra/mcp",
+        "/api/mcp/scarlett/mcp",
         tool("get_agent", json!({"agentId":"code-agent"})),
     )
     .await?;
@@ -108,7 +109,7 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
     let (status, invalid) = send(
         &router,
         Method::POST,
-        "/api/mcp/mastra/tools/get_agent/execute",
+        "/api/mcp/scarlett/tools/get_agent/execute",
         Some(json!({"data":{}})),
     )
     .await?;
@@ -117,6 +118,9 @@ async fn configured_native_mcp_server_registry_tools_and_resources() -> TestResu
     let (status, other) = send(&router, Method::GET, "/api/mcp/another/tools", None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{other}");
     assert_eq!(other["error"], "MCP server with ID 'another' not found");
+    let (status, retired) = send(&router, Method::GET, "/api/mcp/scarlett/tools", None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{retired}");
+    assert_eq!(retired["error"], "MCP server with ID 'scarlett' not found");
     Ok(())
 }
 
@@ -127,13 +131,13 @@ async fn registered_server_distinguishes_empty_capabilities_from_an_unknown_serv
         router_for(&fx).await?,
         Settings::new(None, ORIGIN, None, false, false),
     );
-    let (status, events) = send(&router, Method::GET, "/api/mcp/mastra/events", None).await?;
+    let (status, events) = send(&router, Method::GET, "/api/mcp/scarlett/events", None).await?;
     assert_eq!(status, StatusCode::OK, "{events}");
     assert_eq!(events["events"], json!([]));
     let (status, tasks) = send(
         &router,
         Method::GET,
-        "/api/mcp/mastra/tasks?status=working",
+        "/api/mcp/scarlett/tasks?status=working",
         None,
     )
     .await?;
@@ -172,7 +176,7 @@ async fn registered_server_distinguishes_empty_capabilities_from_an_unknown_serv
         let (status, reply) = send(
             &router,
             Method::POST,
-            &format!("/api/mcp/mastra/{path}"),
+            &format!("/api/mcp/scarlett/{path}"),
             Some(body),
         )
         .await?;
@@ -192,10 +196,10 @@ async fn protected_registry_enforces_operator_token_origin_and_read_only_on_both
     );
     for (method, path) in [
         (Method::GET, "/api/mcp/v0/servers"),
-        (Method::GET, "/api/mcp/v0/servers/mastra"),
-        (Method::GET, "/api/mcp/mastra/tools"),
-        (Method::POST, "/api/mcp/mastra/mcp"),
-        (Method::POST, "/api/mcp/mastra/tools/get_agent/execute"),
+        (Method::GET, "/api/mcp/v0/servers/scarlett"),
+        (Method::GET, "/api/mcp/scarlett/tools"),
+        (Method::POST, "/api/mcp/scarlett/mcp"),
+        (Method::POST, "/api/mcp/scarlett/tools/get_agent/execute"),
     ] {
         let (status, headers, _) = raw(&router, method, path, None).await?;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
@@ -212,7 +216,7 @@ async fn protected_registry_enforces_operator_token_origin_and_read_only_on_both
     ] {
         let req = Request::builder()
             .method(Method::POST)
-            .uri(format!("/api/mcp/mastra/tools/{name}/execute?readonly=0"))
+            .uri(format!("/api/mcp/scarlett/tools/{name}/execute?readonly=0"))
             .header(header::HOST, "localhost")
             .header(header::ORIGIN, origin)
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
@@ -230,7 +234,7 @@ async fn protected_registry_enforces_operator_token_origin_and_read_only_on_both
         if expected == 404 {
             assert_eq!(
                 body["error"],
-                "Tool with ID 'call_agent' not found on MCP server 'mastra'"
+                "Tool with ID 'call_agent' not found on MCP server 'scarlett'"
             );
         }
     }

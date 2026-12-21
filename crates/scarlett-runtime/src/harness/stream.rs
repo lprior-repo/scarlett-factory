@@ -8,7 +8,7 @@ use crate::harness::env::Env;
 use crate::harness::messages::{
     ToolCallRecord, text_row, text_start_event, tool_approval_row, tool_call_start_event,
 };
-use crate::harness::usage::usage_update;
+use crate::harness::usage::{anthropic_usage_update, usage_update};
 
 const INVALID_REQUEST_STATUS: u16 = 400;
 const FAILED_FINISH_REASON: &str = "error";
@@ -54,6 +54,7 @@ pub struct Recorder<'a, E: Env> {
     error: RefCell<Option<FactoryError>>,
     payload_error: RefCell<Option<Value>>,
     stream_failed: Cell<bool>,
+    anthropic_usage: RefCell<Option<Value>>,
 }
 
 impl<'a, E: Env> Recorder<'a, E> {
@@ -72,6 +73,7 @@ impl<'a, E: Env> Recorder<'a, E> {
             error: RefCell::new(None),
             payload_error: RefCell::new(None),
             stream_failed: Cell::new(false),
+            anthropic_usage: RefCell::new(None),
         }
     }
 
@@ -186,6 +188,29 @@ impl<'a, E: Env> Recorder<'a, E> {
             }
             "error" => self.frame_error(ev),
             "response.failed" => self.response_failed(ev),
+            "message_start" => {
+                if let Some(usage) = ev
+                    .pointer("/message/usage")
+                    .filter(|usage| usage.is_object())
+                {
+                    *self.anthropic_usage.borrow_mut() = Some(usage.clone());
+                }
+            }
+            "message_delta" => {
+                let Some(delta) = ev.get("usage").filter(|usage| usage.is_object()) else {
+                    return Ok(());
+                };
+                let mut current = self.anthropic_usage.borrow_mut();
+                let usage = current.get_or_insert_with(|| Value::Object(Default::default()));
+                if let (Value::Object(target), Value::Object(delta)) = (usage, delta) {
+                    for (key, value) in delta {
+                        if value.is_number() {
+                            target.insert(key.clone(), value.clone());
+                        }
+                    }
+                }
+            }
+
             "response.completed" if !self.parked.get() => {
                 let usage = ev
                     .pointer("/response/usage")
@@ -198,7 +223,10 @@ impl<'a, E: Env> Recorder<'a, E> {
                     .filter(|usage| usage.is_object());
                 self.close_text(usage, None);
             }
-            "stream.ended" if self.payload_error.borrow().is_none() => self.close_text(None, None),
+            "stream.ended" if self.payload_error.borrow().is_none() => {
+                let usage = self.anthropic_usage.borrow();
+                self.close_text_with(usage.as_ref(), None, true, usage.is_some());
+            }
             _ => {}
         }
         Ok(())
@@ -248,20 +276,30 @@ impl<'a, E: Env> Recorder<'a, E> {
 
     fn fail(&self, error: Value, with_item: bool) {
         self.stream_failed.set(true);
-        self.close_text_with(None, Some(error), with_item);
+        self.close_text_with(None, Some(error), with_item, false);
     }
 
     fn close_text(&self, usage: Option<&Value>, error: Option<Value>) {
-        self.close_text_with(usage, error, true);
+        self.close_text_with(usage, error, true, false);
     }
 
-    fn close_text_with(&self, usage: Option<&Value>, error: Option<Value>, with_item: bool) {
+    fn close_text_with(
+        &self,
+        usage: Option<&Value>,
+        error: Option<Value>,
+        with_item: bool,
+        anthropic_usage: bool,
+    ) {
         let Some(t) = self.text.take() else {
             return;
         };
         let ts = self.env.now_iso();
         if let Some(usage) = usage {
-            self.emit(usage_update(usage));
+            self.emit(if anthropic_usage {
+                anthropic_usage_update(usage)
+            } else {
+                usage_update(usage)
+            });
         }
         self.emit(json!({"type": "message_end", "id": t.id}));
         let item_id = with_item.then_some(t.item_id.as_str());

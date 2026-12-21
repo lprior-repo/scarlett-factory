@@ -3,7 +3,7 @@ use scarlett_runtime::pg::agent_turn_admission::{
     AdmissionRequest, ClaimOutcome, MAX_DETAIL_BYTES, MAX_PAYLOAD_BYTES, Settlement, admit_turn,
     begin_effect, claim_next_turn, read_admission, settle_admission_turn,
 };
-use scarlett_runtime::pg::mastra_memory::NewMessage;
+use scarlett_runtime::pg::scarlett_memory::NewMessage;
 use serde_json::json;
 
 #[tokio::test]
@@ -13,7 +13,7 @@ async fn admission_validations_reject_malformed_inputs_with_typed_errors()
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "validations";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
 
         let empty_owner = claim_next_turn(&pool, RESOURCE, THREAD, "", 600_000).await;
         assert!(
@@ -35,6 +35,26 @@ async fn admission_validations_reject_malformed_inputs_with_typed_errors()
         assert!(matches!(nothing, ClaimOutcome::NothingToClaim));
 
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
+
+        let oversized_owner = format!("worker-{}", "a".repeat(122));
+        assert_eq!(oversized_owner.len(), 129);
+        let oversized_owner_claim =
+            claim_next_turn(&pool, RESOURCE, THREAD, &oversized_owner, 600_000).await;
+        assert!(
+            matches!(
+                oversized_owner_claim,
+                Err(QueueAdmissionError::InvalidOwner)
+            ),
+            "129-byte worker owner must be rejected, got {oversized_owner_claim:?}"
+        );
+        let still_queued = read_admission(&pool, RESOURCE, THREAD, &admitted.admission_id)
+            .await?
+            .ok_or_else(|| {
+                io::Error::other("admission vanished after rejecting oversized owner")
+            })?;
+        assert_eq!(still_queued.state, AdmissionState::Queued);
+        assert_eq!(still_queued.generation, 0);
+        assert!(still_queued.lease_expires_at.is_none());
 
         let empty_id_effect =
             begin_effect(&pool, RESOURCE, THREAD, "", 0, "owner-1", 600_000).await;
@@ -140,7 +160,7 @@ async fn admission_validations_reject_malformed_inputs_with_typed_errors()
         );
 
         let invalid_state = sqlx::query(
-            "UPDATE mastra_agent_turn_admissions SET state = 'garbage' WHERE admission_id = $1",
+            "UPDATE scarlett_agent_turn_admissions SET state = 'garbage' WHERE admission_id = $1",
         )
         .bind(&admitted.admission_id)
         .execute(&pool)
@@ -163,7 +183,7 @@ async fn db_payload_bound_maps_check_violation_to_typed_payload_too_large()
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "db-payload-bound";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
 
         // 65520 hex chars: the serialized JSON stays under the Rust bound
         // (65531 <= 65536) while the stored jsonb exceeds the database CHECK
@@ -205,7 +225,7 @@ async fn db_detail_bound_maps_check_violation_to_typed_detail_too_large()
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "db-detail-bound";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
 
         // 16370 chars: outcome_detail JSON stays under the Rust bound
         // (16381 <= 16384) while the stored jsonb exceeds the database CHECK

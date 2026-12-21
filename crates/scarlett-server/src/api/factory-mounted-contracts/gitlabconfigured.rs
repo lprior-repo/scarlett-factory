@@ -98,7 +98,7 @@ async fn gitlab_response(request: axum::extract::Request) -> axum::Json<Value> {
 
 async fn gitlab_router(fx: &Fixture, base_url: &str) -> TestResult<axum::Router> {
     let mut storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     storage.gitlab = Some(Arc::new(crate::units::gitlab::DirectGitLab::new(
         base_url,
         "synthetic-gitlab-token",

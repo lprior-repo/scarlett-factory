@@ -1,6 +1,5 @@
 use rig_reqwest::reqwest;
 pub mod fetch;
-pub mod load;
 pub mod write;
 
 use std::path::{Path, PathBuf};
@@ -8,8 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use scarlett_core::contracts::provider_registry::{Registry, merge, models_dev, netlify};
 
-use fetch::{fetch_gateway, fetch_mastra};
-use load::load_registry;
+use fetch::fetch_gateway;
 use write::write_registry_files;
 
 use scarlett_core::contracts::registry_refresh::{self, StampRead};
@@ -19,32 +17,9 @@ pub use scarlett_core::contracts::registry_refresh::{
 pub const REFRESH_INTERVAL: Duration =
     Duration::from_millis(registry_refresh::REFRESH_INTERVAL_MS as u64);
 
-pub struct MastraConfig {
-    pub key: String,
-    pub version: Option<String>,
-    pub base_url: Option<String>,
-}
-
 pub struct Upstreams {
     pub models_dev_url: String,
     pub netlify_url: String,
-    pub mastra: Option<MastraConfig>,
-}
-
-impl Upstreams {
-    pub fn from_env() -> Self {
-        let key = std::env::var("MASTRA_GATEWAY_API_KEY")
-            .ok()
-            .filter(|key| !key.is_empty());
-        Self {
-            mastra: key.map(|key| MastraConfig {
-                key,
-                version: std::env::var("MASTRA_GATEWAY_VERSION").ok(),
-                base_url: std::env::var("MASTRA_GATEWAY_URL").ok(),
-            }),
-            ..Self::default()
-        }
-    }
 }
 
 impl Default for Upstreams {
@@ -52,7 +27,6 @@ impl Default for Upstreams {
         Self {
             models_dev_url: MODELS_DEV_URL.to_owned(),
             netlify_url: NETLIFY_URL.to_owned(),
-            mastra: None,
         }
     }
 }
@@ -63,7 +37,6 @@ pub struct Targets {
     pub dist_json: PathBuf,
     pub dist_types: PathBuf,
     pub refresh_time: PathBuf,
-    pub registry_candidates: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,22 +78,10 @@ pub async fn sync_once(
     )
     .await;
     let netlify = fetch_gateway(client, &upstreams.netlify_url, netlify::fetch_providers).await;
-    let mastra = if let Some(config) = &upstreams.mastra {
-        let dist_registry = load_registry(&targets.registry_candidates);
-        Some(fetch_mastra(client, config, dist_registry.as_ref()).await)
-    } else {
-        None
-    };
     let (Some(models_dev), Some(netlify)) = (models_dev, netlify) else {
         return Ok(Outcome::SkippedGatewayFailed);
     };
-    let mut gateways = vec![models_dev, netlify];
-    match mastra {
-        Some(Some(gateway)) => gateways.push(gateway),
-        Some(None) => return Ok(Outcome::SkippedGatewayFailed),
-        None => {}
-    }
-    write_all(targets, merge(gateways)).await
+    write_all(targets, merge(vec![models_dev, netlify])).await
 }
 
 async fn write_all(targets: &Targets, registry: Registry) -> Result<Outcome, SyncError> {
@@ -173,31 +134,6 @@ fn now_millis() -> i64 {
         })
 }
 
-pub fn package_root(start: &Path) -> PathBuf {
-    let resolved = start.ancestors().find_map(|dir| {
-        let root = dir.join("node_modules/@mastra/core");
-        root.join("package.json").is_file().then_some(root)
-    });
-    resolved
-        .filter(|root| exposes_package_json(&root.join("package.json")))
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_default()
-}
-
-fn exposes_package_json(manifest: &Path) -> bool {
-    let Ok(text) = std::fs::read_to_string(manifest) else {
-        return false;
-    };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return false;
-    };
-    match value.get("exports") {
-        None => true,
-        Some(serde_json::Value::Object(map)) => map.contains_key("./package.json"),
-        Some(_) => false,
-    }
-}
-
 pub fn auto_refresh_enabled(
     offline: Option<&str>,
     auto_refresh: Option<&str>,
@@ -211,7 +147,6 @@ pub async fn run_auto_refresh(
     upstreams: &Upstreams,
     targets: &Targets,
     interval: Duration,
-    mut on_written: impl FnMut(),
 ) {
     let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -226,14 +161,14 @@ pub async fn run_auto_refresh(
         StoredRefresh::Invalid | StoredRefresh::ReadFailed => false,
     };
     if !cache_failed && due {
-        cache_failed = sync_and_report(client, upstreams, targets, &mut on_written).await;
+        cache_failed = sync_and_report(client, upstreams, targets).await;
     }
     loop {
         ticker.tick().await;
         if cache_failed {
             return;
         }
-        cache_failed = sync_and_report(client, upstreams, targets, &mut on_written).await;
+        cache_failed = sync_and_report(client, upstreams, targets).await;
     }
 }
 
@@ -241,13 +176,9 @@ async fn sync_and_report(
     client: &reqwest::Client,
     upstreams: &Upstreams,
     targets: &Targets,
-    on_written: &mut impl FnMut(),
 ) -> bool {
     match sync_once(client, upstreams, targets).await {
-        Ok(Outcome::Written { refresh_time_saved }) => {
-            on_written();
-            !refresh_time_saved
-        }
+        Ok(Outcome::Written { refresh_time_saved }) => !refresh_time_saved,
         Ok(Outcome::SkippedGatewayFailed) | Err(SyncError::DistWrite(_)) => false,
     }
 }

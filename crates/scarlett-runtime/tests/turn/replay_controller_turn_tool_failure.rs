@@ -149,6 +149,7 @@ fn test_config() -> TurnConfig {
         model: "stub-model".to_owned(),
         provider: "stub".to_owned(),
         instructions: "be brief".to_owned(),
+        logical_turn_id: "tool-failure-turn".to_owned(),
         thread_id: "thread-1".to_owned(),
         resource_id: "resource-1".to_owned(),
         tools: vec![json!({"type": "function", "function": {"name": "echo"}})],
@@ -470,10 +471,24 @@ fn second_tool_failure_after_success_keeps_prior_live_state_and_redacts() -> Tes
     let outcome = send_case(chunks, &mut tools, &mut approval, &mut sink, cancel);
     let failure = outcome.result.err().ok_or("failed turn reported success")?;
 
-    let [user, error] = sink.0.as_slice() else {
-        return Err(format!("expected user and error rows, got {:?}", sink.0).into());
+    let [user, prefix, error] = sink.0.as_slice() else {
+        return Err(format!(
+            "expected user, successful prefix, and error rows, got {:?}",
+            sink.0
+        )
+        .into());
     };
     assert_eq!(user["content"]["parts"][0]["text"], PROMPT);
+    assert!(prefix["content"]["parts"].as_array().is_some_and(|parts| {
+        parts.iter().any(|part| {
+            part["type"] == "tool-invocation"
+                && part["toolInvocation"]["state"] == "result"
+                && part["toolInvocation"]["toolCallId"] == "call_0"
+        })
+    }));
+    let reloaded = scarlett_runtime::turn::thread_history::chat_history(&sink.0)?;
+    assert_eq!(reloaded[1]["tool_calls"][0]["id"], json!("call_0"));
+    assert_eq!(reloaded[2]["tool_call_id"], json!("call_0"));
     assert_eq!(
         error["content"]["parts"][0]["error"],
         json!({"name": "ToolRunError"})
@@ -504,6 +519,71 @@ fn second_tool_failure_after_success_keeps_prior_live_state_and_redacts() -> Tes
     assert_eq!(ends[0]["isError"], json!(false));
     let ids = assistant_message_ids(&outcome.events);
     assert_live_closed_once(&outcome.events, &ids[0])?;
+    Ok(())
+}
+
+#[test]
+fn yolo_mode_persists_successful_tool_prefix_before_later_failure() -> TestResult {
+    let chunks = vec![
+        tool_call_chunk(0, "call_0", "echo", "{\"text\":\"first\"}"),
+        tool_call_chunk(1, "call_1", "boom", "{\"text\":\"second\"}"),
+        finish_chunk(),
+    ];
+    let mut config = test_config();
+    config.yolo = true;
+    let provider = ScriptedProvider {
+        chunks,
+        bodies: RefCell::new(Vec::new()),
+    };
+    let mut ids = CountingIds(0);
+    let clock = FixedClock;
+    let history = NoHistory;
+    let mut tools = ScriptedTools {
+        runs: 0,
+        failures: vec![String::new(), "boom raw internal detail 9f3a".to_owned()],
+    };
+    let mut approval = ApproveAll;
+    let mut sink = SavedRows::default();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut events = Vec::new();
+    let error = send_streaming(
+        &config,
+        PROMPT,
+        TurnDeps {
+            provider: &provider,
+            ids: &mut ids,
+            clock: &clock,
+            tools: &mut tools,
+            approval: &mut approval,
+            cancel,
+            history: &history,
+            sink: &mut sink,
+        },
+        &mut |event| events.push(event),
+    )
+    .expect_err("the second tool fails");
+
+    assert_eq!(error.to_string(), "boom raw internal detail 9f3a");
+    assert_eq!(tools.runs, 2);
+    let [user, prefix, terminal] = sink.0.as_slice() else {
+        return Err(format!("expected user, prefix, and terminal rows, got {:?}", sink.0).into());
+    };
+    assert_eq!(user["content"]["parts"][0]["text"], PROMPT);
+    assert!(prefix["content"]["parts"].as_array().is_some_and(|parts| {
+        parts.iter().any(|part| {
+            part["type"] == "tool-invocation"
+                && part["toolInvocation"]["state"] == "result"
+                && part["toolInvocation"]["toolCallId"] == "call_0"
+        })
+    }));
+    assert_eq!(
+        terminal["content"]["parts"][0]["error"],
+        json!({"name": "ToolRunError"})
+    );
+    let reloaded = scarlett_runtime::turn::thread_history::chat_history(&sink.0)?;
+    assert_eq!(reloaded[1]["tool_calls"][0]["id"], json!("call_0"));
+    assert_eq!(reloaded[2]["tool_call_id"], json!("call_0"));
+    assert_eq!(count_events(&events, "tool_end"), 1);
     Ok(())
 }
 

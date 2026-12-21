@@ -918,8 +918,8 @@
   "input": {
    "models": [
     {
-     "id": "mastra/anthropic/claude-x",
-     "provider": "mastra",
+     "id": "scarlett/anthropic/claude-x",
+     "provider": "scarlett",
      "modelName": "anthropic/claude-x",
      "hasApiKey": false
     },
@@ -957,7 +957,7 @@
    "customProviders": null,
    "gatewayKey": null,
    "reasoning": {
-    "mastra/anthropic/claude-x": null,
+    "scarlett/anthropic/claude-x": null,
     "anthropic/claude-opus-4-6": [
      {
       "type": "toggle"
@@ -1010,7 +1010,7 @@
     "google": false,
     "deepseek": false,
     "github-copilot": false,
-    "mastra": false
+    "scarlett": false
    },
    "catalog": [
     {
@@ -1102,8 +1102,8 @@
      "hasApiKey": false
     },
     {
-     "id": "mastra/x/y",
-     "provider": "mastra",
+     "id": "scarlett/x/y",
+     "provider": "scarlett",
      "modelName": "x/y",
      "hasApiKey": false
     }
@@ -1173,7 +1173,7 @@
       ]
      }
     ],
-    "mastra/x/y": null
+    "scarlett/x/y": null
    }
   },
   "expected": {
@@ -1184,7 +1184,7 @@
     "google": false,
     "deepseek": false,
     "github-copilot": false,
-    "mastra": false
+    "scarlett": false
    },
    "catalog": [
     {
@@ -1227,8 +1227,8 @@
      "hasApiKey": false
     },
     {
-     "id": "mastra/x/y",
-     "provider": "mastra",
+     "id": "scarlett/x/y",
+     "provider": "scarlett",
      "modelName": "x/y",
      "hasApiKey": false
     }
@@ -1266,7 +1266,7 @@
       "min": 1024
      }
     ],
-    "mastra/x/y": null
+    "scarlett/x/y": null
    }
   },
   "expected": {
@@ -1277,7 +1277,7 @@
     "google": false,
     "deepseek": false,
     "github-copilot": false,
-    "mastra": false
+    "scarlett": false
    },
    "catalog": []
   }
@@ -1287,8 +1287,8 @@
   "input": {
    "models": [
     {
-     "id": "mastra/x/y",
-     "provider": "mastra",
+     "id": "scarlett/x/y",
+     "provider": "scarlett",
      "modelName": "x/y",
      "hasApiKey": true
     },
@@ -1305,7 +1305,7 @@
    "customProviders": null,
    "gatewayKey": "gw",
    "reasoning": {
-    "mastra/x/y": null,
+    "scarlett/x/y": null,
     "anthropic/claude-opus-4-6": [
      {
       "type": "toggle"
@@ -1334,12 +1334,12 @@
     "google": false,
     "deepseek": false,
     "github-copilot": false,
-    "mastra": "apikey"
+    "scarlett": "apikey"
    },
    "catalog": [
     {
-     "id": "mastra/x/y",
-     "provider": "mastra",
+     "id": "scarlett/x/y",
+     "provider": "scarlett",
      "modelName": "x/y",
      "hasApiKey": true
     }
@@ -1351,8 +1351,8 @@
   "input": {
    "models": [
     {
-     "id": "mastra/x/y",
-     "provider": "mastra",
+     "id": "scarlett/x/y",
+     "provider": "scarlett",
      "modelName": "x/y",
      "hasApiKey": true
     },
@@ -1369,7 +1369,7 @@
    "customProviders": null,
    "gatewayKey": null,
    "reasoning": {
-    "mastra/x/y": null,
+    "scarlett/x/y": null,
     "anthropic/claude-opus-4-6": [
      {
       "type": "toggle"
@@ -1398,7 +1398,7 @@
     "google": false,
     "deepseek": false,
     "github-copilot": false,
-    "mastra": false
+    "scarlett": false
    },
    "catalog": []
   }
@@ -1414,8 +1414,8 @@
      "hasApiKey": true
     },
     {
-     "id": "mastra/x/y",
-     "provider": "mastra",
+     "id": "scarlett/x/y",
+     "provider": "scarlett",
      "modelName": "x/y",
      "hasApiKey": false
     }
@@ -1429,7 +1429,7 @@
    "gatewayKey": null,
    "reasoning": {
     "amazon-bedrock/m": null,
-    "mastra/x/y": null
+    "scarlett/x/y": null
    }
   },
   "expected": {
@@ -1441,7 +1441,7 @@
     "deepseek": false,
     "github-copilot": false,
     "amazon-bedrock": "apikey",
-    "mastra": false
+    "scarlett": false
    },
    "catalog": [
     {
@@ -1465,8 +1465,8 @@
      "hasApiKey": true
     },
     {
-     "id": "mastra/x/y",
-     "provider": "mastra",
+     "id": "scarlett/x/y",
+     "provider": "scarlett",
      "modelName": "x/y",
      "hasApiKey": false
     }
@@ -1478,7 +1478,7 @@
    "gatewayKey": null,
    "reasoning": {
     "amazon-bedrock/m": null,
-    "mastra/x/y": null
+    "scarlett/x/y": null
    }
   },
   "expected": {
@@ -1490,7 +1490,7 @@
     "deepseek": false,
     "github-copilot": false,
     "amazon-bedrock": false,
-    "mastra": false
+    "scarlett": false
    },
    "catalog": []
   }
@@ -1500,8 +1500,8 @@
   "input": {
    "models": [
     {
-     "id": "mastra/x/y",
-     "provider": "mastra",
+     "id": "scarlett/x/y",
+     "provider": "scarlett",
      "modelName": "x/y",
      "hasApiKey": false
     },
@@ -1542,7 +1542,7 @@
    ],
    "gatewayKey": null,
    "reasoning": {
-    "mastra/x/y": null,
+    "scarlett/x/y": null,
     "anthropic/claude-opus-4-6": [
      {
       "type": "toggle"
@@ -1571,7 +1571,7 @@
     "google": false,
     "deepseek": false,
     "github-copilot": false,
-    "mastra": false
+    "scarlett": false
    },
    "catalog": [
     {
@@ -1991,8 +1991,8 @@
      "hasApiKey": false
     },
     {
-     "id": "mastra/openai/gpt-5.5",
-     "provider": "mastra",
+     "id": "scarlett/openai/gpt-5.5",
+     "provider": "scarlett",
      "modelName": "openai/gpt-5.5",
      "hasApiKey": false
     }
@@ -2020,7 +2020,7 @@
      }
     ],
     "openai/gpt-5.5:fast": null,
-    "mastra/openai/gpt-5.5": [
+    "scarlett/openai/gpt-5.5": [
      {
       "type": "effort",
       "values": [
@@ -2042,7 +2042,7 @@
     "google": false,
     "deepseek": false,
     "github-copilot": false,
-    "mastra": false
+    "scarlett": false
    },
    "catalog": [
     {

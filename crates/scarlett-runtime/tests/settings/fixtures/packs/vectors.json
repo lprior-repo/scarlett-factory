@@ -1153,7 +1153,7 @@
  {
   "fn": "toMemoryModelId",
   "args": [
-   "mastracode/anthropic/claude-fable-5"
+   "scarlettcode/anthropic/claude-fable-5"
   ],
   "expected": {
    "value": "anthropic/claude-fable-5"
@@ -1171,7 +1171,7 @@
  {
   "fn": "toMemoryModelId",
   "args": [
-   "mastracode/"
+   "scarlettcode/"
   ],
   "expected": {
    "value": ""
@@ -1180,10 +1180,10 @@
  {
   "fn": "toMemoryModelId",
   "args": [
-   "mastra/anthropic/x"
+   "scarlett/anthropic/x"
   ],
   "expected": {
-   "value": "mastra/anthropic/x"
+   "value": "scarlett/anthropic/x"
   }
  },
  {
@@ -1233,7 +1233,7 @@
  {
   "fn": "resolveAutoOMModelId",
   "args": [
-   "mastracode/anthropic/claude-fable-5",
+   "scarlettcode/anthropic/claude-fable-5",
    {}
   ],
   "expected": {
@@ -1283,21 +1283,21 @@
  {
   "fn": "resolveAutoOMModelId",
   "args": [
-   "mastra/anthropic/x",
+   "scarlett/anthropic/x",
    {}
   ],
   "expected": {
-   "value": "mastra/anthropic/claude-haiku-4-5"
+   "value": "scarlett/anthropic/x"
   }
  },
  {
   "fn": "resolveAutoOMModelId",
   "args": [
-   "mastra/mistral/x",
+   "scarlett/mistral/x",
    {}
   ],
   "expected": {
-   "value": "mastra/mistral/x"
+   "value": "scarlett/mistral/x"
   }
  },
  {
@@ -1335,11 +1335,11 @@
  {
   "fn": "resolveAutoOMModelId",
   "args": [
-   "mastracode/",
+   "scarlettcode/",
    {}
   ],
   "expected": {
-   "value": "mastracode/"
+   "value": "scarlettcode/"
   }
  },
  {

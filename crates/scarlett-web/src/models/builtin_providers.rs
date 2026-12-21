@@ -111,9 +111,9 @@ fn credential_status(credential: Credential, expired: bool) -> ProviderStatus {
 
 fn display_name(id: &str) -> String {
     match id {
+        "ai-deals" => String::from("AI Deals"),
         "github-copilot" => String::from("GitHub Copilot"),
         "kimi-code-plan-cn" => String::from("Kimi"),
-        "mastra" => String::from("Mastra Gateway"),
         "openai" | "openai-codex" => String::from("OpenAI"),
         "xai" => String::from("xAI"),
         _ => {

@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::agent_reads::{goal_response, query_value};
 use super::{
-    ProjectReads, factory_mastra_api_agents, factory_mastra_api_stored_agents, native_json,
+    ProjectReads, factory_scarlett_api_agents, factory_scarlett_api_stored_agents, native_json,
 };
 
 pub(super) async fn handle(
@@ -28,7 +28,7 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    if !factory_mastra_api_agents::agent_is_registered(&agent_id) {
+    if !factory_scarlett_api_agents::agent_is_registered(&agent_id) {
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Agent not found"}),
@@ -39,7 +39,7 @@ pub(super) async fn handle(
     let body = if operation == Operation::Delete {
         None
     } else {
-        match factory_mastra_api_stored_agents::read_body(request, &headers).await {
+        match factory_scarlett_api_stored_agents::read_body(request, &headers).await {
             Ok(body) => Some(body),
             Err(response) => return response,
         }
@@ -49,7 +49,7 @@ pub(super) async fn handle(
         Operation::Update => Method::PUT,
         Operation::Delete => Method::DELETE,
     };
-    if let Some(response) = super::factory_mastra_api_agent_controller::validate_goal_body(
+    if let Some(response) = super::factory_scarlett_api_agent_controller::validate_goal_body(
         validation_method,
         body.as_ref(),
         &headers,
@@ -57,7 +57,7 @@ pub(super) async fn handle(
         return response;
     }
     let owner = match sqlx::query_scalar::<_, String>(
-        r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1"#,
+        r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#,
     )
     .bind(&thread_id)
     .fetch_optional(&storage.pool)
@@ -79,7 +79,7 @@ pub(super) async fn handle(
     }
     match operation {
         Operation::Set => {
-            match super::factory_mastra_api_agent_controller::set_goal(
+            match super::factory_scarlett_api_agent_controller::set_goal(
                 &storage.pool,
                 &thread_id,
                 &owner,
@@ -93,7 +93,7 @@ pub(super) async fn handle(
             }
         }
         Operation::Update => {
-            match super::factory_mastra_api_agent_controller::update_goal(
+            match super::factory_scarlett_api_agent_controller::update_goal(
                 &storage.pool,
                 &thread_id,
                 &owner,
@@ -106,7 +106,7 @@ pub(super) async fn handle(
             }
         }
         Operation::Delete => {
-            match super::factory_mastra_api_agent_controller::delete_goal(
+            match super::factory_scarlett_api_agent_controller::delete_goal(
                 &storage.pool,
                 &thread_id,
                 &owner,

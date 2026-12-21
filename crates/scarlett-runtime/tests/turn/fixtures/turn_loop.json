@@ -63,7 +63,7 @@
        "type": "text",
        "text": "hello back",
        "providerOptions": {
-        "mastra": {}
+        "scarlett": {}
        }
       }
      ]
@@ -326,7 +326,7 @@
        "type": "text",
        "text": "done",
        "providerOptions": {
-        "mastra": {}
+        "scarlett": {}
        }
       }
      ]
@@ -632,7 +632,7 @@
        "type": "text",
        "text": "after",
        "providerOptions": {
-        "mastra": {}
+        "scarlett": {}
        }
       }
      ]
@@ -851,7 +851,7 @@
        "type": "text",
        "text": "after",
        "providerOptions": {
-        "mastra": {}
+        "scarlett": {}
        }
       }
      ]
@@ -1108,7 +1108,7 @@
        "type": "text",
        "text": "after",
        "providerOptions": {
-        "mastra": {}
+        "scarlett": {}
        }
       }
      ]

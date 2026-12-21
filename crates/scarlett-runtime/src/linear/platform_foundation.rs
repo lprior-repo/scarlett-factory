@@ -53,7 +53,7 @@ impl std::fmt::Display for PlatformConnectionNotConnectedError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Connection {} needs to be reconnected in Mastra Platform.",
+            "Connection {} needs to be reconnected in Scarlett Platform.",
             self.connection_id
         )
     }
@@ -163,7 +163,7 @@ mod tests {
     fn thrown_from(spec: &Value) -> Result<ThrownError, String> {
         let fields = fields_from(spec)?;
         match spec["kind"].as_str() {
-            Some("mastra") => Ok(ThrownError::Connect(ConnectError {
+            Some("scarlett") => Ok(ThrownError::Connect(ConnectError {
                 code: text(spec, "code")?.to_string(),
                 fields,
             })),
@@ -175,7 +175,7 @@ mod tests {
         match cause {
             None => Value::Null,
             Some(c) => json!({
-                "kind": "mastra",
+                "kind": "scarlett",
                 "code": c.code,
                 "message": c.fields.message,
                 "status": c.fields.status,

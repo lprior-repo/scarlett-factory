@@ -24,11 +24,7 @@ async fn mounted_controller_goal_crud_persists_options_and_rejects_invalid_input
         Some(json!({})),
     )
     .await?;
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "{invalid_missing_objective}"
-    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid_missing_objective}");
     assert_eq!(invalid_missing_objective["error"], "Invalid request body");
     assert_eq!(invalid_missing_objective["issues"][0]["field"], "objective");
 
@@ -110,6 +106,8 @@ async fn mounted_controller_goal_crud_persists_options_and_rejects_invalid_input
 
     let (status, read_back) = send(&router, Method::GET, &goal_path, None).await?;
     assert_eq!(status, StatusCode::OK, "{read_back}");
+    assert_eq!(read_back["goal"], created["goal"]);
+    assert!(read_back["goal"].get("activeDurationMs").is_none());
     assert_eq!(read_back["goal"]["id"], goal_id);
     assert_eq!(read_back["goal"]["objective"], "Ship the release notes");
     assert_eq!(
@@ -117,6 +115,47 @@ async fn mounted_controller_goal_crud_persists_options_and_rejects_invalid_input
         "openai/fixture-goal-judge"
     );
     assert_eq!(read_back["goal"]["maxRuns"], 4);
+
+    let thread_id = created_session["threadId"]
+        .as_str()
+        .ok_or("session response omitted threadId")?;
+    sqlx::query(
+        r#"UPDATE scarlett_thread_state
+           SET value = jsonb_set(value, '{updatedAt}', '1'::jsonb)
+           WHERE "threadId" = $1 AND type = 'goal'"#,
+    )
+    .bind(thread_id)
+    .execute(&fx.pool)
+    .await?;
+    let (status, identical_update) = send(
+        &router,
+        Method::PUT,
+        &goal_path,
+        Some(json!({
+            "status":"active",
+            "judgeModelId":"openai/fixture-goal-judge",
+            "maxRuns":4
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{identical_update}");
+    assert_eq!(identical_update["goal"]["updatedAt"], json!(1));
+    let (status, after_identical_update) = send(&router, Method::GET, &goal_path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{after_identical_update}");
+    assert_eq!(
+        after_identical_update["goal"]["updatedAt"],
+        identical_update["goal"]["updatedAt"]
+    );
+
+    let (status, fractional_max_runs) = send(
+        &router,
+        Method::PUT,
+        &goal_path,
+        Some(json!({"maxRuns":0.5})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{fractional_max_runs}");
+    assert_eq!(fractional_max_runs["issues"][0]["field"], "maxRuns");
 
     let (status, invalid_update) = send(
         &router,
@@ -156,10 +195,7 @@ async fn mounted_controller_goal_crud_persists_options_and_rejects_invalid_input
     assert_eq!(paused["goal"]["id"], goal_id);
     assert_eq!(paused["goal"]["objective"], "Ship the release notes");
     assert_eq!(paused["goal"]["status"], "paused");
-    assert_eq!(
-        paused["goal"]["judgeModelId"],
-        "openai/updated-fixture-judge"
-    );
+    assert_eq!(paused["goal"]["judgeModelId"], "openai/updated-fixture-judge");
     assert_eq!(paused["goal"]["maxRuns"], 9);
 
     let (status, deleted) = send(&router, Method::DELETE, &goal_path, None).await?;
@@ -169,13 +205,9 @@ async fn mounted_controller_goal_crud_persists_options_and_rejects_invalid_input
     assert_eq!(status, StatusCode::OK, "{after_delete}");
     assert_eq!(after_delete, json!({}));
     let stored: Option<Value> = sqlx::query_scalar(
-        r#"SELECT value FROM mastra_thread_state WHERE "threadId" = $1 AND type = 'goal'"#,
+        r#"SELECT value FROM scarlett_thread_state WHERE "threadId" = $1 AND type = 'goal'"#,
     )
-    .bind(
-        created_session["threadId"]
-            .as_str()
-            .ok_or("session response omitted threadId")?,
-    )
+    .bind(thread_id)
     .fetch_optional(&fx.pool)
     .await?;
     assert_eq!(stored, None);

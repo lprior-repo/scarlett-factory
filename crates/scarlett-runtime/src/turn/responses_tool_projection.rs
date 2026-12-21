@@ -131,7 +131,7 @@ fn assistant_parts(steps: &Steps, ctx: &Context<'_>) -> Result<AssistantParts, F
         for call in &step.calls {
             let mut part = db_part(call, ctx.created_at)?;
             if let Some(estimate) = ctx.estimate {
-                part["providerMetadata"]["mastra"] = estimate(&part["toolInvocation"]);
+                part["providerMetadata"]["scarlett"] = estimate(&part["toolInvocation"]);
             }
             ui.push(ui_part(call, &part));
             db.push(part);
@@ -139,7 +139,7 @@ fn assistant_parts(steps: &Steps, ctx: &Context<'_>) -> Result<AssistantParts, F
         call_ends.push(ui.len());
         if let Some((text, id)) = output_text_item(&step.response) {
             db.push(json!({"type":"text","text":text,"createdAt":ctx.timestamp,"providerMetadata":{"openai":{"itemId":id}}}));
-            ui.push(json!({"type":"text","text":text,"providerMetadata":{"openai":{"itemId":id},"mastra":{"createdAt":ctx.timestamp}}}));
+            ui.push(json!({"type":"text","text":text,"providerMetadata":{"openai":{"itemId":id},"scarlett":{"createdAt":ctx.timestamp}}}));
         }
         ends.push(ui.len());
     }

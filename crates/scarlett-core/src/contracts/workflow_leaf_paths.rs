@@ -40,7 +40,7 @@ mod tests {
     use super::workflow_leaf_paths;
 
     #[test]
-    fn matches_pinned_mastra_recordings() -> Result<(), Box<dyn std::error::Error>> {
+    fn matches_pinned_scarlett_recordings() -> Result<(), Box<dyn std::error::Error>> {
         for (line_number, line) in
             include_str!("../../tests/contracts/parity/workflow_leaf_paths.jsonl")
                 .lines()

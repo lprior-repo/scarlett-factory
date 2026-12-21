@@ -202,7 +202,7 @@ fn refresh_org<S: ControllerSession>(
         .map(|state| state.snapshot())
         .unwrap_or_default();
     let org_id = state.get("factoryOrgId").and_then(Value::as_str);
-    if !has_resolved_org(org_id) {
+    if !has_resolved_org(org_id) || !truthy(state.get("factoryProjectId")) {
         let looked_up = match sessions {
             Some(lookup) => lookup.get_by_session_id(session_id),
             None => Ok(None),

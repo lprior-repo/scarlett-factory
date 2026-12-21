@@ -56,10 +56,23 @@ impl Defaults {
 }
 
 pub(super) async fn get(pool: &PgPool, org: &str, user: &str) -> Result<Defaults, sqlx::Error> {
-    let row = sqlx::query_as(select_defaults!())
+    let row = match sqlx::query_as(select_defaults!())
         .bind(org)
         .bind(user)
         .fetch_optional(pool)
-        .await?;
+        .await
+    {
+        Ok(row) => row,
+        Err(error) if is_missing_preferences_table(&error) => return Ok(Defaults::empty()),
+        Err(error) => return Err(error),
+    };
     Ok(row.map_or_else(Defaults::empty, Defaults::stored))
+}
+
+fn is_missing_preferences_table(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .and_then(|database_error| database_error.code())
+        .as_deref()
+        == Some("42P01")
 }

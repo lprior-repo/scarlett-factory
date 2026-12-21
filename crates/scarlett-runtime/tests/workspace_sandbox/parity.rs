@@ -58,14 +58,14 @@ fn scenario_env(label: &str) -> Result<ScenarioEnv, Box<dyn Error>> {
             ("EMPTY_VAR", ""),
         ]),
         "root-from-env" => BTreeMap::from([
-            ("MASTRACODE_LOCAL_SANDBOX_ROOT", "  /srv/sandboxes  "),
+            ("SCARLETTCODE_LOCAL_SANDBOX_ROOT", "  /srv/sandboxes  "),
             ("HOME", "/home/op"),
         ]),
         "explicit-root" => BTreeMap::new(),
         other => return Err(format!("unknown scenario {other}").into()),
     };
     let env_root = process
-        .get("MASTRACODE_LOCAL_SANDBOX_ROOT")
+        .get("SCARLETTCODE_LOCAL_SANDBOX_ROOT")
         .map(|v| (*v).to_owned());
     let host = host_env(|key| process.get(key).map(|v| (*v).to_owned()));
     let explicit = (label == "explicit-root").then(|| "/data/roots".to_owned());
@@ -104,7 +104,7 @@ fn explicit_empty_root_is_kept_while_blank_env_root_falls_back() {
     assert_eq!(resolve_root(Some(""), Some("/srv"), "/home/op"), "");
     assert_eq!(
         resolve_root(None, Some("   "), "/home/op"),
-        "/home/op/.mastracode/web/sandboxes"
+        "/home/op/.scarlettcode/web/sandboxes"
     );
 }
 

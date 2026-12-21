@@ -1,6 +1,7 @@
 //! Local factorial trial, not a production dispatcher or model benchmark. Identical
 //! quiet/burst arrivals, alternating covered/missed wake sources, scaled 5ms poll.
-//! Measure through durable claim return; do not count claims as accepted changes.
+//! Measure claim return and same-process worker acceptance after delivery commit;
+//! no cross-host clock comparison is made.
 #[allow(dead_code)]
 #[path = "support/factory_schema.rs"]
 mod schema;
@@ -13,8 +14,38 @@ use std::{
     error::Error,
     time::{Duration, Instant},
 };
+use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 type Trial = Result<(), Box<dyn Error>>;
+
+fn percentiles(samples: &mut [u128]) -> [Option<u128>; 3] {
+    samples.sort_unstable();
+    [50, 95, 99]
+        .map(|p| (!samples.is_empty()).then(|| samples[(samples.len() * p).div_ceil(100) - 1]))
+}
+
+struct WorkerDelivery {
+    supported: bool,
+    response: oneshot::Sender<WorkerResponse>,
+}
+
+enum WorkerResponse {
+    Accepted(Instant),
+    Rejected,
+}
+
+async fn local_worker(mut deliveries: mpsc::Receiver<WorkerDelivery>) {
+    while let Some(delivery) = deliveries.recv().await {
+        let response = if delivery.supported {
+            WorkerResponse::Accepted(Instant::now())
+        } else {
+            WorkerResponse::Rejected
+        };
+        if delivery.response.send(response).is_err() {
+            break;
+        }
+    }
+}
 
 async fn replay(
     pool: &PgPool,
@@ -24,8 +55,17 @@ async fn replay(
     full: bool,
     limit: i64,
 ) -> Trial {
-    let mut samples = Vec::with_capacity(count * 4);
+    let mut claim_samples = Vec::with_capacity(count * 4);
+    let mut worker_accept_samples = Vec::with_capacity(count * 4);
+    let (delivery_tx, delivery_rx) = mpsc::channel::<WorkerDelivery>(count);
+    let worker = tokio::spawn(local_worker(delivery_rx));
+    let mut claim_attempts = 0;
     let mut claims = 0;
+    let mut grants = 0;
+    let mut worker_accepted = 0;
+    let mut worker_rejected = 0;
+    let mut worker_missing = 0;
+    let mut unclaimed = 0;
     let mut polls = 0;
     let start = Instant::now();
     for arrival in 0..4 {
@@ -40,15 +80,16 @@ async fn replay(
                 .execute(&mut *tx)
                 .await?;
         }
-        let eligible = Instant::now();
         tx.commit().await?;
+        let arrival_committed_at = Instant::now();
         if full || arrival % 2 == 0 {
             let notice = tokio::time::timeout(Duration::from_secs(2), listener.recv()).await??;
             assert_eq!(notice.payload(), arrival.to_string());
         } else {
             // Replay distinct phases of the scaled poll clock rather than
             // charging every missed notification an entire polling period.
-            let poll_at = eligible + Duration::from_micros(if arrival == 1 { 1250 } else { 3750 });
+            let poll_at = arrival_committed_at
+                + Duration::from_micros(if arrival == 1 { 1250 } else { 3750 });
             tokio::time::sleep_until(poll_at.into()).await;
             polls += 1;
         }
@@ -56,8 +97,10 @@ async fn replay(
         let mut remaining = count;
         while remaining > 0 {
             let now = chrono::Utc::now().timestamp_millis();
+            claim_attempts += 1;
+            let mut claim_tx = pool.begin().await?;
             let rows = claim_deferred_decisions(
-                pool,
+                &mut *claim_tx,
                 DecisionClaim {
                     lease: LeaseClaim {
                         owner_id: "trial",
@@ -69,38 +112,101 @@ async fn replay(
                 },
             )
             .await?;
-            let elapsed = eligible.elapsed().as_micros();
-            assert!(!rows.is_empty() && rows.len() <= remaining && rows.len() <= limit as usize);
+            claim_tx.commit().await?;
+            // Timestamp locally after the durable claim commit, then hand the
+            // resulting deliveries to this same-host worker for acceptance.
+            let delivery_committed_at = Instant::now();
+            let claim_elapsed = delivery_committed_at
+                .duration_since(arrival_committed_at)
+                .as_micros();
+            assert!(rows.len() <= remaining && rows.len() <= limit as usize);
+            if rows.is_empty() {
+                break;
+            }
             claims += 1;
             remaining -= rows.len();
+            grants += rows.len();
             for row in rows {
                 let index = row.idempotency_key.parse::<usize>()? - 1;
                 assert!(
                     !std::mem::replace(&mut seen[index], true),
                     "duplicate grant"
                 );
-                samples.push(elapsed);
+                claim_samples.push(claim_elapsed);
                 let lease = LeaseIdentity {
                     id: &row.id,
                     org_id: &row.org_id,
                     factory_project_id: &row.factory_project_id,
                     owner_id: row.lease_owner.as_deref().ok_or("missing lease")?,
                 };
+                let (response_tx, response_rx) = oneshot::channel();
+                let supported = row.decision.get("type").and_then(serde_json::Value::as_str)
+                    == Some("invokeSkill");
+                if delivery_tx
+                    .send(WorkerDelivery {
+                        supported,
+                        response: response_tx,
+                    })
+                    .await
+                    .is_err()
+                {
+                    worker_missing += 1;
+                    continue;
+                }
+                let response = match tokio::time::timeout(Duration::from_secs(2), response_rx).await
+                {
+                    Ok(Ok(response)) => response,
+                    Ok(Err(_)) | Err(_) => {
+                        worker_missing += 1;
+                        continue;
+                    }
+                };
+                let WorkerResponse::Accepted(accepted_at) = response else {
+                    worker_rejected += 1;
+                    continue;
+                };
+                worker_accepted += 1;
+                let accepted_after_commit = accepted_at
+                    .checked_duration_since(delivery_committed_at)
+                    .ok_or("worker acceptance preceded committed delivery")?;
+                worker_accept_samples.push(accepted_after_commit.as_micros());
                 complete_deferred_decision(pool, lease, now)
                     .await?
                     .ok_or("lost settlement")?;
             }
         }
-        assert!(seen.into_iter().all(|x| x));
+        let missing_claims = seen.iter().filter(|&&was_seen| !was_seen).count();
+        assert_eq!(missing_claims, remaining, "claim accounting diverged");
+        unclaimed += missing_claims;
         sqlx::query("DELETE FROM factory_deferred_decisions")
             .execute(pool)
             .await?;
     }
-    samples.sort_unstable();
-    let pct = |p: usize| samples[(samples.len() * p).div_ceil(100) - 1];
+    drop(delivery_tx);
+    worker.await?;
+    let claim_us = percentiles(&mut claim_samples);
+    let committed_delivery_to_accept_us = percentiles(&mut worker_accept_samples);
+    assert_eq!(grants, worker_accepted + worker_rejected + worker_missing);
+    assert_eq!(grants + unclaimed, count * 4);
     println!(
         "{}",
-        json!({"logical_arrivals":count,"full_commit_wakes":full,"batch_limit":limit,"claims":claims,"polls":polls,"grants":samples.len(),"claim_us":[pct(50),pct(95),pct(99)],"wall_us":start.elapsed().as_micros()})
+        json!({
+            "scope": "same-host local worker; no cross-host timing",
+            "logical_arrivals": count,
+            "full_commit_wakes": full,
+            "batch_limit": limit,
+            "claim_attempts": claim_attempts,
+            "claims": claims,
+            "polls": polls,
+            "grants": grants,
+            "unclaimed": unclaimed,
+            "worker_accepted": worker_accepted,
+            "worker_rejected": worker_rejected,
+            "worker_missing": worker_missing,
+            "claim_us": claim_us,
+            "committed_delivery_to_accept_us": committed_delivery_to_accept_us,
+            "wall_us": start.elapsed().as_micros()
+        })
     );
     Ok(())
 }

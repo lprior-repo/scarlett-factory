@@ -39,7 +39,7 @@ async fn write_root(
     complete: bool,
 ) -> TestResult<String> {
     sqlx::query(
-        r#"INSERT INTO mastra_ai_spans ("traceId", "spanId", name, "spanType",
+        r#"INSERT INTO scarlett_ai_spans ("traceId", "spanId", name, "spanType",
         "isEvent", "startedAt", "endedAt", "createdAt", "organizationId", "userId", environment, output)
         VALUES ($1,$2,'Delta root','agent_run',false,$3::text::timestamp,
             CASE WHEN $4 THEN $3::text::timestamp END,$3::text::timestamp,$5,$6,$7,'{"text":" reply "}'::jsonb)"#,

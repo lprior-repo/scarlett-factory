@@ -1,5 +1,5 @@
 use super::*;
-use crate::units::factory_mastra_api_workspaces::{skill_bundle, skills_base};
+use crate::units::factory_scarlett_api_workspaces::{skill_bundle, skills_base};
 use std::sync::Arc;
 
 pub(in crate::units) async fn import_registry_skill(

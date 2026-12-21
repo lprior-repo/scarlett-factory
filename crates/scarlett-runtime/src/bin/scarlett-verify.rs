@@ -21,6 +21,21 @@ type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
 const MAX_REQUIRED_TESTS: usize = 32;
 const MAX_REQUIRED_TEST_NAME_BYTES: usize = 128;
+const TRUSTED_POLICY_FILE: &str = ".scarlett-verification-policy.json";
+const PROTECTED_PATHS: [&str; 4] = [
+    ":(glob)**/tests/**",
+    ":(glob)**/Cargo.toml",
+    ":(glob)**/Cargo.lock",
+    ":(glob)**/.scarlett-verification-policy.json",
+];
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TrustedPolicy {
+    policy: String,
+    package: String,
+    required_tests: Vec<String>,
+}
 
 #[derive(Parser)]
 struct Verification {
@@ -136,6 +151,86 @@ impl Verification {
         Ok(())
     }
 
+    /// Keeps tests, Cargo manifests/locks, and verification policy byte-identical
+    /// to the trusted base before any candidate test process is started.
+    fn policy_review(&self) -> Result<()> {
+        let mut command = Command::new("/usr/bin/git");
+        command
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .current_dir(&self.checkout)
+            .args(["-c", "core.hooksPath=/dev/null", "diff", "--quiet"])
+            .args([
+                "--no-ext-diff",
+                "--no-renames",
+                &self.base,
+                &self.tree,
+                "--",
+            ])
+            .args(PROTECTED_PATHS);
+        let output = command.output().map_err(|error| {
+            format!("policy review could not compare protected inputs: {error}")
+        })?;
+        match output.status.code() {
+            Some(0) => {}
+            Some(1) => {
+                return Err(
+                    "policy review rejected: protected tests, manifests, or policy differ from the trusted base".into(),
+                );
+            }
+            _ => {
+                return Err(
+                    "policy review could not compare protected inputs against the trusted base"
+                        .into(),
+                );
+            }
+        }
+
+        let names = self
+            .git(&[
+                "ls-tree",
+                "--name-only",
+                &self.base,
+                "--",
+                TRUSTED_POLICY_FILE,
+            ])
+            .map_err(|error| format!("policy review could not read trusted policy: {error}"))?;
+        if names.is_empty() {
+            return Ok(());
+        }
+        if names != TRUSTED_POLICY_FILE {
+            return Err(
+                "policy review rejected: trusted policy path is not a regular root file".into(),
+            );
+        }
+        let spec = format!("{}:{TRUSTED_POLICY_FILE}", self.base);
+        let contents = self
+            .git(&["show", &spec])
+            .map_err(|error| format!("policy review could not read trusted policy: {error}"))?;
+        let policy: TrustedPolicy = serde_json::from_str(&contents)
+            .map_err(|error| format!("policy review rejected: invalid trusted policy: {error}"))?;
+        validate_required_tests(&policy.required_tests).map_err(|error| {
+            format!("policy review rejected: invalid trusted required tests: {error}")
+        })?;
+        let mut expected_tests = policy.required_tests;
+        expected_tests.sort_unstable();
+        let mut requested_tests = self.require_tests.clone();
+        requested_tests.sort_unstable();
+        if policy.policy != "scarlett-cargo-v1"
+            || policy.package != self.package
+            || !expected_tests
+                .iter()
+                .all(|test| requested_tests.binary_search(test).is_ok())
+        {
+            return Err(
+                "policy review rejected: verifier package or required tests do not satisfy trusted policy".into(),
+            );
+        }
+        Ok(())
+    }
+
     fn clone_private(&self, destination: &Path) -> Result<()> {
         let source = self.checkout.canonicalize()?;
         let output = Command::new("/usr/bin/git")
@@ -199,6 +294,7 @@ async fn main() -> Result<()> {
         patch.to_str().ok_or("non-UTF8 path")?,
     ])?;
     v.check(&v.tree)?;
+    v.policy_review()?;
     let version = Command::new(&v.rustc).arg("-Vv").output()?;
     if !version.status.success() {
         return Err("could not identify compiler".into());

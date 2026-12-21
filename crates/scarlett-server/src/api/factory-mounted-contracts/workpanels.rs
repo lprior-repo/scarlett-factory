@@ -10,7 +10,7 @@ const CARD: &str = "a1200000-0000-4000-8000-000000000041";
 
 fn session_repository_router(fx: &Fixture) -> Router {
     let mut storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.integrations = &["github"];
     storage.native_features = true;

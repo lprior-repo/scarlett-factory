@@ -36,7 +36,7 @@ async fn seed_grouped(
     thread_id: Option<&str>,
 ) -> TestResult<()> {
     sqlx::query(
-        r#"INSERT INTO mastra_ai_spans
+        r#"INSERT INTO scarlett_ai_spans
              ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId","environment","threadId")
            VALUES ($1,'root','Grouped fixture','agent_run',false,$2::text::timestamp,$2::text::timestamp,$2::text::timestamp,NULL,$3,$4)"#,
     )
@@ -344,7 +344,7 @@ async fn grouped_query_budgets_emitted_keys_and_followup_tokens() -> TestResult<
     )
     .await?;
     sqlx::query(
-        r#"UPDATE mastra_ai_spans SET "threadId" = repeat('a', 250000) WHERE "traceId" = 't-emitted'"#,
+        r#"UPDATE scarlett_ai_spans SET "threadId" = repeat('a', 250000) WHERE "traceId" = 't-emitted'"#,
     )
     .execute(&fx.pool)
     .await?;
@@ -352,7 +352,7 @@ async fn grouped_query_budgets_emitted_keys_and_followup_tokens() -> TestResult<
     assert_eq!(infeasible["code"], json!("TRACE_QUERY_RESOURCE_LIMIT"));
 
     sqlx::query(
-        r#"UPDATE mastra_ai_spans SET "threadId" = repeat('x', 8388609) WHERE "traceId" = 't-emitted'"#,
+        r#"UPDATE scarlett_ai_spans SET "threadId" = repeat('x', 8388609) WHERE "traceId" = 't-emitted'"#,
     )
     .execute(&fx.pool)
     .await?;
@@ -360,11 +360,11 @@ async fn grouped_query_budgets_emitted_keys_and_followup_tokens() -> TestResult<
     assert_eq!(exhausted["code"], json!("TRACE_QUERY_RESOURCE_LIMIT"));
     assert!(exhausted.get("groups").is_none());
 
-    sqlx::query(r#"UPDATE mastra_ai_spans SET "threadId" = 'aaa' WHERE "traceId" = 't-emitted'"#)
+    sqlx::query(r#"UPDATE scarlett_ai_spans SET "threadId" = 'aaa' WHERE "traceId" = 't-emitted'"#)
         .execute(&fx.pool)
         .await?;
     sqlx::query(
-        r#"UPDATE mastra_ai_spans SET "threadId" = repeat('w', 7000000) WHERE "traceId" = 't-lookahead'"#,
+        r#"UPDATE scarlett_ai_spans SET "threadId" = repeat('w', 7000000) WHERE "traceId" = 't-lookahead'"#,
     )
     .execute(&fx.pool)
     .await?;

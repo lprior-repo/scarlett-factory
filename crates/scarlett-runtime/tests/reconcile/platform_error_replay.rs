@@ -1,5 +1,5 @@
 use scarlett_runtime::reconcile::platform_error::{
-    JavaScriptDetail, JavaScriptOptionalNumber, MastraConnectError, NonErrorThrownValue,
+    JavaScriptDetail, JavaScriptOptionalNumber, ScarlettConnectError, NonErrorThrownValue,
     PlatformError, platform_error_message, platform_error_status, platform_retry_delay_ms,
 };
 use serde_json::{Value, json};
@@ -97,7 +97,7 @@ fn platform_error(value: &Value) -> Result<PlatformError, Box<dyn Error>> {
         .as_str()
         .ok_or("platform error kind is not a string")?;
     match kind {
-        "connect" => Ok(PlatformError::Connect(MastraConnectError::new(
+        "connect" => Ok(PlatformError::Connect(ScarlettConnectError::new(
             optional_number(field(value, "status")?)?,
             detail(field(value, "detail")?)?,
             string_field(value, "message")?,

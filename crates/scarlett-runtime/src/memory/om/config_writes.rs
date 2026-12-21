@@ -31,6 +31,16 @@ fn positive_rounded(value: Option<&Value>) -> Option<f64> {
         .map(js_round)
 }
 
+fn validate_pg_threshold(field: &str, value: Option<f64>) -> Result<(), Outcome> {
+    if value.is_some_and(|n| n > f64::from(i32::MAX)) {
+        return Err(json_error(
+            400,
+            format!("{field} must be at most {} tokens", i32::MAX),
+        ));
+    }
+    Ok(())
+}
+
 pub struct ConfigWrite {
     address: OmAddress,
     patch: Map<String, Value>,
@@ -77,6 +87,8 @@ impl ConfigWrite {
                 format!("observationThreshold must be greater than {floor} tokens"),
             ));
         }
+        validate_pg_threshold("observationThreshold", observation)?;
+        validate_pg_threshold("reflectionThreshold", reflection)?;
         let mut patch = Map::new();
         if let Some(n) = observation {
             patch.insert("observationThreshold".to_owned(), js_number(n));

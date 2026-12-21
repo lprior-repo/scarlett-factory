@@ -16,6 +16,10 @@ const RESUME_ALREADY_CLAIMED: &str = "AGENT_RESUME_ALREADY_CLAIMED";
 const CREDENTIAL_RESOLUTION_FAILURE: &str = "tenant model credential policy could not be resolved";
 const NO_AUTHENTICATED_USER: &str = "the request has no authenticated user";
 
+fn is_stale_end(reason: &EndReason) -> bool {
+    matches!(reason, EndReason::Other(reason) if matches!(reason.as_str(), "unknown" | "cancelled"))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WatchConfig {
     pub label: String,
@@ -67,11 +71,15 @@ impl RunWatch {
     }
 
     fn observe(&mut self, host: &mut impl RunHost, event: WatchEvent) {
+        if self.end_reason.is_some() {
+            return;
+        }
         match event {
             WatchEvent::AgentStart => self.started = true,
-            WatchEvent::AgentEnd(reason) => {
+            WatchEvent::AgentEnd(reason) if !is_stale_end(&reason) => {
                 self.end_reason = Some(reason);
             }
+            WatchEvent::AgentEnd(_) => {}
             WatchEvent::Error(error) => self.run_error = error,
             WatchEvent::OmFailure(error) => {
                 if let Some(error) = error {

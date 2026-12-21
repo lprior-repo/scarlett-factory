@@ -16,7 +16,7 @@ pub(super) async fn create_thread(
     let thread_id = json_string(body, "threadId").map_or_else(generated_thread_id, str::to_owned);
     let title = json_string(body, "title").map_or("", |title| title);
     let metadata = body.get("metadata").unwrap_or(&Value::Null);
-    let result = mastra_memory::create_thread(
+    let result = scarlett_memory::create_thread(
         pool,
         NewThread {
             id: &thread_id,
@@ -50,7 +50,7 @@ pub(super) async fn update_thread(
     pool: &PgPool,
     agent_id: &str,
     thread_id: &str,
-    query: &[(Cow<'_, str>, Cow<'_, str>)],
+    query: &[QueryPair],
     body: &Value,
     headers: &axum::http::HeaderMap,
 ) -> Response {
@@ -70,7 +70,7 @@ pub(super) async fn update_thread(
         Err(_) => return storage_failure(headers),
     };
     let existing_resource = match sqlx::query_scalar::<_, String>(
-        r#"SELECT "resourceId" FROM mastra_threads WHERE id=$1 FOR UPDATE"#,
+        r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 FOR UPDATE"#,
     )
     .bind(thread_id)
     .fetch_optional(&mut *transaction)
@@ -86,7 +86,7 @@ pub(super) async fn update_thread(
         return resource_forbidden(headers);
     }
     let result = sqlx::query_scalar::<_, Value>(
-        r#"UPDATE mastra_threads SET title=COALESCE($2,title), metadata=CASE WHEN $3::boolean THEN $4::jsonb ELSE metadata END,
+        r#"UPDATE scarlett_threads SET title=COALESCE($2,title), metadata=CASE WHEN $3::boolean THEN $4::jsonb ELSE metadata END,
              "updatedAt"=NOW(), "updatedAtZ"=NOW()
            WHERE id=$1 AND "resourceId"=$5
            RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'updatedAt',to_char(COALESCE("updatedAtZ", "updatedAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))"#,
@@ -119,7 +119,7 @@ pub(super) async fn delete_thread(
             .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
             .await?;
         let deleted = sqlx::query(
-            r#"DELETE FROM mastra_threads WHERE id=$1 AND ($2::text IS NULL OR "resourceId"=$2)"#,
+            r#"DELETE FROM scarlett_threads WHERE id=$1 AND ($2::text IS NULL OR "resourceId"=$2)"#,
         )
         .bind(thread_id)
         .bind(owner)
@@ -129,7 +129,7 @@ pub(super) async fn delete_thread(
         if deleted == 0 && owner.is_some() {
             return Ok(false);
         }
-        sqlx::query("DELETE FROM mastra_messages WHERE thread_id=$1")
+        sqlx::query("DELETE FROM scarlett_messages WHERE thread_id=$1")
             .bind(thread_id)
             .execute(&mut *transaction)
             .await?;
@@ -156,7 +156,7 @@ pub(super) async fn transfer_thread(
     let result = async {
         let mut transaction = pool.begin().await.map_err(|_| ())?;
         let thread = sqlx::query_scalar::<_, Value>(
-            r#"UPDATE mastra_threads SET "resourceId"=$2, "updatedAt"=NOW(), "updatedAtZ"=NOW() WHERE id=$1
+            r#"UPDATE scarlett_threads SET "resourceId"=$2, "updatedAt"=NOW(), "updatedAtZ"=NOW() WHERE id=$1
                RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',"createdAtZ",'updatedAt',"updatedAtZ")"#,
         )
         .bind(thread_id)
@@ -165,7 +165,7 @@ pub(super) async fn transfer_thread(
         .await
         .map_err(|_| ())?;
         if thread.is_some() {
-            sqlx::query(r#"UPDATE mastra_messages SET "resourceId"=$1 WHERE thread_id=$2"#)
+            sqlx::query(r#"UPDATE scarlett_messages SET "resourceId"=$1 WHERE thread_id=$2"#)
                 .bind(resource_id)
                 .bind(thread_id)
                 .execute(&mut *transaction)
@@ -192,15 +192,15 @@ pub(super) async fn clone_thread(
     let new_id = json_string(body, "newThreadId").map_or_else(generated_thread_id, str::to_owned);
     let result = async {
         let mut transaction = pool.begin().await.map_err(|_| ())?;
-        sqlx::query("SELECT id FROM mastra_threads WHERE id=$1 FOR SHARE").bind(thread_id).execute(&mut *transaction).await.map_err(|_| ())?;
+        sqlx::query("SELECT id FROM scarlett_threads WHERE id=$1 FOR SHARE").bind(thread_id).execute(&mut *transaction).await.map_err(|_| ())?;
         let thread = sqlx::query_scalar::<_, Value>(
-            r#"INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ")
+            r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ")
                SELECT $2,"resourceId",COALESCE(NULLIF($3,''),'Clone of ' || title),
                  COALESCE($4,'{}'::jsonb) || jsonb_build_object('clone',jsonb_build_object(
                    'sourceThreadId',$1,'clonedAt',NOW(),
-                   'lastMessageId',(SELECT id FROM mastra_messages WHERE thread_id=$1 ORDER BY "createdAt" DESC,id DESC LIMIT 1)
+                   'lastMessageId',(SELECT id FROM scarlett_messages WHERE thread_id=$1 ORDER BY "createdAt" DESC,id DESC LIMIT 1)
                  )),NOW(),NOW(),NOW(),NOW()
-               FROM mastra_threads WHERE id=$1
+               FROM scarlett_threads WHERE id=$1
                RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',"createdAtZ",'updatedAt',"updatedAtZ")"#,
         )
         .bind(thread_id)
@@ -214,9 +214,9 @@ pub(super) async fn clone_thread(
             sqlx::query_scalar::<_, Value>(
                 r#"WITH copied AS MATERIALIZED (
                      SELECT id AS old_id,gen_random_uuid()::text AS new_id,thread_id,content,role,type,"createdAt","createdAtZ","resourceId"
-                     FROM mastra_messages WHERE thread_id=$1
+                     FROM scarlett_messages WHERE thread_id=$1
                    ), inserted AS (
-                     INSERT INTO mastra_messages (id,thread_id,content,role,type,"createdAt","createdAtZ","resourceId")
+                     INSERT INTO scarlett_messages (id,thread_id,content,role,type,"createdAt","createdAtZ","resourceId")
                      SELECT new_id,$2,content,role,type,"createdAt","createdAtZ","resourceId" FROM copied RETURNING id
                    )
                    SELECT COALESCE(jsonb_object_agg(copied.old_id,copied.new_id),'{}'::jsonb)

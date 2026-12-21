@@ -5,20 +5,19 @@ use axum::{
     response::Response,
 };
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use super::lifecycle::{BindOutcome, CreateError};
 use super::stream::Events;
 use super::{
-    ProjectReads, Registry, controller_not_found, json_kind, native_json, session_not_started,
-    stream,
+    ProjectReads, Registry, controller_not_found, json_kind, native_json, session_not_started, stream,
 };
 use crate::units::{
     factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
 };
 
 const RENAME_THREAD_SQL: &str = r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
-    UPDATE mastra_threads SET title = $3,
+    UPDATE scarlett_threads SET title = $3,
         metadata = (CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END) || '{"titlePinned":true}'::jsonb,
         "updatedAt" = at AT TIME ZONE 'UTC', "updatedAtZ" = at FROM stamp WHERE id = $1 AND "resourceId" = $2
     RETURNING id"#;
@@ -34,8 +33,8 @@ pub(super) async fn handle(
 ) -> Response {
     let session = hono_decode_component(session_id);
     let thread = hono_decode_component(thread_id);
-    match guarded_resource(storage, registry, &session).await {
-        Ok(Some(_)) => {}
+    let resource = match guarded_resource(storage, registry, &session).await {
+        Ok(Some(resource)) => resource,
         Ok(None) => {
             return native_json(
                 StatusCode::NOT_FOUND,
@@ -44,7 +43,7 @@ pub(super) async fn handle(
             );
         }
         Err(error) => return failed(error, headers),
-    }
+    };
     let title = match body_title(raw_body, headers) {
         Ok(title) => title,
         Err(response) => return response,
@@ -57,51 +56,7 @@ pub(super) async fn handle(
             headers,
         );
     }
-    match registry.bind_thread(storage, &session, &thread).await {
-        Ok(BindOutcome::NotStarted) => native_json(
-            StatusCode::NOT_FOUND,
-            session_not_started(&session),
-            headers,
-        ),
-        Ok(BindOutcome::Bound { resource, events }) => {
-            rename_and_publish(storage, &thread, &resource, &title, &events, headers).await
-        }
-        Ok(BindOutcome::Switched {
-            resource,
-            previous,
-            events,
-        }) => {
-            if let Some(events) = &events {
-                stream::publish_model_events(
-                    events,
-                    [
-                        json!({"type":"thread_changed","threadId":&thread,"previousThreadId":&previous}),
-                    ],
-                );
-            }
-            rename_and_publish(storage, &thread, &resource, &title, &events, headers).await
-        }
-        Err(error) => match error {
-            CreateError::Denied => native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error":"Session not found"}),
-                headers,
-            ),
-            CreateError::Database(db_error) => {
-                tracing::error!(%db_error, "controller thread rename failed");
-                native_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":"error renaming controller thread"}),
-                    headers,
-                )
-            }
-            other => native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":other.to_string()}),
-                headers,
-            ),
-        },
-    }
+    rename_and_publish(storage, registry, &session, &thread, &resource, &title, headers).await
 }
 
 pub(super) async fn guarded_resource(
@@ -121,29 +76,135 @@ pub(super) async fn guarded_resource(
 
 async fn rename_and_publish(
     storage: &ProjectReads,
+    registry: &Registry,
+    session: &str,
     thread: &str,
     resource: &str,
     title: &str,
-    events: &Option<Arc<Events>>,
     headers: &HeaderMap,
 ) -> Response {
-    match rename_thread(&storage.pool, thread, resource, title).await {
-        Ok(true) => {
-            if let Some(events) = events {
-                stream::publish_model_events(
-                    events,
-                    [json!({"type":"thread_title_updated","threadId":thread,"title":title})],
-                );
-            }
-            native_json(StatusCode::OK, json!({"ok":true}), headers)
+    let _transition = registry.transition_guard(session).await;
+    match guarded_resource(storage, registry, session).await {
+        Ok(Some(current_resource)) if current_resource == resource => {}
+        Ok(Some(_)) | Ok(None) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":"Session not found"}),
+                headers,
+            );
         }
-        Ok(false) => native_json(StatusCode::OK, json!({"ok":true}), headers),
+        Err(error) => return failed(error, headers),
+    }
+    let mut tx = match storage.pool.begin().await {
+        Ok(tx) => tx,
+        Err(error) => return failed(error, headers),
+    };
+    match rename_session_started(registry, &mut *tx, session, resource).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return native_json(StatusCode::NOT_FOUND, session_not_started(session), headers);
+        }
+        Err(error) => return failed(error, headers),
+    }
+    match rename_thread(&mut *tx, thread, resource, title).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":format!("Thread not found: {thread}")}),
+                headers,
+            );
+        }
+        Err(error) => return failed(error, headers),
+    }
+    let prepared = match registry
+        .prepare_thread_binding(storage, session, resource, thread, &mut *tx)
+        .await
+    {
+        Ok(prepared) => prepared,
+        Err(CreateError::Denied) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":"Session not found"}),
+                headers,
+            );
+        }
+        Err(CreateError::Database(error)) => return failed(error, headers),
+        Err(error) => {
+            tracing::error!(%error, "controller thread rename preflight failed");
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"error renaming controller thread"}),
+                headers,
+            );
+        }
+    };
+    let thread = thread.to_owned();
+    let title = title.to_owned();
+    match prepared
+        .commit_with(tx, move |outcome| publish_rename_outcome(outcome, &thread, &title))
+        .await
+    {
+        Ok(()) => native_json(StatusCode::OK, json!({"ok":true}), headers),
         Err(error) => failed(error, headers),
     }
 }
 
+fn publish_rename_outcome(outcome: BindOutcome, thread: &str, title: &str) {
+    match outcome {
+        BindOutcome::Bound { events, .. } => {
+            publish_title_updated(events.as_ref(), thread, title);
+        }
+        BindOutcome::Switched {
+            previous, events, ..
+        } => {
+            if let Some(events) = &events {
+                stream::publish_model_events(
+                    events,
+                    [json!({
+                        "type":"thread_changed",
+                        "threadId":thread,
+                        "previousThreadId":previous
+                    })],
+                );
+            }
+            publish_title_updated(events.as_ref(), thread, title);
+        }
+        BindOutcome::NotStarted => {}
+    }
+}
+
+fn publish_title_updated(events: Option<&Arc<Events>>, thread: &str, title: &str) {
+    if let Some(events) = events {
+        stream::publish_model_events(
+            events,
+            [json!({"type":"thread_title_updated","threadId":thread,"title":title})],
+        );
+    }
+}
+
+async fn rename_session_started(
+    registry: &Registry,
+    connection: &mut PgConnection,
+    session: &str,
+    resource: &str,
+) -> Result<bool, sqlx::Error> {
+    if registry.resource_for(session).await.is_some() {
+        return Ok(true);
+    }
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (SELECT 1 FROM scarlett_threads WHERE "resourceId" = $2
+            AND (id = $1 OR (metadata @> jsonb_build_object('factorySessionId', $1::text)
+                AND NOT metadata @> '{"forkedSubagent":true}'::jsonb)))"#,
+    )
+    .bind(session)
+    .bind(resource)
+    .fetch_one(connection)
+    .await
+}
+
 async fn rename_thread(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     thread: &str,
     resource: &str,
     title: &str,
@@ -152,7 +213,7 @@ async fn rename_thread(
         .bind(thread)
         .bind(resource)
         .bind(title)
-        .fetch_optional(pool)
+        .fetch_optional(connection)
         .await?;
     Ok(row.is_some())
 }
@@ -222,8 +283,19 @@ mod tests {
     }
 
     async fn seed(pool: &PgPool) {
+        sqlx::query("ALTER TABLE scarlett_threads DROP CONSTRAINT IF EXISTS thread_rename_retry_guard")
+            .execute(pool)
+            .await
+            .expect("clear retry guard from previous replay");
+        sqlx::query("DELETE FROM scarlett_threads WHERE id = 'thread-rename-live'")
+            .execute(pool)
+            .await
+            .expect("reset live session fixture");
         for (id, resource, title) in [
             ("thread-rename-foreign", "local", "Foreign synthetic"),
+            ("thread-rename-retry", "local", "Retry original"),
+            ("thread-rename-concurrent-a", "local", "Concurrent A original"),
+            ("thread-rename-concurrent-b", "local", "Concurrent B original"),
             (
                 "thread-rename-unowned",
                 "other-resource",
@@ -236,8 +308,10 @@ mod tests {
             ),
         ] {
             sqlx::query(
-                r#"INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
-                   VALUES ($1,$2,$3,'{}'::jsonb,now(),now()) ON CONFLICT (id) DO NOTHING"#,
+                r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
+                   VALUES ($1,$2,$3,'{}'::jsonb,now(),now())
+                   ON CONFLICT (id) DO UPDATE SET "resourceId" = EXCLUDED."resourceId",
+                       title = EXCLUDED.title, metadata = EXCLUDED.metadata"#,
             )
             .bind(id)
             .bind(resource)
@@ -335,7 +409,7 @@ mod tests {
 
     async fn row_snapshot(pool: &PgPool, thread_id: &str) -> Value {
         sqlx::query_scalar::<_, Value>(
-            r#"SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata) ORDER BY id),'[]'::json) FROM mastra_threads WHERE id=$1"#,
+            r#"SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata) ORDER BY id),'[]'::json) FROM scarlett_threads WHERE id=$1"#,
         )
         .bind(thread_id)
         .fetch_one(pool)
@@ -385,16 +459,62 @@ mod tests {
         ensure_schema().await;
         let storage = storage_at(&database_url);
         seed(&storage.pool).await;
+        for (id, title, metadata) in [
+            (
+                "thread-rename-cold",
+                "Cold original",
+                json!({"factorySessionId":"thread-rename-cold"}),
+            ),
+            (
+                "thread-rename-cold-denied",
+                "Cold denied original",
+                json!({"factorySessionId":"another-cold-session"}),
+            ),
+            (
+                "thread-rename-binding-denied",
+                "Binding denied original",
+                json!({"factorySessionId":"another-live-session"}),
+            ),
+        ] {
+            sqlx::query(
+                r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
+                   VALUES ($1,'local',$2,$3,now(),now())
+                   ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, metadata = EXCLUDED.metadata"#,
+            )
+            .bind(id)
+            .bind(title)
+            .bind(metadata)
+            .execute(&storage.pool)
+            .await
+            .expect("seed binding failure thread");
+        }
         let (_shutdown, shutdown) = tokio::sync::watch::channel(false);
         let registry = Arc::new(Registry::new(shutdown));
         let live_runs = Arc::new(LiveRunRegistry::default());
         let origin = "http://127.0.0.1:4127";
+        let sessions = "/api/agent-controller/code/sessions";
+        let cold_failed_rename = route_response(
+            &registry,
+            &live_runs,
+            &database_url,
+            Method::PUT,
+            &format!("{sessions}/thread-rename-cold/threads/thread-rename-cold-denied"),
+            Some(r#"{"title":"Must roll back cold rename"}"#),
+            Some("application/json"),
+            origin,
+        )
+        .await;
+        assert_eq!(cold_failed_rename.status().as_u16(), 500);
+        assert_eq!(
+            row_snapshot(&storage.pool, "thread-rename-cold-denied").await[0]["title"],
+            "Cold denied original"
+        );
+        assert_eq!(registry.thread_for("thread-rename-cold").await, None);
         let context = ReplayContext {
             registry: &registry,
             live_runs: &live_runs,
             database_url: &database_url,
         };
-        let sessions = "/api/agent-controller/code/sessions";
         let live = "thread-rename-live";
         let live_thread = format!("{sessions}/{live}/threads/{live}");
         let create_body = serde_json::to_string(&json!({
@@ -416,6 +536,12 @@ mod tests {
 
         let before = row_snapshot(&storage.pool, live).await;
         assert_eq!(before, capture()["rows"]["renameLiveBefore"]);
+        sqlx::query(
+            "ALTER TABLE scarlett_threads ADD CONSTRAINT thread_rename_retry_guard CHECK (id <> 'thread-rename-retry' OR title = 'Retry original')",
+        )
+        .execute(&storage.pool)
+        .await
+        .expect("install retry guard");
         let stream_path = format!("{sessions}/{live}/stream?displayState=false");
         let stream_response = route_response(
             &registry,
@@ -430,6 +556,42 @@ mod tests {
         .await;
         assert_eq!(stream_response.status().as_u16(), 200, "stream opens");
         let event_task = tokio::spawn(captured_events(stream_response.into_body(), 7));
+
+        let failed_binding_rename = route_response(
+            &registry,
+            &live_runs,
+            &database_url,
+            Method::PUT,
+            &format!("{sessions}/{live}/threads/thread-rename-binding-denied"),
+            Some(r#"{"title":"Must roll back binding failure"}"#),
+            Some("application/json"),
+            origin,
+        )
+        .await;
+        assert_eq!(failed_binding_rename.status().as_u16(), 500);
+        assert_eq!(registry.thread_for(live).await.as_deref(), Some(live));
+        assert_eq!(
+            row_snapshot(&storage.pool, "thread-rename-binding-denied").await[0]["title"],
+            "Binding denied original"
+        );
+
+        let failed_rename = route_response(
+            &registry,
+            &live_runs,
+            &database_url,
+            Method::PUT,
+            &format!("{sessions}/{live}/threads/thread-rename-retry"),
+            Some(r#"{"title":"Retry succeeds"}"#),
+            Some("application/json"),
+            origin,
+        )
+        .await;
+        assert_eq!(failed_rename.status().as_u16(), 500);
+        assert_eq!(registry.thread_for(live).await.as_deref(), Some(live));
+        assert_eq!(
+            row_snapshot(&storage.pool, "thread-rename-retry").await[0]["title"],
+            "Retry original"
+        );
 
         for (name, title) in [
             ("rename-own", "Renamed live"),
@@ -619,5 +781,142 @@ mod tests {
             .expect("event reader finishes")
             .expect("event reader joins");
         assert_eq!(events, capture()["events"].as_array().unwrap().clone());
+        assert_eq!(
+            events.len(),
+            capture()["events"].as_array().unwrap().len()
+        );
+        let initial_latest = events
+            .iter()
+            .rev()
+            .find(|event| event["type"] == "thread_title_updated")
+            .expect("successful rename event is captured");
+        let initial_latest_thread = initial_latest["threadId"]
+            .as_str()
+            .expect("successful rename event includes its thread id");
+        assert_eq!(
+            initial_latest["title"],
+            row_snapshot(&storage.pool, initial_latest_thread).await[0]["title"]
+        );
+        sqlx::query("ALTER TABLE scarlett_threads DROP CONSTRAINT thread_rename_retry_guard")
+            .execute(&storage.pool)
+            .await
+            .expect("remove retry guard");
+        let retry_stream = route_response(
+            &registry,
+            &live_runs,
+            &database_url,
+            Method::GET,
+            &stream_path,
+            None,
+            None,
+            origin,
+        )
+        .await;
+        assert_eq!(retry_stream.status().as_u16(), 200, "retry stream opens");
+        let retry_event_task = tokio::spawn(captured_events(retry_stream.into_body(), 2));
+        let retried_rename = route_response(
+            &registry,
+            &live_runs,
+            &database_url,
+            Method::PUT,
+            &format!("{sessions}/{live}/threads/thread-rename-retry"),
+            Some(r#"{"title":"Retry succeeds"}"#),
+            Some("application/json"),
+            origin,
+        )
+        .await;
+        assert_eq!(retried_rename.status().as_u16(), 200);
+        assert_eq!(
+            row_snapshot(&storage.pool, "thread-rename-retry").await[0]["title"],
+            "Retry succeeds"
+        );
+        assert_eq!(
+            registry.thread_for(live).await.as_deref(),
+            Some("thread-rename-retry")
+        );
+        let retry_events = timeout(Duration::from_secs(15), retry_event_task)
+            .await
+            .expect("retry event reader finishes")
+            .expect("retry event reader joins");
+        assert_eq!(retry_events.len(), 2);
+        assert_eq!(
+            retry_events[0],
+            json!({
+                "type":"thread_changed",
+                "threadId":"thread-rename-retry",
+                "previousThreadId":"thread-rename-foreign"
+            })
+        );
+        assert_eq!(
+            retry_events[1],
+            json!({
+                "type":"thread_title_updated",
+                "threadId":"thread-rename-retry",
+                "title":"Retry succeeds"
+            })
+        );
+        assert_eq!(
+            row_snapshot(&storage.pool, "thread-rename-retry").await[0]["title"],
+            "Retry succeeds"
+        );
+        let concurrency_stream = route_response(
+            &registry,
+            &live_runs,
+            &database_url,
+            Method::GET,
+            &stream_path,
+            None,
+            None,
+            origin,
+        )
+        .await;
+        assert_eq!(concurrency_stream.status().as_u16(), 200);
+        let concurrency_event_task = tokio::spawn(captured_events(concurrency_stream.into_body(), 4));
+        let concurrent_a_path = format!("{sessions}/{live}/threads/thread-rename-concurrent-a");
+        let concurrent_b_path = format!("{sessions}/{live}/threads/thread-rename-concurrent-b");
+        let concurrent_a = route_response(
+            &registry,
+            &live_runs,
+            &database_url,
+            Method::PUT,
+            &concurrent_a_path,
+            Some(r#"{"title":"Concurrent A"}"#),
+            Some("application/json"),
+            origin,
+        );
+        let concurrent_b = route_response(
+            &registry,
+            &live_runs,
+            &database_url,
+            Method::PUT,
+            &concurrent_b_path,
+            Some(r#"{"title":"Concurrent B"}"#),
+            Some("application/json"),
+            origin,
+        );
+        let (response_a, response_b) = tokio::join!(concurrent_a, concurrent_b);
+        assert_eq!(response_a.status().as_u16(), 200);
+        assert_eq!(response_b.status().as_u16(), 200);
+        let concurrent_events = timeout(Duration::from_secs(15), concurrency_event_task)
+            .await
+            .expect("concurrency event reader finishes")
+            .expect("concurrency event reader joins");
+        assert_eq!(concurrent_events.len(), 4);
+        for pair in concurrent_events.chunks_exact(2) {
+            assert_eq!(pair[0]["type"], "thread_changed");
+            assert_eq!(pair[1]["type"], "thread_title_updated");
+            assert_eq!(pair[0]["threadId"], pair[1]["threadId"]);
+        }
+        let latest_thread = concurrent_events[2]["threadId"]
+            .as_str()
+            .expect("latest switch includes its thread id");
+        assert_eq!(registry.thread_for(live).await.as_deref(), Some(latest_thread));
+        let latest_title = concurrent_events[3]["title"]
+            .as_str()
+            .expect("latest title event includes its title");
+        assert_eq!(
+            row_snapshot(&storage.pool, latest_thread).await[0]["title"],
+            latest_title
+        );
     }
 }

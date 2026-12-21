@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::sync::{oneshot, watch};
 
-use super::{ActiveRun, ThreadChannel, ThreadEvent, ThreadKey, ThreadRunGuard, hub, prune_if_idle};
+use super::{ActiveRun, ThreadChannel, ThreadKey, ThreadRunGuard, hub, prune_if_idle};
 
 const DEFERRED_WORK_CAPACITY: usize = 64;
 static NEXT_RUN_EPOCH: AtomicU64 = AtomicU64::new(1);
@@ -313,7 +313,7 @@ pub(super) fn resolve_active_thread_run(
     Ok(found)
 }
 
-pub(super) fn complete(key: &ThreadKey, run_id: &str, epoch: u64, status: &'static str) {
+pub(super) fn complete(key: &ThreadKey, run_id: &str, epoch: u64) {
     let mut channels = hub()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -327,10 +327,6 @@ pub(super) fn complete(key: &ThreadKey, run_id: &str, epoch: u64, status: &'stat
     if !matches_active {
         return;
     }
-    let _ = channel.tx.send(super::ThreadEvent::RunStatus {
-        run_id: run_id.to_owned(),
-        status,
-    });
     channel.active_run = None;
     grant_next(channel, key);
     prune_if_idle(&mut channels, key);
@@ -361,10 +357,6 @@ fn grant_next(channel: &mut ThreadChannel, key: &ThreadKey) {
         };
         if work.sender.send(Ok(permit)).is_err() {
             channel.active_run = None;
-            let _ = channel.tx.send(super::ThreadEvent::RunStatus {
-                run_id: work.new_run_id,
-                status: "aborted",
-            });
             continue;
         }
         return;
@@ -397,10 +389,6 @@ fn cancel_reservation(key: &ThreadKey, ticket: u64) {
                 .as_ref()
                 .is_some_and(|active| active.run_id == run_id && active.epoch == epoch)
         {
-            let _ = channel.tx.send(ThreadEvent::RunStatus {
-                run_id,
-                status: "aborted",
-            });
             channel.active_run = None;
             grant_next(channel, key);
         }

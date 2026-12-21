@@ -1,7 +1,7 @@
-use super::super::factory_mastra_api_agent_controller::om_read::{
+use super::super::factory_scarlett_api_agent_controller::om_read::{
     RECORD_COLUMNS, ReadError, project,
 };
-use super::{invalid_agent_id, invalid_query_field, native_json, storage_failure, value};
+use super::{QueryPair, invalid_agent_id, invalid_query_field, native_json, storage_failure, value};
 use axum::{
     http::{HeaderMap, StatusCode},
     response::Response,
@@ -9,9 +9,9 @@ use axum::{
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use std::{borrow::Cow, time::Duration};
+use std::time::Duration;
 
-type Query<'a> = [(Cow<'a, str>, Cow<'a, str>)];
+type Query = [QueryPair];
 
 struct Scope<'a> {
     resource: &'a str,
@@ -28,7 +28,7 @@ fn scope<'a>(
         return Err(invalid_agent_id(headers));
     };
     if agent != "code-agent" {
-        if super::super::factory_mastra_api_agents::rendered_agent("agents", agent).is_none() {
+        if super::super::factory_scarlett_api_agents::rendered_agent("agents", agent).is_none() {
             return Err(native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error":"Agent not found"}),
@@ -61,7 +61,7 @@ struct History {
     limit: i64,
 }
 
-fn history(query: &Query<'_>) -> Result<History, &'static str> {
+fn history(query: &Query) -> Result<History, &'static str> {
     let number = |field: &'static str, default| {
         value(query, field).map_or(Ok(default), |raw| raw.parse::<i64>().map_err(|_| field))
     };
@@ -95,7 +95,7 @@ async fn records(
     let sql = format!(
         r#"{RECORD_COLUMNS}
         WHERE "lookupKey"=$1 AND "resourceId"=$2 AND "threadId" IS NOT DISTINCT FROM $3::text
-          AND ($3 IS NULL OR EXISTS (SELECT FROM mastra_threads WHERE id=$3 AND "resourceId"=$2))
+          AND ($3 IS NULL OR EXISTS (SELECT FROM scarlett_threads WHERE id=$3 AND "resourceId"=$2))
           AND ($4::timestamptz IS NULL OR "createdAtZ">=$4) AND ($5::timestamptz IS NULL OR "createdAtZ"<=$5)
         ORDER BY "generationCount" DESC, "createdAt" ASC, id ASC LIMIT $6 OFFSET $7"#
     );
@@ -112,7 +112,7 @@ async fn records(
     rows.iter().map(project).collect()
 }
 
-pub(super) async fn get(pool: &PgPool, query: &Query<'_>, headers: &HeaderMap) -> Response {
+pub(super) async fn get(pool: &PgPool, query: &Query, headers: &HeaderMap) -> Response {
     let scope = match scope(
         value(query, "agentId"),
         value(query, "resourceId"),
@@ -193,7 +193,7 @@ const SEARCH: &str = r#"WITH messages AS (
                 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(m.content::jsonb->'parts')='array' THEN m.content::jsonb->'parts' ELSE '[]'::jsonb END)
                     WITH ORDINALITY AS part(p,n) WHERE p->>'type'='text' ORDER BY n LIMIT 1),'')
             ELSE '' END AS content
-    FROM mastra_messages m JOIN mastra_threads t ON t.id=m.thread_id AND t."resourceId"=m."resourceId"
+    FROM scarlett_messages m JOIN scarlett_threads t ON t.id=m.thread_id AND t."resourceId"=m."resourceId"
     WHERE m."resourceId"=$1 AND ($2::text IS NULL OR m.thread_id=$2)
 ), contextual AS (
     SELECT *,jsonb_build_object('id',id,'role',role,'content',content,'createdAt',stamp) AS item FROM messages
@@ -205,7 +205,7 @@ const SEARCH: &str = r#"WITH messages AS (
     'before',COALESCE(before_items,'[]'::jsonb),'after',COALESCE(after_items,'[]'::jsonb)))
     FROM ranked WHERE strpos(lower(content),lower($3))>0 ORDER BY stamp DESC,id DESC LIMIT $4"#;
 
-pub(super) async fn search(pool: &PgPool, query: &Query<'_>, headers: &HeaderMap) -> Response {
+pub(super) async fn search(pool: &PgPool, query: &Query, headers: &HeaderMap) -> Response {
     let Some(text) = value(query, "searchQuery").filter(|s| !s.is_empty() && s.len() <= 4096)
     else {
         return invalid_query_field(headers, "searchQuery");
@@ -216,7 +216,7 @@ pub(super) async fn search(pool: &PgPool, query: &Query<'_>, headers: &HeaderMap
     let Some(agent) = value(query, "agentId") else {
         return invalid_agent_id(headers);
     };
-    if super::super::factory_mastra_api_agents::rendered_agent("agents", agent).is_none() {
+    if super::super::factory_scarlett_api_agents::rendered_agent("agents", agent).is_none() {
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Agent not found"}),

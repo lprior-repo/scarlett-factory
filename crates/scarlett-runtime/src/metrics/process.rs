@@ -188,7 +188,7 @@ impl<S: ProcessSource> Collector for ProcessCollector<S> {
         emit_scheduler_and_memory(&sample, sink);
         let empty_labels = Labels::new();
         if let Some(cores) = cpu_cores(sample.cpu_delta, sample.at_ms, self.baseline.at_ms) {
-            sink.emit("mastra_factory_process_cpu_cores", cores, &empty_labels);
+            sink.emit("scarlett_factory_process_cpu_cores", cores, &empty_labels);
         }
         self.baseline = ProcessBaseline::new(sample.at_ms, sample.cpu_baseline);
         emit_cpu_limit_and_uptime(self.cpu_limit_cores, sample.uptime_seconds * 1_000.0, sink);
@@ -200,47 +200,47 @@ fn emit_scheduler_and_memory(sample: &ProcessSnapshot, sink: &mut Sink<'_>) {
     let event_loop = sample.event_loop;
     let empty_labels = Labels::new();
     sink.emit(
-        "mastra_factory_event_loop_delay_ms_count",
+        "scarlett_factory_event_loop_delay_ms_count",
         event_loop.count,
         &empty_labels,
     );
     sink.emit(
-        "mastra_factory_event_loop_delay_ms",
+        "scarlett_factory_event_loop_delay_ms",
         delay_ms(event_loop.mean_ns),
         &labels(&[("stat", "avg")]),
     );
     sink.emit(
-        "mastra_factory_event_loop_delay_ms",
+        "scarlett_factory_event_loop_delay_ms",
         delay_ms(event_loop.p95_ns),
         &labels(&[("stat", "p95")]),
     );
     sink.emit(
-        "mastra_factory_event_loop_delay_ms",
+        "scarlett_factory_event_loop_delay_ms",
         delay_ms(event_loop.max_ns),
         &labels(&[("stat", "max")]),
     );
     sink.emit(
-        "mastra_factory_event_loop_utilization",
+        "scarlett_factory_event_loop_utilization",
         event_loop.utilization,
         &empty_labels,
     );
     sink.emit(
-        "mastra_factory_process_memory_bytes",
+        "scarlett_factory_process_memory_bytes",
         sample.memory.rss_bytes,
         &labels(&[("kind", "rss")]),
     );
     sink.emit(
-        "mastra_factory_process_memory_bytes",
+        "scarlett_factory_process_memory_bytes",
         sample.memory.heap_used_bytes,
         &labels(&[("kind", "heap_used")]),
     );
     sink.emit(
-        "mastra_factory_process_memory_bytes",
+        "scarlett_factory_process_memory_bytes",
         sample.memory.heap_limit_bytes,
         &labels(&[("kind", "heap_limit")]),
     );
     sink.emit(
-        "mastra_factory_process_heap_utilization",
+        "scarlett_factory_process_heap_utilization",
         sample.memory.heap_used_bytes / sample.memory.heap_limit_bytes,
         &empty_labels,
     );
@@ -259,11 +259,11 @@ fn cpu_cores(delta: CpuUsageDelta, current_at_ms: f64, previous_at_ms: f64) -> O
 fn emit_cpu_limit_and_uptime(cpu_limit_cores: f64, uptime_ms: f64, sink: &mut Sink<'_>) {
     let empty_labels = Labels::new();
     sink.emit(
-        "mastra_factory_process_cpu_limit_cores",
+        "scarlett_factory_process_cpu_limit_cores",
         cpu_limit_cores,
         &empty_labels,
     );
-    sink.emit("mastra_factory_process_uptime_ms", uptime_ms, &empty_labels);
+    sink.emit("scarlett_factory_process_uptime_ms", uptime_ms, &empty_labels);
 }
 
 fn delay_ms(nanoseconds: f64) -> f64 {

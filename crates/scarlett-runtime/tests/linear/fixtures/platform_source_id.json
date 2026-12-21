@@ -1,5 +1,5 @@
 {
-  "source": "installed @mastra/factory dist, integrations/platform/linear/source-id.js",
+  "source": "installed @scarlett/factory dist, integrations/platform/linear/source-id.js",
   "node": "v20.20.2",
   "scenarios": [
     {

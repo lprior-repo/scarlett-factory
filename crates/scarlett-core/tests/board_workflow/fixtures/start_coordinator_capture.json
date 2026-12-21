@@ -1,7 +1,7 @@
 {
  "capturedFrom": {
   "file": "dist/rules/start-coordinator.js",
-  "package": "@mastra/factory",
+  "package": "@scarlett/factory",
   "version": "0.32.0-alpha.12",
   "runtime": "node v24.14.0",
   "driver": "tests/capture_start_coordinator.mjs"
@@ -10265,7 +10265,7 @@
    ]
   },
   {
-   "name": "model_provider_default_mastra_gateway",
+   "name": "model_provider_default_scarlett_gateway",
    "config": {
     "sourceControl": {
      "kind": "factory",
@@ -10492,7 +10492,7 @@
        ],
        "ret": [
         {
-         "provider": "mastra-gateway",
+         "provider": "scarlett-gateway",
          "scope": "user",
          "credential": {
           "type": "api_key",
@@ -10527,18 +10527,18 @@
        "name": "session.mode.resolve",
        "args": [],
        "ret": {
-        "defaultModelId": "mastra/anthropic/x"
+        "defaultModelId": "scarlett/anthropic/x"
        }
       },
       {
        "name": "session.model.switch",
-       "args": "mastra/anthropic/x",
+       "args": "scarlett/anthropic/x",
        "void": true
       },
       {
        "name": "session.subagents.model.set",
        "args": {
-        "modelId": "mastra/anthropic/x",
+        "modelId": "scarlett/anthropic/x",
         "agentType": "explore"
        },
        "void": true
@@ -10546,7 +10546,7 @@
       {
        "name": "session.subagents.model.set",
        "args": {
-        "modelId": "mastra/anthropic/x",
+        "modelId": "scarlett/anthropic/x",
         "agentType": "plan"
        },
        "void": true
@@ -10554,7 +10554,7 @@
       {
        "name": "session.subagents.model.set",
        "args": {
-        "modelId": "mastra/anthropic/x",
+        "modelId": "scarlett/anthropic/x",
         "agentType": "execute"
        },
        "void": true
@@ -10888,7 +10888,7 @@
        ],
        "ret": [
         {
-         "provider": "mastra-gateway",
+         "provider": "scarlett-gateway",
          "scope": "user",
          "credential": {
           "type": "api_key",
@@ -10928,13 +10928,13 @@
       },
       {
        "name": "session.model.switch",
-       "args": "mastra/anthropic/claude-opus-5.5",
+       "args": "scarlett/anthropic/claude-opus-5.5",
        "void": true
       },
       {
        "name": "session.subagents.model.set",
        "args": {
-        "modelId": "mastra/anthropic/claude-opus-5.5",
+        "modelId": "scarlett/anthropic/claude-opus-5.5",
         "agentType": "explore"
        },
        "void": true
@@ -10942,7 +10942,7 @@
       {
        "name": "session.subagents.model.set",
        "args": {
-        "modelId": "mastra/anthropic/claude-opus-5.5",
+        "modelId": "scarlett/anthropic/claude-opus-5.5",
         "agentType": "plan"
        },
        "void": true
@@ -10950,7 +10950,7 @@
       {
        "name": "session.subagents.model.set",
        "args": {
-        "modelId": "mastra/anthropic/claude-opus-5.5",
+        "modelId": "scarlett/anthropic/claude-opus-5.5",
         "agentType": "execute"
        },
        "void": true
@@ -49951,7 +49951,7 @@
       {
        "name": "console.warn",
        "args": [
-        "[Mastra Factory] Environment repository link cannot be resolved; skipping it",
+        "[Scarlett Factory] Environment repository link cannot be resolved; skipping it",
         {
          "orgId": "org-1",
          "factoryProjectId": "project-123",
@@ -50516,7 +50516,7 @@
       {
        "name": "console.warn",
        "args": [
-        "[Mastra Factory] Environment repository link cannot be resolved; skipping it",
+        "[Scarlett Factory] Environment repository link cannot be resolved; skipping it",
         {
          "orgId": "org-1",
          "factoryProjectId": "project-123",
@@ -52178,7 +52178,7 @@
       {
        "name": "console.warn",
        "args": [
-        "[Mastra Factory] Environment repository link cannot be resolved; skipping it",
+        "[Scarlett Factory] Environment repository link cannot be resolved; skipping it",
         {
          "orgId": "org-1",
          "factoryProjectId": "project-123",
@@ -52858,7 +52858,7 @@
       {
        "name": "console.warn",
        "args": [
-        "[Mastra Factory] Environment repository link cannot be resolved; skipping it",
+        "[Scarlett Factory] Environment repository link cannot be resolved; skipping it",
         {
          "orgId": "org-1",
          "factoryProjectId": "project-123",

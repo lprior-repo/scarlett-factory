@@ -7,10 +7,10 @@ pub use schema::{check_protected_incarnation_schema, ensure_protected_incarnatio
 
 pub const PROTECTED_ID_PREFIX: &str = "scarlett-queue:";
 const MAX_IDENTITY_BYTES: usize = 256;
-const LOCK_THREAD_RESOURCE: &str = r#"SELECT "resourceId" FROM public.mastra_threads
+const LOCK_THREAD_RESOURCE: &str = r#"SELECT "resourceId" FROM public.scarlett_threads
     WHERE id OPERATOR(pg_catalog.=) $1 AND id COLLATE pg_catalog."C" OPERATOR(pg_catalog.=) $1 FOR UPDATE"#;
 const SELECT_GRANT: &str = r#"SELECT thread_id, resource_id, org_id, user_id, profile_revision
-    FROM public.mastra_protected_incarnations WHERE thread_id OPERATOR(pg_catalog.=) $1"#;
+    FROM public.scarlett_protected_incarnations WHERE thread_id OPERATOR(pg_catalog.=) $1"#;
 
 struct ProtectedThreadId<'a>(&'a str);
 

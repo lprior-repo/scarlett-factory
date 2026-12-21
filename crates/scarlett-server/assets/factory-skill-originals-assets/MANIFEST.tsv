@@ -1,6 +1,6 @@
 # Original Factory SKILL.md texts, vendored byte-for-byte.
-# Source: @mastra/factory 0.32.0-alpha.12, factory-skills/<name>/SKILL.md, byte-identical to the same entries in vendor/mastra-factory-0.32.0-alpha.12-single-board.tgz (and the installed node_modules copy).
-# License: Apache-2.0 (@mastra/factory package.json). The ee/ carve-out in its LICENSE.md does not cover these files.
+# Source: @scarlett/factory 0.32.0-alpha.12, factory-skills/<name>/SKILL.md, byte-identical to the same entries in vendor/scarlett-factory-0.32.0-alpha.12-single-board.tgz (and the installed node_modules copy).
+# License: Apache-2.0 (@scarlett/factory package.json). The ee/ carve-out in its LICENSE.md does not cover these files.
 # Columns: name, sha256, bytes
 configure-factory-rules	cb96cd8310a997091021016e59a0b6a9c2f5ff000320223a50437ede113c78d6	15497
 factory-build	e450b65dcfddaee90426519fa2dc8b50bb554d5c5fab52d4506452449a6d6ae2	11472

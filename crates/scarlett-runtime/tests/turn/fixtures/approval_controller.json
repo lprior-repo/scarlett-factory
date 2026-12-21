@@ -1,5 +1,5 @@
 {
-  "_note": "Captured from @mastra/core AgentController by tests/capture/approval_capture.mjs; ids masked.",
+  "_note": "Captured from @scarlett/core AgentController by tests/capture/approval_capture.mjs; ids masked.",
   "scenarios": [
     {
       "name": "approve-matching",

@@ -1,5 +1,5 @@
 {
-  "capture": "installed @mastra/factory dist routes/source-control-sessions.js POST /web/user-sessions/:sessionId/owner via hono app.request with stub controller/memory",
+  "capture": "installed @scarlett/factory dist routes/source-control-sessions.js POST /web/user-sessions/:sessionId/owner via hono app.request with stub controller/memory",
   "cases": [
     {
       "name": "transfer_marks_each_thread",

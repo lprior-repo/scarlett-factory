@@ -27,7 +27,7 @@
         "id": "thread-1",
         "title": "Queue triage",
         "metadata": {
-          "mastra": {
+          "scarlett": {
             "om": {
               "suggestedResponse": "keep going",
               "currentTask": "triage the queue",
@@ -68,7 +68,7 @@
         "id": "thread-1",
         "title": "Queue triage",
         "metadata": {
-          "mastra": {
+          "scarlett": {
             "om": {
               "suggestedResponse": "keep going",
               "currentTask": "triage the queue",
@@ -129,7 +129,7 @@
         "id": "thread-1",
         "title": "Queue triage",
         "metadata": {
-          "mastra": {
+          "scarlett": {
             "om": {
               "suggestedResponse": "keep going",
               "currentTask": "triage the queue",

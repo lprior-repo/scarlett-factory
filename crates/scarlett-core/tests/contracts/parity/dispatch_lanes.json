@@ -1,7 +1,7 @@
 {
  "captured_from": [
-  "@mastra/factory dist/rules/dispatcher.js (isBookkeepingDecision..isAutomatedRunDecision, verbatim)",
-  "@mastra/factory dist/rules/run-bearing.js"
+  "@scarlett/factory dist/rules/dispatcher.js (isBookkeepingDecision..isAutomatedRunDecision, verbatim)",
+  "@scarlett/factory dist/rules/run-bearing.js"
  ],
  "node": "v26.13.1",
  "dispatcher_filters": [

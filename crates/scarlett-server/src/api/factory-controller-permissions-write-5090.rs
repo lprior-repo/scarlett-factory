@@ -22,11 +22,11 @@ const REMOVED_SCOPE: &str = "sessionScope was removed; address the session by se
 const POLICIES: [&str; 3] = ["allow", "ask", "deny"];
 const CATEGORIES: [&str; 5] = ["read", "edit", "execute", "mcp", "other"];
 const THREAD_METADATA_SQL: &str =
-    r#"SELECT metadata FROM mastra_threads WHERE id = $1 AND "resourceId" = $2 FOR UPDATE"#;
+    r#"SELECT metadata FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2 FOR UPDATE"#;
 const FACTORY_PROJECT_SQL: &str =
     r#"SELECT factory_project_id FROM source_control_sessions WHERE session_id = $1"#;
 const UPDATE_RULES_SQL: &str = r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
-UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object'
+UPDATE scarlett_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object'
     THEN metadata ELSE '{}'::jsonb END)
     || (CASE WHEN $4 AND jsonb_typeof(metadata->'observationThreshold') IS DISTINCT FROM 'number'
         THEN '{"observationThreshold":30000}'::jsonb ELSE '{}'::jsonb END)
@@ -36,7 +36,7 @@ UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object
     "updatedAt" = at AT TIME ZONE 'UTC', "updatedAtZ" = at
 FROM stamp WHERE id = $2 AND "resourceId" = $3"#;
 pub(super) const HYDRATE_THRESHOLDS_SQL: &str = r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
-UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object'
+UPDATE scarlett_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object'
     THEN metadata ELSE '{}'::jsonb END)
     || (CASE WHEN jsonb_typeof(metadata->'observationThreshold') IS DISTINCT FROM 'number'
         THEN '{"observationThreshold":30000}'::jsonb ELSE '{}'::jsonb END)

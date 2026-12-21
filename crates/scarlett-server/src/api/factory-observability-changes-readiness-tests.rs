@@ -9,7 +9,7 @@ use super::{signal_changes, trace_changes};
 
 type TestResult<T> = Result<T, Box<dyn Error>>;
 
-const SPANS_SCHEMA: &str = r#"CREATE TABLE IF NOT EXISTS public.mastra_ai_spans (
+const SPANS_SCHEMA: &str = r#"CREATE TABLE IF NOT EXISTS public.scarlett_ai_spans (
     "traceId" text NOT NULL,
     "spanId" text NOT NULL,
     name text NOT NULL,
@@ -29,7 +29,7 @@ const EVENTS_SCHEMA: &str = r#"CREATE TABLE IF NOT EXISTS public.scarlett_observ
     PRIMARY KEY (kind, id)
 )"#;
 
-const ROOTS_SEED: &str = r#"INSERT INTO public.mastra_ai_spans
+const ROOTS_SEED: &str = r#"INSERT INTO public.scarlett_ai_spans
     ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "createdAt", "parentSpanId")
     VALUES
     ('t-a', 'root-a', 'root-a', 'agent_run', false, '2026-01-01 00:00:00', '2026-01-01 00:00:00', NULL),
@@ -237,7 +237,7 @@ async fn trace_split_catalog_ledger_states_refuse_from_one_snapshot() -> TestRes
     sqlx::query(ROOTS_SEED).execute(&pool).await?;
 
     let mut tx = pool.begin().await?;
-    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE public.scarlett_ai_spans IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
     sqlx::raw_sql(V1_TRACE_SQL).execute(&mut *tx).await?;
@@ -257,7 +257,7 @@ async fn trace_split_catalog_ledger_states_refuse_from_one_snapshot() -> TestRes
         .await?;
     let mut restore_conn = sqlx::PgConnection::connect(&db.url()).await?;
     let mut restore = restore_conn.begin().await?;
-    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE public.scarlett_ai_spans IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *restore)
         .await?;
     let restore_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
@@ -269,7 +269,7 @@ async fn trace_split_catalog_ledger_states_refuse_from_one_snapshot() -> TestRes
             async { Ok::<_, Box<dyn Error>>(trace_changes::install(&install_pool).await) },
             async {
                 wait_for_blocker(&pool, installer_pid, restore_pid).await?;
-                sqlx::query("ALTER TABLE public.mastra_ai_spans DISABLE TRIGGER scarlett_span_changes_root_audit")
+                sqlx::query("ALTER TABLE public.scarlett_ai_spans DISABLE TRIGGER scarlett_span_changes_root_audit")
                     .execute(&mut *restore)
                     .await?;
                 restore.commit().await?;
@@ -287,7 +287,7 @@ async fn trace_split_catalog_ledger_states_refuse_from_one_snapshot() -> TestRes
     assert_eq!(
         trigger_enabled_count(
             &pool,
-            "public.mastra_ai_spans",
+            "public.scarlett_ai_spans",
             "scarlett_span_changes_root_audit"
         )
         .await?,
@@ -357,7 +357,7 @@ async fn presence_drift_behind_base_lock_refuses_explicitly() -> TestResult<()> 
         .await?;
     let mut restore_conn = sqlx::PgConnection::connect(&db.url()).await?;
     let mut restore = restore_conn.begin().await?;
-    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE public.scarlett_ai_spans IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *restore)
         .await?;
     let restore_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
@@ -408,7 +408,7 @@ async fn presence_drift_behind_base_lock_refuses_explicitly() -> TestResult<()> 
     assert_eq!(
         trigger_enabled_count(
             &pool,
-            "public.mastra_ai_spans",
+            "public.scarlett_ai_spans",
             "scarlett_span_changes_root_audit"
         )
         .await?,
@@ -422,7 +422,7 @@ async fn trace_outbox_dropped_behind_base_lock_fails_closed() -> TestResult<()> 
     let (db, pool) = trace_fixture().await?;
     sqlx::query(ROOTS_SEED).execute(&pool).await?;
     let mut tx = pool.begin().await?;
-    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE public.scarlett_ai_spans IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
     sqlx::raw_sql(V1_TRACE_SQL).execute(&mut *tx).await?;
@@ -437,7 +437,7 @@ async fn trace_outbox_dropped_behind_base_lock_fails_closed() -> TestResult<()> 
         .await?;
     let mut restore_conn = sqlx::PgConnection::connect(&db.url()).await?;
     let mut restore = restore_conn.begin().await?;
-    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE public.scarlett_ai_spans IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *restore)
         .await?;
     let restore_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
@@ -483,7 +483,7 @@ async fn trace_alias_shadow_column_cannot_forge_legacy_version() -> TestResult<(
     sqlx::query(ROOTS_SEED).execute(&pool).await?;
 
     let mut tx = pool.begin().await?;
-    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE public.scarlett_ai_spans IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
     sqlx::raw_sql(V1_TRACE_SQL).execute(&mut *tx).await?;
@@ -507,7 +507,7 @@ async fn trace_alias_shadow_column_cannot_forge_legacy_version() -> TestResult<(
         .execute(&pool)
         .await?;
 
-    let roots_before = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.mastra_ai_spans")
+    let roots_before = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.scarlett_ai_spans")
         .fetch_one(&pool)
         .await?;
     let error = trace_changes::install(&pool)
@@ -517,7 +517,7 @@ async fn trace_alias_shadow_column_cannot_forge_legacy_version() -> TestResult<(
         protocol_message(error).await?,
         "trace ledger version set [2] is not supported"
     );
-    let roots_after = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.mastra_ai_spans")
+    let roots_after = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.scarlett_ai_spans")
         .fetch_one(&pool)
         .await?;
     assert_eq!(roots_after, roots_before, "no reseed may run");
@@ -531,7 +531,7 @@ async fn trace_same_name_ledger_replacement_trips_identity_fence() -> TestResult
     sqlx::query(ROOTS_SEED).execute(&pool).await?;
 
     let mut tx = pool.begin().await?;
-    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE public.scarlett_ai_spans IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
     sqlx::raw_sql(V1_TRACE_SQL).execute(&mut *tx).await?;
@@ -540,7 +540,7 @@ async fn trace_same_name_ledger_replacement_trips_identity_fence() -> TestResult
         ledger_versions(&pool, "scarlett_span_changes_schema").await?,
         vec![1]
     );
-    let roots_before = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.mastra_ai_spans")
+    let roots_before = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.scarlett_ai_spans")
         .fetch_one(&pool)
         .await?;
 
@@ -607,13 +607,13 @@ async fn trace_same_name_ledger_replacement_trips_identity_fence() -> TestResult
     assert_eq!(
         trigger_enabled_count(
             &pool,
-            "public.mastra_ai_spans",
+            "public.scarlett_ai_spans",
             "scarlett_span_changes_root_audit"
         )
         .await?,
         1
     );
-    let roots_after = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.mastra_ai_spans")
+    let roots_after = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.scarlett_ai_spans")
         .fetch_one(&pool)
         .await?;
     assert_eq!(roots_after, roots_before, "no reseed may run");
@@ -629,7 +629,7 @@ async fn ready_trace_does_not_wait_for_an_exclusive_base_lock() -> TestResult<()
     let before = trace_tuples(&pool).await?;
     let mut blocker = sqlx::PgConnection::connect(&db.url()).await?;
     let mut tx = blocker.begin().await?;
-    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE public.scarlett_ai_spans IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
     tokio::time::timeout(Duration::from_secs(3), trace_changes::install(&pool)).await??;
@@ -645,7 +645,7 @@ async fn trace_v1_upgrade_then_reinstall_is_ready_and_preserves_tuples() -> Test
     sqlx::query(ROOTS_SEED).execute(&pool).await?;
 
     let mut tx = pool.begin().await?;
-    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE public.scarlett_ai_spans IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
     sqlx::raw_sql(V1_TRACE_SQL).execute(&mut *tx).await?;

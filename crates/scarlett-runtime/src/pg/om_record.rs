@@ -3,7 +3,7 @@ use serde_json::Value;
 use sqlx::{PgExecutor, PgPool, Row, postgres::PgRow};
 use thiserror::Error;
 
-pub(crate) const OM_TABLE: &str = "\"public\".\"mastra_observational_memory\"";
+pub(crate) const OM_TABLE: &str = "\"public\".\"scarlett_observational_memory\"";
 pub(crate) const GENERATION_ORDER: &str = "\"generationCount\" DESC, \"createdAt\" ASC, id ASC";
 
 pub(crate) const SELECT_RECORD: &str = r#"SELECT id, scope, "threadId", "resourceId",
@@ -20,7 +20,7 @@ pub(crate) const SELECT_RECORD: &str = r#"SELECT id, scope, "threadId", "resourc
     FLOOR(EXTRACT(EPOCH FROM ("lastBufferedAtTime" AT TIME ZONE 'UTC')) * 1000)::bigint
         AS last_buffered_at_time_ms,
     config, metadata, "observedMessageIds", "observedTimezone", "supersededBy"
-    FROM "public"."mastra_observational_memory""#;
+    FROM "public"."scarlett_observational_memory""#;
 
 #[derive(Debug, Error)]
 pub enum OmRecordError {

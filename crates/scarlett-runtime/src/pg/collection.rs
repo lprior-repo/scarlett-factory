@@ -326,8 +326,8 @@ mod tests {
     }
 
     #[test]
-    fn every_mastra_schema_renders_exactly_one_primary_key() {
-        for schema in crate::pg::mastra_schemas::all_mastra_schemas() {
+    fn every_scarlett_schema_renders_exactly_one_primary_key() {
+        for schema in crate::pg::scarlett_schemas::all_scarlett_schemas() {
             let key = primary_key_columns(&schema);
             let sql = create_table_sql(&schema, &key);
             let clauses = sql.matches("PRIMARY KEY").count();

@@ -1,6 +1,31 @@
 use super::*;
 
 #[tokio::test]
+async fn mounted_stored_workspace_rejects_unaddressable_slash_ids() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let (status, rejected) = send(
+        &router,
+        Method::POST,
+        "/api/stored/workspaces",
+        Some(json!({
+            "id": "team/workspace",
+            "name": "Team",
+            "filesystem": {"provider": "local", "config": {}}
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    assert_eq!(rejected["error"], "Workspace ID must not contain '/'");
+
+    let (status, listed) = send(&router, Method::GET, "/api/stored/workspaces", None).await?;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["total"], 0);
+    assert_eq!(listed["workspaces"].as_array().map(Vec::len), Some(0));
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_stored_workspace_crud_paginates_and_deletes_only_requested_workspace() -> TestResult
 {
     let fx = fixture().await?;
@@ -149,14 +174,14 @@ async fn mounted_stored_workspace_crud_paginates_and_deletes_only_requested_work
         json!({"success":true,"message":"Workspace mounted-ws-delete-target deleted successfully"})
     );
     let target_versions: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM mastra_workspace_versions WHERE \"workspaceId\" = $1",
+        "SELECT count(*) FROM scarlett_workspace_versions WHERE \"workspaceId\" = $1",
     )
     .bind("mounted-ws-delete-target")
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(target_versions, 0);
     let retained_versions: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM mastra_workspace_versions WHERE \"workspaceId\" = $1",
+        "SELECT count(*) FROM scarlett_workspace_versions WHERE \"workspaceId\" = $1",
     )
     .bind("retained-workspace")
     .fetch_one(&fx.pool)

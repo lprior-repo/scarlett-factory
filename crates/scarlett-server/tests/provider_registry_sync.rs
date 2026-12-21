@@ -9,10 +9,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::get;
-use scarlett_runtime::provider_registry_sync::load;
 use scarlett_runtime::provider_registry_sync::{
-    MastraConfig, Outcome, StoredRefresh, SyncError, Targets, Upstreams, auto_refresh_enabled,
-    package_root, read_refresh_time, run_auto_refresh, sync_once,
+    Outcome, StoredRefresh, SyncError, Targets, Upstreams, auto_refresh_enabled, read_refresh_time,
+    run_auto_refresh, sync_once,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -60,15 +59,10 @@ fn route(served: Served) -> impl Fn() -> std::future::Ready<(StatusCode, Vec<u8>
     move || std::future::ready(served.respond())
 }
 
-async fn start(
-    models: Served,
-    netlify: Served,
-    mastra: Served,
-) -> Result<std::net::SocketAddr, Box<dyn Error>> {
+async fn start(models: Served, netlify: Served) -> Result<std::net::SocketAddr, Box<dyn Error>> {
     let app = Router::new()
         .route("/models-dev", get(route(models)))
-        .route("/netlify", get(route(netlify)))
-        .route("/mastra/v1/models", get(route(mastra)));
+        .route("/netlify", get(route(netlify)));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     tokio::spawn(async move {
@@ -78,30 +72,10 @@ async fn start(
 }
 
 async fn serve(models: Served, netlify: Served) -> Result<Upstreams, Box<dyn Error>> {
-    let addr = start(models, netlify, Served::ok(Vec::new())).await?;
+    let addr = start(models, netlify).await?;
     Ok(Upstreams {
         models_dev_url: format!("http://{addr}/models-dev"),
         netlify_url: format!("http://{addr}/netlify"),
-        mastra: None,
-    })
-}
-
-async fn serve_with_mastra(
-    models: Served,
-    netlify: Served,
-    mastra: Served,
-    key: &str,
-    version: Option<&str>,
-) -> Result<Upstreams, Box<dyn Error>> {
-    let addr = start(models, netlify, mastra).await?;
-    Ok(Upstreams {
-        models_dev_url: format!("http://{addr}/models-dev"),
-        netlify_url: format!("http://{addr}/netlify"),
-        mastra: Some(MastraConfig {
-            key: key.to_owned(),
-            version: version.map(str::to_owned),
-            base_url: Some(format!("http://{addr}/mastra")),
-        }),
     })
 }
 
@@ -119,7 +93,6 @@ fn targets(root: &Path) -> Targets {
         dist_json: root.join("dist/provider-registry.json"),
         dist_types: root.join("dist/llm/model/provider-types.generated.d.ts"),
         refresh_time: root.join("global/gateway-refresh-time"),
-        registry_candidates: load::candidate_paths(root, root),
     }
 }
 
@@ -244,7 +217,6 @@ async fn stalled_gateway_exhausts_its_budget_without_replacing_the_registry() ->
     let upstreams = Upstreams {
         models_dev_url: format!("http://{address}/models-dev"),
         netlify_url: format!("http://{address}/netlify"),
-        mastra: None,
     };
     let dir = tempfile::tempdir()?;
     let targets = targets(dir.path());
@@ -375,24 +347,14 @@ async fn auto_refresh_runs_an_initial_sync_when_no_stamp_exists() -> TestResult 
     let upstreams = serve(Served::ok(models_body), Served::ok(netlify_body)).await?;
     let dir = tempfile::tempdir()?;
     let targets = targets(dir.path());
-    let written = Arc::new(AtomicUsize::new(0));
-    let counter = Arc::clone(&written);
     let client = reqwest::Client::new();
+    let written_path = targets.global_json.clone();
     let task = tokio::spawn(async move {
-        run_auto_refresh(
-            &client,
-            &upstreams,
-            &targets,
-            Duration::from_secs(3600),
-            move || {
-                counter.fetch_add(1, Ordering::SeqCst);
-            },
-        )
-        .await;
+        run_auto_refresh(&client, &upstreams, &targets, Duration::from_secs(3600)).await;
     });
 
     let waited = tokio::time::timeout(Duration::from_secs(10), async {
-        while written.load(Ordering::SeqCst) == 0 {
+        while !written_path.exists() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
@@ -400,7 +362,7 @@ async fn auto_refresh_runs_an_initial_sync_when_no_stamp_exists() -> TestResult 
     task.abort();
 
     waited?;
-    assert!(written.load(Ordering::SeqCst) >= 1);
+    assert!(written_path.exists());
     Ok(())
 }
 
@@ -416,14 +378,7 @@ async fn auto_refresh_does_not_sync_on_an_unparseable_stamp() -> TestResult {
         std::fs::write(&targets.refresh_time, stamp)?;
         let client = reqwest::Client::new();
         let task = tokio::spawn(async move {
-            run_auto_refresh(
-                &client,
-                &upstreams,
-                &targets,
-                Duration::from_secs(3600),
-                || {},
-            )
-            .await;
+            run_auto_refresh(&client, &upstreams, &targets, Duration::from_secs(3600)).await;
         });
         tokio::time::sleep(Duration::from_millis(300)).await;
         task.abort();
@@ -455,31 +410,6 @@ async fn stored_stamp_parses_like_parse_int() -> TestResult {
 }
 
 #[test]
-fn package_root_finds_the_nearest_installed_core_above_the_start() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let core = dir.path().join("node_modules/@mastra/core");
-    std::fs::create_dir_all(&core)?;
-    std::fs::write(core.join("package.json"), r#"{"name":"@mastra/core"}"#)?;
-    let start = dir.path().join("app/deep");
-    std::fs::create_dir_all(&start)?;
-    assert_eq!(package_root(&start), core);
-    Ok(())
-}
-
-#[test]
-fn package_root_falls_back_to_cwd_when_exports_hide_package_json() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let core = dir.path().join("node_modules/@mastra/core");
-    std::fs::create_dir_all(&core)?;
-    std::fs::write(
-        core.join("package.json"),
-        r#"{"name":"@mastra/core","exports":{".":"./dist/index.js"}}"#,
-    )?;
-    assert_eq!(package_root(dir.path()), std::env::current_dir()?);
-    Ok(())
-}
-
-#[test]
 fn auto_refresh_gate_matches_the_original_environment_rules() {
     assert!(
         auto_refresh_enabled(None, None, Some("1")),
@@ -501,191 +431,4 @@ fn auto_refresh_gate_matches_the_original_environment_rules() {
         !auto_refresh_enabled(Some("1"), Some("true"), Some("true")),
         "offline wins over everything"
     );
-}
-
-#[tokio::test]
-async fn sync_writes_the_recorded_mastra_v2_files_byte_for_byte() -> TestResult {
-    let (models_body, netlify_body) = fixture_upstreams_body()?;
-    let mastra = Served::ok(std::fs::read(fixtures().join("gateway-models-v2.json"))?);
-    let upstreams = serve_with_mastra(
-        Served::ok(models_body),
-        Served::ok(netlify_body),
-        mastra.clone(),
-        "msk-gateway-test",
-        None,
-    )
-    .await?;
-    let dir = tempfile::tempdir()?;
-    let targets = targets(dir.path());
-
-    let outcome = sync_once(&reqwest::Client::new(), &upstreams, &targets).await?;
-
-    assert_eq!(
-        outcome,
-        Outcome::Written {
-            refresh_time_saved: true
-        }
-    );
-    assert_eq!(mastra.hits(), 1);
-    assert_registry_files(&targets, "expected-mastra-v2")
-}
-
-#[tokio::test]
-async fn sync_writes_the_recorded_mastra_v1_files_byte_for_byte_without_a_gateway_request()
--> TestResult {
-    let (models_body, netlify_body) = fixture_upstreams_body()?;
-    let mastra = Served::ok(Vec::new());
-    let upstreams = serve_with_mastra(
-        Served::ok(models_body),
-        Served::ok(netlify_body),
-        mastra.clone(),
-        "sk-test",
-        None,
-    )
-    .await?;
-    let dir = tempfile::tempdir()?;
-    let targets = targets(dir.path());
-
-    let outcome = sync_once(&reqwest::Client::new(), &upstreams, &targets).await?;
-
-    assert_eq!(
-        outcome,
-        Outcome::Written {
-            refresh_time_saved: true
-        }
-    );
-    assert_eq!(mastra.hits(), 0);
-    assert_registry_files(&targets, "expected-mastra-v1")
-}
-
-#[tokio::test]
-async fn failed_mastra_gateway_retries_three_times_and_writes_nothing() -> TestResult {
-    let (models_body, netlify_body) = fixture_upstreams_body()?;
-    let mastra = Served {
-        status: StatusCode::UNAUTHORIZED,
-        ..Served::ok(Vec::new())
-    };
-    let upstreams = serve_with_mastra(
-        Served::ok(models_body),
-        Served::ok(netlify_body),
-        mastra.clone(),
-        "msk-gateway-test",
-        None,
-    )
-    .await?;
-    let dir = tempfile::tempdir()?;
-    let targets = targets(dir.path());
-
-    let outcome = sync_once(&reqwest::Client::new(), &upstreams, &targets).await?;
-
-    assert_eq!(outcome, Outcome::SkippedGatewayFailed);
-    assert_eq!(mastra.hits(), 3);
-    assert!(!targets.global_json.exists());
-    assert!(!targets.dist_json.exists());
-    Ok(())
-}
-
-#[tokio::test]
-async fn v1_mastra_models_follow_the_openrouter_models_of_the_registry_written_by_the_previous_refresh()
--> TestResult {
-    let (models_body, netlify_body) = fixture_upstreams_body()?;
-    let mut models: serde_json::Value = serde_json::from_slice(&models_body)?;
-    models["openrouter"] = serde_json::json!({
-        "name": "OpenRouter",
-        "api": "https://openrouter.example/v1",
-        "env": ["OPENROUTER_API_KEY"],
-        "doc": "https://openrouter.example/docs",
-        "models": { "new-model": { "release_date": "2025-03-04" } }
-    });
-    let models_body = serde_json::to_vec(&models)?;
-    let upstreams = serve_with_mastra(
-        Served::ok(models_body),
-        Served::ok(netlify_body),
-        Served::ok(Vec::new()),
-        "sk-test",
-        None,
-    )
-    .await?;
-    let dir = tempfile::tempdir()?;
-    let targets = targets(dir.path());
-    let client = reqwest::Client::new();
-    let read_dist = || -> Result<serde_json::Value, Box<dyn Error>> {
-        Ok(serde_json::from_slice(&std::fs::read(&targets.dist_json)?)?)
-    };
-
-    let first = sync_once(&client, &upstreams, &targets).await?;
-    assert!(matches!(first, Outcome::Written { .. }));
-    assert_eq!(
-        read_dist()?["providers"]["openrouter"]["models"],
-        serde_json::json!(["new-model"])
-    );
-    assert_eq!(
-        read_dist()?["providers"]["mastra"]["models"],
-        serde_json::from_slice::<serde_json::Value>(&expected_in(
-            "expected-mastra-v1",
-            "dist-provider-registry.json"
-        )?)?["providers"]["mastra"]["models"],
-        "the first refresh has no written registry to read, so it uses the compiled list"
-    );
-
-    let second = sync_once(&client, &upstreams, &targets).await?;
-    assert!(matches!(second, Outcome::Written { .. }));
-    assert_eq!(
-        read_dist()?["providers"]["mastra"]["models"],
-        serde_json::json!(["new-model"])
-    );
-    Ok(())
-}
-
-#[test]
-fn corrupt_first_candidate_is_deleted_and_loading_stops() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let dist = dir.path().join("dist.json");
-    let src = dir.path().join("src.json");
-    std::fs::write(&dist, "not json")?;
-    std::fs::write(&src, r#"{"providers":{"openrouter":{"models":["a/b"]}}}"#)?;
-
-    assert!(load::load_registry(&[dist.clone(), src]).is_none());
-    assert!(!dist.exists(), "a SyntaxError deletes the corrupt file");
-    Ok(())
-}
-
-#[test]
-fn missing_candidate_falls_through_to_the_next_readable_one() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let src = dir.path().join("src.json");
-    std::fs::write(&src, r#"{"providers":{"openrouter":{"models":["a/b"]}}}"#)?;
-
-    let loaded = load::load_registry(&[dir.path().join("missing.json"), src]);
-    assert_eq!(
-        loaded
-            .as_ref()
-            .and_then(|value| value.pointer("/providers/openrouter/models/0")),
-        Some(&serde_json::json!("a/b"))
-    );
-    Ok(())
-}
-
-#[test]
-fn first_valid_candidate_wins_over_later_ones() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let first = dir.path().join("first.json");
-    let second = dir.path().join("second.json");
-    std::fs::write(
-        &first,
-        r#"{"providers":{"openrouter":{"models":["first/x"]}}}"#,
-    )?;
-    std::fs::write(
-        &second,
-        r#"{"providers":{"openrouter":{"models":["second/y"]}}}"#,
-    )?;
-
-    let loaded = load::load_registry(&[first, second]);
-    assert_eq!(
-        loaded
-            .as_ref()
-            .and_then(|value| value.pointer("/providers/openrouter/models/0")),
-        Some(&serde_json::json!("first/x"))
-    );
-    Ok(())
 }

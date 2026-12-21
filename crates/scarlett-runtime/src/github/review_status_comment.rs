@@ -6,9 +6,9 @@ use crate::github::js::{is_js_whitespace, js_trim};
 
 pub use scarlett_core::contracts::github_review_duration::format_duration;
 
-pub const REVIEW_STATUS_COMMENT_MARKER: &str = "<!-- mastra-factory-review-status -->";
+pub const REVIEW_STATUS_COMMENT_MARKER: &str = "<!-- scarlett-factory-review-status -->";
 
-const STATE_PREFIX: &str = "<!-- mastra-factory-review-status:state ";
+const STATE_PREFIX: &str = "<!-- scarlett-factory-review-status:state ";
 const STATE_SUFFIX: &str = " -->";
 const ANIMATION_WIDTH: u32 = 360;
 const INLINE_CODE_MAX: usize = 300;

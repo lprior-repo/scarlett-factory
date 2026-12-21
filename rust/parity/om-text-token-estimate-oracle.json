@@ -1,9 +1,9 @@
 {
   "manifest": {
-    "package": "@mastra/memory",
+    "package": "@scarlett/memory",
     "packageVersion": "1.42.0-alpha.3",
     "nodeVersion": "v26.13.1",
-    "publicExport": "@mastra/memory/processors:TokenCounter",
+    "publicExport": "@scarlett/memory/processors:TokenCounter",
     "tokenizerCall": "TokenCounter.countString(text)",
     "annotationCall": "TokenCounter.readOrPersistPartEstimate(part, 'text', text)",
     "annotationScope": "text",
@@ -36,7 +36,7 @@
     ],
     "nativeHttpBaseline": {
       "path": "rust/parity/factory-live-controller-http-original.json",
-      "sha256": "140e13d890dbeebce777372bfe41bda487b50df67820e24e879849acef6ac2a1",
+      "sha256": "4d65668687daab333aad1c5f9965d1f82eea6e044cf7ae0b1dc05a48272cbb70",
       "annotatedTextPartCount": 2
     }
   },

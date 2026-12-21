@@ -143,5 +143,14 @@ async fn cancel_candidate(
                 NestedRunRecoveryOutcome::StatusChangedOrMissing
             }
         }
+        // A cancellation whose lease was lost is not one this recovery may claim: another
+        // driver owns the run now.
+        LeasedWorkflowRun::LostOwnership(result) => {
+            if result?.is_some() {
+                NestedRunRecoveryOutcome::LiveDriver
+            } else {
+                NestedRunRecoveryOutcome::StatusChangedOrMissing
+            }
+        }
     })
 }

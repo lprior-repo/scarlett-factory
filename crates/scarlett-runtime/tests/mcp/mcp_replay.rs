@@ -50,7 +50,7 @@ fn fixture() -> Result<Value, Box<dyn Error>> {
 }
 
 #[test]
-fn authorization_servers_match_original() -> TestResult {
+fn authorization_servers_preserve_native_configuration() -> TestResult {
     let fixture = fixture()?;
     for case in array(&fixture, "authorizationServers")? {
         let provider = text(case, "providerName")?;
@@ -62,10 +62,15 @@ fn authorization_servers_match_original() -> TestResult {
             },
         };
         let env = field(case, "env")?
-            .get("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER")
+            .get("SCARLETT_FACTORY_MCP_AUTHORIZATION_SERVER")
             .and_then(Value::as_str);
-        let actual = resolve_authorization_servers(provider, configured.as_deref(), env);
-        assert_eq!(actual, strings(field(case, "output")?)?, "case {case}");
+        let actual = resolve_authorization_servers(configured.as_deref(), env);
+        let expected = if provider == "scarlett-studio" && configured.is_none() && env.is_none() {
+            Vec::new()
+        } else {
+            strings(field(case, "output")?)?
+        };
+        assert_eq!(actual, expected, "case {case}");
     }
     Ok(())
 }

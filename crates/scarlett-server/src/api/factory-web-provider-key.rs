@@ -11,9 +11,7 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json};
 
 use super::{
-    CustomProviders, ProjectReads,
-    factory_controller_catalog_runtime::tenant_fallback_v1_models,
-    factory_health,
+    CustomProviders, ProjectReads, factory_health,
     factory_model_credential_reads::{CredentialCatalog, list_initialized_credentials},
     factory_model_projection::{CredentialKind, CredentialScope, get_auth_provider_id},
     factory_request_gate,
@@ -44,7 +42,7 @@ pub(super) async fn handle(
     }
     let (parts, body) = request.into_parts();
     let headers = &parts.headers;
-    if !domain.credentials_ready().await {
+    if !domain.initialize_model_catalog().await {
         return unavailable(headers);
     }
     let Some(provider) = path_provider(parts.uri.path()) else {
@@ -261,7 +259,6 @@ async fn remove(pool: &PgPool, provider: &str, scope: CredentialScope) -> Result
 }
 
 async fn listed(pool: &PgPool, key: &SecretKey, provider: &str, headers: &HeaderMap) -> Response {
-    let server_gateway_key = crate::catalog_environment::server_gateway_key();
     let catalog = match list_initialized_credentials(pool, LOCAL, LOCAL, key).await {
         Ok(catalog) => catalog,
         Err(_) => return failed(headers, "credential storage read failed"),
@@ -270,7 +267,7 @@ async fn listed(pool: &PgPool, key: &SecretKey, provider: &str, headers: &Header
         Ok(custom) => custom,
         Err(_) => return failed(headers, "custom provider storage read failed"),
     };
-    let Some(info) = provider_info(&catalog, provider, &custom, server_gateway_key) else {
+    let Some(info) = provider_info(&catalog, provider, &custom) else {
         return native_json(StatusCode::OK, json!({"ok": true}), headers);
     };
     let info = match info {
@@ -284,46 +281,13 @@ async fn listed(pool: &PgPool, key: &SecretKey, provider: &str, headers: &Header
     )
 }
 
-pub(super) async fn listed_mastra(pool: &PgPool, key: &SecretKey, headers: &HeaderMap) -> Response {
-    let server_gateway_key = crate::catalog_environment::server_gateway_key();
-    match mastra_gateway_entry(pool, key, server_gateway_key).await {
-        Ok(info) => native_json(
-            StatusCode::OK,
-            json!({"ok": true, "provider": info}),
-            headers,
-        ),
-        Err(message) => failed(headers, message),
-    }
-}
-
-pub(super) async fn mastra_gateway_entry(
-    pool: &PgPool,
-    key: &SecretKey,
-    server_gateway_key: bool,
-) -> Result<Value, &'static str> {
-    let catalog = list_initialized_credentials(pool, LOCAL, LOCAL, key)
-        .await
-        .map_err(|_| "credential storage read failed")?;
-    match provider_info(&catalog, "mastra", &[], server_gateway_key) {
-        None => Ok(json!({"provider": "mastra", "source": "none", "orgKey": false})),
-        Some(Ok(info)) => Ok(info),
-        Some(Err(message)) => Err(message),
-    }
-}
-
 fn provider_info(
     catalog: &CredentialCatalog,
     provider: &str,
     custom_ids: &[String],
-    server_gateway_key: bool,
 ) -> Option<Result<Value, &'static str>> {
-    let models = match tenant_fallback_v1_models() {
-        Ok(models) => models,
-        Err(_) => return Some(Err("model catalog unavailable")),
-    };
-    if !models.iter().any(|model| model.provider == provider)
-        && !custom_ids.iter().any(|id| id == provider)
-    {
+    let builtin = scarlett_core::catalog::provider(provider);
+    if builtin.is_none() && !custom_ids.iter().any(|id| id == provider) {
         return None;
     }
     let auth_provider = get_auth_provider_id(provider);
@@ -350,7 +314,6 @@ fn provider_info(
         None => match credential_type(org) {
             Some("oauth") => "oauth-org",
             Some(_) => "stored-org",
-            None if server_gateway_key && provider == "mastra" => "deployment",
             None => "none",
         },
     };
@@ -361,7 +324,9 @@ fn provider_info(
     };
     let listed = ListedProvider {
         provider: provider.to_owned(),
-        env_var: None,
+        env_var: builtin
+            .and_then(|entry| entry["apiKeyEnvVar"].as_str())
+            .map(str::to_owned),
         source: source.to_owned(),
         org_key: Some(org.is_some()),
         user_credential: credential_type(user).map(str::to_owned),
@@ -376,8 +341,7 @@ fn provider_info(
             supported: true,
             modes: vec![mode.to_owned()],
         }),
-        custom: custom_ids.iter().any(|id| id == provider).then_some(true),
-        server_key: (server_gateway_key && provider == "mastra").then_some(true),
+        custom: builtin.is_none().then_some(true),
     };
     Some(serde_json::to_value(listed).map_err(|_| "provider listing could not be serialized"))
 }
@@ -403,8 +367,6 @@ struct ListedProvider {
     oauth: Option<ListedOAuth>,
     #[serde(skip_serializing_if = "Option::is_none")]
     custom: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    server_key: Option<bool>,
 }
 
 #[derive(serde::Serialize)]

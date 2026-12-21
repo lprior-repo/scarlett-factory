@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use super::{ProjectReads, native_json, native_raw_json};
 use axum::{
     Extension,
@@ -13,7 +15,7 @@ const PROJECT: &str =
     "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE id = $2::uuid AND org_id = $1)";
 const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_repository_id, s.factory_project_id, s.org_id, s.user_id, s.branch, s.title, s.visibility, s.origin_session_id, s.origin_thread_id, s.origin_muted_at, s.base_branch, s.sandbox_id, s.sandbox_workdir, s.materialized_at, s.first_message_at, s.first_meaningful_exec_at, s.created_at, s.updated_at FROM source_control_sessions s JOIN factory_project_repositories r ON r.id::text = s.project_repository_id JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id WHERE s.org_id = $1 AND s.factory_project_id = $2 AND c.factory_project_id = $2 AND c.integration_id = ANY($3) ORDER BY s.created_at ASC, s.id ASC";
 const DETAIL: &str = "SELECT s.id::text AS id, s.session_id, s.project_repository_id, s.factory_project_id, s.org_id, s.user_id, s.branch, s.title, s.visibility, s.origin_session_id, s.origin_thread_id, s.origin_muted_at, s.base_branch, s.sandbox_id, s.sandbox_workdir, s.materialized_at, s.first_message_at, s.first_meaningful_exec_at, s.created_at, s.updated_at FROM source_control_sessions s JOIN factory_project_repositories r ON r.id::text = s.project_repository_id JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id WHERE s.session_id = $1 AND c.integration_id = ANY($2)";
-const THREAD_RESOURCE: &str = "SELECT \"resourceId\" FROM mastra_threads WHERE id = $1";
+const THREAD_RESOURCE: &str = "SELECT \"resourceId\" FROM scarlett_threads WHERE id = $1";
 const FOLLOWS: &str = "SELECT session_id, work_item_id::text AS work_item_id FROM factory_work_item_subscriptions WHERE org_id = $1 AND factory_project_id = $2 ORDER BY created_at, id";
 
 #[derive(Debug, thiserror::Error)]
@@ -64,18 +66,16 @@ async fn project_sessions(
     project_id: &str,
     integrations: &[&str],
 ) -> Result<Read, Error> {
-    if !super::factory_projects::is_uuid(project_id)
-        || project_id.bytes().any(|byte| byte.is_ascii_uppercase())
-    {
+    let Some(project_id) = canonical_project_id(project_id) else {
         return Ok(Read::ProjectNotFound);
-    }
+    };
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
         .await?;
     let exists: bool = sqlx::query_scalar(PROJECT)
         .bind("local")
-        .bind(project_id)
+        .bind(project_id.as_ref())
         .fetch_one(&mut *tx)
         .await?;
     if !exists {
@@ -83,13 +83,13 @@ async fn project_sessions(
     }
     let sessions = sqlx::query_as::<_, Session>(SESSIONS)
         .bind("local")
-        .bind(project_id)
+        .bind(project_id.as_ref())
         .bind(integrations)
         .fetch_all(&mut *tx)
         .await?;
     let follows = sqlx::query_as::<_, Follow>(FOLLOWS)
         .bind("local")
-        .bind(project_id)
+        .bind(project_id.as_ref())
         .fetch_all(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -110,6 +110,51 @@ async fn project_sessions(
     Ok(Read::Found(serde_json::to_string(
         &serde_json::json!({"sessions": listed}),
     )?))
+}
+
+fn canonical_project_id(project_id: &str) -> Option<Cow<'_, str>> {
+    if !super::factory_projects::is_uuid(project_id) {
+        return None;
+    }
+    if project_id.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        Some(Cow::Owned(project_id.to_ascii_lowercase()))
+    } else {
+        Some(Cow::Borrowed(project_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::canonical_project_id;
+    use std::borrow::Cow;
+
+    #[test]
+    fn canonicalizes_uppercase_project_uuids() {
+        assert_eq!(
+            canonical_project_id("A1B2C3D4-E5F6-4789-ABCD-0123456789EF"),
+            Some(Cow::Owned(
+                "a1b2c3d4-e5f6-4789-abcd-0123456789ef".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn keeps_lowercase_project_uuids_borrowed() {
+        let project_id = "a1b2c3d4-e5f6-4789-abcd-0123456789ef";
+        assert!(matches!(
+            canonical_project_id(project_id),
+            Some(Cow::Borrowed(value)) if value == project_id
+        ));
+    }
+
+    #[test]
+    fn rejects_noncanonical_uuid_shapes() {
+        assert_eq!(
+            canonical_project_id("{A1B2C3D4-E5F6-4789-ABCD-0123456789EF}"),
+            None
+        );
+        assert_eq!(canonical_project_id("not-a-uuid"), None);
+    }
 }
 
 fn datetime(value: DateTime<Utc>) -> String {

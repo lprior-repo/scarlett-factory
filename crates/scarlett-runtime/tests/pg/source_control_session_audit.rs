@@ -9,6 +9,8 @@ use scarlett_runtime::pg::source_control_session_audit::{
     ProjectSessionsAnnouncementScope, SourceControlSessionAuditKind,
     SourceControlSessionAuditStamp, mark_first_meaningful_exec, mark_first_message,
 };
+use scarlett_runtime::stream::event::decode;
+use scarlett_runtime::stream::first_capture::FirstCapture;
 use sqlx::{
     PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
@@ -52,6 +54,58 @@ async fn given_linked_session_when_first_message_is_marked_then_it_stamps_once()
     let replay = verify_first_message(&fixture.pool).await;
     let cleanup = fixture.destroy().await;
     replay?;
+    cleanup?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database over a private Unix socket"]
+async fn given_user_message_event_when_audit_is_consumed_then_it_stamps_the_session() -> TestResult
+{
+    let fixture = fresh_pool().await?;
+    let exercise = async {
+        seed_session(
+            &fixture.pool,
+            "00000000-0000-4000-8000-000000000001",
+            "session-runtime-first-message",
+            Some("project-1"),
+        )
+        .await?;
+
+        let mut capture = FirstCapture::default();
+        let event = decode(&serde_json::json!({
+            "type": "message_start",
+            "message": {"id": "message-1", "role": "user"}
+        }))?;
+        assert_eq!(
+            capture
+                .on_event_persisting_first_message(
+                    &event,
+                    &fixture.pool,
+                    Some("session-runtime-first-message"),
+                )
+                .await,
+            None,
+            "the consumer must persist the first-message effect instead of returning it",
+        );
+
+        let stamped = sqlx::query_scalar::<_, bool>(
+            "SELECT first_message_at IS NOT NULL FROM source_control_sessions WHERE session_id = $1",
+        )
+        .bind("session-runtime-first-message")
+        .fetch_one(&fixture.pool)
+        .await?;
+        assert!(stamped, "user MessageStart must persist first_message_at");
+        assert_eq!(
+            mark_first_message(&fixture.pool, Some("session-runtime-first-message")).await?,
+            None,
+            "the event path must stamp before any direct mark call"
+        );
+        Ok::<_, Box<dyn Error>>(())
+    }
+    .await;
+    let cleanup = fixture.destroy().await;
+    exercise?;
     cleanup?;
     Ok(())
 }

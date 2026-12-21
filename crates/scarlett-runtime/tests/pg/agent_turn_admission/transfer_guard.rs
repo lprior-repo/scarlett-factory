@@ -3,7 +3,7 @@ use scarlett_runtime::pg::agent_turn_admission::{
     ClaimOutcome, Settlement, begin_effect, claim_next_turn, list_thread_admissions,
     settle_admission_turn, thread_admission_depth,
 };
-use scarlett_runtime::pg::mastra_memory::NewMessage;
+use scarlett_runtime::pg::scarlett_memory::NewMessage;
 use serde_json::json;
 
 #[tokio::test]
@@ -14,12 +14,12 @@ async fn transfer_and_delete_are_guarded_until_admissions_are_terminal()
         const THREAD: &str = "transfer-guard";
         const RESOURCE: &str = "resource-alpha";
         const MOVED: &str = "resource-beta";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let first = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
 
         // Transfer blocked while the admission is queued.
         let blocked_transfer =
-            sqlx::query(r#"UPDATE mastra_threads SET "resourceId" = $2 WHERE id = $1"#)
+            sqlx::query(r#"UPDATE scarlett_threads SET "resourceId" = $2 WHERE id = $1"#)
                 .bind(THREAD)
                 .bind(MOVED)
                 .execute(&pool)
@@ -40,7 +40,7 @@ async fn transfer_and_delete_are_guarded_until_admissions_are_terminal()
         );
 
         // Delete blocked while the admission is queued.
-        let blocked_delete = sqlx::query(r#"DELETE FROM mastra_threads WHERE id = $1"#)
+        let blocked_delete = sqlx::query(r#"DELETE FROM scarlett_threads WHERE id = $1"#)
             .bind(THREAD)
             .execute(&pool)
             .await;
@@ -100,16 +100,16 @@ async fn transfer_and_delete_are_guarded_until_admissions_are_terminal()
         assert!(!settled.already_settled);
 
         // The transfer now writes the new resource.
-        let moved = sqlx::query(r#"UPDATE mastra_threads SET "resourceId" = $2 WHERE id = $1"#)
+        let moved = sqlx::query(r#"UPDATE scarlett_threads SET "resourceId" = $2 WHERE id = $1"#)
             .bind(THREAD)
             .bind(MOVED)
             .execute(&pool)
             .await?
             .rows_affected();
         assert_eq!(moved, 1, "a terminal queue must let the transfer through");
-        assert!(scarlett_runtime::pg::mastra_memory::thread_exists(&pool, THREAD, MOVED).await?);
+        assert!(scarlett_runtime::pg::scarlett_memory::thread_exists(&pool, THREAD, MOVED).await?);
         assert!(
-            !scarlett_runtime::pg::mastra_memory::thread_exists(&pool, THREAD, RESOURCE).await?
+            !scarlett_runtime::pg::scarlett_memory::thread_exists(&pool, THREAD, RESOURCE).await?
         );
 
         // The previous owner loses every read surface.
@@ -178,13 +178,13 @@ async fn transfer_and_delete_are_guarded_until_admissions_are_terminal()
         assert_eq!(settled.state, AdmissionState::KnownFailed);
 
         // Delete allowed once everything is terminal.
-        let deleted = sqlx::query(r#"DELETE FROM mastra_threads WHERE id = $1"#)
+        let deleted = sqlx::query(r#"DELETE FROM scarlett_threads WHERE id = $1"#)
             .bind(THREAD)
             .execute(&pool)
             .await?
             .rows_affected();
         assert_eq!(deleted, 1);
-        assert!(!scarlett_runtime::pg::mastra_memory::thread_exists(&pool, THREAD, MOVED).await?);
+        assert!(!scarlett_runtime::pg::scarlett_memory::thread_exists(&pool, THREAD, MOVED).await?);
         Ok(())
     })
     .await
@@ -198,11 +198,11 @@ async fn guard_raises_one_sqlstate_for_blocked_transfer_and_delete()
         const THREAD: &str = "guard-sqlstate";
         const RESOURCE: &str = "resource-alpha";
         const MOVED: &str = "resource-beta";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
 
         // An update that leaves resourceId untouched bypasses the guard.
-        let unchanged = sqlx::query(r#"UPDATE mastra_threads SET "resourceId" = $2 WHERE id = $1"#)
+        let unchanged = sqlx::query(r#"UPDATE scarlett_threads SET "resourceId" = $2 WHERE id = $1"#)
             .bind(THREAD)
             .bind(RESOURCE)
             .execute(&pool)
@@ -214,7 +214,7 @@ async fn guard_raises_one_sqlstate_for_blocked_transfer_and_delete()
         );
 
         let blocked_transfer =
-            sqlx::query(r#"UPDATE mastra_threads SET "resourceId" = $2 WHERE id = $1"#)
+            sqlx::query(r#"UPDATE scarlett_threads SET "resourceId" = $2 WHERE id = $1"#)
                 .bind(THREAD)
                 .bind(MOVED)
                 .execute(&pool)
@@ -228,7 +228,7 @@ async fn guard_raises_one_sqlstate_for_blocked_transfer_and_delete()
             "a blocked transfer must raise the unified guard SQLSTATE"
         );
 
-        let blocked_delete = sqlx::query(r#"DELETE FROM mastra_threads WHERE id = $1"#)
+        let blocked_delete = sqlx::query(r#"DELETE FROM scarlett_threads WHERE id = $1"#)
             .bind(THREAD)
             .execute(&pool)
             .await;

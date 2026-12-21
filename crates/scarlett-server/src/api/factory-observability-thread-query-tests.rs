@@ -30,7 +30,7 @@ async fn seed(
     rows: Value,
 ) -> TestResult<()> {
     sqlx::query(r#"
-        INSERT INTO public.mastra_ai_spans
+        INSERT INTO public.scarlett_ai_spans
           ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt",
            "parentSpanId","threadId","organizationId","userId","resourceId",environment,source,
            "timeToFirstChunkMs","timeToFirstTokenMs",input,output,error,"inputPreview","outputPreview","errorPreview")

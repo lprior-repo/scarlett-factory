@@ -409,7 +409,7 @@ pub async fn provision(
     let scope = sqlx::query_as::<_, (String, String, Value)>(
         "SELECT b.org_id, b.factory_project_id, COALESCE(t.metadata, '{}'::jsonb) \
          FROM factory_run_bindings b \
-         JOIN mastra_threads t ON t.id = b.thread_id AND t.\"resourceId\" = b.resource_id \
+         JOIN scarlett_threads t ON t.id = b.thread_id AND t.\"resourceId\" = b.resource_id \
          WHERE b.id::text = $1 AND b.session_id = $2 AND b.resource_id = $3 \
            AND b.thread_id = $4 AND b.status = 'active'",
     )

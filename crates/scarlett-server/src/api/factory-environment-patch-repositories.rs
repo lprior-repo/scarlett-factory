@@ -5,7 +5,7 @@ use sqlx::{Postgres, Transaction};
 use super::factory_environment_patch_input::RepositoryPatch;
 
 pub(super) enum Outcome {
-    Updated,
+    Updated(bool),
     NotFound,
     IncompleteReorder,
 }
@@ -37,6 +37,7 @@ pub(super) async fn apply(
         return Ok(Outcome::IncompleteReorder);
     }
 
+    let mut changed = false;
     for patch in patches {
         if patch.position.is_none()
             && patch.in_environment.is_none()
@@ -45,14 +46,18 @@ pub(super) async fn apply(
         {
             continue;
         }
-        sqlx::query(
+        let result = sqlx::query(
             "UPDATE factory_project_repositories SET \
                position = CASE WHEN $2 THEN $3 ELSE position END, \
                in_environment = CASE WHEN $4 THEN $5 ELSE in_environment END, \
                setup_command = CASE WHEN $6 THEN $7 ELSE setup_command END, \
                teardown_command = CASE WHEN $8 THEN $9 ELSE teardown_command END, \
                updated_at = date_trunc('milliseconds', clock_timestamp()) \
-             WHERE id = $1::uuid",
+             WHERE id = $1::uuid \
+               AND (($2 AND position IS DISTINCT FROM $3) \
+                 OR ($4 AND in_environment IS DISTINCT FROM $5) \
+                 OR ($6 AND setup_command IS DISTINCT FROM $7) \
+                 OR ($8 AND teardown_command IS DISTINCT FROM $9))",
         )
         .bind(&patch.id)
         .bind(patch.position.is_some())
@@ -65,6 +70,7 @@ pub(super) async fn apply(
         .bind(patch.teardown_command.as_ref().and_then(Option::as_ref))
         .execute(&mut **tx)
         .await?;
+        changed |= result.rows_affected() > 0;
     }
-    Ok(Outcome::Updated)
+    Ok(Outcome::Updated(changed))
 }

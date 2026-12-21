@@ -105,7 +105,7 @@ async fn lock_base(
     base: BaseRef<'_>,
 ) -> Result<Option<i32>, sqlx::Error> {
     sqlx::query_scalar::<_, i32>(
-        "SELECT \"lastSeq\" FROM public.mastra_workflow_runs \
+        "SELECT \"lastSeq\" FROM public.scarlett_workflow_runs \
          WHERE workflow_name = $1 AND run_id = $2 FOR KEY SHARE",
     )
     .bind(base.workflow_name)
@@ -119,7 +119,7 @@ async fn base_is_stored(
     base: BaseRef<'_>,
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM public.mastra_workflow_run_entries \
+        "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_run_entries \
          WHERE workflow_name = $1 AND run_id = $2 AND \
          CASE WHEN $4::boolean THEN kind = 'state-draft' AND seq = $3 \
               ELSE kind IN ('state', 'state-base') AND seq <= $3 END)",
@@ -161,7 +161,7 @@ async fn upsert_run(
         None => None,
     };
     sqlx::query(
-        "INSERT INTO public.mastra_workflow_runs AS r \
+        "INSERT INTO public.scarlett_workflow_runs AS r \
          (workflow_name, run_id, \"resourceId\", \"threadId\", status, header, \"lastSeq\", \
           \"startStateSeq\", \"stateShared\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \
           \"stateBytes\", \"runToken\", \"createdAt\", \"updatedAt\", \"createdAtZ\", \"updatedAtZ\") \
@@ -209,7 +209,7 @@ async fn insert_entries(
     entry_count: i32,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO public.mastra_workflow_run_entries \
+        "INSERT INTO public.scarlett_workflow_run_entries \
          (workflow_name, run_id, seq, kind, step_id, payload) \
          SELECT $1, $2, $3 - $4 + e.ord::int, \
                 e.elem ->> 'kind', e.elem ->> 'step_id', e.elem -> 'payload' \
@@ -383,7 +383,7 @@ async fn mark_base_shared(
     base: BaseRef<'_>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE public.mastra_workflow_runs SET \"stateShared\" = true \
+        "UPDATE public.scarlett_workflow_runs SET \"stateShared\" = true \
          WHERE workflow_name = $1 AND run_id = $2 AND NOT \"stateShared\"",
     )
     .bind(base.workflow_name)
@@ -400,7 +400,7 @@ async fn clear_previous_entries(
 ) -> Result<(), sqlx::Error> {
     let kinds = state_shared.then_some(&["step", "step-patch"][..]);
     sqlx::query(
-        "DELETE FROM public.mastra_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2 \
+        "DELETE FROM public.scarlett_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2 \
          AND ($3::text[] IS NULL OR kind = ANY($3))",
     )
     .bind(request.workflow_name)

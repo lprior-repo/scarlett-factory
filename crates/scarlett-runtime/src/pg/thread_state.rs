@@ -7,7 +7,7 @@ use crate::pg::{
     workflow_schema::valid_schema_name,
 };
 
-const TABLE: &str = "mastra_thread_state";
+const TABLE: &str = "scarlett_thread_state";
 
 #[derive(Debug, Error)]
 pub enum ThreadStateError {
@@ -31,7 +31,7 @@ pub async fn initialize_thread_state_in(
     let table = qualified_table(schema);
     let mut tx = pool.begin().await?;
     sqlx::query(
-        "SELECT pg_advisory_xact_lock(hashtext('mastra_thread_state_schema'), hashtext($1))",
+        "SELECT pg_advisory_xact_lock(hashtext('scarlett_thread_state_schema'), hashtext($1))",
     )
     .bind(schema)
     .execute(&mut *tx)

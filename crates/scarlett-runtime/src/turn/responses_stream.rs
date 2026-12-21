@@ -8,6 +8,7 @@ use rig_core::wire::WireEvent;
 pub struct StreamReducer {
     framer: SseFramer,
     terminal: Option<Value>,
+    done: bool,
     messages: Option<anthropic_stream::Message>,
 }
 
@@ -27,6 +28,7 @@ impl StreamReducer {
             messages: matches!(kind, WireKind::Anthropic).then(anthropic_stream::Message::default),
             framer: SseFramer::new(),
             terminal: None,
+            done: false,
         }
     }
 
@@ -64,7 +66,14 @@ impl StreamReducer {
         fail_fast: bool,
     ) -> Result<(), FactoryError> {
         let data = data.trim();
-        if self.terminal.is_some() || data.is_empty() || data == "[DONE]" {
+        if data.is_empty() {
+            return Ok(());
+        }
+        if data == "[DONE]" {
+            self.done = true;
+            return Ok(());
+        }
+        if self.done || self.terminal.is_some() {
             return Ok(());
         }
         if let Some(state) = self.messages.as_mut() {

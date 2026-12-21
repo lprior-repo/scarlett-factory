@@ -1,5 +1,5 @@
 {
-  "source": "installed @mastra/factory dist, integrations/linear/integration.js LinearIntegration.intake",
+  "source": "installed @scarlett/factory dist, integrations/linear/integration.js LinearIntegration.intake",
   "scenarios": [
     {
       "name": "get_issue_found_sorts_comments",

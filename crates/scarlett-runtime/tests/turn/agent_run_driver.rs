@@ -237,6 +237,17 @@ fn allowed_call_runs_the_handler_and_checkpoints_each_step() -> TestResult {
         vec![(1, 2)],
         "one checkpoint after the tool step"
     );
+
+    let sent = provider.sent()?;
+    let body = &sent.get(1).ok_or("no second request")?.body;
+    let result_block = &body["messages"][2]["content"][0];
+    assert_eq!(result_block["type"], "tool_result");
+    assert_eq!(result_block["tool_use_id"], "tu_1");
+    assert_eq!(result_block["content"], "{\"echoed\":\"a\"}");
+    assert!(
+        result_block.get("is_error").is_none(),
+        "a successful tool result is not an error result"
+    );
     Ok(())
 }
 

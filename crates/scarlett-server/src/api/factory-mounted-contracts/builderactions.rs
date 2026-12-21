@@ -1,14 +1,14 @@
 use super::*;
 use crate::units::{
-    factory_mastra_api_agent_generate::ProviderEndpointOverride,
-    factory_mastra_api_builder::planning::Project,
+    factory_scarlett_api_agent_generate::ProviderEndpointOverride,
+    factory_scarlett_api_builder::planning::Project,
 };
 use axum::{
     Extension, Json,
     response::{IntoResponse, Response},
     routing::post,
 };
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::{net::TcpListener, sync::Notify};
 const BASE: &str = "/api/agent-builder/workflow-builder";
 #[derive(Default)]
@@ -21,6 +21,7 @@ struct Context {
     base: String,
     server: tokio::task::JoinHandle<()>,
     gate: Arc<Gate>,
+    requests: Arc<Mutex<Vec<Value>>>,
 }
 impl Drop for Context {
     fn drop(&mut self) {
@@ -30,7 +31,7 @@ impl Drop for Context {
 impl Context {
     async fn new() -> TestResult<Self> {
         let root = tempfile::tempdir()?;
-        let dir = root.path().join("src/mastra/workflows");
+        let dir = root.path().join("src/scarlett/workflows");
         std::fs::create_dir_all(&dir)?;
         std::fs::write(
             dir.join("existing.ts"),
@@ -39,12 +40,18 @@ impl Context {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let base = format!("http://{}/v1", listener.local_addr()?);
         let gate = Arc::new(Gate::default());
+        let requests = Arc::new(Mutex::new(Vec::new()));
         let control = gate.clone();
+        let captured = requests.clone();
         let provider = Router::new().route(
             "/v1/responses",
             post(move |Json(body): Json<Value>| {
                 let gate = control.clone();
-                async move { answer(body, gate).await }
+                let requests = captured.clone();
+                async move {
+                    requests.lock().unwrap().push(body.clone());
+                    answer(body, gate).await
+                }
             }),
         );
         let server = tokio::spawn(async move {
@@ -55,6 +62,7 @@ impl Context {
             base,
             server,
             gate,
+            requests,
         })
     }
     async fn router(&self, fx: &Fixture) -> TestResult<Router> {
@@ -72,11 +80,11 @@ async fn answer(body: Value, gate: Arc<Gate>) -> Response {
     if body["stream"] == true {
         return super::workflowbuilder::answer(true, "editor", true);
     }
-    let reply = if input.contains("Research Mastra workflow patterns")
+    let reply = if input.contains("Research native Scarlett workflow patterns")
         && input.contains("existing-flow")
     {
         json!({"documentation":{"workflowPatterns":["sleep"],"stepExamples":[],"bestPractices":[]},"webResources":[]})
-    } else if input.contains("Plan an executable Mastra workflow") {
+    } else if input.contains("Plan a native Scarlett workflow as steps") {
         let ask = input.contains("clarify-first") && !input.contains("two seconds");
         let questions = if ask {
             json!([{"id":"duration","question":"How long?","type":"text"}])
@@ -84,7 +92,8 @@ async fn answer(body: Value, gate: Arc<Gate>) -> Response {
             json!([])
         };
         json!({"tasks":[{"id":"wait","content":"Pause for two seconds","priority":"high","dependencies":[],"notes":"Use a sleep step"}],"questions":questions,"reasoning":"A pause is sufficient","planComplete":!ask,"message":"Confirm the delay"})
-    } else if input.contains("Build a valid Mastra workflow definition")
+    } else if input
+        .contains("Build the approved tasks as one complete native Scarlett workflow definition")
         && input.contains("Pause for two seconds")
     {
         if input.contains("hold-model") {
@@ -129,6 +138,16 @@ async fn post_run(router: &Router, route: &str, id: &str, body: Value) -> TestRe
     assert_eq!(status, StatusCode::OK, "{route}: {result}");
     Ok(result)
 }
+async fn finished(router: &Router, action: &str, id: &str, body: Value) -> TestResult<Value> {
+    if action == "start" {
+        post_run(router, "create-run", id, json!({})).await?;
+    }
+    post_run(router, action, id, body).await?;
+    stream(router, "observe", id, json!({})).await?;
+    let (status, run) = send(router, Method::GET, &format!("{BASE}/runs/{id}"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    Ok(run)
+}
 async fn saved(router: &Router) -> TestResult {
     let (status, workflow) =
         send(router, Method::GET, "/api/workflows/approved-delay", None).await?;
@@ -137,7 +156,7 @@ async fn saved(router: &Router) -> TestResult {
     Ok(())
 }
 #[tokio::test]
-async fn clarification_then_approval_survives_remount_and_replays_both_formats() -> TestResult {
+async fn clarification_then_approval_survives_remount_and_replays_observed_events() -> TestResult {
     let fx = fixture().await?;
     let ctx = Context::new().await?;
     let router = ctx.router(&fx).await?;
@@ -154,7 +173,7 @@ async fn clarification_then_approval_survives_remount_and_replays_both_formats()
     let (status, _) = send(
         &router,
         Method::POST,
-        &format!("{BASE}/resume-async?runId=ask"),
+        &format!("{BASE}/resume?runId=ask"),
         Some(json!({"resumeData":{"approved":true}})),
     )
     .await?;
@@ -162,14 +181,14 @@ async fn clarification_then_approval_survives_remount_and_replays_both_formats()
     let (status, _) = send(
         &router,
         Method::POST,
-        &format!("{BASE}/resume-async?runId=ask"),
+        &format!("{BASE}/resume?runId=ask"),
         Some(json!({"step":"task-approval","resumeData":{"answers":{"duration":"two seconds"}}})),
     )
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let approval = post_run(
+    let approval = finished(
         &router,
-        "resume-async",
+        "resume",
         "ask",
         json!({"resumeData":{"answers":{"duration":"two seconds"}}}),
     )
@@ -179,30 +198,24 @@ async fn clarification_then_approval_survives_remount_and_replays_both_formats()
         approval["steps"]["planning-and-approval"]["suspendPayload"]["taskList"][0]["id"],
         "wait"
     );
-    let done = stream(
+    post_run(
         &router,
-        "resume-stream",
+        "resume",
         "ask",
         json!({"step":"planning-and-approval","resumeData":{"approved":true}}),
     )
     .await?;
+    let done = stream(&router, "observe", "ask", json!({})).await?;
     let finish = done.last().ok_or("missing completion")?;
     assert_eq!(finish["type"], "workflow-finish");
     assert_eq!(
         finish["payload"]["finalWorkflowResult"]["workflowId"], "approved-delay",
         "{done:?}"
     );
-    let legacy = stream(&router, "observe-stream-legacy", "ask", json!({})).await?;
-    assert_eq!(legacy[0]["type"], "start");
-    assert_eq!(legacy.last().unwrap()["type"], "finish");
-    assert!(
-        legacy.iter().any(|e| e["type"] == "step-result"
-            && e["payload"]["output"]["workflowId"] == "approved-delay")
-    );
     let (status, _) = send(
         &router,
         Method::POST,
-        &format!("{BASE}/resume-async?runId=ask"),
+        &format!("{BASE}/resume?runId=ask"),
         Some(json!({"resumeData":{"approved":true}})),
     )
     .await?;
@@ -214,20 +227,20 @@ async fn no_wait_returns_while_provider_is_blocked_and_observer_follows_the_run(
     let fx = fixture().await?;
     let ctx = Context::new().await?;
     let router = ctx.router(&fx).await?;
-    let events = stream(&router, "stream-legacy", "held", start("hold-model")).await?;
-    assert_eq!(events[0]["type"], "start");
+    let events = stream(&router, "stream", "held", start("hold-model")).await?;
+    assert_eq!(events[0]["type"], "workflow-start");
     assert_eq!(events[2]["payload"]["status"], "suspended", "{events:?}");
     let id = timeout(
         Duration::from_secs(3),
         post_run(
             &router,
-            "resume-no-wait",
+            "resume",
             "held",
             json!({"resumeData":{"approved":true}}),
         ),
     )
     .await??;
-    assert_eq!(id, json!({"runId":"held"}));
+    assert_eq!(id["message"], "Workflow run resumed");
     timeout(Duration::from_secs(3), ctx.gate.entered.notified()).await?;
     let (status, run) = send(&router, Method::GET, &format!("{BASE}/runs/held"), None).await?;
     assert_eq!(status, StatusCode::OK);
@@ -300,11 +313,107 @@ async fn existing_run_start_and_resume_acknowledge_and_reject_foreign_ownership(
     saved(&router).await
 }
 #[tokio::test]
+async fn native_planning_prompts_preserve_grounded_json_contracts() -> TestResult {
+    let fx = fixture().await?;
+    let ctx = Context::new().await?;
+    let router = ctx.router(&fx).await?;
+
+    let approval = finished(&router, "start", "native-prompts", start("simple wait")).await?;
+    assert_eq!(approval["status"], "suspended", "{approval}");
+    assert_eq!(
+        approval["steps"]["planning-and-approval"]["suspendPayload"]["taskList"][0]["id"], "wait",
+        "{approval}"
+    );
+    let completed = finished(
+        &router,
+        "resume",
+        "native-prompts",
+        json!({"resumeData":{"approved":true}}),
+    )
+    .await?;
+    assert_eq!(completed["status"], "success", "{completed}");
+    assert_eq!(completed["result"]["workflowId"], "approved-delay");
+    saved(&router).await?;
+
+    let requests = ctx.requests.lock().unwrap();
+    assert_eq!(
+        requests.len(),
+        3,
+        "one research, planning, and build request"
+    );
+    let prompts: Vec<&str> = requests
+        .iter()
+        .map(|request| {
+            request["input"]
+                .as_array()
+                .and_then(|input| input.iter().find(|item| item["role"] == "user"))
+                .and_then(|item| item["content"].as_array())
+                .and_then(|parts| parts.first())
+                .and_then(|part| part["text"].as_str())
+                .ok_or("missing structured workflow prompt")
+        })
+        .collect::<Result<_, _>>()?;
+    let schemas: Vec<Value> = requests
+        .iter()
+        .map(|request| {
+            let instructions = request["input"]
+                .as_array()
+                .and_then(|input| input.iter().find(|item| item["role"] == "system"))
+                .and_then(|item| item["content"].as_str())
+                .ok_or("missing structured response schema")?;
+            let (_, schema) = instructions
+                .split_once('\n')
+                .ok_or("missing schema after response instruction")?;
+            Ok(serde_json::from_str(schema)?)
+        })
+        .collect::<Result<_, Box<dyn std::error::Error>>>()?;
+
+    assert!(prompts[0].contains("Research native Scarlett workflow patterns"));
+    assert!(prompts[0].contains("No web sources are supplied"));
+    assert!(prompts[0].contains("Project discovery is source evidence"));
+    assert!(!prompts[0].contains("Research Scarlett workflow patterns"));
+    assert!(prompts[1].contains("Plan a native Scarlett workflow as steps"));
+    assert!(prompts[1].contains("not runtime catalogs"));
+    assert!(!prompts[1].contains("Plan an executable Scarlett workflow"));
+    assert!(prompts[2].contains("complete native Scarlett workflow definition"));
+    assert!(prompts[2].contains("Only the saved graph executes"));
+    assert!(!prompts[2].contains("Build a valid Scarlett workflow definition"));
+
+    assert_eq!(schemas[0]["type"], "object");
+    assert_eq!(
+        schemas[0]["required"],
+        json!(["documentation", "webResources"])
+    );
+    assert_eq!(
+        schemas[0]["properties"]["documentation"]["required"],
+        json!(["workflowPatterns", "stepExamples", "bestPractices"])
+    );
+    assert_eq!(
+        schemas[1]["required"],
+        json!(["tasks", "questions", "reasoning", "planComplete", "message"])
+    );
+    assert_eq!(
+        schemas[1]["properties"]["tasks"]["items"]["required"],
+        json!(["id", "content", "priority", "dependencies", "notes"])
+    );
+    assert_eq!(
+        schemas[1]["properties"]["questions"]["items"]["required"],
+        json!(["id", "question", "type"])
+    );
+    assert_eq!(schemas[2]["type"], "object");
+    assert_eq!(
+        schemas[2]["required"],
+        json!(["id", "inputSchema", "outputSchema", "graph"])
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn configured_editor_stream_and_async_planning_use_provider() -> TestResult {
     let fx = fixture().await?;
     let ctx = Context::new().await?;
     let router = ctx.router(&fx).await?;
-    let result = post_run(&router, "start-async", "draft", start("simple wait")).await?;
+    let result = finished(&router, "start", "draft", start("simple wait")).await?;
     assert_eq!(result["status"], "suspended", "{result}");
     let (_, settings) = send(
         &router,

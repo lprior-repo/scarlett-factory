@@ -1,4 +1,4 @@
-use super::super::{factory_mastra_api_agents as agents, factory_request_gate, native_json};
+use super::super::{factory_scarlett_api_agents as agents, factory_request_gate, native_json};
 use super::{ProjectReads, Readiness, invalid_issues, mutations, read_body, received, response};
 use axum::{
     extract::{Extension, Path, Request},
@@ -345,7 +345,10 @@ impl<'a> ListEdit<'a> {
 }
 fn string_issue(body: &Map<String, Value>, field: &str) -> Option<Value> {
     match body.get(field) {
-        Some(Value::String(_)) => None,
+        Some(Value::String(value)) if !value.trim().is_empty() => None,
+        Some(Value::String(_)) => {
+            Some(json!({"field":field,"message":"Invalid input: expected non-empty string"}))
+        }
         Some(value) => Some(
             json!({"field":field,"message":format!("Invalid input: expected string, received {}", received(value))}),
         ),

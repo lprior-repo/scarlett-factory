@@ -191,7 +191,7 @@ async fn evolve_columns(
 
 #[cfg(test)]
 mod tests {
-    use super::super::factory_model_projection::{AccessLevel, AccessName, CredentialScope};
+    use super::super::factory_model_projection::{CredentialKind, CredentialScope};
     use super::*;
     use serde_json::Value;
     use sqlx::{postgres::PgPoolOptions, types::Json};
@@ -335,14 +335,23 @@ mod tests {
         let catalog = list_initialized(&pool, "org", "user", &key)
             .await
             .expect("read tenant credentials");
+        let record = |provider: &str, scope: CredentialScope| {
+            catalog
+                .status
+                .iter()
+                .find(|record| record.provider == provider && record.scope == scope)
+                .expect("seeded credential is listed")
+        };
         assert_eq!(
-            catalog.access_for("oauth", &[CredentialScope::User, CredentialScope::Org]),
-            AccessLevel::Level(AccessName::Oauth)
+            record("oauth", CredentialScope::Org).kind,
+            Some(CredentialKind::Oauth)
         );
+        let blank = record("shadow", CredentialScope::User);
         assert_eq!(
-            catalog.access_for("shadow", &[CredentialScope::User, CredentialScope::Org]),
-            AccessLevel::Denied(false)
+            (blank.kind, blank.api_key_nonblank),
+            (Some(CredentialKind::ApiKey), Some(false))
         );
+        assert!(blank.refresh_failed);
         assert_eq!(catalog.grants.len(), 4);
     }
 }

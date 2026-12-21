@@ -3,9 +3,6 @@ use serde_json::{Value, json};
 
 use crate::auth::identity::FactoryAuthTenant;
 
-pub const MASTRA_GATEWAY_PROVIDER: &str = "mastra-gateway";
-pub const MASTRA_GATEWAY_CATALOG_PROVIDER: &str = "mastra";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct WebOAuthProvider {
     pub flow: &'static str,
@@ -38,7 +35,6 @@ const PROVIDER_DISPLAY_NAMES: &[(&str, &str)] = &[
     ("anthropic", "Anthropic"),
     ("github-copilot", "GitHub Copilot"),
     ("kimi-code-plan-cn", "Kimi"),
-    ("mastra", "Mastra Gateway"),
     ("openai", "OpenAI"),
     ("openai-codex", "OpenAI"),
     ("xai", "xAI"),
@@ -78,11 +74,7 @@ pub fn get_credential_provider_id(provider_id: &str) -> &str {
 }
 
 pub fn get_auth_provider_id(provider: &str) -> &str {
-    if provider == MASTRA_GATEWAY_CATALOG_PROVIDER {
-        MASTRA_GATEWAY_PROVIDER
-    } else {
-        get_credential_provider_id(provider)
-    }
+    get_credential_provider_id(provider)
 }
 
 pub fn credential_label(provider: &str, credential_type: &str) -> Option<String> {

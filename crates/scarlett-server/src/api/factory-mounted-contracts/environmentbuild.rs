@@ -60,6 +60,18 @@ async fn environment_read_and_patch_persist_only_valid_local_configuration() -> 
         "/workspace/legacy"
     );
     assert_eq!(body["environment"]["workspaceSetupCommand"], "make setup");
+    sqlx::query(
+        "UPDATE factory_projects SET updated_at = date_trunc('milliseconds', clock_timestamp()) WHERE id = $1::uuid AND org_id = 'local'",
+    )
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    let baseline_at: String = sqlx::query_scalar(
+        "SELECT updated_at::text FROM factory_projects WHERE id = $1::uuid AND org_id = 'local'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
     assert_eq!(
         body["environment"]["repositories"].as_array().map(Vec::len),
         Some(0)
@@ -76,11 +88,88 @@ async fn environment_read_and_patch_persist_only_valid_local_configuration() -> 
     )
     .await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        body["environment"]["sandboxWorkingDirectory"],
-        "/workspace/updated"
-    );
+    assert_eq!(body["environment"]["sandboxWorkingDirectory"], "/workspace/updated");
     assert_eq!(body["environment"]["workspaceSetupCommand"], "make test");
+    let changed_at: String = sqlx::query_scalar(
+        "SELECT updated_at::text FROM factory_projects WHERE id = $1::uuid AND org_id = 'local'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    let advanced: bool = sqlx::query_scalar(
+        "SELECT $2::timestamptz > $1::timestamptz",
+    )
+    .bind(&baseline_at)
+    .bind(&changed_at)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert!(advanced);
+    sqlx::query(
+        "UPDATE factory_projects SET updated_at = '2000-01-01T00:00:00Z' WHERE id = $1::uuid AND org_id = 'local'",
+    )
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    let sentinel_at: String = sqlx::query_scalar(
+        "SELECT updated_at::text FROM factory_projects WHERE id = $1::uuid AND org_id = 'local'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+
+    for stored_settings in [Some(json!({})), None] {
+        sqlx::query(
+            "UPDATE factory_projects SET sandbox_settings = $2::jsonb WHERE id = $1::uuid AND org_id = 'local'",
+        )
+        .bind(PROJECT)
+        .bind(stored_settings.clone())
+        .execute(&fx.pool)
+        .await?;
+        let (status, body) = send(
+            &router,
+            Method::PATCH,
+            &path,
+            Some(json!({"settings":{}})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["environment"]["settings"], json!({}));
+        let persisted_settings: Option<serde_json::Value> = sqlx::query_scalar(
+            "SELECT sandbox_settings FROM factory_projects WHERE id = $1::uuid AND org_id = 'local'",
+        )
+        .bind(PROJECT)
+        .fetch_one(&fx.pool)
+        .await?;
+        assert_eq!(persisted_settings, stored_settings);
+        let settings_timestamp: String = sqlx::query_scalar(
+            "SELECT updated_at::text FROM factory_projects WHERE id = $1::uuid AND org_id = 'local'",
+        )
+        .bind(PROJECT)
+        .fetch_one(&fx.pool)
+        .await?;
+        assert_eq!(settings_timestamp, sentinel_at);
+    }
+
+    let (status, body) = send(
+        &router,
+        Method::PATCH,
+        &path,
+        Some(json!({
+            "sandboxWorkingDirectory": "/workspace/updated",
+            "workspaceSetupCommand": "make test"
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["environment"]["sandboxWorkingDirectory"], "/workspace/updated");
+    assert_eq!(body["environment"]["workspaceSetupCommand"], "make test");
+    let repeated_at: String = sqlx::query_scalar(
+        "SELECT updated_at::text FROM factory_projects WHERE id = $1::uuid AND org_id = 'local'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(repeated_at, sentinel_at);
 
     let (status, body) = send(
         &router,
@@ -112,6 +201,13 @@ async fn environment_read_and_patch_persist_only_valid_local_configuration() -> 
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "invalid_environment");
+    let rejected_at: String = sqlx::query_scalar(
+        "SELECT updated_at::text FROM factory_projects WHERE id = $1::uuid AND org_id = 'local'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(rejected_at, sentinel_at);
 
     let (status, body) = send(&router, Method::GET, &path, None).await?;
     assert_eq!(status, StatusCode::OK);

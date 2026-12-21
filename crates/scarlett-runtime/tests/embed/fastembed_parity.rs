@@ -84,10 +84,10 @@ fn local_bge_matches_fastembed_oracle() -> TestResult {
     let desc = descriptor()?;
     let model = LocalBge::load(
         &path_or_home_default(
-            "MASTRA_EMBED_MODEL_DIR",
-            ".cache/mastra/fastembed-models/fast-bge-small-en-v1.5",
+            "SCARLETT_EMBED_MODEL_DIR",
+            ".cache/scarlett/fastembed-models/fast-bge-small-en-v1.5",
         )?,
-        &required_native_library("MASTRA_EMBED_ORT_DYLIB")?,
+        &required_native_library("SCARLETT_EMBED_ORT_DYLIB")?,
     )?;
 
     let expected_dimension: u32 = desc["dimension"]

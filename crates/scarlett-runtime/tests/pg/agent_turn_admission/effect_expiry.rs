@@ -3,7 +3,7 @@ use scarlett_runtime::pg::agent_turn_admission::{
     ClaimOutcome, Settlement, begin_effect, claim_next_turn, settle_admission_turn,
     thread_admission_depth,
 };
-use scarlett_runtime::pg::mastra_memory::{self, NewMessage};
+use scarlett_runtime::pg::scarlett_memory::{self, NewMessage};
 use serde_json::json;
 
 #[tokio::test]
@@ -13,7 +13,7 @@ async fn held_effect_blocks_successor_before_and_after_expiry_across_fresh_pools
     with_scratch(|pool, options| async move {
         const THREAD: &str = "held-effect";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let first = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {
@@ -33,13 +33,13 @@ async fn held_effect_blocks_successor_before_and_after_expiry_across_fresh_pools
         // A forged effect token must fail the settlement fence before anything
         // is written; restore the real token so the expiry path stays valid.
         let real_token: Option<String> = sqlx::query_scalar(
-            "SELECT effect_token FROM mastra_agent_turn_admissions WHERE admission_id = $1",
+            "SELECT effect_token FROM scarlett_agent_turn_admissions WHERE admission_id = $1",
         )
         .bind(&first.admission_id)
         .fetch_optional(&pool)
         .await?;
         let real_token = real_token.ok_or_else(|| io::Error::other("effect token missing server-side"))?;
-        sqlx::query("UPDATE mastra_agent_turn_admissions SET effect_token = 'forged-token' WHERE admission_id = $1")
+        sqlx::query("UPDATE scarlett_agent_turn_admissions SET effect_token = 'forged-token' WHERE admission_id = $1")
             .bind(&first.admission_id)
             .execute(&pool)
             .await?;
@@ -73,7 +73,7 @@ async fn held_effect_blocks_successor_before_and_after_expiry_across_fresh_pools
             matches!(forged_settle, Err(QueueAdmissionError::EffectTokenMismatch)),
             "a forged effect token must fail the settlement fence, got {forged_settle:?}"
         );
-        sqlx::query("UPDATE mastra_agent_turn_admissions SET effect_token = $2 WHERE admission_id = $1")
+        sqlx::query("UPDATE scarlett_agent_turn_admissions SET effect_token = $2 WHERE admission_id = $1")
             .bind(&first.admission_id)
             .bind(&real_token)
             .execute(&pool)
@@ -159,7 +159,22 @@ async fn held_effect_blocks_successor_before_and_after_expiry_across_fresh_pools
             .into());
         };
         assert_eq!(state, AdmissionState::OutcomeUnknown);
-        assert_eq!(mastra_memory::count_messages(&fresh_pool, THREAD, RESOURCE).await?, 0);
+
+        // The read projection must not make an unresolved effect look like a
+        // committed terminal receipt, even after identical stale retries.
+        let unknown = read_admission(&fresh_pool, RESOURCE, THREAD, &first.admission_id)
+            .await?
+            .ok_or_else(|| io::Error::other("unknown admission vanished"))?;
+        assert_eq!(unknown.state, AdmissionState::OutcomeUnknown);
+        assert!(
+            unknown.settled_at.is_none(),
+            "outcome_unknown is not settled"
+        );
+        assert!(
+            unknown.outcome_detail.is_none(),
+            "outcome_unknown has no terminal detail"
+        );
+        assert_eq!(scarlett_memory::count_messages(&fresh_pool, THREAD, RESOURCE).await?, 0);
         fresh_pool.close().await;
         Ok(())
     })

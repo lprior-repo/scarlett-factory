@@ -22,7 +22,8 @@ use repository_inventory::{EnvironmentRepository, RepositoryInventory, SourceCon
 use sandbox_envs::SandboxEnvsBlock;
 
 const AUTH_ME: &str = "/auth/me";
-const THEME_KEY: &str = "mastracode.theme";
+const THEME_KEY: &str = "scarlett.theme";
+const LEGACY_THEME_KEY: &str = "scarlettcode.theme";
 const SYSTEM_DARK_QUERY: &str = "(prefers-color-scheme: dark)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,11 +131,36 @@ impl Theme {
 }
 
 fn stored_theme() -> Theme {
-    web_sys::window()
-        .and_then(|window| window.local_storage().ok().flatten())
-        .and_then(|storage| storage.get_item(THEME_KEY).ok().flatten())
+    let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+    else {
+        return Theme::System;
+    };
+    if let Some(theme) = storage
+        .get_item(THEME_KEY)
+        .ok()
+        .flatten()
         .and_then(|value| Theme::parse(&value))
-        .unwrap_or(Theme::System)
+    {
+        return theme;
+    }
+
+    let Some(theme) = storage
+        .get_item(LEGACY_THEME_KEY)
+        .ok()
+        .flatten()
+        .and_then(|value| Theme::parse(&value))
+    else {
+        return Theme::System;
+    };
+    match storage.set_item(THEME_KEY, theme.value()) {
+        Ok(()) => {
+            if let Err(error) = storage.remove_item(LEGACY_THEME_KEY) {
+                tracing::warn!("could not remove legacy theme preference: {error:?}");
+            }
+        }
+        Err(error) => tracing::warn!("could not migrate theme preference: {error:?}"),
+    }
+    theme
 }
 
 fn store_theme(theme: Theme) {
@@ -448,7 +474,7 @@ fn ProfileView(session: Session) -> Element {
     rsx! {
         section { class: "settings-group", "aria-labelledby": "settings-profile",
             h1 { id: "settings-profile", "Profile" }
-            p { class: "muted", "Your signed-in identity for this MastraCode deployment." }
+            p { class: "muted", "Your signed-in identity for this Scarlett deployment." }
             dl {
                 dt { "Name" }
                 dd { "{user.name.as_deref().unwrap_or(\"Not provided\")}" }

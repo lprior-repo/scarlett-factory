@@ -80,10 +80,10 @@ async fn reads_historical_state_across_drafts_and_projects_keys_after_patches()
         load_workflow_run_state(&pool, "state-parent", "shared", Some(u64::MAX), None).await,
         Err(WorkflowStateReadError::SequenceOutOfRange(u64::MAX))
     ));
-    sqlx::query("DELETE FROM public.mastra_workflow_run_entries WHERE run_id = 'shared' AND workflow_name = ANY($1)")
+    sqlx::query("DELETE FROM public.scarlett_workflow_run_entries WHERE run_id = 'shared' AND workflow_name = ANY($1)")
         .bind(&["state-parent", "state-child", "state-orphan", "state-empty", "state-false", "state-cycle"][..])
         .execute(&pool).await?;
-    sqlx::query("DELETE FROM public.mastra_workflow_runs WHERE run_id = 'shared' AND workflow_name = ANY($1)")
+    sqlx::query("DELETE FROM public.scarlett_workflow_runs WHERE run_id = 'shared' AND workflow_name = ANY($1)")
         .bind(&["state-parent", "state-child", "state-orphan", "state-empty", "state-false", "state-cycle"][..])
         .execute(&pool).await?;
     Ok(())

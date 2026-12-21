@@ -120,7 +120,7 @@ pub fn resolve_provider_om_default(
 }
 
 pub fn to_memory_model_id(model_id: &str) -> &str {
-    model_id.strip_prefix("mastracode/").unwrap_or(model_id)
+    model_id.strip_prefix("scarlettcode/").unwrap_or(model_id)
 }
 
 fn resolve_auto_model_id(main_model_id: Option<&str>, google_usable: bool) -> Option<String> {
@@ -131,11 +131,7 @@ fn resolve_auto_model_id(main_model_id: Option<&str>, google_usable: bool) -> Op
         }
     }
     let main = main_model_id.filter(|m| !m.is_empty())?;
-    let (prefix, rest) = match main.strip_prefix("mastra/") {
-        Some(rest) => ("mastra/", rest),
-        None => ("", main),
-    };
-    let provider = rest.split('/').next().unwrap_or("");
+    let provider = main.split('/').next().unwrap_or("");
     let pick = match provider {
         "google" => Some(default_om_model_id()).filter(|m| !m.is_empty()),
         "anthropic" => Some("anthropic/claude-haiku-4-5".to_owned()),
@@ -144,7 +140,7 @@ fn resolve_auto_model_id(main_model_id: Option<&str>, google_usable: bool) -> Op
         _ => None,
     };
     Some(match pick {
-        Some(pick) => format!("{prefix}{pick}"),
+        Some(pick) => pick,
         None => main.to_owned(),
     })
 }

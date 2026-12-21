@@ -9,7 +9,7 @@ use tokio::runtime::Handle;
 use super::{ProjectRepository, project_repository};
 use crate::units::{
     ProjectReads, factory_audit_write, factory_js_text,
-    factory_mastra_api_workspaces::registrations,
+    factory_scarlett_api_workspaces::registrations,
     factory_request_auth::{RequestAuth, resolve_request_auth},
     factory_source_control_session_create::is_valid_git_ref,
     native_json,

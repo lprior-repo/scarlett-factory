@@ -88,7 +88,7 @@ struct Fixture {
 async fn fixture() -> Result<Fixture, Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let url = db.url();
-    let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&url);
+    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&url);
     let pool = storage.pool.clone();
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     crate::units::observability_store::install(&pool).await?;
@@ -101,7 +101,7 @@ async fn router_for(fx: &Fixture) -> Result<Router, Box<dyn Error>> {
 
 fn router_with_pool(fx: &Fixture, pool: PgPool) -> Router {
     let mut storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     storage.pool = pool.clone();
     crate::units::test_app(storage).layer(Extension(
         crate::units::observability_store::LocalObservabilityForTest,
@@ -326,7 +326,7 @@ async fn review_verdict_matches_the_scoped_span_score_and_rolls_back_on_failure(
     assert!(!page.to_string().contains("private-finding"));
 
     sqlx::query(
-        "ALTER TABLE mastra_scorers ADD CONSTRAINT reject_new_scores CHECK (false) NOT VALID",
+        "ALTER TABLE scarlett_scorers ADD CONSTRAINT reject_new_scores CHECK (false) NOT VALID",
     )
     .execute(&fx.pool)
     .await?;
@@ -341,7 +341,7 @@ async fn review_verdict_matches_the_scoped_span_score_and_rolls_back_on_failure(
         Some("reject_new_scores")
     );
     let counts: (i64, i64, i64) = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM mastra_ai_spans), (SELECT count(*) FROM mastra_scorers),
+        "SELECT (SELECT count(*) FROM scarlett_ai_spans), (SELECT count(*) FROM scarlett_scorers),
          (SELECT count(*) FROM scarlett_observability_events)",
     )
     .fetch_one(&fx.pool)

@@ -13,11 +13,23 @@ use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgre
 pub mod factory_schema;
 pub mod fixtures;
 
-#[allow(dead_code)]
-const LAB_DATABASE: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_pg_workflow_test";
-
 pub fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
-    let port = std::env::var("SCARLETT_PARITY_PG_PORT").unwrap_or_else(|_| "54339".to_owned());
+    let port = match std::env::var("SCARLETT_PARITY_PG_PORT") {
+        Ok(port) => port.parse::<u16>()?,
+        Err(std::env::VarError::NotPresent) => 54339,
+        Err(error) => return Err(error.into()),
+    };
+    let port = std::num::NonZeroU16::new(port)
+        .ok_or_else(|| io::Error::other("SCARLETT_PARITY_PG_PORT must be a non-zero u16"))?;
+    if database.is_empty()
+        || !database
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+    {
+        return Err(
+            io::Error::other("PostgreSQL test database name must be a simple identifier").into(),
+        );
+    }
     Ok(format!(
         "postgres://factory:factory@127.0.0.1:{port}/{database}"
     ))
@@ -31,17 +43,20 @@ static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
 
 #[allow(dead_code)]
 pub async fn pool() -> Result<PgPool, Box<dyn Error>> {
+    let database_url = lab_url("scarlett_pg_workflow_test")?;
     if std::env::var("SCARLETT_PG_WORKFLOW_DISPOSABLE_DB").as_deref() != Ok("yes")
-        || std::env::var("SCARLETT_PG_WORKFLOW_TEST_URL").as_deref() != Ok(LAB_DATABASE)
+        || std::env::var("SCARLETT_PG_WORKFLOW_TEST_URL").as_deref() != Ok(database_url.as_str())
     {
         return Err(
             io::Error::other("workflow tests require the disposable PostgreSQL lab").into(),
         );
     }
-    Ok(PgPoolOptions::new()
+    let pool = PgPoolOptions::new()
         .max_connections(4)
-        .connect(LAB_DATABASE)
-        .await?)
+        .connect(&database_url)
+        .await?;
+    scarlett_runtime::pg::workflow_schema::initialize_workflow_schema_in(&pool, "public").await?;
+    Ok(pool)
 }
 
 #[allow(dead_code)]

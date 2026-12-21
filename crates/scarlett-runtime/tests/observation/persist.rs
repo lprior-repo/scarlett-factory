@@ -20,7 +20,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 const LAB_MARKER_URL: &str = "postgres://factory:factory@127.0.0.1:54339/scarlett_pg_workflow_test";
 const ADMIN_URL: &str = "postgres://factory:factory@127.0.0.1:54339/postgres";
 const SCHEMA: &str = r#"
-CREATE TABLE public.mastra_threads (
+CREATE TABLE public.scarlett_threads (
     id text NOT NULL PRIMARY KEY,
     "resourceId" text NOT NULL,
     title text,
@@ -171,7 +171,7 @@ where
 async fn persist_thread_writes_the_planned_title_and_metadata() -> TestResult {
     with_database(|pool| async move {
         sqlx::query(
-            r#"INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
+            r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
                VALUES ('thread-persist', 'resource-persist', 'Old', '{"titlePinned": false, "keep": 1}',
                        now(), now())"#,
         )
@@ -205,11 +205,11 @@ async fn persist_thread_writes_the_planned_title_and_metadata() -> TestResult {
         assert_eq!(persisted.thread.updated_at_ms, 9_000);
         assert_eq!(persisted.thread.metadata["keep"], json!(1));
         assert_eq!(
-            persisted.thread.metadata["mastra"]["om"]["extracted"],
+            persisted.thread.metadata["scarlett"]["om"]["extracted"],
             json!({ "topic": "rust" })
         );
         assert_eq!(
-            persisted.thread.metadata["mastra"]["om"]["lastObservedMessageCursor"],
+            persisted.thread.metadata["scarlett"]["om"]["lastObservedMessageCursor"],
             json!({ "createdAt": "1970-01-01T00:00:02.000Z", "id": "m2" })
         );
         Ok(())

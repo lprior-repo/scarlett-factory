@@ -16,8 +16,38 @@ async fn controller_resource_switch_reads_back_and_stays_session_scoped() -> Tes
     .bind(RESOURCE_SESSION)
     .execute(&fx.pool)
     .await?;
+    let historical_resource = "00000000-0000-4000-8000-00000000c102";
     sqlx::query(
-        r#"INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ") VALUES ('mounted-controllerresources-forked-thread', 'mounted-forked-resource', 'Forked thread', '{"forkedSubagent":true}'::jsonb, now(), now(), now(), now())"#,
+        "INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Historical resource', now(), now())",
+    )
+    .bind(historical_resource)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ") VALUES ('mounted-controllerresources-historical-thread', '00000000-0000-4000-8000-00000000c102', 'Historical thread', '{}'::jsonb, now(), now(), now(), now())"#,
+    )
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query("DELETE FROM factory_projects WHERE id = $1::uuid")
+    .bind(historical_resource)
+    .execute(&fx.pool)
+    .await?;
+    let historical_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM scarlett_threads WHERE id = 'mounted-controllerresources-historical-thread'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(
+        historical_count, 1,
+        "project deletion preserves historical threads"
+    );
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ") VALUES ('mounted-controllerresources-forked-thread', 'mounted-forked-resource', 'Forked thread', '{"forkedSubagent":true}'::jsonb, now(), now(), now(), now())"#,
+    )
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ") VALUES ('mounted-controllerresources-unreachable-thread', '00000000-0000-4000-8000-00000000c102', 'Unreachable thread', '{}'::jsonb, now(), now(), now(), now())"#,
     )
     .execute(&fx.pool)
     .await?;
@@ -101,6 +131,12 @@ async fn controller_resource_switch_reads_back_and_stays_session_scoped() -> Tes
         !resource_ids
             .iter()
             .any(|id| id == "mounted-forked-resource"),
+        "{resources}"
+    );
+    assert!(
+        !resource_ids
+            .iter()
+            .any(|id| id == "00000000-0000-4000-8000-00000000c102"),
         "{resources}"
     );
     assert!(
@@ -218,7 +254,7 @@ async fn controller_permission_updates_read_back_and_do_not_leak_between_session
     );
 
     let stored_thread_rules: Value = sqlx::query_scalar(
-        "SELECT metadata->'permissionRules' FROM mastra_threads WHERE id = $1 AND \"resourceId\" = 'local'",
+        "SELECT metadata->'permissionRules' FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = 'local'",
     )
     .bind("mounted-controllerresources-permissions-thread-a")
     .fetch_one(&fx.pool)

@@ -183,6 +183,7 @@ async fn ordered_appends_keep_the_first_step_slot_and_apply_guards() -> Result<(
         .await?
         .ok_or("expected header")?;
     assert_eq!(updated["resourceId"], json!("owner-resource"));
+    assert_eq!(updated["threadId"], json!("original-thread"));
     assert_eq!(updated["header"], Value::Object(header));
     Ok(())
 }

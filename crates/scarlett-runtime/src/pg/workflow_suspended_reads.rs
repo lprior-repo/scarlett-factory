@@ -79,7 +79,7 @@ impl Projection {
 }
 
 const CANDIDATE_FILTER: &str = r#"
-FROM public.mastra_workflow_runs
+FROM public.scarlett_workflow_runs
 WHERE workflow_name = ANY($1::text[]) AND status = 'suspended'
   AND NULLIF("threadId", '') IS NOT NULL
   AND ($2::text IS NULL OR run_id = $2)
@@ -103,7 +103,7 @@ fn candidate_sql(projection: Projection) -> String {
             SELECT count(*) AS rows FROM picked
         ), projected AS MATERIALIZED (
             SELECT picked.*, {metadata} AS metadata
-            FROM picked JOIN public.mastra_workflow_runs r USING (workflow_name, run_id)
+            FROM picked JOIN public.scarlett_workflow_runs r USING (workflow_name, run_id)
             WHERE (SELECT rows FROM picked_count) < $8
         ), sized AS MATERIALIZED (
             SELECT COALESCE(sum(octet_length(workflow_name)::bigint + octet_length(run_id)
@@ -190,14 +190,14 @@ impl StepBudget {
     ) -> Result<(), SuspendedWorkflowReadError> {
         let (entries, bytes): (i64, i64) = sqlx::query_as(r#"
             WITH ids AS MATERIALIZED (
-                SELECT seq FROM public.mastra_workflow_run_entries
+                SELECT seq FROM public.scarlett_workflow_run_entries
                 WHERE (workflow_name, run_id) = ($1, $2) AND kind IN ('step', 'step-patch')
                 LIMIT ($3::bigint + 1)
             )
             SELECT count(*), COALESCE(sum(COALESCE(octet_length(e.step_id), 0)::bigint +
                     COALESCE(CASE WHEN pg_column_size(e.payload) > $4::bigint THEN pg_column_size(e.payload)
                                   ELSE octet_length(e.payload::text) END, 0)), 0)::bigint
-            FROM ids JOIN public.mastra_workflow_run_entries e
+            FROM ids JOIN public.scarlett_workflow_run_entries e
                 ON (e.workflow_name, e.run_id, e.seq) = ($1, $2, ids.seq)
         "#)
         .bind(workflow).bind(run).bind(self.entries).bind(self.bytes)
@@ -283,7 +283,7 @@ async fn read_snapshot(
         }
         Projection::Metadata => {
             let sql = format!(
-                "SELECT {ALL_STEP_ENTRIES} FROM public.mastra_workflow_runs r \
+                "SELECT {ALL_STEP_ENTRIES} FROM public.scarlett_workflow_runs r \
                  WHERE (r.workflow_name, r.run_id) = ($1, $2)"
             );
             let mut budget = StepBudget {

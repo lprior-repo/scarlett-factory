@@ -2,14 +2,14 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::time::timeout;
 use tower::ServiceExt;
 
-use crate::units::{self, factory_mastra_api_agent_controller::test_support::storage_at};
+use crate::units::{self, factory_scarlett_api_agent_controller::test_support::storage_at};
 
 const PROJECT: &str = "74000000-0000-4000-8000-000000000001";
 const CARD: &str = "74000000-0000-4000-8000-000000000002";
@@ -191,6 +191,180 @@ async fn ordinary_patch_projects_closed_review_without_consulting_legacy_placeme
     assert_eq!(card["metadata"]["owned"], true);
     assert_eq!(state(&pool).await?, (Some("work".into()), None, 4, 1));
     guard.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_patch_bump_failure_returns_500_without_mutating_then_retry_succeeds()
+-> TestResult {
+    let (_db, router, pool) = fixture().await?;
+    sqlx::query(
+        "CREATE FUNCTION scarlett_fail_patch_board_bump() RETURNS trigger AS $$ \
+         BEGIN RAISE EXCEPTION 'board version bump unavailable'; END $$ LANGUAGE plpgsql",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "CREATE TRIGGER fail_patch_board_bump BEFORE INSERT OR UPDATE ON factory_board_versions \
+         FOR EACH ROW EXECUTE FUNCTION scarlett_fail_patch_board_bump()",
+    )
+    .execute(&pool)
+    .await?;
+    let before: (String, i32, i32, String, i64) = sqlx::query_as(
+        "SELECT w.title, b.revision, w.revision,
+                (SELECT v.version FROM factory_board_versions v
+                 WHERE v.org_id = b.org_id AND v.factory_project_id = b.factory_project_id),
+                (SELECT count(*) FROM audit_events a
+                 WHERE a.org_id = b.org_id AND a.factory_project_id = b.factory_project_id
+                   AND a.action = 'factory.work_item.updated')
+         FROM factory_board_items b
+         JOIN factory_work_items w ON w.id::text = b.work_item_id
+         WHERE b.id = $1::uuid AND b.factory_project_id = $2",
+    )
+    .bind(CARD)
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+
+    let (status, payload) = edit(&router, CARD, "3:1", json!({"title":"Failed patch"})).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(payload["error"], "Internal Server Error");
+    let after_failure: (String, i32, i32, String, i64) = sqlx::query_as(
+        "SELECT w.title, b.revision, w.revision,
+                (SELECT v.version FROM factory_board_versions v
+                 WHERE v.org_id = b.org_id AND v.factory_project_id = b.factory_project_id),
+                (SELECT count(*) FROM audit_events a
+                 WHERE a.org_id = b.org_id AND a.factory_project_id = b.factory_project_id
+                   AND a.action = 'factory.work_item.updated')
+         FROM factory_board_items b
+         JOIN factory_work_items w ON w.id::text = b.work_item_id
+         WHERE b.id = $1::uuid AND b.factory_project_id = $2",
+    )
+    .bind(CARD)
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(after_failure, before);
+
+    let audit_rows_after_failure: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events
+         WHERE org_id = 'local' AND factory_project_id = $1
+           AND action = 'factory.work_item.updated'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(audit_rows_after_failure, before.4);
+
+    sqlx::query("DROP TRIGGER fail_patch_board_bump ON factory_board_versions")
+        .execute(&pool)
+        .await?;
+    sqlx::query("DROP FUNCTION scarlett_fail_patch_board_bump()")
+        .execute(&pool)
+        .await?;
+    let (status, payload) = edit(&router, CARD, "3:1", json!({"title":"Retried patch"})).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(payload["workItem"]["title"], "Retried patch");
+    let after_retry: (String, i32, i32, String, i64) = sqlx::query_as(
+        "SELECT w.title, b.revision, w.revision,
+                (SELECT v.version FROM factory_board_versions v
+                 WHERE v.org_id = b.org_id AND v.factory_project_id = b.factory_project_id),
+                (SELECT count(*) FROM audit_events a
+                 WHERE a.org_id = b.org_id AND a.factory_project_id = b.factory_project_id
+                   AND a.action = 'factory.work_item.updated')
+         FROM factory_board_items b
+         JOIN factory_work_items w ON w.id::text = b.work_item_id
+         WHERE b.id = $1::uuid AND b.factory_project_id = $2",
+    )
+    .bind(CARD)
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(after_retry.0, "Retried patch");
+    assert_eq!((after_retry.1, after_retry.2), (4, 2));
+    assert_ne!(after_retry.3, before.3);
+    assert_eq!(after_retry.4, before.4 + 1);
+    let metadata: serde_json::Value = sqlx::query_scalar(
+        "SELECT metadata FROM audit_events
+         WHERE org_id = 'local' AND factory_project_id = $1
+           AND action = 'factory.work_item.updated'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(metadata["fields"], json!(["title"]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_patch_audit_failure_rolls_back_mutation_and_retry_records_audit()
+-> TestResult {
+    let (_db, router, pool) = fixture().await?;
+    sqlx::query(
+        "CREATE FUNCTION scarlett_fail_patch_audit() RETURNS trigger AS $$ \
+         BEGIN RAISE EXCEPTION 'audit write unavailable'; END $$ LANGUAGE plpgsql",
+    )
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "CREATE TRIGGER fail_patch_audit BEFORE INSERT ON audit_events \
+         FOR EACH ROW EXECUTE FUNCTION scarlett_fail_patch_audit()",
+    )
+    .execute(&pool)
+    .await?;
+    let before = state(&pool).await?;
+    let title_before: String = sqlx::query_scalar(
+        "SELECT w.title FROM factory_work_items w
+         JOIN factory_board_items b ON b.work_item_id = w.id::text
+         WHERE b.id::text = $1 AND b.factory_project_id = $2",
+    )
+    .bind(CARD)
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+
+    let (status, payload) = edit(&router, CARD, "3:1", json!({"title":"Audit fails"})).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(payload["error"], "Internal Server Error");
+    assert_eq!(state(&pool).await?, before);
+    let title_after_failure: String = sqlx::query_scalar(
+        "SELECT w.title FROM factory_work_items w
+         JOIN factory_board_items b ON b.work_item_id = w.id::text
+         WHERE b.id::text = $1 AND b.factory_project_id = $2",
+    )
+    .bind(CARD)
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(title_after_failure, title_before);
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events WHERE org_id = 'local' AND factory_project_id = $1 \
+         AND action = 'factory.work_item.updated'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(audit_count, 0);
+
+    sqlx::query("DROP TRIGGER fail_patch_audit ON audit_events")
+        .execute(&pool)
+        .await?;
+    sqlx::query("DROP FUNCTION scarlett_fail_patch_audit()")
+        .execute(&pool)
+        .await?;
+    let (status, payload) = edit(&router, CARD, "3:1", json!({"title":"Audited retry"})).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(payload["workItem"]["title"], "Audited retry");
+    let (board, parent, card_revision, work_revision) = state(&pool).await?;
+    assert_eq!((board, parent, card_revision, work_revision), (None, None, 4, 2));
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events WHERE org_id = 'local' AND factory_project_id = $1 \
+         AND action = 'factory.work_item.updated'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(audit_count, 1);
     Ok(())
 }
 

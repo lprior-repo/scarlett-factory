@@ -74,8 +74,8 @@ pub(super) fn resolve_local_root(cwd: &Path) -> Option<PathBuf> {
         None
     };
     [
-        Some(cwd.join("src/mastra/factory-skills")),
-        Some(cwd.join("src/mastra/public/factory-skills")),
+        Some(cwd.join("src/scarlett/factory-skills")),
+        Some(cwd.join("src/scarlett/public/factory-skills")),
         public_parent,
         Some(cwd.join("public/factory-skills")),
         Some(cwd.join("factory-skills")),

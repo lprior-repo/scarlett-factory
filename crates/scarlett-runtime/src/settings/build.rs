@@ -152,10 +152,6 @@ pub(crate) fn build_doc(
             _ => Value::Null,
         },
     );
-    doc.insert(
-        "memoryGateway".into(),
-        object_or_empty(js::field(r, "memoryGateway")),
-    );
     match sections::parse_lsp_setting(js::field(r, "lsp")) {
         Some(v) => doc.insert("lsp".into(), v),
         None => doc.shift_remove("lsp"),

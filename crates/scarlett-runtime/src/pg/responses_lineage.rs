@@ -1,7 +1,7 @@
 use sqlx::{Acquire, Postgres, Transaction};
 use thiserror::Error;
 
-use crate::pg::mastra_memory::{MemoryError, NewMessage, append_turn_in};
+use crate::pg::scarlett_memory::{MemoryError, NewMessage, append_turn_in};
 
 #[derive(Debug, Error)]
 pub enum LineageError {
@@ -36,24 +36,24 @@ pub struct NewResponse<'a> {
 }
 
 const FIND_CONVERSATION: &str =
-    "SELECT conversation_id, incarnation FROM public.mastra_responses WHERE response_id = $1";
+    "SELECT conversation_id, incarnation FROM public.scarlett_responses WHERE response_id = $1";
 const LOCK_CONVERSATION: &str =
-    r#"SELECT "resourceId" FROM public.mastra_threads WHERE id = $1 FOR UPDATE"#;
-const LOCK_TURN: &str = "SELECT 1 FROM public.mastra_messages m
-    JOIN public.mastra_response_members owned ON owned.message_id = m.id
-    JOIN public.mastra_responses r ON r.response_id = owned.response_id
+    r#"SELECT "resourceId" FROM public.scarlett_threads WHERE id = $1 FOR UPDATE"#;
+const LOCK_TURN: &str = "SELECT 1 FROM public.scarlett_messages m
+    JOIN public.scarlett_response_members owned ON owned.message_id = m.id
+    JOIN public.scarlett_responses r ON r.response_id = owned.response_id
     WHERE r.response_id = $1 AND r.incarnation = $2 AND m.thread_id = r.conversation_id
     ORDER BY m.id FOR UPDATE OF m NOWAIT";
 
 const READ: &str = r#"SELECT r.response_id, r.conversation_id, t."resourceId", r.agent_id,
     r.previous_response_id, r.incarnation, r.previous_incarnation, r.member_count
-    FROM public.mastra_responses r
-    JOIN public.mastra_threads t ON t.id = r.conversation_id
-    JOIN public.mastra_response_members m ON m.message_id = r.response_id AND m.response_id = r.response_id
+    FROM public.scarlett_responses r
+    JOIN public.scarlett_threads t ON t.id = r.conversation_id
+    JOIN public.scarlett_response_members m ON m.message_id = r.response_id AND m.response_id = r.response_id
     WHERE r.response_id = $1"#;
 
 pub async fn ensure_schema_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('mastra_responses_schema', 0))")
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('scarlett_responses_schema', 0))")
         .execute(&mut **tx)
         .await?;
     let (occupied, complete) = response_schema_state(tx).await?;
@@ -62,11 +62,11 @@ pub async fn ensure_schema_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), 
     }
     if occupied {
         return Err(sqlx::Error::Protocol(
-            "partial mastra responses schema installation detected".to_owned(),
+            "partial scarlett responses schema installation detected".to_owned(),
         ));
     }
     sqlx::query(
-        "LOCK TABLE public.mastra_threads, public.mastra_messages IN SHARE ROW EXCLUSIVE MODE",
+        "LOCK TABLE public.scarlett_threads, public.scarlett_messages IN SHARE ROW EXCLUSIVE MODE",
     )
     .execute(&mut **tx)
     .await?;
@@ -79,41 +79,41 @@ async fn response_schema_state(
 ) -> Result<(bool, bool), sqlx::Error> {
     sqlx::query_as(
         r#"SELECT
-            to_regclass('public.mastra_responses') IS NOT NULL
-                OR to_regclass('public.mastra_response_members') IS NOT NULL
-                OR to_regclass('public.mastra_responses_conversation_idx') IS NOT NULL
-                OR to_regprocedure('public.mastra_retire_response_membership()') IS NOT NULL
+            to_regclass('public.scarlett_responses') IS NOT NULL
+                OR to_regclass('public.scarlett_response_members') IS NOT NULL
+                OR to_regclass('public.scarlett_responses_conversation_idx') IS NOT NULL
+                OR to_regprocedure('public.scarlett_retire_response_membership()') IS NOT NULL
                 OR EXISTS (
                     SELECT 1 FROM pg_trigger
-                    WHERE tgrelid = to_regclass('public.mastra_messages')
-                      AND tgname = 'mastra_retire_response_membership'
+                    WHERE tgrelid = to_regclass('public.scarlett_messages')
+                      AND tgname = 'scarlett_retire_response_membership'
                       AND NOT tgisinternal
                 ),
             EXISTS (
                 SELECT 1 FROM pg_class c
                 JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE n.nspname = 'public' AND c.relname = 'mastra_responses' AND c.relkind = 'r'
+                WHERE n.nspname = 'public' AND c.relname = 'scarlett_responses' AND c.relkind = 'r'
             )
             AND EXISTS (
                 SELECT 1 FROM pg_class c
                 JOIN pg_namespace n ON n.oid = c.relnamespace
-                WHERE n.nspname = 'public' AND c.relname = 'mastra_response_members' AND c.relkind = 'r'
+                WHERE n.nspname = 'public' AND c.relname = 'scarlett_response_members' AND c.relkind = 'r'
             )
             AND EXISTS (
                 SELECT 1 FROM pg_class idx
                 JOIN pg_namespace n ON n.oid = idx.relnamespace
                 JOIN pg_index i ON i.indexrelid = idx.oid
                 WHERE n.nspname = 'public'
-                  AND idx.relname = 'mastra_responses_conversation_idx'
+                  AND idx.relname = 'scarlett_responses_conversation_idx'
                   AND idx.relkind = 'i'
-                  AND i.indrelid = to_regclass('public.mastra_responses')
+                  AND i.indrelid = to_regclass('public.scarlett_responses')
             )
-            AND to_regprocedure('public.mastra_retire_response_membership()') IS NOT NULL
+            AND to_regprocedure('public.scarlett_retire_response_membership()') IS NOT NULL
             AND EXISTS (
                 SELECT 1 FROM pg_trigger t
-                WHERE t.tgrelid = to_regclass('public.mastra_messages')
-                  AND t.tgname = 'mastra_retire_response_membership'
-                  AND t.tgfoid = to_regprocedure('public.mastra_retire_response_membership()')
+                WHERE t.tgrelid = to_regclass('public.scarlett_messages')
+                  AND t.tgname = 'scarlett_retire_response_membership'
+                  AND t.tgfoid = to_regprocedure('public.scarlett_retire_response_membership()')
                   AND NOT t.tgisinternal
                   AND t.tgenabled IN ('O', 'A')
             )"#,
@@ -233,9 +233,9 @@ pub async fn content_in(
 ) -> Result<String, LineageError> {
     let content: Option<Option<String>> = sqlx::query_scalar(
         r#"SELECT CASE WHEN octet_length(m.content) <= $4::bigint THEN m.content END
-           FROM public.mastra_response_members m
-           JOIN public.mastra_responses r USING (response_id)
-           JOIN public.mastra_threads t ON t.id = r.conversation_id
+           FROM public.scarlett_response_members m
+           JOIN public.scarlett_responses r USING (response_id)
+           JOIN public.scarlett_threads t ON t.id = r.conversation_id
            WHERE m.message_id = $1 AND r.response_id = $1
              AND r.incarnation = $2 AND t."resourceId" = $3"#,
     )
@@ -262,9 +262,9 @@ pub async fn turn_in(
     }
     let rows: Vec<(String, Option<String>)> = sqlx::query_as(
         r#"WITH turn AS (
-               SELECT m.ordinal, m.role, m.content FROM public.mastra_response_members m
-               JOIN public.mastra_responses r USING (response_id)
-               JOIN public.mastra_threads t ON t.id = r.conversation_id
+               SELECT m.ordinal, m.role, m.content FROM public.scarlett_response_members m
+               JOIN public.scarlett_responses r USING (response_id)
+               JOIN public.scarlett_threads t ON t.id = r.conversation_id
                WHERE r.response_id = $1 AND r.incarnation = $2 AND t."resourceId" = $3
                ORDER BY m.ordinal LIMIT $4
            )
@@ -310,7 +310,7 @@ pub async fn append_in(
     validate_scope(&mut tx, new, assistant).await?;
     append_turn_in(&mut tx, messages, None).await?;
     sqlx::query(
-        "INSERT INTO public.mastra_responses
+        "INSERT INTO public.scarlett_responses
          (response_id, conversation_id, agent_id, previous_response_id, previous_incarnation, member_count)
          VALUES ($1, $2, $3, $4, $5, $6)",
     )
@@ -354,7 +354,7 @@ pub async fn check_turn_in(
 ) -> Result<(), LineageError> {
     lock_expected(tx, response).await?;
     let complete = sqlx::query_scalar::<_, bool>(
-        "SELECT count(*) = $2::bigint FROM public.mastra_response_members WHERE response_id = $1",
+        "SELECT count(*) = $2::bigint FROM public.scarlett_response_members WHERE response_id = $1",
     )
     .bind(&response.response_id)
     .bind(i64::from(response.member_count))
@@ -376,7 +376,7 @@ async fn lock_expected(
     }
     lock_members(tx, &response.response_id, response.incarnation).await?;
     let current: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM public.mastra_responses
+        "SELECT EXISTS (SELECT 1 FROM public.scarlett_responses
          WHERE response_id = $1 AND incarnation = $2 AND conversation_id = $3 AND agent_id = $4)",
     )
     .bind(&response.response_id)
@@ -398,10 +398,10 @@ async fn insert_members(
 ) -> Result<(), LineageError> {
     let ids: Vec<_> = messages.iter().map(|m| m.id).collect();
     let written = sqlx::query(
-        r#"INSERT INTO public.mastra_response_members (message_id, response_id, ordinal, role, content)
+        r#"INSERT INTO public.scarlett_response_members (message_id, response_id, ordinal, role, content)
            SELECT m.id, $1, members.ordinal::integer, m.role, m.content
            FROM unnest($2::text[]) WITH ORDINALITY members(id, ordinal)
-           JOIN public.mastra_messages m USING (id)
+           JOIN public.scarlett_messages m USING (id)
            WHERE m.thread_id = $3 AND m."resourceId" = $4
              AND (m.id <> $1 OR m.role = 'assistant')"#,
     )
@@ -422,7 +422,7 @@ pub async fn delete_in(
     response: &StoredResponse,
 ) -> Result<(), LineageError> {
     lock_expected(tx, response).await?;
-    sqlx::query("DELETE FROM public.mastra_messages WHERE id = $1 AND thread_id = $2")
+    sqlx::query("DELETE FROM public.scarlett_messages WHERE id = $1 AND thread_id = $2")
         .bind(&response.response_id)
         .bind(&response.conversation_id)
         .execute(&mut **tx)

@@ -1032,13 +1032,13 @@ fn run_native_lab(binary: &Path, case_set: &str) -> Result<Value> {
 
     run_psql(
         &db_psql,
-        "INSERT INTO mastra_threads (id,\"resourceId\",title,metadata,\"createdAt\",\"updatedAt\") \
+        "INSERT INTO scarlett_threads (id,\"resourceId\",title,metadata,\"createdAt\",\"updatedAt\") \
          VALUES ('lifecycle-foreign-thread','foreign-synthetic','Private synthetic','{}',now(),now());\n",
     )?;
     if case_set == "model-selection" {
         run_psql(
             &db_psql,
-            "INSERT INTO mastra_threads (id,\"resourceId\",title,metadata,\"createdAt\",\"updatedAt\") \
+            "INSERT INTO scarlett_threads (id,\"resourceId\",title,metadata,\"createdAt\",\"updatedAt\") \
              VALUES ('lifecycle-model-cold','local','Cold model selection',\
              '{\"currentModeId\":\"build\",\"currentModelId\":\"synthetic/before\",\"modelPersistenceVersion\":2,\"thinkingLevel\":\"low\",\"customTag\":\"untouched\"}',\
              now() - interval '1 day',now() - interval '1 day');\n",
@@ -1047,11 +1047,11 @@ fn run_native_lab(binary: &Path, case_set: &str) -> Result<Value> {
     if case_set == "streams" {
         run_psql(
             &db_psql,
-            "INSERT INTO mastra_threads (id,\"resourceId\",title,metadata,\"createdAt\",\"updatedAt\") \
+            "INSERT INTO scarlett_threads (id,\"resourceId\",title,metadata,\"createdAt\",\"updatedAt\") \
              VALUES \
              ('lifecycle-recovery','local','Owned synthetic','{}',now(),now()), \
              ('lifecycle-retained','local','Retained progress synthetic','{\"tokenUsage\":{\"promptTokens\":9,\"completionTokens\":3,\"totalTokens\":12}}',now(),now());\n\
-             INSERT INTO mastra_observational_memory \
+             INSERT INTO scarlett_observational_memory \
              (id,\"lookupKey\",scope,\"resourceId\",\"threadId\",\"activeObservations\",\"originType\",config,\
              \"generationCount\",\"pendingMessageTokens\",\"totalTokensObserved\",\"observationTokenCount\",\"isObserving\",\
              \"isReflecting\",\"bufferedObservationChunks\",\"bufferedReflection\",\"bufferedReflectionTokens\",\
@@ -1080,7 +1080,7 @@ fn run_native_lab(binary: &Path, case_set: &str) -> Result<Value> {
     let rows_json = run_psql(
         &db_psql,
         "SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\",'title',title,'metadata',metadata) ORDER BY id),'[]'::json) \
-         FROM mastra_threads WHERE id LIKE 'lifecycle-%';\n",
+         FROM scarlett_threads WHERE id LIKE 'lifecycle-%';\n",
     )?;
     let threads: Value = serde_json::from_str(rows_json.trim()).context("parse threads json")?;
     Ok(json!({

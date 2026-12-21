@@ -11,7 +11,7 @@ use super::trace_changes;
 
 type TestResult<T> = Result<T, Box<dyn Error>>;
 
-const SEED_ROOTS: &str = r#"INSERT INTO public.mastra_ai_spans
+const SEED_ROOTS: &str = r#"INSERT INTO public.scarlett_ai_spans
     ("traceId", "spanId", "parentSpanId", name, "spanType", "isEvent", "startedAt", "createdAt")
     VALUES ('later', 'root', NULL, 'root', 'agent_run', false, '2026-01-02', '2026-01-02'),
            ('earlier', 'root', NULL, 'root', 'agent_run', false, '2026-01-01', '2026-01-01'),
@@ -114,7 +114,7 @@ async fn concurrent_install(db: &ReplayDb, pool: &PgPool) -> TestResult<()> {
         },
         async {
             reader_go.await?;
-            sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS SHARE MODE")
+            sqlx::query("LOCK TABLE public.scarlett_ai_spans IN ACCESS SHARE MODE")
                 .execute(&mut *reader)
                 .await?;
             signal(reader_has_lock)?;
@@ -147,7 +147,7 @@ async fn concurrent_trace_installers_seed_once_without_second_writer_lock() -> T
     .fetch_all(&pool)
     .await?;
     assert_eq!(versions, [1, 2]);
-    sqlx::query("UPDATE public.mastra_ai_spans SET name='updated' WHERE \"traceId\"='later' AND \"spanId\"='root'")
+    sqlx::query("UPDATE public.scarlett_ai_spans SET name='updated' WHERE \"traceId\"='later' AND \"spanId\"='root'")
         .execute(&pool)
         .await?;
     let after: Vec<(String, String, bool)> = sqlx::query_as(markers).fetch_all(&pool).await?;
@@ -165,7 +165,7 @@ async fn trace_install_refuses_partial_restore_while_waiting_for_the_base_lock()
         .await?;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     let mut restore = pool.begin().await?;
-    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE public.scarlett_ai_spans IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *restore)
         .await?;
     let restore_pid = sqlx::query_scalar("SELECT pg_backend_pid()")

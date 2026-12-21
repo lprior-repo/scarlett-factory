@@ -33,7 +33,7 @@ fn window() -> Value {
 
 async fn seed(pool: &sqlx::PgPool, entries: Value) -> TestResult<()> {
     sqlx::query(r#"
-        INSERT INTO public.mastra_ai_spans
+        INSERT INTO public.scarlett_ai_spans
             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt",
              "parentSpanId","organizationId","userId",environment,"serviceName","threadId",
              "timeToFirstTokenMs","timeToFirstChunkMs",error,metadata,tags,"source")
@@ -112,7 +112,7 @@ async fn aggregate_spans_counts_span_usage_per_span_and_applies_cost_rules() -> 
         "i1",
         "usage",
         "call",
-        "mastra_model_total_input_tokens",
+        "scarlett_model_total_input_tokens",
         10.0,
         0,
     )
@@ -123,7 +123,7 @@ async fn aggregate_spans_counts_span_usage_per_span_and_applies_cost_rules() -> 
         "o1",
         "usage",
         "call",
-        "mastra_model_total_output_tokens",
+        "scarlett_model_total_output_tokens",
         20.0,
         0,
     )
@@ -134,7 +134,7 @@ async fn aggregate_spans_counts_span_usage_per_span_and_applies_cost_rules() -> 
         "i1",
         "usage",
         "call",
-        "mastra_model_total_input_tokens",
+        "scarlett_model_total_input_tokens",
         3.0,
         0,
     )

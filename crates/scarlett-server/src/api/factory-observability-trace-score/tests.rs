@@ -25,6 +25,7 @@ use crate::units::{
 const TRACE: &str = "trace-score-mounted";
 const SPAN: &str = "trace-score-root";
 const SCORER: &str = "trace-score-judge";
+const RETIRED_SCORER: &str = "trace-score-retired-judge";
 const SCORER_NAME: &str = "Trace score judge";
 const REASON: &str = "The trace output is supported by the input.";
 const REQUEST_LIMIT: Duration = Duration::from_secs(5);
@@ -98,7 +99,7 @@ fn answer(call: ModelCall) {
 
 async fn insert_fixture(pool: &PgPool) -> TestResult {
     sqlx::query(
-        r#"INSERT INTO public.mastra_ai_spans
+        r#"INSERT INTO public.scarlett_ai_spans
            ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt",input,output)
            VALUES ($1,$2,'Trace scoring root','agent_run',false,now(),now(),$3,$4)"#,
     )
@@ -109,7 +110,7 @@ async fn insert_fixture(pool: &PgPool) -> TestResult {
     .execute(pool)
     .await?;
     sqlx::query(
-        r#"INSERT INTO public.mastra_scorer_definitions
+        r#"INSERT INTO public.scarlett_scorer_definitions
            (id,status,"activeVersionId","authorId","organizationId","projectId","createdAt","updatedAt")
            VALUES ($1,'published',$2,'local','local',NULL,now(),now())"#,
     )
@@ -118,14 +119,35 @@ async fn insert_fixture(pool: &PgPool) -> TestResult {
     .execute(pool)
     .await?;
     sqlx::query(
-        r#"INSERT INTO public.mastra_scorer_definition_versions
+        r#"INSERT INTO public.scarlett_scorer_definition_versions
            (id,"scorerDefinitionId","versionNumber",name,type,model,instructions,"scoreRange","createdAt")
            VALUES ($1,$2,1,$3,'llm-judge',$4,$5,$6,now())"#,
     )
     .bind(format!("{SCORER}-v1"))
     .bind(SCORER)
     .bind(SCORER_NAME)
-    .bind(json!({"provider":"mastra","name":"openai/fixture-judge"}))
+    .bind(json!({"provider":"openai","name":"fixture-judge"}))
+    .bind("Judge the trace output against its recorded input.")
+    .bind(json!({"min":0.0,"max":1.0}))
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO public.scarlett_scorer_definitions
+           (id,status,"activeVersionId","authorId","organizationId","projectId","createdAt","updatedAt")
+           VALUES ($1,'published',$2,'local','local',NULL,now(),now())"#,
+    )
+    .bind(RETIRED_SCORER)
+    .bind(format!("{RETIRED_SCORER}-v1"))
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO public.scarlett_scorer_definition_versions
+           (id,"scorerDefinitionId","versionNumber",name,type,model,instructions,"scoreRange","createdAt")
+           VALUES ($1,$2,1,'Retired trace judge','llm-judge',$3,$4,$5,now())"#,
+    )
+    .bind(format!("{RETIRED_SCORER}-v1"))
+    .bind(RETIRED_SCORER)
+    .bind(json!({"provider":"scarlett","name":"openai/fixture-judge"}))
     .bind("Judge the trace output against its recorded input.")
     .bind(json!({"min":0.0,"max":1.0}))
     .execute(pool)
@@ -168,7 +190,7 @@ async fn mounted_trace_scoring_persists_real_judge_result_and_rejects_missing_sc
         json!({"status":"success","message":"Scoring started for 1 trace","traceCount":1})
     );
     let call = gateway.next().await?;
-    assert_eq!(call.body["model"], "openai/fixture-judge");
+    assert_eq!(call.body["model"], "fixture-judge");
     assert!(
         call.body["messages"][1]["content"]
             .as_str()
@@ -183,7 +205,7 @@ async fn mounted_trace_scoring_persists_real_judge_result_and_rejects_missing_sc
         loop {
             let row = sqlx::query_as::<_, (f64, String, String, String, String)>(
                 r#"SELECT score, "scorerId", "traceId", "spanId", source
-                   FROM public.mastra_scorers WHERE "traceId"=$1"#,
+                   FROM public.scarlett_scorers WHERE "traceId"=$1"#,
             )
             .bind(TRACE)
             .fetch_optional(&fixture.pool)
@@ -206,7 +228,7 @@ async fn mounted_trace_scoring_persists_real_judge_result_and_rejects_missing_sc
         )
     );
     let links: Value = sqlx::query_scalar(
-        r#"SELECT links FROM public.mastra_ai_spans WHERE "traceId"=$1 AND "spanId"=$2"#,
+        r#"SELECT links FROM public.scarlett_ai_spans WHERE "traceId"=$1 AND "spanId"=$2"#,
     )
     .bind(TRACE)
     .bind(SPAN)
@@ -218,6 +240,27 @@ async fn mounted_trace_scoring_persists_real_judge_result_and_rejects_missing_sc
     let (status, body) = post(&router, request("missing-trace-scorer")).await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"], "Scorer 'missing-trace-scorer' not found");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_trace_scoring_rejects_retired_scarlett_model_without_calling_endpoint() -> TestResult
+{
+    let fixture = fixture().await?;
+    insert_fixture(&fixture.pool).await?;
+    let mut gateway = Gateway::start().await?;
+    let router = router_for(&fixture)
+        .await?
+        .layer(axum::Extension(LocalObservabilityForTest))
+        .layer(axum::Extension(gateway.config.clone()));
+
+    let (status, body) = post(&router, request(RETIRED_SCORER)).await?;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(
+        body["error"],
+        "Scorer is not supported by the native trace scoring runtime"
+    );
+    assert!(gateway.calls.try_recv().is_err());
     Ok(())
 }
 

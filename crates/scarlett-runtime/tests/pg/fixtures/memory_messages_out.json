@@ -740,7 +740,7 @@
     "step": 9,
     "op": "saveMessages",
     "error": {
-      "id": "MASTRA_STORAGE_PG_SAVE_MESSAGES_FAILED",
+      "id": "SCARLETT_STORAGE_PG_SAVE_MESSAGES_FAILED",
       "category": "THIRD_PARTY",
       "message": "Thread nope not found"
     },
@@ -864,7 +864,7 @@
     "step": 10,
     "op": "saveMessages",
     "error": {
-      "id": "MASTRA_STORAGE_PG_SAVE_MESSAGES_FAILED",
+      "id": "SCARLETT_STORAGE_PG_SAVE_MESSAGES_FAILED",
       "category": "THIRD_PARTY",
       "message": "Thread ID is required"
     },
@@ -988,7 +988,7 @@
     "step": 11,
     "op": "saveMessages",
     "error": {
-      "id": "MASTRA_STORAGE_PG_SAVE_MESSAGES_FAILED",
+      "id": "SCARLETT_STORAGE_PG_SAVE_MESSAGES_FAILED",
       "category": "THIRD_PARTY",
       "message": "Expected to find a resourceId for message, but couldn't find one. An unexpected error has occurred."
     },
@@ -4470,7 +4470,7 @@
     "step": 32,
     "op": "listMessages",
     "error": {
-      "id": "MASTRA_STORAGE_PG_LIST_MESSAGES_INVALID_THREAD_ID",
+      "id": "SCARLETT_STORAGE_PG_LIST_MESSAGES_INVALID_THREAD_ID",
       "category": "THIRD_PARTY",
       "message": "threadId must be a non-empty string or array of non-empty strings"
     },
@@ -4604,7 +4604,7 @@
     "step": 33,
     "op": "listMessages",
     "error": {
-      "id": "MASTRA_STORAGE_PG_LIST_MESSAGES_INVALID_PAGE",
+      "id": "SCARLETT_STORAGE_PG_LIST_MESSAGES_INVALID_PAGE",
       "category": "USER",
       "message": "Page number must be non-negative"
     },
@@ -14471,7 +14471,7 @@
     "step": 74,
     "op": "updateMessages",
     "error": {
-      "message": "null value in column \"content\" of relation \"mastra_messages\" violates not-null constraint"
+      "message": "null value in column \"content\" of relation \"scarlett_messages\" violates not-null constraint"
     },
     "rows": {
       "threads": [

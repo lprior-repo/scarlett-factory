@@ -22,8 +22,8 @@ fn captured_registry_cases_preserve_scope_order_and_enablement_contracts() -> Re
     for (input, output) in inputs.iter().zip(outputs.iter()) {
         assert_eq!(input["name"], output["name"]);
         let files = &input["files"];
-        let global = validate_registry(&files["home/.mastracode/plugins/plugins.json"]);
-        let project = validate_registry(&files["project/.mastracode/plugins/plugins.json"]);
+        let global = validate_registry(&files["home/.scarlettcode/plugins/plugins.json"]);
+        let project = validate_registry(&files["project/.scarlettcode/plugins/plugins.json"]);
         let merged = merge_registries(&global, &project).map_err(|error| error.to_string())?;
         let captured = output["plugins"]
             .as_array()

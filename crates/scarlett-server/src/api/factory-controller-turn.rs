@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::http::{HeaderMap, StatusCode};
@@ -20,13 +20,16 @@ use scarlett_runtime::fleet_turn_lease::{
 use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
 use scarlett_runtime::pg::controller_turn_messages::TurnScope;
 use scarlett_runtime::pg::fleet::{DEFAULT_LEASE_MS, ReserveRequest};
-use scarlett_runtime::providers::{CompletedUsage, RigChatProvider};
+use scarlett_runtime::providers::{CompletedUsage, PartialUsage, RigChatProvider};
 use scarlett_runtime::sandbox::AllowedRoots;
 use scarlett_runtime::turn::FactoryError;
 use scarlett_runtime::turn::approval_park::{ApprovalHub, Field, GateScope, ParkingApprovalGate};
+use scarlett_runtime::turn::controller_chat::{CancelFlag, ChatProvider, ChatReply};
 use scarlett_runtime::turn::controller_turn::{
-    Clock, IdSource, RowSink, ToolRunner, TurnConfig, TurnDeps, send_role_streaming, send_streaming,
+    Clock, IdSource, RequestBudget, RowSink, ToolRunner, TurnConfig, TurnDeps, send_role_streaming,
+    send_streaming,
 };
+use scarlett_runtime::turn::provider_endpoint::WireEndpoint;
 use scarlett_runtime::turn::role_config::{AgentRole, RoleModelConfig};
 use scarlett_runtime::turn::sandbox_tool_runner::{
     CancelHandle, RUN_CARGO_CHECK, RUN_CARGO_TEST, SandboxToolRunner,
@@ -148,12 +151,22 @@ pub(in crate::units) struct TurnMeter {
     cost: Option<f64>,
     unpriced: bool,
     completions: Vec<CompletedUsage>,
+    interrupted_completions: Vec<PartialUsage>,
     completion_overflow: bool,
+    interrupted_completion_overflow: bool,
 }
 
 impl TurnMeter {
+    fn record_interrupted_completion(&mut self, usage: scarlett_runtime::providers::PartialUsage) {
+        if self.interrupted_completions.len() < MAX_METERED_COMPLETIONS {
+            self.interrupted_completions.push(usage);
+        } else {
+            self.interrupted_completion_overflow = true;
+        }
+    }
+
     fn record_completion(&mut self, usage: CompletedUsage) {
-        if self.completion_overflow() {
+        if self.completion_overflow {
             return;
         }
         if self.completions().len() < MAX_METERED_COMPLETIONS {
@@ -167,8 +180,18 @@ impl TurnMeter {
         &self.completions
     }
 
+    pub(in crate::units) fn interrupted_completions(
+        &self,
+    ) -> &[scarlett_runtime::providers::PartialUsage] {
+        &self.interrupted_completions
+    }
+
     pub(in crate::units) fn completion_overflow(&self) -> bool {
         self.completion_overflow
+    }
+
+    pub(in crate::units) fn interrupted_completion_overflow(&self) -> bool {
+        self.interrupted_completion_overflow
     }
 
     pub(in crate::units) fn add(&mut self, usage: &Value) {
@@ -204,7 +227,57 @@ const MAX_STEPS: usize = 12;
 const MAX_METERED_COMPLETIONS: usize = MAX_STEPS;
 const TURN_TIMEOUT: Duration = Duration::from_secs(600);
 
-use crate::units::factory_mastra_api_agent_generate::{
+#[derive(Clone, PartialEq, Eq)]
+struct RouteAuthorization {
+    provider: String,
+    model: String,
+    endpoint: String,
+    scope: Option<CredentialScope>,
+    owner: Option<String>,
+}
+
+type StreamProvider = Box<dyn ChatProvider + Send + Sync>;
+type UsageObserver = Arc<dyn Fn(CompletedUsage) + Send + Sync>;
+type InterruptedUsageObserver = Arc<dyn Fn(PartialUsage) + Send + Sync>;
+type RouteResolver =
+    dyn Fn(&RouteAuthorization) -> Result<StreamProvider, FactoryError> + Send + Sync;
+
+struct ReauthorizingProvider {
+    route: RouteAuthorization,
+    resolve: Box<RouteResolver>,
+}
+
+impl ReauthorizingProvider {
+    fn new(route: RouteAuthorization, resolve: Box<RouteResolver>) -> Self {
+        Self { route, resolve }
+    }
+}
+
+impl ChatProvider for ReauthorizingProvider {
+    fn stream(&self, body: &Value, cancel: &CancelFlag) -> Result<ChatReply, FactoryError> {
+        (self.resolve)(&self.route)?.stream(body, cancel)
+    }
+}
+
+fn observed_provider(
+    client: RigChatProvider,
+    provider: &str,
+    observer: Option<UsageObserver>,
+    interrupted: Option<InterruptedUsageObserver>,
+) -> StreamProvider {
+    let client = match observer {
+        Some(observer) => client.observe_completions(provider, move |usage| observer(usage)),
+        None => client,
+    };
+    match interrupted {
+        Some(interrupted) => Box::new(
+            client.observe_interrupted_completions(provider, move |usage| interrupted(usage)),
+        ),
+        None => Box::new(client),
+    }
+}
+
+use crate::units::factory_scarlett_api_agent_generate::{
     RESERVED_QUEUE_THREAD_ERROR, queue_reserved,
 };
 
@@ -268,6 +341,18 @@ impl<S: RowSink, N: FnMut()> RowSink for TurnRowSink<S, N> {
         (self.notify)();
         Ok(())
     }
+
+    // The request budget is durable only if it reaches the storage sink; the
+    // trait's default would silently debit a per-process counter instead.
+    fn reserve_request(
+        &mut self,
+        logical_turn_id: &str,
+        current: RequestBudget,
+        request_tokens: usize,
+    ) -> Result<Option<RequestBudget>, FactoryError> {
+        self.inner
+            .reserve_request(logical_turn_id, current, request_tokens)
+    }
 }
 
 fn persisted_error_id(row: &Value) -> Option<&str> {
@@ -287,6 +372,7 @@ fn attach_persisted_error(event: &mut Value, saved_error: &SavedError) {
     }
 }
 
+#[derive(Clone)]
 pub struct TurnRuntime {
     pool: PgPool,
     fleet_config: Option<Arc<FleetConfig>>,
@@ -297,6 +383,136 @@ pub struct TurnRuntime {
     instructions: String,
     sandbox: Option<AllowedRoots>,
     live_runs: Arc<LiveRunRegistry>,
+    cancellations: Arc<TurnCancellationRegistry>,
+}
+
+#[derive(Default)]
+struct TurnCancellationRegistry {
+    sessions: Mutex<
+        std::collections::HashMap<
+            String,
+            std::collections::HashMap<String, std::collections::BTreeMap<u64, TurnCancellation>>,
+        >,
+    >,
+    next_id: AtomicU64,
+}
+
+struct TurnCancellation {
+    cancel: Arc<AtomicBool>,
+    hub: Arc<ApprovalHub>,
+    thread: String,
+    run: String,
+    sandbox: Option<CancelHandle>,
+}
+
+impl TurnCancellation {
+    fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        if let Some(handle) = &self.sandbox
+            && let Err(error) = handle.cancel()
+        {
+            tracing::warn!(%error, "controller sandbox cancellation failed");
+        }
+        let scope = GateScope {
+            thread: Field::Is(&self.thread),
+            run: Field::Is(&self.run),
+            ..GateScope::default()
+        };
+        if let Err(error) = self.hub.cancel(&scope) {
+            tracing::warn!(%error, "controller approval cancellation failed");
+        }
+    }
+}
+
+pub(in crate::units) struct CancellationRegistration {
+    registry: Arc<TurnCancellationRegistry>,
+    session: String,
+    thread: String,
+    id: u64,
+}
+
+impl TurnCancellationRegistry {
+    fn register(
+        self: &Arc<Self>,
+        session: String,
+        cancellation: TurnCancellation,
+    ) -> CancellationRegistration {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let thread = cancellation.thread.clone();
+        self.sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(session.clone())
+            .or_default()
+            .entry(thread.clone())
+            .or_default()
+            .insert(id, cancellation);
+        CancellationRegistration {
+            registry: Arc::clone(self),
+            session,
+            thread,
+            id,
+        }
+    }
+
+    fn cancel_session_thread(&self, session: &str, thread: &str) -> bool {
+        let sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(cancellations) = sessions
+            .get(session)
+            .and_then(|threads| threads.get(thread))
+        else {
+            return false;
+        };
+        for cancellation in cancellations.values() {
+            cancellation.cancel();
+        }
+        true
+    }
+}
+impl CancellationRegistration {
+    fn set_sandbox(&self, handle: CancelHandle) {
+        let mut sessions = self
+            .registry
+            .sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(cancellation) = sessions
+            .get_mut(&self.session)
+            .and_then(|threads| threads.get_mut(&self.thread))
+            .and_then(|cancellations| cancellations.get_mut(&self.id))
+        else {
+            return;
+        };
+        if cancellation.cancel.load(Ordering::Relaxed) {
+            drop(sessions);
+            if let Err(error) = handle.cancel() {
+                tracing::warn!(%error, "controller sandbox cancellation failed");
+            }
+        } else {
+            cancellation.sandbox = Some(handle);
+        }
+    }
+}
+
+impl Drop for CancellationRegistration {
+    fn drop(&mut self) {
+        let mut sessions = self
+            .registry
+            .sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(threads) = sessions.get_mut(&self.session) {
+            if let Some(cancellations) = threads.get_mut(&self.thread) {
+                cancellations.remove(&self.id);
+                if cancellations.is_empty() {
+                    threads.remove(&self.thread);
+                }
+            }
+            if threads.is_empty() {
+                sessions.remove(&self.session);
+            }
+        }
+    }
 }
 
 impl TurnRuntime {
@@ -333,7 +549,46 @@ impl TurnRuntime {
             instructions,
             sandbox,
             live_runs,
+            cancellations: Arc::new(TurnCancellationRegistry::default()),
         }
+    }
+
+    pub(in crate::units) fn abort_session_thread(&self, session_id: &str, thread_id: &str) -> bool {
+        self.cancellations.cancel_session_thread(session_id, thread_id)
+    }
+
+    #[cfg(test)]
+    pub(in crate::units) fn for_test_provider(
+        pool: PgPool,
+        live_runs: Arc<LiveRunRegistry>,
+        provider_url: String,
+    ) -> Self {
+        let mut runtime = Self::from_env(pool, live_runs, None);
+        runtime.provider_url = provider_url;
+        runtime.api_key = "synthetic-turn-key".to_owned();
+        runtime.model = "openai/synthetic-turn-model".to_owned();
+        runtime
+    }
+
+    pub(in crate::units) fn register_cancellation(
+        &self,
+        session_id: String,
+        cancel: Arc<AtomicBool>,
+        hub: Arc<ApprovalHub>,
+        thread: String,
+        run: String,
+        sandbox: Option<CancelHandle>,
+    ) -> CancellationRegistration {
+        self.cancellations.register(
+            session_id,
+            TurnCancellation {
+                cancel,
+                hub,
+                thread,
+                run,
+                sandbox,
+            },
+        )
     }
 
     pub(in crate::units) fn enabled(&self) -> bool {
@@ -713,6 +968,25 @@ impl TurnRuntime {
         Ok((meter, result))
     }
 
+    async fn reauthorize_route(
+        &self,
+        storage: &ProjectReads,
+        address: Address<'_>,
+        expected: &RouteAuthorization,
+        fleet_route: Option<&FleetRoute>,
+    ) -> Result<RigChatProvider, FactoryError> {
+        let resolved = self
+            .turn_model(storage, address, fleet_route)
+            .await
+            .map_err(|_| FactoryError::new("session model authorization unavailable"))?;
+        let (provider, model, client, _, _, current) = resolved;
+        require_same_authorization(expected, &current)?;
+        if provider != expected.provider || model != expected.model {
+            return Err(FactoryError::new("session model authorization changed"));
+        }
+        Ok(client)
+    }
+
     async fn turn_model(
         &self,
         storage: &ProjectReads,
@@ -725,11 +999,12 @@ impl TurnRuntime {
             RigChatProvider,
             Option<super::super::factory_custom_providers::TurnErrorRedactor>,
             bool,
+            RouteAuthorization,
         ),
         TurnStartError,
     > {
         let metadata = sqlx::query_scalar::<_, Option<Value>>(
-            r#"SELECT metadata FROM mastra_threads WHERE id=$1 AND "resourceId"=$2"#,
+            r#"SELECT metadata FROM scarlett_threads WHERE id=$1 AND "resourceId"=$2"#,
         )
         .bind(address.thread)
         .bind(address.resource)
@@ -739,54 +1014,69 @@ impl TurnRuntime {
         .unwrap_or(Value::Null);
         if let Some(route) = fleet_route {
             let identity = route.identity();
-            if identity.model_tier() == scarlett_core::fleet::ModelTier::SolLow {
-                let base = std::env::var("SCARLETT_SOL_PROVIDER_URL")
+            let provider = identity.provider();
+            let model = identity.model();
+            let dedicated = identity.model_tier() == scarlett_core::fleet::ModelTier::SolLow;
+            let (client, redactor, endpoint, scope) = if dedicated || provider == "ai-deals" {
+                let (url_var, key_var) = if dedicated {
+                    ("SCARLETT_SOL_PROVIDER_URL", "SCARLETT_SOL_PROVIDER_KEY")
+                } else {
+                    ("SCARLETT_TURN_PROVIDER_URL", "SCARLETT_TURN_PROVIDER_KEY")
+                };
+                let endpoint = std::env::var(url_var)
                     .ok()
                     .filter(|value| !value.trim().is_empty())
                     .ok_or(TurnStartError::ModelUnavailable)?;
-                let key = std::env::var("SCARLETT_SOL_PROVIDER_KEY")
+                let key = std::env::var(key_var)
                     .ok()
                     .filter(|value| !value.trim().is_empty())
-                    .ok_or(TurnStartError::CredentialUnavailable(missing_key(None, identity.provider(), identity.model())))?;
-                let client = RigChatProvider::dedicated_responses_low(&base, &key)?;
-                return Ok((identity.provider().to_owned(), identity.model().to_owned(), client, None, false));
-            }
-            if identity.provider() == "ai-deals" {
-                let base = std::env::var("SCARLETT_TURN_PROVIDER_URL")
-                    .ok()
-                    .filter(|value| !value.trim().is_empty())
-                    .ok_or(TurnStartError::ModelUnavailable)?;
-                let key = std::env::var("SCARLETT_TURN_PROVIDER_KEY")
-                    .ok()
-                    .filter(|value| !value.trim().is_empty())
-                    .ok_or(TurnStartError::CredentialUnavailable(missing_key(None, identity.provider(), identity.model())))?;
-                let client = RigChatProvider::new(&base, &key)?;
-                return Ok((identity.provider().to_owned(), identity.model().to_owned(), client, None, false));
-            }
-            let custom = super::super::factory_custom_providers::turn_provider(
-                storage,
-                identity.provider(),
-                None,
-            )
-            .await
-            .map_err(|error| match error {
-                super::super::factory_custom_providers::TurnProviderError::Storage(error) => TurnStartError::Storage(error),
-                _ => TurnStartError::ModelUnavailable,
-            })?;
-            let provider_redactor = custom.redactor.clone();
-            let stream_redactor = custom.redactor.clone();
-            let client = RigChatProvider::custom_with_error_redactor(
-                &custom.url,
-                custom.headers,
-                Arc::new(move |message| provider_redactor.message(message)),
-                Arc::new(move || Box::new(stream_redactor.streaming())),
-            )?;
+                    .ok_or_else(|| {
+                        TurnStartError::CredentialUnavailable(missing_key(None, provider, model))
+                    })?;
+                let client = if dedicated {
+                    RigChatProvider::dedicated_responses_low(&endpoint, &key)?
+                } else {
+                    RigChatProvider::new(&endpoint, &key)?
+                };
+                (client, None, endpoint, None)
+            } else {
+                let custom =
+                    super::super::factory_custom_providers::turn_provider(storage, provider, None)
+                        .await
+                        .map_err(|error| match error {
+                            super::super::factory_custom_providers::TurnProviderError::Storage(
+                                error,
+                            ) => TurnStartError::Storage(error),
+                            _ => TurnStartError::ModelUnavailable,
+                        })?;
+                let provider_redactor = custom.redactor.clone();
+                let stream_redactor = custom.redactor.clone();
+                let client = RigChatProvider::custom_with_error_redactor(
+                    &custom.url,
+                    custom.headers,
+                    Arc::new(move |message| provider_redactor.message(message)),
+                    Arc::new(move || Box::new(stream_redactor.streaming())),
+                )?;
+                (
+                    client,
+                    Some(custom.redactor),
+                    custom.url,
+                    Some(CredentialScope::Factory),
+                )
+            };
             return Ok((
-                identity.provider().to_owned(),
-                identity.model().to_owned(),
+                provider.to_owned(),
+                model.to_owned(),
                 client,
-                Some(custom.redactor),
+                redactor,
                 false,
+                RouteAuthorization {
+                    provider: provider.to_owned(),
+                    model: model.to_owned(),
+                    endpoint,
+                    scope,
+                    owner: None,
+                },
             ));
         }
         let selected_explicitly = matches!(
@@ -800,6 +1090,13 @@ impl TurnRuntime {
                 RigChatProvider::new(&self.provider_url, &self.api_key)?,
                 None,
                 true,
+                RouteAuthorization {
+                    provider: "openai".to_owned(),
+                    model: self.model.clone(),
+                    endpoint: self.provider_url.clone(),
+                    scope: None,
+                    owner: None,
+                },
             ));
         }
         let policy = policy::resolve(&storage.pool, "local", address, storage.integrations)
@@ -818,9 +1115,12 @@ impl TurnRuntime {
             .and_then(|id| id.split_once('/'))
             .filter(|(_, model)| !model.is_empty())
             .ok_or(TurnStartError::ModelUnavailable)?;
+        if provider == "scarlett" {
+            return Err(TurnStartError::ModelUnavailable);
+        }
         let owner = (policy.scope() == CredentialScope::User).then(|| policy.owner());
         let thinking = head.unwrap_or(&metadata)["thinkingLevel"].as_str();
-        let (client, redactor) = if matches!(provider, "openai" | "anthropic" | "mastra") {
+        let (client, redactor, endpoint) = if matches!(provider, "openai" | "anthropic") {
             let key = provider_key(storage, "local", owner, get_auth_provider_id(provider))
                 .await
                 .map_err(|error| match error {
@@ -830,20 +1130,17 @@ impl TurnRuntime {
                 .ok_or_else(|| {
                     TurnStartError::CredentialUnavailable(missing_key(owner, provider, model))
                 })?;
+            let endpoint = match provider {
+                "openai" => WireKind::OpenAi.configured_base()?,
+                "anthropic" => WireKind::Anthropic.configured_base()?,
+                _ => return Err(TurnStartError::ModelUnavailable),
+            };
             let client = match provider {
                 "openai" => RigChatProvider::selected(WireKind::OpenAi, &key, thinking)?,
                 "anthropic" => RigChatProvider::selected(WireKind::Anthropic, &key, thinking)?,
-                "mastra" => RigChatProvider::new(
-                    &scarlett_runtime::turn::provider_endpoint::mastra_gateway_base()?,
-                    &key,
-                )?,
-                _ => {
-                    return Err(TurnStartError::Failed(
-                        "unsupported session model provider".to_owned(),
-                    ));
-                }
+                _ => return Err(TurnStartError::ModelUnavailable),
             };
-            (client, None)
+            (client, None, endpoint)
         } else {
             let custom =
                 super::super::factory_custom_providers::turn_provider(storage, provider, owner)
@@ -864,6 +1161,7 @@ impl TurnRuntime {
                 }
             }
                     })?;
+            let endpoint = custom.url.clone();
             let provider_redactor = custom.redactor.clone();
             let stream_redactor = custom.redactor.clone();
             let client = RigChatProvider::custom_with_error_redactor(
@@ -872,7 +1170,7 @@ impl TurnRuntime {
                 Arc::new(move |message| provider_redactor.message(message)),
                 Arc::new(move || Box::new(stream_redactor.streaming())),
             )?;
-            (client, Some(custom.redactor))
+            (client, Some(custom.redactor), endpoint)
         };
         Ok((
             provider.to_owned(),
@@ -880,6 +1178,13 @@ impl TurnRuntime {
             client,
             redactor,
             false,
+            RouteAuthorization {
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+                endpoint,
+                scope: Some(policy.scope()),
+                owner: Some(policy.owner().to_owned()),
+            },
         ))
     }
 
@@ -897,7 +1202,11 @@ impl TurnRuntime {
         if expected_thread.is_some_and(queue_reserved) {
             return Err(TurnStartError::ThreadReserved);
         }
-        let (thread, resource, events, hub, reservation, route) = {
+        let fleet_route = dispatch
+            .as_ref()
+            .and_then(|job| job.fleet_plan.as_ref())
+            .map(|plan| plan.route.clone());
+        let (thread, resource, events, hub, reservation, route_session, route, cancel, cancellation_registration) = {
             let mut sessions = registry.shard(session_id).lock().await;
             let session = resume_session(&mut sessions, storage, session_id)
                 .await
@@ -920,16 +1229,27 @@ impl TurnRuntime {
                 .events(&storage.pool)
                 .await
                 .map_err(|error| TurnStartError::Failed(error.to_string()))?;
+            let hub = Arc::clone(&session.hub);
             let reservation = self
                 .live_runs
                 .reserve(&session.thread)
                 .map_err(|blocking| TurnStartError::Conflict(blocking.run_id))?;
+            let cancel = Arc::new(AtomicBool::new(false));
+            let cancellation_registration = self.register_cancellation(
+                session_id.to_owned(),
+                Arc::clone(&cancel),
+                Arc::clone(&hub),
+                session.thread.clone(),
+                run_id.to_owned(),
+                None,
+            );
             (
                 session.thread.clone(),
                 session.resource.clone(),
                 events,
-                Arc::clone(&session.hub),
+                hub,
                 reservation,
+                session_id.to_owned(),
                 self.turn_model(
                     storage,
                     Address {
@@ -937,12 +1257,20 @@ impl TurnRuntime {
                         thread: &session.thread,
                         session: session_id,
                     },
-                    dispatch.as_ref().and_then(|job| job.fleet_plan.as_ref()).map(|plan| &plan.route),
+                    fleet_route.as_ref(),
                 )
                 .await?,
+                cancel,
+                cancellation_registration,
             )
         };
         let meter = dispatch.as_ref().map(|job| Arc::clone(&job.meter));
+        // The durable request budget belongs to the request, not to one
+        // execution of it: a kickoff retried after a restart is a new run but
+        // the same logical turn, while every chat prompt starts its own.
+        let logical_turn_id = dispatch
+            .as_ref()
+            .map_or_else(|| run_id.to_owned(), |job| job.claim.logical_turn_id());
         let role = dispatch
             .as_ref()
             .and_then(|job| job.role)
@@ -986,7 +1314,7 @@ impl TurnRuntime {
             .as_ref()
             .map(|checkout| &checkout.roots)
             .or(trusted);
-        let is_fleet_dispatch = dispatch.as_ref().is_some_and(|job| job.fleet_plan.is_some());
+        let is_fleet_dispatch = fleet_route.is_some();
         let (outcome, feed) = match dispatch {
             Some(job) => {
                 let outcome = factory_run_outcome::prepare(storage, job.binding, run_id)
@@ -1022,7 +1350,6 @@ impl TurnRuntime {
         if let Some(report) = &outcome {
             schemas.push(report.tool.schema());
         }
-        let cancel = Arc::new(AtomicBool::new(false));
         let repository = checkout.map(|checkout| {
             Repository::new(checkout, self.pool.clone(), run_id, Arc::clone(&cancel))
         });
@@ -1033,12 +1360,15 @@ impl TurnRuntime {
                 .map_err(|error| TurnStartError::Failed(error.to_string()))?;
         }
         let sandbox_cancel = sandbox.as_ref().map(SandboxToolRunner::cancel_handle);
+        if let Some(handle) = sandbox_cancel.clone() {
+            cancellation_registration.set_sandbox(handle);
+        }
         let tools = TurnTools {
             sandbox,
             outcome,
             repository,
         };
-        let (provider, mut model, client, redactor, local_default) = route;
+        let (provider, mut model, _client, redactor, local_default, authorization) = route;
         let (instructions, allowed_tools) = match role {
             Some(role) => {
                 // Role profiles cannot change provider credentials or grant new tools.
@@ -1057,8 +1387,9 @@ impl TurnRuntime {
             model,
             provider,
             instructions,
+            logical_turn_id,
             thread_id: thread.clone(),
-            resource_id: resource,
+            resource_id: resource.clone(),
             tools: schemas,
             max_steps: MAX_STEPS,
             yolo: false,
@@ -1069,17 +1400,27 @@ impl TurnRuntime {
                 "controller turn cancelled during shutdown".to_owned(),
             ));
         }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(TurnStartError::Failed("controller turn aborted".to_owned()));
+        }
         let pool = self.pool.clone();
+        let runtime = self.clone();
+        let storage = storage.clone();
+        let route_resource = resource.clone();
+        let route_thread = thread.clone();
+        let route_session = route_session.clone();
+        let expected_route = authorization.clone();
         let handle = Handle::current();
         let run_id = run_id.to_owned();
         let text = text.to_owned();
         let turn_cancel = Arc::clone(&cancel);
+        let durable = feed.is_some();
+        let turn_meter = meter.clone();
         let cancellation_hub = Arc::clone(&hub);
         let cancellation_thread = thread.clone();
         let cancellation_run = run_id.clone();
-        let durable = feed.is_some();
-        let turn_meter = meter.clone();
         Ok(async move {
+            let _cancellation_registration = cancellation_registration;
             let terminal = Arc::new(TurnTerminal::default());
             let worker_terminal = Arc::clone(&terminal);
             let worker_events = Arc::clone(&events);
@@ -1154,23 +1495,57 @@ impl TurnRuntime {
                         }
                     });
                 };
-                let client = match turn_meter.as_ref() {
-                    Some(meter) => {
+                let interrupted_observer: Option<InterruptedUsageObserver> =
+                    turn_meter.as_ref().map(|meter| {
                         let meter = Arc::clone(meter);
-                        let terminal = Arc::clone(&worker_terminal);
-                        client.observe_completions(&config.provider, move |usage| {
-                            terminal.publish(false, || {
-                                metered(Some(&meter), |meter| meter.record_completion(usage));
+                        Arc::new(move |usage| {
+                            metered(Some(&meter), |meter| {
+                                meter.record_interrupted_completion(usage);
                             });
-                        })
-                    }
-                    None => client,
-                };
+                        }) as InterruptedUsageObserver
+                    });
+                let observer: Option<UsageObserver> = turn_meter.as_ref().map(|meter| {
+                    let meter = Arc::clone(meter);
+                    let terminal = Arc::clone(&worker_terminal);
+                    Arc::new(move |usage| {
+                        terminal.publish(false, || {
+                            metered(Some(&meter), |meter| meter.record_completion(usage));
+                        });
+                    }) as UsageObserver
+                });
+                let authorize_runtime = runtime.clone();
+                let authorize_storage = storage.clone();
+                let authorize_route = expected_route.clone();
+                let authorize_resource = route_resource.clone();
+                let authorize_thread = route_thread.clone();
+                let authorize_session = route_session.clone();
+                let guarded = ReauthorizingProvider::new(
+                    expected_route,
+                    Box::new(move |expected| {
+                        let client =
+                            Handle::current().block_on(authorize_runtime.reauthorize_route(
+                                &authorize_storage,
+                                Address {
+                                    resource: &authorize_resource,
+                                    thread: &authorize_thread,
+                                    session: &authorize_session,
+                                },
+                                expected,
+                                fleet_route.as_ref(),
+                            ))?;
+                        Ok(observed_provider(
+                            client,
+                            &authorize_route.provider,
+                            observer.clone(),
+                            interrupted_observer.clone(),
+                        ))
+                    }),
+                );
                 let outcome = run_turn(
                     &config,
                     allowed_tools.as_ref(),
                     &text,
-                    &client,
+                    &guarded,
                     tools,
                     &pool,
                     handle,
@@ -1444,6 +1819,17 @@ pub(in crate::units) enum TurnReadinessError {
     Internal,
 }
 
+fn require_same_authorization(
+    expected: &RouteAuthorization,
+    current: &RouteAuthorization,
+) -> Result<(), FactoryError> {
+    if expected == current {
+        Ok(())
+    } else {
+        Err(FactoryError::new("session model authorization changed"))
+    }
+}
+
 fn readiness_error(error: TurnStartError) -> TurnReadinessError {
     match error {
         TurnStartError::ModelUnavailable => TurnReadinessError::ModelUnavailable,
@@ -1456,6 +1842,10 @@ fn readiness_error(error: TurnStartError) -> TurnReadinessError {
 #[cfg(test)]
 #[path = "factory-controller-turn-tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "factory-controller-turn-budget-tests.rs"]
+mod budget_tests;
 
 #[cfg(test)]
 mod role_policy_tests {
@@ -1520,6 +1910,7 @@ mod role_policy_tests {
             model: fixture.model,
             provider: "fixture".to_owned(),
             instructions: fixture.instructions,
+            logical_turn_id: "coding-turn".to_owned(),
             thread_id: "coding-thread".to_owned(),
             resource_id: "coding-project".to_owned(),
             tools,
@@ -1678,7 +2069,7 @@ fn run_turn(
     config: &TurnConfig,
     allowed_tools: Option<&std::collections::BTreeSet<String>>,
     text: &str,
-    provider: &RigChatProvider,
+    provider: &dyn ChatProvider,
     mut tools: TurnTools,
     pool: &PgPool,
     handle: Handle,

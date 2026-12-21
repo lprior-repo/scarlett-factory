@@ -6,9 +6,9 @@ use crate::live_sessions::session_sandbox::{
     SandboxError, SandboxHandle, SessionSandboxes, dirname,
 };
 
-const SETUP_MARKER_PATH: &str = ".mastra-sandbox/setup";
-const WORKSPACE_SETUP_MARKER_PATH: &str = ".mastra-sandbox/workspace-setup";
-const SETUP_FAILED_MARKER_PATH: &str = ".mastra-sandbox/setup-failed";
+const SETUP_MARKER_PATH: &str = ".scarlett-sandbox/setup";
+const WORKSPACE_SETUP_MARKER_PATH: &str = ".scarlett-sandbox/workspace-setup";
+const SETUP_FAILED_MARKER_PATH: &str = ".scarlett-sandbox/setup-failed";
 const SETUP_FAILED_IN_BUILD_EXIT_CODE: i32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

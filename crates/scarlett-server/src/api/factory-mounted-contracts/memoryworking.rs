@@ -7,7 +7,7 @@ const THREAD_MEMORY_CONFIG: &str = "memoryConfig=%7B%22workingMemory%22%3A%7B%22
 
 async fn seed_thread(pool: &sqlx::PgPool, id: &str, resource_id: &str) -> TestResult {
     sqlx::query(
-        r#"INSERT INTO mastra_threads
+        r#"INSERT INTO scarlett_threads
             (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
            VALUES ($1, $2, $1, '{}'::jsonb, NOW(), NOW(), NOW(), NOW())"#,
     )
@@ -19,7 +19,7 @@ async fn seed_thread(pool: &sqlx::PgPool, id: &str, resource_id: &str) -> TestRe
 }
 
 #[tokio::test]
-async fn mounted_working_memory_update_persists_to_resource_and_reports_memory_availability()
+async fn mounted_working_memory_update_persists_to_selected_scope_and_reports_memory_availability()
 -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
@@ -41,13 +41,35 @@ async fn mounted_working_memory_update_persists_to_resource_and_reports_memory_a
         assert_eq!(status, StatusCode::OK, "{updated}");
         assert_eq!(updated, json!({"success":true}));
         let stored = sqlx::query_scalar::<_, Option<String>>(
-            r#"SELECT "workingMemory" FROM mastra_resources WHERE id = $1"#,
+            r#"SELECT "workingMemory" FROM scarlett_resources WHERE id = $1"#,
         )
         .bind("wm-mounted-resource")
         .fetch_one(&fx.pool)
         .await?;
         assert_eq!(stored.as_deref(), Some(content));
     }
+
+    let thread_content = "# Personal notes\n- Works in the mornings";
+    let thread_path = "/api/memory/threads/wm-mounted-thread-a/working-memory?agentId=code-agent";
+    let (status, updated) = send(
+        &router,
+        Method::POST,
+        thread_path,
+        Some(json!({
+            "workingMemory": thread_content,
+            "memoryConfig": {"workingMemory": {"enabled": true, "scope": "thread"}}
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated, json!({"success":true}));
+    let stored = sqlx::query_scalar::<_, Option<String>>(
+        r#"SELECT metadata ->> 'workingMemory' FROM scarlett_threads WHERE id = $1"#,
+    )
+    .bind("wm-mounted-thread-a")
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(stored.as_deref(), Some(thread_content));
 
     let (status, config) = send(
         &router,
@@ -89,7 +111,7 @@ async fn mounted_working_memory_reads_resource_and_thread_scopes_from_persisted_
     )
     .await?;
     sqlx::query(
-        r#"INSERT INTO mastra_resources
+        r#"INSERT INTO scarlett_resources
             (id, "workingMemory", metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
            VALUES ($1, $2, '{}'::jsonb, NOW(), NOW(), NOW(), NOW())"#,
     )
@@ -98,7 +120,7 @@ async fn mounted_working_memory_reads_resource_and_thread_scopes_from_persisted_
     .execute(&fx.pool)
     .await?;
     sqlx::query(
-        r#"UPDATE mastra_threads SET metadata = jsonb_build_object('workingMemory', $1::text) WHERE id = $2"#,
+        r#"UPDATE scarlett_threads SET metadata = jsonb_build_object('workingMemory', $1::text) WHERE id = $2"#,
     )
     .bind("# Personal notes\n- Works in the mornings")
     .bind("wm-mounted-read-thread-a")

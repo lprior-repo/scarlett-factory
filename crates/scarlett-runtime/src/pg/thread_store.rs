@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 use sqlx::{PgExecutor, PgPool, Row, postgres::PgRow, types::Json};
 use thiserror::Error;
 
-const THREAD_TABLE: &str = "\"public\".\"mastra_threads\"";
+const THREAD_TABLE: &str = "\"public\".\"scarlett_threads\"";
 
 const THREAD_COLUMNS: &str = r#"id, "resourceId", title, metadata,
     FLOOR(EXTRACT(EPOCH FROM COALESCE("createdAtZ", "createdAt" AT TIME ZONE 'UTC')) * 1000)::bigint AS created_at_ms,

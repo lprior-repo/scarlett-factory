@@ -2326,7 +2326,7 @@
     ],
     "warns": [
       {
-        "message": "[Mastra Factory] Environment repository link cannot be resolved; skipping it",
+        "message": "[Scarlett Factory] Environment repository link cannot be resolved; skipping it",
         "data": {
           "orgId": "org-a",
           "factoryProjectId": "fp-1",
@@ -2472,7 +2472,7 @@
     ],
     "warns": [
       {
-        "message": "[Mastra Factory] Environment repository link cannot be resolved; skipping it",
+        "message": "[Scarlett Factory] Environment repository link cannot be resolved; skipping it",
         "data": {
           "orgId": "org-a",
           "factoryProjectId": "fp-1",
@@ -2669,7 +2669,7 @@
     ],
     "warns": [
       {
-        "message": "[Mastra Factory] Environment repository link cannot be resolved; skipping it",
+        "message": "[Scarlett Factory] Environment repository link cannot be resolved; skipping it",
         "data": {
           "orgId": "org-a",
           "factoryProjectId": "fp-1",

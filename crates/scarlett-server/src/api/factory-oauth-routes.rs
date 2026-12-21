@@ -67,7 +67,7 @@ fn caller(request: &Request) -> Result<RequestAuth, Response> {
 }
 
 async fn credentials_gate(custom: &CustomProviders, headers: &HeaderMap) -> Result<(), Response> {
-    if custom.credentials_ready().await {
+    if custom.initialize_model_catalog().await {
         Ok(())
     } else {
         let message = if custom.credentials_key_mismatch() {

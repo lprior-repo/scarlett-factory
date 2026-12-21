@@ -19,6 +19,22 @@ async fn source_control_project_sessions_read_create_and_persist_in_local_databa
     let router = source_control_router(&fx).await?;
     let path = format!("/web/source-control/projects/{REPOSITORY_ID}/sessions");
 
+    sqlx::query(
+        "INSERT INTO source_control_sessions \
+         (id, session_id, project_repository_id, factory_project_id, org_id, user_id, branch, base_branch, title, visibility, created_at, updated_at) \
+         VALUES ($1::uuid, $2, $3, $4, 'local', $5, $6, 'main', $7, $8, now(), now())",
+    )
+    .bind("5c000000-0000-4000-8000-0000000000fb")
+    .bind("sc-fixture-session-private-other")
+    .bind(REPOSITORY_ID)
+    .bind(FACTORY_PROJECT_ID)
+    .bind("other")
+    .bind("feature/private-other")
+    .bind("Private session")
+    .bind("private")
+    .execute(&fx.pool)
+    .await?;
+
     let (status, listed) = send(&router, Method::GET, &path, None).await?;
     assert_eq!(status, StatusCode::OK, "{listed}");
     assert_eq!(listed["sessions"].as_array().map(Vec::len), Some(1));
@@ -28,6 +44,14 @@ async fn source_control_project_sessions_read_create_and_persist_in_local_databa
     );
     assert_eq!(listed["sessions"][0]["branch"], "feature/one");
     assert_eq!(listed["sessions"][0]["title"], "Session one");
+    assert!(
+        listed["sessions"]
+            .as_array()
+            .is_some_and(|sessions| sessions
+                .iter()
+                .all(|session| { session["sessionId"] != "sc-fixture-session-private-other" })),
+        "private session owned by another user was exposed: {listed}"
+    );
 
     let (status, created) = send(
         &router,

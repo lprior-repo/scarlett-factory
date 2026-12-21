@@ -1,4 +1,27 @@
 use super::*;
+use crate::units::browser::Runtime;
+
+#[tokio::test]
+async fn browser_session_reports_configured_screencast_without_active_session() -> TestResult {
+    let fx = fixture().await?;
+    let runtime = Runtime::configured(&json!({"enabled":true,"headless":true}))
+        .ok_or("enabled browser runtime was not configured")?;
+    let router = router_for(&fx).await?.layer(axum::Extension(runtime));
+
+    let (status, session) = send(
+        &router,
+        Method::GET,
+        "/api/agents/code-agent/browser/session?threadId=mounted-thread",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{session}");
+    assert_eq!(
+        session,
+        json!({"hasSession":false,"screencastAvailable":true})
+    );
+    Ok(())
+}
 
 #[tokio::test]
 async fn browser_session_is_absent_for_known_and_missing_agents() -> TestResult {

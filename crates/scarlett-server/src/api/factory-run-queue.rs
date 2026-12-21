@@ -329,7 +329,7 @@ mod tests {
     #[tokio::test]
     async fn mounted_queue_distinguishes_missing_card_from_broken_native_linkage()
     -> Result<(), Box<dyn std::error::Error>> {
-        use crate::units::{self, factory_mastra_api_agent_controller::test_support::storage_at};
+        use crate::units::{self, factory_scarlett_api_agent_controller::test_support::storage_at};
         use std::time::Duration;
 
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
@@ -433,7 +433,7 @@ mod tests {
     #[tokio::test]
     async fn mounted_queue_preserves_scoped_work_when_dispatcher_is_disabled()
     -> Result<(), Box<dyn std::error::Error>> {
-        use crate::units::{self, factory_mastra_api_agent_controller::test_support::storage_at};
+        use crate::units::{self, factory_scarlett_api_agent_controller::test_support::storage_at};
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let storage = storage_at(&db.url());
         crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
@@ -492,7 +492,7 @@ mod tests {
     #[tokio::test]
     async fn mounted_queue_keeps_counts_and_card_projection_on_one_snapshot()
     -> Result<(), Box<dyn std::error::Error>> {
-        use crate::units::{self, factory_mastra_api_agent_controller::test_support::storage_at};
+        use crate::units::{self, factory_scarlett_api_agent_controller::test_support::storage_at};
         use std::time::Duration;
 
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;

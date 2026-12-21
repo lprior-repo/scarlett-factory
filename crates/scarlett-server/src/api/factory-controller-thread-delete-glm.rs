@@ -10,12 +10,12 @@ use crate::units::{
     factory_session_reads::guarded_session_resource_with_live, hono_decode_component,
 };
 
-const THREAD_RESOURCE_SQL: &str = r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1"#;
+const THREAD_RESOURCE_SQL: &str = r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#;
 
 const RESOURCE_HAS_THREAD_SQL: &str =
-    r#"SELECT 1 FROM mastra_threads WHERE "resourceId" = $1 LIMIT 1"#;
+    r#"SELECT 1 FROM scarlett_threads WHERE "resourceId" = $1 LIMIT 1"#;
 
-const DELETE_MESSAGES_SQL: &str = r#"DELETE FROM mastra_messages WHERE thread_id = $1"#;
+const DELETE_MESSAGES_SQL: &str = r#"DELETE FROM scarlett_messages WHERE thread_id = $1"#;
 
 const VECTOR_TABLES_SQL: &str = r#"SELECT tablename FROM pg_tables
         WHERE schemaname = $1
@@ -24,7 +24,7 @@ const VECTOR_TABLES_SQL: &str = r#"SELECT tablename FROM pg_tables
 const BEGIN_READ_COMMITTED: &str = "BEGIN ISOLATION LEVEL READ COMMITTED";
 
 const DELETE_OWNED_THREAD_SQL: &str =
-    r#"DELETE FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#;
+    r#"DELETE FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2"#;
 
 pub(super) async fn handle(
     registry: &Registry,
@@ -179,7 +179,7 @@ fn publish_thread_deleted(events: &Events, cleared: bool, thread_id: &str) {
 mod tests {
     use super::super::test_support::{registry, storage};
     use super::*;
-    use crate::units::factory_mastra_api_agent_controller::BODY_LIMIT;
+    use crate::units::factory_scarlett_api_agent_controller::BODY_LIMIT;
     use axum::{
         body::{Body, to_bytes},
         extract::{Extension, State},
@@ -303,9 +303,9 @@ mod tests {
     async fn database_snapshot(pool: &sqlx::PgPool, omit_active: bool) -> Value {
         let mut snapshot = sqlx::query_scalar::<_, Value>(
             r#"SELECT json_build_object(
-                'threads',(SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',"resourceId") ORDER BY id),'[]'::json) FROM mastra_threads WHERE id LIKE 'td-glm-%' AND (NOT $1 OR id NOT LIKE 'td-glm-active%')),
-                'messages',(SELECT COALESCE(json_agg(json_build_object('id',id,'threadId',thread_id) ORDER BY id),'[]'::json) FROM mastra_messages WHERE thread_id LIKE 'td-glm-%' AND (NOT $1 OR thread_id NOT LIKE 'td-glm-active%')),
-                'states',(SELECT COALESCE(json_agg(json_build_object('threadId',"threadId",'type',type) ORDER BY "threadId",type),'[]'::json) FROM mastra_thread_state WHERE "threadId" LIKE 'td-glm-%' AND (NOT $1 OR "threadId" NOT LIKE 'td-glm-active%')) )"#,
+                'threads',(SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',"resourceId") ORDER BY id),'[]'::json) FROM scarlett_threads WHERE id LIKE 'td-glm-%' AND (NOT $1 OR id NOT LIKE 'td-glm-active%')),
+                'messages',(SELECT COALESCE(json_agg(json_build_object('id',id,'threadId',thread_id) ORDER BY id),'[]'::json) FROM scarlett_messages WHERE thread_id LIKE 'td-glm-%' AND (NOT $1 OR thread_id NOT LIKE 'td-glm-active%')),
+                'states',(SELECT COALESCE(json_agg(json_build_object('threadId',"threadId",'type',type) ORDER BY "threadId",type),'[]'::json) FROM scarlett_thread_state WHERE "threadId" LIKE 'td-glm-%' AND (NOT $1 OR "threadId" NOT LIKE 'td-glm-active%')) )"#,
         )
         .bind(omit_active)
         .fetch_one(pool)
@@ -376,7 +376,7 @@ mod tests {
             assert_route_receipt(&registry, &live_runs, name, &uri, None).await;
         }
         let thread_count = sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM mastra_threads WHERE id LIKE 'td-glm-%'",
+            "SELECT count(*) FROM scarlett_threads WHERE id LIKE 'td-glm-%'",
         )
         .fetch_one(&storage().pool)
         .await
@@ -541,13 +541,13 @@ mod tests {
         )
         .await;
         let remaining = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM mastra_threads WHERE id='td-glm-active')",
+            "SELECT EXISTS(SELECT 1 FROM scarlett_threads WHERE id='td-glm-active')",
         )
         .fetch_one(&storage.pool)
         .await
         .expect("active thread snapshot reads");
         let messages = sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM mastra_messages WHERE thread_id='td-glm-active'",
+            "SELECT count(*) FROM scarlett_messages WHERE thread_id='td-glm-active'",
         )
         .fetch_one(&storage.pool)
         .await

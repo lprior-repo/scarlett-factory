@@ -54,7 +54,7 @@ fn mcp_path(path: &str) -> bool {
 }
 
 pub(super) async fn fallback(State(_original): State<Original>, request: Request) -> Response {
-    let routed = super::factory_mastra_api_stored_agents::hono_routed_path(request.uri().path());
+    let routed = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
     if matches!(*request.method(), Method::GET | Method::HEAD) && request.uri().path() == "/api" {
         return api_root_html(request.headers());
     }
@@ -268,7 +268,7 @@ pub(super) fn preflight(request_headers: &HeaderMap) -> Response {
     headers.insert(
         axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
         axum::http::HeaderValue::from_static(
-            "Content-Type,Authorization,A2A-Version,x-mastra-client-type,x-mastra-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+            "Content-Type,Authorization,A2A-Version,x-scarlett-client-type,x-scarlett-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
         ),
     );
     headers.insert(

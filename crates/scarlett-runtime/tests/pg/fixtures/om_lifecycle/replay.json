@@ -1,5 +1,5 @@
 {
-  "generator": "@mastra/pg",
+  "generator": "@scarlett/pg",
   "steps": [
     {
       "name": "insert-r1",

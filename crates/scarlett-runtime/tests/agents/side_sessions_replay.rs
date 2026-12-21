@@ -354,7 +354,7 @@ fn run_case(case: &Value) -> (World, Value) {
 #[test]
 fn captured_from_matches_installed_dist() {
     let from = &fixture()["capturedFrom"];
-    assert_eq!(from["package"], "@mastra/factory");
+    assert_eq!(from["package"], "@scarlett/factory");
     assert_eq!(from["driver"], "tests/capture_side_sessions.mjs");
     assert!(
         from["version"]

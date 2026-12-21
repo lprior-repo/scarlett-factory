@@ -3,8 +3,9 @@ use crate::turn::approval_park::{
     ApprovalHub, Field, GateScope, ParkWait, ParkingApprovalGate, Response,
 };
 use std::cell::{Cell, RefCell};
-use std::sync::Arc;
+use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const CLOCK: &str = "2026-01-01T00:00:00.000Z";
@@ -96,6 +97,59 @@ impl RowSink for SavedRows {
     }
 }
 
+#[derive(Default)]
+struct PersistedRows {
+    rows: Vec<Value>,
+    saves: usize,
+}
+
+impl RowSink for PersistedRows {
+    fn save(&mut self, rows: &[Value]) -> Result<(), FactoryError> {
+        assert!(!rows.is_empty());
+        self.rows = rows.to_vec();
+        self.saves += 1;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Default)]
+struct DurableBudgetStore(Arc<Mutex<BTreeMap<String, RequestBudget>>>);
+
+struct DurableBudgetRows {
+    store: DurableBudgetStore,
+}
+
+impl DurableBudgetRows {
+    fn new(store: DurableBudgetStore) -> Self {
+        Self { store }
+    }
+}
+
+impl RowSink for DurableBudgetRows {
+    fn save(&mut self, _rows: &[Value]) -> Result<(), FactoryError> {
+        Ok(())
+    }
+
+    fn reserve_request(
+        &mut self,
+        logical_turn_id: &str,
+        current: RequestBudget,
+        request_tokens: usize,
+    ) -> Result<Option<RequestBudget>, FactoryError> {
+        let mut budgets = self
+            .store
+            .0
+            .lock()
+            .map_err(|_| FactoryError::new("durable budget state poisoned"))?;
+        let budget = budgets.entry(logical_turn_id.to_owned()).or_insert(current);
+        let Some(next) = budget.after_request(request_tokens) else {
+            return Ok(None);
+        };
+        *budget = next;
+        Ok(Some(next))
+    }
+}
+
 struct AutoApprove {
     decisions: usize,
 }
@@ -157,6 +211,7 @@ fn config(instructions: &str, max_steps: usize, yolo: bool) -> TurnConfig {
         model: "test-model".to_owned(),
         provider: "test-provider".to_owned(),
         instructions: instructions.to_owned(),
+        logical_turn_id: "budget-test-turn".to_owned(),
         thread_id: "t1".to_owned(),
         resource_id: "r1".to_owned(),
         tools: Vec::new(),
@@ -180,12 +235,190 @@ fn messages_of(body: &Value) -> &[Value] {
         .as_slice()
 }
 
+fn run_durable_budget_turn(
+    config: &TurnConfig,
+    store: DurableBudgetStore,
+    steps: Vec<Vec<Value>>,
+) -> Result<(usize, Option<String>, usize, usize), FactoryError> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let provider = FakeProvider {
+        steps,
+        bodies: RefCell::new(Vec::new()),
+        calls: Cell::new(0),
+        cancel: Arc::clone(&cancel),
+    };
+    let mut gate = AutoApprove { decisions: 0 };
+    let mut tools = EchoTools {
+        runs: 0,
+        cancel_after: None,
+        cancel: Arc::clone(&cancel),
+    };
+    let mut sink = DurableBudgetRows::new(store);
+    let mut events = Vec::new();
+    drive(
+        &provider,
+        config,
+        &mut gate,
+        &mut tools,
+        &mut sink,
+        &cancel,
+        &mut events,
+    )?;
+    Ok((
+        provider.calls.get(),
+        end_reason(&events).map(str::to_owned),
+        gate.decisions,
+        tools.runs,
+    ))
+}
+
+#[test]
+fn durable_budget_survives_reconstructed_turns_for_approval_and_yolo() -> Result<(), FactoryError> {
+    let mut first_request = build_chat_request("test-model", &[], &[]);
+    first_request["messages"] = json!([
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "hi"},
+    ]);
+    let first_request_tokens = estimated_request_tokens(
+        crate::turn::thread_history::serialized_size(&first_request)?,
+    );
+    let args = json!({"text": "hello"}).to_string();
+
+    let store = DurableBudgetStore::default();
+    let mut config = config("sys", 5, false);
+    config.logical_turn_id = "opened-turn".to_owned();
+    let (calls, reason, _, _) = run_durable_budget_turn(
+        &config,
+        store.clone(),
+        vec![vec![text_chunk("first response")]],
+    )?;
+    assert_eq!(calls, 1);
+    assert_eq!(reason.as_deref(), Some("complete"));
+    let after_first = RequestBudget {
+        remaining_tokens: CONTROLLER_REQUEST_TOKEN_BUDGET - first_request_tokens,
+        remaining_rounds: 4,
+    };
+    assert_eq!(
+        *store
+            .0
+            .lock()
+            .map_err(|_| FactoryError::new("durable budget state poisoned"))?
+            .get("opened-turn")
+            .expect("the initial reservation opens durable budget"),
+        after_first,
+    );
+
+    config.max_steps = 1;
+    let (calls, reason, _, _) = run_durable_budget_turn(
+        &config,
+        store.clone(),
+        vec![vec![text_chunk("resumed response")]],
+    )?;
+    assert_eq!(
+        calls, 1,
+        "a resumed request uses the stored remaining rounds"
+    );
+    assert_eq!(reason.as_deref(), Some("complete"));
+    let after_resume = RequestBudget {
+        remaining_tokens: CONTROLLER_REQUEST_TOKEN_BUDGET - first_request_tokens * 2,
+        remaining_rounds: 3,
+    };
+    assert_eq!(
+        *store
+            .0
+            .lock()
+            .map_err(|_| FactoryError::new("durable budget state poisoned"))?
+            .get("opened-turn")
+            .expect("resumed requests debit the existing budget"),
+        after_resume,
+    );
+
+    for yolo in [false, true] {
+        for exhaust_tokens in [false, true] {
+            let initial_budget = RequestBudget {
+                remaining_tokens: if exhaust_tokens {
+                    first_request_tokens
+                } else {
+                    CONTROLLER_REQUEST_TOKEN_BUDGET
+                },
+                remaining_rounds: if exhaust_tokens { 2 } else { 1 },
+            };
+            let store = DurableBudgetStore::default();
+            store
+                .0
+                .lock()
+                .map_err(|_| FactoryError::new("durable budget state poisoned"))?
+                .insert("logical-turn".to_owned(), initial_budget);
+            let mut config = self::config("sys", 5, yolo);
+            config.logical_turn_id = "logical-turn".to_owned();
+
+            let (calls, reason, approvals, tool_runs) = run_durable_budget_turn(
+                &config,
+                store.clone(),
+                vec![vec![tool_chunk("c0", &args)]],
+            )?;
+            assert_eq!(calls, 1);
+            assert_eq!(reason.as_deref(), Some("budget_exhausted"));
+            assert_eq!(approvals, if yolo { 0 } else { 1 });
+            assert_eq!(tool_runs, 1, "the authorized tool still runs in yolo");
+            let expected_after_request = initial_budget
+                .after_request(first_request_tokens)
+                .expect("the first request fits the initial budget");
+            assert_eq!(
+                *store
+                    .0
+                    .lock()
+                    .map_err(|_| FactoryError::new("durable budget state poisoned"))?
+                    .get("logical-turn")
+                    .expect("the durable reservation is stored"),
+                expected_after_request,
+            );
+            assert_eq!(expected_after_request.remaining_tokens == 0, exhaust_tokens);
+            assert_eq!(
+                expected_after_request.remaining_rounds == 0,
+                !exhaust_tokens
+            );
+
+            let (calls, reason, _, _) = run_durable_budget_turn(
+                &config,
+                store.clone(),
+                vec![vec![text_chunk("must not be sent")]],
+            )?;
+            assert_eq!(
+                calls, 0,
+                "reconstructing a turn must not restore its budget"
+            );
+            assert_eq!(reason.as_deref(), Some("budget_exhausted"));
+            assert_eq!(
+                *store
+                    .0
+                    .lock()
+                    .map_err(|_| FactoryError::new("durable budget state poisoned"))?
+                    .get("logical-turn")
+                    .expect("the exhausted budget remains durable"),
+                expected_after_request,
+            );
+
+            let mut independent = config.clone();
+            independent.logical_turn_id = "independent-turn".to_owned();
+            let (calls, reason, _, _) = run_durable_budget_turn(
+                &independent,
+                store,
+                vec![vec![text_chunk("independent turn")]],
+            )?;
+            assert_eq!(calls, 1, "a distinct logical turn receives its own budget");
+            assert_eq!(reason.as_deref(), Some("complete"));
+        }
+    }
+    Ok(())
+}
+
 fn drive(
     provider: &FakeProvider,
     config: &TurnConfig,
     gate: &mut dyn ApprovalGate,
     tools: &mut EchoTools,
-    sink: &mut SavedRows,
+    sink: &mut dyn RowSink,
     cancel: &CancelFlag,
     events: &mut Vec<Value>,
 ) -> Result<Vec<Value>, FactoryError> {
@@ -268,27 +501,46 @@ fn controller_request_at_byte_budget_is_sent_and_one_byte_over_is_rejected()
 }
 
 #[test]
-fn request_budget_rounds_byte_estimates_up_and_rejects_overflowing_inputs() {
-    assert_eq!(remaining_request_budget(2, 6), Some(0));
-    assert_eq!(remaining_request_budget(2, 7), None);
+fn request_budget_rounds_byte_estimates_up_and_debits_tokens_and_rounds() {
+    assert_eq!(estimated_request_tokens(0), 0);
+    assert_eq!(estimated_request_tokens(1), 1);
+    assert_eq!(estimated_request_tokens(3), 1);
+    assert_eq!(estimated_request_tokens(4), 2);
 
-    let limit_bytes = CONTROLLER_REQUEST_TOKEN_BUDGET * REQUEST_BYTES_PER_ESTIMATED_TOKEN;
+    let budget = RequestBudget {
+        remaining_tokens: 2,
+        remaining_rounds: 1,
+    };
     assert_eq!(
-        remaining_request_budget(CONTROLLER_REQUEST_TOKEN_BUDGET, limit_bytes),
-        Some(0),
+        budget.after_request(2),
+        Some(RequestBudget {
+            remaining_tokens: 0,
+            remaining_rounds: 0,
+        })
     );
+    assert_eq!(budget.after_request(3), None);
     assert_eq!(
-        remaining_request_budget(CONTROLLER_REQUEST_TOKEN_BUDGET, limit_bytes + 1),
-        None,
-    );
-    assert_eq!(remaining_request_budget(0, 0), Some(0));
-    assert_eq!(
-        remaining_request_budget(CONTROLLER_REQUEST_TOKEN_BUDGET, usize::MAX),
+        RequestBudget {
+            remaining_tokens: 2,
+            remaining_rounds: 0
+        }
+        .after_request(0),
         None
     );
     assert_eq!(
-        remaining_request_budget(usize::MAX, usize::MAX),
-        Some(usize::MAX - usize::MAX.div_ceil(REQUEST_BYTES_PER_ESTIMATED_TOKEN)),
+        RequestBudget {
+            remaining_tokens: 0,
+            remaining_rounds: 1
+        }
+        .after_request(0),
+        Some(RequestBudget {
+            remaining_tokens: 0,
+            remaining_rounds: 0,
+        })
+    );
+    assert_eq!(
+        estimated_request_tokens(usize::MAX),
+        usize::MAX.div_ceil(REQUEST_BYTES_PER_ESTIMATED_TOKEN),
     );
 }
 #[test]
@@ -348,6 +600,92 @@ fn cumulative_budget_exhausts_early_with_approvals() {
     assert_eq!(tool_rows, calls - 1);
 }
 
+#[test]
+fn cumulative_budget_survives_parked_approval_resumes() {
+    let instructions = "I".repeat(30_000);
+    let args = json!({"text": "x".repeat(6_000)}).to_string();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let provider = FakeProvider {
+        steps: tool_rounds(50, &args),
+        bodies: RefCell::new(Vec::new()),
+        calls: Cell::new(0),
+        cancel: Arc::clone(&cancel),
+    };
+    let hub = Arc::new(ApprovalHub::default());
+    let mut gate = ParkingApprovalGate::new(Arc::clone(&hub), "t1", "r1");
+    let mut tools = EchoTools {
+        runs: 0,
+        cancel_after: None,
+        cancel: Arc::clone(&cancel),
+    };
+    let mut sink = PersistedRows::default();
+    let mut ids = SeqIds(Cell::new(0));
+    let clock = FixedClock;
+    let history = NoHistory;
+    let config = config(&instructions, 50, false);
+    let mut events = Vec::new();
+    let rows = send_streaming(
+        &config,
+        "hi",
+        TurnDeps {
+            provider: &provider,
+            ids: &mut ids,
+            clock: &clock,
+            tools: &mut tools,
+            approval: &mut gate,
+            cancel,
+            history: &history,
+            sink: &mut sink,
+        },
+        &mut |event| {
+            if event["type"] == "tool_approval_required" {
+                let response = hub
+                    .respond_to_approval(Response {
+                        decision: Some("approve"),
+                        call: event["toolCallId"].as_str(),
+                        thread: Some("t1"),
+                        run: Some("r1"),
+                        decline_reason: None,
+                    })
+                    .expect("respond to parked request");
+                assert_eq!(response, json!({"accepted": true}));
+            }
+            events.push(event);
+        },
+    )
+    .expect("the retained budget is a normal bounded exit");
+    let calls = provider.calls.get();
+    assert_eq!(end_reason(&events), Some("budget_exhausted"));
+    assert!((2..=20).contains(&calls));
+    assert_eq!(tools.runs, calls);
+    assert_eq!(
+        calls,
+        events
+            .iter()
+            .filter(|event| event["type"] == "tool_approval_required")
+            .count()
+    );
+    assert_eq!(sink.saves, 1);
+    let last_request = provider.bodies.borrow();
+    let last_messages = messages_of(last_request.last().expect("provider request"));
+    assert_eq!(
+        last_messages
+            .iter()
+            .filter(|message| message["role"] == "tool")
+            .count(),
+        calls - 1
+    );
+    let persisted = crate::turn::thread_history::chat_history(&sink.rows)
+        .expect("approved prefix is reloadable after budget exhaustion");
+    assert_eq!(
+        persisted
+            .iter()
+            .filter(|message| message["role"] == "tool")
+            .count(),
+        calls
+    );
+    assert_eq!(rows, sink.rows);
+}
 #[test]
 fn exhausted_budget_never_consults_gate_in_yolo() {
     let instructions = "I".repeat(30_000);
@@ -519,9 +857,168 @@ fn parked_approval_keeps_round_state_and_completes() {
 }
 
 #[test]
+fn approval_can_be_answered_as_soon_as_its_prompt_is_emitted() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let args = json!({"text": "hello"}).to_string();
+    let provider = FakeProvider {
+        steps: vec![vec![tool_chunk("c0", &args)], vec![text_chunk("done")]],
+        bodies: RefCell::new(Vec::new()),
+        calls: Cell::new(0),
+        cancel: Arc::clone(&cancel),
+    };
+    let hub = Arc::new(ApprovalHub::default());
+    let mut gate = ParkingApprovalGate::new(Arc::clone(&hub), "t1", "r1");
+    let mut tools = EchoTools {
+        runs: 0,
+        cancel_after: None,
+        cancel: Arc::clone(&cancel),
+    };
+    let mut sink = SavedRows { saves: 0 };
+    let mut ids = SeqIds(Cell::new(0));
+    let clock = FixedClock;
+    let history = NoHistory;
+    let config = config("sys", 2, false);
+    let mut events = Vec::new();
+    let result = send_streaming(
+        &config,
+        "hi",
+        TurnDeps {
+            provider: &provider,
+            ids: &mut ids,
+            clock: &clock,
+            tools: &mut tools,
+            approval: &mut gate,
+            cancel,
+            history: &history,
+            sink: &mut sink,
+        },
+        &mut |event| {
+            if event["type"] == "tool_approval_required" {
+                let response = hub
+                    .respond_to_approval(Response {
+                        decision: Some("approve"),
+                        call: Some("c0"),
+                        thread: Some("t1"),
+                        run: Some("r1"),
+                        decline_reason: None,
+                    })
+                    .expect("immediate approval response");
+                assert_eq!(response, json!({"accepted": true}));
+            }
+            events.push(event);
+        },
+    )
+    .expect("turn accepts an immediate approval");
+    assert_eq!(provider.calls.get(), 2);
+    assert_eq!(tools.runs, 1);
+    assert_eq!(end_reason(&events), Some("complete"));
+    assert!(!result.is_empty());
+}
+
+#[test]
 fn last_round_cannot_restart_after_approval_or_bypass() {
     check_parked_rounds(1, false);
     check_parked_rounds(1, true);
+}
+
+#[test]
+fn round_cap_is_distinct_from_completion_with_and_without_approval() {
+    for yolo in [false, true] {
+        check_round_cap(yolo, false);
+        check_round_cap(yolo, true);
+    }
+}
+
+fn check_round_cap(yolo: bool, exhaust: bool) {
+    const LIMIT: usize = 12;
+    let args = json!({"text": "prefix"}).to_string();
+    let tool_round_count = if exhaust { LIMIT } else { LIMIT - 1 };
+    let mut steps = tool_rounds(tool_round_count, &args);
+    if exhaust {
+        steps.push(vec![text_chunk("not requested after exhaustion")]);
+    } else {
+        steps.push(vec![text_chunk("completed at the cap")]);
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let provider = FakeProvider {
+        steps,
+        bodies: RefCell::new(Vec::new()),
+        calls: Cell::new(0),
+        cancel: Arc::clone(&cancel),
+    };
+    let hub = Arc::new(ApprovalHub::default());
+    let mut gate = ParkingApprovalGate::new(Arc::clone(&hub), "t1", "r1");
+    let mut tools = EchoTools {
+        runs: 0,
+        cancel_after: None,
+        cancel: Arc::clone(&cancel),
+    };
+    let mut sink = PersistedRows::default();
+    let mut ids = SeqIds(Cell::new(0));
+    let clock = FixedClock;
+    let history = NoHistory;
+    let config = config("sys", LIMIT, yolo);
+    let mut events = Vec::new();
+    let rows = send_streaming(
+        &config,
+        "hi",
+        TurnDeps {
+            provider: &provider,
+            ids: &mut ids,
+            clock: &clock,
+            tools: &mut tools,
+            approval: &mut gate,
+            cancel,
+            history: &history,
+            sink: &mut sink,
+        },
+        &mut |event| {
+            if !yolo && event["type"] == "tool_approval_required" {
+                let response = hub
+                    .respond_to_approval(Response {
+                        decision: Some("approve"),
+                        call: event["toolCallId"].as_str(),
+                        thread: Some("t1"),
+                        run: Some("r1"),
+                        decline_reason: None,
+                    })
+                    .expect("answer armed approval");
+                assert_eq!(response, json!({"accepted": true}));
+            }
+            events.push(event);
+        },
+    )
+    .expect("the bounded controller turn settles");
+    assert_eq!(provider.calls.get(), LIMIT);
+    assert_eq!(tools.runs, tool_round_count);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event["type"] == "tool_approval_required")
+            .count(),
+        if yolo { 0 } else { tool_round_count }
+    );
+    assert_eq!(
+        end_reason(&events),
+        Some(if exhaust {
+            "budget_exhausted"
+        } else {
+            "complete"
+        })
+    );
+    assert_eq!(rows, sink.rows);
+    let persisted = crate::turn::thread_history::chat_history(&sink.rows)
+        .expect("stored capped turn reloads as provider history");
+    let tool_calls = persisted
+        .iter()
+        .map(|message| message["tool_calls"].as_array().map_or(0, Vec::len))
+        .sum::<usize>();
+    let tool_results = persisted
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .count();
+    assert_eq!(tool_calls, tool_round_count);
+    assert_eq!(tool_results, tool_round_count);
 }
 
 fn check_parked_rounds(limit: usize, yolo: bool) {
@@ -538,7 +1035,7 @@ fn check_parked_rounds(limit: usize, yolo: bool) {
         cancel_after: None,
         cancel: Arc::clone(&cancel),
     };
-    let mut sink = SavedRows { saves: 0 };
+    let mut sink = PersistedRows::default();
     let mut events = Vec::new();
     let config = config("sys", limit, yolo);
     let hub = Arc::new(ApprovalHub::default());
@@ -580,9 +1077,19 @@ fn check_parked_rounds(limit: usize, yolo: bool) {
     assert_eq!(provider.calls.get(), limit);
     assert_eq!(tools.runs, 1);
     assert_eq!(sink.saves, 1);
+    let persisted = crate::turn::thread_history::chat_history(&sink.rows)
+        .expect("persisted turn reloads into chat history");
+    assert_eq!(persisted[0]["role"], json!("user"));
+    assert_eq!(persisted[0]["content"], json!("hi"));
+    assert_eq!(persisted[1]["tool_calls"][0]["id"], json!("c0"));
+    assert_eq!(persisted[2]["tool_call_id"], json!("c0"));
     if limit == 1 {
         assert_eq!(end_reason(&events), Some("budget_exhausted"));
-        assert!(!rows.is_empty());
+        assert_eq!(
+            persisted.len(),
+            3,
+            "exhaustion saves the accepted tool prefix"
+        );
         return;
     }
     assert_eq!(end_reason(&events), Some("complete"));

@@ -1,5 +1,5 @@
 {
- "source": "@mastra/factory/dist/tools/sessions-state-processor.js",
+ "source": "@scarlett/factory/dist/tools/sessions-state-processor.js",
  "cases": [
   {
    "name": "no-controller",

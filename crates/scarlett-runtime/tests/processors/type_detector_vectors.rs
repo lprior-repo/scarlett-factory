@@ -6,9 +6,9 @@ const VECTORS: &str = include_str!("fixtures/type-detector-vectors.json");
 type Predicate = fn(&Map<String, Value>) -> Result<bool, String>;
 
 const PREDICATES: [(&str, Predicate); 13] = [
-    ("isMastraDBMessage", TypeDetector::is_mastra_db_message),
-    ("isMastraMessageV1", TypeDetector::is_mastra_message_v1),
-    ("isMastraMessage", TypeDetector::is_mastra_message),
+    ("isScarlettDBMessage", TypeDetector::is_scarlett_db_message),
+    ("isScarlettMessageV1", TypeDetector::is_scarlett_message_v1),
+    ("isScarlettMessage", TypeDetector::is_scarlett_message),
     ("isAIV4UIMessage", TypeDetector::is_aiv4_ui_message),
     ("isAIV6UIMessage", TypeDetector::is_aiv6_ui_message),
     ("isAIV5UIMessage", TypeDetector::is_aiv5_ui_message),

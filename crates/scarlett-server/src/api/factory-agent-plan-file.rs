@@ -1,7 +1,7 @@
 use super::{ProjectReads, Request, Response, StatusCode, Value, json, native_json, not_found};
 
 fn valid_path(path: &str) -> bool {
-    path.starts_with(".mastracode/plans/")
+    path.starts_with(".scarlettcode/plans/")
         && path.ends_with(".md")
         && !path.contains(['\\', '\0'])
         && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
@@ -49,7 +49,7 @@ async fn read_checkout(
     request: Request,
 ) -> Response {
     use crate::units::{
-        factory_mastra_api_workspaces::registrations,
+        factory_scarlett_api_workspaces::registrations,
         factory_request_auth::{RequestAuthError, resolve_request_auth},
     };
     use rustix::io::Errno;

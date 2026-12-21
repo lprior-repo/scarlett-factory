@@ -37,6 +37,19 @@
 //! per-batch conservation invariants are asserted (grants == settlements, slots drain
 //! to zero, peaks within dispatch limits).
 //!
+//! Bounded stress stimulus
+//! -----------------------
+//! After the per-tier benchmarks, a deterministic stress phase drives 100 commands
+//! to exactly 100 completions, then injects 1000 further arrivals through the same
+//! kernel under the same per-agent in-flight caps. Every dispatch rejection (no
+//! slot capacity), retry (non-terminal failure re-grant), renewal (postponed
+//! re-grant and delivery-generation advance) and final settlement is accounted,
+//! and conservation invariants are asserted: submissions == 100 + 1000 arrivals,
+//! grants == final settlements + retries + postpones, settle calls == grants,
+//! peaks within dispatch limits, slots drained to zero, attempts <= MAX_ATTEMPTS,
+//! and per-event decision/settlement equivalence. The whole stimulus runs on one
+//! seed with a virtual-time budget, so it is byte-for-byte reproducible.
+//!
 //! Run: `cargo run --release -p scarlett-core --example dispatch_trial`
 
 use scarlett_core::contracts::factory_dispatch_cycle::{Cycle, Pool, STAGES, Slot, Stage};
@@ -50,6 +63,11 @@ use scarlett_core::contracts::factory_dispatch_settle::{AttemptError, Settled, s
 use scarlett_core::contracts::factory_dispatch_wake::{DispatchLoop, WakeAction};
 use serde_json::{Value, json};
 use std::time::Instant;
+
+// The stress stimulus lives beside this file; `#[path]` keeps Cargo from
+// discovering it as a separate example target.
+#[path = "dispatch_trial/stress.rs"]
+mod stress;
 
 const BATCH_COMMANDS: usize = 64;
 const AGENT_TIERS: [usize; 4] = [1, 8, 32, 100];
@@ -86,8 +104,8 @@ struct Command {
 /// One settlement event, replayed standalone through the same pure functions.
 #[derive(Clone)]
 enum Replay {
-    /// `settle_attempt(error, attempts, now_ms, executed = true)` and its batch-path result.
-    Attempt(AttemptError, i64, i64, Settled),
+    /// `settle_attempt(error, attempts, now_ms, executed)` and its batch-path result.
+    Attempt(AttemptError, i64, i64, bool, Settled),
     /// `settle(outcome, attempts)` and its batch-path result.
     Outcome(DispatchOutcome, i64, Settlement),
 }
@@ -167,6 +185,97 @@ fn stats(sorted: &[u64]) -> Value {
     })
 }
 
+/// Draw one synthetic command (provenance, lane, stage, pacing) from `rng`.
+/// The draw order is part of the trial's reproducibility contract.
+fn draw_command(rng: &mut Rng, agent: u32) -> Command {
+    let provenance = DecisionProvenance {
+        github_actor: rng.range(2) == 0,
+        human: rng.range(2) == 0,
+        trusted: rng.range(2) == 0,
+        factory_authored: rng.range(8) == 0,
+        root_event: rng.range(2) == 0,
+    };
+    let idle_behavior: Option<&'static str> = if rng.range(4) == 0 {
+        Some("persist")
+    } else {
+        None
+    };
+    let decision_type = DECISION_TYPES[rng.range(DECISION_TYPES.len() as u64) as usize];
+    let lane = decision_lane(decision_type, idle_behavior, &provenance);
+    let stage = match lane {
+        DecisionLane::Interactive => Stage::Interactive,
+        DecisionLane::Bookkeeping => Stage::Bookkeeping,
+        DecisionLane::Automated => {
+            if rng.range(4) == 0 {
+                Stage::PendingStarts
+            } else {
+                Stage::Automated
+            }
+        }
+    };
+    Command {
+        agent,
+        stage,
+        attempts: 1 + rng.range(4) as i64,
+        duration_ms: 250 + rng.range(1_750) as i64,
+        interval_ms: 50 + rng.range(450) as i64,
+        submit_ms: i64::MIN,
+        prov: provenance,
+        decision_type,
+        idle_behavior,
+        lane,
+    }
+}
+
+/// Mismatch ledger: [lane recompute, stage lane agreement, settlement replay].
+type Mismatches = [u64; 3];
+
+/// Standalone replay of one recorded settlement through the same pure functions:
+/// lane recompute, stage agreement, a fresh idle-cycle grant + settle, and the
+/// recorded settlement input fed back through `settle_attempt`/`settle`. Returns
+/// the operation wall-clock in nanoseconds and accumulates mismatches.
+fn replay_settlement(cmd: &Command, rec: &SettlementRecord, mism: &mut Mismatches) -> u64 {
+    let t0 = Instant::now();
+    let recomputed_lane = decision_lane(cmd.decision_type, cmd.idle_behavior, &cmd.prov);
+    if recomputed_lane != rec.lane {
+        mism[0] += 1;
+    }
+    let stage_lane_agrees = match cmd.stage {
+        Stage::PendingStarts => rec.lane == DecisionLane::Automated,
+        _ => cmd.stage.decision_lane() == Some(rec.lane),
+    };
+    if !stage_lane_agrees {
+        mism[1] += 1;
+    }
+    let mut ind_cycle = Cycle::new(SlotsInUse::default());
+    let request = ind_cycle
+        .request(cmd.stage)
+        .expect("fresh idle cycle always has capacity");
+    let grant = ind_cycle.record_batch(request, 1);
+    debug_assert_eq!(grant.len(), 1);
+    let pool = match grant.into_iter().next().expect("single-slot grant") {
+        Slot::Run => Pool::Run,
+        Slot::Interactive => Pool::Interactive,
+        Slot::Bookkeeping => Pool::Bookkeeping,
+    };
+    assert!(ind_cycle.settle(pool));
+    match &rec.replay {
+        Replay::Attempt(error, attempts, now_ms, executed, expected) => {
+            let got = settle_attempt(error.clone(), *attempts, *now_ms, *executed)
+                .expect("static redaction patterns compile");
+            if &got != expected {
+                mism[2] += 1;
+            }
+        }
+        Replay::Outcome(outcome, attempts, expected) => {
+            if settle(*outcome, *attempts) != *expected {
+                mism[2] += 1;
+            }
+        }
+    }
+    t0.elapsed().as_nanos() as u64
+}
+
 fn run_tier(agents: usize, seed: u64) -> Value {
     let mut rng = Rng(seed);
     let limits = DispatchLimits::DEFAULT;
@@ -238,45 +347,9 @@ fn run_tier(agents: usize, seed: u64) -> Value {
     let mut worked_iterations = 0usize;
 
     for _batch in 0..BATCHES_PER_TIER {
-        // Deterministic command generation for this batch.
+        // Deterministic command generation for this batch (draw order unchanged).
         for (k, cmd_slot) in cmds.iter_mut().enumerate() {
-            let provenance = DecisionProvenance {
-                github_actor: rng.range(2) == 0,
-                human: rng.range(2) == 0,
-                trusted: rng.range(2) == 0,
-                factory_authored: rng.range(8) == 0,
-                root_event: rng.range(2) == 0,
-            };
-            let idle_behavior: Option<&'static str> = if rng.range(4) == 0 {
-                Some("persist")
-            } else {
-                None
-            };
-            let decision_type = DECISION_TYPES[rng.range(DECISION_TYPES.len() as u64) as usize];
-            let lane = decision_lane(decision_type, idle_behavior, &provenance);
-            let stage = match lane {
-                DecisionLane::Interactive => Stage::Interactive,
-                DecisionLane::Bookkeeping => Stage::Bookkeeping,
-                DecisionLane::Automated => {
-                    if rng.range(4) == 0 {
-                        Stage::PendingStarts
-                    } else {
-                        Stage::Automated
-                    }
-                }
-            };
-            *cmd_slot = Command {
-                agent: (k % agents) as u32,
-                stage,
-                attempts: 1 + rng.range(4) as i64,
-                duration_ms: 250 + rng.range(1_750) as i64,
-                interval_ms: 50 + rng.range(450) as i64,
-                submit_ms: i64::MIN,
-                prov: provenance,
-                decision_type,
-                idle_behavior,
-                lane,
-            };
+            *cmd_slot = draw_command(&mut rng, (k % agents) as u32);
         }
 
         // Reset per-batch state (buffers are reused, no per-batch allocation).
@@ -424,7 +497,13 @@ fn run_tier(agents: usize, seed: u64) -> Value {
                     batch_records.push(SettlementRecord {
                         k: ki,
                         lane: cmds[ki].lane,
-                        replay: Replay::Attempt(error, cmds[ki].attempts, now_ms, settled.clone()),
+                        replay: Replay::Attempt(
+                            error,
+                            cmds[ki].attempts,
+                            now_ms,
+                            true,
+                            settled.clone(),
+                        ),
                     });
                     settle_replays += 1;
                     match settled {
@@ -615,51 +694,16 @@ fn run_tier(agents: usize, seed: u64) -> Value {
 
         // Standalone equivalent operations for this batch: per-command lane routing,
         // fresh idle-cycle grant, settle, and settlement replay on the recorded inputs.
+        let mut tier_mism = [lane_mismatches, stage_lane_mismatches, settle_mismatches];
         let mut ind_batch_ns = 0u64;
         for rec in batch_records.iter() {
-            let cmd = &cmds[rec.k];
-            let t0 = Instant::now();
-            let recomputed_lane = decision_lane(cmd.decision_type, cmd.idle_behavior, &cmd.prov);
-            if recomputed_lane != rec.lane {
-                lane_mismatches += 1;
-            }
-            let stage_lane_agrees = match cmd.stage {
-                Stage::PendingStarts => rec.lane == DecisionLane::Automated,
-                _ => cmd.stage.decision_lane() == Some(rec.lane),
-            };
-            if !stage_lane_agrees {
-                stage_lane_mismatches += 1;
-            }
-            let mut ind_cycle = Cycle::new(SlotsInUse::default());
-            let request = ind_cycle
-                .request(cmd.stage)
-                .expect("fresh idle cycle always has capacity");
-            let grant = ind_cycle.record_batch(request, 1);
-            debug_assert_eq!(grant.len(), 1);
-            let pool = match grant.into_iter().next().expect("single-slot grant") {
-                Slot::Run => Pool::Run,
-                Slot::Interactive => Pool::Interactive,
-                Slot::Bookkeeping => Pool::Bookkeeping,
-            };
-            assert!(ind_cycle.settle(pool));
-            match &rec.replay {
-                Replay::Attempt(error, attempts, now_ms, expected) => {
-                    let got = settle_attempt(error.clone(), *attempts, *now_ms, true)
-                        .expect("static redaction patterns compile");
-                    if &got != expected {
-                        settle_mismatches += 1;
-                    }
-                }
-                Replay::Outcome(outcome, attempts, expected) => {
-                    if settle(*outcome, *attempts) != *expected {
-                        settle_mismatches += 1;
-                    }
-                }
-            }
-            let op_ns = t0.elapsed().as_nanos() as u64;
+            let op_ns = replay_settlement(&cmds[rec.k], rec, &mut tier_mism);
             individual_ops_ns.push(op_ns);
             ind_batch_ns += op_ns;
         }
+        lane_mismatches = tier_mism[0];
+        stage_lane_mismatches = tier_mism[1];
+        settle_mismatches = tier_mism[2];
         individual_batch_ns.push(ind_batch_ns);
     }
 
@@ -804,6 +848,7 @@ fn main() {
         let seed = SEED_BASE ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         tiers.push(run_tier(agents, seed));
     }
+    let stress_report = stress::run_stress();
 
     let report = json!({
         "trial": "dispatch_trial",
@@ -831,6 +876,7 @@ fn main() {
             ],
         },
         "tiers": tiers,
+        "stress": stress_report,
         "limitations": [
             "In-process pure-kernel timing: measures scarlett-core dispatch calls (plan/request/record_batch/settle) on one thread; excludes real agent I/O, provider latency, persistence and network wake delivery.",
             "Virtual completion latencies, failure codes and outcomes are synthetic splitmix64 draws; they characterize scheduler accounting, not production workloads.",
@@ -838,6 +884,7 @@ fn main() {
             "Percentiles are nearest-rank on sorted samples of a single run; no confidence intervals or run-to-run variance is reported.",
             "All tiers share the default dispatch limits (10 run / 2 interactive / 4 bookkeeping); tier differences reflect logical-agent submission pacing and slot contention only.",
             "Retry/postpone settlement uses real settle_attempt/postpone paths with bounded attempts; production retry semantics (rule rejection, terminal classification per code) are exercised only as configured by the synthetic draws.",
+            "The stress stimulus (100 completions, then 1000 arrivals) is a single-threaded virtual-time rehearsal of the same pure kernel on one seed: its counters are exact and replay-identical, but wall_ns is one unrepeated measurement and no throughput claim is made. Rejections count kernel capacity refusals and per-agent in-flight cap deferrals, not provider or network failures.",
         ],
     });
 

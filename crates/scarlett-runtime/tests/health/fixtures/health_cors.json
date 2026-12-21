@@ -33,7 +33,7 @@
       "headers": {},
       "status": 204,
       "headers_out": {
-        "access-control-allow-headers": "Content-Type,Authorization,A2A-Version,x-mastra-client-type,x-mastra-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+        "access-control-allow-headers": "Content-Type,Authorization,A2A-Version,x-scarlett-client-type,x-scarlett-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
         "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
         "access-control-expose-headers": "Content-Length,X-Requested-With,WWW-Authenticate",
         "access-control-max-age": "3600",
@@ -50,7 +50,7 @@
       },
       "status": 204,
       "headers_out": {
-        "access-control-allow-headers": "Content-Type,Authorization,A2A-Version,x-mastra-client-type,x-mastra-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+        "access-control-allow-headers": "Content-Type,Authorization,A2A-Version,x-scarlett-client-type,x-scarlett-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
         "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
         "access-control-allow-origin": "http://localhost:3000",
         "access-control-expose-headers": "Content-Length,X-Requested-With,WWW-Authenticate",
@@ -69,7 +69,7 @@
       },
       "status": 204,
       "headers_out": {
-        "access-control-allow-headers": "Content-Type,Authorization,A2A-Version,x-mastra-client-type,x-mastra-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+        "access-control-allow-headers": "Content-Type,Authorization,A2A-Version,x-scarlett-client-type,x-scarlett-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
         "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
         "access-control-allow-origin": "http://localhost:3000",
         "access-control-expose-headers": "Content-Length,X-Requested-With,WWW-Authenticate",

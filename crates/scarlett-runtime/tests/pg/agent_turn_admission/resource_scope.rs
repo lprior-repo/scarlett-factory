@@ -3,7 +3,7 @@ use scarlett_runtime::pg::agent_turn_admission::{
     ClaimOutcome, Settlement, begin_effect, claim_next_turn, list_thread_admissions,
     settle_admission_turn, thread_admission_depth,
 };
-use scarlett_runtime::pg::mastra_memory::NewMessage;
+use scarlett_runtime::pg::scarlett_memory::NewMessage;
 use serde_json::json;
 
 #[tokio::test]
@@ -14,7 +14,7 @@ async fn wrong_resource_denies_every_admission_surface() -> Result<(), Box<dyn E
         const THREAD: &str = "resource-scope";
         const RESOURCE: &str = "resource-alpha";
         const FOREIGN: &str = "resource-beta";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let first = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
 
         expect_resource_mismatch(
@@ -118,6 +118,26 @@ async fn wrong_resource_denies_every_admission_surface() -> Result<(), Box<dyn E
         assert!(
             matches!(foreign_settle, Err(QueueAdmissionError::AdmissionNotFound)),
             "settlement under a foreign resource must fail closed, got {foreign_settle:?}"
+        );
+
+        // Rejection must be side-effect free: the foreign admit above must not
+        // add a hidden row, and the foreign settlement must not settle this
+        // owner-scoped admission or append either transcript message.
+        let owner_rows = list_thread_admissions(&pool, RESOURCE, THREAD, 0, 256).await?;
+        assert_eq!(owner_rows.len(), 1, "foreign admission must not add a row");
+        assert_eq!(owner_rows[0].admission_id, first.admission_id);
+        assert_eq!(owner_rows[0].resource_id, RESOURCE);
+        assert_eq!(owner_rows[0].state, AdmissionState::EffectStarted);
+        assert!(owner_rows[0].settled_at.is_none());
+        assert!(owner_rows[0].outcome_detail.is_none());
+        let message_count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM scarlett_messages WHERE thread_id = $1")
+                .bind(THREAD)
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(
+            message_count, 0,
+            "foreign settlement must append no messages"
         );
 
         let missing_thread = admit_turn(

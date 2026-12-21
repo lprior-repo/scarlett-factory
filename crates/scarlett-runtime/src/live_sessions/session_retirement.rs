@@ -5,8 +5,8 @@ use std::task::Poll;
 use serde_json::{Map, Value, json};
 
 pub const DEFAULT_DESTROY_TIMEOUT_MS: u64 = 30_000;
-pub const RETIRED_METRIC: &str = "mastra_factory_sandbox_retired_total";
-pub const RECREATED_METRIC: &str = "mastra_factory_sandbox_recreated_total";
+pub const RETIRED_METRIC: &str = "scarlett_factory_sandbox_retired_total";
+pub const RECREATED_METRIC: &str = "scarlett_factory_sandbox_recreated_total";
 
 const NO_PROVIDER_MESSAGE: &str = "Timed out destroying the session sandbox, and no sandbox provider is configured to retry by identity.";
 const BOUNDED_LIMIT: usize = 2000;

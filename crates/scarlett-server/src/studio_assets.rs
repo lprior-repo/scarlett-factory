@@ -1,122 +1,87 @@
 use std::path::{Path, PathBuf};
 
-use crate::launch_environment;
+const PACKAGED_BUNDLE: &str = "share/scarlett/studio";
 
-const PROJECT_PUBLIC_FACTORY: &str = "src/mastra/public/factory";
-
-pub(crate) fn default_dist(project_root: &Path) -> Option<PathBuf> {
-    resolve(
-        project_root,
-        installed_dir().as_deref(),
-        cache_dir().as_deref(),
-    )
-}
-
-fn resolve(project_root: &Path, installed: Option<&Path>, cache: Option<&Path>) -> Option<PathBuf> {
-    let project = project_root.join(PROJECT_PUBLIC_FACTORY);
-    if has_index(&project) {
-        return Some(project);
-    }
-    installed
-        .into_iter()
-        .chain(cache)
-        .find(|candidate| has_index(candidate))
-        .map(Path::to_path_buf)
-}
-
+/// Finds the Dioxus bundle shipped with the running executable.
+///
+/// Linux reports the executable behind the `bin/dev` and `current` links as its
+/// release path, so both release layouts resolve from that one path:
+/// - `install-native-user-service`: `release.*/ui` beside `release.*/scarlett-native`.
+/// - `package-native`: `releases/<id>/share/scarlett/studio` beside `releases/<id>/bin/dev`.
 pub(crate) fn installed_dioxus_dist() -> Option<PathBuf> {
     installed_dioxus_dist_at(&std::env::current_exe().ok()?)
 }
 
 fn installed_dioxus_dist_at(executable: &Path) -> Option<PathBuf> {
-    let path = executable.parent()?.join("ui");
-    has_index(&path).then_some(path)
-}
-
-fn installed_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    Some(exe.parent()?.join("../share/scarlett/studio"))
-}
-
-fn cache_dir() -> Option<PathBuf> {
-    let base = match launch_environment::var("XDG_CACHE_HOME") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => PathBuf::from(launch_environment::var("HOME")?).join(".cache"),
-    };
-    Some(base.join("scarlett/studio"))
+    let directory = executable.parent()?;
+    let beside = directory.join("ui");
+    let packaged = directory
+        .parent()
+        .map(|release| release.join(PACKAGED_BUNDLE));
+    std::iter::once(beside)
+        .chain(packaged)
+        .find(|candidate| has_index(candidate))
 }
 
 fn has_index(dir: &Path) -> bool {
     dir.join("index.html").is_file()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
-    use super::{installed_dioxus_dist_at, resolve};
+    use super::installed_dioxus_dist_at;
     use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
     use tempfile::TempDir;
 
-    fn spa(dir: &std::path::Path) -> std::io::Result<()> {
-        fs::create_dir_all(dir)?;
+    fn assets_only(dir: &Path) -> std::io::Result<()> {
+        fs::create_dir_all(dir.join("assets"))?;
+        fs::write(dir.join("assets/loader.js"), "loader")
+    }
+
+    fn index(dir: &Path) -> std::io::Result<()> {
         fs::write(dir.join("index.html"), "<!doctype html>")
     }
 
     #[test]
-    fn project_local_build_wins_over_packaged_copies() -> std::io::Result<()> {
-        let root = TempDir::new()?;
-        let installed = TempDir::new()?;
-        let cache = TempDir::new()?;
-        spa(&root.path().join("src/mastra/public/factory"))?;
-        spa(installed.path())?;
-        spa(cache.path())?;
-        let chosen = resolve(root.path(), Some(installed.path()), Some(cache.path()));
-        assert_eq!(chosen, Some(root.path().join("src/mastra/public/factory")));
+    fn package_native_release_is_found_from_the_resolved_bin_link() -> std::io::Result<()> {
+        let id = "20261214T221459Z-0123456789ab-4242";
+        let prefix = TempDir::new()?;
+        let release = prefix.path().join("releases").join(id);
+        fs::create_dir_all(release.join("bin"))?;
+        fs::write(release.join("bin/dev"), "server")?;
+        fs::create_dir_all(prefix.path().join("bin"))?;
+        symlink(format!("releases/{id}"), prefix.path().join("current"))?;
+        symlink("../current/bin/dev", prefix.path().join("bin/dev"))?;
+        let release = fs::canonicalize(release)?;
+        let running = fs::canonicalize(prefix.path().join("bin/dev"))?;
+        assert_eq!(running, release.join("bin/dev"));
+
+        let bundle = release.join("share/scarlett/studio");
+        assets_only(&bundle)?;
+        assert_eq!(installed_dioxus_dist_at(&running), None);
+        index(&bundle)?;
+        assert_eq!(installed_dioxus_dist_at(&running), Some(bundle));
         Ok(())
     }
 
     #[test]
-    fn installed_copy_is_used_before_cached_copy() -> std::io::Result<()> {
+    fn user_service_release_is_found_from_the_resolved_current_link() -> std::io::Result<()> {
         let root = TempDir::new()?;
-        let installed = TempDir::new()?;
-        let cache = TempDir::new()?;
-        spa(installed.path())?;
-        spa(cache.path())?;
-        assert_eq!(
-            resolve(root.path(), Some(installed.path()), Some(cache.path())),
-            Some(installed.path().to_path_buf())
-        );
-        Ok(())
-    }
+        let release = root.path().join("release.Ab12Cd34");
+        fs::create_dir_all(&release)?;
+        fs::write(release.join("scarlett-native"), "server")?;
+        symlink("release.Ab12Cd34", root.path().join("current"))?;
+        let release = fs::canonicalize(release)?;
+        let running = fs::canonicalize(root.path().join("current/scarlett-native"))?;
+        assert_eq!(running, release.join("scarlett-native"));
 
-    #[test]
-    fn cached_build_is_the_fallback_without_an_install() -> std::io::Result<()> {
-        let root = TempDir::new()?;
-        let cache = TempDir::new()?;
-        spa(cache.path())?;
-        assert_eq!(
-            resolve(root.path(), None, Some(cache.path())),
-            Some(cache.path().to_path_buf())
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn dioxus_bundle_is_discovered_next_to_the_installed_executable() -> std::io::Result<()> {
-        let release = TempDir::new()?;
-        let binary = release.path().join("scarlett-native");
-        let ui = release.path().join("ui");
-        spa(&release.path().join("share/scarlett/studio"))?;
-        assert_eq!(installed_dioxus_dist_at(&binary), None);
-        spa(&ui)?;
-        assert_eq!(installed_dioxus_dist_at(&binary), Some(ui));
-        Ok(())
-    }
-
-    #[test]
-    fn no_index_anywhere_mounts_no_spa() -> std::io::Result<()> {
-        let root = TempDir::new()?;
-        let cache = TempDir::new()?;
-        assert_eq!(resolve(root.path(), None, Some(cache.path())), None);
+        let bundle = release.join("ui");
+        assets_only(&bundle)?;
+        assert_eq!(installed_dioxus_dist_at(&running), None);
+        index(&bundle)?;
+        assert_eq!(installed_dioxus_dist_at(&running), Some(bundle));
         Ok(())
     }
 }

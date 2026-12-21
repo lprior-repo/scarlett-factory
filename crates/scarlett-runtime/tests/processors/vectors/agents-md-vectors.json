@@ -1,5 +1,5 @@
 {
-	"source": "@mastra/core 1.87.0 dist: run-registry-CCh16a_c.js (AgentsMDInjector), workspace-DFqhWFet.js (estimateTokenCount), signals-CqR_iWkg.js (signalToXmlMarkup)",
+	"source": "@scarlett/core 1.87.0 dist: run-registry-CCh16a_c.js (AgentsMDInjector), workspace-DFqhWFet.js (estimateTokenCount), signals-CqR_iWkg.js (signalToXmlMarkup)",
 	"estimator": [
 		{
 			"text": "",

@@ -210,7 +210,7 @@ impl ProjectHost for Fake<'_> {
             None => Ok(()),
             Some("failure") => Err(ScheduleError::Other(HostError("cron down".to_owned()))),
             Some("plain-not-found") => Err(ScheduleError::Other(HostError("gone".to_owned()))),
-            Some("mastra-not-found") => Err(ScheduleError::NotFound),
+            Some("scarlett-not-found") => Err(ScheduleError::NotFound),
             Some(other) => Err(ScheduleError::Other(HostError(format!(
                 "unknown kind {other}"
             )))),

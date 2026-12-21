@@ -604,7 +604,7 @@
       "droppedCount": 1,
       "log": [],
       "platformLogs": [
-        "[Mastra Factory] WARN Platform GitLab event dropped: the platform could not verify its signature {\"connectionId\":\"conn-6\",\"eventId\":\"evt-6\",\"eventType\":\"Merge Request Hook\"}\n"
+        "[Scarlett Factory] WARN Platform GitLab event dropped: the platform could not verify its signature {\"connectionId\":\"conn-6\",\"eventId\":\"evt-6\",\"eventType\":\"Merge Request Hook\"}\n"
       ]
     }
   },
@@ -1168,7 +1168,7 @@
         }
       ],
       "platformLogs": [
-        "[Mastra Factory] WARN Platform GitLab event delivery failed for a subscription {\"deliveryId\":\"platform:conn-1:dedupe-13\",\"subscriptionId\":\"sub-1\",\"threadId\":\"thr-1\",\"error\":\"signal rejected\"}\n"
+        "[Scarlett Factory] WARN Platform GitLab event delivery failed for a subscription {\"deliveryId\":\"platform:conn-1:dedupe-13\",\"subscriptionId\":\"sub-1\",\"threadId\":\"thr-1\",\"error\":\"signal rejected\"}\n"
       ]
     }
   },

@@ -1,6 +1,6 @@
 {
   "source": {
-    "package": "@mastra/factory",
+    "package": "@scarlett/factory",
     "version": "0.32.0-alpha.12",
     "node": "v26.13.1"
   },

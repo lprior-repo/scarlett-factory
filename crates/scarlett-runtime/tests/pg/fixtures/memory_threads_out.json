@@ -441,7 +441,7 @@
     "step": 5,
     "op": "saveThread",
     "error": {
-      "id": "MASTRA_STORAGE_PG_SAVE_THREAD_RESOURCE_ID_MISMATCH",
+      "id": "SCARLETT_STORAGE_PG_SAVE_THREAD_RESOURCE_ID_MISMATCH",
       "category": "USER",
       "message": "Thread t-a already exists and belongs to a different resource. Use updateThreadResourceId to move a thread and its messages to another resource."
     },
@@ -2472,7 +2472,7 @@
     "step": 22,
     "op": "listThreads",
     "error": {
-      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
+      "id": "SCARLETT_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
       "category": "USER",
       "message": "page must be >= 0"
     },
@@ -2579,7 +2579,7 @@
     "step": 23,
     "op": "listThreads",
     "error": {
-      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
+      "id": "SCARLETT_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
       "category": "USER",
       "message": "perPage must be >= 0"
     },
@@ -2686,7 +2686,7 @@
     "step": 24,
     "op": "listThreads",
     "error": {
-      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
+      "id": "SCARLETT_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
       "category": "USER",
       "message": "page must be 0 when perPage is false"
     },
@@ -2793,7 +2793,7 @@
     "step": 25,
     "op": "listThreads",
     "error": {
-      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_METADATA_KEY",
+      "id": "SCARLETT_STORAGE_PG_LIST_THREADS_INVALID_METADATA_KEY",
       "category": "USER",
       "message": "Invalid metadata key: \"bad-key\". Keys must start with a letter or underscore and contain only alphanumeric characters and underscores."
     },
@@ -3236,7 +3236,7 @@
     "step": 29,
     "op": "updateThread",
     "error": {
-      "id": "MASTRA_STORAGE_PG_UPDATE_THREAD_FAILED",
+      "id": "SCARLETT_STORAGE_PG_UPDATE_THREAD_FAILED",
       "category": "USER",
       "message": "Thread missing not found"
     },
@@ -3343,7 +3343,7 @@
     "step": 30,
     "op": "updateThread",
     "error": {
-      "id": "MASTRA_STORAGE_PG_UPDATE_THREAD_FAILED",
+      "id": "SCARLETT_STORAGE_PG_UPDATE_THREAD_FAILED",
       "category": "USER",
       "message": "Thread missing not found"
     },
@@ -4128,7 +4128,7 @@
     "step": 38,
     "op": "listThreads",
     "error": {
-      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
+      "id": "SCARLETT_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
       "category": "USER",
       "message": "perPage must be false or a safe integer"
     },
@@ -4201,7 +4201,7 @@
     "step": 39,
     "op": "listThreads",
     "error": {
-      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
+      "id": "SCARLETT_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
       "category": "USER",
       "message": "page must be >= 0"
     },
@@ -4274,7 +4274,7 @@
     "step": 40,
     "op": "listThreads",
     "error": {
-      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
+      "id": "SCARLETT_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
       "category": "USER",
       "message": "perPage must be >= 0"
     },
@@ -4347,7 +4347,7 @@
     "step": 41,
     "op": "listThreads",
     "error": {
-      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
+      "id": "SCARLETT_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
       "category": "USER",
       "message": "page must be >= 0"
     },
@@ -4495,7 +4495,7 @@
     "step": 43,
     "op": "listThreads",
     "error": {
-      "id": "MASTRA_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
+      "id": "SCARLETT_STORAGE_PG_LIST_THREADS_INVALID_PAGE",
       "category": "USER",
       "message": "page must be >= 0"
     },

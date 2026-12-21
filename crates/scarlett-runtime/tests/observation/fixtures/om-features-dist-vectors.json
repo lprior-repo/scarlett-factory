@@ -1,5 +1,5 @@
 {
-  "source": "@mastra/memory dist src-CHDmfrJu.js (functions extracted verbatim via acorn; see dump-om-features-vectors.mjs)",
+  "source": "@scarlett/memory dist src-CHDmfrJu.js (functions extracted verbatim via acorn; see dump-om-features-vectors.mjs)",
   "timezone": "UTC",
   "imageExtensions": [
     "png",
@@ -4702,7 +4702,7 @@
         "extracted": {}
       },
       "set": {
-        "mastra": {
+        "scarlett": {
           "om": {
             "currentTask": "c",
             "threadTitle": "T",
@@ -4712,10 +4712,10 @@
       }
     },
     {
-      "name": "non-object-mastra",
+      "name": "non-object-scarlett",
       "metadata": {
         "a": 1,
-        "mastra": "str"
+        "scarlett": "str"
       },
       "om": {
         "suggestedResponse": "s",
@@ -4727,7 +4727,7 @@
       },
       "set": {
         "a": 1,
-        "mastra": {
+        "scarlett": {
           "om": {
             "suggestedResponse": "s",
             "extracted": {},
@@ -4742,7 +4742,7 @@
     {
       "name": "keeps-siblings",
       "metadata": {
-        "mastra": {
+        "scarlett": {
           "other": 2,
           "om": {
             "suggestedResponse": "old",
@@ -4759,7 +4759,7 @@
         }
       },
       "set": {
-        "mastra": {
+        "scarlett": {
           "other": 2,
           "om": {
             "extracted": {
@@ -4773,7 +4773,7 @@
     {
       "name": "undefined-clears-key",
       "metadata": {
-        "mastra": {
+        "scarlett": {
           "om": {
             "threadTitle": "Old",
             "currentTask": "keep"
@@ -4785,7 +4785,7 @@
         "extracted": {}
       },
       "set": {
-        "mastra": {
+        "scarlett": {
           "om": {
             "currentTask": "keep",
             "extracted": {}
@@ -4801,13 +4801,13 @@
     },
     {
       "metadata": {
-        "mastra": []
+        "scarlett": []
       },
       "om": "<undefined>"
     },
     {
       "metadata": {
-        "mastra": {
+        "scarlett": {
           "om": []
         }
       },
@@ -4815,7 +4815,7 @@
     },
     {
       "metadata": {
-        "mastra": {
+        "scarlett": {
           "om": null
         }
       },
@@ -4823,7 +4823,7 @@
     },
     {
       "metadata": {
-        "mastra": {
+        "scarlett": {
           "om": {
             "a": "1"
           }
@@ -4835,7 +4835,7 @@
     },
     {
       "metadata": {
-        "mastra": null
+        "scarlett": null
       },
       "om": "<undefined>"
     }

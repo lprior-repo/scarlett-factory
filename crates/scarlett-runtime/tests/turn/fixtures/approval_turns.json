@@ -1,5 +1,5 @@
 {
-  "_note": "Captured from the installed @mastra/core AgentController (Node 20) by tests/capture/approval_turns_capture.mjs: fake clock and id counter, stubbed chat endpoint.",
+  "_note": "Captured from the installed @scarlett/core AgentController (Node 20) by tests/capture/approval_turns_capture.mjs: fake clock and id counter, stubbed chat endpoint.",
   "config": {
     "model": "stub-model",
     "provider": "stub.chat",
@@ -1405,7 +1405,7 @@
             "metadata": {
               "modelId": "stub-model",
               "provider": "stub.chat",
-              "mastra": {
+              "scarlett": {
                 "responseBoundary": true
               }
             }
@@ -2596,7 +2596,7 @@
             "metadata": {
               "modelId": "stub-model",
               "provider": "stub.chat",
-              "mastra": {
+              "scarlett": {
                 "responseBoundary": true
               }
             }
@@ -3794,7 +3794,7 @@
             "metadata": {
               "modelId": "stub-model",
               "provider": "stub.chat",
-              "mastra": {
+              "scarlett": {
                 "responseBoundary": true
               }
             }

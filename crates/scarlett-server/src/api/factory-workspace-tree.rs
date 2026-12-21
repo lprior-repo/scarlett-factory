@@ -11,7 +11,7 @@ const MAX_INDEX_BYTES: usize = 4 * 1024 * 1024;
 pub(super) fn permitted(path: &str) -> bool {
     !path
         .split('/')
-        .any(|part| matches!(part, ".mastra-sandbox" | ".git"))
+        .any(|part| matches!(part, ".scarlett-sandbox" | ".git"))
 }
 
 pub(super) fn ignored<'a>(

@@ -1,5 +1,5 @@
 {
- "source": "@mastra/factory/dist/session/environment-state-processor.js",
+ "source": "@scarlett/factory/dist/session/environment-state-processor.js",
  "cases": [
   {
    "name": "no-session",

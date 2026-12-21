@@ -114,7 +114,7 @@ async fn public_network_cannot_dispatch_another_owners_attachments_or_create_mem
 {
     let fx = fixture().await?;
     seed_network_root(&fx.pool, json!({"private-child":{"id":"private-child"}})).await?;
-    sqlx::query(r#"UPDATE mastra_agents SET "authorId"='other', visibility='public' WHERE id=$1"#)
+    sqlx::query(r#"UPDATE scarlett_agents SET "authorId"='other', visibility='public' WHERE id=$1"#)
         .bind(STORED_ROOT)
         .execute(&fx.pool)
         .await?;
@@ -128,7 +128,7 @@ async fn public_network_cannot_dispatch_another_owners_attachments_or_create_mem
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert!(
-        !scarlett_runtime::pg::mastra_memory::thread_exists(&fx.pool, NETWORK_THREAD, "local")
+        !scarlett_runtime::pg::scarlett_memory::thread_exists(&fx.pool, NETWORK_THREAD, "local")
             .await?
     );
     Ok(())
@@ -136,8 +136,8 @@ async fn public_network_cannot_dispatch_another_owners_attachments_or_create_mem
 
 async fn ensure_agent_tables(pool: &sqlx::PgPool) -> TestResult {
     for ddl in [
-        "CREATE TABLE IF NOT EXISTS mastra_agents (id TEXT PRIMARY KEY,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,visibility TEXT,metadata JSONB,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
-        "CREATE TABLE IF NOT EXISTS mastra_agent_versions (id TEXT PRIMARY KEY,\"agentId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,instructions TEXT NOT NULL,model JSONB NOT NULL,\"modelList\" JSONB,tools JSONB,\"defaultOptions\" JSONB,workflows JSONB,agents JSONB,\"integrationTools\" JSONB,\"toolProviders\" JSONB,\"inputProcessors\" JSONB,\"outputProcessors\" JSONB,memory JSONB,scorers JSONB,\"mcpClients\" JSONB,\"requestContextSchema\" JSONB,workspace JSONB,skills JSONB,\"skillsFormat\" TEXT,durable JSONB,browser JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())",
+        "CREATE TABLE IF NOT EXISTS scarlett_agents (id TEXT PRIMARY KEY,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,visibility TEXT,metadata JSONB,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
+        "CREATE TABLE IF NOT EXISTS scarlett_agent_versions (id TEXT PRIMARY KEY,\"agentId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,instructions TEXT NOT NULL,model JSONB NOT NULL,\"modelList\" JSONB,tools JSONB,\"defaultOptions\" JSONB,workflows JSONB,agents JSONB,\"integrationTools\" JSONB,\"toolProviders\" JSONB,\"inputProcessors\" JSONB,\"outputProcessors\" JSONB,memory JSONB,scorers JSONB,\"mcpClients\" JSONB,\"requestContextSchema\" JSONB,workspace JSONB,skills JSONB,\"skillsFormat\" TEXT,durable JSONB,browser JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())",
     ] {
         sqlx::query(ddl).execute(pool).await?;
     }
@@ -146,12 +146,12 @@ async fn ensure_agent_tables(pool: &sqlx::PgPool) -> TestResult {
 
 async fn seed_network_root(pool: &sqlx::PgPool, agents: Value) -> TestResult {
     ensure_agent_tables(pool).await?;
-    sqlx::query("INSERT INTO mastra_agents (id,status,\"activeVersionId\",\"authorId\",visibility,\"createdAt\",\"updatedAt\") VALUES ($1,'published',$2,'local','private',now(),now())")
+    sqlx::query("INSERT INTO scarlett_agents (id,status,\"activeVersionId\",\"authorId\",visibility,\"createdAt\",\"updatedAt\") VALUES ($1,'published',$2,'local','private',now(),now())")
         .bind(STORED_ROOT)
         .bind(format!("{STORED_ROOT}-v1"))
         .execute(pool)
         .await?;
-    sqlx::query("INSERT INTO mastra_agent_versions (id,\"agentId\",\"versionNumber\",name,instructions,model,tools,agents,workflows,memory,\"createdAt\") VALUES ($1,$2,1,'Network root','Route the task','{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"}','{}',$3,'{}','{}',now())")
+    sqlx::query("INSERT INTO scarlett_agent_versions (id,\"agentId\",\"versionNumber\",name,instructions,model,tools,agents,workflows,memory,\"createdAt\") VALUES ($1,$2,1,'Network root','Route the task','{\"provider\":\"openai\",\"name\":\"gpt-4o-mini\"}','{}',$3,'{}','{}',now())")
         .bind(format!("{STORED_ROOT}-v1"))
         .bind(STORED_ROOT)
         .bind(agents)
@@ -198,7 +198,7 @@ async fn stored_agent_network_routes_through_generation_and_emits_sse() -> TestR
         let _ = axum::serve(listener, provider).await;
     });
     let router = router_for(&fx).await?.layer(axum::Extension(
-        crate::units::factory_mastra_api_agent_generate::ProviderEndpointOverride {
+        crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride {
             base,
             key: "mounted-network-contract-key".to_owned(),
         },
@@ -232,7 +232,7 @@ async fn stored_agent_network_routes_through_generation_and_emits_sse() -> TestR
     assert_eq!(requests[0]["model"], "gpt-4o-mini");
     drop(requests);
     let message_count = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM mastra_messages WHERE thread_id=$1 AND \"resourceId\"=$2",
+        "SELECT COUNT(*) FROM scarlett_messages WHERE thread_id=$1 AND \"resourceId\"=$2",
     )
     .bind(NETWORK_THREAD)
     .bind("mounted-network-resource")
@@ -247,7 +247,7 @@ async fn network_approval_resumes_saved_selection_without_rerouting_or_replaying
     let fx = fixture().await?;
     seed_network_root(&fx.pool, json!({})).await?;
     sqlx::query(
-        r#"UPDATE mastra_agent_versions SET tools=$1,"defaultOptions"=$2 WHERE "agentId"=$3"#,
+        r#"UPDATE scarlett_agent_versions SET tools=$1,"defaultOptions"=$2 WHERE "agentId"=$3"#,
     )
     .bind(json!({"catalog":{"id":"list-available-workflows"}}))
     .bind(json!({"requireToolApproval":true}))
@@ -267,7 +267,7 @@ async fn network_approval_resumes_saved_selection_without_rerouting_or_replaying
         let _ = axum::serve(listener, provider).await;
     });
     let router = router_for(&fx).await?.layer(axum::Extension(
-        crate::units::factory_mastra_api_agent_generate::ProviderEndpointOverride {
+        crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride {
             base,
             key: "fixture".into(),
         },
@@ -340,7 +340,7 @@ async fn network_rejects_unattached_primitive_before_dispatch() -> TestResult {
         let _ = axum::serve(listener, provider).await;
     });
     let router = router_for(&fx).await?.layer(axum::Extension(
-        crate::units::factory_mastra_api_agent_generate::ProviderEndpointOverride {
+        crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride {
             base,
             key: "mounted-network-contract-key".to_owned(),
         },
@@ -368,14 +368,14 @@ async fn network_rejects_unattached_primitive_before_dispatch() -> TestResult {
 async fn network_executes_attached_listing_child_and_workflow_in_order() -> TestResult {
     let fx = fixture().await?;
     seed_network_root(&fx.pool, json!({"writer":{"id":"child"}})).await?;
-    sqlx::query(r#"UPDATE mastra_agent_versions SET tools=$1, workflows=$2 WHERE "agentId"=$3"#)
+    sqlx::query(r#"UPDATE scarlett_agent_versions SET tools=$1, workflows=$2 WHERE "agentId"=$3"#)
         .bind(json!({"catalog":{"id":"list-available-workflows"}}))
         .bind(json!({"render":{"id":"package"}}))
         .bind(STORED_ROOT)
         .execute(&fx.pool)
         .await?;
-    sqlx::query(r#"INSERT INTO mastra_agents (id,status,"activeVersionId","authorId",visibility,"createdAt","updatedAt") VALUES ('child','published','child-v1','local','private',now(),now())"#).execute(&fx.pool).await?;
-    sqlx::query(r#"INSERT INTO mastra_agent_versions (id,"agentId","versionNumber",name,instructions,model,"createdAt") VALUES ('child-v1','child',1,'Writer','Write a headline',$1,now())"#).bind(json!({"provider":"openai","name":"gpt-4o"})).execute(&fx.pool).await?;
+    sqlx::query(r#"INSERT INTO scarlett_agents (id,status,"activeVersionId","authorId",visibility,"createdAt","updatedAt") VALUES ('child','published','child-v1','local','private',now(),now())"#).execute(&fx.pool).await?;
+    sqlx::query(r#"INSERT INTO scarlett_agent_versions (id,"agentId","versionNumber",name,instructions,model,"createdAt") VALUES ('child-v1','child',1,'Writer','Write a headline',$1,now())"#).bind(json!({"provider":"openai","name":"gpt-4o"})).execute(&fx.pool).await?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let base = format!("http://{}/v1", listener.local_addr()?);
     let provider=Router::new().route("/v1/responses",axum::routing::post(|axum::Json(body):axum::Json<Value>|async move{
@@ -390,7 +390,7 @@ async fn network_executes_attached_listing_child_and_workflow_in_order() -> Test
         let _ = axum::serve(listener, provider).await;
     });
     let router = router_for(&fx).await?.layer(axum::Extension(
-        crate::units::factory_mastra_api_agent_generate::ProviderEndpointOverride {
+        crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride {
             base,
             key: "fixture-key".to_owned(),
         },
@@ -424,7 +424,7 @@ async fn network_executes_attached_listing_child_and_workflow_in_order() -> Test
     assert_eq!(steps[1]["result"]["text"], "Launch day");
     assert_eq!(steps[2]["result"]["result"]["title"], "News: Launch day");
     assert!(
-        !scarlett_runtime::pg::mastra_memory::thread_exists(&fx.pool, "newsletter", "owner")
+        !scarlett_runtime::pg::scarlett_memory::thread_exists(&fx.pool, "newsletter", "owner")
             .await?
     );
     Ok(())

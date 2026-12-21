@@ -188,6 +188,26 @@ mod tests {
     }
 
     #[test]
+    fn cold_ingest_does_not_accept_a_corrupt_existing_object() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = ArtifactStore::open(directory.path())?;
+        let payload = b"cold-ingest evidence";
+        let digest = store.put(payload)?;
+        fs::write(store.object_path(&digest), b"unverified mutation")?;
+
+        // A fresh store handle must validate the disk slot instead of trusting
+        // that the content-addressed path already exists.
+        let reopened = ArtifactStore::open(directory.path())?;
+        assert_eq!(reopened.put(payload)?, digest);
+        assert_eq!(reopened.get(&digest)?, payload);
+        assert_eq!(
+            fs::read(quarantined_object_path(directory.path(), &digest))?,
+            b"unverified mutation"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn concurrent_readers_never_receive_mutated_bytes() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
         let store = Arc::new(ArtifactStore::open(directory.path())?);
@@ -322,6 +342,8 @@ use rkyv::{Archive, Deserialize, Serialize};
 
 mod verification;
 pub use verification::{CachedEvidence, VerificationCache, VerificationInputs};
+pub mod action_key;
+pub mod flight;
 
 /// Largest accepted artifact. The limit is enforced before any disk writes and
 /// again while reading, including if a file grows after its metadata is read.

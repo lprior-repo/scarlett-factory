@@ -12,7 +12,7 @@ use tokio::sync::OnceCell;
 
 use super::{
     Original, ProjectReads, factory_health,
-    factory_mastra_api_agent_controller::{ModelSwitch, Registry},
+    factory_scarlett_api_agent_controller::{ModelSwitch, Registry},
     factory_session_model_policy::Address,
     local_auth_host, native_json,
 };
@@ -117,9 +117,6 @@ pub(super) async fn handle(
             request.headers(),
         );
     }
-    if let Err(response) = ensure_ready(&storage.pool, &readiness, request.headers()).await {
-        return response;
-    }
     if *request.method() == Method::GET {
         return get(&storage.pool, request.headers()).await;
     }
@@ -154,9 +151,28 @@ pub(super) async fn handle(
         return set_session_model(&storage, &registry, &parts.headers, &value).await;
     }
     if path == "/web/config/default-model" {
+        if value.get("modelId").and_then(parse_model_id).is_none() {
+            return bad_body(&parts.headers, "Invalid modelId", StatusCode::BAD_REQUEST);
+        }
+        if let Err(response) = ensure_ready(&storage.pool, &readiness, &parts.headers).await {
+            return response;
+        }
         return set_default_model(&storage.pool, &parts.headers, &value).await;
     }
-    set_model_packs(&storage.pool, &parts.headers, &value).await
+    let (packs, default_id) = match parse_pack_set(&value) {
+        Ok(set) => set,
+        Err(message) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"invalid_model_packs","message":message}),
+                &parts.headers,
+            );
+        }
+    };
+    if let Err(response) = ensure_ready(&storage.pool, &readiness, &parts.headers).await {
+        return response;
+    }
+    set_model_packs(&storage.pool, &parts.headers, packs, default_id).await
 }
 
 async fn set_session_model(
@@ -351,10 +367,25 @@ fn object_type_error(value: &Value) -> &'static str {
 
 async fn get(pool: &PgPool, headers: &HeaderMap) -> Response {
     match load(pool, "local", "local").await {
-        Ok(Some(record)) => native_json(StatusCode::OK, personal_defaults(Some(record)), headers),
-        Ok(None) => native_json(StatusCode::OK, personal_defaults(None), headers),
+        Ok(record) => native_json(StatusCode::OK, personal_defaults(record), headers),
+        Err(error) if is_missing_preferences_table(&error) => {
+            native_json(StatusCode::OK, personal_defaults(None), headers)
+        }
         Err(error) => storage_error(error, headers),
     }
+}
+
+fn is_missing_preferences_table(error: &sqlx::Error) -> bool {
+    is_missing_preferences_table_code(
+        error
+            .as_database_error()
+            .and_then(|database_error| database_error.code())
+            .as_deref(),
+    )
+}
+
+fn is_missing_preferences_table_code(code: Option<&str>) -> bool {
+    code == Some("42P01")
 }
 
 async fn set_default_model(pool: &PgPool, headers: &HeaderMap, value: &Value) -> Response {
@@ -406,17 +437,12 @@ async fn set_default_model(pool: &PgPool, headers: &HeaderMap, value: &Value) ->
     }
 }
 
-async fn set_model_packs(pool: &PgPool, headers: &HeaderMap, value: &Value) -> Response {
-    let (packs, default_id) = match parse_pack_set(value) {
-        Ok(set) => set,
-        Err(message) => {
-            return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error":"invalid_model_packs","message":message}),
-                headers,
-            );
-        }
-    };
+async fn set_model_packs(
+    pool: &PgPool,
+    headers: &HeaderMap,
+    packs: Value,
+    default_id: Value,
+) -> Response {
     if packs.as_array().is_some_and(Vec::is_empty) {
         return match sqlx::query(
             "DELETE FROM user_default_models WHERE org_id = 'local' AND user_id = 'local'",
@@ -681,3 +707,7 @@ fn storage_error(error: sqlx::Error, headers: &HeaderMap) -> Response {
 fn bad_body(headers: &HeaderMap, message: &str, status: StatusCode) -> Response {
     native_json(status, json!({"error":message}), headers)
 }
+
+#[cfg(test)]
+#[path = "factory-model-preferences-tests.rs"]
+mod tests;

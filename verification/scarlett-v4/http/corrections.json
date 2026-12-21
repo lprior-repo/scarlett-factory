@@ -1,0 +1,147 @@
+{
+ "post_api_agents_agentId_network": {
+  "idempotency": "none",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate/network.rs:179 takes runId from the body and then starts a new run with it, and factory-agent-thread-handoff.rs:139 rejects a repeat only while that run is still active."
+ },
+ "post_api_agents_agentId_queue_signal": {
+  "idempotency": "none",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate.rs:345 reads runId from the request, and factory-agent-thread-handoff.rs:225-232 rejects a duplicate runId only against the active run or the deferred queue, never against signal.id."
+ },
+ "post_api_agents_agentId_send_message": {
+  "idempotency": "none",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate/queue.rs:301-319 passes signal.id into reserve_thread_work, and factory-agent-thread-handoff.rs:225-232 only compares run ids, so the signal id does not dedupe."
+ },
+ "post_api_agents_agentId_signals": {
+  "idempotency": "none",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate/queue.rs:301-319 passes signal.id into reserve_thread_work, and factory-agent-thread-handoff.rs:225-232 compares only run ids."
+ },
+ "post_api_agents_agentId_stream": {
+  "idempotency": "none",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate.rs:345 derives runId, and factory-legacy-api-agent-generate.rs:618 starts a run that is guarded only while active by factory-agent-thread-handoff.rs:139."
+ },
+ "post_api_agents_agentId_stream_legacy": {
+  "idempotency": "none",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate.rs:345 derives runId, and factory-legacy-api-agent-generate.rs:618 starts the run guarded only while active by factory-agent-thread-handoff.rs:139."
+ },
+ "post_api_agents_agentId_stream_until_idle": {
+  "idempotency": "none",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate.rs:372-373 hands until-idle requests to idle::handle with the same job that carries run_id, and factory-agent-thread-handoff.rs:139 guards that runId only while active."
+ },
+ "post_api_agents_agentId_stream_vnext": {
+  "idempotency": "none",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-agent-generate.rs:345 derives runId, and factory-legacy-api-agent-generate.rs:618 starts the run guarded only while active by factory-agent-thread-handoff.rs:139."
+ },
+ "post_api_editor_workflow_builder_stream": {
+  "idempotency": "natural_key",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-builder/actions.rs:170-171 returns CONFLICT when a run with that id exists and is not pending, and reuses it when pending."
+ },
+ "post_api_memory_threads_threadId_clone": {
+  "idempotency": "none",
+  "why": "Plain INSERT of a new thread; a repeat clones again."
+ },
+ "post_api_agent_builder_actionId_resume": {
+  "idempotency": "natural_key",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-builder/actions.rs:136-140 - a repeat finds the run no longer suspended and returns CONFLICT before any execution."
+ },
+ "post_api_agent_builder_actionId_resume_async": {
+  "idempotency": "natural_key",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-builder/actions.rs:136-140 - a repeat finds the run no longer suspended and returns CONFLICT before any execution."
+ },
+ "post_api_agent_builder_actionId_resume_no_wait": {
+  "idempotency": "natural_key",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-builder/actions.rs:136-140 - a repeat finds the run no longer suspended and returns CONFLICT before any execution."
+ },
+ "post_api_agent_builder_actionId_resume_stream": {
+  "idempotency": "natural_key",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-builder/actions.rs:136-140 - a repeat finds the run no longer suspended and returns CONFLICT before any execution."
+ },
+ "post_api_agent_builder_actionId_start": {
+  "idempotency": "natural_key",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-builder/actions.rs:169-172 - a run that is not pending returns CONFLICT, so a repeat start after the first start is rejected."
+ },
+ "post_api_agent_builder_actionId_stream": {
+  "idempotency": "natural_key",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-builder/actions.rs:169-172 - an existing run that is not pending returns CONFLICT, so a repeat with the same runId is rejected instead of creating a second run."
+ },
+ "post_api_agent_builder_actionId_stream_legacy": {
+  "idempotency": "natural_key",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-legacy-api-builder/actions.rs:169-172 - an existing run that is not pending returns CONFLICT, so a repeat with the same runId is rejected instead of creating a second run."
+ },
+ "post_api_agents_agentId_generate": {
+  "idempotency": "none",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:225-231 - a duplicate runId is rejected only while that run is the active run or is queued, and complete() clears the active run (factory-agent-thread-handoff.rs:334)."
+ },
+ "post_api_agents_agentId_generate_legacy": {
+  "idempotency": "none",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:225-231 - a duplicate runId is rejected only while that run is the active run or is queued, and complete() clears the active run (factory-agent-thread-handoff.rs:334)."
+ },
+ "post_api_agents_agentId_generate_vnext": {
+  "idempotency": "none",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:225-231 - a duplicate runId is rejected only while that run is the active run or is queued, and complete() clears the active run (factory-agent-thread-handoff.rs:334)."
+ },
+ "post_web_config_providers_provider_oauth_complete": {
+  "idempotency": "idempotent",
+  "why": "A repeat after success finds no pending session and changes nothing."
+ },
+ "post_web_factory_projects_id_runs_start": {
+  "built_idempotency": "none",
+  "why": "Contract keeps request_id; as built: Dedupe holds only while the earlier run is active (the activity check is at factory-manual-run-start.rs:565-598); after that run ends, the same kickoffKey starts a second run, which is the active-only case the brief excludes from request_id."
+ },
+ "post_web_github_projects_id_sessions": {
+  "idempotency": "natural_key",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-source-control-sessions.rs:317-329 - When sessionId is supplied, the handler looks up that session and returns it, or returns a conflict if the repository or branch differs."
+ },
+ "get_web_gitlab_projects": {
+  "idempotency": "safe",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-gitlab-project-identity-store.rs:91 - reconcile rolls back and writes nothing when no legacy migrations are pending, so a repeat GET leaves the same state. Read that runs a one-time legacy binding migration (factory-gitlab-projects.rs:42)."
+ },
+ "post_web_gitlab_webhook": {
+  "built_idempotency": "none",
+  "why": "Contract keeps request_id; as built: Intake-routed events are deduped by identity, but subscription notifications are not, so the request_id claim does not hold for the whole handler."
+ },
+ "post_web_source_control_projects_id_sessions": {
+  "idempotency": "natural_key",
+  "why": "Verified duplicate handling: crates/scarlett-server/src/api/factory-source-control-sessions.rs:317-329 - When sessionId is supplied, the handler returns the existing session for that ID or a conflict, and factory-source-control-sessions.rs:340-342 maps a unique violation to the same lookup."
+ },
+ "get_web_github_status": {
+  "kind": "read",
+  "mutates": false,
+  "effects": [
+   "none"
+  ],
+  "idempotency": "safe",
+  "why": "A status read; its only write is schema DDL, flagged separately."
+ },
+ "put_web_config_providers_provider_key": {
+  "idempotency": "natural_key",
+  "why": "Upsert keyed by org, provider and user scope."
+ },
+ "put_api_agents_agentId_threads_threadId_objective": {
+  "idempotency": "none",
+  "why": "Each PUT mints a new goal id and resets runsUsed."
+ },
+ "post_api_auth_credentials_sign_up": {
+  "idempotency": "safe",
+  "why": "Fallback returns 404 without a write."
+ },
+ "post_api_agents_agentId_speak": {
+  "kind": "action",
+  "why": "external_effect is not a kind; the provider call stays an external effect."
+ },
+ "post_api_agents_agentId_voice_listen": {
+  "kind": "action",
+  "why": "external_effect is not a kind; the provider call stays an external effect."
+ },
+ "post_api_agents_agentId_voice_speak": {
+  "kind": "action",
+  "why": "external_effect is not a kind; the provider call stays an external effect."
+ },
+ "post_api_stored_agents_storedAgentId_change_request": {
+  "kind": "action",
+  "why": "external_effect is not a kind; the provider call stays an external effect."
+ },
+ "post_web_voice_transcribe": {
+  "kind": "action",
+  "why": "external_effect is not a kind; the provider call stays an external effect."
+ }
+}

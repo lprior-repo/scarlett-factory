@@ -18,11 +18,11 @@ async fn prunes_only_unreachable_state_and_preserves_live_versions_and_stale_run
     let child_workflow = format!("{workflow_name}-child");
     let run_id = "retention-fixture";
     let token = "retention-token";
-    sqlx::query("DELETE FROM public.mastra_workflow_run_entries WHERE workflow_name = ANY($1)")
+    sqlx::query("DELETE FROM public.scarlett_workflow_run_entries WHERE workflow_name = ANY($1)")
         .bind([workflow_name.as_str(), child_workflow.as_str()].as_slice())
         .execute(&pool)
         .await?;
-    sqlx::query("DELETE FROM public.mastra_workflow_runs WHERE workflow_name = ANY($1)")
+    sqlx::query("DELETE FROM public.scarlett_workflow_runs WHERE workflow_name = ANY($1)")
         .bind([workflow_name.as_str(), child_workflow.as_str()].as_slice())
         .execute(&pool)
         .await?;
@@ -36,7 +36,7 @@ async fn prunes_only_unreachable_state_and_preserves_live_versions_and_stale_run
         ),
     ] {
         sqlx::query(
-            r#"INSERT INTO public.mastra_workflow_runs
+            r#"INSERT INTO public.scarlett_workflow_runs
                (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared", "stateSeq",
                 "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
                VALUES ($1, $2, 'running', '{}'::jsonb, $3, $4, false, $3, 0, 0, $5,
@@ -113,7 +113,7 @@ async fn prunes_only_unreachable_state_and_preserves_live_versions_and_stale_run
     ];
     for (workflow, seq, kind, payload) in rows {
         sqlx::query(
-            r#"INSERT INTO public.mastra_workflow_run_entries
+            r#"INSERT INTO public.scarlett_workflow_run_entries
                (workflow_name, run_id, seq, kind, step_id, payload)
                VALUES ($1, $2, $3, $4, NULL, $5::jsonb)"#,
         )
@@ -128,7 +128,7 @@ async fn prunes_only_unreachable_state_and_preserves_live_versions_and_stale_run
 
     drop_unused_state_entries(&pool, &workflow_name, run_id, 10, Some(token), &[9]).await?;
     let retained = sqlx::query_scalar::<_, Vec<i32>>(
-        "SELECT array_agg(seq ORDER BY seq) FROM public.mastra_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2",
+        "SELECT array_agg(seq ORDER BY seq) FROM public.scarlett_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2",
     )
     .bind(&workflow_name)
     .bind(run_id)
@@ -154,11 +154,11 @@ async fn prunes_only_unreachable_state_and_preserves_live_versions_and_stale_run
     );
     assert_eq!(entry_sequences(&pool, &child_workflow, run_id).await?, [1]);
 
-    sqlx::query("DELETE FROM public.mastra_workflow_run_entries WHERE workflow_name = ANY($1)")
+    sqlx::query("DELETE FROM public.scarlett_workflow_run_entries WHERE workflow_name = ANY($1)")
         .bind([workflow_name.as_str(), child_workflow.as_str()].as_slice())
         .execute(&pool)
         .await?;
-    sqlx::query("DELETE FROM public.mastra_workflow_runs WHERE workflow_name = ANY($1)")
+    sqlx::query("DELETE FROM public.scarlett_workflow_runs WHERE workflow_name = ANY($1)")
         .bind([workflow_name.as_str(), child_workflow.as_str()].as_slice())
         .execute(&pool)
         .await?;
@@ -171,7 +171,7 @@ async fn entry_sequences(
     run_id: &str,
 ) -> Result<Vec<i32>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT array_agg(seq ORDER BY seq) FROM public.mastra_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2",
+        "SELECT array_agg(seq ORDER BY seq) FROM public.scarlett_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2",
     )
     .bind(workflow_name)
     .bind(run_id)

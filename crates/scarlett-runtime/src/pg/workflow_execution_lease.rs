@@ -10,7 +10,7 @@ use tokio::time::{Instant, sleep};
 use crate::pg::{
     workflow_owner_leases::{
         RunOwnershipRecord, WorkflowOwnerLeaseError, claim_run_ownership, get_run_ownership,
-        release_run_ownership, renew_run_ownership,
+        release_live_run_ownership, renew_run_ownership,
     },
     workflow_write_fence::RunWriteFence,
 };
@@ -27,6 +27,8 @@ pub struct WorkflowLeaseRequest<'a> {
 pub enum LeasedWorkflowRun<T> {
     Contended(Option<RunOwnershipRecord>),
     Settled(T),
+    /// The callback completed after this lease stopped owning the run.
+    LostOwnership(T),
 }
 
 pub async fn with_workflow_run_lease<T>(
@@ -82,16 +84,17 @@ pub async fn with_workflow_run_lease<T>(
     };
     let operation = run(fence);
     tokio::pin!(operation);
-    let result = tokio::select! {
-        result = &mut operation => result,
-        () = renew_until_lost(pool, fence, lease.lease_ms, claimed_at) => operation.await,
+    let (result, lost_during_execution) = tokio::select! {
+        result = &mut operation => (result, false),
+        () = renew_until_lost(pool, fence, lease.lease_ms, claimed_at) => (operation.await, true),
     };
-    if let Err(error) =
-        release_run_ownership(pool, fence.run_id, fence.generation, fence.owner_id).await
-    {
-        log::warn!("Failed to release workflow run ownership lease: {error}");
+    let released =
+        release_live_run_ownership(pool, fence.run_id, fence.generation, fence.owner_id).await?;
+    if lost_during_execution || !released {
+        Ok(LeasedWorkflowRun::LostOwnership(result))
+    } else {
+        Ok(LeasedWorkflowRun::Settled(result))
     }
-    Ok(LeasedWorkflowRun::Settled(result))
 }
 
 async fn renew_until_lost(

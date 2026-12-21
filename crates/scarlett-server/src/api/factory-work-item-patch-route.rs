@@ -3,15 +3,13 @@ use std::sync::Arc;
 use axum::Extension;
 use axum::body::{HttpBody, to_bytes};
 use axum::extract::{Path, Request, rejection::PathRejection};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::Response;
-use serde_json::{Map, Value, json};
-use sqlx::PgPool;
+use serde_json::{Value, json};
 
-use super::factory_audit_write;
 use super::factory_feed_events::Feed;
 use super::factory_projects::is_uuid;
-use super::factory_work_item_patch_input::{FIELDS, parse};
+use super::factory_work_item_patch_input::parse;
 use super::factory_work_item_patch_store::{Outcome, patch};
 use super::{ProjectReads, native_json};
 
@@ -68,7 +66,17 @@ pub(super) async fn handle(
             Some(pair)
         }
     };
-    match patch(&storage.pool, LOCAL, LOCAL, &id, &input, expected).await {
+    match patch(
+        &storage.pool,
+        LOCAL,
+        LOCAL,
+        &id,
+        &input,
+        expected,
+        &parts.headers,
+    )
+    .await
+    {
         Ok(Outcome::Updated {
             item,
             project,
@@ -77,7 +85,6 @@ pub(super) async fn handle(
             if changed {
                 feed.touch(&project);
             }
-            audit(&storage.pool, &project, &item, &input, &parts.headers).await;
             native_json(StatusCode::OK, json!({"workItem":item}), &parts.headers)
         }
         Ok(Outcome::NotFound) => reply(StatusCode::NOT_FOUND, "Work item not found"),
@@ -108,26 +115,3 @@ pub(super) async fn handle(
     }
 }
 
-async fn audit(
-    pool: &PgPool,
-    project: &str,
-    item: &Value,
-    input: &Map<String, Value>,
-    headers: &HeaderMap,
-) {
-    let fields: Vec<_> = FIELDS
-        .into_iter()
-        .filter(|field| input.contains_key(*field))
-        .collect();
-    let event = factory_audit_write::Event {
-        org: LOCAL,
-        actor: LOCAL,
-        project,
-        action: "factory.work_item.updated",
-        targets: json!([{"type":"work_item", "id":item["id"], "name":item["title"]}]),
-        metadata: json!({"fields":fields}),
-    };
-    if let Err(error) = factory_audit_write::record(pool, event, headers).await {
-        eprintln!("Native work-item patch audit failed: {error}");
-    }
-}

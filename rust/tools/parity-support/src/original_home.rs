@@ -14,11 +14,11 @@ pub fn original_home() -> Result<PathBuf> {
 }
 
 pub fn copy_factory_index(root: &Path, dest: &Path) -> Result<()> {
-    let primary = root.join("src/mastra/public/factory/index.html");
+    let primary = root.join("src/scarlett/public/factory/index.html");
     let source = if primary.is_file() {
         primary
     } else {
-        root.join("node_modules/mastra/dist/factory/index.html")
+        root.join("node_modules/scarlett/dist/factory/index.html")
     };
     if !source.is_file() {
         return Err(SupportError::fail(format!(
@@ -65,7 +65,7 @@ pub fn record_original_http(
     ]);
     cmd.args(extra_env);
     cmd.arg(format!("HOME={home}"));
-    cmd.arg("MASTRA_AUTO_REFRESH_PROVIDERS=false");
+    cmd.arg("SCARLETT_AUTO_REFRESH_PROVIDERS=false");
     cmd.args(["npm", "--prefix", &lab.to_string_lossy(), "run", "dev"]);
     let status = cmd.status()?;
     if !status.success() {
@@ -98,7 +98,7 @@ pub fn start_replay_server(
             vec![
                 "env".to_string(),
                 format!("HOME={home}"),
-                "MASTRA_AUTO_REFRESH_PROVIDERS=false".to_string(),
+                "SCARLETT_AUTO_REFRESH_PROVIDERS=false".to_string(),
                 "npm".to_string(),
                 "--prefix".to_string(),
                 lab_dir.to_string_lossy().into_owned(),
@@ -158,14 +158,14 @@ mod tests {
     #[test]
     fn copy_factory_index_prefers_src_and_falls_back_to_node_modules() {
         let dir = TempDirGuard::new("factory-index-test").unwrap();
-        let nm = dir.path().join("node_modules/mastra/dist/factory");
+        let nm = dir.path().join("node_modules/scarlett/dist/factory");
         fs::create_dir_all(&nm).unwrap();
         fs::write(nm.join("index.html"), "from-nm").unwrap();
         let dest = dir.path().join("out/index.html");
         copy_factory_index(dir.path(), &dest).unwrap();
         assert_eq!(fs::read_to_string(&dest).unwrap(), "from-nm");
 
-        let src = dir.path().join("src/mastra/public/factory");
+        let src = dir.path().join("src/scarlett/public/factory");
         fs::create_dir_all(&src).unwrap();
         fs::write(src.join("index.html"), "from-src").unwrap();
         copy_factory_index(dir.path(), &dest).unwrap();

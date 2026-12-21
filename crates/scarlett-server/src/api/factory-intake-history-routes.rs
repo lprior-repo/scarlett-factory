@@ -10,6 +10,7 @@ use serde_json::json;
 use super::factory_decision_query::date_millis;
 use super::factory_intake_history as history;
 use super::factory_js_text::is_whitespace;
+use super::factory_projects::is_uuid;
 use super::factory_sandbox_env_read::project_exists;
 use super::{ProjectReads, native_json};
 
@@ -27,30 +28,17 @@ pub(super) async fn read(
     };
     let org = "local";
     let headers = request.headers();
-    match project_exists(&storage.pool, org, &project).await {
-        Ok(false) => {
-            return native_json(
-                StatusCode::NOT_FOUND,
-                json!({"error": "Project not found"}),
-                headers,
-            );
-        }
-        Ok(true) => {}
-        Err(error) => {
-            eprintln!("Native intake project lookup error: {error}");
-            return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": "Internal Server Error"}),
-                headers,
-            );
-        }
-    }
-    let result = if request.uri().path().ends_with("/skipped") {
-        history::skipped(&storage.pool, org, &project).await
+    let is_skipped = request.uri().path().ends_with("/skipped");
+    let (limit, cursor) = if is_skipped {
+        (None, None)
     } else {
-        let (limit, cursor) = query_fields(request.uri().query().unwrap_or_default());
-        let validated = match validate(limit.as_deref(), cursor.as_deref()) {
-            Ok(value) => value,
+        query_fields(request.uri().query().unwrap_or_default())
+    };
+    let validated = if is_skipped {
+        None
+    } else {
+        match validate(limit.as_deref(), cursor.as_deref()) {
+            Ok(value) => Some(value),
             Err(Validation::Shape(errors)) => {
                 return native_json(
                     StatusCode::UNPROCESSABLE_ENTITY,
@@ -69,7 +57,27 @@ pub(super) async fn read(
                     headers,
                 );
             }
-        };
+        }
+    };
+    match project_exists(&storage.pool, org, &project).await {
+        Ok(false) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error": "Project not found"}),
+                headers,
+            );
+        }
+        Ok(true) => {}
+        Err(error) => {
+            eprintln!("Native intake project lookup error: {error}");
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "Internal Server Error"}),
+                headers,
+            );
+        }
+    }
+    let result = if let Some(validated) = validated {
         history::not_routed(
             &storage.pool,
             org,
@@ -78,6 +86,8 @@ pub(super) async fn read(
             validated.cursor,
         )
         .await
+    } else {
+        history::skipped(&storage.pool, org, &project).await
     };
     match result {
         Ok(body) => native_json(StatusCode::OK, body, headers),
@@ -203,7 +213,7 @@ fn validate<'a>(limit: Option<&str>, cursor: Option<&'a str>) -> Result<Page<'a>
 fn parse_cursor(value: &str) -> Result<(i64, &str), Validation> {
     let (date, id) = value.rsplit_once('_').ok_or(Validation::Cursor)?;
     let time = date_millis(date)
-        .filter(|_| !id.is_empty())
+        .filter(|_| is_uuid(id))
         .ok_or(Validation::Cursor)?;
     Ok((time, id))
 }
@@ -236,6 +246,60 @@ fn limit_issues(value: f64, issues: &mut Vec<&'static str>) {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{Page, Validation, parse_cursor, validate};
+
+    #[test]
+    fn cursor_requires_a_parseable_timestamp_and_uuid() {
+        let id = "77000000-0000-4000-8000-000000000001";
+        let valid = format!("2026-01-02T00:00:00.012Z_{id}");
+        let (time, parsed_id) = match parse_cursor(&valid) {
+            Ok(cursor) => cursor,
+            Err(_) => panic!("valid cursor must parse"),
+        };
+        assert_eq!(time, 1_767_312_000_012);
+        assert_eq!(parsed_id, id);
+        assert!(matches!(
+            parse_cursor("2026-01-02T00:00:00.012Z_77000000000040008000000000000001"),
+            Err(Validation::Cursor)
+        ));
+        assert!(matches!(
+            parse_cursor("2026-01-02T00:00:00.012Z_77000000-0000-4000-8000-not-a-uuid"),
+            Err(Validation::Cursor)
+        ));
+        assert!(matches!(
+            parse_cursor("not-a-date_77000000-0000-4000-8000-000000000001"),
+            Err(Validation::Cursor)
+        ));
+    }
+
+    #[test]
+    fn pagination_limits_accept_both_boundaries() {
+        let Page { limit, cursor } = match validate(Some("1"), None) {
+            Ok(page) => page,
+            Err(_) => panic!("minimum limit must be accepted"),
+        };
+        assert_eq!(limit, 1);
+        assert_eq!(cursor, None);
+        let Page { limit, .. } = match validate(Some("100"), None) {
+            Ok(page) => page,
+            Err(_) => panic!("maximum limit must be accepted"),
+        };
+        assert_eq!(limit, 100);
+        assert!(matches!(validate(Some("0"), None), Err(Validation::Shape(_))));
+        assert!(matches!(validate(Some("101"), None), Err(Validation::Shape(_))));
+    }
+
+    #[test]
+    fn cursor_length_limit_counts_unicode_scalars() {
+        let prefix = "2026-01-02T00:00:00.012Z_";
+        let at_limit = format!("{prefix}{}", "a".repeat(200 - prefix.chars().count()));
+        let over_limit = format!("{at_limit}a");
+        assert!(matches!(validate(None, Some(&at_limit)), Err(Validation::Cursor)));
+        assert!(matches!(validate(None, Some(&over_limit)), Err(Validation::Shape(_))));
+    }
+}
 fn coerce_number(value: &str) -> f64 {
     let value = value.trim_matches(is_whitespace);
     if value.is_empty() {

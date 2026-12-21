@@ -14,7 +14,7 @@ SET default_tablespace = '';
 
 SET default_table_access_method = heap;
 
-CREATE TABLE public.mastra_observational_memory (
+CREATE TABLE public.scarlett_observational_memory (
     id text NOT NULL,
     "lookupKey" text NOT NULL,
     scope text NOT NULL,
@@ -58,8 +58,8 @@ CREATE TABLE public.mastra_observational_memory (
 );
 
 
-ALTER TABLE ONLY public.mastra_observational_memory
-    ADD CONSTRAINT mastra_observational_memory_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.scarlett_observational_memory
+    ADD CONSTRAINT scarlett_observational_memory_pkey PRIMARY KEY (id);
 
 
-CREATE INDEX idx_om_lookup_key ON public.mastra_observational_memory USING btree ("lookupKey");
+CREATE INDEX idx_om_lookup_key ON public.scarlett_observational_memory USING btree ("lookupKey");

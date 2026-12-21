@@ -58,7 +58,7 @@ async fn seed_root(
     started: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO mastra_ai_spans
+        r#"INSERT INTO scarlett_ai_spans
              ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt",
               "parentSpanId","entityName","entityType","outcome","environment","metadata","tags")
            VALUES ($1,$2,$3,'agent_run',false,$8::text::timestamp,$8::text::timestamp,$8::text::timestamp,
@@ -85,7 +85,7 @@ async fn seed_child(
     parent: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO mastra_ai_spans
+        r#"INSERT INTO scarlett_ai_spans
              ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId")
            VALUES ($1,$2,$3,'tool_call',false,$4::text::timestamp,$4::text::timestamp,$4::timestamp,$5)"#,
     )
@@ -506,9 +506,9 @@ async fn values_spans_and_scores_and_feedback_scopes() -> TestResult {
     seed_child(&pool, "trace-multi", "child-1", "Tool call", "root-multi").await?;
     seed_child(&pool, "trace-multi", "child-2", "Tool call", "root-multi").await?;
     seed_child(&pool, "trace-multi", "child-3", "Web fetch", "root-multi").await?;
-    sqlx::query(r#"UPDATE public.mastra_ai_spans SET attributes = '{"model":"legacy-model","provider":"legacy-provider"}'::jsonb WHERE "traceId" = 'trace-multi' AND "spanId" = 'child-1'"#).execute(&pool).await?;
-    sqlx::query(r#"UPDATE public.mastra_ai_spans SET model = 'typed-model', provider = 'typed-provider', attributes = '{"model":"shadow-model","provider":"shadow-provider"}'::jsonb WHERE "traceId" = 'trace-multi' AND "spanId" = 'child-2'"#).execute(&pool).await?;
-    sqlx::query(r#"UPDATE public.mastra_ai_spans SET attributes = '{"model":42,"provider":false}'::jsonb WHERE "traceId" = 'trace-multi' AND "spanId" = 'child-3'"#).execute(&pool).await?;
+    sqlx::query(r#"UPDATE public.scarlett_ai_spans SET attributes = '{"model":"legacy-model","provider":"legacy-provider"}'::jsonb WHERE "traceId" = 'trace-multi' AND "spanId" = 'child-1'"#).execute(&pool).await?;
+    sqlx::query(r#"UPDATE public.scarlett_ai_spans SET model = 'typed-model', provider = 'typed-provider', attributes = '{"model":"shadow-model","provider":"shadow-provider"}'::jsonb WHERE "traceId" = 'trace-multi' AND "spanId" = 'child-2'"#).execute(&pool).await?;
+    sqlx::query(r#"UPDATE public.scarlett_ai_spans SET attributes = '{"model":42,"provider":false}'::jsonb WHERE "traceId" = 'trace-multi' AND "spanId" = 'child-3'"#).execute(&pool).await?;
     for (path, legacy, typed) in [
         ("model", "legacy-model", "typed-model"),
         ("provider", "legacy-provider", "typed-provider"),
@@ -600,7 +600,7 @@ async fn contended_discovery_returns_timeout_then_reads_after_release() -> TestR
     )
     .await?;
     let mut blocker = fixture.pool.begin().await?;
-    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE public.scarlett_ai_spans IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *blocker)
         .await?;
     let (status, payload) = post(&router, FIELDS, body_json("trace")).await?;

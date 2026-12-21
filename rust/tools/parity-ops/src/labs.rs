@@ -296,7 +296,7 @@ pub fn cmd_factory_observer_replay(args: &[String]) -> Result<(), String> {
             let db = env::var("DATABASE_URL").map_err(|_| "DATABASE_URL required".to_string())?;
             run_psql_sql(
                 &db,
-                "INSERT INTO mastra_threads (id,\"resourceId\",title,\"createdAt\",\"updatedAt\") SELECT id,'local','Test card',now(),now() FROM (VALUES ('openai'),('anthropic')) AS t(id); INSERT INTO mastra_messages (id,thread_id,content,role,type,\"createdAt\",\"createdAtZ\",\"resourceId\") SELECT id||'-prior',id,'{\"format\":2,\"parts\":[{\"type\":\"tool-invocation\",\"toolInvocation\":{\"state\":\"result\",\"toolCallId\":\"call_lookup\",\"toolName\":\"lookup\",\"args\":{\"card\":\"test\"},\"result\":\"Ready for review.\"}}]}','assistant','v2',now()-interval '30 seconds',now()-interval '30 seconds','local' FROM mastra_threads WHERE id IN ('openai','anthropic');",
+                "INSERT INTO scarlett_threads (id,\"resourceId\",title,\"createdAt\",\"updatedAt\") SELECT id,'local','Test card',now(),now() FROM (VALUES ('openai'),('anthropic')) AS t(id); INSERT INTO scarlett_messages (id,thread_id,content,role,type,\"createdAt\",\"createdAtZ\",\"resourceId\") SELECT id||'-prior',id,'{\"format\":2,\"parts\":[{\"type\":\"tool-invocation\",\"toolInvocation\":{\"state\":\"result\",\"toolCallId\":\"call_lookup\",\"toolName\":\"lookup\",\"args\":{\"card\":\"test\"},\"result\":\"Ready for review.\"}}]}','assistant','v2',now()-interval '30 seconds',now()-interval '30 seconds','local' FROM scarlett_threads WHERE id IN ('openai','anthropic');",
             )?;
             Ok(())
         }
@@ -305,7 +305,7 @@ pub fn cmd_factory_observer_replay(args: &[String]) -> Result<(), String> {
             let label = args.get(1).map(String::as_str).unwrap_or("native");
             let out = run_psql_sql(
                 &db,
-                "SELECT json_build_object('thread', \"threadId\", 'observations', \"activeObservations\", 'tokens', \"observationTokenCount\", 'ids', \"observedMessageIds\", 'cursor', t.metadata #>> '{mastra,om,lastObservedMessageCursor,id}', 'source', m.id, 'sameTime', m.\"createdAtZ\" = om.\"lastObservedAtZ\") FROM mastra_observational_memory om JOIN mastra_threads t ON t.id = om.\"threadId\" AND t.\"resourceId\" = om.\"resourceId\" LEFT JOIN mastra_messages m ON m.thread_id = t.id AND m.\"resourceId\" = t.\"resourceId\" AND m.id = t.id || '-source' WHERE \"threadId\" IN ('openai','anthropic') ORDER BY \"threadId\";",
+                "SELECT json_build_object('thread', \"threadId\", 'observations', \"activeObservations\", 'tokens', \"observationTokenCount\", 'ids', \"observedMessageIds\", 'cursor', t.metadata #>> '{scarlett,om,lastObservedMessageCursor,id}', 'source', m.id, 'sameTime', m.\"createdAtZ\" = om.\"lastObservedAtZ\") FROM scarlett_observational_memory om JOIN scarlett_threads t ON t.id = om.\"threadId\" AND t.\"resourceId\" = om.\"resourceId\" LEFT JOIN scarlett_messages m ON m.thread_id = t.id AND m.\"resourceId\" = t.\"resourceId\" AND m.id = t.id || '-source' WHERE \"threadId\" IN ('openai','anthropic') ORDER BY \"threadId\";",
             )?;
             fs::write(
                 lab.join(format!("{label}.observer.jsonl")),
@@ -566,8 +566,8 @@ pub fn run_slice_replay(
             ("PATH", "/usr/bin:/bin"),
             ("HOME", &lab_path.join("pghome").to_string_lossy()),
             ("TMPDIR", &lab_path.to_string_lossy()),
-            ("MASTRA_SKIP_DOTENV", "1"),
-            ("MASTRA_OFFLINE", "true"),
+            ("SCARLETT_SKIP_DOTENV", "1"),
+            ("SCARLETT_OFFLINE", "true"),
         ],
         None,
         &loop_log,
@@ -610,7 +610,7 @@ pub fn run_slice_replay(
         &lab_path.join("app").to_string_lossy(),
         "--sql",
         &format!(
-            "SELECT id, role, type, content FROM mastra_messages WHERE thread_id='{session}' ORDER BY \"createdAt\", id"
+            "SELECT id, role, type, content FROM scarlett_messages WHERE thread_id='{session}' ORDER BY \"createdAt\", id"
         ),
         "--prepare-path",
         "/api/agent-controller/code/sessions",
@@ -675,7 +675,7 @@ pub fn run_slice_replay(
     let denied = run_psql_sql(
         &db,
         &format!(
-            "SELECT count(*) FROM mastra_messages WHERE thread_id='{session}' AND content::text LIKE '%output-denied%';"
+            "SELECT count(*) FROM scarlett_messages WHERE thread_id='{session}' AND content::text LIKE '%output-denied%';"
         ),
     )?;
     if denied != "0" {
@@ -824,8 +824,8 @@ pub fn cmd_run_ui_native_only_smoke(args: &[String]) -> Result<(), String> {
                 ("DATABASE_URL", &db),
                 ("SCARLETT_PARITY_DISPOSABLE_DB", "yes"),
                 ("SCARLETT_PARITY_NATIVE_ONLY", "yes"),
-                ("MASTRACODE_UI_DIST", &dist),
-                ("MASTRA_SKIP_DOTENV", "true"),
+                ("SCARLETT_UI_DIST", &dist),
+                ("SCARLETT_SKIP_DOTENV", "true"),
                 (
                     "RUST_ANYTHING_FALLBACK_LOG",
                     &fallback_log.to_string_lossy(),

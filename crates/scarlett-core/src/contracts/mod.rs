@@ -6,7 +6,6 @@ pub mod audit;
 pub mod clickhouse_observability;
 pub mod closing_references;
 pub mod controller_catalog_cache;
-pub mod controller_catalog_projection;
 pub mod durable_resume_args;
 pub mod durable_tool_concurrency;
 pub mod factory;
@@ -20,8 +19,8 @@ pub mod factory_dispatch_policy;
 pub mod factory_dispatch_settle;
 pub mod factory_dispatch_wake;
 pub mod factory_phase_outcomes;
-pub mod gateway_catalog;
 pub mod github_pull_request_projection;
+
 pub mod github_review_duration;
 pub mod github_subscription_keys;
 pub mod gitlab_agent_issue_scope;

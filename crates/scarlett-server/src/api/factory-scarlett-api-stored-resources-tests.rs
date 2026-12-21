@@ -1,0 +1,618 @@
+use super::*;
+use crate::units::observability_traces::delta_tests::{fixture, router_for};
+use axum::{
+    body::Body,
+    http::{Request, header},
+};
+use serde_json::{Value, json};
+use std::{error::Error, time::Duration};
+use tower::ServiceExt as _;
+
+const PROMPTS: &str = "/api/stored/prompt-blocks";
+const SCORERS: &str = "/api/stored/scorers";
+
+type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+
+async fn send(
+    router: &axum::Router,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+) -> TestResult<(StatusCode, Value)> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "localhost");
+    let body = match body {
+        Some(value) => {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+            Body::from(serde_json::to_vec(&value)?)
+        }
+        None => Body::empty(),
+    };
+    let response = router.clone().oneshot(builder.body(body)?).await?;
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await?;
+    let payload = serde_json::from_slice(&bytes)?;
+    Ok((status, payload))
+}
+
+async fn create(
+    router: &axum::Router,
+    path: &str,
+    body: Value,
+) -> TestResult<Value> {
+    let (status, created) = send(router, Method::POST, path, Some(body)).await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    Ok(created)
+}
+
+async fn version_ids(router: &axum::Router, path: &str) -> TestResult<Vec<String>> {
+    let (status, payload) = send(router, Method::GET, path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{payload}");
+    Ok(payload["versions"]
+        .as_array()
+        .ok_or("versions array missing")?
+        .iter()
+        .filter_map(|version| version["id"].as_str().map(str::to_owned))
+        .collect())
+}
+
+async fn version_snapshots(router: &axum::Router, path: &str) -> TestResult<Vec<Value>> {
+    let (status, payload) = send(router, Method::GET, path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{payload}");
+    Ok(payload["versions"]
+        .as_array()
+        .ok_or("versions array missing")?
+        .clone())
+}
+
+#[tokio::test]
+async fn prompt_patch_replay_preserves_version_and_parent_timestamps() -> TestResult {
+    let fixture = fixture().await?;
+    let router = router_for(&fixture).await?;
+    let item = format!("{PROMPTS}/version-replay-prompt");
+    let created = create(
+        &router,
+        PROMPTS,
+        json!({"id":"version-replay-prompt","name":"Prompt","content":"old","rules":{"checks":["original"]}}),
+    )
+    .await?;
+    sqlx::query("UPDATE scarlett_prompt_blocks SET \"updatedAt\"=TIMESTAMP '2000-01-01 00:00:00' WHERE id=$1")
+        .bind("version-replay-prompt")
+        .execute(&fixture.pool)
+        .await?;
+    let (status, past) = send(&router, Method::GET, &item, None).await?;
+    assert_eq!(status, StatusCode::OK, "{past}");
+    assert!(past["updatedAt"].as_str() < created["updatedAt"].as_str());
+    let original_versions = version_ids(&router, &format!("{item}/versions")).await?;
+
+    let (status, patched) = send(
+        &router,
+        Method::PATCH,
+        &item,
+        Some(json!({"content":"new"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    let changed_at = patched["updatedAt"].clone();
+    let changed_version = patched["resolvedVersionId"].clone();
+    assert!(changed_at.as_str() > past["updatedAt"].as_str());
+    assert_ne!(changed_version, created["resolvedVersionId"]);
+    let updated_versions = version_ids(&router, &format!("{item}/versions")).await?;
+    let updated_snapshots = version_snapshots(&router, &format!("{item}/versions")).await?;
+    assert_eq!(updated_versions.len(), original_versions.len() + 1);
+
+    let (status, replayed) = send(
+        &router,
+        Method::PATCH,
+        &item,
+        Some(json!({"content":"new"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{replayed}");
+    assert_eq!(replayed["resolvedVersionId"], changed_version);
+    assert_eq!(replayed["updatedAt"], changed_at);
+    assert_eq!(version_ids(&router, &format!("{item}/versions")).await?, updated_versions);
+    assert_eq!(
+        version_snapshots(&router, &format!("{item}/versions")).await?,
+        updated_snapshots
+    );
+
+    let (status, metadata_only) = send(
+        &router,
+        Method::PATCH,
+        &item,
+        Some(json!({"metadata":{"reviewed":true}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{metadata_only}");
+    assert_eq!(metadata_only["resolvedVersionId"], changed_version);
+    assert_eq!(metadata_only["metadata"]["reviewed"], true);
+    assert_eq!(
+        version_ids(&router, &format!("{item}/versions")).await?,
+        updated_versions
+    );
+    let (status, metadata_replay) = send(
+        &router,
+        Method::PATCH,
+        &item,
+        Some(json!({"metadata":{"reviewed":true}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{metadata_replay}");
+    assert_eq!(metadata_replay["updatedAt"], metadata_only["updatedAt"]);
+    assert_eq!(
+        version_snapshots(&router, &format!("{item}/versions")).await?,
+        updated_snapshots
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn scorer_patch_replay_preserves_version_and_parent_timestamps() -> TestResult {
+    let fixture = fixture().await?;
+    let router = router_for(&fixture).await?;
+    let item = format!("{SCORERS}/version-replay-scorer");
+    let created = create(
+        &router,
+        SCORERS,
+        json!({
+            "id":"version-replay-scorer",
+            "name":"Scorer",
+            "type":"llm-judge",
+            "instructions":"old"
+        }),
+    )
+    .await?;
+    sqlx::query("UPDATE scarlett_scorer_definitions SET \"updatedAt\"=TIMESTAMP '2000-01-01 00:00:00' WHERE id=$1")
+        .bind("version-replay-scorer")
+        .execute(&fixture.pool)
+        .await?;
+    let (status, past) = send(&router, Method::GET, &item, None).await?;
+    assert_eq!(status, StatusCode::OK, "{past}");
+    assert!(past["updatedAt"].as_str() < created["updatedAt"].as_str());
+    let original_versions = version_ids(&router, &format!("{item}/versions")).await?;
+
+    let (status, patched) = send(
+        &router,
+        Method::PATCH,
+        &item,
+        Some(json!({"instructions":"new"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    let changed_at = patched["updatedAt"].clone();
+    let changed_version = patched["resolvedVersionId"].clone();
+    assert!(changed_at.as_str() > past["updatedAt"].as_str());
+    assert_ne!(changed_version, created["resolvedVersionId"]);
+    let updated_versions = version_ids(&router, &format!("{item}/versions")).await?;
+    let updated_snapshots = version_snapshots(&router, &format!("{item}/versions")).await?;
+    assert_eq!(updated_versions.len(), original_versions.len() + 1);
+
+    let (status, replayed) = send(
+        &router,
+        Method::PATCH,
+        &item,
+        Some(json!({"instructions":"new"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{replayed}");
+    assert_eq!(replayed["resolvedVersionId"], changed_version);
+    assert_eq!(replayed["updatedAt"], changed_at);
+    assert_eq!(version_ids(&router, &format!("{item}/versions")).await?, updated_versions);
+    assert_eq!(version_snapshots(&router, &format!("{item}/versions")).await?, updated_snapshots);
+
+    let (status, metadata) = send(
+        &router,
+        Method::PATCH,
+        &item,
+        Some(json!({"metadata":{"reviewed":true}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{metadata}");
+    let metadata_timestamp = metadata["updatedAt"].clone();
+    let snapshots_before_replay = version_snapshots(&router, &format!("{item}/versions")).await?;
+    assert_eq!(snapshots_before_replay, updated_snapshots);
+    let (status, replayed_metadata) = send(
+        &router,
+        Method::PATCH,
+        &item,
+        Some(json!({"metadata":{"reviewed":true}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{replayed_metadata}");
+    assert_eq!(replayed_metadata["updatedAt"], metadata_timestamp);
+    assert_eq!(
+        version_snapshots(&router, &format!("{item}/versions")).await?,
+        snapshots_before_replay
+    );
+    let (status, model_set) = send(
+        &router,
+        Method::PATCH,
+        &item,
+        Some(json!({"model":{"provider":"test"}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{model_set}");
+    let model_set_snapshots = version_snapshots(&router, &format!("{item}/versions")).await?;
+    assert_eq!(model_set_snapshots.len(), updated_snapshots.len() + 1);
+    let (status, cleared) = send(
+        &router,
+        Method::PATCH,
+        &item,
+        Some(json!({"model":null})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    let cleared_version = cleared["resolvedVersionId"].clone();
+    let cleared_timestamp = cleared["updatedAt"].clone();
+    assert_ne!(cleared_version, changed_version);
+    let cleared_snapshots = version_snapshots(&router, &format!("{item}/versions")).await?;
+    assert_eq!(cleared_snapshots.len(), model_set_snapshots.len() + 1);
+    let (status, replayed_clear) = send(
+        &router,
+        Method::PATCH,
+        &item,
+        Some(json!({"model":null})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{replayed_clear}");
+    assert_eq!(replayed_clear["resolvedVersionId"], cleared_version);
+    assert_eq!(replayed_clear["updatedAt"], cleared_timestamp);
+    assert_eq!(
+        version_snapshots(&router, &format!("{item}/versions")).await?,
+        cleared_snapshots
+    );
+    let (status, author_update) = send(
+        &router,
+        Method::PATCH,
+        &item,
+        Some(json!({"authorId":"reviewer"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{author_update}");
+    let author_timestamp = author_update["updatedAt"].clone();
+    let (status, author_replay) = send(
+        &router,
+        Method::PATCH,
+        &item,
+        Some(json!({"authorId":"reviewer"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{author_replay}");
+    assert_eq!(author_replay["updatedAt"], author_timestamp);
+    assert_eq!(
+        version_snapshots(&router, &format!("{item}/versions")).await?,
+        cleared_snapshots
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn prompt_delete_is_limited_to_the_active_resource_scope() -> TestResult<()> {
+    let fixture = fixture().await?;
+    let base = router_for(&fixture).await?;
+    let scoped = base.clone().layer(axum::Extension(
+        super::super::factory_scarlett_api_conversations::ConversationScope(
+            "scope-a".to_owned(),
+        ),
+    ));
+    let foreign_scope = base.layer(axum::Extension(
+        super::super::factory_scarlett_api_conversations::ConversationScope(
+            "scope-b".to_owned(),
+        ),
+    ));
+    let prompt_id = "version-replay-scoped-prompt";
+    let created = create(
+        &scoped,
+        PROMPTS,
+        json!({"id":prompt_id,"name":"Scoped prompt","content":"keep"}),
+    )
+    .await?;
+    let other_scope_id = "version-replay-other-scope-prompt";
+    let other_scope_item = format!("{PROMPTS}/{other_scope_id}");
+    create(
+        &foreign_scope,
+        PROMPTS,
+        json!({"id":other_scope_id,"name":"Other scope prompt","content":"keep"}),
+    )
+    .await?;
+
+    let (status, hidden) = send(
+        &foreign_scope,
+        Method::DELETE,
+        &format!("{PROMPTS}/{prompt_id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+    let versions_path = format!("{PROMPTS}/{prompt_id}/versions");
+    assert_eq!(version_ids(&scoped, &versions_path).await?.len(), 1);
+    let (status, retained_version) = send(
+        &scoped,
+        Method::GET,
+        &format!("{versions_path}/{}", created["resolvedVersionId"]),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{retained_version}");
+    assert_eq!(retained_version["blockId"], prompt_id);
+
+    let (status, deleted) = send(
+        &scoped,
+        Method::DELETE,
+        &format!("{PROMPTS}/{prompt_id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    let (status, missing) = send(
+        &scoped,
+        Method::GET,
+        &format!("{PROMPTS}/{prompt_id}?status=draft"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    let (status, missing_versions) = send(&scoped, Method::GET, &versions_path, None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing_versions}");
+    let remaining: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM scarlett_prompt_block_versions WHERE "blockId"=$1"#,
+    )
+    .bind(prompt_id)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(remaining, 0);
+    let (status, other_scope) = send(
+        &foreign_scope,
+        Method::GET,
+        &format!("{other_scope_item}?status=draft"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{other_scope}");
+    assert_eq!(other_scope["content"], "keep");
+    assert_eq!(version_ids(&foreign_scope, &format!("{other_scope_item}/versions")).await?.len(), 1);
+    Ok(())
+}
+
+async fn wait_for_scorer_parent_lock(pool: &sqlx::PgPool, blocker_pid: i32) -> TestResult {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%scarlett_scorer_definitions%')",
+            )
+            .bind(blocker_pid)
+            .fetch_one(pool)
+            .await?;
+            if blocked {
+                break Ok::<(), sqlx::Error>(());
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn scorer_patch_rolls_back_parent_when_version_insert_fails() -> TestResult {
+    let fixture = fixture().await?;
+    let router = router_for(&fixture).await?;
+    let id = "version-replay-rollback-scorer";
+    let item = format!("{SCORERS}/{id}");
+    create(
+        &router,
+        SCORERS,
+        json!({"id":id,"name":"Rollback","type":"llm-judge","instructions":"old"}),
+    )
+    .await?;
+    sqlx::query(
+        "ALTER TABLE scarlett_scorer_definition_versions ADD CONSTRAINT version_replay_reject_instructions CHECK (instructions <> 'force-version-error')",
+    )
+    .execute(&fixture.pool)
+    .await?;
+
+    let response = send(
+        &router,
+        Method::PATCH,
+        &item,
+        Some(json!({"instructions":"force-version-error"})),
+    )
+    .await;
+    let cleanup = sqlx::query("ALTER TABLE scarlett_scorer_definition_versions DROP CONSTRAINT version_replay_reject_instructions")
+        .execute(&fixture.pool)
+        .await;
+    let (status, response) = response?;
+    cleanup?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{response}");
+
+    let (status, stored) = send(
+        &router,
+        Method::GET,
+        &format!("{item}?status=draft"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    assert_eq!(stored["instructions"], "old");
+    assert_eq!(version_ids(&router, &format!("{item}/versions")).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn scorer_patch_waits_for_delete_rollback_or_committed_removal() -> TestResult {
+    let fixture = fixture().await?;
+    let router = router_for(&fixture).await?;
+    let id = "version-replay-interleaved-scorer";
+    let item = format!("{SCORERS}/{id}");
+    create(
+        &router,
+        SCORERS,
+        json!({"id":id,"name":"Interleaved","type":"llm-judge","instructions":"old"}),
+    )
+    .await?;
+
+    let mut rollback_tx = fixture.pool.begin().await?;
+    let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *rollback_tx)
+        .await?;
+    sqlx::query("DELETE FROM scarlett_scorer_definitions WHERE id=$1")
+        .bind(id)
+        .execute(&mut *rollback_tx)
+        .await?;
+    let patch_router = router.clone();
+    let patch_path = item.clone();
+    let patch_after_rollback = tokio::spawn(async move {
+        let request = Request::builder()
+            .method(Method::PATCH)
+            .uri(patch_path)
+            .header(header::HOST, "localhost")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"instructions":"after rollback"}"#));
+        match request {
+            Ok(request) => match patch_router.oneshot(request).await {
+                Ok(response) => response.status(),
+                Err(never) => match never {},
+            },
+            Err(_) => StatusCode::BAD_REQUEST,
+        }
+    });
+    wait_for_scorer_parent_lock(&fixture.pool, blocker_pid).await?;
+    rollback_tx.rollback().await?;
+    assert_eq!(patch_after_rollback.await?, StatusCode::OK);
+    let versions_after_patch: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM scarlett_scorer_definition_versions WHERE "scorerDefinitionId"=$1"#,
+    )
+    .bind(id)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(versions_after_patch, 2);
+
+    let mut delete_tx = fixture.pool.begin().await?;
+    let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *delete_tx)
+        .await?;
+    sqlx::query("DELETE FROM scarlett_scorer_definitions WHERE id=$1")
+        .bind(id)
+        .execute(&mut *delete_tx)
+        .await?;
+    sqlx::query(r#"DELETE FROM scarlett_scorer_definition_versions WHERE "scorerDefinitionId"=$1"#)
+        .bind(id)
+        .execute(&mut *delete_tx)
+        .await?;
+    let patch_router = router.clone();
+    let patch_path = item.clone();
+    let patch_after_delete = tokio::spawn(async move {
+        let request = Request::builder()
+            .method(Method::PATCH)
+            .uri(patch_path)
+            .header(header::HOST, "localhost")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"instructions":"after delete"}"#));
+        match request {
+            Ok(request) => match patch_router.oneshot(request).await {
+                Ok(response) => response.status(),
+                Err(never) => match never {},
+            },
+            Err(_) => StatusCode::BAD_REQUEST,
+        }
+    });
+    wait_for_scorer_parent_lock(&fixture.pool, blocker_pid).await?;
+    delete_tx.commit().await?;
+    assert_eq!(patch_after_delete.await?, StatusCode::NOT_FOUND);
+    let remaining_versions: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM scarlett_scorer_definition_versions WHERE "scorerDefinitionId"=$1"#,
+    )
+    .bind(id)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(remaining_versions, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn scorer_delete_removes_its_versions_and_leaves_other_scorer_intact() -> TestResult {
+    let fixture = fixture().await?;
+    let router = router_for(&fixture).await?;
+    let first = "version-replay-delete-scorer-a";
+    let second = "version-replay-delete-scorer-b";
+    create(
+        &router,
+        SCORERS,
+        json!({"id":first,"name":"Scorer A","type":"llm-judge","instructions":"a"}),
+    )
+    .await?;
+    create(
+        &router,
+        SCORERS,
+        json!({"id":second,"name":"Scorer B","type":"llm-judge","instructions":"b"}),
+    )
+    .await?;
+
+    sqlx::query(r#"UPDATE scarlett_scorer_definitions SET "organizationId"='foreign-org' WHERE id=$1"#)
+        .bind(first)
+        .execute(&fixture.pool)
+        .await?;
+    let (status, hidden) = send(
+        &router,
+        Method::DELETE,
+        &format!("{SCORERS}/{first}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+    let remaining: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM scarlett_scorer_definition_versions WHERE "scorerDefinitionId"=$1"#,
+    )
+    .bind(first)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(remaining, 1);
+    sqlx::query(r#"UPDATE scarlett_scorer_definitions SET "organizationId"='local' WHERE id=$1"#)
+        .bind(first)
+        .execute(&fixture.pool)
+        .await?;
+    let (status, deleted) = send(
+        &router,
+        Method::DELETE,
+        &format!("{SCORERS}/{first}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    let remaining: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM scarlett_scorer_definition_versions WHERE "scorerDefinitionId"=$1"#,
+    )
+    .bind(first)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(remaining, 0);
+    let (status, removed) = send(
+        &router,
+        Method::GET,
+        &format!("{SCORERS}/{first}?status=draft"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{removed}");
+    let (status, removed_versions) = send(
+        &router,
+        Method::GET,
+        &format!("{SCORERS}/{first}/versions"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{removed_versions}");
+    assert_eq!(version_ids(&router, &format!("{SCORERS}/{second}/versions")).await?.len(), 1);
+    let (status, survivor) = send(
+        &router,
+        Method::GET,
+        &format!("{SCORERS}/{second}?status=draft"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{survivor}");
+    Ok(())
+}

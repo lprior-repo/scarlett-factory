@@ -28,21 +28,21 @@ const NEWEST_NAMABLE_THREAD: &str = r#"
                     THEN own."resourceId"
                WHEN $7 = 'org' THEN COALESCE(NULLIF($4, ''), $3)
                ELSE $3 END AS resource_id
-        FROM scope LEFT JOIN mastra_threads own ON own.id = $1
+        FROM scope LEFT JOIN scarlett_threads own ON own.id = $1
     ), candidates AS (
         SELECT t.id, COALESCE(t."updatedAtZ", t."updatedAt") AS updated_at, 0 AS entry
-        FROM mastra_threads t CROSS JOIN resolved r
+        FROM scarlett_threads t CROSS JOIN resolved r
         WHERE t.id = $1 AND t."resourceId" = r.resource_id
         UNION ALL
         SELECT t.id, COALESCE(t."updatedAtZ", t."updatedAt"), 1 AS entry
-        FROM mastra_threads t CROSS JOIN resolved r
+        FROM scarlett_threads t CROSS JOIN resolved r
         WHERE t."resourceId" = r.resource_id
           AND t.metadata::jsonb @> jsonb_build_object('factorySessionId', $1)
           AND NOT ($7 = 'private' AND NULLIF($4, '') IS NOT NULL AND r.resource_id = $4)
           AND t.metadata::jsonb -> 'forkedSubagent' IS DISTINCT FROM 'true'::jsonb
         UNION ALL
         SELECT t.id, COALESCE(t."updatedAtZ", t."updatedAt"), 2 AS entry
-        FROM mastra_threads t
+        FROM scarlett_threads t
         WHERE t."resourceId" = $1
           AND (t.id = $1 OR t.metadata::jsonb @> jsonb_build_object('factorySessionId', $1))
           AND t.metadata::jsonb -> 'forkedSubagent' IS DISTINCT FROM 'true'::jsonb

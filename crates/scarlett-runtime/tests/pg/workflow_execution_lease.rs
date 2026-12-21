@@ -17,6 +17,69 @@ mod support;
 
 const WORKFLOW: &str = "execution-lease-test";
 
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
+async fn a_callback_finishing_with_an_expired_lease_cannot_settle() -> Result<(), Box<dyn Error>> {
+    let pool = support::pool().await?;
+    let id = format!("execution-lease-expired-{}", std::process::id());
+    let outcome = with_workflow_run_lease(
+        &pool,
+        WorkflowLeaseRequest {
+            lease_ttl_ms: Some(60_000.0),
+            ..request(&id, "driver")
+        },
+        async |fence| {
+            sqlx::query(
+                r#"UPDATE public.scarlett_workflow_run_owners SET "leaseExpiresAt" = 1
+                   WHERE "runId" = $1 AND generation = $2 AND "ownerId" = $3"#,
+            )
+            .bind(fence.run_id)
+            .bind(fence.generation)
+            .bind(fence.owner_id)
+            .execute(&pool)
+            .await
+            .map(|updated| (fence.generation, updated.rows_affected()))
+        },
+    )
+    .await?;
+    let LeasedWorkflowRun::LostOwnership(callback) = outcome else {
+        return Err("a callback finishing after expiry must report loss".into());
+    };
+    let (generation, expired_rows) = callback?;
+    assert_eq!(expired_rows, 1);
+    let owner = get_run_ownership(&pool, &id)
+        .await?
+        .ok_or("expired owner record must remain")?;
+    assert_eq!(owner.generation, generation);
+    assert_eq!(owner.owner_id, "driver");
+    assert_eq!(owner.lease_expires_at, Some(1));
+    assert!(!owner.live);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
+async fn a_release_database_error_is_not_successful_settlement() -> Result<(), Box<dyn Error>> {
+    let pool = support::pool().await?;
+    let id = format!("execution-lease-release-error-{}", std::process::id());
+    let outcome = with_workflow_run_lease(
+        &pool,
+        WorkflowLeaseRequest {
+            lease_ttl_ms: Some(60_000.0),
+            ..request(&id, "driver")
+        },
+        async |_| pool.close().await,
+    )
+    .await;
+    assert!(pool.is_closed(), "callback must have completed before release");
+    let error = outcome.expect_err("database error must not be reported as settlement");
+    assert!(matches!(
+        error.source().and_then(|source| source.downcast_ref::<sqlx::Error>()),
+        Some(sqlx::Error::PoolClosed)
+    ));
+    Ok(())
+}
+
 fn request<'a>(run_id: &'a str, owner_id: &'a str) -> WorkflowLeaseRequest<'a> {
     WorkflowLeaseRequest {
         run_id,
@@ -153,12 +216,13 @@ async fn a_replaced_driver_cannot_overwrite_the_next_driver_or_release_its_lease
                     WorkflowWriteFenceError::Conflict { .. }
                 ))
             ));
+            sleep(Duration::from_millis(500)).await;
             Ok(record.generation)
         },
     )
     .await?;
-    let LeasedWorkflowRun::Settled(generation) = outcome else {
-        return Err("initial workflow lease not acquired".into());
+    let LeasedWorkflowRun::LostOwnership(generation) = outcome else {
+        return Err("completed workflow must report that it lost ownership".into());
     };
     let owner = get_run_ownership(&pool, &id)
         .await?

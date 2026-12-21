@@ -49,6 +49,29 @@ async fn mounted_tool_provider_catalog_returns_registry_data() -> TestResult {
 }
 
 #[tokio::test]
+async fn mounted_tool_provider_catalog_rejects_nonnumeric_page() -> TestResult {
+    let (_db, router) = catalog().await?;
+
+    let (status, body) = get(
+        &router,
+        "/api/tool-providers/sample-tools/tools?page=not-a-number&perPage=10",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body,
+        json!({
+            "error": "Invalid query parameters",
+            "issues": [{
+                "field": "page",
+                "message": "Invalid input: expected number, received NaN"
+            }]
+        })
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_tool_provider_catalog_rejects_missing_toolkit_and_schema() -> TestResult {
     let (_db, router) = catalog().await?;
 

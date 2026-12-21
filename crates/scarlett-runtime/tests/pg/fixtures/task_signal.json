@@ -8,7 +8,7 @@
         "text": "\n  ▸ [in_progress] {id: task_fix_bug} Fix bug\n  ○ [pending] {id: task_ship} Ship\n",
         "createdAt": "<timestamp>",
         "providerMetadata": {
-          "mastra": {
+          "scarlett": {
             "tokenEstimate": {
               "v": 8,
               "source": "v8:tokenx",

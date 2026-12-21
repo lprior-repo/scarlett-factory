@@ -819,7 +819,7 @@
         }
       },
       "warnings": [
-        "[Mastra Factory] Board \"next-alias\" uses deprecated fields: phases.intake.next → nextPhases. They still work but will be removed in a future release."
+        "[Scarlett Factory] Board \"next-alias\" uses deprecated fields: phases.intake.next → nextPhases. They still work but will be removed in a future release."
       ],
       "result": {
         "ok": true,
@@ -910,7 +910,7 @@
         }
       },
       "warnings": [
-        "[Mastra Factory] Board \"title-warn\" uses deprecated fields: title → name, phases.intake.title → name. They still work but will be removed in a future release."
+        "[Scarlett Factory] Board \"title-warn\" uses deprecated fields: title → name, phases.intake.title → name. They still work but will be removed in a future release."
       ],
       "result": {
         "ok": true,
@@ -1165,7 +1165,7 @@
         }
       },
       "warnings": [
-        "[Mastra Factory] Board \"on-enter\" declares phases.work.onEnter, which are ignored; use runner.skill to start a phase's run."
+        "[Scarlett Factory] Board \"on-enter\" declares phases.work.onEnter, which are ignored; use runner.skill to start a phase's run."
       ],
       "result": {
         "ok": true,
@@ -1271,7 +1271,7 @@
         }
       },
       "warnings": [
-        "[Mastra Factory] Board \"policy-fn\" uses deprecated fields: transitionPolicy → phases.*.nextPhases and exitTool. They still work but will be removed in a future release."
+        "[Scarlett Factory] Board \"policy-fn\" uses deprecated fields: transitionPolicy → phases.*.nextPhases and exitTool. They still work but will be removed in a future release."
       ],
       "result": {
         "ok": true,

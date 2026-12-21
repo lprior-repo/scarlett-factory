@@ -129,7 +129,7 @@ fn usable_thinking<'a>(pack_level: Option<&'a str>, settings_level: Option<&'a s
 }
 
 /// The server requires the pack's first entry to exist and parse before it saves and
-/// routes a pack selection; the catalog projection lists Gateway models, not scoped
+/// routes a pack selection; the catalog projection lists server models, not scoped
 /// direct-provider keys, so membership must not gate availability.
 fn pack_head_usable(pack: &ModelPack) -> bool {
     pack.models

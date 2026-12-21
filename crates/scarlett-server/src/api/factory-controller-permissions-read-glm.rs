@@ -119,7 +119,7 @@ async fn read(
     integrations: &[&str],
 ) -> Result<Read, sqlx::Error> {
     let metadata: Option<Value> = sqlx::query_scalar(
-        r#"SELECT metadata FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#,
+        r#"SELECT metadata FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2"#,
     )
     .bind(thread)
     .bind(resource)
@@ -191,7 +191,7 @@ pub(super) async fn current_thread(
 ) -> Result<Option<String>, sqlx::Error> {
     let bound = live_thread.unwrap_or(session_id);
     let named = sqlx::query_scalar::<_, String>(
-        r#"SELECT id FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#,
+        r#"SELECT id FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2"#,
     )
     .bind(bound)
     .bind(resource)
@@ -201,7 +201,7 @@ pub(super) async fn current_thread(
         return Ok(named);
     }
     sqlx::query_scalar::<_, String>(
-        r#"SELECT id FROM mastra_threads WHERE "resourceId" = $1
+        r#"SELECT id FROM scarlett_threads WHERE "resourceId" = $1
         AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
         ORDER BY "updatedAt" DESC, id DESC LIMIT 1"#,
     )

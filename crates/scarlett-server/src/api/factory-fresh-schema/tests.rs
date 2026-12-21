@@ -88,8 +88,9 @@ fn statement_count_and_tables_match_the_pinned_manifest() {
 
 fn installed_tables(mut base: Vec<String>) -> Vec<String> {
     base.extend([
-        "mastra_responses".to_owned(),
-        "mastra_response_members".to_owned(),
+        "scarlett_responses".to_owned(),
+        "scarlett_response_members".to_owned(),
+        "scarlett_controller_turn_budgets".to_owned(),
         "scarlett_provider_accounts".to_owned(),
     ]);
     base.sort_unstable();
@@ -165,25 +166,25 @@ async fn installs_response_lineage_on_an_existing_base_schema_without_backfill()
             sqlx::query(statement).execute(&mut *connection).await?;
         }
         assert!(
-            scarlett_runtime::pg::mastra_memory::ensure_thread(&lab.pool, "legacy", "owner")
+            scarlett_runtime::pg::scarlett_memory::ensure_thread(&lab.pool, "legacy", "owner")
                 .await?
         );
-        let legacy = scarlett_runtime::pg::mastra_memory::NewMessage {
+        let legacy = scarlett_runtime::pg::scarlett_memory::NewMessage {
             id: "legacy-assistant",
             thread_id: "legacy",
             resource_id: "owner",
             role: "assistant",
-            content: r#"{"metadata":{"mastra":{"response":{"agentId":"legacy"}}}}"#,
+            content: r#"{"metadata":{"scarlett":{"response":{"agentId":"legacy"}}}}"#,
             created_at: None,
         };
-        scarlett_runtime::pg::mastra_memory::append_turn(&lab.pool, &[legacy], None).await?;
+        scarlett_runtime::pg::scarlett_memory::append_turn(&lab.pool, &[legacy], None).await?;
         assert_eq!(
             ensure_public_schema(&mut connection).await?,
             StartupSchemaOutcome::AlreadyPresent { altered: 0 },
         );
         let mut tx = lab.pool.begin().await?;
         let original: String =
-            sqlx::query_scalar("SELECT content FROM public.mastra_messages WHERE id = $1")
+            sqlx::query_scalar("SELECT content FROM public.scarlett_messages WHERE id = $1")
                 .bind(legacy.id)
                 .fetch_one(&mut *tx)
                 .await?;
@@ -451,8 +452,105 @@ async fn restores_one_missing_claim_generation_without_resetting_the_other_queue
 }
 
 #[tokio::test]
+#[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+async fn adds_a_non_unique_kickoff_key_index_without_changing_tenant_uniqueness()
+-> Result<(), Box<dyn Error>> {
+    let Some(lab) = Lab::empty("kickoff_key_index_upgrade").await? else {
+        return Ok(());
+    };
+    let result = async {
+        let mut connection = lab.pool.acquire().await?;
+        for statement in sources::statements() {
+            sqlx::query(statement).execute(&mut *connection).await?;
+        }
+        let definitions = "SELECT indexdef FROM pg_indexes
+             WHERE schemaname = 'public' AND tablename = 'factory_pending_starts'
+             ORDER BY indexname";
+        let tenant_unique = "CREATE UNIQUE INDEX factory_pending_starts_tenant_kickoff_unique \
+             ON public.factory_pending_starts USING btree (org_id, factory_project_id, kickoff_key)";
+        let legacy: Vec<String> = sqlx::query_scalar(definitions)
+            .fetch_all(&mut *connection)
+            .await?;
+        assert!(legacy.iter().any(|definition| definition == tenant_unique));
+        assert!(
+            !legacy
+                .iter()
+                .any(|definition| definition.ends_with("USING btree (kickoff_key)")),
+            "the pinned fragments must not already carry the kickoff-key index"
+        );
+
+        assert_eq!(
+            ensure_public_schema(&mut connection).await?,
+            StartupSchemaOutcome::AlreadyPresent { altered: 0 },
+        );
+        let upgraded: Vec<String> = sqlx::query_scalar(definitions)
+            .fetch_all(&mut *connection)
+            .await?;
+        assert!(
+            legacy.iter().all(|definition| upgraded.contains(definition)),
+            "no existing index may be rewritten"
+        );
+        let added: Vec<&String> = upgraded
+            .iter()
+            .filter(|definition| !legacy.contains(definition))
+            .collect();
+        assert_eq!(added.len(), 1, "exactly one index is added: {added:?}");
+        assert!(
+            added[0].starts_with("CREATE INDEX factory_pending_starts_kickoff_key_idx ON ")
+                && added[0].ends_with("USING btree (kickoff_key)"),
+            "unexpected definition: {}",
+            added[0]
+        );
+        assert_eq!(
+            ensure_public_schema(&mut connection).await?,
+            StartupSchemaOutcome::AlreadyPresent { altered: 0 },
+        );
+        let repeated: Vec<String> = sqlx::query_scalar(definitions)
+            .fetch_all(&mut *connection)
+            .await?;
+        assert_eq!(repeated, upgraded);
+
+        let insert = "INSERT INTO public.factory_pending_starts
+             (id, org_id, factory_project_id, binding_id, kickoff_key, status,
+              attempts, available_at, created_at, updated_at)
+             VALUES ($1::uuid, 'org', $2, 'binding', 'shared-kickoff', 'pending',
+                     0, now(), now(), now())";
+        for (id, project) in [
+            ("50000000-0000-0000-0000-000000000001", "project-a"),
+            ("50000000-0000-0000-0000-000000000002", "project-b"),
+        ] {
+            sqlx::query(insert)
+                .bind(id)
+                .bind(project)
+                .execute(&mut *connection)
+                .await?;
+        }
+        let duplicate = sqlx::query(insert)
+            .bind("50000000-0000-0000-0000-000000000003")
+            .bind("project-a")
+            .execute(&mut *connection)
+            .await;
+        match duplicate {
+            Err(sqlx::Error::Database(db)) => assert_eq!(
+                db.code().as_deref(),
+                Some("23505"),
+                "a repeated kickoff key inside one scope must stay rejected"
+            ),
+            Err(other) => {
+                return Err(format!("unexpected duplicate failure: {other:?}").into());
+            }
+            Ok(_) => return Err("a repeated kickoff key inside one scope must fail".into()),
+        }
+        Ok::<_, Box<dyn Error>>(())
+    }
+    .await;
+    let cleanup = lab.finish().await;
+    result.and(cleanup)
+}
+
+#[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_RECONCILE_DB=yes for reconciliation integration test"]
-async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>> {
+async fn reconciles_existing_partial_scarlett_table() -> Result<(), Box<dyn Error>> {
     if std::env::var("SCARLETT_PARITY_RECONCILE_DB").as_deref() != Ok("yes") {
         eprintln!("ignored: set SCARLETT_PARITY_RECONCILE_DB=yes to opt in");
         return Ok(());
@@ -463,12 +561,12 @@ async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>
     });
     let pool = sqlx::postgres::PgPool::connect(&database_url).await?;
 
-    sqlx::query("DROP TABLE IF EXISTS mastra_reconcile_test CASCADE")
+    sqlx::query("DROP TABLE IF EXISTS scarlett_reconcile_test CASCADE")
         .execute(&pool)
         .await?;
 
     sqlx::query(
-        "CREATE TABLE mastra_reconcile_test (
+        "CREATE TABLE scarlett_reconcile_test (
             id TEXT PRIMARY KEY,
             status TEXT NOT NULL,
             legacy_col TEXT NOT NULL DEFAULT '',
@@ -478,7 +576,7 @@ async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>
     .execute(&pool)
     .await?;
 
-    sqlx::query("INSERT INTO mastra_reconcile_test (id, status, legacy_col, counter) VALUES ('1', 'active', 'legacy', 42)")
+    sqlx::query("INSERT INTO scarlett_reconcile_test (id, status, legacy_col, counter) VALUES ('1', 'active', 'legacy', 42)")
         .execute(&pool)
         .await?;
 
@@ -489,7 +587,7 @@ async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>
         Column::new("counter", ColumnType::Bigint),
     ];
     let expected_schema = CollectionSchema {
-        name: "mastra_reconcile_test",
+        name: "scarlett_reconcile_test",
         columns: TEST_COLUMNS,
         unique_indexes: &[],
         indexes: &[],
@@ -498,7 +596,7 @@ async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>
     ensure_collection(&pool, &expected_schema).await?;
 
     let columns: Vec<String> = sqlx::query_scalar(
-        "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'mastra_reconcile_test' ORDER BY ordinal_position",
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'scarlett_reconcile_test' ORDER BY ordinal_position",
     )
     .fetch_all(&pool)
     .await?;
@@ -512,7 +610,7 @@ async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>
     );
 
     let legacy_nullable: String = sqlx::query_scalar(
-        "SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'mastra_reconcile_test' AND column_name = 'legacy_col'",
+        "SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'scarlett_reconcile_test' AND column_name = 'legacy_col'",
     )
     .fetch_one(&pool)
     .await?;
@@ -522,7 +620,7 @@ async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>
     );
 
     let counter_type: String = sqlx::query_scalar(
-        "SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'mastra_reconcile_test' AND column_name = 'counter'",
+        "SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'scarlett_reconcile_test' AND column_name = 'counter'",
     )
     .fetch_one(&pool)
     .await?;
@@ -532,13 +630,13 @@ async fn reconciles_existing_partial_mastra_table() -> Result<(), Box<dyn Error>
     );
 
     let row: (String, String) =
-        sqlx::query_as("SELECT id, status FROM mastra_reconcile_test WHERE id = '1'")
+        sqlx::query_as("SELECT id, status FROM scarlett_reconcile_test WHERE id = '1'")
             .fetch_one(&pool)
             .await?;
     assert_eq!(row.0, "1");
     assert_eq!(row.1, "active");
 
-    sqlx::query("DROP TABLE mastra_reconcile_test CASCADE")
+    sqlx::query("DROP TABLE scarlett_reconcile_test CASCADE")
         .execute(&pool)
         .await?;
 
@@ -572,7 +670,7 @@ async fn reconciling_a_fresh_original_schema_changes_nothing() -> Result<(), Box
         .await?;
 
     let pool = sqlx::PgPool::connect_with(options).await?;
-    let altered = super::reconcile_mastra_tables(&pool).await?;
+    let altered = super::reconcile_scarlett_tables(&pool).await?;
     assert_eq!(
         altered, 0,
         "reconcile reported changes on the original's fresh schema"
@@ -601,9 +699,9 @@ async fn reconciling_a_fresh_original_schema_changes_nothing() -> Result<(), Box
     Ok(())
 }
 
-/// Legacy pre-owner mastra_scorers shape: the canonical DDL without the
+/// Legacy pre-owner scarlett_scorers shape: the canonical DDL without the
 /// "userId" owner column, as found on databases created before this change.
-const LEGACY_SCORERS_DDL: &str = r#"CREATE TABLE IF NOT EXISTS public.mastra_scorers (
+const LEGACY_SCORERS_DDL: &str = r#"CREATE TABLE IF NOT EXISTS public.scarlett_scorers (
     id text NOT NULL,
     "scorerId" text NOT NULL,
     "traceId" text,
@@ -641,12 +739,12 @@ const LEGACY_SCORERS_DDL: &str = r#"CREATE TABLE IF NOT EXISTS public.mastra_sco
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT mastra_scorers_pkey PRIMARY KEY (id)
+    CONSTRAINT scarlett_scorers_pkey PRIMARY KEY (id)
 )"#;
 
 #[tokio::test]
 #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
-async fn upgraded_mastra_scorers_preserves_legacy_rows_and_adds_nullable_owner_column()
+async fn upgraded_scarlett_scorers_preserves_legacy_rows_and_adds_nullable_owner_column()
 -> Result<(), Box<dyn Error>> {
     let (Ok(database_url), Ok("yes")) = (
         std::env::var("DATABASE_URL"),
@@ -662,7 +760,7 @@ async fn upgraded_mastra_scorers_preserves_legacy_rows_and_adds_nullable_owner_c
         .execute(&mut connection)
         .await?;
     sqlx::query(
-        "INSERT INTO public.mastra_scorers (id, \"scorerId\", \"runId\", scorer, score, source, \"organizationId\", input, output, \"createdAt\", \"updatedAt\")
+        "INSERT INTO public.scarlett_scorers (id, \"scorerId\", \"runId\", scorer, score, source, \"organizationId\", input, output, \"createdAt\", \"updatedAt\")
          VALUES ('legacy-scorer-1', 'sentiment', 'run-legacy', '{\"name\":\"sentiment\"}'::jsonb, 0.75, 'LIVE', 'org-legacy', '{}'::jsonb, '{}'::jsonb, now(), now())",
     )
     .execute(&mut connection)
@@ -677,14 +775,14 @@ async fn upgraded_mastra_scorers_preserves_legacy_rows_and_adds_nullable_owner_c
     }
 
     let pool = sqlx::PgPool::connect_with(options).await?;
-    let altered = super::reconcile_mastra_tables(&pool).await?;
+    let altered = super::reconcile_scarlett_tables(&pool).await?;
     assert_eq!(
         altered, 1,
-        "reconcile must add the userId owner column to exactly the legacy mastra_scorers table"
+        "reconcile must add the userId owner column to exactly the legacy scarlett_scorers table"
     );
 
     let row: (String, String, f64, Option<String>) = sqlx::query_as(
-        "SELECT id, \"runId\", score, \"userId\" FROM public.mastra_scorers WHERE id = 'legacy-scorer-1'",
+        "SELECT id, \"runId\", score, \"userId\" FROM public.scarlett_scorers WHERE id = 'legacy-scorer-1'",
     )
     .fetch_one(&mut connection)
     .await?;
@@ -698,7 +796,7 @@ async fn upgraded_mastra_scorers_preserves_legacy_rows_and_adds_nullable_owner_c
 
     let column: (String, String, Option<String>) = sqlx::query_as(
         "SELECT is_nullable, data_type, column_default FROM information_schema.columns
-         WHERE table_schema = 'public' AND table_name = 'mastra_scorers' AND column_name = 'userId'",
+         WHERE table_schema = 'public' AND table_name = 'scarlett_scorers' AND column_name = 'userId'",
     )
     .fetch_one(&mut connection)
     .await?;
@@ -706,7 +804,7 @@ async fn upgraded_mastra_scorers_preserves_legacy_rows_and_adds_nullable_owner_c
     assert_eq!(column.1, "text", "userId owner column must be text");
     assert_eq!(column.2, None, "userId owner column must carry no default");
 
-    let altered_second = super::reconcile_mastra_tables(&pool).await?;
+    let altered_second = super::reconcile_scarlett_tables(&pool).await?;
     assert_eq!(altered_second, 0, "second reconcile pass must be a no-op");
 
     pool.close().await;
@@ -733,19 +831,19 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component()
 
     ensure_collection(
         &pool,
-        &scarlett_runtime::pg::mastra_schemas::MASTRA_FAVORITES,
+        &scarlett_runtime::pg::scarlett_schemas::SCARLETT_FAVORITES,
     )
     .await?;
     ensure_collection(
         &pool,
-        &scarlett_runtime::pg::mastra_schemas::MASTRA_TOOL_PROVIDER_CONNECTIONS,
+        &scarlett_runtime::pg::scarlett_schemas::SCARLETT_TOOL_PROVIDER_CONNECTIONS,
     )
     .await?;
 
     for (table, expected) in [
-        ("mastra_favorites", vec!["userId", "entityType", "entityId"]),
+        ("scarlett_favorites", vec!["userId", "entityType", "entityId"]),
         (
-            "mastra_tool_provider_connections",
+            "scarlett_tool_provider_connections",
             vec!["authorId", "providerId", "connectionId"],
         ),
     ] {
@@ -774,19 +872,19 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component()
     }
 
     sqlx::query(
-        "INSERT INTO mastra_favorites (\"userId\", \"entityType\", \"entityId\", \"createdAt\")
+        "INSERT INTO scarlett_favorites (\"userId\", \"entityType\", \"entityId\", \"createdAt\")
          VALUES ('u1', 'skill', 'entity-a', now()), ('u1', 'skill', 'entity-b', now())",
     )
     .execute(&pool)
     .await?;
     let shared: i64 =
-        sqlx::query_scalar("SELECT count(*)::bigint FROM mastra_favorites WHERE \"userId\" = 'u1'")
+        sqlx::query_scalar("SELECT count(*)::bigint FROM scarlett_favorites WHERE \"userId\" = 'u1'")
             .fetch_one(&pool)
             .await?;
     assert_eq!(shared, 2, "rows sharing one key component must both land");
 
     let duplicate = sqlx::query(
-        "INSERT INTO mastra_favorites (\"userId\", \"entityType\", \"entityId\", \"createdAt\")
+        "INSERT INTO scarlett_favorites (\"userId\", \"entityType\", \"entityId\", \"createdAt\")
          VALUES ('u1', 'skill', 'entity-a', now())",
     )
     .execute(&pool)
@@ -804,7 +902,7 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component()
     }
 
     sqlx::query(
-        "INSERT INTO mastra_tool_provider_connections
+        "INSERT INTO scarlett_tool_provider_connections
             (\"authorId\", \"providerId\", \"connectionId\", toolkit, scope, \"createdAt\", \"updatedAt\")
          VALUES ('author-1', 'provider-1', 'conn-a', 'toolkit', 'scope', now(), now()),
                 ('author-1', 'provider-1', 'conn-b', 'toolkit', 'scope', now(), now())",
@@ -812,7 +910,7 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component()
     .execute(&pool)
     .await?;
     let shared_connections: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM mastra_tool_provider_connections
+        "SELECT count(*)::bigint FROM scarlett_tool_provider_connections
          WHERE \"authorId\" = 'author-1' AND \"providerId\" = 'provider-1'",
     )
     .fetch_one(&pool)
@@ -823,7 +921,7 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component()
     );
 
     let duplicate_connection = sqlx::query(
-        "INSERT INTO mastra_tool_provider_connections
+        "INSERT INTO scarlett_tool_provider_connections
             (\"authorId\", \"providerId\", \"connectionId\", toolkit, scope, \"createdAt\", \"updatedAt\")
          VALUES ('author-1', 'provider-1', 'conn-a', 'toolkit', 'scope', now(), now())",
     )

@@ -78,7 +78,7 @@ async fn provider() -> TestResult<(String, Arc<Mutex<Vec<Value>>>, tokio::task::
 
 fn routed(router: Router, base: String) -> Router {
     router.layer(axum::Extension(
-        crate::units::factory_mastra_api_agent_generate::ProviderEndpointOverride {
+        crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride {
             base,
             key: "mounted-format-test-key".to_owned(),
         },
@@ -94,263 +94,14 @@ fn execution_body() -> Value {
 }
 
 #[tokio::test]
-async fn sdk_generate_uses_the_native_generation_result_and_provider_request() -> TestResult {
-    let fx = fixture().await?;
-    let (base, requests, server) = provider().await?;
-    let router = routed(router_for(&fx).await?, base);
-    let (status, result) = send(
-        &router,
-        Method::POST,
-        "/api/agents/workflow-builder/generate-legacy",
-        Some(json!({"messages":"legacy request","model":MODEL,"activeTools":[],"system":"format instructions","context":[{"role":"user","content":"earlier turn"}]})),
-    )
-    .await?;
-    server.abort();
-    assert_eq!(status, StatusCode::OK, "{result}");
-    assert_eq!(result["text"], ANSWER, "{result}");
-    let captured = requests.lock().expect("request capture lock");
-    assert_eq!(captured.len(), 1);
-    assert_eq!(captured[0]["model"], "gpt-4o-mini");
-    assert_ne!(captured[0]["stream"], true);
-    let input = captured[0]["input"].to_string();
-    assert!(input.contains("earlier turn"));
-    assert!(input.contains("legacy request"));
-    assert!(captured[0].to_string().contains("format instructions"));
-    Ok(())
-}
-
-#[tokio::test]
-async fn sdk_stream_uses_native_generation_and_ai_sdk_data_stream_framing() -> TestResult {
-    let fx = fixture().await?;
-    let (base, requests, server) = provider().await?;
-    let router = routed(router_for(&fx).await?, base);
-    let (status, headers, bytes) = raw(
-        &router,
-        Method::POST,
-        "/api/agents/workflow-builder/stream-legacy",
-        Some(execution_body()),
-    )
-    .await?;
-    server.abort();
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "{}",
-        String::from_utf8_lossy(&bytes)
-    );
-    let stream = String::from_utf8(bytes.to_vec())?;
-    assert_eq!(
-        headers
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok()),
-        Some("text/plain; charset=utf-8")
-    );
-    assert_eq!(
-        headers
-            .get("x-vercel-ai-data-stream")
-            .and_then(|value| value.to_str().ok()),
-        Some("v1")
-    );
-    let records = stream.lines().collect::<Vec<_>>();
-    assert!(records.len() >= 4, "{stream}");
-    let record = |index: usize, kind: &str| -> TestResult<Value> {
-        let (prefix, data) = records[index]
-            .split_once(':')
-            .ok_or("missing stream prefix")?;
-        assert_eq!(prefix, kind, "{stream}");
-        Ok(serde_json::from_str(data)?)
-    };
-    assert_eq!(
-        record(0, "f")?["messageId"],
-        "00000000-0000-4000-8000-000000000000"
-    );
-    let answer = (1..records.len() - 2)
-        .map(|index| {
-            record(index, "0")?
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| "non-text delta".into())
-        })
-        .collect::<TestResult<String>>()?;
-    assert_eq!(answer, ANSWER);
-    let step = record(records.len() - 2, "e")?;
-    assert_eq!(step["finishReason"], "stop");
-    assert_eq!(step["usage"]["promptTokens"], 2);
-    assert_eq!(step["usage"]["completionTokens"], 4);
-    assert_eq!(step["usage"]["totalTokens"], Value::Null);
-    assert_eq!(step["isContinued"], false);
-    let finish = record(records.len() - 1, "d")?;
-    assert_eq!(finish["finishReason"], "stop");
-    assert_eq!(finish["usage"]["promptTokens"], 2);
-    assert_eq!(finish["usage"]["completionTokens"], 4);
-    assert_eq!(requests.lock().expect("request capture lock").len(), 1);
-    Ok(())
-}
-
-#[tokio::test]
-async fn sdk_stream_with_output_uses_the_native_text_stream_format() -> TestResult {
-    let fx = fixture().await?;
-    let (base, requests, server) = provider().await?;
-    let router = routed(router_for(&fx).await?, base);
-    let mut body = execution_body();
-    body["output"] = json!({"type":"text"});
-    let (status, headers, bytes) = raw(
-        &router,
-        Method::POST,
-        "/api/agents/workflow-builder/stream-legacy",
-        Some(body),
-    )
-    .await?;
-    server.abort();
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "{}",
-        String::from_utf8_lossy(&bytes)
-    );
-    assert_eq!(
-        headers
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok()),
-        Some("text/plain; charset=utf-8")
-    );
-    assert_eq!(String::from_utf8(bytes.to_vec())?, ANSWER);
-    assert!(headers.get("x-vercel-ai-data-stream").is_none());
-    assert_eq!(requests.lock().expect("request capture lock").len(), 1);
-    Ok(())
-}
-
-#[tokio::test]
-async fn sdk_stream_returns_sanitized_ai_sdk_errors_from_the_shared_stream() -> TestResult {
-    let fx = fixture().await?;
-    let (base, requests, server) = provider_with_stream(FAILED).await?;
-    let router = routed(router_for(&fx).await?, base);
-    let (status, headers, bytes) = raw(
-        &router,
-        Method::POST,
-        "/api/agents/workflow-builder/stream-legacy",
-        Some(execution_body()),
-    )
-    .await?;
-    server.abort();
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "{}",
-        String::from_utf8_lossy(&bytes)
-    );
-    assert_eq!(
-        headers
-            .get("x-vercel-ai-data-stream")
-            .and_then(|value| value.to_str().ok()),
-        Some("v1")
-    );
-    let stream = String::from_utf8(bytes.to_vec())?;
-    assert!(
-        stream.contains("3:\"An error occurred while processing your request.\""),
-        "{stream}"
-    );
-    assert!(!stream.contains("provider secret"), "{stream}");
-    assert_eq!(requests.lock().expect("request capture lock").len(), 1);
-    Ok(())
-}
-
-#[tokio::test]
-async fn sdk_stream_handles_crlf_provider_frames() -> TestResult {
-    let fx = fixture().await?;
-    let (base, requests, server) = provider_with_stream(CRLF).await?;
-    let router = routed(router_for(&fx).await?, base);
-    let (status, _, bytes) = raw(
-        &router,
-        Method::POST,
-        "/api/agents/workflow-builder/stream-legacy",
-        Some(execution_body()),
-    )
-    .await?;
-    server.abort();
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "{}",
-        String::from_utf8_lossy(&bytes)
-    );
-    let stream = String::from_utf8(bytes.to_vec())?;
-    let deltas = stream
-        .lines()
-        .filter_map(|line| line.strip_prefix("0:"))
-        .map(serde_json::from_str::<String>)
-        .collect::<Result<String, _>>()?;
-    assert_eq!(deltas, ANSWER);
-    assert_eq!(requests.lock().expect("request capture lock").len(), 1);
-    Ok(())
-}
-
-#[tokio::test]
-async fn sdk_stream_output_selection_uses_sdk_truthiness() -> TestResult {
-    let fx = fixture().await?;
-    let (base, requests, server) = provider_with_stream(OUTPUT_ONLY).await?;
-    let router = routed(router_for(&fx).await?, base);
-    let mut body = execution_body();
-    body["output"] = Value::Bool(false);
-    let (status, headers, bytes) = raw(
-        &router,
-        Method::POST,
-        "/api/agents/workflow-builder/stream-legacy",
-        Some(body),
-    )
-    .await?;
-    server.abort();
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "{}",
-        String::from_utf8_lossy(&bytes)
-    );
-    assert_eq!(
-        headers
-            .get("x-vercel-ai-data-stream")
-            .and_then(|value| value.to_str().ok()),
-        Some("v1")
-    );
-    let stream = String::from_utf8(bytes.to_vec())?;
-    assert!(stream.contains("0:\"legacy stream answer\""), "{stream}");
-    assert_eq!(requests.lock().expect("request capture lock").len(), 1);
-    Ok(())
-}
-
-#[tokio::test]
-async fn deprecated_ui_stream_routes_remain_deprecated_without_starting_generation() -> TestResult {
-    let fx = fixture().await?;
-    let router = router_for(&fx).await?;
-    for path in [
-        "/api/agents/workflow-builder/stream/ui",
-        "/api/agents/workflow-builder/stream/vnext/ui",
-    ] {
-        let (status, body) = send(
-            &router,
-            Method::POST,
-            path,
-            Some(json!({"messages":[{"role":"user","content":"do not generate"}]})),
-        )
-        .await?;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}: {body}");
-        assert_eq!(
-            body,
-            json!({"error":"This endpoint is deprecated. Please use the @mastra/ai-sdk package to for uiMessage transformations"}),
-            "{path}: {body}"
-        );
-    }
-    Ok(())
-}
-
-#[tokio::test]
 async fn incomplete_memory_scope_is_rejected_before_provider_dispatch() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let (base, requests, server) = provider().await?;
+    let router = routed(router_for(&fx).await?, base);
     for (route, key) in [
-        ("generate-legacy", "resourceId"),
-        ("stream-legacy", "threadId"),
-        ("generate-legacy", "resourceid"),
+        ("generate", "resourceId"),
+        ("stream", "threadId"),
+        ("generate", "resourceid"),
     ] {
         let mut body = execution_body();
         body[key] = json!("orphan");
@@ -367,5 +118,75 @@ async fn incomplete_memory_scope_is_rejected_before_provider_dispatch() -> TestR
             "Both threadId or resourceId must be provided"
         );
     }
+    server.abort();
+    assert!(requests.lock().expect("request capture lock").is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn native_code_agent_preserves_observational_memory_processor_error_and_status() -> TestResult
+{
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let mut body = execution_body();
+    body["memory"] = json!({"resource":"local"});
+    let (status, value) = send(
+        &router,
+        Method::POST,
+        "/api/agents/code-agent/generate",
+        Some(body),
+    )
+    .await?;
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{value}");
+    assert_eq!(
+        value["error"],
+        concat!(
+            "Processor workflow code-agent-output-processor failed with status: failed — ",
+            "ObservationalMemory (scope: 'thread') requires a threadId, but native generation ",
+            "received no memory.thread value. Provide a valid memory.thread and memory.resource ",
+            "in the request.; step processor:observational-memory: ",
+            "ObservationalMemory (scope: 'thread') requires a threadId, but native generation ",
+            "received no memory.thread value. Provide a valid memory.thread and memory.resource ",
+            "in the request."
+        ),
+        "{value}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn instructions_enhance_validates_required_strings_before_no_model_response() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let path = "/api/agents/workflow-builder/instructions/enhance";
+
+    let (status, invalid) = send(
+        &router,
+        Method::POST,
+        path,
+        Some(json!({"instructions":"Be precise.","comment":null})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(invalid["error"], "Invalid request body");
+    assert_eq!(invalid["issues"][0]["field"], "comment");
+    assert_eq!(
+        invalid["issues"][0]["message"],
+        "Invalid input: expected string, received null"
+    );
+
+    let (status, valid) = send(
+        &router,
+        Method::POST,
+        path,
+        Some(json!({"instructions":"Be precise.","comment":"Make it clearer."})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        valid["error"],
+        "No model available: this run started without a controller session context, so no model selection could be resolved."
+    );
     Ok(())
 }

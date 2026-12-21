@@ -169,7 +169,7 @@ pub(super) async fn update(
     } else {
         false
     };
-    if let Some(repositories) = patch.repositories.as_ref() {
+    let repositories_changed = if let Some(repositories) = patch.repositories.as_ref() {
         match factory_environment_patch_repositories::apply(
             &mut tx,
             org_id,
@@ -179,38 +179,65 @@ pub(super) async fn update(
         )
         .await?
         {
-            RepositoryOutcome::Updated => {}
+            RepositoryOutcome::Updated(changed) => changed,
             RepositoryOutcome::NotFound => return Ok(Write::RepositoryNotFound),
             RepositoryOutcome::IncompleteReorder => return Ok(Write::IncompleteReorder),
         }
-    }
+    } else {
+        false
+    };
 
-    let mut query = QueryBuilder::new(
-        "UPDATE factory_projects SET updated_at = date_trunc('milliseconds', clock_timestamp())",
-    );
-    if let Some(directory) = patch.sandbox_working_directory {
+    let directory_changed = patch
+        .sandbox_working_directory
+        .as_ref()
+        .is_some_and(|directory| directory != &current.sandbox_working_directory);
+    let command_changed = patch
+        .workspace_setup_command
+        .as_ref()
+        .is_some_and(|command| command != &current.workspace_setup_command);
+    let settings_changed = settings
+        && current
+            .sandbox_settings
+            .as_ref()
+            .and_then(Value::as_object)
+            .is_some_and(|settings| !settings.is_empty());
+
+    let updated = if directory_changed
+        || command_changed
+        || settings_changed
+        || repositories_changed
+    {
+        let mut query = QueryBuilder::new(
+            "UPDATE factory_projects SET updated_at = GREATEST( \
+               date_trunc('milliseconds', clock_timestamp()), \
+               date_trunc('milliseconds', updated_at) + interval '1 millisecond')",
+        );
+        if directory_changed {
+            query
+                .push(", sandbox_working_directory = ")
+                .push_bind(patch.sandbox_working_directory.flatten());
+        }
+        if command_changed {
+            query
+                .push(", workspace_setup_command = ")
+                .push_bind(patch.workspace_setup_command.flatten());
+        }
+        if settings_changed {
+            query.push(", sandbox_settings = NULL");
+        }
+        query.push(" WHERE org_id = ").push_bind(org_id);
         query
-            .push(", sandbox_working_directory = ")
-            .push_bind(directory);
-    }
-    if let Some(command) = patch.workspace_setup_command {
+            .push(" AND id = ")
+            .push_bind(id)
+            .push("::uuid RETURNING ")
+            .push(environment_columns!());
         query
-            .push(", workspace_setup_command = ")
-            .push_bind(command);
-    }
-    if settings {
-        query.push(", sandbox_settings = NULL");
-    }
-    query.push(" WHERE org_id = ").push_bind(org_id);
-    query
-        .push(" AND id = ")
-        .push_bind(id)
-        .push("::uuid RETURNING ")
-        .push(environment_columns!());
-    let updated = query
-        .build_query_as::<Environment>()
-        .fetch_one(&mut *tx)
-        .await?;
+            .build_query_as::<Environment>()
+            .fetch_one(&mut *tx)
+            .await?
+    } else {
+        current
+    };
     let body = project_payload(&mut *tx, org_id, updated, integrations).await?;
     tx.commit().await?;
     Ok(Write::Native(body))

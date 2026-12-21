@@ -3,7 +3,7 @@ use scarlett_runtime::pg::agent_turn_admission::{
     ClaimOutcome, Settlement, begin_effect, claim_next_turn, settle_admission_turn,
     thread_admission_depth,
 };
-use scarlett_runtime::pg::mastra_memory::{MemoryError, NewMessage, Order};
+use scarlett_runtime::pg::scarlett_memory::{MemoryError, NewMessage, Order};
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -13,7 +13,7 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "settle-rollback";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {
@@ -99,9 +99,9 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
             content: v2_text_body("already here"),
             created_at: None,
         };
-        scarlett_runtime::pg::mastra_memory::save_messages(&pool, &[seeded]).await?;
+        scarlett_runtime::pg::scarlett_memory::save_messages(&pool, &[seeded]).await?;
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             1
         );
 
@@ -130,7 +130,7 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
             "an existing same-thread message id must fail as a message scope error, got {source:?}"
         );
         assert_settlement_rolled_back(&pool, THREAD, RESOURCE, &admitted.admission_id, 1).await?;
-        let after_collision = scarlett_runtime::pg::mastra_memory::list_messages(
+        let after_collision = scarlett_runtime::pg::scarlett_memory::list_messages(
             &pool,
             THREAD,
             RESOURCE,
@@ -152,7 +152,7 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
 
         // A stale generation after a forced bump must fail the settlement fence.
         sqlx::query(
-            "UPDATE mastra_agent_turn_admissions SET generation = 5 WHERE admission_id = $1",
+            "UPDATE scarlett_agent_turn_admissions SET generation = 5 WHERE admission_id = $1",
         )
         .bind(&admitted.admission_id)
         .execute(&pool)
@@ -179,7 +179,7 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
         assert_eq!(expected, 1);
         assert_eq!(found, 5);
         sqlx::query(
-            "UPDATE mastra_agent_turn_admissions SET generation = 1 WHERE admission_id = $1",
+            "UPDATE scarlett_agent_turn_admissions SET generation = 1 WHERE admission_id = $1",
         )
         .bind(&admitted.admission_id)
         .execute(&pool)
@@ -224,20 +224,20 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
         assert_eq!(settled.state, AdmissionState::Completed);
         assert!(!settled.already_settled);
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             3
         );
         // The stored parts are exactly the strict v2 text shape the writer
         // emitted, not a drift-prone re-encoding.
         let ok_user: serde_json::Value =
-            sqlx::query_scalar("SELECT content::json FROM mastra_messages WHERE id='msg-ok-user'")
+            sqlx::query_scalar("SELECT content::json FROM scarlett_messages WHERE id='msg-ok-user'")
                 .fetch_one(&pool)
                 .await?;
         assert_eq!(ok_user["format"], json!(2));
         assert_eq!(ok_user["content"], json!("prompt ok"));
         assert_eq!(ok_user["parts"][0]["text"], json!("prompt ok"));
         let ok_assistant: serde_json::Value =
-            sqlx::query_scalar("SELECT content::json FROM mastra_messages WHERE id='msg-ok'")
+            sqlx::query_scalar("SELECT content::json FROM scarlett_messages WHERE id='msg-ok'")
                 .fetch_one(&pool)
                 .await?;
         assert_eq!(ok_assistant["format"], json!(2));
@@ -263,7 +263,7 @@ async fn invalid_transcript_rolls_back_settlement_then_valid_append_settles_idem
         assert!(retried.already_settled);
         assert_eq!(retried.state, AdmissionState::Completed);
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             3
         );
 
@@ -304,8 +304,8 @@ async fn cross_thread_settlement_append_fails_rolls_back_then_own_scope_settles(
         const RESOURCE: &str = "resource-alpha";
         const FOREIGN_THREAD: &str = "foreign-thread";
         const FOREIGN_RESOURCE: &str = "resource-beta";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, FOREIGN_THREAD, FOREIGN_RESOURCE)
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, FOREIGN_THREAD, FOREIGN_RESOURCE)
             .await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
@@ -363,7 +363,7 @@ async fn cross_thread_settlement_append_fails_rolls_back_then_own_scope_settles(
         );
         assert_settlement_rolled_back(&pool, THREAD, RESOURCE, &admitted.admission_id, 0).await?;
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(
+            scarlett_runtime::pg::scarlett_memory::count_messages(
                 &pool,
                 FOREIGN_THREAD,
                 FOREIGN_RESOURCE
@@ -404,11 +404,11 @@ async fn cross_thread_settlement_append_fails_rolls_back_then_own_scope_settles(
         assert_eq!(settled.state, AdmissionState::Completed);
         assert!(!settled.already_settled);
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             2
         );
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(
+            scarlett_runtime::pg::scarlett_memory::count_messages(
                 &pool,
                 FOREIGN_THREAD,
                 FOREIGN_RESOURCE
@@ -416,7 +416,7 @@ async fn cross_thread_settlement_append_fails_rolls_back_then_own_scope_settles(
             .await?,
             0
         );
-        let messages = scarlett_runtime::pg::mastra_memory::list_messages(
+        let messages = scarlett_runtime::pg::scarlett_memory::list_messages(
             &pool,
             THREAD,
             RESOURCE,
@@ -457,7 +457,7 @@ async fn concurrent_identical_settlements_commit_exactly_one_pair()
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "settle-concurrent";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {
@@ -512,7 +512,7 @@ async fn concurrent_identical_settlements_commit_exactly_one_pair()
             "exactly one concurrent settle may commit as fresh"
         );
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             2,
             "the racing settlements must append the pair exactly once"
         );

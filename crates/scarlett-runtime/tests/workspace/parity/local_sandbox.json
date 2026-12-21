@@ -3,7 +3,7 @@
     "label": "default-host-env",
     "sessionId": "sess-1",
     "provider": "local",
-    "workingDirectory": "/home/op/.mastracode/web/sandboxes/sess-1",
+    "workingDirectory": "/home/op/.scarlettcode/web/sandboxes/sess-1",
     "timeout": 30000,
     "env": {
       "HOME": "/home/op",

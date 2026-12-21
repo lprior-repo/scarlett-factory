@@ -58,6 +58,19 @@ async fn mounted_stored_mcp_versions_compare_activate_and_delete() -> TestResult
     assert_eq!(first["name"], "First config");
     assert_eq!(second["servers"]["local"]["url"], "http://127.0.0.1:43122");
 
+    let (status, missing_to) = send(
+        &router,
+        Method::GET,
+        &format!("{base}/versions/compare?from={first_id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{missing_to}");
+    assert_eq!(
+        missing_to["error"],
+        "Missing required query parameters: from and to"
+    );
+
     let compare_path = format!("{base}/versions/compare?from={first_id}&to={second_id}");
     let (status, compared) = send(&router, Method::GET, &compare_path, None).await?;
     assert_eq!(status, StatusCode::OK, "{compared}");

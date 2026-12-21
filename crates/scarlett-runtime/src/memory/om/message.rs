@@ -206,7 +206,7 @@ pub fn tool_outcome(part: &Value) -> Result<ToolOutcome<'_>, OmError> {
         Some("result") => {
             let is_error = invocation.get("isError").is_some_and(is_truthy);
             if let Some(value) = part
-                .pointer("/providerMetadata/mastra/modelOutput")
+                .pointer("/providerMetadata/scarlett/modelOutput")
                 .filter(|value| !value.is_null())
                 .or_else(|| invocation.get("result"))
                 .filter(|result| result.as_str().is_none_or(|text| !is_blank(text)))
@@ -274,7 +274,7 @@ fn serialize_part_for_counting(part: &Value) -> String {
         return compact_json(part);
     };
     let has_estimate = part
-        .pointer("/providerMetadata/mastra/tokenEstimate")
+        .pointer("/providerMetadata/scarlett/tokenEstimate")
         .is_some_and(is_truthy);
     if !has_estimate {
         return compact_json(part);
@@ -296,10 +296,10 @@ fn serialize_part_for_counting(part: &Value) -> String {
 
 fn strip_token_estimate(provider: &Value) -> Option<Value> {
     let mut provider: Map<String, Value> = provider.as_object()?.clone();
-    if let Some(Value::Object(mastra)) = provider.get_mut("mastra") {
-        mastra.shift_remove("tokenEstimate");
-        if mastra.is_empty() {
-            provider.shift_remove("mastra");
+    if let Some(Value::Object(scarlett)) = provider.get_mut("scarlett") {
+        scarlett.shift_remove("tokenEstimate");
+        if scarlett.is_empty() {
+            provider.shift_remove("scarlett");
         }
     }
     (!provider.is_empty()).then_some(Value::Object(provider))

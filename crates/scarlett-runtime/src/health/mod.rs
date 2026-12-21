@@ -36,7 +36,7 @@ pub fn options(request: &HeaderMap) -> Response {
         HeaderValue::from_static("Origin, Access-Control-Request-Headers"),
     );
     headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static(
-        "Content-Type,Authorization,A2A-Version,x-mastra-client-type,x-mastra-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+        "Content-Type,Authorization,A2A-Version,x-scarlett-client-type,x-scarlett-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
     ));
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_METHODS,

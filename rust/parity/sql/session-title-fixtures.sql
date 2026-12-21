@@ -6,7 +6,7 @@ DO $$
 BEGIN
   IF current_database() <> 'scarlett_rust_parity'
      OR to_regclass('source_control_sessions') IS NULL
-     OR to_regclass('mastra_threads') IS NULL
+     OR to_regclass('scarlett_threads') IS NULL
      OR to_regclass('factory_run_bindings') IS NULL
      OR NOT EXISTS (SELECT 1 FROM factory_project_repositories WHERE id = 'e1000000-0000-4000-8000-000000000014') THEN
     RAISE EXCEPTION 'load the disposable project-storage and session-row fixtures first';
@@ -17,8 +17,8 @@ DROP TRIGGER IF EXISTS parity_title_fail_session_update ON source_control_sessio
 DROP FUNCTION IF EXISTS parity_title_fail_session_update();
 DELETE FROM factory_run_bindings WHERE id BETWEEN
   '76600000-0000-4000-8000-000000000001' AND '76600000-0000-4000-8000-000000000002';
-DELETE FROM mastra_messages WHERE thread_id LIKE 'parity-title-%';
-DELETE FROM mastra_threads WHERE id LIKE 'parity-title-%';
+DELETE FROM scarlett_messages WHERE thread_id LIKE 'parity-title-%';
+DELETE FROM scarlett_threads WHERE id LIKE 'parity-title-%';
 DELETE FROM audit_events WHERE org_id = 'local' AND action = 'factory.session.owner_transferred';
 DELETE FROM source_control_sessions WHERE id BETWEEN
   '76500000-0000-4000-8000-000000000001' AND '76500000-0000-4000-8000-000000000011';
@@ -44,7 +44,7 @@ WHERE id BETWEEN '76500000-0000-4000-8000-000000000001' AND '76500000-0000-4000-
 
 -- The newest eligible stamped thread for main wins. The own thread, older stamp,
 -- unstamped peer, and newest wrong-resource stamp must not be changed.
-INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt") VALUES
+INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt") VALUES
   ('parity-title-main','a1000000-0000-4000-8000-000000000012','Original own title','{}','2026-01-01T00:00:00Z','2026-01-01T00:00:02Z'),
   ('parity-title-main-old','a1000000-0000-4000-8000-000000000012','Original old stamp','{"factorySessionId":"parity-title-main"}','2026-01-01T00:00:00Z','2026-01-01T00:00:03Z'),
   ('parity-title-main-newest','a1000000-0000-4000-8000-000000000012','Original newest stamp','{"factorySessionId":"parity-title-main","keep":"thread-metadata-preserved"}','2026-01-01T00:00:00Z','2026-01-01T00:00:04Z'),
@@ -64,7 +64,7 @@ INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "upd
 
 -- Shim columns default to the current clock when omitted on insert. Deliberately
 -- seed both mirrors with the same values so the oracle really exercises recency.
-UPDATE mastra_threads
+UPDATE scarlett_threads
 SET "createdAtZ" = "createdAt" AT TIME ZONE 'UTC', "updatedAtZ" = "updatedAt" AT TIME ZONE 'UTC'
 WHERE id LIKE 'parity-title-%';
 INSERT INTO factory_run_bindings (

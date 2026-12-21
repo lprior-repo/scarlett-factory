@@ -26,9 +26,9 @@ pub(crate) async fn run(storage: ProjectReads, mut shutdown: watch::Receiver<boo
 async fn tick(storage: &ProjectReads) -> sqlx::Result<u64> {
     let now = Utc::now().timestamp_millis();
     let claimed = sqlx::query(
-        "UPDATE mastra_schedules SET last_fire_at=next_fire_at, next_fire_at=($1::bigint/60000+1)*60000,updated_at=$1
-         WHERE id='__mastra_notification_dispatch' AND status='active' AND next_fire_at<=$1
-           AND metadata->>'feature'='notifications' AND target->>'workflowId'='__mastra_notification_dispatcher'",
+        "UPDATE scarlett_schedules SET last_fire_at=next_fire_at, next_fire_at=($1::bigint/60000+1)*60000,updated_at=$1
+         WHERE id='__scarlett_notification_dispatch' AND status='active' AND next_fire_at<=$1
+           AND metadata->>'feature'='notifications' AND target->>'workflowId'='__scarlett_notification_dispatcher'",
     )
     .bind(now)
     .execute(&storage.pool)
@@ -37,7 +37,7 @@ async fn tick(storage: &ProjectReads) -> sqlx::Result<u64> {
         return Ok(0);
     }
     let groups = sqlx::query_as::<_, (String, String)>(
-        r#"SELECT "threadId","resourceId" FROM mastra_notifications n
+        r#"SELECT "threadId","resourceId" FROM scarlett_notifications n
            WHERE source='gitlab' AND "agentId"='code-agent' AND "resourceId" IS NOT NULL AND status='pending'
              AND ("summaryAt"<=now() OR "deliverAt"<=now())
              AND NOT EXISTS (SELECT 1 FROM factory_run_bindings WHERE thread_id=n."threadId" AND status='active')
@@ -57,15 +57,15 @@ async fn tick(storage: &ProjectReads) -> sqlx::Result<u64> {
     }
     let mut tx = storage.pool.begin().await?;
     sqlx::query(
-        "SELECT 1 FROM mastra_schedules WHERE id='__mastra_notification_dispatch' FOR UPDATE",
+        "SELECT 1 FROM scarlett_schedules WHERE id='__scarlett_notification_dispatch' FOR UPDATE",
     )
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        r#"DELETE FROM mastra_schedules
-        WHERE id='__mastra_notification_dispatch' AND status='active' AND updated_at=$1
-          AND target->>'workflowId'='__mastra_notification_dispatcher'
-          AND NOT EXISTS (SELECT 1 FROM mastra_notifications WHERE status='pending'
+        r#"DELETE FROM scarlett_schedules
+        WHERE id='__scarlett_notification_dispatch' AND status='active' AND updated_at=$1
+          AND target->>'workflowId'='__scarlett_notification_dispatcher'
+          AND NOT EXISTS (SELECT 1 FROM scarlett_notifications WHERE status='pending'
             AND ("deliverAt" IS NOT NULL OR "summaryAt" IS NOT NULL))"#,
     )
     .bind(now)
@@ -85,10 +85,10 @@ async fn flush(
     let scope = sqlx::query_scalar::<_, Json<SubscriptionFields>>(
         r#"SELECT jsonb_build_object('orgId', i.org_id,'targetKey',i.target_key,'sessionId',i.session_id,
              'resourceId',i.resource_id,'threadId',i.thread_id,'status',i.status,'data',i.data)
-           FROM integration_subscriptions i JOIN mastra_threads t ON t.id=i.thread_id AND t."resourceId"=i.resource_id
+           FROM integration_subscriptions i JOIN scarlett_threads t ON t.id=i.thread_id AND t."resourceId"=i.resource_id
            WHERE i.integration_id='gitlab' AND i.thread_id=$1 AND i.resource_id=$2
              AND NOT EXISTS (SELECT 1 FROM factory_run_bindings WHERE thread_id=t.id AND status='active')
-             AND EXISTS (SELECT 1 FROM mastra_notifications n WHERE n."threadId"=t.id AND n."resourceId"=$2
+             AND EXISTS (SELECT 1 FROM scarlett_notifications n WHERE n."threadId"=t.id AND n."resourceId"=$2
                AND n."agentId"='code-agent' AND n.source='gitlab' AND n.status='pending'
                AND n."dedupeKey"=n."sourceId" || ':' || i.session_id || ':' || t.id
                AND (n."summaryAt"<=now() OR n."deliverAt"<=now()))
@@ -102,7 +102,7 @@ async fn flush(
         return Ok(0);
     };
     let items = sqlx::query_as::<_, (String, Value)>(
-        r#"SELECT id, to_jsonb(n) - 'payload' FROM mastra_notifications n
+        r#"SELECT id, to_jsonb(n) - 'payload' FROM scarlett_notifications n
            WHERE "threadId"=$1 AND "resourceId"=$2 AND "agentId"='code-agent' AND status='pending'
              AND source='gitlab' AND "dedupeKey"="sourceId" || ':' || $3 || ':' || "threadId"
              AND ("summaryAt"<=now() OR "deliverAt"<=now())
@@ -183,7 +183,7 @@ async fn flush(
         )
         .await?;
         sqlx::query(
-            r#"UPDATE mastra_notifications SET "summaryAt"=NULL,"summaryAtZ"=NULL,
+            r#"UPDATE scarlett_notifications SET "summaryAt"=NULL,"summaryAtZ"=NULL,
              "summarySignalId"=$3,"lastDeliveryAttemptAt"=now(),"lastDeliveryAttemptAtZ"=now(),
              "updatedAt"=now(),"updatedAtZ"=now() WHERE "threadId"=$1 AND id=ANY($2)"#,
         )

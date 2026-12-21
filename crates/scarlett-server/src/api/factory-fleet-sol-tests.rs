@@ -33,7 +33,7 @@ struct Fixture {
 
 async fn fixture() -> TestResult<Fixture> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     let workspace = tempfile::tempdir()?;
     Ok(Fixture { db, workspace })
@@ -142,6 +142,7 @@ fn runtime(config: FleetConfig, pool: sqlx::PgPool) -> TurnRuntime {
         instructions: String::new(),
         sandbox: None,
         live_runs: Arc::new(LiveRunRegistry::default()),
+        cancellations: Default::default(),
     }
 }
 
@@ -179,7 +180,7 @@ async fn spawn_child(fixture: &Fixture, provider: &crate::units::FleetLoopback, 
 async fn run_dispatch_child(expect_success: bool) -> TestResult {
     let db_url = std::env::var(CHILD_DB)?;
     let workspace = std::path::PathBuf::from(std::env::var(CHILD_WORKSPACE)?);
-    let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db_url);
+    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db_url);
     let config = fleet_config(&workspace)?;
     scarlett_runtime::pg::fleet::ensure_fleet_schema_in(&storage.pool, "public", config.policy()).await?;
     sqlx::query(
@@ -221,13 +222,13 @@ async fn run_dispatch_child(expect_success: bool) -> TestResult {
     .await?;
     super::super::super::super::lifecycle::ensure_thread(&storage.pool, &job.session_id, PROJECT, ROLE_REPOSITORY).await?;
     super::super::super::super::lifecycle::ensure_thread(&storage.pool, &job.thread_id, PROJECT, ROLE_REPOSITORY).await?;
-    sqlx::query(r#"UPDATE mastra_threads SET metadata=metadata || $2::jsonb, "updatedAt"=now() WHERE id=$1"#)
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata || $2::jsonb, "updatedAt"=now() WHERE id=$1"#)
         .bind(&job.thread_id)
         .bind(json!({"factorySessionId": job.session_id, "currentModelId": "openai/conflicting-session-default", "factoryModelSelection": {"kind": "model"}}))
         .execute(&storage.pool)
         .await?;
     sqlx::query(
-        "INSERT INTO mastra_messages (id, thread_id, content, role, type, \"createdAt\", \"createdAtZ\", \"resourceId\") \
+        "INSERT INTO scarlett_messages (id, thread_id, content, role, type, \"createdAt\", \"createdAtZ\", \"resourceId\") \
          VALUES ('trusted-sol-prompt', $1, $2, 'user', 'text', now() AT TIME ZONE 'UTC', now(), $3)",
     )
     .bind(&job.thread_id)

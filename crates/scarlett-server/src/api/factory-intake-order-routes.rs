@@ -510,7 +510,7 @@ mod mounted_reroute {
     -> Result<(), Box<dyn Error>> {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let mut storage =
-            crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
         storage.native_features = true;
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;

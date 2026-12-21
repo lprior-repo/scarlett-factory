@@ -523,7 +523,7 @@ pub fn skill_problems<'a>(
             || (env.local_skill_exists)(skill);
         if !known {
             problems.push(format!(
-                "{where_} runs skill '{skill}', but no such skill exists. Pass it in MastraFactory({{ skills }}), add factory-skills/{skill}/SKILL.md, or create it in Settings › Skills."
+                "{where_} runs skill '{skill}', but no such skill exists. Pass it in ScarlettFactory({{ skills }}), add factory-skills/{skill}/SKILL.md, or create it in Settings › Skills."
             ));
         } else if REVIEW_ONLY_SKILLS.contains(&skill) && context != "review" {
             problems.push(format!(

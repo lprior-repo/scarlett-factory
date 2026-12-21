@@ -9,7 +9,7 @@ async fn retry_key_replays_identical_payload_and_conflicts_on_divergence()
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "retry-key";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let payload = json!({"turn": 1, "note": "hello"});
 
         let first = admit_turn(
@@ -83,7 +83,7 @@ async fn retry_key_replays_identical_payload_and_conflicts_on_divergence()
 
         // A different thread with the same retry key is a fresh admission.
         const OTHER_THREAD: &str = "retry-key-other";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, OTHER_THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, OTHER_THREAD, RESOURCE).await?;
         let other = admit_turn(
             &pool,
             &AdmissionRequest {
@@ -118,12 +118,108 @@ async fn retry_key_replays_identical_payload_and_conflicts_on_divergence()
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
+async fn concurrent_identical_retry_key_calls_share_one_admission()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    with_scratch(|pool, _options| async move {
+        const THREAD: &str = "retry-key-concurrent";
+        const RESOURCE: &str = "resource-alpha";
+        const RETRY_KEY: &str = "rk-concurrent-1";
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+
+        let payload = json!({
+            "turn": {
+                "ordinal": 1,
+                "prompt": "Summarize the March deployment log."
+            },
+            "context": {
+                "project": "scarlett",
+                "labels": ["release", "incident"]
+            }
+        });
+        let first_request = AdmissionRequest {
+            thread_id: THREAD,
+            resource_id: RESOURCE,
+            payload: payload.clone(),
+            retry_key: Some(RETRY_KEY),
+        };
+        let second_request = AdmissionRequest {
+            thread_id: THREAD,
+            resource_id: RESOURCE,
+            payload: payload.clone(),
+            retry_key: Some(RETRY_KEY),
+        };
+
+        // Release both attempts together so they contend through the
+        // production thread-row lock instead of testing only a sequential retry.
+        let barrier = tokio::sync::Barrier::new(2);
+        let (first, second) = tokio::join!(
+            async {
+                barrier.wait().await;
+                admit_turn(&pool, &first_request).await
+            },
+            async {
+                barrier.wait().await;
+                admit_turn(&pool, &second_request).await
+            },
+        );
+        let (first, second) = (first?, second?);
+        let (admitted, replayed) = match (first, second) {
+            (AdmissionReceipt::Admitted(admitted), AdmissionReceipt::Replayed(replayed))
+            | (AdmissionReceipt::Replayed(replayed), AdmissionReceipt::Admitted(admitted)) => {
+                (admitted, replayed)
+            }
+            (first, second) => {
+                return Err(io::Error::other(format!(
+                    "concurrent identical retries must produce one admission and one replay, got {first:?} and {second:?}"
+                ))
+                .into());
+            }
+        };
+
+        assert_eq!(admitted.thread_id, THREAD);
+        assert_eq!(admitted.resource_id, RESOURCE);
+        assert_eq!(admitted.seq, 1);
+        assert_eq!(admitted.state, AdmissionState::Queued);
+        assert_eq!(replayed.admission_id, admitted.admission_id);
+        assert_eq!(replayed.seq, admitted.seq);
+        assert_eq!(replayed.state, admitted.state);
+
+        let thread_rows: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM scarlett_agent_turn_admissions WHERE thread_id=$1",
+        )
+        .bind(THREAD)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(thread_rows, 1, "concurrent retries must persist one row");
+        let payload_matches: bool = sqlx::query_scalar(
+            "SELECT payload = $3 FROM scarlett_agent_turn_admissions WHERE thread_id=$1 AND retry_key=$2",
+        )
+        .bind(THREAD)
+        .bind(RETRY_KEY)
+        .bind(&payload)
+        .fetch_one(&pool)
+        .await?;
+        assert!(payload_matches, "the persisted admission must retain the requested payload");
+
+        let stored = read_admission(&pool, RESOURCE, THREAD, &admitted.admission_id)
+            .await?
+            .ok_or_else(|| io::Error::other("concurrent admission vanished"))?;
+        assert_eq!(stored.retry_key.as_deref(), Some(RETRY_KEY));
+        assert_eq!(stored.seq, 1);
+        assert_eq!(stored.state, AdmissionState::Queued);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
 async fn retry_key_payload_equality_ignores_jsonb_key_order()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "retry-key-order";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
 
         let first = admit_turn(
             &pool,

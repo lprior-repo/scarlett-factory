@@ -119,6 +119,98 @@ async fn mounted_workspace_lists_and_reads_discovered_skills_and_references() ->
 }
 
 #[tokio::test]
+async fn explicit_workspace_skill_assignments_hide_unassigned_skills() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    let assigned = "assigned-skill";
+    let unassigned = "unassigned-skill";
+    for name in [assigned, unassigned] {
+        let root = fixture.checkout.join(".agents/skills").join(name);
+        fs::create_dir_all(&root)?;
+        fs::write(
+            root.join("SKILL.md"),
+            format!(
+                "---\nname: {name}\ndescription: {name} description\n---\nInstructions for {name}.\n"
+            ),
+        )?;
+    }
+
+    let (status, created) = fixture
+        .request(
+            Method::POST,
+            "/api/stored/agents",
+            Some(json!({
+                "id":"workspace-skill-restricted-reader",
+                "name":"Workspace skill restricted reader",
+                "instructions":"Read explicitly assigned workspace skills",
+                "model":{"provider":"openai","name":"gpt-4o-mini"},
+                "workspace":{"type":"id","workspaceId":KEY},
+                "skills":{(assigned):{"description":"Assigned skill description"}},
+                "autoPublish":true
+            })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+
+    let (status, detail) = fixture
+        .request(
+            Method::GET,
+            &format!("/api/agents/workspace-skill-restricted-reader/skills/{assigned}"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["description"], "Assigned skill description");
+    assert_eq!(
+        detail["instructions"],
+        format!("Instructions for {assigned}.")
+    );
+
+    let (status, hidden) = fixture
+        .request(
+            Method::GET,
+            &format!("/api/agents/workspace-skill-restricted-reader/skills/{unassigned}"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+    assert_eq!(
+        hidden,
+        json!({"error":format!("Skill \"{unassigned}\" not found")})
+    );
+
+    let (status, empty_assignments) = fixture
+        .request(
+            Method::POST,
+            "/api/stored/agents",
+            Some(json!({
+                "id":"workspace-skill-empty-reader",
+                "name":"Workspace skill empty reader",
+                "instructions":"An explicitly empty skill assignment set",
+                "model":{"provider":"openai","name":"gpt-4o-mini"},
+                "workspace":{"type":"id","workspaceId":KEY},
+                "skills":{},
+                "autoPublish":true
+            })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{empty_assignments}");
+    let (status, hidden) = fixture
+        .request(
+            Method::GET,
+            &format!("/api/agents/workspace-skill-empty-reader/skills/{assigned}"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
+    assert_eq!(
+        hidden,
+        json!({"error":format!("Skill \"{assigned}\" not found")})
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn duplicate_workspace_skill_names_require_the_requested_path() -> TestResult {
     let fixture = Fixture::new().await?;
     fixture.publish().await?;

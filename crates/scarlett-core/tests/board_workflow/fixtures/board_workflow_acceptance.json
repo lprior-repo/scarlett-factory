@@ -1,7 +1,7 @@
 {
   "capturedWith": {
     "node": "v26.15.0",
-    "source": "dist/board-engine/workflow-engine.js + rules/transition-service.js + Mastra/LibSQLStore",
+    "source": "dist/board-engine/workflow-engine.js + rules/transition-service.js + Scarlett/LibSQLStore",
     "proxy": "none",
     "dbUrl": "file:/home/lewis/.cache/tmp/tmp.ECjnMwVkBF/scarlett-acceptance-2807050.db"
   },

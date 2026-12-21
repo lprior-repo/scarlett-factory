@@ -14,7 +14,7 @@ const DELIVERY_ID: &str = "native-ghdelivery-issue-opened-731";
 
 async fn github_router(fx: &Fixture) -> TestResult<Router> {
     let mut storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.integrations = &["github"];
     storage.native_features = true;

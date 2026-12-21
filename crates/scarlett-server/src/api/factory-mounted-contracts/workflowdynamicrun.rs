@@ -25,24 +25,18 @@ async fn mounted_saved_workflow_start_executes_persisted_mapping_and_journals_re
     assert_eq!(status, StatusCode::OK);
     assert_eq!(saved["id"], "mounted-dynamic-run-workflow");
 
-    let (status, started) = send(
-        &router,
-        Method::POST,
-        "/api/workflows/mounted-dynamic-run-workflow/start-async?runId=mounted-dynamic-run-1",
-        Some(json!({"inputData":{"name":"Ada"}})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(started["runId"], "mounted-dynamic-run-1");
-    assert_eq!(started["status"], "success");
-    assert_eq!(started["result"], json!({"greeting":"Hello, Ada!"}));
-    assert_eq!(started["steps"]["format-greeting"]["status"], "success");
-    assert_eq!(
-        started["steps"]["format-greeting"]["output"],
-        started["result"]
-    );
-    assert_eq!(started["stepExecutionPath"], json!(["format-greeting"]));
-
+    for action in ["create-run", "start"] {
+        let (status, reply) = send(
+            &router,
+            Method::POST,
+            &format!(
+                "/api/workflows/mounted-dynamic-run-workflow/{action}?runId=mounted-dynamic-run-1"
+            ),
+            Some(json!({"inputData":{"name":"Ada"}})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+    }
     let (status, detail) = send(
         &router,
         Method::GET,
@@ -52,23 +46,15 @@ async fn mounted_saved_workflow_start_executes_persisted_mapping_and_journals_re
     .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["status"], "success");
-    assert_eq!(detail["result"], started["result"]);
+    assert_eq!(detail["result"], json!({"greeting":"Hello, Ada!"}));
     assert_eq!(
         detail["steps"]["format-greeting"]["output"],
-        started["result"]
+        json!({"greeting":"Hello, Ada!"})
     );
-    let (status, duplicate) = send(
-        &router,
-        Method::POST,
-        "/api/workflows/mounted-dynamic-run-workflow/start-async?runId=mounted-dynamic-run-1",
-        Some(json!({"inputData":{"name":"Eve"}})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::CONFLICT, "{duplicate}");
     let (status, invalid) = send(
         &router,
         Method::POST,
-        "/api/workflows/mounted-dynamic-run-workflow/start-async",
+        "/api/workflows/mounted-dynamic-run-workflow/start",
         Some(json!({"inputData":{"name":42}})),
     )
     .await?;

@@ -27,7 +27,7 @@ macro_rules! completed_roots {
       AND (c."userId" IS NULL OR c."userId" = 'local')
       AND c."endedAt" IS NOT NULL
       AND c."spanId" = (
-          SELECT root."spanId" FROM public.mastra_ai_spans root
+          SELECT root."spanId" FROM public.scarlett_ai_spans root
           LEFT JOIN LATERAL (
               SELECT event.cursor_id FROM public.scarlett_span_changes event
               WHERE event.trace_id = root."traceId" AND event.span_id = root."spanId"
@@ -86,7 +86,7 @@ pub(super) async fn read(
 }
 
 async fn get_trace(c: &PgPool, id: &str, light: bool) -> Result<(StatusCode, Value), String> {
-    let rows = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM mastra_ai_spans s WHERE \"traceId\"=$1 AND {SCOPE} ORDER BY \"startedAt\",\"spanId\""))
+    let rows = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM scarlett_ai_spans s WHERE \"traceId\"=$1 AND {SCOPE} ORDER BY \"startedAt\",\"spanId\""))
         .bind(id).fetch_all(c).await.map_err(db)?;
     if rows.is_empty() {
         return Ok((
@@ -98,7 +98,7 @@ async fn get_trace(c: &PgPool, id: &str, light: bool) -> Result<(StatusCode, Val
     Ok((StatusCode::OK, json!({"traceId":id,"spans":spans})))
 }
 async fn get_span(c: &PgPool, t: &str, s: &str) -> Result<(StatusCode, Value), String> {
-    let row = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM mastra_ai_spans s WHERE \"traceId\"=$1 AND \"spanId\"=$2 AND {SCOPE}"))
+    let row = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM scarlett_ai_spans s WHERE \"traceId\"=$1 AND \"spanId\"=$2 AND {SCOPE}"))
         .bind(t).bind(s).fetch_optional(c).await.map_err(db)?;
     match row {
         Some(r) => Ok((StatusCode::OK, span(r, false))),
@@ -158,7 +158,7 @@ async fn get_branch(
             ));
         }
     };
-    let all = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM mastra_ai_spans s WHERE \"traceId\"=$1 AND {SCOPE} ORDER BY \"startedAt\",\"spanId\""))
+    let all = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM scarlett_ai_spans s WHERE \"traceId\"=$1 AND {SCOPE} ORDER BY \"startedAt\",\"spanId\""))
         .bind(t).fetch_all(c).await.map_err(db)?;
     let spans: Vec<Value> = all.into_iter().map(|r| span(r, false)).collect();
     if !spans.iter().any(|s| s["spanId"] == anchor) {
@@ -289,7 +289,7 @@ async fn list(
     let sql = if branches {
         format!(
             r#"WITH filtered AS (
-        SELECT s.* FROM mastra_ai_spans s
+        SELECT s.* FROM scarlett_ai_spans s
         WHERE {predicate} AND {SCOPE} AND to_jsonb(s) @> $1
         AND ($2::text IS NULL OR CASE WHEN error IS NOT NULL THEN 'error' WHEN "endedAt" IS NULL THEN 'running' ELSE 'success' END = $2)
         AND ($5::tstzrange IS NULL OR $5 @> ("startedAt" AT TIME ZONE 'UTC'))
@@ -308,7 +308,7 @@ async fn list(
         format!(
             r#"WITH canon AS (
         SELECT DISTINCT ON (s."traceId") s.*
-        FROM mastra_ai_spans s
+        FROM scarlett_ai_spans s
         LEFT JOIN LATERAL (
             SELECT event.cursor_id
             FROM public.scarlett_span_changes event

@@ -1,7 +1,7 @@
 {
   "capturedFrom": {
     "file": "dist/integrations/platform/linear/connect-events.js (handleLinearConnectEvent export)",
-    "package": "@mastra/factory",
+    "package": "@scarlett/factory",
     "version": "0.32.0-alpha.12",
     "runtime": "node v24.14.0",
     "driver": "one-off Node capture with synthetic fake ports (script not checked in)"
@@ -74,7 +74,7 @@
       ],
       "calls": [],
       "logs": [
-        "[Mastra Factory] WARN Platform Linear dropped an unverified event. {\"connectionId\":\"connection-1\",\"eventId\":\"event-unverified\"}\n"
+        "[Scarlett Factory] WARN Platform Linear dropped an unverified event. {\"connectionId\":\"connection-1\",\"eventId\":\"event-unverified\"}\n"
       ],
       "droppedCount": 1,
       "recentKeyCount": 0
@@ -250,7 +250,7 @@
         }
       ],
       "logs": [
-        "[Mastra Factory] WARN Platform Linear Issue event has no usable issue payload; skipped. {\"connectionId\":\"connection-1\",\"eventId\":\"event-invalid-issue\"}\n"
+        "[Scarlett Factory] WARN Platform Linear Issue event has no usable issue payload; skipped. {\"connectionId\":\"connection-1\",\"eventId\":\"event-invalid-issue\"}\n"
       ],
       "droppedCount": 0,
       "recentKeyCount": 5
@@ -369,8 +369,8 @@
         }
       ],
       "logs": [
-        "[Mastra Factory] WARN Platform Linear event names a connection the project does not list as active; skipped. {\"connectionId\":\"connection-1\",\"eventId\":\"event-unknown\"}\n",
-        "[Mastra Factory] WARN Platform Linear event names a connection the project does not list as active; skipped. {\"connectionId\":\"connection-1\",\"eventId\":\"event-unknown-retry\"}\n"
+        "[Scarlett Factory] WARN Platform Linear event names a connection the project does not list as active; skipped. {\"connectionId\":\"connection-1\",\"eventId\":\"event-unknown\"}\n",
+        "[Scarlett Factory] WARN Platform Linear event names a connection the project does not list as active; skipped. {\"connectionId\":\"connection-1\",\"eventId\":\"event-unknown-retry\"}\n"
       ],
       "droppedCount": 0,
       "recentKeyCount": 0
@@ -492,8 +492,8 @@
         }
       ],
       "logs": [
-        "[Mastra Factory] WARN Platform Linear event names another workspace than its connection; rejected. {\"connectionId\":\"connection-1\",\"eventId\":\"event-mismatch\",\"connectionWorkspaceId\":\"workspace-1\",\"payloadWorkspaceId\":\"workspace-other\"}\n",
-        "[Mastra Factory] WARN Platform Linear event names another workspace than its connection; rejected. {\"connectionId\":\"connection-1\",\"eventId\":\"event-mismatch-retry\",\"connectionWorkspaceId\":\"workspace-1\",\"payloadWorkspaceId\":\"workspace-other\"}\n"
+        "[Scarlett Factory] WARN Platform Linear event names another workspace than its connection; rejected. {\"connectionId\":\"connection-1\",\"eventId\":\"event-mismatch\",\"connectionWorkspaceId\":\"workspace-1\",\"payloadWorkspaceId\":\"workspace-other\"}\n",
+        "[Scarlett Factory] WARN Platform Linear event names another workspace than its connection; rejected. {\"connectionId\":\"connection-1\",\"eventId\":\"event-mismatch-retry\",\"connectionWorkspaceId\":\"workspace-1\",\"payloadWorkspaceId\":\"workspace-other\"}\n"
       ],
       "droppedCount": 0,
       "recentKeyCount": 0
@@ -628,8 +628,8 @@
         }
       ],
       "logs": [
-        "[Mastra Factory] WARN Platform Linear event names a connection scoped to a Factory project this deployment lacks; skipped. {\"connectionId\":\"connection-1\",\"eventId\":\"event-unknown-project\",\"resourceId\":\"missing-project\"}\n",
-        "[Mastra Factory] WARN Platform Linear event names a connection scoped to a Factory project this deployment lacks; skipped. {\"connectionId\":\"connection-1\",\"eventId\":\"event-unknown-project-retry\",\"resourceId\":\"missing-project\"}\n"
+        "[Scarlett Factory] WARN Platform Linear event names a connection scoped to a Factory project this deployment lacks; skipped. {\"connectionId\":\"connection-1\",\"eventId\":\"event-unknown-project\",\"resourceId\":\"missing-project\"}\n",
+        "[Scarlett Factory] WARN Platform Linear event names a connection scoped to a Factory project this deployment lacks; skipped. {\"connectionId\":\"connection-1\",\"eventId\":\"event-unknown-project-retry\",\"resourceId\":\"missing-project\"}\n"
       ],
       "droppedCount": 0,
       "recentKeyCount": 0

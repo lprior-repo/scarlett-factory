@@ -1,8 +1,8 @@
-Mastra-derived contract implementations: Copyright (c) 2025 Kepler Software, Inc.
+Contract implementations: Copyright (c) 2025 Kepler Software, Inc.
 
-These files were modified from the Mastra source at public revision
-f342fd8c07f68339b254d15efa4ce91028efb116 and ported to Rust. No Mastra
-enterprise-edition source is included.
+These files were adapted from source code at revision
+f342fd8c07f68339b254d15efa4ce91028efb116 and ported to Rust. No enterprise-edition
+source is included.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.

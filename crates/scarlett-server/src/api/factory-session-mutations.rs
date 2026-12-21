@@ -100,7 +100,7 @@ async fn transfer_owner(
     expected_owner_id: &str,
 ) -> Result<OwnerTransfer, sqlx::Error> {
     let mut transaction = pool.begin().await?;
-    sqlx::query("LOCK TABLE mastra_threads IN SHARE MODE")
+    sqlx::query("LOCK TABLE scarlett_threads IN SHARE MODE")
         .execute(&mut *transaction)
         .await?;
     let updated = sqlx::query_scalar::<_, bool>(
@@ -638,7 +638,7 @@ async fn session_signal_threads(
     session_id: &str,
 ) -> Result<Vec<SignalThread>, sqlx::Error> {
     let own = sqlx::query_as::<_, (String, String)>(
-        "SELECT id, \"resourceId\" FROM mastra_threads WHERE id = $1",
+        "SELECT id, \"resourceId\" FROM scarlett_threads WHERE id = $1",
     )
     .bind(session_id)
     .fetch_optional(&mut *connection)
@@ -658,7 +658,7 @@ async fn session_signal_threads(
         candidates.push((id, resource));
     }
     let stamped = sqlx::query_as::<_, (String, String)>(
-        "SELECT id, \"resourceId\" FROM mastra_threads \
+        "SELECT id, \"resourceId\" FROM scarlett_threads \
          WHERE \"resourceId\" = $1 AND metadata::jsonb @> jsonb_build_object('factorySessionId', $2)",
     )
     .bind(&resource_id)
@@ -666,7 +666,7 @@ async fn session_signal_threads(
     .fetch_all(&mut *connection)
     .await?;
     let legacy = sqlx::query_as::<_, (String, String)>(
-        "SELECT id, \"resourceId\" FROM mastra_threads WHERE \"resourceId\" = $1",
+        "SELECT id, \"resourceId\" FROM scarlett_threads WHERE \"resourceId\" = $1",
     )
     .bind(session_id)
     .fetch_all(&mut *connection)
@@ -720,7 +720,7 @@ async fn write_owner_signals(
     .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
     for message in store.0.into_inner() {
         sqlx::query(
-            r#"INSERT INTO mastra_messages (id,thread_id,content,role,type,"createdAt","createdAtZ","resourceId")
+            r#"INSERT INTO scarlett_messages (id,thread_id,content,role,type,"createdAt","createdAtZ","resourceId")
                VALUES ($1,$2,$3,$4,$5,COALESCE($6::timestamptz,NOW()),COALESCE($6::timestamptz,NOW()),$7)"#,
         )
         .bind(message.get("id").and_then(Value::as_str).unwrap_or_default())
@@ -735,7 +735,7 @@ async fn write_owner_signals(
     }
     for thread in threads {
         sqlx::query(
-            r#"UPDATE mastra_threads SET "updatedAt"=NOW(),"updatedAtZ"=NOW() WHERE id=$1"#,
+            r#"UPDATE scarlett_threads SET "updatedAt"=NOW(),"updatedAtZ"=NOW() WHERE id=$1"#,
         )
         .bind(&thread.id)
         .execute(&mut *connection)

@@ -476,7 +476,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let gitlab = source_control_config
         .gitlab
         .as_ref()
-        .filter(|_| launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none())
+        .filter(|_| launch_environment::var("SCARLETT_DEPLOYMENT_ID").is_none())
         .map(|auth| {
             let base = auth
                 .base_url
@@ -492,13 +492,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let version_control_configured =
         source_control_config.github.is_some() || source_control_config.gitlab.is_some();
     let ui_routes = UiRoutes {
-        studio: match launch_environment::var("MASTRACODE_UI_DIST") {
+        studio: match launch_environment::var("SCARLETT_UI_DIST") {
             Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
-            Some(_) => None,
-            None => match studio_assets::default_dist(&launch_root::root()) {
-                Some(path) => Some(UiDist::open(path).await?),
-                None => None,
-            },
+            Some(_) | None => None,
         },
         dioxus: match launch_environment::var("SCARLETT_DIOXUS_UI_DIST") {
             Some(path) if !path.is_empty() => Some(UiDist::open(path).await?),
@@ -534,8 +530,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     };
     eprintln!("public schema startup: {schema_outcome:?}");
-    let altered = fresh_schema::reconcile_mastra_tables(&pool).await?;
-    eprintln!("reconciled {altered} existing mastra table(s) to expected columns");
+    let altered = fresh_schema::reconcile_scarlett_tables(&pool).await?;
+    eprintln!("reconciled {altered} existing scarlett table(s) to expected columns");
     units::ScoringRuntime::ensure_schema(&pool).await?;
     units::ManagedDatasetRuntime::ensure_schema(&pool).await?;
     let mcp_configuration = units::mcp_metadata::discover();
@@ -570,13 +566,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
             })?;
     }
     drop(connection);
-    let vector_store = match units::factory_mastra_api_vector_pg::VectorPgConfig::from_env(
+    let vector_store = match units::factory_scarlett_api_vector_pg::VectorPgConfig::from_env(
         launch_environment::var,
     )
     .map_err(|error| -> Box<dyn Error> { error.message.into() })?
     {
         Some(config) => Some(Arc::new(
-            units::factory_mastra_api_vector_pg::VectorPgStore::open(pool.clone(), config)
+            units::factory_scarlett_api_vector_pg::VectorPgStore::open(pool.clone(), config)
                 .await
                 .map_err(|error| -> Box<dyn Error> { error.message.into() })?,
         )),
@@ -599,7 +595,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),
         sandbox_env_key.clone(),
-        launch_environment::var("MASTRA_DEPLOYMENT_ID")
+        launch_environment::var("SCARLETT_DEPLOYMENT_ID")
             .is_some_and(|id| !id.trim_matches(is_js_whitespace).is_empty()),
     ));
     let integration_readiness =
@@ -628,36 +624,26 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     };
     tokio::pin!(signal);
-    let package_dir = scarlett_runtime::provider_registry_sync::package_root(&launch_root::root());
-    let dist_json = package_dir.join("dist/provider-registry.json");
-    let registry_candidates = scarlett_runtime::provider_registry_sync::load::candidate_paths(
-        &package_dir,
-        &std::env::current_dir()?,
-    );
-    units::reload_bundled_registry(
-        scarlett_runtime::provider_registry_sync::load::load_registry(&registry_candidates)
-            .as_ref(),
-    );
+    let dist_dir = launch_root::root().join("dist");
     if let Some(home) = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
         .filter(|_| {
             scarlett_runtime::provider_registry_sync::auto_refresh_enabled(
-                launch_environment::var("MASTRA_OFFLINE").as_deref(),
-                launch_environment::var("MASTRA_AUTO_REFRESH_PROVIDERS").as_deref(),
-                launch_environment::var("MASTRA_DEV").as_deref(),
+                launch_environment::var("SCARLETT_OFFLINE").as_deref(),
+                launch_environment::var("SCARLETT_AUTO_REFRESH_PROVIDERS").as_deref(),
+                launch_environment::var("SCARLETT_DEV").as_deref(),
             )
         })
     {
-        let cache = home.join(".cache/mastra");
+        let cache = home.join(".cache/scarlett");
         let targets = scarlett_runtime::provider_registry_sync::Targets {
             global_json: cache.join("provider-registry.json"),
             global_types: cache.join("provider-types.generated.d.ts"),
-            dist_json,
-            dist_types: package_dir.join("dist/llm/model/provider-types.generated.d.ts"),
+            dist_json: dist_dir.join("provider-registry.json"),
+            dist_types: dist_dir.join("llm/model/provider-types.generated.d.ts"),
             refresh_time: cache.join("gateway-refresh-time"),
-            registry_candidates: registry_candidates.clone(),
         };
-        let upstreams = scarlett_runtime::provider_registry_sync::Upstreams::from_env();
+        let upstreams = scarlett_runtime::provider_registry_sync::Upstreams::default();
         let client = reqwest::Client::builder()
             .no_proxy()
             .retry(reqwest::retry::never())
@@ -668,14 +654,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 &upstreams,
                 &targets,
                 scarlett_runtime::provider_registry_sync::REFRESH_INTERVAL,
-                move || {
-                    units::reload_bundled_registry(
-                        scarlett_runtime::provider_registry_sync::load::load_registry(
-                            &registry_candidates,
-                        )
-                        .as_ref(),
-                    )
-                },
             )
             .await
         });
@@ -714,9 +692,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         )),
         cold_model_catalog: native_features
             && std::env::var("SCARLETT_PARITY_COLD_MODEL_CATALOG").as_deref() == Ok("yes")
-            && launch_environment::var("MASTRA_DEPLOYMENT_ID").is_none()
-            && launch_environment::var("MASTRA_GATEWAY_API_KEY").is_none()
-            && launch_environment::var("MASTRA_GATEWAY_VERSION").as_deref() != Some("v2"),
+            && launch_environment::var("SCARLETT_DEPLOYMENT_ID").is_none(),
         bm25_search: native_features
             && std::env::var("SCARLETT_PARITY_WORKSPACE_BM25").as_deref() == Ok("yes"),
         catalog_state,

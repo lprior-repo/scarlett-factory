@@ -1,14 +1,14 @@
 #![allow(dead_code)]
 
 pub const FULL_RUN: &str = r##"
-INSERT INTO public.mastra_workflow_runs
+INSERT INTO public.scarlett_workflow_runs
     (workflow_name, run_id, "resourceId", status, header, "lastSeq", "startStateSeq", "stateShared",
      "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
 SELECT workflow_name, 'full-run', 'not-in-full-projection', 'running', '{"status":"running"}',
        seq, 0, shared, seq, 0, 0, 'full-run-fixture', '2026-01-01', '2026-01-01'
 FROM (VALUES ('full-parent', 2, true), ('full-child', 11, false)) AS r(workflow_name, seq, shared);
 
-INSERT INTO public.mastra_workflow_run_entries (workflow_name, run_id, seq, kind, step_id, payload, first_seq)
+INSERT INTO public.scarlett_workflow_run_entries (workflow_name, run_id, seq, kind, step_id, payload, first_seq)
 SELECT workflow_name, 'full-run', seq, kind, step_id, payload::jsonb, first_seq
 FROM (VALUES
     ('full-parent', 1, 'state', NULL, '{"keep":"parent","hidden":true}', NULL),
@@ -28,7 +28,7 @@ FROM (VALUES
 "##;
 
 pub const STATE_JOURNAL: &str = r##"
-INSERT INTO public.mastra_workflow_runs
+INSERT INTO public.scarlett_workflow_runs
     (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared", "stateSeq",
      "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
 SELECT workflow_name, run_id, 'running', '{}'::jsonb, last_seq, 0, shared, last_seq, 0, 0,
@@ -42,7 +42,7 @@ FROM (VALUES
     ('state-cycle', 'shared', 1, true)
 ) AS fixtures (workflow_name, run_id, last_seq, shared);
 
-INSERT INTO public.mastra_workflow_run_entries (workflow_name, run_id, seq, kind, step_id, payload)
+INSERT INTO public.scarlett_workflow_run_entries (workflow_name, run_id, seq, kind, step_id, payload)
 SELECT workflow_name, 'shared', seq, kind, step_id, payload::jsonb
 FROM (VALUES
     ('state-parent', 1, 'state', NULL, '{"old":true}'),

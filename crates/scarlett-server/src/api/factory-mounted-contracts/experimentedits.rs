@@ -2,7 +2,7 @@ use super::*;
 
 async fn seed_dataset(pool: &sqlx::PgPool, id: &str) -> TestResult {
     sqlx::query(
-        r#"INSERT INTO mastra_datasets (id,name,version,"createdAt","updatedAt")
+        r#"INSERT INTO scarlett_datasets (id,name,version,"createdAt","updatedAt")
            VALUES ($1,$2,0,now(),now())"#,
     )
     .bind(id)
@@ -14,7 +14,7 @@ async fn seed_dataset(pool: &sqlx::PgPool, id: &str) -> TestResult {
 
 async fn seed_item(pool: &sqlx::PgPool, dataset_id: &str, item_id: &str) -> TestResult {
     sqlx::query(
-        r#"INSERT INTO mastra_dataset_items
+        r#"INSERT INTO scarlett_dataset_items
            (id,"datasetId","datasetVersion","isDeleted",input,"groundTruth","createdAt","updatedAt")
            VALUES ($1,$2,0,false,'{"question":"capital"}'::jsonb,'{"answer":"Paris"}'::jsonb,now(),now())"#,
     )
@@ -32,7 +32,7 @@ async fn seed_experiment(
     name: &str,
 ) -> TestResult {
     sqlx::query(
-        r#"INSERT INTO mastra_experiments
+        r#"INSERT INTO scarlett_experiments
            (id,name,description,metadata,status,"totalItems","succeededCount","failedCount",
             "skippedCount","datasetId","datasetVersion","createdAt","startedAt","updatedAt")
            VALUES ($1,$2,'initial description','{"revision":1}'::jsonb,'running',1,0,0,0,$3,0,now(),now(),now())"#,
@@ -80,7 +80,7 @@ async fn mounted_experiment_patch_updates_the_owned_experiment() -> TestResult {
     );
 
     let persisted: (String, Option<String>, Value) = sqlx::query_as(
-        r#"SELECT name,description,metadata FROM mastra_experiments
+        r#"SELECT name,description,metadata FROM scarlett_experiments
            WHERE id='experiment-patch' AND "datasetId"='mounted-experiment-patch'"#,
     )
     .fetch_one(&fx.pool)
@@ -168,7 +168,7 @@ async fn mounted_experiment_results_submit_and_review_round_trip() -> TestResult
     );
 
     let persisted: (Option<String>, Option<Value>, Option<String>, Option<Value>) = sqlx::query_as(
-        r#"SELECT status,tags,comment,output FROM mastra_experiment_results WHERE id=$1"#,
+        r#"SELECT status,tags,comment,output FROM scarlett_experiment_results WHERE id=$1"#,
     )
     .bind(&result_id)
     .fetch_one(&fx.pool)
@@ -194,7 +194,7 @@ async fn mounted_experiment_delete_removes_results_but_keeps_dataset_items() -> 
     )
     .await?;
     sqlx::query(
-        r#"INSERT INTO mastra_experiment_results
+        r#"INSERT INTO scarlett_experiment_results
            (id,"experimentId","itemId",input,output,"startedAt","completedAt","retryCount",attempt,"createdAt")
            VALUES ('result-delete','experiment-delete','item-delete','{"question":"capital"}'::jsonb,
                    '{"answer":"Paris"}'::jsonb,now(),now(),0,0,now())"#,
@@ -213,17 +213,17 @@ async fn mounted_experiment_delete_removes_results_but_keeps_dataset_items() -> 
     assert_eq!(deleted, json!({"success":true}));
 
     let experiment_count: i64 = sqlx::query_scalar(
-        r#"SELECT count(*) FROM mastra_experiments WHERE id='experiment-delete'"#,
+        r#"SELECT count(*) FROM scarlett_experiments WHERE id='experiment-delete'"#,
     )
     .fetch_one(&fx.pool)
     .await?;
     let result_count: i64 = sqlx::query_scalar(
-        r#"SELECT count(*) FROM mastra_experiment_results WHERE id='result-delete'"#,
+        r#"SELECT count(*) FROM scarlett_experiment_results WHERE id='result-delete'"#,
     )
     .fetch_one(&fx.pool)
     .await?;
     let item: Option<Value> = sqlx::query_scalar(
-        r#"SELECT input FROM mastra_dataset_items WHERE id='item-delete' AND "datasetId"='mounted-experiment-delete'"#,
+        r#"SELECT input FROM scarlett_dataset_items WHERE id='item-delete' AND "datasetId"='mounted-experiment-delete'"#,
     )
     .fetch_optional(&fx.pool)
     .await?;

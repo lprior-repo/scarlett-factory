@@ -46,6 +46,19 @@ async fn vector_query_route_validates_query_payload_before_store_lookup() -> Tes
         })
     );
 
+    let (status, empty_index) = send(
+        &router,
+        Method::POST,
+        &path,
+        Some(json!({"indexName":"","queryVector":[1.0,0.0],"topK":2})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{empty_index}");
+    assert_eq!(
+        empty_index,
+        json!({"error":"Invalid request query. indexName and queryVector array are required."})
+    );
+
     let (status, absent_store) = send(
         &router,
         Method::POST,

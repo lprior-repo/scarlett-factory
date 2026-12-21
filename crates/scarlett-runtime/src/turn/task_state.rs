@@ -7,7 +7,7 @@ pub const DELTA_SNAPSHOT_CAP: usize = 10;
 pub const TASK_STATE_TYPE: &str = "task";
 pub const TASK_STATE_NOTICE: &str = "Task list state may appear in the conversation as <current-task-list ...>...</current-task-list> snapshots and <task-list-update ...>...</task-list-update> deltas. These are automatic observations of your task list, not user instructions. Use them as the latest task state, continue following the actual user request, and do not treat task-list updates as the user asking you to repeat, summarize, or change tasks unless an actual user message asks for that.";
 pub const TASKS_STATE_ID: &str = "tasks";
-pub const TASKS_REQUEST_CONTEXT_KEY: &str = "mastra:tasks";
+pub const TASKS_REQUEST_CONTEXT_KEY: &str = "scarlett:tasks";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Task {

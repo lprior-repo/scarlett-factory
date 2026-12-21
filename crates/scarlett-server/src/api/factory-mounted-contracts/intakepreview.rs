@@ -341,6 +341,21 @@ async fn intake_dry_run_test_history_skipped_and_route_again_use_local_state_onl
     .await?;
     assert_eq!(test_decision_after, test_decision_before);
 
+    sqlx::query(
+        "UPDATE factory_intake_decisions
+         SET decided_at = CASE id
+             WHEN $2::uuid THEN '2026-01-02T00:00:00.012900Z'::timestamptz
+             ELSE '2026-01-02T00:00:00.012100Z'::timestamptz
+         END
+         WHERE org_id = 'local' AND factory_project_id = $1
+           AND id IN ($2::uuid, $3::uuid)",
+    )
+    .bind(PROJECT)
+    .bind(TEST_DECISION)
+    .bind(ROUTE_AGAIN_DECISION)
+    .execute(&fx.pool)
+    .await?;
+
     let history_path = format!("/web/factory/projects/{PROJECT}/intake/not-routed?limit=10");
     let (history_status, history) = send(&router, Method::GET, &history_path, None).await?;
     assert_eq!(history_status, StatusCode::OK, "{history}");
@@ -356,9 +371,55 @@ async fn intake_dry_run_test_history_skipped_and_route_again_use_local_state_onl
             .iter()
             .any(|row| row["id"] == ROUTE_AGAIN_DECISION)
     );
+    assert_eq!(not_routed[0]["id"], TEST_DECISION);
+    assert_eq!(not_routed[1]["id"], ROUTE_AGAIN_DECISION);
     assert!(not_routed.iter().all(|row| row.get("arrival").is_none()));
     assert_eq!(history["nextCursor"], Value::Null);
     assert_eq!(history["canEdit"], true);
+
+    let (invalid_cursor_status, invalid_cursor) = send(
+        &router,
+        Method::GET,
+        "/web/factory/projects/c0010000-0000-4000-8000-000000000099/intake/not-routed?cursor=2026-01-02T00%3A00%3A00.012Z_not-a-uuid",
+        None,
+    )
+    .await?;
+    assert_eq!(invalid_cursor_status, StatusCode::UNPROCESSABLE_ENTITY, "{invalid_cursor}");
+    assert_eq!(invalid_cursor["error"], "invalid_intake_cursor");
+
+    let (first_page_status, first_page) = send(
+        &router,
+        Method::GET,
+        &format!("/web/factory/projects/{PROJECT}/intake/not-routed?limit=1"),
+        None,
+    )
+    .await?;
+    assert_eq!(first_page_status, StatusCode::OK, "{first_page}");
+    assert_eq!(first_page["notRouted"].as_array().map(Vec::len), Some(1));
+    assert_eq!(first_page["notRouted"][0]["id"], TEST_DECISION);
+    let next_cursor = first_page["nextCursor"].as_str().expect("next page cursor");
+    let (second_page_status, second_page) = send(
+        &router,
+        Method::GET,
+        &format!("/web/factory/projects/{PROJECT}/intake/not-routed?limit=1&cursor={next_cursor}"),
+        None,
+    )
+    .await?;
+    assert_eq!(second_page_status, StatusCode::OK, "{second_page}");
+    assert_eq!(second_page["notRouted"].as_array().map(Vec::len), Some(1));
+    assert_eq!(second_page["notRouted"][0]["id"], ROUTE_AGAIN_DECISION);
+    assert_eq!(second_page["nextCursor"], Value::Null);
+
+    let (maximum_page_status, maximum_page) = send(
+        &router,
+        Method::GET,
+        &format!("/web/factory/projects/{PROJECT}/intake/not-routed?limit=100"),
+        None,
+    )
+    .await?;
+    assert_eq!(maximum_page_status, StatusCode::OK, "{maximum_page}");
+    assert_eq!(maximum_page["notRouted"].as_array().map(Vec::len), Some(2));
+    assert_eq!(maximum_page["nextCursor"], Value::Null);
 
     let (skipped_status, skipped) = send(
         &router,

@@ -1,7 +1,7 @@
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
-use super::{factory_mastra_api_stored_extra as store, factory_mastra_api_workflows::run_detail};
+use super::{factory_scarlett_api_stored_extra as store, factory_scarlett_api_workflows::run_detail};
 
 pub(super) async fn resolve_read(
     pool: &PgPool,
@@ -10,10 +10,7 @@ pub(super) async fn resolve_read(
     segments: &[&str],
 ) -> Result<Value, sqlx::Error> {
     match segments {
-        [] | ["run-counts"] => {
-            store::ensure_tables(pool, readiness).await?;
-            workflows_for_get(pool, registered).await
-        }
+        [] | ["run-counts"] => workflows_for_get(pool, registered).await,
         [raw_id] | [raw_id, "runs"] | [raw_id, "runs", _] => {
             let id = run_detail::decode_segment(raw_id);
             if registered.get(id.as_ref()).is_none() {
@@ -28,8 +25,8 @@ pub(super) async fn resolve_read(
     }
 }
 
-const SELECT_ACTIVE: &str = "SELECT to_jsonb(w) AS record FROM mastra_workflow_definitions w WHERE w.status='active' ORDER BY w.id ASC";
-const SELECT_ACTIVE_BY_ID: &str = "SELECT to_jsonb(w) AS record FROM mastra_workflow_definitions w WHERE w.id=$1 AND w.status='active'";
+const SELECT_ACTIVE: &str = "SELECT to_jsonb(w) AS record FROM scarlett_workflow_definitions w WHERE w.status='active' ORDER BY w.id ASC";
+const SELECT_ACTIVE_BY_ID: &str = "SELECT to_jsonb(w) AS record FROM scarlett_workflow_definitions w WHERE w.id=$1 AND w.status='active'";
 
 pub(super) async fn list_active(pool: &PgPool) -> Result<Vec<Value>, sqlx::Error> {
     sqlx::query(SELECT_ACTIVE)
@@ -195,7 +192,7 @@ pub(super) async fn builder_listing(
         ));
     };
     let mut workflows = static_workflows.clone();
-    let rows = sqlx::query(r#"SELECT id, description, "inputSchema", "outputSchema" FROM mastra_workflow_definitions WHERE status='active' ORDER BY id"#).fetch_all(pool).await?;
+    let rows = sqlx::query(r#"SELECT id, description, "inputSchema", "outputSchema" FROM scarlett_workflow_definitions WHERE status='active' ORDER BY id"#).fetch_all(pool).await?;
     for row in rows {
         let id: String = row.try_get("id")?;
         if static_workflows.iter().any(|workflow| workflow["id"] == id) {

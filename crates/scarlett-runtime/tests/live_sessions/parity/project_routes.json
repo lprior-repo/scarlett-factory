@@ -96,7 +96,7 @@
         "boards.seedNewProject:org-1:33333333-3333-4333-8333-333333333333"
       ],
       "warnings": [
-        "[Mastra Factory] Creating more than one Factory project in an organization is deprecated: each organization will have one Factory project. The project is still created; see the README \"One project per Factory\" section.|undefined"
+        "[Scarlett Factory] Creating more than one Factory project in an organization is deprecated: each organization will have one Factory project. The project is still created; see the README \"One project per Factory\" section.|undefined"
       ]
     },
     {
@@ -877,7 +877,7 @@
       "warnings": []
     },
     {
-      "name": "schedule not-found without MastraError warns",
+      "name": "schedule not-found without ScarlettError warns",
       "given": {
         "method": "DELETE",
         "path": "/web/factory/projects/:id",
@@ -922,7 +922,7 @@
       ]
     },
     {
-      "name": "schedule MastraError not-found is silent",
+      "name": "schedule ScarlettError not-found is silent",
       "given": {
         "method": "DELETE",
         "path": "/web/factory/projects/:id",
@@ -951,7 +951,7 @@
         "retirement": false,
         "schedule": {
           "available": true,
-          "kind": "mastra-not-found"
+          "kind": "scarlett-not-found"
         }
       },
       "status": 204,

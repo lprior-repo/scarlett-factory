@@ -77,7 +77,7 @@ fn strip_db_clock(mut row: Value) -> Value {
 
 async fn table_rows(pool: &PgPool) -> R<Value> {
     let rows: Vec<Value> = sqlx::query_scalar(
-        "SELECT to_jsonb(t) FROM public.mastra_observational_memory t ORDER BY id",
+        "SELECT to_jsonb(t) FROM public.scarlett_observational_memory t ORDER BY id",
     )
     .fetch_all(pool)
     .await?;

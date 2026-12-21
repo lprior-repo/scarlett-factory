@@ -8,6 +8,12 @@ use serde_json::{Map, Value};
 
 const FIXTURE: &str = include_str!("fixtures/start_coordinator_capture.json");
 const CAPTURED_SCENARIOS: usize = 463;
+const RETIRED_SCARLETT_CAPTURE_SCENARIOS: [&str; 2] = [
+    "model_provider_default_scarlett_gateway",
+    "model_gateway_credential_default",
+];
+const RETIRED_SCARLETT_PROVIDER: &str = "scarlett";
+const RETIRED_SCARLETT_CREDENTIAL_ID: &str = "scarlett-gateway";
 
 struct Scripted {
     journal: RefCell<VecDeque<Value>>,
@@ -171,6 +177,174 @@ fn replay(scenario: &Value) -> Result<(), String> {
     Ok(())
 }
 
+fn captured_scenario(fixture: &Value, name: &str) -> Result<Value, String> {
+    fixture
+        .get("scenarios")
+        .and_then(Value::as_array)
+        .and_then(|scenarios| {
+            scenarios
+                .iter()
+                .find(|scenario| scenario.get("name").and_then(Value::as_str) == Some(name))
+        })
+        .cloned()
+        .ok_or_else(|| format!("captured scenario {name} missing"))
+}
+
+fn assert_retired_scarlett_scenario(
+    scenario: &Value,
+    expected_model_provider: &str,
+) -> Result<(), String> {
+    let calls = scenario
+        .get("calls")
+        .and_then(Value::as_array)
+        .ok_or("calls missing")?;
+    let mut gateway_records = 0;
+    let mut mode_models = 0;
+    for call in calls {
+        let journal = call
+            .get("journal")
+            .and_then(Value::as_array)
+            .ok_or("journal missing")?;
+        for entry in journal {
+            match entry.get("name").and_then(Value::as_str) {
+                Some("credentials.listCredentials") => {
+                    let rows = entry
+                        .get("ret")
+                        .and_then(Value::as_array)
+                        .ok_or("credentials.listCredentials return is not an array")?;
+                    gateway_records += rows
+                        .iter()
+                        .filter(|row| {
+                            row.get("provider").and_then(Value::as_str)
+                                == Some(RETIRED_SCARLETT_CREDENTIAL_ID)
+                        })
+                        .count();
+                }
+                Some("session.mode.resolve") => {
+                    let model = entry
+                        .get("ret")
+                        .and_then(|ret| ret.get("defaultModelId"))
+                        .and_then(Value::as_str)
+                        .ok_or("session.mode.resolve defaultModelId missing")?;
+                    let provider = model.split('/').next().unwrap_or("");
+                    if provider != expected_model_provider {
+                        return Err(format!(
+                            "expected mode provider {expected_model_provider}, got {provider}"
+                        ));
+                    }
+                    mode_models += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    if gateway_records != 1 || mode_models != 1 {
+        return Err(format!(
+            "expected one captured {RETIRED_SCARLETT_CREDENTIAL_ID} record and one mode model, found {gateway_records} and {mode_models}"
+        ));
+    }
+    Ok(())
+}
+
+fn add_user_credential(scenario: &mut Value, provider: &str) -> Result<(), String> {
+    let calls = scenario
+        .get_mut("calls")
+        .and_then(Value::as_array_mut)
+        .ok_or("calls missing")?;
+    let mut matches = 0;
+    for call in calls {
+        let journal = call
+            .get_mut("journal")
+            .and_then(Value::as_array_mut)
+            .ok_or("journal missing")?;
+        for entry in journal {
+            if entry.get("name").and_then(Value::as_str) != Some("credentials.listCredentials") {
+                continue;
+            }
+            entry
+                .get_mut("ret")
+                .and_then(Value::as_array_mut)
+                .ok_or("credentials.listCredentials return is not an array")?
+                .push(serde_json::json!({
+                    "provider": provider,
+                    "scope": "user",
+                    "credential": {"type": "api_key", "key": "test-key"}
+                }));
+            matches += 1;
+        }
+    }
+    if matches == 1 {
+        Ok(())
+    } else {
+        Err(format!(
+            "expected one credentials.listCredentials entry, found {matches}"
+        ))
+    }
+}
+
+fn rewrite_model_calls(scenario: &mut Value, expected_model: &str) -> Result<(), String> {
+    let calls = scenario
+        .get_mut("calls")
+        .and_then(Value::as_array_mut)
+        .ok_or("calls missing")?;
+    let mut model_switches = 0;
+    let mut subagent_models = 0;
+    for call in calls {
+        let journal = call
+            .get_mut("journal")
+            .and_then(Value::as_array_mut)
+            .ok_or("journal missing")?;
+        for entry in journal {
+            match entry.get("name").and_then(Value::as_str) {
+                Some("session.model.switch") => {
+                    entry
+                        .as_object_mut()
+                        .ok_or("session.model.switch entry is not an object")?
+                        .insert("args".to_owned(), Value::String(expected_model.to_owned()));
+                    model_switches += 1;
+                }
+                Some("session.subagents.model.set") => {
+                    entry
+                        .get_mut("args")
+                        .and_then(Value::as_object_mut)
+                        .ok_or("session.subagents.model.set args missing")?
+                        .insert(
+                            "modelId".to_owned(),
+                            Value::String(expected_model.to_owned()),
+                        );
+                    subagent_models += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    if model_switches != 1 || subagent_models != 3 {
+        return Err(format!(
+            "expected one model switch and three subagent models, found {model_switches} and {subagent_models}"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn scarlett_gateway_record_does_not_alias_scarlett_model_provider() -> Result<(), String> {
+    let fixture: Value = serde_json::from_str(FIXTURE).map_err(|error| error.to_string())?;
+    let mut scenario = captured_scenario(&fixture, "model_provider_default_scarlett_gateway")?;
+    assert_retired_scarlett_scenario(&scenario, RETIRED_SCARLETT_PROVIDER)?;
+    add_user_credential(&mut scenario, "anthropic")?;
+    rewrite_model_calls(&mut scenario, "anthropic/claude-fable-5")?;
+    replay(&scenario)
+}
+
+#[test]
+fn scarlett_gateway_record_does_not_select_a_default_model() -> Result<(), String> {
+    let fixture: Value = serde_json::from_str(FIXTURE).map_err(|error| error.to_string())?;
+    let mut scenario = captured_scenario(&fixture, "model_gateway_credential_default")?;
+    assert_retired_scarlett_scenario(&scenario, "other")?;
+    rewrite_model_calls(&mut scenario, "other/model")?;
+    replay(&scenario)
+}
+
 #[test]
 fn captured_start_coordinator_decisions_match() -> Result<(), String> {
     let fixture: Value = serde_json::from_str(FIXTURE).map_err(|e| e.to_string())?;
@@ -196,6 +370,9 @@ fn captured_start_coordinator_decisions_match() -> Result<(), String> {
         .iter()
         .filter_map(|scenario| {
             let name = scenario.get("name").and_then(Value::as_str).unwrap_or("?");
+            if RETIRED_SCARLETT_CAPTURE_SCENARIOS.contains(&name) {
+                return None;
+            }
             replay(scenario).err().map(|why| format!("{name}: {why}"))
         })
         .collect();

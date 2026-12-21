@@ -5,7 +5,7 @@ use axum::response::Response;
 use serde_json::{Value, json};
 
 use super::{
-    ProjectReads, factory_agent_lifecycle_runtime as runtime, factory_mastra_api_agents as agents,
+    ProjectReads, factory_agent_lifecycle_runtime as runtime, factory_scarlett_api_agents as agents,
     factory_request_auth::resolve_request_auth, native_json,
 };
 
@@ -44,7 +44,13 @@ pub(super) async fn handle(
     };
     let offset = match input.get("offset") {
         None => 0,
-        Some(Value::Number(n)) => n.as_f64().unwrap_or_default().ceil().max(0.0) as i32,
+        Some(Value::Number(n)) => {
+            let value = n.as_f64().unwrap_or_default();
+            if !value.is_finite() || value.fract() != 0.0 {
+                return invalid("offset", "Expected an integer", headers);
+            }
+            value.max(0.0) as i32
+        }
         Some(_) => return invalid("offset", "Expected number", headers),
     };
     let recover = parts.uri.path().ends_with("/recover");

@@ -307,10 +307,17 @@ impl<'a> Catalogue<'a> {
                     args.get("inputData")
                         .map_or_else(|| json!({}), |data| json!({"inputData":data})),
                 );
-                format!(
-                    "/api/workflows/{}/start-async?runId={id}",
-                    part("workflowId")?
-                )
+                let base = format!("/api/workflows/{}", part("workflowId")?);
+                for (action, payload) in [("create-run", Some(json!({}))), ("start", body.take())] {
+                    match self
+                        .invoke(format!("{base}/{action}?runId={id}"), payload)
+                        .await?
+                    {
+                        Execution::Success(_) => (),
+                        failure => return Ok(failure),
+                    }
+                }
+                format!("{base}/runs/{id}")
             }
             "get_workflow_run" => {
                 let mut path = format!(
@@ -332,7 +339,7 @@ impl<'a> Catalogue<'a> {
                     .collect();
                 body = Some(Value::Object(data));
                 format!(
-                    "/api/workflows/{}/resume-async?runId={}",
+                    "/api/workflows/{}/resume?runId={}",
                     part("workflowId")?,
                     part("runId")?
                 )
@@ -351,6 +358,40 @@ impl<'a> Catalogue<'a> {
             }
             _ => return Err(invalid()),
         };
+        let mut value = match self.invoke(path, body).await? {
+            Execution::Success(value) => value,
+            failure => return Ok(failure),
+        };
+        if op.name.starts_with("list_") {
+            let query = string("query").unwrap_or_default().to_lowercase();
+            let items = value
+                .as_object()
+                .ok_or_else(|| (-32603, "Invalid catalogue".to_owned()))?
+                .iter()
+                .filter_map(|(key, item)| {
+                    let id = item["id"].as_str().unwrap_or(key);
+                    let name = item["name"].as_str().unwrap_or(id);
+                    if !query.is_empty()
+                        && !id.to_lowercase().contains(&query)
+                        && !name.to_lowercase().contains(&query)
+                    {
+                        return None;
+                    }
+                    let mut listing = json!({"id":id,"name":name});
+                    if let Some(description) = item.get("description") {
+                        listing["description"] = description.clone();
+                    }
+                    Some(listing)
+                })
+                .collect::<Vec<_>>();
+            value = json!({(op.group):items});
+        }
+        if let Some(thread) = thread {
+            value = json!({"text":value["text"],"threadId":thread,"runId":value["runId"],"usage":value.get("totalUsage").or_else(||value.get("usage"))});
+        }
+        Ok(Execution::Success(value))
+    }
+    async fn invoke(&self, path: String, body: Option<Value>) -> Result<Execution, (i64, String)> {
         let request = axum::http::Request::builder()
             .method(if body.is_some() {
                 Method::POST
@@ -379,35 +420,8 @@ impl<'a> Catalogue<'a> {
                 String::from_utf8_lossy(&bytes).into_owned(),
             ));
         }
-        let mut value: Value = serde_json::from_slice(&bytes)
+        let value: Value = serde_json::from_slice(&bytes)
             .map_err(|_| (-32603, "Invalid tool result".to_owned()))?;
-        if op.name.starts_with("list_") {
-            let query = string("query").unwrap_or_default().to_lowercase();
-            let items = value
-                .as_object()
-                .ok_or_else(|| (-32603, "Invalid catalogue".to_owned()))?
-                .iter()
-                .filter_map(|(key, item)| {
-                    let id = item["id"].as_str().unwrap_or(key);
-                    let name = item["name"].as_str().unwrap_or(id);
-                    if !query.is_empty()
-                        && !id.to_lowercase().contains(&query)
-                        && !name.to_lowercase().contains(&query)
-                    {
-                        return None;
-                    }
-                    let mut listing = json!({"id":id,"name":name});
-                    if let Some(description) = item.get("description") {
-                        listing["description"] = description.clone();
-                    }
-                    Some(listing)
-                })
-                .collect::<Vec<_>>();
-            value = json!({(op.group):items});
-        }
-        if let Some(thread) = thread {
-            value = json!({"text":value["text"],"threadId":thread,"runId":value["runId"],"usage":value.get("totalUsage").or_else(||value.get("usage"))});
-        }
         Ok(Execution::Success(value))
     }
 }

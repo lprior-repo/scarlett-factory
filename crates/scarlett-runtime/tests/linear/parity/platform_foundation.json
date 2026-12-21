@@ -353,7 +353,7 @@
     },
     "expected": {
       "name": "PlatformConnectionNotConnectedError",
-      "message": "Connection conn-err-1 needs to be reconnected in Mastra Platform.",
+      "message": "Connection conn-err-1 needs to be reconnected in Scarlett Platform.",
       "status": 401,
       "connectionId": "conn-err-1",
       "cause": null
@@ -367,7 +367,7 @@
     },
     "expected": {
       "name": "PlatformConnectionNotConnectedError",
-      "message": "Connection conn:abc/def needs to be reconnected in Mastra Platform.",
+      "message": "Connection conn:abc/def needs to be reconnected in Scarlett Platform.",
       "status": 401,
       "connectionId": "conn:abc/def",
       "cause": null
@@ -402,7 +402,7 @@
     "type": "isPlatformNeedsReauth",
     "input": {
       "error": {
-        "kind": "mastra",
+        "kind": "scarlett",
         "code": "platform_error",
         "message": "m",
         "status": 401,
@@ -417,7 +417,7 @@
     "type": "isPlatformNeedsReauth",
     "input": {
       "error": {
-        "kind": "mastra",
+        "kind": "scarlett",
         "code": "platform_error",
         "message": "m",
         "status": 401,
@@ -432,7 +432,7 @@
     "type": "isPlatformNeedsReauth",
     "input": {
       "error": {
-        "kind": "mastra",
+        "kind": "scarlett",
         "code": "platform_error",
         "message": "m",
         "status": 429,
@@ -447,7 +447,7 @@
     "type": "isPlatformNeedsReauth",
     "input": {
       "error": {
-        "kind": "mastra",
+        "kind": "scarlett",
         "code": "invalid_options",
         "message": "m"
       }
@@ -488,7 +488,7 @@
     "input": {
       "connectionId": "conn-1",
       "error": {
-        "kind": "mastra",
+        "kind": "scarlett",
         "code": "platform_error",
         "message": "Needs reauth",
         "status": 401,
@@ -499,11 +499,11 @@
     "expected": {
       "outcome": "notConnected",
       "name": "PlatformConnectionNotConnectedError",
-      "message": "Connection conn-1 needs to be reconnected in Mastra Platform.",
+      "message": "Connection conn-1 needs to be reconnected in Scarlett Platform.",
       "status": 401,
       "connectionId": "conn-1",
       "cause": {
-        "kind": "mastra",
+        "kind": "scarlett",
         "code": "platform_error",
         "message": "Needs reauth",
         "status": 401,
@@ -518,7 +518,7 @@
     "input": {
       "connectionId": "conn-1",
       "error": {
-        "kind": "mastra",
+        "kind": "scarlett",
         "code": "platform_error",
         "message": "Needs reauth",
         "status": 403,
@@ -529,11 +529,11 @@
     "expected": {
       "outcome": "notConnected",
       "name": "PlatformConnectionNotConnectedError",
-      "message": "Connection conn-1 needs to be reconnected in Mastra Platform.",
+      "message": "Connection conn-1 needs to be reconnected in Scarlett Platform.",
       "status": 401,
       "connectionId": "conn-1",
       "cause": {
-        "kind": "mastra",
+        "kind": "scarlett",
         "code": "platform_error",
         "message": "Needs reauth",
         "status": 403,
@@ -548,7 +548,7 @@
     "input": {
       "connectionId": "conn-2",
       "error": {
-        "kind": "mastra",
+        "kind": "scarlett",
         "code": "platform_error",
         "message": "Needs reauth",
         "source": "platform",
@@ -558,11 +558,11 @@
     "expected": {
       "outcome": "notConnected",
       "name": "PlatformConnectionNotConnectedError",
-      "message": "Connection conn-2 needs to be reconnected in Mastra Platform.",
+      "message": "Connection conn-2 needs to be reconnected in Scarlett Platform.",
       "status": 401,
       "connectionId": "conn-2",
       "cause": {
-        "kind": "mastra",
+        "kind": "scarlett",
         "code": "platform_error",
         "message": "Needs reauth",
         "status": null,
@@ -577,7 +577,7 @@
     "input": {
       "connectionId": "",
       "error": {
-        "kind": "mastra",
+        "kind": "scarlett",
         "code": "platform_error",
         "message": "Needs reauth",
         "status": 401,
@@ -588,11 +588,11 @@
     "expected": {
       "outcome": "notConnected",
       "name": "PlatformConnectionNotConnectedError",
-      "message": "Connection  needs to be reconnected in Mastra Platform.",
+      "message": "Connection  needs to be reconnected in Scarlett Platform.",
       "status": 401,
       "connectionId": "",
       "cause": {
-        "kind": "mastra",
+        "kind": "scarlett",
         "code": "platform_error",
         "message": "Needs reauth",
         "status": 401,
@@ -607,7 +607,7 @@
     "input": {
       "connectionId": "conn-3",
       "error": {
-        "kind": "mastra",
+        "kind": "scarlett",
         "code": "unauthorized",
         "message": "Provider says no",
         "status": 401,
@@ -625,7 +625,7 @@
     "input": {
       "connectionId": "conn-4",
       "error": {
-        "kind": "mastra",
+        "kind": "scarlett",
         "code": "platform_error",
         "message": "Conflict",
         "status": 409,
@@ -643,7 +643,7 @@
     "input": {
       "connectionId": "conn-5",
       "error": {
-        "kind": "mastra",
+        "kind": "scarlett",
         "code": "invalid_options",
         "message": "Bad options"
       }

@@ -1,7 +1,7 @@
 {
   "stored": {
     "providerMetadata": {
-      "mastra": {
+      "scarlett": {
         "tokenEstimate": {
           "tool-call-args-json:2a7b713785edb4f5ee706613d5494193732efb04b924833483b0a9d3585881d3": {
             "key": "tool-call-args-json:2a7b713785edb4f5ee706613d5494193732efb04b924833483b0a9d3585881d3",

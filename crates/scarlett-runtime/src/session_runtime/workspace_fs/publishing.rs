@@ -71,7 +71,7 @@ impl SessionGit<'_> {
             "-A",
             "--",
             ".",
-            ":(exclude,glob)**/.mastra-sandbox/**",
+            ":(exclude,glob)**/.scarlett-sandbox/**",
         ])?;
         match self
             .local(&[
@@ -90,7 +90,7 @@ impl SessionGit<'_> {
                     "-c",
                     "user.name=Local user",
                     "-c",
-                    "user.email=mastra-code@users.noreply.github.com",
+                    "user.email=scarlett-code@users.noreply.github.com",
                     "commit",
                     "--quiet",
                     "--no-gpg-sign",

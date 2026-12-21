@@ -1,10 +1,10 @@
-# Slice: agent-controller native routes (mastra-api family)
+# Slice: agent-controller native routes (scarlett-api family)
 
 - Implementation commits: `5377e1c5` (native agent-generate routes and refreshed controller goldens), `674b8dbd` (cold-session resume before the overview resource lookup, `Registry::resume` wrapper, `attach` None-arm simplification), `76ae6e93` (thread-rename capture node unpin, om-read borrow repair, re-derived timestamps).
 - Parent and stack base: `15cb9a29` (local main tip).
 - Worktree: `/home/lewis/src/isoloated/gap-agent-controller`, branch `gap/agent-controller`.
 - Owner: 5090 basalt (GapAgentController).
-- Gap: the mastra-api agent-controller family (sessions lifecycle, mode, model-select, approval, permissions, goal-view, OM read/resource/overview, thread CRUD/clone/owner/rename/switch, tool-suspension, agent-generate) had to replay natively with no `original::proxy` on covered branches.
+- Gap: the scarlett-api agent-controller family (sessions lifecycle, mode, model-select, approval, permissions, goal-view, OM read/resource/overview, thread CRUD/clone/owner/rename/switch, tool-suspension, agent-generate) had to replay natively with no `original::proxy` on covered branches.
 
 ## Change
 
@@ -54,7 +54,7 @@ Capture baseline, canonical run with the original server resolving node through 
 
 - The controller family is not recorded as `rust/app-cases/http/*.toml` cases; its evidence track is the capture baseline above (golden plus internal original-vs-native diff per family).
 - Node parity is environment-sensitive: the capture originals resolve node through the caller's PATH. A rerun with a node-20-prefixed PATH flips the JSON-parse-message families, because V8 11.3 on node 20 omits `(line N column M)` from JSON parse diagnostics. The `state-write` capture script keeps its `node/20.20.2` pin; it carries no JSON parse case, so the pin is invisible in its output.
-- `capture-controller-steer.sh` is an original-only harness (records the original server's requests for golden derivation; no native capture and no internal diff). Steer's native parity is pinned by `factory-mastra-api-agent-controller-steer-tests.rs` (V8 wording match, green in the 333-test run) and by the steer golden carrying node-26 `(line 1 column 2)` diagnostics.
+- `capture-controller-steer.sh` is an original-only harness (records the original server's requests for golden derivation; no native capture and no internal diff). Steer's native parity is pinned by `factory-scarlett-api-agent-controller-steer-tests.rs` (V8 wording match, green in the 333-test run) and by the steer golden carrying node-26 `(line 1 column 2)` diagnostics.
 - The steer golden is not part of the 20-family dual-capture baseline map.
 
 - Historical thread-delete capture note: the retired driver captured 17 request receipts and two stream prefixes. The Rust replay checks all but the active-message POST, which the previous live differential explicitly excluded, and validates the preserved database snapshots.

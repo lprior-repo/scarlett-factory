@@ -10,15 +10,16 @@ use sqlx::PgPool;
 use tokio::sync::Notify;
 
 use super::factory_audit_write::{self, Event};
-use super::factory_feed_events::bump_board_version;
 use super::factory_intake_board_compile::{CompiledBoard, compile, human_edges, identifier};
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
-use super::factory_mastra_api_agent_controller::TurnRuntime;
+use super::factory_scarlett_api_agent_controller::TurnRuntime;
 use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::factory_work_item_transition_store::supported_runner;
-use super::factory_work_item_transition_store::{Allowance, Move, Outcome, commit, replay};
+use super::factory_work_item_transition_store::{
+    Allowance, Move, Outcome, commit, replay_fingerprint, request_fingerprint,
+};
 use super::{Feed, ProjectReads, native_json};
 
 const LOCAL: &str = "local";
@@ -115,11 +116,32 @@ pub(super) async fn handle(
         );
     };
     let identity = format!("human:{LOCAL}:{}", input.request_id);
-    let previous =
-        async { replay(&mut *pool.acquire().await?, LOCAL, &project, &identity).await }.await;
+    let fingerprint = request_fingerprint(
+        LOCAL,
+        &card,
+        input.board,
+        input.stage,
+        input.expected,
+        input.cause,
+        input.reenter,
+    );
+    let previous = async {
+        replay_fingerprint(
+            &mut *pool.acquire().await?,
+            LOCAL,
+            &project,
+            &identity,
+            &fingerprint,
+        )
+        .await
+    }
+    .await;
     match previous {
-        Ok(Some(result)) => return respond(result, headers),
-        Ok(None) => {}
+        Ok(Some(Outcome::Replay(result))) => return respond(result, headers),
+        Ok(Some(Outcome::ConflictingReplay)) => {
+            return error(StatusCode::CONFLICT, "request_id_conflict", headers);
+        }
+        Ok(Some(_)) | Ok(None) => {}
         Err(failure) => return internal(failure, headers),
     }
 
@@ -207,6 +229,7 @@ pub(super) async fn handle(
         expected: input.expected,
         ingress: &identity,
         cause: input.cause,
+        reenter: input.reenter,
         runner,
     };
     match commit(pool, &request, |from| {
@@ -228,6 +251,9 @@ pub(super) async fn handle(
             headers,
         ),
         Ok(Outcome::Replay(result)) => respond(result, headers),
+        Ok(Outcome::ConflictingReplay) => {
+            error(StatusCode::CONFLICT, "request_id_conflict", headers)
+        }
         Ok(Outcome::Rejected {
             result,
             from,
@@ -252,16 +278,8 @@ pub(super) async fn handle(
             changed,
             queued,
         }) => {
-            let version = if changed {
-                bump_board_version(pool, LOCAL, &project).await
-            } else {
-                Ok(())
-            };
             if queued {
                 wake.notify_one();
-            }
-            if let Err(failure) = version {
-                return internal(failure, headers);
             }
             if changed || queued {
                 feed.touch(&project);

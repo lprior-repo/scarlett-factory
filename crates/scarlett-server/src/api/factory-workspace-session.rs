@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::{json_response, query_value, response_error};
 use crate::units::{
-    ProjectReads, factory_mastra_api_workspaces::registrations,
+    ProjectReads, factory_scarlett_api_workspaces::registrations,
     factory_request_auth::resolve_request_auth,
 };
 

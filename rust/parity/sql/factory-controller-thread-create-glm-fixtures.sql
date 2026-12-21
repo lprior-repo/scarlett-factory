@@ -1,5 +1,5 @@
 \ir ../project-storage-fixtures.sql
-INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
+INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
 VALUES
   ('thread-create-glm-foreign','foreign-synthetic','Foreign synthetic','{}',now(),now()),
   ('thread-create-glm-self','thread-create-glm-self','Self resource synthetic','{}',now(),now()),

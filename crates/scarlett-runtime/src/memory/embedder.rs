@@ -22,11 +22,11 @@ impl fmt::Display for EmbedderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::MissingVector => f.write_str(
-                "MastraFactory: 'embedder' needs 'vector'. Recall vectors are stored in the vector store, so pass one (e.g. new PgVector({ connectionString }) from '@mastra/pg').",
+                "Factory: 'embedder' needs 'vector'. Recall vectors are stored in the vector store, so pass one.",
             ),
             Self::Build { embedder, cause } => write!(
                 f,
-                "MastraFactory: could not build the embedder '{embedder}': {cause}"
+                "Factory: could not build the embedder '{embedder}': {cause}"
             ),
         }
     }

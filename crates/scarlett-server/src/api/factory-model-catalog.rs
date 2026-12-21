@@ -7,7 +7,7 @@ use super::{ProjectReads, QueryPairs, native_json};
 
 pub(super) async fn session_policy(
     storage: &ProjectReads,
-    registry: &super::factory_mastra_api_agent_controller::Registry,
+    registry: &super::factory_scarlett_api_agent_controller::Registry,
     local: bool,
     headers: &HeaderMap,
     pairs: &QueryPairs<'_>,

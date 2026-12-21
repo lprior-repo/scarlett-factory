@@ -58,10 +58,6 @@ pub(crate) struct ProviderProjectionInput {
     pub custom_providers: Vec<CustomProviderDescriptor>,
     #[serde(default, rename = "listCustomProvidersFails")]
     pub custom_provider_list_failed: bool,
-    #[serde(default)]
-    pub connect_with_mastra_account: bool,
-    #[serde(default)]
-    pub server_gateway_key: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -90,10 +86,6 @@ pub(crate) struct ProviderInfo {
     pub org_credential_expired: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oauth: Option<OAuthInfo>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub connect_with_mastra_account: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub server_key: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom: Option<bool>,
     #[serde(flatten)]
@@ -133,7 +125,7 @@ pub(crate) fn project(
             {
                 return;
             }
-            providers.shift_remove(&format!("mastracode/{}", custom.provider_id));
+            providers.shift_remove(&format!("scarlettcode/{}", custom.provider_id));
             let info = providers
                 .entry(custom.provider_id.clone())
                 .or_insert_with(|| custom_info(&custom.provider_id));
@@ -171,13 +163,7 @@ fn provider_info(input: &ProviderProjectionInput, model: &CatalogCandidate) -> P
     let org = record(CredentialScope::Org);
     let source = tenant.map_or_else(
         || local_source(input, model, auth_provider),
-        |_| {
-            tenant_source(
-                user,
-                org,
-                input.server_gateway_key && model.provider == "mastra",
-            )
-        },
+        |_| tenant_source(user, org),
     );
     let flow = oauth_flow(&model.provider);
     ProviderInfo {
@@ -197,13 +183,6 @@ fn provider_info(input: &ProviderProjectionInput, model: &CatalogCandidate) -> P
             supported: true,
             modes: vec![mode.to_owned()],
         }),
-        connect_with_mastra_account: (tenant.is_some()
-            && input.connect_with_mastra_account
-            && model.provider == "mastra"
-            && !input.server_gateway_key)
-            .then_some(true),
-        server_key: (tenant.is_some() && input.server_gateway_key && model.provider == "mastra")
-            .then_some(true),
         ..Default::default()
     }
 }
@@ -245,7 +224,6 @@ fn local_source(
 fn tenant_source(
     user: Option<&CredentialDescriptor>,
     org: Option<&CredentialDescriptor>,
-    server_gateway_key: bool,
 ) -> String {
     match user.map(|record| record.credential_type.as_str()) {
         Some("oauth") => "oauth-user".to_owned(),
@@ -253,7 +231,6 @@ fn tenant_source(
         _ => match org.map(|record| record.credential_type.as_str()) {
             Some("oauth") => "oauth-org".to_owned(),
             Some("api_key") => "stored-org".to_owned(),
-            _ if server_gateway_key => "deployment".to_owned(),
             _ => "none".to_owned(),
         },
     }

@@ -375,23 +375,23 @@ pub(super) async fn read(
 ) -> Result<(StatusCode, Value), String> {
     let (sql, args): (&str, Vec<String>) = match path {
         "/api/observability/discovery/entity-types" => (
-            "SELECT DISTINCT \"entityType\" FROM mastra_ai_spans WHERE COALESCE(\"entityType\",'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') ORDER BY 1 LIMIT 1000",
+            "SELECT DISTINCT \"entityType\" FROM scarlett_ai_spans WHERE COALESCE(\"entityType\",'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') ORDER BY 1 LIMIT 1000",
             vec![],
         ),
         "/api/observability/discovery/entity-names" => (
-            "SELECT DISTINCT \"entityName\" FROM mastra_ai_spans WHERE COALESCE(\"entityName\",'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') AND ($1='' OR \"entityType\"=$1) ORDER BY 1 LIMIT 1000",
+            "SELECT DISTINCT \"entityName\" FROM scarlett_ai_spans WHERE COALESCE(\"entityName\",'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') AND ($1='' OR \"entityType\"=$1) ORDER BY 1 LIMIT 1000",
             vec![param(query, "entityType").unwrap_or_default()],
         ),
         "/api/observability/discovery/service-names" => (
-            "SELECT DISTINCT \"serviceName\" FROM mastra_ai_spans WHERE COALESCE(\"serviceName\",'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') ORDER BY 1 LIMIT 1000",
+            "SELECT DISTINCT \"serviceName\" FROM scarlett_ai_spans WHERE COALESCE(\"serviceName\",'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') ORDER BY 1 LIMIT 1000",
             vec![],
         ),
         "/api/observability/discovery/environments" => (
-            "SELECT DISTINCT environment FROM mastra_ai_spans WHERE COALESCE(environment,'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') ORDER BY 1 LIMIT 1000",
+            "SELECT DISTINCT environment FROM scarlett_ai_spans WHERE COALESCE(environment,'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') ORDER BY 1 LIMIT 1000",
             vec![],
         ),
         "/api/observability/discovery/tags" => (
-            "SELECT DISTINCT tag FROM mastra_ai_spans CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(tags)='array' THEN tags ELSE '[]'::jsonb END) tag WHERE (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') AND ($1='' OR \"entityType\"=$1) ORDER BY 1 LIMIT 1000",
+            "SELECT DISTINCT tag FROM scarlett_ai_spans CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(tags)='array' THEN tags ELSE '[]'::jsonb END) tag WHERE (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') AND ($1='' OR \"entityType\"=$1) ORDER BY 1 LIMIT 1000",
             vec![param(query, "entityType").unwrap_or_default()],
         ),
         _ => return Ok((StatusCode::NOT_FOUND, json!({"error":"Not found"}))),

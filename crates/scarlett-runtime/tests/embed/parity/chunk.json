@@ -30135,22 +30135,22 @@
   {
    "maxChunkChars": 0,
    "maxInputTokens": null,
-   "error": "MASTRA_MEMORY_INVALID_MAX_CHUNK_CHARS"
+   "error": "SCARLETT_MEMORY_INVALID_MAX_CHUNK_CHARS"
   },
   {
    "maxChunkChars": -4,
    "maxInputTokens": null,
-   "error": "MASTRA_MEMORY_INVALID_MAX_CHUNK_CHARS"
+   "error": "SCARLETT_MEMORY_INVALID_MAX_CHUNK_CHARS"
   },
   {
    "maxChunkChars": 1.5,
    "maxInputTokens": null,
-   "error": "MASTRA_MEMORY_INVALID_MAX_CHUNK_CHARS"
+   "error": "SCARLETT_MEMORY_INVALID_MAX_CHUNK_CHARS"
   },
   {
    "maxChunkChars": 9007199254740992,
    "maxInputTokens": null,
-   "error": "MASTRA_MEMORY_INVALID_MAX_CHUNK_CHARS"
+   "error": "SCARLETT_MEMORY_INVALID_MAX_CHUNK_CHARS"
   }
  ],
  "hash": [

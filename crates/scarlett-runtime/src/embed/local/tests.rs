@@ -157,11 +157,11 @@ fn runtime_output_cannot_override_bound_width() -> TestResult {
 }
 
 #[test]
-#[ignore = "requires a local ONNX Runtime library via MASTRA_EMBED_ORT_DYLIB"]
+#[ignore = "requires a local ONNX Runtime library via SCARLETT_EMBED_ORT_DYLIB"]
 fn loaded_identity_and_dimension_bind_the_embedding_bytes() -> TestResult {
     let runtime = PathBuf::from(
-        std::env::var_os("MASTRA_EMBED_ORT_DYLIB")
-            .ok_or("set MASTRA_EMBED_ORT_DYLIB to the local runtime library")?,
+        std::env::var_os("SCARLETT_EMBED_ORT_DYLIB")
+            .ok_or("set SCARLETT_EMBED_ORT_DYLIB to the local runtime library")?,
     );
     let fixture = Fixture::new()?;
     let other = Fixture::new()?;

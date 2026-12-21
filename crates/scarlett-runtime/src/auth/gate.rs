@@ -70,7 +70,7 @@ pub fn gate_decision(
     if path == "/signin"
         || path.starts_with("/assets/")
         || path == "/manifest.webmanifest"
-        || path == "/mastra.svg"
+        || path == "/scarlett.svg"
         || path == "/pwa-192.png"
         || path == "/pwa-512.png"
         || path == "/apple-touch-icon.png"

@@ -314,7 +314,7 @@ async fn check_run(
     };
     if (untrusted_checkout || externally_authored)
         && sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM mastra_threads \
+            "SELECT EXISTS (SELECT 1 FROM scarlett_threads \
              WHERE id = $1 AND \"resourceId\" IS DISTINCT FROM $1)",
         )
         .bind(start.session)

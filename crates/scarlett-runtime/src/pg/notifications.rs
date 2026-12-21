@@ -31,7 +31,7 @@ pub async fn receive(
             .execute(&mut **tx)
             .await?;
         let existing = sqlx::query_as::<_, (String, i32)>(
-            r#"UPDATE mastra_notifications SET
+            r#"UPDATE scarlett_notifications SET
                  summary = $4->>'summary', priority = COALESCE($4->>'priority','medium'),
                  payload = COALESCE(NULLIF($4->'payload','null'), payload),
                  attributes = COALESCE(COALESCE(attributes,'{}') || NULLIF($4->'attributes','null'), attributes),
@@ -43,7 +43,7 @@ pub async fn receive(
                  "summaryAtZ" = COALESCE(($4->>'summaryAt')::timestamptz, "summaryAtZ"),
                  "deliveryReason" = COALESCE($4->>'deliveryReason',"deliveryReason")
                WHERE "threadId"=$1 AND id = (
-                 SELECT id FROM mastra_notifications
+                 SELECT id FROM scarlett_notifications
                  WHERE "threadId"=$1 AND "resourceId"=$2 AND "agentId"=$3 AND status='pending'
                    AND source=$4->>'source' AND kind=$4->>'kind'
                    AND ("dedupeKey"=NULLIF($4->>'dedupeKey','') OR "coalesceKey"=NULLIF($4->>'coalesceKey',''))
@@ -60,7 +60,7 @@ pub async fn receive(
         }
     }
     let id = sqlx::query_scalar(
-        r#"INSERT INTO mastra_notifications (
+        r#"INSERT INTO scarlett_notifications (
              id, "threadId", "resourceId", "agentId", source, kind, priority, status, summary, payload,
              "sourceId", "dedupeKey", "coalesceKey", "coalescedCount", attributes, metadata,
              "createdAt", "createdAtZ", "updatedAt", "updatedAtZ", "deliveryReason", "deliveryAttempts",

@@ -20,11 +20,14 @@ pub async fn complete_text(
     model_id: &str,
     turns: &[Turn<'_>],
 ) -> Result<String, FactoryError> {
+    if provider == "scarlett" {
+        return Err(FactoryError::new("provider scarlett is retired"));
+    }
+
     let text = match provider {
         "openai" => openai(model_id, turns).await?,
         "anthropic" => anthropic(model_id, turns).await?,
         "google" => google(model_id, turns).await?,
-        "mastra" => mastra(model_id, turns).await?,
         other => models_dev_text(other, model_id, turns).await?,
     };
     Ok(strip_think(&text))
@@ -142,17 +145,6 @@ async fn google_text(
     }
 }
 
-async fn mastra(model_id: &str, turns: &[Turn<'_>]) -> Result<String, FactoryError> {
-    let api_key = std::env::var("MASTRA_GATEWAY_API_KEY")
-        .ok()
-        .filter(|key| !key.is_empty())
-        .ok_or_else(|| FactoryError::new("MASTRA_GATEWAY_API_KEY is not set"))?;
-    let http = RigHttp::new(crate::turn::provider_endpoint::mastra_gateway_base()?)?;
-    let wire = chat_request(&api_key, model_id, turns, ChatShape::Mastra);
-    let body = send_json(&http, &wire).await?;
-    chat_content(&body)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Wire {
     Responses,
@@ -218,7 +210,7 @@ async fn chat_text(
     turns: &[Turn<'_>],
 ) -> Result<String, FactoryError> {
     let http = RigHttp::new(base.trim_end_matches('/').to_owned())?;
-    let wire = chat_request(api_key, model_id, turns, ChatShape::Plain);
+    let wire = chat_request(api_key, model_id, turns);
     let body = send_json(&http, &wire).await?;
     chat_content(&body)
 }
@@ -255,29 +247,14 @@ fn chat_content(body: &Value) -> Result<String, FactoryError> {
         .ok_or_else(|| FactoryError::new("model provider reply has no message content"))
 }
 
-#[derive(Clone, Copy)]
-enum ChatShape {
-    Mastra,
-    Plain,
-}
-
-fn chat_request(
-    api_key: &str,
-    model_id: &str,
-    turns: &[Turn<'_>],
-    shape: ChatShape,
-) -> WireRequest {
+fn chat_request(api_key: &str, model_id: &str, turns: &[Turn<'_>]) -> WireRequest {
     let messages: Vec<Value> = turns
         .iter()
         .map(|turn| {
-            let role = speaker_role(turn.speaker);
-            let text = turn.parts.concat();
-            match (turn.speaker, shape) {
-                (Speaker::System, ChatShape::Mastra) => {
-                    json!({"role": role, "content": [{"type": "text", "text": text}]})
-                }
-                _ => json!({"role": role, "content": text}),
-            }
+            json!({
+                "role": speaker_role(turn.speaker),
+                "content": turn.parts.concat()
+            })
         })
         .collect();
     WireRequest {
@@ -407,12 +384,20 @@ mod tests {
         Ok(())
     }
 
-    use super::{ChatShape, chat_request, google_wire, origin, strip_think};
+    use super::{chat_request, google_wire, origin, strip_think};
     use crate::turn::rig_boundary::{Speaker, Turn};
     use serde_json::json;
 
     fn turn<'a>(speaker: Speaker, parts: &'a [&'a str]) -> Turn<'a> {
         Turn { speaker, parts }
+    }
+
+    #[tokio::test]
+    async fn retired_scarlett_provider_is_rejected_before_request() {
+        assert_eq!(
+            super::complete_text("scarlett", "model", &[]).await,
+            Err(crate::turn::FactoryError::new("provider scarlett is retired"))
+        );
     }
 
     #[test]
@@ -499,33 +484,12 @@ mod tests {
     }
 
     #[test]
-    fn mastra_chat_wraps_system_text_in_content_parts() {
-        let turns = [
-            turn(Speaker::System, &["sys"]),
-            turn(Speaker::User, &["hi"]),
-        ];
-        let request = chat_request("key", "m", &turns, ChatShape::Mastra);
-        assert_eq!(request.path, "/chat/completions");
-        assert_eq!(request.headers["authorization"], "Bearer key");
-        assert_eq!(
-            request.body,
-            json!({
-                "model": "m",
-                "messages": [
-                    {"role": "system", "content": [{"type": "text", "text": "sys"}]},
-                    {"role": "user", "content": "hi"},
-                ],
-            })
-        );
-    }
-
-    #[test]
     fn plain_chat_sends_every_turn_as_a_string() {
         let turns = [
             turn(Speaker::System, &["sys"]),
             turn(Speaker::Assistant, &["a", "b"]),
         ];
-        let request = chat_request("key", "m", &turns, ChatShape::Plain);
+        let request = chat_request("key", "m", &turns);
         assert_eq!(request.body["messages"][0]["content"], "sys");
         assert_eq!(
             request.body["messages"][1],

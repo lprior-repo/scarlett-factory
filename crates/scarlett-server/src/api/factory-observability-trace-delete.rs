@@ -17,10 +17,10 @@ use sqlx::{Connection as _, PgPool};
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 /// Pinned `batchDeleteTracesArgsSchema` caps `traceIds` at 1000 entries.
 const MAX_TRACE_IDS: usize = 1_000;
-/// Fence text is identical to the trace read routes' SCOPE on mastra_ai_spans
+/// Fence text is identical to the trace read routes' SCOPE on scarlett_ai_spans
 /// and to the signal read routes' payload fence; inlined because concat!
 /// accepts literal tokens only.
-const SPAN_DELETE_SQL: &str = "DELETE FROM public.mastra_ai_spans WHERE \"traceId\" = ANY($1::text[]) AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local')";
+const SPAN_DELETE_SQL: &str = "DELETE FROM public.scarlett_ai_spans WHERE \"traceId\" = ANY($1::text[]) AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local')";
 const EVENT_DELETE_SQL: &str = "DELETE FROM public.scarlett_observability_events WHERE payload->>'traceId' = ANY($1::text[]) AND kind IN ('metric','log','score','feedback') AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local'";
 /// Same wall-clock bound as the score aggregate domain.
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);

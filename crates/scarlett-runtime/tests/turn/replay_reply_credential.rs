@@ -25,7 +25,7 @@ struct Table {
 impl CredentialStore for Table {
     fn get(&self, credential_id: &str) -> Result<Option<StoredCredential>, FactoryError> {
         let credential_type = match (self.scope, credential_id) {
-            ("user", "anthropic" | "mastra-gateway") | ("factory", "anthropic") => "api_key",
+            ("user", "anthropic" | "scarlett-gateway") | ("factory", "anthropic") => "api_key",
             ("user", "openai-codex" | "xyz") => "oauth",
             _ => return Ok(None),
         };
@@ -182,6 +182,7 @@ fn run_credential_matches_capture() -> TestResult {
     let rows = fixture["runCredential"]
         .as_array()
         .ok_or("runCredential is not an array")?;
+    let mut retired_scarlett_cases = 0;
     for row in rows {
         let name = row["name"].as_str().ok_or("row name")?;
         let provider = row["provider"].as_str().ok_or("row provider")?;
@@ -190,8 +191,53 @@ fn run_credential_matches_capture() -> TestResult {
         let ctx = RequestContext::new(user.as_ref(), None);
         let actual = run_credential(&authority, &ctx, provider)?
             .map_or(Value::Null, |credential| run_credential_json(&credential));
+        if name == "user-scarlett" && provider == "scarlett" {
+            assert_eq!(
+                row["output"],
+                json!({"label": "Scarlett Gateway API key", "ownerId": "u1"}),
+                "historical user-scarlett capture"
+            );
+            retired_scarlett_cases += 1;
+            continue;
+        }
         assert_eq!(actual, row["output"].clone(), "runCredential {name}");
     }
+    assert_eq!(retired_scarlett_cases, 1);
+    Ok(())
+}
+
+#[test]
+fn retired_scarlett_provider_does_not_resolve_gateway_credentials() -> TestResult {
+    let (authority, user) =
+        credential_scenario("user-scarlett").ok_or("user-scarlett scenario missing")?;
+    let ctx = RequestContext::new(user.as_ref(), None);
+
+    assert_eq!(
+        run_credential(&authority, &ctx, "scarlett-gateway")?,
+        Some(RunCredential {
+            label: "Scarlett Gateway API key".to_owned(),
+            owner_id: Some("u1".to_owned()),
+        }),
+        "retired stored credential remains accessible by its actual ID"
+    );
+    assert_eq!(
+        run_credential(&authority, &ctx, "scarlett")?,
+        None,
+        "scarlett must not resolve the retired scarlett-gateway credential alias"
+    );
+    let mut messages = vec![json!({
+        "role": "assistant",
+        "content": {"metadata": {"provider": "scarlett"}}
+    })];
+    stamp_reply_credentials(&authority, &ctx, &mut messages)?;
+    assert_eq!(
+        messages,
+        vec![json!({
+            "role": "assistant",
+            "content": {"metadata": {"provider": "scarlett"}}
+        })],
+        "reply stamping must leave a retired scarlett provider unannotated"
+    );
     Ok(())
 }
 

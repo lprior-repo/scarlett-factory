@@ -192,7 +192,42 @@ pub(super) async fn handle(
     let Some(input) = parse_input(&body) else {
         return error(StatusCode::BAD_REQUEST, INVALID, &parts.headers);
     };
-    let (id, title) = match prepare(&storage.pool, &project, &card, input.role).await {
+    let identity = format!("external-orchestrator:{}", input.request_id);
+    let mut decision = json!({
+        "type": "invokeSkill", "idempotencyKey": identity,
+        "role": input.role, "skillName": input.skill,
+    });
+    if let Some(arguments) = input.arguments {
+        decision["arguments"] = json!(arguments);
+    }
+    let prior = prior_result(&storage.pool, &project, &identity).await;
+    let prior = match prior {
+        Ok(prior) => prior,
+        Err(failure) => return internal(failure, &parts.headers),
+    };
+    if let Some(prior) = prior {
+        let reply = replay_reply(&prior, &card, input.revision, &identity, &decision);
+        let id = prior["itemId"].as_str().unwrap_or(&card).to_owned();
+        return reply
+            .respond(&storage.pool, &project, &id, None, input, &parts.headers)
+            .await;
+    }
+    let prepared = prepare(&storage.pool, &project, &card, input.role).await;
+    if !matches!(&prepared, Ok(Prepared::Ready { .. })) {
+        let prior = prior_result(&storage.pool, &project, &identity).await;
+        match prior {
+            Ok(Some(result)) => {
+                let reply = replay_reply(&result, &card, input.revision, &identity, &decision);
+                let id = result["itemId"].as_str().unwrap_or(&card).to_owned();
+                return reply
+                    .respond(&storage.pool, &project, &id, None, input, &parts.headers)
+                    .await;
+            }
+            Ok(None) => {}
+            Err(failure) => return internal(failure, &parts.headers),
+        }
+    }
+    let (id, title) = match prepared {
         Ok(Prepared::Ready { id, title }) => (id, title),
         Ok(Prepared::Missing) => return error(StatusCode::NOT_FOUND, NOT_FOUND, &parts.headers),
         Ok(Prepared::InvalidRole) => {
@@ -216,14 +251,6 @@ pub(super) async fn handle(
         }
         Err(failure) => return internal(failure, &parts.headers),
     };
-    let identity = format!("external-orchestrator:{}", input.request_id);
-    let mut decision = json!({
-        "type": "invokeSkill", "idempotencyKey": identity,
-        "role": input.role, "skillName": input.skill,
-    });
-    if let Some(arguments) = input.arguments {
-        decision["arguments"] = json!(arguments);
-    }
     let enqueue = factory_automation_ingress::enqueue(
         &storage.pool,
         LOCAL,
@@ -238,15 +265,7 @@ pub(super) async fn handle(
         Ok(Enqueue::Committed) => Reply::queued(false),
         Ok(Enqueue::Missing) => return error(StatusCode::NOT_FOUND, NOT_FOUND, &parts.headers),
         Ok(Enqueue::Stale) => Reply::rejected("stale", Some("stale")),
-        Ok(Enqueue::Replayed(ref result)) => {
-            if !replay_matches(result, &id, &identity, &decision) {
-                Reply::rejected("replayed", Some("request_id_conflict"))
-            } else if result["status"].as_str().unwrap_or("accepted") == "accepted" {
-                Reply::queued(true)
-            } else {
-                Reply::rejected("replayed", result["code"].as_str())
-            }
-        }
+        Ok(Enqueue::Replayed(result)) => replay_reply(&result, &id, input.revision, &identity, &decision),
         Err(failure) => return internal(failure, &parts.headers),
     };
     reply
@@ -261,7 +280,44 @@ pub(super) async fn handle(
         .await
 }
 
-fn replay_matches(result: &Value, id: &str, identity: &str, decision: &Value) -> bool {
+async fn prior_result(pool: &PgPool, project: &str, identity: &str) -> Result<Option<Value>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT result FROM factory_rule_ingress \
+         WHERE org_id = $1 AND factory_project_id = $2 AND identity = $3",
+    )
+    .bind(LOCAL)
+    .bind(project)
+    .bind(identity)
+    .fetch_optional(pool)
+    .await
+}
+
+fn replay_reply(
+    result: &Value,
+    id: &str,
+    revision: i64,
+    identity: &str,
+    decision: &Value,
+) -> Reply<'static> {
+    if !replay_matches(result, id, revision, identity, decision) {
+        Reply::rejected("replayed", Some("request_id_conflict"))
+    } else if result["status"].as_str().unwrap_or("accepted") == "accepted" {
+        Reply::queued(true)
+    } else {
+        Reply::rejected("replayed", None)
+    }
+}
+
+fn replay_matches(
+    result: &Value,
+    id: &str,
+    revision: i64,
+    identity: &str,
+    decision: &Value,
+) -> bool {
+    if result["revision"].as_i64() != Some(revision) {
+        return false;
+    }
     if result
         .get("itemId")
         .is_some_and(|prior| !prior.is_null() && prior.as_str() != Some(id))

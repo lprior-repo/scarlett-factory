@@ -108,7 +108,7 @@ pub fn run_worker(
         stage_worker_source(
             repo_root,
             lab.path(),
-            "src/mastra/work-models.ts",
+            "src/scarlett/work-models.ts",
             true,
             None,
         )?;

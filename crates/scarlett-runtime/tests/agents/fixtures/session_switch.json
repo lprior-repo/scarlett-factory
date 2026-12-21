@@ -1,5 +1,5 @@
 {
-  "source": "installed @mastra/factory dist: tools/session-tools.js (factory_switch_session_model execute), tools/side-sessions.js (sessionModel), routes/config.js (buildModelCatalog)",
+  "source": "installed @scarlett/factory dist: tools/session-tools.js (factory_switch_session_model execute), tools/side-sessions.js (sessionModel), routes/config.js (buildModelCatalog)",
   "cases": [
     {
       "name": "list models lists usable, current thread",

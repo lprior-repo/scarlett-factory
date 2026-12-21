@@ -1,4 +1,4 @@
-use super::super::factory_mastra_api_observability::QUERY_BODY_LIMIT;
+use super::super::factory_scarlett_api_observability::QUERY_BODY_LIMIT;
 use super::super::observability_traces::COMPLETED_CURRENT_ROOTS_WHERE;
 use super::cursor::encode_group_cursor;
 use super::sql::compile_root;
@@ -26,7 +26,7 @@ pub(super) fn build_group_sql(plan: &Plan) -> (String, Vec<Value>) {
     let sql = format!(
         r#"WITH keys AS MATERIALIZED (
     SELECT c."threadId"
-    FROM public.mastra_ai_spans c
+    FROM public.scarlett_ai_spans c
     WHERE {COMPLETED_CURRENT_ROOTS_WHERE}
       AND c."threadId" IS NOT NULL
 {where_conj}

@@ -14,14 +14,14 @@ const OPS: &str = include_str!("fixtures/memory_threads_ops.json");
 const EXPECTED: &str = include_str!("fixtures/memory_threads_out.json");
 const DDL: &str = include_str!("fixtures/memory_threads_ddl.sql");
 const SETTINGS: &str = include_str!("fixtures/thread-settings-pg.jsonl");
-const RESET: &str = "DROP TABLE IF EXISTS public.mastra_threads, public.mastra_messages, \
-    public.mastra_memory_run_fences, public.memory_messages_3 CASCADE";
+const RESET: &str = "DROP TABLE IF EXISTS public.scarlett_threads, public.scarlett_messages, \
+    public.scarlett_memory_run_fences, public.memory_messages_3 CASCADE";
 const TS: &str = r#"'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'"#;
 const NOW_CUTOFF: &str = "2026-04-01";
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
-async fn thread_operations_match_mastra_pg_returns_and_rows()
+async fn thread_operations_match_scarlett_pg_returns_and_rows()
 -> Result<(), Box<dyn std::error::Error>> {
     let url = std::env::var("SCARLETT_PG_TEST_URL").unwrap_or_default();
     assert!(
@@ -54,7 +54,7 @@ async fn thread_operations_match_mastra_pg_returns_and_rows()
 
 async fn assert_thread_settings(pool: &PgPool) -> Result<(), Box<dyn std::error::Error>> {
     sqlx::query(
-        r#"INSERT INTO public.mastra_threads
+        r#"INSERT INTO public.scarlett_threads
            (id, "resourceId", title, metadata, "createdAt", "updatedAt")
            VALUES ('thread-1', 'r1', 't', $1, '2024-01-01', '2024-01-01'),
                   ('thread-empty', 'r2', 'empty', NULL, '2024-01-01', '2024-01-01')"#,
@@ -82,7 +82,7 @@ async fn assert_thread_settings(pool: &PgPool) -> Result<(), Box<dyn std::error:
     let rows = records.next().ok_or("missing settings rows capture")??;
     let actual = json_rows(
         pool,
-        r#"SELECT id, "resourceId", title, metadata FROM public.mastra_threads
+        r#"SELECT id, "resourceId", title, metadata FROM public.scarlett_threads
            WHERE id IN ('thread-1', 'thread-empty') ORDER BY id"#,
     )
     .await?;
@@ -90,7 +90,7 @@ async fn assert_thread_settings(pool: &PgPool) -> Result<(), Box<dyn std::error:
     assert!(records.next().is_none());
 
     sqlx::query(
-        r#"INSERT INTO public.mastra_threads
+        r#"INSERT INTO public.scarlett_threads
            (id, "resourceId", title, metadata, "createdAt", "updatedAt")
            VALUES ('setting-object', 'r1', 'object', $1, '2024-01-01', '2024-01-01'),
                   ('setting-array', 'r1', 'array', $2, '2024-01-01', '2024-01-01'),
@@ -271,16 +271,16 @@ async fn dump_rows(pool: &PgPool) -> Result<Value, sqlx::Error> {
                to_char("createdAtZ" AT TIME ZONE 'UTC', {TS}) AS "createdAtZ",
                to_char("updatedAt", {TS}) AS "updatedAt",
                to_char("updatedAtZ" AT TIME ZONE 'UTC', {TS}) AS "updatedAtZ"
-           FROM public.mastra_threads"#
+           FROM public.scarlett_threads"#
     );
     let messages = format!(
         r#"SELECT id, thread_id, content, role, type, "resourceId",
                to_char("createdAt", {TS}) AS "createdAt",
                to_char("createdAtZ" AT TIME ZONE 'UTC', {TS}) AS "createdAtZ"
-           FROM public.mastra_messages"#
+           FROM public.scarlett_messages"#
     );
     let fences = r#"SELECT "runId", generation::text AS generation, "ownerId",
-           "retiredAt"::text AS "retiredAt" FROM public.mastra_memory_run_fences"#;
+           "retiredAt"::text AS "retiredAt" FROM public.scarlett_memory_run_fences"#;
     let vector = "SELECT id, metadata::text AS metadata FROM public.memory_messages_3";
     Ok(json!({
         "threads": json_rows(pool, &threads).await?,

@@ -78,7 +78,7 @@ pub async fn write_state_checkpoint(
     lock_workflow_run(&mut tx, workflow_name, run_id).await?;
     sqlx::query(
         r#"WITH h AS (
-            UPDATE public.mastra_workflow_runs AS r
+            UPDATE public.scarlett_workflow_runs AS r
             SET "lastSeq" = r."lastSeq" + 1,
                 "stateSeq" = r."lastSeq" + 1,
                 "statePatchCount" = 0,
@@ -87,7 +87,7 @@ pub async fn write_state_checkpoint(
             WHERE r.workflow_name = $1 AND r.run_id = $2 AND r."stateSeq" = $3::int
             RETURNING r."lastSeq"
         )
-        INSERT INTO public.mastra_workflow_run_entries
+        INSERT INTO public.scarlett_workflow_run_entries
             (workflow_name, run_id, seq, kind, step_id, payload)
         SELECT $1, $2, h."lastSeq", 'state', NULL, $5::jsonb FROM h"#,
     )
@@ -117,12 +117,12 @@ pub async fn append_workflow_run_state_draft(
     lock_workflow_run(&mut tx, workflow_name, run_id).await?;
     let row = sqlx::query(
         r#"WITH h AS (
-            UPDATE public.mastra_workflow_runs
+            UPDATE public.scarlett_workflow_runs
             SET "lastSeq" = "lastSeq" + 1, "stateShared" = true
             WHERE workflow_name = $1 AND run_id = $2
             RETURNING "lastSeq"
         )
-        INSERT INTO public.mastra_workflow_run_entries
+        INSERT INTO public.scarlett_workflow_run_entries
             (workflow_name, run_id, seq, kind, step_id, payload)
         SELECT $1, $2, h."lastSeq", 'state-draft', NULL, $3::jsonb FROM h
         RETURNING seq"#,

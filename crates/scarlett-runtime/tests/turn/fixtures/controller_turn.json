@@ -1,5 +1,5 @@
 {
-  "capture": "real @mastra/core AgentController (agent-controller dist) over @mastra/memory InMemoryStore; stub OpenAI-compatible SSE provider; Node 20; fixed clock/uuids; display_state_changed events dropped; timestamps and error stacks masked",
+  "capture": "real @scarlett/core AgentController (agent-controller dist) over @scarlett/memory InMemoryStore; stub OpenAI-compatible SSE provider; Node 20; fixed clock/uuids; display_state_changed events dropped; timestamps and error stacks masked",
   "config": {
     "model": "stub-model",
     "provider": "stub.chat",
@@ -1035,7 +1035,7 @@
             "metadata": {
               "modelId": "stub-model",
               "provider": "stub.chat",
-              "mastra": {
+              "scarlett": {
                 "responseBoundary": true
               }
             }
@@ -1947,7 +1947,7 @@
             "metadata": {
               "modelId": "stub-model",
               "provider": "stub.chat",
-              "mastra": {
+              "scarlett": {
                 "responseBoundary": true
               }
             }
@@ -4000,7 +4000,7 @@
             "metadata": {
               "modelId": "stub-model",
               "provider": "stub.chat",
-              "mastra": {
+              "scarlett": {
                 "responseBoundary": true
               }
             }
@@ -9128,7 +9128,7 @@
             "metadata": {
               "modelId": "stub-model",
               "provider": "stub.chat",
-              "mastra": {
+              "scarlett": {
                 "responseBoundary": true
               }
             }
@@ -10726,7 +10726,7 @@
             "metadata": {
               "modelId": "stub-model",
               "provider": "stub.chat",
-              "mastra": {
+              "scarlett": {
                 "responseBoundary": true
               }
             }
@@ -10769,7 +10769,7 @@
             "metadata": {
               "modelId": "stub-model",
               "provider": "stub.chat",
-              "mastra": {
+              "scarlett": {
                 "responseBoundary": true
               }
             }
@@ -10812,7 +10812,7 @@
             "metadata": {
               "modelId": "stub-model",
               "provider": "stub.chat",
-              "mastra": {
+              "scarlett": {
                 "responseBoundary": true
               }
             }
@@ -10855,7 +10855,7 @@
             "metadata": {
               "modelId": "stub-model",
               "provider": "stub.chat",
-              "mastra": {
+              "scarlett": {
                 "responseBoundary": true
               }
             }
@@ -10898,7 +10898,7 @@
             "metadata": {
               "modelId": "stub-model",
               "provider": "stub.chat",
-              "mastra": {
+              "scarlett": {
                 "responseBoundary": true
               }
             }
@@ -13188,7 +13188,7 @@
             "metadata": {
               "modelId": "stub-model",
               "provider": "stub.chat",
-              "mastra": {
+              "scarlett": {
                 "responseBoundary": true
               }
             }
@@ -17565,7 +17565,7 @@
             "metadata": {
               "modelId": "stub-model",
               "provider": "stub.chat",
-              "mastra": {
+              "scarlett": {
                 "responseBoundary": true
               }
             }

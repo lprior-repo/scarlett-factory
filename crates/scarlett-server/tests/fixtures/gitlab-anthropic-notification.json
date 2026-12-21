@@ -15,7 +15,7 @@
               "output_tokens": 0
             }
           },
-          "mastra": {
+          "scarlett": {
             "tokenEstimate": {
               "v": 8,
               "source": "v8:tokenx",
@@ -31,7 +31,7 @@
         "text": "oracle:<notification id=\"b4a69dbe-97fd-4c52-9e6d-886f7f145bfe\" kind=\"pull-request-closed\" priority=\"urgent\" source=\"gitlab\" status=\"delivered\" type=\"pull-request-closed\">alice closed the merge request on octo/repo[anthropic-sse]!7</notification>",
         "createdAt": 1797180216591,
         "providerMetadata": {
-          "mastra": {
+          "scarlett": {
             "tokenEstimate": {
               "v": 8,
               "source": "v8:tokenx",

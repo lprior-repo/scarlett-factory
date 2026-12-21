@@ -35,10 +35,6 @@ pub(super) async fn handle(
         (_, "GET") => {}
         _ => return factory_route_registry::not_found(headers),
     }
-    if let Err(error) = super::factory_intake_init::ensure_intake_ready(&storage.pool).await {
-        eprintln!("Native intake init failed: {error}");
-        return unavailable(headers);
-    }
     let result = match path {
         "/web/intake/config" => super::factory_intake_config::get_config(
             &storage.pool,

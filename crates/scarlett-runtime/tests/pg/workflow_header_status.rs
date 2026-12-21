@@ -20,7 +20,7 @@ async fn insert_run(
     state_bytes: Option<i32>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO public.mastra_workflow_runs \
+        "INSERT INTO public.scarlett_workflow_runs \
          (workflow_name, run_id, status, header, \"lastSeq\", \"startStateSeq\", \
           \"stateShared\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \
           \"stateBytes\", \"runToken\", \"createdAt\", \"updatedAt\", \"resourceId\") \
@@ -44,7 +44,7 @@ async fn insert_snapshot(
     snapshot: Value,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO public.mastra_workflow_snapshot \
+        "INSERT INTO public.scarlett_workflow_snapshot \
          (workflow_name, run_id, snapshot, \"createdAt\", \"updatedAt\") \
          VALUES ($1, $2, $3, now(), now())",
     )

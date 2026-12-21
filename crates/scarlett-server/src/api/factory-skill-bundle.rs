@@ -72,15 +72,15 @@ pub(in crate::units) async fn download(
         return Err(missing());
     }
     if bundle.files.len() > 1024
-        || !valid_name(&bundle.skill_id)
         || bundle
             .owner
             .as_ref()
-            .is_some_and(|v| !v.eq_ignore_ascii_case(owner))
+            .is_some_and(|bundle_owner| !bundle_owner.eq_ignore_ascii_case(owner))
         || bundle
             .repo
             .as_ref()
-            .is_some_and(|v| !v.eq_ignore_ascii_case(repo))
+            .is_some_and(|bundle_repo| !bundle_repo.eq_ignore_ascii_case(repo))
+        || !valid_name(&bundle.skill_id)
     {
         return Err((StatusCode::BAD_REQUEST, "Invalid skill bundle".into()));
     }

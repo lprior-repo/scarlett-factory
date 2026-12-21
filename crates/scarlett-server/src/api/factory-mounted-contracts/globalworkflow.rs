@@ -42,10 +42,48 @@ async fn seed_counted_run(
 }
 
 #[tokio::test]
-async fn workflow_run_counts_report_running_and_suspended_runs_by_registered_workflow() -> TestResult
+async fn workflow_run_counts_include_active_stored_workflows_and_omit_archived_ones() -> TestResult
 {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
+    let stored_workflow = "mounted-count-stored-workflow";
+    let (status, stored) = send(
+        &router,
+        Method::POST,
+        "/api/stored/workflows",
+        Some(json!({
+            "id": stored_workflow,
+            "description": "Workflow run-count acceptance fixture",
+            "inputSchema": {"type":"object", "properties":{"prompt":{"type":"string"}}},
+            "outputSchema": {"type":"object", "properties":{"text":{"type":"string"}}},
+            "graph": [{
+                "type":"tool",
+                "id":"list-agents",
+                "toolId":"list-available-agents",
+                "description":"List available agents",
+                "inputSchema":{"type":"object"},
+                "outputSchema":{"type":"object"}
+            }]
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    assert_eq!(stored["id"], stored_workflow);
+
+    seed_counted_run(
+        &fx.pool,
+        stored_workflow,
+        "mounted-count-stored-running",
+        "running",
+    )
+    .await?;
+    seed_counted_run(
+        &fx.pool,
+        stored_workflow,
+        "mounted-count-stored-suspended",
+        "suspended",
+    )
+    .await?;
     seed_counted_run(
         &fx.pool,
         "code-agent-input-processor",
@@ -100,6 +138,16 @@ async fn workflow_run_counts_report_running_and_suspended_runs_by_registered_wor
         counts["code-agent-output-processor"],
         json!({"running":1,"suspended":0})
     );
+    assert_eq!(counts[stored_workflow], json!({"running":1,"suspended":1}));
     assert!(counts.get("unregistered-workflow").is_none());
+
+    sqlx::query("UPDATE scarlett_workflow_definitions SET status='archived' WHERE id=$1")
+        .bind(stored_workflow)
+        .execute(&fx.pool)
+        .await?;
+    let (status, archived_counts) =
+        send(&router, Method::GET, "/api/workflows/run-counts", None).await?;
+    assert_eq!(status, StatusCode::OK, "{archived_counts}");
+    assert!(archived_counts.get(stored_workflow).is_none());
     Ok(())
 }

@@ -39,6 +39,13 @@ impl OutcomeClaim {
         kickoff_run_id(&self.pending_id, self.attempt)
     }
 
+    /// Identity of the kickoff request, shared by every attempt at it. A retry
+    /// after a restart or an expired lease gets a new `run_id` but resumes this
+    /// turn, so the durable request budget is charged here and not per run.
+    pub(super) fn logical_turn_id(&self) -> String {
+        format!("factory-kickoff:{}", self.pending_id)
+    }
+
     pub(super) fn publication_lease(
         &self,
         pool: &sqlx::PgPool,
@@ -343,6 +350,7 @@ pub(super) async fn finish(
         expected: i64::from(card.revision),
         ingress: &ingress,
         cause: "phase_outcome",
+        reenter: false,
         runner,
     };
     let result = commit_with_binding(&storage.pool, &request, Some(&binding.id), |from| {

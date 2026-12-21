@@ -56,6 +56,7 @@ struct Replay {
     stream: RigChatStream,
     _driver: tokio::runtime::Runtime,
     samples: Arc<Mutex<Vec<CompletedUsage>>>,
+    partial_samples: Arc<Mutex<Vec<PartialUsage>>>,
     before: SystemTime,
 }
 
@@ -68,6 +69,14 @@ impl Replay {
         let observed = Arc::clone(&samples);
         let observer = CompletionObserver::new(provider, move |sample| {
             observed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(sample);
+        });
+        let partial_samples = Arc::new(Mutex::new(Vec::new()));
+        let observed_partial = Arc::clone(&partial_samples);
+        let interrupted_observer = InterruptedCompletionObserver::new(provider, move |sample| {
+            observed_partial
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(sample);
@@ -86,11 +95,13 @@ impl Replay {
                 streamed,
                 Arc::new(AtomicBool::new(false)),
                 Some(observer),
+                Some(interrupted_observer),
                 None,
                 None,
             ),
             _driver: runtime,
             samples,
+            partial_samples,
             before,
         }
     }
@@ -105,6 +116,13 @@ impl Replay {
 
     fn samples(&self) -> Vec<CompletedUsage> {
         self.samples
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn partial_samples(&self) -> Vec<PartialUsage> {
+        self.partial_samples
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
@@ -278,17 +296,29 @@ fn ended_call_with_no_usage_still_has_one_completion_but_no_legacy_usage_chunk()
 }
 
 #[test]
-fn no_completion_is_observed_after_truncation_or_cancellation() {
+fn interrupted_usage_is_observed_once_after_truncation_or_cancellation() {
     let (incomplete, _) = ANTHROPIC
         .split_once("event: message_delta")
-        .unwrap_or_else(|| {
-            panic!("fixture must contain a terminal delta");
-        });
+        .unwrap_or_else(|| panic!("fixture must contain a terminal delta"));
     let mut replay = Replay::anthropic("fixture-request-model", incomplete);
     replay.text_only();
     assert!(matches!(replay.stream.next(), Some(Err(_))));
     assert!(replay.stream.next().is_none());
     assert!(replay.samples().is_empty());
+    let Ok([partial]) = <[PartialUsage; 1]>::try_from(replay.partial_samples()) else {
+        panic!("expected exactly one partial usage record");
+    };
+    assert_eq!(partial.provider.as_deref(), Some("anthropic"));
+    assert_eq!(partial.model.as_deref(), Some("fixture-effective-model"));
+    assert!(replay.before <= partial.started_at);
+    assert!(partial.started_at <= partial.interrupted_at);
+    assert_eq!(partial.usage.input_tokens, Some(23));
+    assert_eq!(partial.usage.cache_creation_input_tokens, Some(7));
+    assert_eq!(partial.usage.cached_input_tokens, Some(5));
+    assert_eq!(partial.usage.output_tokens, None);
+    assert_eq!(partial.usage.total_tokens, None);
+    assert!(replay.stream.next().is_none());
+    assert_eq!(replay.partial_samples(), [partial]);
 
     let mut replay = Replay::anthropic("fixture-request-model", ANTHROPIC);
     replay.text_only();
@@ -296,6 +326,16 @@ fn no_completion_is_observed_after_truncation_or_cancellation() {
     assert!(matches!(replay.stream.next(), Some(Err(_))));
     assert!(replay.stream.next().is_none());
     assert!(replay.samples().is_empty());
+    let Ok([partial]) = <[PartialUsage; 1]>::try_from(replay.partial_samples()) else {
+        panic!("expected exactly one partial usage record after cancellation");
+    };
+    assert_eq!(partial.usage.input_tokens, Some(23));
+    assert_eq!(partial.usage.cache_creation_input_tokens, Some(7));
+    assert_eq!(partial.usage.cached_input_tokens, Some(5));
+    assert_eq!(partial.usage.output_tokens, Some(3));
+    assert!(partial.started_at <= partial.interrupted_at);
+    assert!(replay.stream.next().is_none());
+    assert_eq!(replay.partial_samples(), [partial]);
 }
 
 fn replay_chat(sse: impl Into<Bytes>) -> Replay {

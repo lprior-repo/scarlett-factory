@@ -4318,6 +4318,6 @@
    }
   }
  ],
- "source": "@mastra/factory/dist/integrations/gitlab/intake-lookup.js",
+ "source": "@scarlett/factory/dist/integrations/gitlab/intake-lookup.js",
  "runtime": "Node v24.14.0"
 }

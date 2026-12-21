@@ -6,9 +6,7 @@ use serde_json::{Value, json};
 pub const MIN_OBSERVATION_THRESHOLD: f64 = 2001.0;
 const DEFAULT_OBSERVATION_THRESHOLD: f64 = 30_000.0;
 const DEFAULT_REFLECTION_THRESHOLD: f64 = 40_000.0;
-pub const MASTRA_GATEWAY_PROVIDER: &str = "mastra-gateway";
-const MASTRA_GATEWAY_PREFIX: &str = "mastra/";
-const MASTRACODE_CUSTOM_PREFIX: &str = "mastracode/";
+const SCARLETTCODE_CUSTOM_PREFIX: &str = "scarlettcode/";
 const KIMI_CODING_CREDENTIAL_ID: &str = "kimi-for-coding";
 
 const OBJECT_PROTOTYPE_KEYS: [&str; 12] = [
@@ -64,14 +62,9 @@ fn resolve_auto_model_id(main: Option<&str>, google_usable: bool) -> Option<Stri
         return Some(google);
     }
     let main = main.filter(|m| !m.is_empty())?;
-    let prefix = if main.starts_with(MASTRA_GATEWAY_PREFIX) {
-        MASTRA_GATEWAY_PREFIX
-    } else {
-        ""
-    };
-    let provider = main[prefix.len()..].split('/').next().unwrap_or("");
+    let provider = main.split('/').next().unwrap_or("");
     Some(match auto_pick(provider) {
-        Some(pick) => format!("{prefix}{pick}"),
+        Some(pick) => pick,
         None => main.to_owned(),
     })
 }
@@ -82,7 +75,7 @@ pub fn resolve_auto_om_model_id(current: Option<&str>, available: &HashSet<Strin
         return default_om_model_id().to_owned();
     };
     let memory = current
-        .strip_prefix(MASTRACODE_CUSTOM_PREFIX)
+        .strip_prefix(SCARLETTCODE_CUSTOM_PREFIX)
         .unwrap_or(current);
     match resolve_auto_model_id(Some(memory), google_usable) {
         Some(picked) if picked != memory => picked,
@@ -92,17 +85,13 @@ pub fn resolve_auto_om_model_id(current: Option<&str>, available: &HashSet<Strin
 
 pub fn model_provider(model_id: &str) -> &str {
     let stripped = model_id
-        .strip_prefix(MASTRACODE_CUSTOM_PREFIX)
+        .strip_prefix(SCARLETTCODE_CUSTOM_PREFIX)
         .unwrap_or(model_id);
-    let stripped = stripped
-        .strip_prefix(MASTRA_GATEWAY_PREFIX)
-        .unwrap_or(stripped);
     stripped.split('/').next().unwrap_or("")
 }
 
 pub fn auth_provider_id(provider: &str) -> &str {
     match provider {
-        "mastra" => MASTRA_GATEWAY_PROVIDER,
         "openai" => "openai-codex",
         "kimi-code-plan-cn" => KIMI_CODING_CREDENTIAL_ID,
         other => other,
@@ -154,9 +143,7 @@ fn role_config(
     auto_source: &str,
     available: &HashSet<String>,
 ) -> Value {
-    let provider_ok = available.contains(model_provider(effective))
-        || (effective.starts_with(MASTRA_GATEWAY_PREFIX)
-            && available.contains(MASTRA_GATEWAY_PROVIDER));
+    let provider_ok = available.contains(model_provider(effective));
     json!({
         "model": model,
         "effectiveModelId": effective,

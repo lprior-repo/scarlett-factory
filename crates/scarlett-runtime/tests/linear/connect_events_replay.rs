@@ -175,7 +175,7 @@ impl ConnectEventPorts for FakePorts {
 
     fn warn(&mut self, message: &str, fields: Value) {
         self.logs
-            .push(format!("[Mastra Factory] WARN {message} {}\n", fields));
+            .push(format!("[Scarlett Factory] WARN {message} {}\n", fields));
     }
 
     fn on_unverified_dropped(&mut self) {

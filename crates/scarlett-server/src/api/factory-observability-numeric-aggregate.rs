@@ -1,8 +1,8 @@
 //! Native POST aggregate over local metric and feedback rows.
 //!
-//! Validate metric and feedback aggregate requests against the pinned Mastra schemas.
+//! Validate metric and feedback aggregate requests against the pinned Scarlett schemas.
 //! Body validation precedes raw query fallback for optional parameters. Feedback uses
-//! the native numeric JSON `value` rather than Mastra's promoted `valueNumber` column.
+//! the native numeric JSON `value` rather than Scarlett's promoted `valueNumber` column.
 
 use std::time::Duration;
 

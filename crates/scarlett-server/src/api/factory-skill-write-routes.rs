@@ -73,15 +73,25 @@ pub(super) async fn named(
     path: Result<Path<NamedPath>, PathRejection>,
     request: Request,
 ) -> Response {
+    let (parts, body) = request.into_parts();
+    let save = match parts.method {
+        Method::PUT => Some(body),
+        Method::DELETE => None,
+        _ => {
+            return native_json(
+                StatusCode::METHOD_NOT_ALLOWED,
+                json!({"error":"method not allowed"}),
+                &parts.headers,
+            );
+        }
+    };
     let Ok(Path(path)) = path else {
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"not_found", "message":"Skill not found."}),
-            request.headers(),
+            &parts.headers,
         );
     };
-    let (parts, body) = request.into_parts();
-    let save = (parts.method == Method::PUT).then_some(body);
     let result = edit(&storage.pool, &path, save, &parts.headers).await;
     finish(result, &parts.headers)
 }

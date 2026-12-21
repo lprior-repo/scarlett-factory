@@ -17,14 +17,32 @@ pub struct CompletedUsage {
     pub usage: Usage,
 }
 
+/// Provider-reported usage observed before a stream ended. Missing counters
+/// stay `None`; these lower bounds are separate from completed usage.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartialUsage {
+    pub provider: Option<Arc<str>>,
+    pub model: Option<String>,
+    pub started_at: SystemTime,
+    pub interrupted_at: SystemTime,
+    pub usage: Usage,
+}
+
 #[derive(Clone)]
 pub(super) struct CompletionObserver {
     provider: Option<Arc<str>>,
     observe: Arc<dyn Fn(CompletedUsage) + Send + Sync>,
 }
 
+#[derive(Clone)]
+pub(super) struct InterruptedCompletionObserver {
+    provider: Option<Arc<str>>,
+    observe: Arc<dyn Fn(PartialUsage) + Send + Sync>,
+}
+
 pub(super) struct ObservedInvocation {
-    observer: CompletionObserver,
+    observer: Option<CompletionObserver>,
+    interrupted_observer: Option<InterruptedCompletionObserver>,
     started_at: SystemTime,
 }
 
@@ -38,48 +56,135 @@ impl CompletionObserver {
             observe: Arc::new(observe),
         }
     }
+}
 
-    pub(super) fn begin(&self) -> ObservedInvocation {
-        ObservedInvocation {
-            observer: self.clone(),
-            started_at: SystemTime::now(),
+impl InterruptedCompletionObserver {
+    pub(super) fn new(
+        provider: &str,
+        observe: impl Fn(PartialUsage) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            provider: bounded_attribution(provider).map(Arc::from),
+            observe: Arc::new(observe),
         }
     }
 }
 
 impl ObservedInvocation {
+    pub(super) fn begin(
+        observer: Option<CompletionObserver>,
+        interrupted_observer: Option<InterruptedCompletionObserver>,
+    ) -> Self {
+        Self {
+            observer,
+            interrupted_observer,
+            started_at: SystemTime::now(),
+        }
+    }
     pub(super) fn complete(
         self,
         response: &CompletionResponse,
         ended_at: SystemTime,
         redact: Option<&ErrorRedactor>,
     ) {
-        let accepted_model = |model: &str| {
-            bounded_attribution(model)
-                .filter(|model| redact.is_none_or(|redact| redact(model) == *model))
-                .map(str::to_owned)
+        let Some(observer) = self.observer else {
+            return;
         };
-        let model = response
-            .model()
-            .and_then(accepted_model)
-            .or_else(|| accepted_model(&response.origin.model));
-        let mut usage = response.usage;
-        usage.input_tokens = reported_input(response);
-        usage.output_tokens = reported_output(response);
-        if usage.total_tokens.is_none() {
-            usage.total_tokens = usage
-                .input_tokens
-                .zip(usage.output_tokens)
-                .and_then(|(input, output)| input.checked_add(output));
-        }
-        (self.observer.observe)(CompletedUsage {
-            provider: self.observer.provider,
+        let model = reported_model(response, redact);
+        let usage = reported_usage(response);
+        (observer.observe)(CompletedUsage {
+            provider: observer.provider,
             model,
             started_at: self.started_at,
             ended_at,
             usage,
         });
     }
+
+    pub(super) fn observes_interruption(&self) -> bool {
+        self.interrupted_observer.is_some()
+    }
+
+    pub(super) fn interrupt(
+        self,
+        response: &CompletionResponse,
+        interrupted_at: SystemTime,
+        redact: Option<&ErrorRedactor>,
+    ) {
+        let Some(observer) = self.interrupted_observer else {
+            return;
+        };
+        (observer.observe)(PartialUsage {
+            provider: observer.provider,
+            model: reported_model(response, redact),
+            started_at: self.started_at,
+            interrupted_at,
+            usage: interrupted_usage(response),
+        });
+    }
+}
+
+fn reported_model(response: &CompletionResponse, redact: Option<&ErrorRedactor>) -> Option<String> {
+    let accepted_model = |model: &str| {
+        bounded_attribution(model)
+            .filter(|model| redact.is_none_or(|redact| redact(model) == *model))
+            .map(str::to_owned)
+    };
+    response
+        .model()
+        .and_then(accepted_model)
+        .or_else(|| accepted_model(&response.origin.model))
+}
+
+fn reported_usage(response: &CompletionResponse) -> Usage {
+    let mut usage = response.usage;
+    usage.input_tokens = reported_input(response);
+    usage.output_tokens = reported_output(response);
+    if usage.total_tokens.is_none() {
+        usage.total_tokens = usage
+            .input_tokens
+            .zip(usage.output_tokens)
+            .and_then(|(input, output)| input.checked_add(output));
+    }
+    usage
+}
+
+fn interrupted_usage(response: &CompletionResponse) -> Usage {
+    if response.origin.api.as_str() != "anthropic.messages" {
+        return reported_usage(response);
+    }
+    let Some(raw) = response.raw.get("usage").filter(|usage| usage.is_object()) else {
+        return reported_usage(response);
+    };
+    let mut usage = response.usage;
+    usage.cached_input_tokens = usage
+        .cached_input_tokens
+        .or_else(|| raw.get("cache_read_input_tokens").and_then(Value::as_u64));
+    usage.cache_creation_input_tokens = usage.cache_creation_input_tokens.or_else(|| {
+        raw.get("cache_creation_input_tokens")
+            .and_then(Value::as_u64)
+    });
+    if usage.input_tokens.is_none()
+        && let Some(uncached) = raw.get("input_tokens").and_then(Value::as_u64)
+    {
+        usage.input_tokens = uncached
+            .checked_add(usage.cached_input_tokens.unwrap_or(0))
+            .and_then(|input| input.checked_add(usage.cache_creation_input_tokens.unwrap_or(0)));
+    }
+    usage.output_tokens = usage
+        .output_tokens
+        .or_else(|| raw.get("output_tokens").and_then(Value::as_u64));
+    usage.reasoning_tokens = usage.reasoning_tokens.or_else(|| {
+        raw.pointer("/output_tokens_details/thinking_tokens")
+            .and_then(Value::as_u64)
+    });
+    if usage.total_tokens.is_none() {
+        usage.total_tokens = usage
+            .input_tokens
+            .zip(usage.output_tokens)
+            .and_then(|(input, output)| input.checked_add(output));
+    }
+    usage
 }
 
 fn reported_input(response: &CompletionResponse) -> Option<u64> {

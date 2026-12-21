@@ -66,7 +66,7 @@ async fn completed_trace_query_pages_each_visible_root_once() -> TestResult<()> 
     )
     .await?;
     sqlx::query(
-        r#"UPDATE mastra_ai_spans SET "userId"='peer'
+        r#"UPDATE scarlett_ai_spans SET "userId"='peer'
            WHERE "traceId"='peer' OR ("traceId"='superseded-peer' AND "spanId"='winner')"#,
     )
     .execute(&fx.pool)
@@ -216,7 +216,7 @@ async fn completed_trace_query_fills_only_missing_previews() -> TestResult<()> {
     let fx = fixture().await?;
     let timestamp = "2026-02-10T11:00:00";
     seed(&fx, "preview", "root", timestamp, true).await?;
-    sqlx::query(r#"UPDATE mastra_ai_spans SET
+    sqlx::query(r#"UPDATE scarlett_ai_spans SET
         "inputPreview" = '   retained input   ',
         "outputPreview" = NULL,
         "errorPreview" = $2,
@@ -245,7 +245,7 @@ async fn completed_trace_query_budgets_emitted_rows_not_lookahead() -> TestResul
     let fx = fixture().await?;
     seed(&fx, "normal", "root", "2026-02-10T12:00:00", true).await?;
     seed(&fx, "large", "root", "2026-02-10T11:00:00", true).await?;
-    sqlx::query(r#"UPDATE mastra_ai_spans SET "output" = CASE WHEN "traceId" = 'normal' THEN '1.0'::jsonb ELSE to_jsonb(repeat('x', 8500000)) END, "environment" = 'local'"#)
+    sqlx::query(r#"UPDATE scarlett_ai_spans SET "output" = CASE WHEN "traceId" = 'normal' THEN '1.0'::jsonb ELSE to_jsonb(repeat('x', 8500000)) END, "environment" = 'local'"#)
         .execute(&fx.pool).await?;
     let router = router_for(&fx).await?;
     let mut plan = selection();
@@ -415,7 +415,7 @@ async fn seed_child(
     user_id: Option<&str>,
 ) -> TestResult<()> {
     sqlx::query(
-        r#"INSERT INTO mastra_ai_spans
+        r#"INSERT INTO scarlett_ai_spans
              ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId",
               model,attributes,error,"userId")
            VALUES ($1,$2,$3,'span',false,$4::text::timestamp,$5::text::timestamp,$4::text::timestamp,$6,

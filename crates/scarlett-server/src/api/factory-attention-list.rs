@@ -27,7 +27,8 @@ const SUMMARY: &str = "WITH latest AS (\
     SELECT d.id::text AS id, CASE WHEN $3 = 'failed' THEN COALESCE(d.failure_occurrence, 0)::bigint ELSE 0 END AS occurrence, \
         CASE WHEN $3 = 'failed' THEN COALESCE(d.completed_at, d.updated_at) ELSE d.updated_at END AS at \
     FROM factory_deferred_decisions d WHERE d.org_id = $1 AND d.factory_project_id = $2 AND d.status = $3 \
-    ORDER BY d.updated_at DESC, d.id DESC LIMIT 1\
+    ORDER BY date_trunc('milliseconds', CASE WHEN $3 = 'failed' THEN COALESCE(d.completed_at, d.updated_at) \
+        ELSE d.updated_at END) DESC, d.id DESC LIMIT 1\
     ), counts AS (\
     SELECT count(*) AS total FROM factory_deferred_decisions \
     WHERE org_id = $1 AND factory_project_id = $2 AND status = $3\
@@ -48,9 +49,12 @@ const PAGE: &str = "SELECT d.id::text, d.evaluation_id, d.work_item_id, d.decisi
       AND r.kind = $4 AND r.source_id = d.id::text \
       AND r.occurrence = CASE WHEN $3 = 'failed' THEN COALESCE(d.failure_occurrence, 0) ELSE 0 END \
     WHERE d.org_id = $1 AND d.factory_project_id = $2 AND d.status = $3 \
-      AND ($6::int IS NULL OR (d.updated_at, d.id) < ((TIMESTAMP 'epoch' + make_interval(days => $6) \
+      AND ($6::int IS NULL OR (date_trunc('milliseconds', CASE WHEN $3 = 'failed' \
+          THEN COALESCE(d.completed_at, d.updated_at) ELSE d.updated_at END), d.id) \
+          < ((TIMESTAMP 'epoch' + make_interval(days => $6) \
           + $7::int * INTERVAL '1 millisecond') AT TIME ZONE 'UTC', $8::uuid)) \
-    ORDER BY d.updated_at DESC, d.id DESC LIMIT $9";
+    ORDER BY date_trunc('milliseconds', CASE WHEN $3 = 'failed' THEN COALESCE(d.completed_at, d.updated_at) \
+        ELSE d.updated_at END) DESC, d.id DESC LIMIT $9";
 
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,

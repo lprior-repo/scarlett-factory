@@ -7,7 +7,7 @@ use scarlett_core::domain::{
     intake_board_migrations as factory_intake_board_migrations,
     intake_order_compare as factory_intake_order_compare,
     intake_order_input as factory_intake_order_input, js_fault as factory_js_fault,
-    mastra_api_scores_json as factory_mastra_api_scores_json, metrics as factory_metrics,
+    metrics as factory_metrics, scores_json as factory_scores_json,
     session_cards as factory_session_cards, work_item_wire as factory_work_item_wire,
 };
 use scarlett_runtime::adapters::{
@@ -19,24 +19,24 @@ use scarlett_runtime::adapters::{
     skill_overrides_write as factory_skill_overrides_write,
     source_control_settings_write as factory_source_control_settings_write,
 };
-#[path = "factory-mastra-api-auth.rs"]
-mod factory_mastra_api_auth;
-#[path = "factory-mastra-api-conversations.rs"]
-mod factory_mastra_api_conversations;
+#[path = "factory-scarlett-api-auth.rs"]
+mod factory_scarlett_api_auth;
+#[path = "factory-scarlett-api-conversations.rs"]
+mod factory_scarlett_api_conversations;
 #[cfg(test)]
-#[path = "factory-mastra-api-conversations-mounted-tests.rs"]
-mod factory_mastra_api_conversations_mounted_tests;
+#[path = "factory-scarlett-api-conversations-mounted-tests.rs"]
+mod factory_scarlett_api_conversations_mounted_tests;
 #[cfg(test)]
 #[path = "factory-mounted-contracts.rs"]
 mod factory_mounted_contracts;
 #[path = "factory-observability-analytics/mod.rs"]
 mod observability_analytics;
 
-#[path = "factory-mastra-api-responses.rs"]
-mod factory_mastra_api_responses;
+#[path = "factory-scarlett-api-responses.rs"]
+mod factory_scarlett_api_responses;
 #[cfg(test)]
-#[path = "factory-mastra-api-responses-mounted-tests.rs"]
-mod factory_mastra_api_responses_mounted_tests;
+#[path = "factory-scarlett-api-responses-mounted-tests.rs"]
+mod factory_scarlett_api_responses_mounted_tests;
 
 #[path = "factory-api-root.rs"]
 mod factory_api_root;
@@ -94,9 +94,6 @@ mod factory_card_search;
 mod factory_catalog_custom_reads;
 #[path = "factory-catalog-routes.rs"]
 mod factory_catalog_routes;
-#[path = "factory-controller-catalog-runtime.rs"]
-mod factory_controller_catalog_runtime;
-pub(crate) use factory_controller_catalog_runtime::reload_bundled_registry;
 #[path = "factory-credential-writer.rs"]
 #[allow(dead_code)]
 mod factory_credential_writer;
@@ -216,8 +213,6 @@ mod factory_integration_readiness;
 use scarlett_core::domain::js_text as factory_js_text;
 #[path = "factory-browser.rs"]
 pub(crate) mod browser;
-#[path = "factory-agent-abort.rs"]
-mod factory_agent_abort;
 #[path = "factory-agent-lifecycle-routes.rs"]
 mod factory_agent_lifecycle_routes;
 #[path = "factory-agent-lifecycle-runtime.rs"]
@@ -233,47 +228,47 @@ pub(crate) use factory_agent_queue_mounted_tests::Loopback as FleetLoopback;
 mod factory_manual_run_preflight;
 #[path = "factory-manual-run-start.rs"]
 mod factory_manual_run_start;
-#[path = "factory-mastra-api-agent-controller.rs"]
-mod factory_mastra_api_agent_controller;
-#[path = "factory-mastra-api-agent-generate.rs"]
-mod factory_mastra_api_agent_generate;
-#[path = "factory-mastra-api-agent-subscribe.rs"]
-mod factory_mastra_api_agent_subscribe;
-#[path = "factory-mastra-api-agent-voice.rs"]
-mod factory_mastra_api_agent_voice;
-#[path = "factory-mastra-api-agents.rs"]
-mod factory_mastra_api_agents;
-#[path = "factory-mastra-api-background-tasks.rs"]
-mod factory_mastra_api_background_tasks;
-#[path = "factory-mastra-api-builder.rs"]
-mod factory_mastra_api_builder;
-#[path = "factory-mastra-api-datasets.rs"]
-mod factory_mastra_api_datasets;
-pub(crate) use factory_mastra_api_datasets::managed::ManagedDatasetRuntime;
-pub(crate) use factory_mastra_api_datasets::targeted_scoring::ScoringRuntime;
-#[path = "factory-mastra-api-a2a.rs"]
-mod factory_mastra_api_a2a;
-#[path = "factory-mastra-api-gate.rs"]
-mod factory_mastra_api_gate;
-#[path = "factory-mastra-api-knowledge.rs"]
-mod factory_mastra_api_knowledge;
-#[path = "factory-mastra-api-logs.rs"]
-mod factory_mastra_api_logs;
-#[path = "factory-mastra-api-mcp.rs"]
-mod factory_mastra_api_mcp;
-#[path = "factory-mastra-api-memory.rs"]
-mod factory_mastra_api_memory;
-#[path = "factory-mastra-api-observability.rs"]
-mod factory_mastra_api_observability;
-#[path = "factory-mastra-api-observability-span-query.rs"]
-mod factory_mastra_api_observability_span_query;
+#[path = "factory-scarlett-api-agent-controller.rs"]
+mod factory_scarlett_api_agent_controller;
+#[path = "factory-scarlett-api-agent-generate.rs"]
+mod factory_scarlett_api_agent_generate;
+#[path = "factory-scarlett-api-agent-subscribe.rs"]
+mod factory_scarlett_api_agent_subscribe;
+#[path = "factory-scarlett-api-agent-voice.rs"]
+mod factory_scarlett_api_agent_voice;
+#[path = "factory-scarlett-api-agents.rs"]
+mod factory_scarlett_api_agents;
+#[path = "factory-scarlett-api-background-tasks.rs"]
+mod factory_scarlett_api_background_tasks;
+#[path = "factory-scarlett-api-builder.rs"]
+mod factory_scarlett_api_builder;
+#[path = "factory-scarlett-api-datasets.rs"]
+mod factory_scarlett_api_datasets;
+pub(crate) use factory_scarlett_api_datasets::managed::ManagedDatasetRuntime;
+pub(crate) use factory_scarlett_api_datasets::targeted_scoring::ScoringRuntime;
+#[path = "factory-scarlett-api-a2a.rs"]
+mod factory_scarlett_api_a2a;
+#[path = "factory-scarlett-api-gate.rs"]
+mod factory_scarlett_api_gate;
+#[path = "factory-scarlett-api-knowledge.rs"]
+mod factory_scarlett_api_knowledge;
+#[path = "factory-scarlett-api-logs.rs"]
+mod factory_scarlett_api_logs;
+#[path = "factory-scarlett-api-mcp.rs"]
+mod factory_scarlett_api_mcp;
+#[path = "factory-scarlett-api-memory.rs"]
+mod factory_scarlett_api_memory;
+#[path = "factory-scarlett-api-observability.rs"]
+mod factory_scarlett_api_observability;
+#[path = "factory-scarlett-api-observability-span-query.rs"]
+mod factory_scarlett_api_observability_span_query;
 #[cfg(test)]
-#[path = "factory-mastra-api-observability-span-query-tests.rs"]
-mod factory_mastra_api_observability_span_query_tests;
-#[path = "factory-mastra-api-providers.rs"]
-mod factory_mastra_api_providers;
-#[path = "factory-mastra-api-schedules.rs"]
-mod factory_mastra_api_schedules;
+#[path = "factory-scarlett-api-observability-span-query-tests.rs"]
+mod factory_scarlett_api_observability_span_query_tests;
+#[path = "factory-scarlett-api-providers.rs"]
+mod factory_scarlett_api_providers;
+#[path = "factory-scarlett-api-schedules.rs"]
+mod factory_scarlett_api_schedules;
 #[path = "factory-observability-trace-aggregate.rs"]
 mod factory_observability_trace_aggregate;
 #[path = "factory-observability-date-input.rs"]
@@ -364,50 +359,48 @@ mod observability_trace_query;
 mod observability_trace_score;
 #[path = "factory-observability-traces.rs"]
 mod observability_traces;
-pub(crate) use factory_mastra_api_schedules::{SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules};
-#[path = "factory-mastra-api-scores.rs"]
-mod factory_mastra_api_scores;
+pub(crate) use factory_scarlett_api_schedules::{SCHEDULE_DRAIN_BUDGET, ScheduleWake, run_schedules};
+#[path = "factory-scarlett-api-scores.rs"]
+mod factory_scarlett_api_scores;
 
-#[path = "factory-mastra-api-stored-agents.rs"]
-mod factory_mastra_api_stored_agents;
-#[path = "factory-mastra-api-stored-extra.rs"]
-mod factory_mastra_api_stored_extra;
-#[path = "factory-mastra-api-stored-resources.rs"]
-mod factory_mastra_api_stored_resources;
-#[path = "factory-mastra-api-tool-approval.rs"]
-mod factory_mastra_api_tool_approval;
-#[path = "factory-mastra-api-vector.rs"]
-mod factory_mastra_api_vector;
-#[path = "factory-mastra-api-vector-pg.rs"]
-pub mod factory_mastra_api_vector_pg;
+#[path = "factory-scarlett-api-stored-agents.rs"]
+mod factory_scarlett_api_stored_agents;
+#[path = "factory-scarlett-api-stored-extra.rs"]
+mod factory_scarlett_api_stored_extra;
+#[path = "factory-scarlett-api-stored-resources.rs"]
+mod factory_scarlett_api_stored_resources;
+#[path = "factory-scarlett-api-vector.rs"]
+mod factory_scarlett_api_vector;
+#[path = "factory-scarlett-api-vector-pg.rs"]
+pub mod factory_scarlett_api_vector_pg;
 #[cfg(test)]
-#[path = "factory-mastra-api-vector-pg-tests.rs"]
-mod factory_mastra_api_vector_pg_tests;
-#[path = "factory-mastra-api-workflow-resume.rs"]
-mod factory_mastra_api_workflow_resume;
-#[path = "factory-mastra-api-workflow-stream.rs"]
-mod factory_mastra_api_workflow_stream;
-#[path = "factory-mastra-api-workflows.rs"]
-mod factory_mastra_api_workflows;
-#[path = "factory-mastra-api-workspaces.rs"]
-mod factory_mastra_api_workspaces;
-#[path = "factory-mastra-model-dispatch.rs"]
-mod factory_mastra_model_dispatch;
-#[path = "factory-mastra-task-ids.rs"]
+#[path = "factory-scarlett-api-vector-pg-tests.rs"]
+mod factory_scarlett_api_vector_pg_tests;
+#[path = "factory-scarlett-api-workflow-resume.rs"]
+mod factory_scarlett_api_workflow_resume;
+#[path = "factory-scarlett-api-workflow-stream.rs"]
+mod factory_scarlett_api_workflow_stream;
+#[path = "factory-scarlett-api-workflows.rs"]
+mod factory_scarlett_api_workflows;
+#[path = "factory-scarlett-api-workspaces.rs"]
+mod factory_scarlett_api_workspaces;
+#[path = "factory-scarlett-model-dispatch.rs"]
+mod factory_scarlett_model_dispatch;
+#[path = "factory-scarlett-task-ids.rs"]
 #[allow(dead_code)]
-mod factory_mastra_task_ids;
-#[path = "factory-mastra-task-list.rs"]
+mod factory_scarlett_task_ids;
+#[path = "factory-scarlett-task-list.rs"]
 #[allow(dead_code)]
-mod factory_mastra_task_list;
-#[path = "factory-mastra-task-state.rs"]
-mod factory_mastra_task_state;
-#[path = "factory-mastra-task-store.rs"]
+mod factory_scarlett_task_list;
+#[path = "factory-scarlett-task-state.rs"]
+mod factory_scarlett_task_state;
+#[path = "factory-scarlett-task-store.rs"]
 #[allow(dead_code)]
-mod factory_mastra_task_store;
-#[path = "factory-mastra-task-tools.rs"]
-mod factory_mastra_task_tools;
-#[path = "factory-mastra-tool-input.rs"]
-mod factory_mastra_tool_input;
+mod factory_scarlett_task_store;
+#[path = "factory-scarlett-task-tools.rs"]
+mod factory_scarlett_task_tools;
+#[path = "factory-scarlett-tool-input.rs"]
+mod factory_scarlett_tool_input;
 #[path = "factory-workflow-dynamic-invoke.rs"]
 mod factory_workflow_dynamic_invoke;
 #[path = "factory-workflow-live-catalog.rs"]
@@ -463,8 +456,6 @@ mod factory_om_observe_attachments;
 mod factory_parked_approval;
 #[path = "factory-personal-models.rs"]
 mod factory_personal_models;
-#[path = "factory-platform-connect.rs"]
-mod factory_platform_connect;
 #[path = "factory-project-create.rs"]
 mod factory_project_create;
 #[path = "factory-project-delete.rs"]
@@ -569,8 +560,6 @@ mod factory_tenant_model_fallback;
 use scarlett_runtime::run_start::checkout as factory_turn_checkout;
 #[path = "factory-turn-repository.rs"]
 mod factory_turn_repository;
-#[path = "factory-web-mastra-gateway.rs"]
-mod factory_web_mastra_gateway;
 #[path = "factory-web-provider-key.rs"]
 mod factory_web_provider_key;
 #[path = "factory-web-voice.rs"]
@@ -662,7 +651,7 @@ pub(crate) use factory_catalog_routes::CustomProviders;
 pub(crate) use factory_feed_events::Feed;
 pub(crate) use factory_health::add_cors;
 pub(crate) use factory_intake_route_again::Wake as RouteAgainWake;
-pub(crate) use factory_mastra_api_background_tasks::BackgroundTaskReads;
+pub(crate) use factory_scarlett_api_background_tasks::BackgroundTaskReads;
 pub(crate) use factory_router::router;
 
 #[cfg(test)]
@@ -704,7 +693,7 @@ pub(crate) fn route_on_hono_path<B>(mut request: axum::http::Request<B>) -> axum
     let Some(normalized) = whatwg_path(raw.path()) else {
         return request;
     };
-    let routed = factory_mastra_api_stored_agents::hono_routed_path(&normalized);
+    let routed = factory_scarlett_api_stored_agents::hono_routed_path(&normalized);
     if routed == raw.path() {
         return request;
     }
@@ -763,7 +752,7 @@ pub struct ProjectReads {
     pub(crate) integrations_readiness: Arc<IntegrationReadiness>,
     pub run_slots: SlotsLedger,
     pub dispatch_limits: DispatchLimits,
-    pub vector_store: Option<Arc<factory_mastra_api_vector_pg::VectorPgStore>>,
+    pub vector_store: Option<Arc<factory_scarlett_api_vector_pg::VectorPgStore>>,
 }
 
 #[derive(serde::Deserialize)]

@@ -96,7 +96,10 @@ impl Dispatcher {
     }
 
     pub async fn run_cycle(&mut self, now_ms: i64) -> Result<CycleClaims, sqlx::Error> {
-        let in_use = self.ledger.snapshot();
+        let reservation = self.ledger.reserve_cycle(self.limits).ok_or_else(|| {
+            sqlx::Error::Protocol("could not reserve dispatcher claim slots".to_owned())
+        })?;
+        let in_use = reservation.in_use();
         let claims = if let Some(org_id) = &self.supported_org {
             claim_supported_cycle_with_limits(
                 &self.pool,
@@ -115,9 +118,9 @@ impl Dispatcher {
             .ok_or_else(|| {
                 sqlx::Error::Protocol("dispatch claims exceeded lane credit caps".to_owned())
             })?;
-        if !self.ledger.reserve_additions(additional, self.limits) {
+        if !reservation.commit(additional) {
             return Err(sqlx::Error::Protocol(
-                "could not reserve dispatcher claim slots".to_owned(),
+                "dispatch claims exceeded reserved slot capacity".to_owned(),
             ));
         }
         Ok(claims)

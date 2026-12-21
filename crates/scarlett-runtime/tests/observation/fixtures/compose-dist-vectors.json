@@ -1,5 +1,5 @@
 {
-  "source": "@mastra/memory dist src-CHDmfrJu.js: ObservationStrategy.compose (:34497) with getMaxMessageTimestamp (:33972), createObservationGroup, wrapObservations, TokenCounter.countObservations (:30046, countString :29455); buildMessageRange (:37946), messageHasVisibleContent (:37933). Extracted verbatim via acorn (dump-compose-vectors.mjs).",
+  "source": "@scarlett/memory dist src-CHDmfrJu.js: ObservationStrategy.compose (:34497) with getMaxMessageTimestamp (:33972), createObservationGroup, wrapObservations, TokenCounter.countObservations (:30046, countString :29455); buildMessageRange (:37946), messageHasVisibleContent (:37933). Extracted verbatim via acorn (dump-compose-vectors.mjs).",
   "timezone": "UTC",
   "anchorId": "anchor0000000000",
   "ranges": [

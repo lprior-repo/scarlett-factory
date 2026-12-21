@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 use sqlx::{PgPool, Row};
 use thiserror::Error;
 
-const RUNS_TABLE: &str = "\"public\".\"mastra_workflow_runs\"";
+const RUNS_TABLE: &str = "\"public\".\"scarlett_workflow_runs\"";
 
 #[derive(Debug, Error)]
 pub enum WorkflowHeaderStatusError {

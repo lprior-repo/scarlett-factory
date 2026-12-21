@@ -34,11 +34,11 @@ async fn unregistered_channel_accounts_are_independent_of_platform_credentials()
             .args(["--exact", &test, "--nocapture"])
             .env_clear()
             .env("HOME", home.path())
-            .env("MASTRA_SKIP_DOTENV", "1")
+            .env("SCARLETT_SKIP_DOTENV", "1")
             .env(CHILD_PROFILE, profile)
-            .env("MASTRA_PLATFORM_ACCESS_TOKEN", token)
-            .env("MASTRA_PLATFORM_SECRET_KEY", secret)
-            .env("MASTRA_PROJECT_ID", project)
+            .env("SCARLETT_PLATFORM_ACCESS_TOKEN", token)
+            .env("SCARLETT_PLATFORM_SECRET_KEY", secret)
+            .env("SCARLETT_PROJECT_ID", project)
             .kill_on_drop(true);
         let output = timeout(Duration::from_secs(10), command.output()).await??;
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -52,7 +52,7 @@ async fn unregistered_channel_accounts_are_independent_of_platform_credentials()
 }
 
 async fn mounted_cases(profile: &str) -> TestResult<()> {
-    let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
+    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
         "postgres://unused@127.0.0.1:1/unneeded",
     );
     let app = crate::units::test_app(storage);
@@ -86,14 +86,11 @@ async fn mounted_cases(profile: &str) -> TestResult<()> {
         assert_eq!(to_bytes(response.into_body(), 4096).await?, body);
     }
     let linear = send(&app, Method::GET, "/web/linear/status", false).await?;
-    let unconfigured = matches!(profile, "absent" | "blank");
+    assert_eq!(linear.status(), StatusCode::OK, "{profile}");
+    assert_eq!(linear.headers()[header::CONTENT_TYPE], "application/json");
     assert_eq!(
-        linear.status(),
-        if unconfigured {
-            StatusCode::OK
-        } else {
-            StatusCode::NOT_IMPLEMENTED
-        }
+        to_bytes(linear.into_body(), 4096).await?,
+        r#"{"enabled":false,"connected":false,"workspace":null,"reason":"missing_config","diagnostics":{"linearAppConfigured":false,"factoryAuthEnabled":true,"appDbConfigured":true}}"#
     );
     Ok(())
 }

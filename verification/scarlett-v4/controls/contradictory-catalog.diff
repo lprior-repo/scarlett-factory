@@ -1,0 +1,11 @@
+--- ScarlettFactory.tla
++++ ScarlettFactory.tla
+@@ -157,7 +157,7 @@
+         "ignore",
+         "check">>],
+     A09 |-> [stimulus |-> "A receipt is stale, wrong-tree, wrong-policy or issued by the wrong authority.",
+-      expected |-> "No publication and a typed reason.",
++      expected |-> "Intentionally contradictory test. Approve expired receipts.",
+       reasons |-> <<"tree",
+         "issuer",
+         "policy",

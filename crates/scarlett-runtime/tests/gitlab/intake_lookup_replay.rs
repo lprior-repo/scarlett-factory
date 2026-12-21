@@ -124,7 +124,7 @@ fn intake_lookup_matches_captured_cases() -> Result<(), Box<dyn std::error::Erro
                 .unwrap_or_default();
             assert_eq!(
                 fixture["source"],
-                "@mastra/factory/dist/integrations/gitlab/intake-lookup.js"
+                "@scarlett/factory/dist/integrations/gitlab/intake-lookup.js"
             );
             assert_eq!(fixture["runtime"], "Node v24.14.0");
             let cases = fixture["cases"].as_array().cloned().unwrap_or_default();

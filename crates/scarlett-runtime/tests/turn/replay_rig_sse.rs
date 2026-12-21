@@ -1,6 +1,8 @@
 use rig_core::providers::openai::responses_api::streaming::ResponsesEvent;
 use rig_core::wire::WireEvent;
+use scarlett_runtime::turn::responses_stream::StreamReducer;
 use scarlett_runtime::turn::rig_boundary::{decode_anthropic_sse, decode_responses_sse};
+use scarlett_runtime::turn::step_observer::NoObserver;
 
 const MESSAGES_REPLY: &str = "\
 event: message_start
@@ -109,4 +111,29 @@ fn responses_reply_decodes_text_deltas_and_stops_at_done() {
     assert_eq!(delta_text, "Hi there");
     assert!(matches!(frames.last(), Some(ResponsesEvent::Sentinel)));
     assert_eq!(frames.len(), 5);
+}
+
+#[test]
+fn done_sentinel_ignores_later_completed_frames_and_preserves_incomplete_status() {
+    const COMPLETED: &str = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_2\",\"status\":\"completed\",\"output\":[]}}\n\n";
+    const INCOMPLETE: &str = "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"resp_1\",\"status\":\"incomplete\",\"output\":[]}}\n\n";
+
+    let observer = NoObserver;
+    let mut reducer = StreamReducer::new();
+    reducer
+        .push(format!("data: [DONE]\n\n{COMPLETED}").as_bytes(), &observer)
+        .expect("valid response frames");
+    assert_eq!(reducer.finish(&observer), serde_json::json!({"output": []}));
+
+    let mut reducer = StreamReducer::new();
+    reducer
+        .push(INCOMPLETE.as_bytes(), &observer)
+        .expect("valid incomplete frame");
+    reducer
+        .push(b"data: [DONE]\n\n", &observer)
+        .expect("valid done sentinel");
+    reducer
+        .push(COMPLETED.as_bytes(), &observer)
+        .expect("later completed frame is ignored");
+    assert_eq!(reducer.finish(&observer)["status"], "incomplete");
 }

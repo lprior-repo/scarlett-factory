@@ -33,7 +33,7 @@ impl Fixture {
     }
 
     fn router(&self, enable: bool) -> Router {
-        let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
+        let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
             &self.db.url(),
         );
         self.router_with_pool(enable, storage.pool)
@@ -41,7 +41,7 @@ impl Fixture {
 
     fn router_with_pool(&self, enable: bool, pool: PgPool) -> Router {
         let mut storage =
-            crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
                 &self.db.url(),
             );
         storage.pool = pool;

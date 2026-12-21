@@ -180,7 +180,7 @@ async fn feedback_replacement_hides_foreign_scope_and_rejects_identity_change()
 #[tokio::test]
 async fn resolve_context_uses_scoped_persisted_span() -> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;
-    sqlx::query(r#"INSERT INTO mastra_ai_spans("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId",tags,metadata) VALUES('t-resolve','root','root','agent_run',false,'2026-01-01','2026-01-01',NULL,'["root-tag"]','{"span":1}'),('t-resolve','child','child','agent_run',false,'2026-01-01','2026-01-01','root','["child-tag"]','{"target":2}')"#)
+    sqlx::query(r#"INSERT INTO scarlett_ai_spans("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId",tags,metadata) VALUES('t-resolve','root','root','agent_run',false,'2026-01-01','2026-01-01',NULL,'["root-tag"]','{"span":1}'),('t-resolve','child','child','agent_run',false,'2026-01-01','2026-01-01','root','["child-tag"]','{"target":2}')"#)
         .execute(&fx.pool).await?;
     let body = json!({"contextMode":"resolve","feedback":{"feedbackId":"fb-resolve","traceId":"t-resolve","spanId":"child","feedbackType":"rating","value":1,"metadata":{"caller":3}}});
     let (status, _) = post(&fx.router, "/api/observability/feedback", body).await?;
