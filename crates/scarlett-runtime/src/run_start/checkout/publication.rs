@@ -759,8 +759,14 @@ where
     Fut: Future<Output = bool>,
 {
     if !is_candidate_target(target)
-        && (protected_target(target) != target.strip_prefix("refs/heads/")
-            || protected_expected_head.is_none())
+        && !matches!(
+            (
+                target.strip_prefix("refs/heads/"),
+                protected_target(target),
+                protected_expected_head,
+            ),
+            (Some(branch), Some(protected), Some(_)) if branch == protected
+        )
     {
         return Err(PublishError::ProtectedIntegrationRequiresReleaseOwner);
     }
@@ -837,8 +843,12 @@ where
                     } else {
                         observe_target(probe, remote, target, pinned_parent, active).await
                     };
-                    if protected && observed.as_deref().ok() == protected_candidate_commit {
-                        return Ok(());
+                    if let (true, Some(candidate), Ok(observed)) =
+                        (protected, protected_candidate_commit, &observed)
+                    {
+                        if observed == candidate {
+                            return Ok(());
+                        }
                     }
                     return match observed {
                         Ok(_) => Err(PublishError::PushFailed),
@@ -1263,27 +1273,53 @@ mod tests {
 
     #[test]
     fn automated_publication_rejects_protected_push_before_starting_git() {
-        let command = Command::new("/definitely/not/a/git/executable");
-        let probe = Command::new("/definitely/not/a/git/executable");
-        let result = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("runtime")
-            .block_on(push_verified(
-                command,
-                probe,
-                "https://example.test/repo.git",
-                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                "refs/heads/main",
-                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                None,
-                None,
-                || std::future::ready(true),
-            ));
-        assert_eq!(
-            result,
-            Err(PublishError::ProtectedIntegrationRequiresReleaseOwner)
-        );
+        let expected_head = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        for (target, protected_expected_head) in [
+            ("refs/heads/main", None),
+            ("refs/heads/not-protected", Some(expected_head)),
+            ("refs/tags/main", Some(expected_head)),
+            ("main", Some(expected_head)),
+            ("refs/heads/release/../main", Some(expected_head)),
+        ] {
+            let result = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime")
+                .block_on(push_verified(
+                    Command::new("/definitely/not/a/git/executable"),
+                    Command::new("/definitely/not/a/git/executable"),
+                    "https://example.test/repo.git",
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    target,
+                    expected_head,
+                    protected_expected_head,
+                    None,
+                    || std::future::ready(true),
+                ));
+            assert_eq!(
+                result,
+                Err(PublishError::ProtectedIntegrationRequiresReleaseOwner),
+                "{target}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_protected_probe_without_candidate_cannot_confirm_publication() {
+        let expected_head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let result = push_verified(
+            Command::new("/bin/false"),
+            Command::new("/bin/false"),
+            "origin",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "refs/heads/main",
+            expected_head,
+            Some(expected_head),
+            None,
+            || std::future::ready(true),
+        )
+        .await;
+        assert_eq!(result, Err(PublishError::RemoteProbeFailed));
     }
 
     #[tokio::test]
@@ -2115,6 +2151,158 @@ mod tests {
         ).await;
         assert_eq!(result, Err(PublishError::EffectIdentityConflict));
         assert_eq!(git_output(&bare, &["rev-parse", target])?, expected_head);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn protected_push_does_not_reconcile_without_observed_expected_candidate()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let lab = tempfile::tempdir()?;
+        let seed = lab.path().join("seed");
+        fs::create_dir(&seed)?;
+        seed_race_repo(&seed)?;
+        let expected_head = git_output(&seed, &["rev-parse", "HEAD"])?;
+        let candidate = candidate_commit(&seed, "unpublished", "@1700000005 +0000")?;
+        let bare = lab.path().join("trusted-fixture.git");
+        git_output(
+            lab.path(),
+            &[
+                "clone", "--bare", "--no-local",
+                seed.to_str().ok_or("seed path is not UTF-8")?,
+                bare.to_str().ok_or("bare path is not UTF-8")?,
+            ],
+        )?;
+        let target = "refs/heads/main";
+        git_output(&bare, &["update-ref", target, &expected_head])?;
+        let remote = bare.to_str().ok_or("bare path is not UTF-8")?;
+        for expected_candidate in [Some(candidate.as_str()), None] {
+            let mut probe = Command::new("git");
+            probe
+                .current_dir(&seed)
+                .env("GIT_ALLOW_PROTOCOL", "file")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null");
+            let result = push_verified(
+                Command::new("/bin/false"),
+                probe,
+                remote,
+                &candidate,
+                target,
+                &expected_head,
+                Some(&expected_head),
+                expected_candidate,
+                || std::future::ready(true),
+            )
+            .await;
+            assert_eq!(result, Err(PublishError::PushFailed));
+        }
+        assert_eq!(git_output(&bare, &["rev-parse", target])?, expected_head);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn protected_push_succeeds_when_git_confirms_push()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let lab = tempfile::tempdir()?;
+        let seed = lab.path().join("seed");
+        fs::create_dir(&seed)?;
+        seed_race_repo(&seed)?;
+        let expected_head = git_output(&seed, &["rev-parse", "HEAD"])?;
+        let candidate = candidate_commit(&seed, "confirmed-protected-push", "@1700000007 +0000")?;
+        let bare = lab.path().join("trusted-fixture.git");
+        git_output(
+            lab.path(),
+            &[
+                "clone", "--bare", "--no-local",
+                seed.to_str().ok_or("seed path is not UTF-8")?,
+                bare.to_str().ok_or("bare path is not UTF-8")?,
+            ],
+        )?;
+        let target = "refs/heads/main";
+        git_output(&bare, &["update-ref", target, &expected_head])?;
+        let remote = bare.to_str().ok_or("bare path is not UTF-8")?;
+        let git = || {
+            let mut command = Command::new("git");
+            command
+                .current_dir(&seed)
+                .env("GIT_ALLOW_PROTOCOL", "file")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null");
+            command
+        };
+        push_verified(
+            git(),
+            git(),
+            remote,
+            &candidate,
+            target,
+            &expected_head,
+            Some(&expected_head),
+            Some(&candidate),
+            || std::future::ready(true),
+        )
+        .await?;
+        assert_eq!(git_output(&bare, &["rev-parse", target])?, candidate);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn protected_push_without_candidate_evidence_rejects_already_published_candidate()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let lab = tempfile::tempdir()?;
+        let seed = lab.path().join("seed");
+        fs::create_dir(&seed)?;
+        seed_race_repo(&seed)?;
+        let expected_head = git_output(&seed, &["rev-parse", "HEAD"])?;
+        let candidate = candidate_commit(&seed, "already-remote", "@1700000006 +0000")?;
+        let bare = lab.path().join("trusted-fixture.git");
+        git_output(
+            lab.path(),
+            &[
+                "clone", "--bare", "--no-local",
+                seed.to_str().ok_or("seed path is not UTF-8")?,
+                bare.to_str().ok_or("bare path is not UTF-8")?,
+            ],
+        )?;
+        let target = "refs/heads/main";
+        git_output(&bare, &["update-ref", target, &expected_head])?;
+        let remote = bare.to_str().ok_or("bare path is not UTF-8")?;
+        let push_wrapper = lab.path().join("publish-then-fail");
+        fs::write(
+            &push_wrapper,
+            "#!/bin/sh\n/usr/bin/git --git-dir \"$SCARLETT_TEST_BARE_REPO\" update-ref \"$SCARLETT_TEST_TARGET\" \"$SCARLETT_TEST_CANDIDATE\" || exit $?\nexit 1\n",
+        )?;
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&push_wrapper, fs::Permissions::from_mode(0o755))?;
+        let mut push = Command::new(&push_wrapper);
+        push.env("SCARLETT_TEST_BARE_REPO", &bare);
+        push.env("SCARLETT_TEST_TARGET", target);
+        push.env("SCARLETT_TEST_CANDIDATE", &candidate);
+        let mut probe = Command::new("git");
+        probe
+            .current_dir(&seed)
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null");
+        let result = push_verified(
+            push,
+            probe,
+            remote,
+            &candidate,
+            target,
+            &expected_head,
+            Some(&expected_head),
+            None,
+            || std::future::ready(true),
+        )
+        .await;
+        assert_eq!(
+            result,
+            Err(PublishError::MovedParentAtSeal {
+                observed_parent: candidate.clone(),
+            })
+        );
+        assert_eq!(git_output(&bare, &["rev-parse", target])?, candidate);
         Ok(())
     }
 

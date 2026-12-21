@@ -553,6 +553,7 @@ fn run_worker(
         Client::builder()
             .connect_timeout(HTTP_CONNECT_TIMEOUT)
             .read_timeout(RESPONSE_READ_IDLE_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
     };
     let client = match client {

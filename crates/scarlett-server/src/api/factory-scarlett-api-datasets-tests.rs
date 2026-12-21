@@ -294,6 +294,38 @@ async fn failed_batch_delete_preserves_current_item_and_history() -> Result<(), 
 }
 
 #[tokio::test]
+async fn dataset_listing_clamps_page_size_and_preserves_invalid_query_errors()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, _) = fixture(&db).await?;
+    let list = |query: &'static str| {
+        let router = router.clone();
+        async move {
+            let request = axum::http::Request::builder()
+                .uri(format!("/api/datasets?{query}"))
+                .header("host", "localhost")
+                .body(Body::empty())?;
+            let response = router.oneshot(request).await?;
+            let status = response.status();
+            let body: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await?)?;
+            Ok::<_, Box<dyn Error>>((status, body))
+        }
+    };
+
+    let (status, minimum) = list("perPage=0").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(minimum["pagination"]["perPage"], 1);
+    let (status, maximum) = list("perPage=101").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(maximum["pagination"]["perPage"], 100);
+    let (status, malformed) = list("perPage=bad").await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(malformed["issues"][0]["field"], "perPage");
+    Ok(())
+}
+
+#[tokio::test]
 async fn versioned_item_listing_filters_snapshot_before_search_and_pagination()
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;

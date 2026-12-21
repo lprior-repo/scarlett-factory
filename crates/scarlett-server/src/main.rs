@@ -23,6 +23,7 @@ mod workflow_import_boot;
 mod boot;
 
 use std::error::Error;
+use std::future::Future;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -873,13 +874,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let mut shutdown = http_shutdown;
         drop(shutdown.wait_for(|stopped| *stopped).await);
     });
-    tokio::pin!(serving);
-    let result = tokio::select! {
-        served = &mut serving => served,
-        () = &mut signal => tokio::time::timeout(Duration::from_secs(10), &mut serving)
-            .await
-            .unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "parity listener did not drain"))),
-    };
+    let result = serve_until_shutdown(serving, signal, Duration::from_secs(10))
+    .await;
     stop.send_replace(true);
     let (
         notification_result,
@@ -915,6 +911,86 @@ async fn main() -> Result<(), Box<dyn Error>> {
     custom_provider_result??;
     dispatch_result?;
     Ok(())
+}
+
+async fn serve_until_shutdown<S, Sig>(
+    serving: S,
+    signal: Sig,
+    drain_budget: Duration,
+) -> std::io::Result<()>
+where
+    S: Future<Output = std::io::Result<()>>,
+    Sig: Future<Output = ()>,
+{
+    tokio::pin!(serving);
+    tokio::pin!(signal);
+    tokio::select! {
+        biased;
+        () = &mut signal => {
+            tokio::time::timeout(drain_budget, &mut serving)
+                .await
+                .unwrap_or_else(|_| Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "parity listener did not drain",
+                )))
+        },
+        result = &mut serving => result,
+    }
+}
+
+#[cfg(test)]
+mod serve_until_shutdown_tests {
+    use super::serve_until_shutdown;
+    use std::{io, time::Duration};
+    use tokio::sync::watch;
+
+    #[tokio::test]
+    async fn shutdown_signal_stops_workers_before_listener_drain() {
+        let (stop, mut stop_rx) = watch::channel(false);
+        let serving = async move {
+            stop_rx.changed().await.map_err(io::Error::other)?;
+            if !*stop_rx.borrow() {
+                return Err(io::Error::other("listener woke without stop signal"));
+            }
+            Ok(())
+        };
+        let signal = async move {
+            stop.send_replace(true);
+        };
+
+        let result = serve_until_shutdown(serving, signal, Duration::from_secs(1)).await;
+
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn shutdown_timeout_returns_error_after_signal() {
+        let (stop, _stop_rx) = watch::channel(false);
+        let signal = async move {
+            stop.send_replace(true);
+        };
+
+        let result = serve_until_shutdown(
+            std::future::pending::<Result<(), io::Error>>(),
+            signal,
+            Duration::ZERO,
+        )
+        .await;
+
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[tokio::test]
+    async fn listener_exit_does_not_wait_for_shutdown_signal() {
+        let result = serve_until_shutdown(
+            std::future::ready(Ok(())),
+            std::future::pending::<()>(),
+            Duration::from_secs(1),
+        )
+        .await;
+
+        assert!(result.is_ok());
+    }
 }
 
 async fn serve_health_only(address: std::net::SocketAddrV4) -> Result<(), Box<dyn Error>> {

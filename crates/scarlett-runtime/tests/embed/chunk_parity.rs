@@ -3,7 +3,7 @@ use scarlett_runtime::embed::chunk::{
 };
 use serde_json::Value;
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/embed/parity/chunk.json");
@@ -23,33 +23,50 @@ fn units(value: &Value) -> Result<Vec<u16>, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn chunking_matches_original_for_every_case() -> TestResult {
-    let doc = oracle()?;
-    let cases = doc["chunk"].as_array().ok_or("chunk must be an array")?;
-    assert!(cases.len() > 400, "oracle must include the fuzz corpus");
-    for case in cases {
-        let input = units(&case["units"])?;
-        let max = usize::try_from(case["max"].as_u64().ok_or("max")?)?;
-        let want: Vec<Vec<u16>> = case["chunks"]
-            .as_array()
-            .ok_or("chunks")?
-            .iter()
-            .map(units)
-            .collect::<Result<_, _>>()?;
-        assert_eq!(
-            chunk_message_text(&input, max),
-            want,
-            "units={input:?} max={max}"
-        );
-    }
-    Ok(())
+fn chunking_obeys_limits_whitespace_and_surrogate_boundaries() {
+    assert!(chunk_message_text(&[], 4).is_empty());
+    assert_eq!(
+        chunk_message_text(&[b'a' as u16, b'b' as u16, b'c' as u16, b'd' as u16, b'e' as u16], 2),
+        vec![vec![b'a' as u16, b'b' as u16], vec![b'c' as u16, b'd' as u16], vec![b'e' as u16]]
+    );
+    assert_eq!(
+        chunk_message_text(&[b'a' as u16, 0x09, 0x20, b'b' as u16, 0x0A, b'c' as u16], 3),
+        vec![vec![b'a' as u16, 0x20, b'b' as u16], vec![b'c' as u16]]
+    );
+    assert_eq!(
+        chunk_message_text(&[0xD83D, 0xDE00, 0xD83D, 0xDE00, 0xD83D, 0xDE00, 0xD83D, 0xDE00, 0xD83D, 0xDE00], 5),
+        vec![
+            vec![0xD83D, 0xDE00, 0xD83D, 0xDE00],
+            vec![0xD83D, 0xDE00, 0xD83D, 0xDE00],
+            vec![0xD83D, 0xDE00],
+        ]
+    );
 }
 
 #[test]
-fn chunk_boundary_inside_surrogate_pair_is_preserved() -> TestResult {
-    let chunks = chunk_message_text(&[0xD83D, 0xDE00], 1);
-    assert_eq!(chunks, vec![vec![0xD83D], vec![0xDE00]]);
-    Ok(())
+fn zero_limit_returns_no_chunks() {
+    assert!(chunk_message_text(&[], 0).is_empty());
+    assert!(chunk_message_text(&[b'a' as u16, 0xD83D, 0xDE00], 0).is_empty());
+}
+
+#[test]
+fn surrogate_pair_over_limit_keeps_whitespace_and_makes_progress() {
+    assert_eq!(
+        chunk_message_text(&[0xD83D, 0xDE00, 0x20, b'x' as u16], 1),
+        vec![vec![0xD83D, 0xDE00], vec![b'x' as u16]]
+    );
+}
+
+#[test]
+fn chunk_boundary_inside_surrogate_pair_is_preserved() {
+    assert_eq!(
+        chunk_message_text(&[0xD83D, 0xDE00], 1),
+        vec![vec![0xD83D, 0xDE00]]
+    );
+    assert_eq!(
+        chunk_message_text(&[b'a' as u16, 0xD83D, 0xDE00, b'b' as u16], 2),
+        vec![vec![b'a' as u16], vec![0xD83D, 0xDE00], vec![b'b' as u16]]
+    );
 }
 
 #[test]

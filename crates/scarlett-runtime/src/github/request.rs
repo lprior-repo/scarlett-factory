@@ -58,7 +58,7 @@ fn decode_hex(hex: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-fn verify_signature(body_text: &str, signature: &str, secret: &str) -> bool {
+fn verify_signature(raw_body: &[u8], signature: &str, secret: &str) -> bool {
     let Some(signature_hex) = signature.strip_prefix("sha256=") else {
         return false;
     };
@@ -71,7 +71,7 @@ fn verify_signature(body_text: &str, signature: &str, secret: &str) -> bool {
     let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(secret.as_bytes()) else {
         return false;
     };
-    mac.update(body_text.as_bytes());
+    mac.update(raw_body);
     mac.verify_slice(&received).is_ok()
 }
 
@@ -94,8 +94,7 @@ pub fn parse(
     let signature = normalize_header(headers.signature)
         .ok_or_else(|| rejection(401, "unauthorized", "Missing x-hub-signature-256 header"))?;
 
-    let body_text = String::from_utf8_lossy(raw_body);
-    if !verify_signature(&body_text, signature, secret) {
+    if !verify_signature(raw_body, signature, secret) {
         return Err(rejection(
             401,
             "unauthorized",
@@ -103,7 +102,11 @@ pub fn parse(
         ));
     }
 
-    let payload = match serde_json::from_str::<Value>(&body_text) {
+    let Ok(body_text) = std::str::from_utf8(raw_body) else {
+        return Err(rejection(400, "bad_request", "Malformed JSON payload"));
+    };
+
+    let payload = match serde_json::from_str::<Value>(body_text) {
         Ok(Value::Object(payload)) => payload,
         Ok(_) => {
             return Err(rejection(

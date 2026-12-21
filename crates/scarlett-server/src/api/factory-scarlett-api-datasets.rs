@@ -178,7 +178,7 @@ async fn list_datasets(pool: &PgPool, headers: &HeaderMap, query: &str) -> Respo
     let per_page = query_value(query, "perPage")
         .and_then(|value| value.parse::<i64>().ok())
         .map_or(10, |value| value)
-        .max(1);
+        .clamp(1, 100);
     let offset = page.saturating_mul(per_page);
     let result = sqlx::query_as::<_, (Value, i64)>("SELECT COALESCE(jsonb_agg((jsonb_strip_nulls(to_jsonb(d)-'createdAtZ'-'updatedAtZ') || jsonb_build_object('organizationId',d.\"organizationId\",'projectId',d.\"projectId\",'candidateKey',d.\"candidateKey\",'candidateId',d.\"candidateId\")) ORDER BY d.\"createdAt\" DESC), '[]'::jsonb), (SELECT count(*) FROM scarlett_datasets) FROM (SELECT * FROM scarlett_datasets ORDER BY \"createdAt\" DESC LIMIT $1 OFFSET $2) d")
         .bind(per_page).bind(offset).fetch_one(pool).await;

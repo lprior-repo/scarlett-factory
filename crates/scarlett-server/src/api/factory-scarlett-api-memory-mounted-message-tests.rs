@@ -944,6 +944,33 @@ async fn ordinary_existing_messages_are_saved_and_deleted()
 }
 
 #[tokio::test]
+async fn thread_listing_clamps_page_size_before_querying()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    for (query, expected) in [("perPage=0", 1), ("perPage=501", 500)] {
+        let (status, body) = join_bounded(request(
+            &fx.router,
+            Method::GET,
+            &format!("/api/memory/threads?{query}"),
+            Body::empty(),
+        ))
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{query}");
+        assert_eq!(body["perPage"], expected, "{query}");
+    }
+    let (status, body) = join_bounded(request(
+        &fx.router,
+        Method::GET,
+        "/api/memory/threads?perPage=bad",
+        Body::empty(),
+    ))
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["issues"][0]["field"], "perPage");
+    Ok(())
+}
+
+#[tokio::test]
 async fn network_thread_and_message_lifecycle_persists_through_mounted_routes()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     let fx = fixture().await?;

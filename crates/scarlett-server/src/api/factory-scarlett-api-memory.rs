@@ -158,7 +158,7 @@ async fn threads(
         Err(message) => return invalid_pagination(query, headers, message),
     };
     let per_page = match parse_number(value(query, "perPage"), 100) {
-        Ok(number) => number,
+        Ok(number) => number.clamp(1, 500),
         Err(message) => return invalid_pagination(query, headers, message),
     };
     if let Some(agent_id) = agent_id
