@@ -369,6 +369,9 @@ pub(super) fn provider(
             .to_owned();
         instructions.push_str(&format!("\n{index}. {} {args}", TOOLS[index - 1]));
     }
+    instructions.push_str(
+        "\nCopy the factory_publish message exactly as listed. Do not append a commit body, explanation, or newline. Put any summary in your final response only.",
+    );
     Ok((
         "http://127.0.0.1:11001".to_owned(),
         live_model.to_owned(),
