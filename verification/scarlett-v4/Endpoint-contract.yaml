@@ -2229,11 +2229,14 @@ contract:
   - Controller id is code
   - Loopback gate passes
   postconditions:
-  - Returns hasWorkspace and isReady when init completes
+  - Returns hasWorkspace and isReady
+  - No factory workspace binding returns false for both
+  - A binding returns hasWorkspace as true and isReady only when its absolute non-root sandbox path is a directory or does not yet exist
+  - The sandbox directory and session checkouts are not created
   - No state changes
   handler: crates/scarlett-server/src/api/factory-controller-workspace.rs:58
   classification_confidence: high
-  notes: Failure status comes from the workspace init result.
+  notes: This is controller workspace binding readiness, not session checkout readiness. An invalid or obstructed sandbox path is not ready; unexpected inspection errors return 500.
   model_properties:
   - HRefusalHasNoEffect
   - HEveryOperationServes
@@ -16542,11 +16545,10 @@ contract:
     as_built: local
     contract: local
   handler_scope: public
-  mutates: true
+  mutates: false
   idempotency: none
   effects:
-  - store_update
-  - model_inference
+  - none
   availability: always
   stream: false
   errors:
@@ -16557,15 +16559,16 @@ contract:
   - 413
   - 500
   preconditions:
-  - runId query is present
-  - Run exists and is suspended
+  - Loopback gate passes
+  - A registered code-agent input or output processor workflow and runId are supplied
   postconditions:
-  - Run continues from the named step
-  - Response returns the resumed outcome
+  - Native processors cannot suspend or resume
+  - A suspended checkpoint is rejected with 409 without mutation or model inference
+  - Unknown runs return 404
+  - Native runs in other states and imported or foreign runs under a registered workflow return 409
   handler: crates/scarlett-server/src/api/factory-legacy-api-workflows-execution.rs:622
   classification_confidence: high
-  notes: Body with forEachIndex, step, resumeData and similar fields is parsed as
-    a JSON object.
+  notes: Dynamic workflows are not mounted for resume. Builder and agent approvals and cancellations use separate routes. The shipped HTTP model retains the baseline action classification and does not verify this refusal contract.
   model_properties:
   - HRefusalHasNoEffect
   - HEveryOperationServes

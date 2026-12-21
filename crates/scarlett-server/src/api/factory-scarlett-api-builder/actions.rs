@@ -1,5 +1,5 @@
 use super::super::{
-    ProjectReads, factory_scarlett_api_stored_extra as store,
+    ProjectReads,
     factory_scarlett_api_workflow_stream as stream, factory_scarlett_api_workflows::dynamic::Services,
     factory_request_auth::resolve_request_auth, native_json,
 };
@@ -92,7 +92,6 @@ impl OwnedWriteFence {
 }
 struct Job {
     storage: ProjectReads,
-    readiness: Arc<store::Readiness>,
     headers: HeaderMap,
     extensions: Extensions,
     owner: String,
@@ -271,7 +270,6 @@ impl Job {
         let engine = Engine {
             services: Services {
                 storage: &self.storage,
-                readiness: self.readiness.clone(),
                 extensions: &self.extensions,
                 headers: &self.headers,
             },
@@ -486,7 +484,6 @@ pub(super) async fn handle(
     let (parts, _) = request.into_parts();
     let job = Job {
         storage,
-        readiness: parts.extensions.get().cloned().unwrap_or_default(),
         extensions: parts.extensions,
         headers: parts.headers,
         id: id.clone(),

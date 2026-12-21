@@ -425,6 +425,9 @@ async fn invoke_skill(
         Started::Prepared(_) => Ok(()),
         Started::Refused(reason) => Err(AttemptError::plain(reason)),
         Started::Superseded => Err(AttemptError::Superseded),
+        Started::LegacyConflict => Err(AttemptError::plain(
+            factory_manual_run_start::LEGACY_CONFLICT_MESSAGE,
+        )),
     }
 }
 

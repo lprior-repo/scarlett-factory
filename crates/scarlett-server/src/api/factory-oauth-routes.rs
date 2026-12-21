@@ -20,7 +20,7 @@ use super::factory_model_projection::get_auth_provider_id;
 use super::factory_oauth_complete;
 use super::factory_oauth_device::{self, Device, Step, number};
 use super::factory_oauth_random::{pkce, random_uuid};
-use super::factory_oauth_sessions::{self, LoginSession, NewLoginSession, Owner};
+use super::factory_oauth_sessions::{self, LoginSession, NewLoginReservation, Owner};
 use super::factory_request_auth::{RequestAuth, resolve_request_auth};
 use super::{Original, ProjectReads, native_json};
 
@@ -217,44 +217,78 @@ pub(super) async fn start(
     let credential_scope =
         (body.get("scope").and_then(Value::as_str) == Some("org")).then_some("org");
     let now = Utc::now();
-    let begun = match flow {
-        Flow::Paste => begin_paste(now),
-        Flow::Device(device) => match begin_device(device, now).await {
-            Ok(begun) => begun,
-            Err(message) => {
-                return native_json(
-                    StatusCode::BAD_GATEWAY,
-                    json!({"error": message}),
-                    &parts.headers,
-                );
-            }
-        },
-    };
     let session_id = random_uuid();
-    let created = factory_oauth_sessions::create(
+    if let Err(error) = factory_oauth_sessions::reserve(
         &storage.pool,
-        NewLoginSession {
+        NewLoginReservation {
             session_id: &session_id,
             org_id: &auth.org_id,
             user_id: &auth.user_id,
             provider: &provider,
             kind: flow.kind(),
             credential_scope,
-            pending: &begun.pending,
-            expires_at: begun.expires_at,
-            next_poll_at: begun
-                .next_poll_ms
-                .map(|ms| now + Duration::milliseconds(ms as i64)),
+            expires_at: now + Duration::milliseconds(PASTE_CODE_TTL_MS),
         },
     )
-    .await;
-    if let Err(error) = created {
-        tracing::warn!(%error, "oauth login session insert failed");
+    .await
+    {
+        tracing::warn!(%error, "oauth login session reservation failed");
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error": "Internal Server Error"}),
             &parts.headers,
         );
+    }
+    let begun = match flow {
+        Flow::Paste => Ok(begin_paste(now)),
+        Flow::Device(device) => begin_device(device, now).await,
+    };
+    let begun = match begun {
+        Ok(begun) => begun,
+        Err(message) => {
+            if let Err(error) = factory_oauth_sessions::fail_start(&storage.pool, &session_id).await
+            {
+                return internal_error(&parts.headers, error);
+            }
+            return native_json(
+                StatusCode::BAD_GATEWAY,
+                json!({"error": message}),
+                &parts.headers,
+            );
+        }
+    };
+    let next_poll_at = begun
+        .next_poll_ms
+        .map(|ms| now + Duration::milliseconds(ms as i64));
+    match factory_oauth_sessions::complete_start(
+        &storage.pool,
+        &session_id,
+        &begun.pending,
+        begun.expires_at,
+        next_poll_at,
+    )
+    .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            if let Err(error) = factory_oauth_sessions::fail_start(&storage.pool, &session_id).await
+            {
+                return internal_error(&parts.headers, error);
+            }
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error": "session_not_found"}),
+                &parts.headers,
+            );
+        }
+        Err(error) => {
+            if let Err(cleanup_error) =
+                factory_oauth_sessions::fail_start(&storage.pool, &session_id).await
+            {
+                tracing::warn!(%cleanup_error, "oauth login session reservation cleanup failed");
+            }
+            return internal_error(&parts.headers, error);
+        }
     }
     let mut response = json!({
         "sessionId": session_id,
@@ -407,54 +441,55 @@ pub(super) async fn complete(
                 );
             }
         };
-    if let Err(error) = persist_credential(
+    finish_credential(
         &storage.pool,
         &custom,
-        &auth,
-        &session,
-        &provider,
+        &claimed,
+        session_id,
         credentials,
-    )
-    .await
-    {
-        return internal_error(&parts.headers, error);
-    }
-    if let Err(error) = factory_oauth_sessions::delete(&storage.pool, session_id).await {
-        return internal_error(&parts.headers, error);
-    }
-    native_json(
-        StatusCode::OK,
-        json!({"status": "complete", "ok": true}),
         &parts.headers,
     )
+    .await
 }
 
-async fn persist_credential(
+async fn finish_credential(
     pool: &PgPool,
     custom: &CustomProviders,
-    auth: &RequestAuth,
     session: &LoginSession,
-    provider: &str,
+    session_id: &str,
     credentials: Map<String, Value>,
-) -> Result<(), factory_model_credential_write::WriteError> {
+    headers: &HeaderMap,
+) -> Response {
     let mut credential = Map::new();
     credential.insert("type".to_owned(), json!("oauth"));
     credential.extend(credentials);
-    let org_id: &str = &auth.org_id;
-    let user_id: &str = &auth.user_id;
     let tenant = Tenant {
-        org_id,
-        user_id: (session.credential_scope.as_deref() != Some("org")).then_some(user_id),
+        org_id: &session.org_id,
+        user_id: (session.credential_scope.as_deref() != Some("org"))
+            .then_some(session.user_id.as_str()),
     };
-    factory_model_credential_write::set_credential(
+    match factory_model_credential_write::finish_oauth(
         pool,
         custom.secret_key(),
         tenant,
-        get_auth_provider_id(provider),
-        "oauth",
+        get_auth_provider_id(&session.provider),
+        session_id,
         &Value::Object(credential),
     )
     .await
+    {
+        Ok(true) => native_json(
+            StatusCode::OK,
+            json!({"status": "complete", "ok": true}),
+            headers,
+        ),
+        Ok(false) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error": "session_not_found"}),
+            headers,
+        ),
+        Err(error) => internal_error(headers, error),
+    }
 }
 
 pub(super) async fn poll(
@@ -559,26 +594,15 @@ pub(super) async fn poll(
         };
     match step {
         Step::Complete(credentials) => {
-            if let Err(error) = persist_credential(
+            finish_credential(
                 &storage.pool,
                 &custom,
-                &auth,
-                &session,
-                &provider,
+                &claimed,
+                session_id,
                 credentials,
-            )
-            .await
-            {
-                return internal_error(&parts.headers, error);
-            }
-            if let Err(error) = factory_oauth_sessions::delete(&storage.pool, session_id).await {
-                return internal_error(&parts.headers, error);
-            }
-            native_json(
-                StatusCode::OK,
-                json!({"status": "complete", "ok": true}),
                 &parts.headers,
             )
+            .await
         }
         Step::Failed(error) => {
             if let Err(error) = factory_oauth_sessions::delete(&storage.pool, session_id).await {
@@ -636,11 +660,12 @@ pub(super) async fn delete_oauth(
             org_id,
             user_id: (!org_scope).then_some(user_id),
         };
-        if let Err(error) = factory_model_credential_write::remove_credential(
-            &storage.pool,
-            tenant,
-            get_auth_provider_id(&provider),
-        )
+        let auth_provider = get_auth_provider_id(&provider);
+        let alias = ["openai", "kimi-code-plan-cn"]
+            .into_iter()
+            .find(|alias| get_auth_provider_id(alias) == auth_provider);
+        if let Err(error) =
+            factory_model_credential_write::remove_oauth(&storage.pool, tenant, auth_provider, alias)
         .await
         {
             return internal_error(request.headers(), error);

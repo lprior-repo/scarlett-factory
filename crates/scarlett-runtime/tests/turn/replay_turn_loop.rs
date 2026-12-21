@@ -1,10 +1,10 @@
-use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::future::ready;
+use std::sync::Mutex;
 
 use scarlett_runtime::turn::FactoryError;
-use scarlett_runtime::turn::provider::{Provider, ProviderReply, WireRequest};
-use scarlett_runtime::turn::turn_loop::{outcome_json, run_turn};
+use scarlett_runtime::turn::provider::{AsyncProvider, ProviderReply, WireRequest};
+use scarlett_runtime::turn::turn_loop::{drive_turn, outcome_json, Unrestricted};
 use scarlett_runtime::turn::turn_registry::{Registry, TurnTools};
 use scarlett_runtime::turn::turn_tools::{Tool, ToolFuture, ToolHandler};
 use scarlett_runtime::turn::turn_wire::ModelConfig;
@@ -17,19 +17,20 @@ const CAPTURED_MAX_TOKENS: u64 = 128_000;
 
 struct ScriptedProvider {
     steps: Vec<Value>,
-    next: Cell<usize>,
-    sent: RefCell<Vec<Value>>,
+    next: Mutex<usize>,
+    sent: Mutex<Vec<Value>>,
 }
 
-impl Provider for ScriptedProvider {
-    fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
-        self.sent.borrow_mut().push(json!({
+impl AsyncProvider for ScriptedProvider {
+    async fn send(&self, request: &WireRequest) -> Result<ProviderReply, FactoryError> {
+        self.sent.lock().map_err(|_| FactoryError::new("sent lock poisoned"))?.push(json!({
             "path": request.path,
             "headers": request.headers,
             "body": request.body,
         }));
-        let index = self.next.get();
-        self.next.set(index + 1);
+        let mut next = self.next.lock().map_err(|_| FactoryError::new("script lock poisoned"))?;
+        let index = *next;
+        *next += 1;
         let step = self
             .steps
             .get(index.min(self.steps.len().saturating_sub(1)))
@@ -131,20 +132,28 @@ fn model_config(case: &Value) -> ModelConfig {
     }
 }
 
-fn replay_case(case: &Value) -> Result<(), Box<dyn Error>> {
+async fn replay_case(case: &Value) -> Result<(), Box<dyn Error>> {
     let name = case["name"].as_str().unwrap_or_default();
     let provider = ScriptedProvider {
         steps: case["input"]["script"]
             .as_array()
             .cloned()
             .unwrap_or_default(),
-        next: Cell::new(0),
-        sent: RefCell::new(Vec::new()),
+        next: Mutex::new(0),
+        sent: Mutex::new(Vec::new()),
     };
     let tools = tool_set(case)?;
     let prompt = case["input"]["prompt"].as_str().unwrap_or_default();
-    let result = run_turn(&provider, &model_config(case), prompt, &tools);
-    let sent = provider.sent.borrow().clone();
+    let result = drive_turn(
+        &provider,
+        &Unrestricted,
+        &Unrestricted,
+        &model_config(case),
+        prompt,
+        &tools,
+    )
+    .await;
+    let sent = provider.sent.lock().map_err(|_| "sent lock poisoned")?.clone();
     assert_eq!(Value::Array(sent), case["requests"], "wire requests {name}");
     check_outcome(name, &outcome_json(&result)?, &case["outcome"])
 }
@@ -160,12 +169,12 @@ fn check_outcome(name: &str, actual: &Value, expected: &Value) -> Result<(), Box
     Ok(())
 }
 
-#[test]
-fn replays_every_captured_turn() -> TestResult {
+#[tokio::test]
+async fn replays_every_captured_turn() -> TestResult {
     let cases: Vec<Value> = serde_json::from_str(FIXTURE)?;
     assert!(!cases.is_empty(), "fixture must hold cases");
     for case in &cases {
-        replay_case(case)?;
+        replay_case(case).await?;
     }
     Ok(())
 }

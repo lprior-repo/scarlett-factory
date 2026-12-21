@@ -52,6 +52,7 @@ pub struct FleetLaneConfig {
 pub struct FleetRoute {
     role: String,
     identity: ProviderIdentity,
+    provider_funding_scope: String,
     resources: ResourceCharge,
 }
 
@@ -162,6 +163,8 @@ struct RawRoute {
     role: String,
     provider: String,
     model: String,
+    #[serde(default, deserialize_with = "deserialize_provider_funding_scope")]
+    provider_funding_scope: Option<String>,
     #[serde(default, deserialize_with = "deserialize_effort")]
     effort: Option<String>,
     resources: RawResources,
@@ -172,6 +175,13 @@ struct RawRoute {
 struct RawPublication {
     target: String,
     base: String,
+}
+
+fn deserialize_provider_funding_scope<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
 }
 
 fn deserialize_effort<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
@@ -335,8 +345,12 @@ impl FleetConfig {
                         return Err(FleetConfigError::Duplicate("route role"));
                     }
                     let identity = ProviderIdentity::new(route.provider, route.model, route.effort)?;
+                    let provider_funding_scope = route.provider_funding_scope.unwrap_or_else(|| {
+                        format!("fleet:{}:{}", raw_lane.project_id, route.role)
+                    });
+                    validate_string("provider funding scope", &provider_funding_scope)?;
                     let resources = route.resources.into_charge();
-                    Ok(FleetRoute { role: route.role, identity, resources })
+                    Ok(FleetRoute { role: route.role, identity, provider_funding_scope, resources })
                 })
                 .collect::<Result<Vec<_>, FleetConfigError>>()?;
             let pressure = PressureConfig::new(
@@ -443,6 +457,7 @@ impl FleetLaneConfig {
 impl FleetRoute {
     pub fn role(&self) -> &str { &self.role }
     pub fn identity(&self) -> &ProviderIdentity { &self.identity }
+    pub fn provider_funding_scope(&self) -> &str { &self.provider_funding_scope }
     pub fn model_tier(&self) -> ModelTier { self.identity.model_tier() }
     pub fn resources(&self) -> ResourceCharge { self.resources }
 }
@@ -506,7 +521,7 @@ mod tests {
                 "workspaceRoot": root, "checkout": root, "stateFile": root.join("state.json"),
                 "gpuSlots": 2, "maxActive": 4, "maxParked": 4,
                 "pressure": {"lowDiskBytes": 100, "lowMemoryBytes": 200, "sampleIntervalSecs": 5, "maxAgeSecs": 15},
-                "routes": [{"role": "work", "provider": "ai-deals", "model": "auto",
+                "routes": [{"role": "work", "provider": "ai-deals", "model": "auto", "providerFundingScope":"billing-main",
                     "resources": {"builds": 1, "gpuSlots": 1, "memoryBytes": 1000, "diskBytes": 2000}}]
             }]
         })
@@ -554,9 +569,9 @@ mod tests {
         let path = temp.path().join("fleet.json");
         let mut value = config(&root);
         value["lanes"][0]["routes"] = json!([
-            {"role": "work", "provider": "ai-deals", "model": "auto",
+            {"role": "work", "provider": "ai-deals", "model": "auto", "providerFundingScope":"billing-main",
                 "resources": {"builds": 1, "gpuSlots": 1, "memoryBytes": 1000, "diskBytes": 2000}},
-            {"role": "review", "provider": "openai-codex", "model": "gpt-6.2-sol", "effort": "low",
+            {"role": "review", "provider": "openai-codex", "model": "gpt-6.2-sol", "effort": "low", "providerFundingScope":"billing-review",
                 "resources": {"builds": 1, "gpuSlots": 1, "memoryBytes": 1000, "diskBytes": 2000}}
         ]);
         fs::write(&path, value.to_string()).expect("config file");

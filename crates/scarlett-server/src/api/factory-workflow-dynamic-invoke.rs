@@ -4,11 +4,10 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, header},
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
 
 use super::{
     ProjectReads, factory_scarlett_api_agent_generate, factory_scarlett_api_agents,
-    factory_scarlett_api_stored_extra, factory_scarlett_api_workflows::dynamic::Services,
+    factory_scarlett_api_workflows::dynamic::Services,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -113,7 +112,6 @@ pub(super) fn invoke_agent<'a>(
 
 pub(super) fn invoke_tool<'a>(
     storage: &'a ProjectReads,
-    readiness: Arc<factory_scarlett_api_stored_extra::Readiness>,
     tool_id: &'a str,
     input: &'a Value,
     headers: &'a HeaderMap,
@@ -127,7 +125,6 @@ pub(super) fn invoke_tool<'a>(
         )?;
         let response = factory_scarlett_api_agents::execute_tool(
             Extension(storage.clone()),
-            Extension(readiness),
             Path(tool_id.to_owned()),
             request,
         )

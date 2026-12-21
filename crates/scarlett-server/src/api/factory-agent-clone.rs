@@ -1,6 +1,6 @@
 use super::super::{factory_scarlett_api_agents, factory_request_gate};
 use super::{
-    ProjectReads, Readiness, ensure_tables, get_resolved, invalid_issues, mutations, read_body,
+    ProjectReads, get_resolved, invalid_issues, mutations, read_body,
     readable, received, response, snapshot_config_issues,
 };
 use axum::{
@@ -13,7 +13,6 @@ use serde_json::{Map, Value, json};
 pub(in crate::units) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     Extension(models): Extension<std::sync::Arc<super::models::Selections>>,
-    Extension(readiness): Extension<std::sync::Arc<Readiness>>,
     Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
@@ -32,7 +31,7 @@ pub(in crate::units) async fn handle(
     if !issues.is_empty() {
         return invalid_issues(issues, &headers);
     }
-    let mut source = match clone_source(&storage.pool, &readiness, &agent_id).await {
+    let mut source = match clone_source(&storage.pool, &agent_id).await {
         Ok(Some(agent)) => agent,
         Ok(None) => {
             return response(
@@ -68,10 +67,8 @@ pub(in crate::units) async fn handle(
 
 async fn clone_source(
     pool: &sqlx::PgPool,
-    readiness: &Readiness,
     id: &str,
 ) -> Result<Option<Value>, sqlx::Error> {
-    ensure_tables(pool, readiness).await?;
     if let Some(agent) = factory_scarlett_api_agents::rendered_agent("agentDetails", id) {
         return Ok(Some(agent));
     }

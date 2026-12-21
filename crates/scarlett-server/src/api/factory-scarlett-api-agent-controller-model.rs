@@ -211,10 +211,7 @@ mod tests {
         storage.integrations = &["github"];
         crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
         crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
-        crate::units::factory_custom_provider_readiness::ensure_schemas(
-            &mut *storage.pool.acquire().await?,
-        )
-        .await?;
+        crate::units::factory_custom_provider_readiness::ensure_schema(&storage.pool).await?;
         sqlx::raw_sql(&format!(
             r#"
             INSERT INTO factory_projects (id,org_id,created_by,name,model_scope,created_at,updated_at)

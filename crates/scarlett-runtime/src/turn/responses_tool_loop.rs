@@ -165,7 +165,10 @@ async fn run_response_rounds<
         rest: Vec::new(),
         _future: std::marker::PhantomData,
     };
-    round_driver::drive(&mut rounds, MAX_STEPS).await?;
+    let outcome = round_driver::drive(&mut rounds, MAX_STEPS).await?;
+    match outcome {
+        round_driver::DriveOutcome::Stopped(()) | round_driver::DriveOutcome::LimitReached => {}
+    }
     let ResponseRounds { head, rest, .. } = rounds;
     let head =
         head.ok_or_else(|| Error::Step(FactoryError::new("provider loop produced no steps")))?;
@@ -184,7 +187,7 @@ where
     fn round(
         &mut self,
         index: usize,
-    ) -> impl Future<Output = Result<RoundControl<Self::Output>, Self::Error>> {
+    ) -> impl Future<Output = Result<RoundControl<Self::Output>, Self::Error>> + Send {
         response_round(self, index)
     }
 }

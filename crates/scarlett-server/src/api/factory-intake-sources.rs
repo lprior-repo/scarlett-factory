@@ -3,9 +3,7 @@ use std::collections::HashSet;
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgExecutor, PgPool};
 
-use super::factory_intake_init::{
-    ensure_intake_ready, run_serializable, selection_enabled, selection_source_ids, unsupported,
-};
+use super::factory_intake_init::{run_serializable, selection_enabled, selection_source_ids, unsupported};
 
 const SEED_GITHUB_MIGRATION: &str = "seed_github_issue_sources_from_linked_repositories";
 const SELECT_VANTA_MIGRATION: &str = "select_vanta_vulnerabilities_where_sync_was_on";
@@ -35,12 +33,6 @@ WHERE i.integration_id = 'github' AND i.external_id = $1 \
 ORDER BY i.ctid, r.ctid, pr.ctid";
 
 pub(crate) async fn run_boot_source_migrations(pool: &PgPool) {
-    if let Err(error) = ensure_intake_ready(pool).await {
-        eprintln!(
-            "[factory] storage domain \"intake\" failed to initialize; features that use it stay unavailable until it does: {error}"
-        );
-        return;
-    }
     if let Err(error) = seed_github_issue_sources(pool).await {
         eprintln!(
             "[factory] Failed to select linked GitHub repositories for issue intake; retrying next boot: {error}"

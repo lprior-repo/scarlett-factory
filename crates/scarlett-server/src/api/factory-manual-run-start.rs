@@ -161,14 +161,19 @@ pub(super) enum Started {
     Prepared(Value),
     Refused(String),
     Superseded,
+    LegacyConflict,
 }
 
 pub(super) const SUPERSEDED_MESSAGE: &str =
     "Factory run binding was superseded before preparation.";
 
+pub(super) const LEGACY_CONFLICT_MESSAGE: &str =
+    "This run-start key predates durable receipts and cannot be replayed safely.";
+
 enum Rejection {
     Refused(String),
     Superseded,
+    LegacyConflict,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -181,32 +186,6 @@ pub(super) enum StartError {
     DecisionLeaseLost,
     #[error("Factory kickoff registration commit failed: {0}")]
     Commit(#[source] sqlx::Error),
-}
-
-async fn ensure_replay_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    sqlx::query(
-        "SELECT pg_advisory_xact_lock(hashtextextended('factory_manual_run_replay_schema', 0))",
-    )
-    .execute(&mut *tx)
-    .await?;
-    let columns: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM pg_attribute \
-         WHERE attrelid = to_regclass('factory_pending_starts') \
-           AND attname IN ('request_fingerprint', 'prepared_response') AND NOT attisdropped",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    if columns != 2 {
-        sqlx::query(
-            "ALTER TABLE factory_pending_starts \
-             ADD COLUMN IF NOT EXISTS request_fingerprint text, \
-             ADD COLUMN IF NOT EXISTS prepared_response jsonb",
-        )
-        .execute(&mut *tx)
-        .await?;
-    }
-    tx.commit().await
 }
 
 pub(super) async fn start(
@@ -224,7 +203,6 @@ pub(super) async fn start(
         )));
     }
     let pool = &storage.pool;
-    ensure_replay_schema(pool).await?;
     let scope = session_scope(pool, request.project).await?;
     let stored = accepted.card.stored.as_ref();
     let item_metadata = match stored {
@@ -273,6 +251,7 @@ pub(super) async fn start(
             Ok(_) => {}
             Err(Rejection::Refused(message)) => return Ok(Started::Refused(message)),
             Err(Rejection::Superseded) => return Ok(Started::Superseded),
+            Err(Rejection::LegacyConflict) => return Ok(Started::LegacyConflict),
         }
     }
 
@@ -347,6 +326,7 @@ pub(super) async fn start(
         Ok(prepared) => prepared,
         Err(Rejection::Refused(message)) => return Ok(Started::Refused(message)),
         Err(Rejection::Superseded) => return Ok(Started::Superseded),
+        Err(Rejection::LegacyConflict) => return Ok(Started::LegacyConflict),
     };
     if !prepared.replayed {
         feed.touch(request.project);
@@ -719,6 +699,9 @@ async fn pending_start_replay(
     let Some((binding_id, prior_message, prior_fingerprint, prior_response)) = prior else {
         return Ok(Ok(None));
     };
+    if fingerprint.is_some() && (prior_fingerprint.is_none() || prior_response.is_none()) {
+        return Ok(Err(Rejection::LegacyConflict));
+    }
     if prior_message.as_deref() != request.message
         || request
             .expected_binding
@@ -911,9 +894,12 @@ async fn prepare(
     sqlx::query(
         "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id, \
              kickoff_key, message, status, attempts, available_at, lease_owner, lease_expires_at, \
-             created_at, updated_at, request_fingerprint, prepared_response) \
+             created_at, updated_at, request_fingerprint, prepared_response,
+             work_item_generation, observed_parent, attempt_ordinal) \
          VALUES (gen_random_uuid(), $1, $2, $3, $4, $5::text, \
-             CASE WHEN $5 IS NULL THEN 'sent' ELSE 'pending' END, 0, $6, NULL, NULL, $6, $6, $7, $8)",
+             CASE WHEN $5 IS NULL THEN 'sent' ELSE 'pending' END, 0, $6, NULL, NULL, $6, $6, $7, $8,
+             CASE WHEN $5 IS NULL THEN NULL ELSE 1 END,
+             NULL, NULL)",
     )
     .bind(LOCAL)
     .bind(project)

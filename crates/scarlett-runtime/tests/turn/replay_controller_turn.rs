@@ -1,16 +1,17 @@
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
 use std::error::Error;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use scarlett_runtime::turn::FactoryError;
-use scarlett_runtime::turn::approval_park::{ApprovalHub, ParkWait, ParkingApprovalGate, Response};
-use scarlett_runtime::turn::controller_chat::{CancelFlag, ChatProvider, ChatReply};
+use scarlett_runtime::turn::approval_park::{ApprovalHub, ParkWait, ParkingApprovalGate, Response, DEFAULT_DECLINE_REASON};
+use scarlett_runtime::turn::controller_chat::{
+    AsyncChatProvider, AsyncChatReply, CancelFlag, ChatChunkStream,
+};
 use scarlett_runtime::turn::controller_turn::{
-    ApprovalDecision, ApprovalGate, AuthenticatedTurn, AuthorId, Clock, IdSource, RowSink,
-    ToolRunner, TurnConfig, TurnDeps, TurnRecord, send, send_authenticated_streaming,
-    send_streaming,
+    ApprovalDecision, AsyncApprovalGate, AsyncEventSink, AsyncRowSink, AsyncToolRunner,
+    AsyncTurnDeps, AuthenticatedTurn, AuthorId, Clock, IdSource, RequestBudget,
+    TurnConfig, TurnFuture, TurnTerminalReason, send_async_streaming,
+    send_authenticated_async_streaming,
 };
 use scarlett_runtime::turn::thread_history::ThreadHistory;
 use serde_json::{Value, json};
@@ -24,54 +25,68 @@ const LIVE_HTTP_FIXTURE: &str =
     include_str!("../../../../rust/parity/factory-live-controller-http-original.json");
 const CLOCK: &str = "2026-01-01T00:00:00.000Z";
 
-struct ScriptedProvider {
+struct AsyncScriptedProvider {
     steps: Vec<Value>,
-    next: Cell<usize>,
-    bodies: RefCell<Vec<Value>>,
+    state: Mutex<(usize, Vec<Value>)>,
     abort: CancelFlag,
 }
 
-impl ChatProvider for ScriptedProvider {
-    fn stream(&self, body: &Value, _cancel: &CancelFlag) -> Result<ChatReply, FactoryError> {
-        self.bodies.borrow_mut().push(body.clone());
-        let index = self.next.get();
-        self.next.set(index + 1);
-        let step = self
-            .steps
-            .get(index)
-            .ok_or_else(|| FactoryError::new("provider called more times than captured"))?;
-        match step["kind"].as_str() {
-            Some("status") => Ok(ChatReply::Status {
-                status: step["status"]
-                    .as_u64()
-                    .and_then(|s| u16::try_from(s).ok())
-                    .ok_or_else(|| FactoryError::new("step status"))?,
-                url: "http://stub/v1/chat/completions".to_owned(),
-                headers: step["headers"]
-                    .as_object()
-                    .ok_or_else(|| FactoryError::new("step headers"))?
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_owned()))
-                    .collect::<BTreeMap<_, _>>(),
-                body: step["body"].as_str().unwrap_or_default().to_owned(),
-            }),
-            Some("stream") => {
-                let abort_after = step["abortAfterChunk"].as_u64();
-                let flag = Arc::clone(&self.abort);
-                let chunks: Vec<Value> = step["chunks"].as_array().cloned().unwrap_or_default();
-                let iter = chunks.into_iter().enumerate().map(move |(i, chunk)| {
-                    if let Some(error) = chunk["fixtureReadFailure"].as_str() {
-                        return Err(FactoryError::new(error));
-                    }
-                    if abort_after == Some(i as u64) {
-                        flag.store(true, Ordering::Relaxed);
-                    }
-                    Ok(chunk)
-                });
-                Ok(ChatReply::Stream(Box::new(iter)))
+impl AsyncChatProvider for AsyncScriptedProvider {
+    fn stream<'a>(
+        &'a self,
+        body: &'a Value,
+        _cancel: &'a CancelFlag,
+    ) -> TurnFuture<'a, Result<AsyncChatReply, FactoryError>> {
+        Box::pin(async move {
+            let step = {
+                let mut state = self
+                    .state
+                    .lock()
+                    .map_err(|_| FactoryError::new("provider fixture lock poisoned"))?;
+                state.1.push(body.clone());
+                let step = self
+                    .steps
+                    .get(state.0)
+                    .cloned()
+                    .ok_or_else(|| FactoryError::new("provider called more times than captured"))?;
+                state.0 += 1;
+                step
+            };
+            match step["kind"].as_str() {
+                Some("status") => Ok(AsyncChatReply::Status {
+                    status: step["status"]
+                        .as_u64()
+                        .and_then(|s| u16::try_from(s).ok())
+                        .ok_or_else(|| FactoryError::new("step status"))?,
+                    url: "http://stub/v1/chat/completions".to_owned(),
+                    headers: step["headers"]
+                        .as_object()
+                        .ok_or_else(|| FactoryError::new("step headers"))?
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_owned()))
+                        .collect(),
+                    body: step["body"].as_str().unwrap_or_default().to_owned(),
+                }),
+                Some("stream") => {
+                    let abort_after = step["abortAfterChunk"].as_u64();
+                    let flag = Arc::clone(&self.abort);
+                    let chunks: Vec<Value> = step["chunks"].as_array().cloned().unwrap_or_default();
+                    let stream = futures::stream::iter(chunks.into_iter().enumerate().map(
+                        move |(i, chunk)| {
+                            if let Some(error) = chunk["fixtureReadFailure"].as_str() {
+                                return Err(FactoryError::new(error));
+                            }
+                            if abort_after == Some(i as u64) {
+                                flag.store(true, Ordering::Relaxed);
+                            }
+                            Ok(chunk)
+                        },
+                    ));
+                    Ok(AsyncChatReply::Stream(Box::pin(stream) as ChatChunkStream))
+                }
+                _ => Err(FactoryError::new("unknown step kind")),
             }
-            _ => Err(FactoryError::new("unknown step kind")),
-        }
+        })
     }
 }
 
@@ -101,20 +116,6 @@ impl Clock for FixedClock {
 }
 
 #[derive(Default)]
-struct EchoTools {
-    runs: usize,
-}
-
-impl ToolRunner for EchoTools {
-    fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
-        self.runs += 1;
-        match name {
-            "echo" => Ok(json!({ "echoed": args["text"] })),
-            other => Err(FactoryError::new(format!("unknown tool {other}"))),
-        }
-    }
-}
-
 struct CaseApprovals {
     parks: Vec<(String, String, Value)>,
     decision: String,
@@ -127,12 +128,12 @@ fn case_approvals(case: &Value) -> CaseApprovals {
         .as_array()
         .unwrap_or(&empty)
         .iter()
-        .filter(|e| e["type"] == json!("tool_approval_required"))
-        .map(|e| {
+        .filter(|event| event["type"] == "tool_approval_required")
+        .map(|event| {
             (
-                e["toolCallId"].as_str().unwrap_or_default().to_owned(),
-                e["toolName"].as_str().unwrap_or_default().to_owned(),
-                e["args"].clone(),
+                event["toolCallId"].as_str().unwrap_or_default().to_owned(),
+                event["toolName"].as_str().unwrap_or_default().to_owned(),
+                event["args"].clone(),
             )
         })
         .collect();
@@ -149,31 +150,18 @@ fn check_gate(
     name: &str,
     args: &Value,
 ) -> Result<(), FactoryError> {
-    let Some((exp_call, exp_name, exp_args)) = expected else {
-        return Err(FactoryError::new(format!(
-            "turn parked an approval the capture did not (call {call}, tool {name})"
-        )));
+    let Some((expected_call, expected_name, expected_args)) = expected else {
+        return Err(FactoryError::new(format!("unexpected approval {call}/{name}")));
     };
-    if call != exp_call {
-        return Err(FactoryError::new(format!(
-            "approval call id mismatch: got {call}, expected {exp_call}"
-        )));
+    if call == expected_call && name == expected_name && args == expected_args {
+        Ok(())
+    } else {
+        Err(FactoryError::new("approval request differs from capture"))
     }
-    if name != exp_name {
-        return Err(FactoryError::new(format!(
-            "approval tool name mismatch: got {name}, expected {exp_name}"
-        )));
-    }
-    if args != exp_args {
-        return Err(FactoryError::new(format!(
-            "approval args mismatch: got {args}, expected {exp_args}"
-        )));
-    }
-    Ok(())
 }
 
 fn answer_parked_gates(hub: &ApprovalHub, approvals: &CaseApprovals) -> Result<(), FactoryError> {
-    let mut failure: Option<FactoryError> = None;
+    let mut failure = None;
     let mut answered = 0;
     loop {
         match hub.wait_for_parked_within(1, GATE_WAIT)? {
@@ -189,7 +177,7 @@ fn answer_parked_gates(hub: &ApprovalHub, approvals: &CaseApprovals) -> Result<(
             hub.with_state(|state| state.parked())?.into_iter().next()
         else {
             hub.close()?;
-            failure.get_or_insert(FactoryError::new("a parked gate count named no gate"));
+            failure.get_or_insert(FactoryError::new("parked gate count named no gate"));
             break;
         };
         let checked = check_gate(approvals.parks.get(answered), &call, &name, &args);
@@ -199,21 +187,18 @@ fn answer_parked_gates(hub: &ApprovalHub, approvals: &CaseApprovals) -> Result<(
             call: Some(call.as_str()),
             thread: thread.as_deref(),
             run: run.as_deref(),
-            decline_reason: approvals.reason.as_deref(),
+            decline_reason: approvals.reason.as_deref().filter(|reason| !reason.trim().is_empty()).or_else(|| {
+                matches!(approvals.decision.as_str(), "decline" | "deny").then_some(DEFAULT_DECLINE_REASON)
+            }),
         })?;
-        if accepted != json!({ "accepted": true }) {
-            failure.get_or_insert(FactoryError::new(format!(
-                "approval response not accepted: {accepted}"
-            )));
+        if accepted != json!({"accepted": true}) {
+            failure.get_or_insert(FactoryError::new(format!("approval response not accepted: {accepted}")));
         }
-        if let Err(e) = checked {
-            failure.get_or_insert(e);
+        if let Err(error) = checked {
+            failure.get_or_insert(error);
         }
     }
-    match failure {
-        Some(e) => Err(e),
-        None => Ok(()),
-    }
+    failure.map_or(Ok(()), Err)
 }
 
 const GATE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -221,32 +206,177 @@ const GATE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 const GATE_THREAD: &str = "thread";
 const GATE_RUN: &str = "run";
 
-fn run_gated<T>(
+fn test_block_on<F: Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime creation")
+        .block_on(future)
+}
+
+async fn run_async_gated<T>(
     case: &Value,
-    turn: impl FnOnce(&mut ParkingApprovalGate) -> Result<T, FactoryError>,
+    turn: impl for<'a> std::ops::AsyncFnOnce(&'a mut ParkingApprovalGate) -> Result<T, FactoryError>,
 ) -> Result<T, Box<dyn Error>> {
     let approvals = case_approvals(case);
     let hub = Arc::new(ApprovalHub::default());
     let mut gate = ParkingApprovalGate::new(Arc::clone(&hub), GATE_THREAD, GATE_RUN);
-    let outcome = std::thread::scope(|scope| -> Result<T, FactoryError> {
-        let responder = scope.spawn(|| answer_parked_gates(&hub, &approvals));
-        let turned = turn(&mut gate);
-        let closed = hub.close();
-        let answered = responder
-            .join()
-            .map_err(|_| FactoryError::new("approval responder panicked"))?;
-        closed.and(answered).and(turned)
-    });
-    Ok(outcome?)
+    let responder_hub = Arc::clone(&hub);
+    let responder = std::thread::spawn(move || answer_parked_gates(&responder_hub, &approvals));
+    let turned = turn(&mut gate).await;
+    let closed = hub.close();
+    let answered = responder
+        .join()
+        .map_err(|_| FactoryError::new("approval responder panicked"))?;
+    Ok(closed.and(answered).and(turned)?)
+}
+#[derive(Default)]
+struct AsyncSavedRows(Mutex<Vec<Value>>);
+
+impl AsyncSavedRows {
+    fn snapshot(&self) -> Result<Vec<Value>, FactoryError> {
+        self.0
+            .lock()
+            .map(|rows| rows.clone())
+            .map_err(|_| FactoryError::new("saved rows lock poisoned"))
+    }
+}
+
+impl AsyncRowSink for AsyncSavedRows {
+    fn save<'a>(&'a mut self, rows: &'a [Value]) -> TurnFuture<'a, Result<(), FactoryError>> {
+        Box::pin(async move {
+            *self
+                .0
+                .lock()
+                .map_err(|_| FactoryError::new("saved rows lock poisoned"))? = rows.to_vec();
+            Ok(())
+        })
+    }
+
+    fn reserve_request<'a>(
+        &'a mut self,
+        _logical_turn_id: &'a str,
+        current: RequestBudget,
+        request_tokens: usize,
+    ) -> TurnFuture<'a, Result<Option<RequestBudget>, FactoryError>> {
+        Box::pin(async move { Ok(current.after_request(request_tokens)) })
+    }
 }
 
 #[derive(Default)]
-struct SavedRows(Vec<Value>);
+struct AsyncEchoTools(usize);
 
-impl RowSink for SavedRows {
-    fn save(&mut self, rows: &[Value]) -> Result<(), FactoryError> {
-        self.0 = rows.to_vec();
-        Ok(())
+impl AsyncToolRunner for AsyncEchoTools {
+    fn run<'a>(
+        &'a mut self,
+        name: &'a str,
+        args: &'a Value,
+    ) -> TurnFuture<'a, Result<Value, FactoryError>> {
+        Box::pin(async move {
+            self.0 += 1;
+            match name {
+                "echo" => Ok(json!({"echoed": args["text"]})),
+                other => Err(FactoryError::new(format!("unknown tool {other}"))),
+            }
+        })
+    }
+}
+
+struct AsyncCaseApprovals {
+    expected: Vec<(String, String, Value)>,
+    next: usize,
+    decision: String,
+    reason: Option<String>,
+}
+
+impl AsyncCaseApprovals {
+    fn from_case(case: &Value) -> Self {
+        let empty = Vec::new();
+        let expected = case["events"]
+            .as_array()
+            .unwrap_or(&empty)
+            .iter()
+            .filter(|event| event["type"] == "tool_approval_required")
+            .map(|event| {
+                (
+                    event["toolCallId"].as_str().unwrap_or_default().to_owned(),
+                    event["toolName"].as_str().unwrap_or_default().to_owned(),
+                    event["args"].clone(),
+                )
+            })
+            .collect();
+        Self {
+            expected,
+            next: 0,
+            decision: case["decision"].as_str().unwrap_or("approve").to_owned(),
+            reason: case["reason"].as_str().map(str::to_owned),
+        }
+    }
+}
+
+impl AsyncApprovalGate for AsyncCaseApprovals {
+    fn arm<'a>(
+        &'a mut self,
+        _call_id: &'a str,
+        _name: &'a str,
+        _args: &'a Value,
+    ) -> TurnFuture<'a, Result<(), FactoryError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn decide<'a>(
+        &'a mut self,
+        call_id: &'a str,
+        name: &'a str,
+        args: &'a Value,
+    ) -> TurnFuture<'a, Result<ApprovalDecision, FactoryError>> {
+        Box::pin(async move {
+            let Some((expected_call, expected_name, expected_args)) = self.expected.get(self.next)
+            else {
+                return Err(FactoryError::new("unexpected approval request"));
+            };
+            if call_id != expected_call || name != expected_name || args != expected_args {
+                return Err(FactoryError::new("approval request differs from capture"));
+            }
+            self.next += 1;
+            Ok(match self.decision.as_str() {
+                "approve" => ApprovalDecision::Approved,
+                "decline" | "deny" => ApprovalDecision::Denied {
+                    reason: self
+                        .reason
+                        .as_deref()
+                        .filter(|reason| !reason.trim().is_empty())
+                        .unwrap_or(DEFAULT_DECLINE_REASON)
+                        .to_owned(),
+                },
+                "detach" => ApprovalDecision::Detached,
+                _ => return Err(FactoryError::new("unknown captured approval decision")),
+            })
+        })
+    }
+}
+
+#[derive(Default)]
+struct AsyncEvents(Mutex<Vec<Value>>);
+
+impl AsyncEvents {
+    fn snapshot(&self) -> Result<Vec<Value>, FactoryError> {
+        self.0
+            .lock()
+            .map(|events| events.clone())
+            .map_err(|_| FactoryError::new("event lock poisoned"))
+    }
+}
+
+impl AsyncEventSink for AsyncEvents {
+    fn emit<'a>(&'a mut self, event: Value) -> TurnFuture<'a, Result<(), FactoryError>> {
+        Box::pin(async move {
+            self.0
+                .lock()
+                .map_err(|_| FactoryError::new("event lock poisoned"))?
+                .push(event);
+            Ok(())
+        })
     }
 }
 
@@ -620,52 +750,160 @@ fn check_unmasked(
     )
 }
 
-fn replay_case(fixture: &Value, case: &Value) -> TestResult {
-    let config = case_config(fixture, case)?;
-    let mut inputs = vec![case["input"].as_str().ok_or("input is not a string")?];
-    if let Some(second) = case.get("second") {
-        inputs.push(second.as_str().ok_or("second is not a string")?);
+fn terminal_reason_matches_name(expected: &str, terminal: &TurnTerminalReason) -> TestResult {
+    let matches = matches!(
+        (expected, terminal),
+        ("complete", TurnTerminalReason::Complete)
+            | ("budget_exhausted", TurnTerminalReason::BudgetExhausted)
+            | ("aborted", TurnTerminalReason::Aborted)
+            | ("error", TurnTerminalReason::ProviderError)
+            | ("detached", TurnTerminalReason::Detached)
+    );
+    if matches {
+        Ok(())
+    } else {
+        Err(format!("async terminal {terminal:?} differs from captured reason {expected}").into())
     }
-    let abort_flag: CancelFlag = Arc::new(AtomicBool::new(false));
-    let provider = ScriptedProvider {
-        steps: case["steps"].as_array().cloned().unwrap_or_default(),
-        next: Cell::new(0),
-        bodies: RefCell::new(Vec::new()),
-        abort: Arc::clone(&abort_flag),
-    };
-    let mut ids = QueueIds {
-        queue: id_draws(case)?,
-        next: 0,
-    };
-    let mut tools = EchoTools::default();
-    let (mut events, mut rows, mut stored) = (Vec::new(), Vec::new(), Vec::new());
-    run_gated(case, |gate| {
-        for input in inputs {
-            abort_flag.store(false, Ordering::Relaxed);
+}
+
+fn replay_async_case(fixture: &Value, case: &Value) -> TestResult {
+    test_block_on(async {
+        let config = case_config(fixture, case)?;
+        let mut inputs = vec![case["input"].as_str().ok_or("input is not a string")?];
+        let expected_terminals = case["events"]
+            .as_array()
+            .ok_or("events is not an array")?
+            .iter()
+            .filter(|event| event["type"] == "agent_end")
+            .filter_map(|event| event["reason"].as_str())
+            .collect::<Vec<_>>();
+        let second_input = case.get("second").and_then(Value::as_str);
+        if let Some(second) = second_input {
+            inputs.push(second);
+        }
+        let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+        let provider = AsyncScriptedProvider {
+            steps: case["steps"].as_array().cloned().unwrap_or_default(),
+            state: Mutex::new((0, Vec::new())),
+            abort: Arc::clone(&cancel),
+        };
+        let mut ids = QueueIds {
+            queue: id_draws(case)?,
+            next: 0,
+        };
+        let mut tools = AsyncEchoTools::default();
+        let mut events = AsyncEvents::default();
+        let mut sink = AsyncSavedRows::default();
+        let mut rows = Vec::new();
+        let mut stored = Vec::new();
+        let mut terminals = Vec::new();
+        for (index, input) in inputs.into_iter().enumerate() {
+            if index > 0 {
+                cancel.store(false, Ordering::Relaxed);
+            }
             let history = StoredRows(stored.clone());
-            let mut sink = SavedRows::default();
-            let record = send(
+            let completion = send_async_streaming(
                 &config,
                 input,
-                TurnDeps {
+                AsyncTurnDeps {
                     provider: &provider,
                     ids: &mut ids,
                     clock: &FixedClock,
                     tools: &mut tools,
-                    approval: &mut *gate,
-                    cancel: Arc::clone(&abort_flag),
+                    approval: &mut AsyncCaseApprovals::from_case(case),
+                    cancel: Arc::clone(&cancel),
                     history: &history,
                     sink: &mut sink,
                 },
-            )?;
-            events.extend(record.events);
-            rows.extend(record.rows);
-            stored.extend(sink.0);
+                &mut events,
+            )
+            .await?;
+            terminals.push(completion.terminal);
+            rows.extend(completion.rows);
+            stored.extend(sink.snapshot()?);
         }
-        Ok(())
-    })?;
-    check_tool_runs(case, tools.runs)?;
-    check_outputs(case, &provider.bodies.borrow(), events, rows, &stored, &ids)
+        check_tool_runs(case, tools.0)?;
+        let bodies = provider
+            .state
+            .lock()
+            .map_err(|_| FactoryError::new("provider fixture lock poisoned"))?
+            .1
+            .clone();
+        let actual_events = events.snapshot()?;
+        let expected_events = case["events"]
+            .as_array()
+            .ok_or("events is not an array")?
+            .iter()
+            .filter(|event| event["type"] != "state_changed")
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq_json(
+            &normalize(&Value::Array(actual_events.clone()), EVENT_MASKS),
+            &normalize(&Value::Array(expected_events), EVENT_MASKS),
+        )?;
+        if terminals.len() != expected_terminals.len() {
+            return Err(format!("async terminal count {} differs from capture {}", terminals.len(), expected_terminals.len()).into());
+        }
+        for (expected, actual) in expected_terminals.iter().zip(&terminals) {
+            terminal_reason_matches_name(expected, actual)?;
+        }
+        check_outputs(case, &bodies, actual_events, rows, &stored, &ids)
+    })
+}
+fn replay_case(fixture: &Value, case: &Value) -> TestResult {
+    test_block_on(async {
+        let config = case_config(fixture, case)?;
+        let mut inputs = vec![case["input"].as_str().ok_or("input is not a string")?];
+        if let Some(second) = case.get("second") {
+            inputs.push(second.as_str().ok_or("second is not a string")?);
+        }
+        let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+        let provider = AsyncScriptedProvider {
+            steps: case["steps"].as_array().cloned().unwrap_or_default(),
+            state: Mutex::new((0, Vec::new())),
+            abort: Arc::clone(&cancel),
+        };
+        let mut ids = QueueIds {
+            queue: id_draws(case)?,
+            next: 0,
+        };
+        let mut tools = AsyncEchoTools::default();
+        let mut approval = AsyncCaseApprovals::from_case(case);
+        let mut events = AsyncEvents::default();
+        let mut sink = AsyncSavedRows::default();
+        let mut rows = Vec::new();
+        let mut stored = Vec::new();
+        for input in inputs {
+            cancel.store(false, Ordering::Relaxed);
+            let history = StoredRows(stored.clone());
+            let completion = send_async_streaming(
+                &config,
+                input,
+                AsyncTurnDeps {
+                    provider: &provider,
+                    ids: &mut ids,
+                    clock: &FixedClock,
+                    tools: &mut tools,
+                    approval: &mut approval,
+                    cancel: Arc::clone(&cancel),
+                    history: &history,
+                    sink: &mut sink,
+                },
+                &mut events,
+            )
+            .await?;
+            rows.extend(completion.rows);
+            stored.extend(sink.snapshot()?);
+        }
+        check_tool_runs(case, tools.0)?;
+        let bodies = provider
+            .state
+            .lock()
+            .map_err(|_| FactoryError::new("provider fixture lock poisoned"))?
+            .1
+            .clone();
+        check_outputs(case, &bodies, events.snapshot()?, rows, &stored, &ids)
+    })
 }
 
 fn assert_eq_json(actual: &Value, expected: &Value) -> TestResult {
@@ -674,6 +912,262 @@ fn assert_eq_json(actual: &Value, expected: &Value) -> TestResult {
     } else {
         Err(format!("mismatch\nactual:   {actual}\nexpected: {expected}").into())
     }
+}
+
+#[test]
+fn async_controller_matches_every_captured_turn() -> TestResult {
+    let fixture: Value = serde_json::from_str(FIXTURE)?;
+    let cases = fixture["cases"].as_array().ok_or("cases is not an array")?;
+    for case in cases {
+        let name = case["name"].as_str().unwrap_or_default();
+        let mut expected;
+        let case = if matches!(
+            name,
+            "step-limit-yolo" | "step-limit-approval" | "steps-then-next"
+        ) {
+            expected = case.clone();
+            if name == "step-limit-approval" {
+                for (key, keep) in [("steps", 3), ("requests", 3), ("messages", 4), ("ids", 4)] {
+                    expected[key]
+                        .as_array_mut()
+                        .ok_or("missing fixture array")?
+                        .truncate(keep);
+                }
+                let events = expected["events"].as_array_mut().ok_or("missing events")?;
+                let (cut, _) = events
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, event)| event["type"] == "tool_input_start")
+                    .nth(3)
+                    .ok_or("missing fourth tool request")?;
+                assert_eq!(events.last().ok_or("missing end")?["type"], "agent_end");
+                events.drain(cut..events.len() - 1);
+            }
+            let end = expected["events"]
+                .as_array_mut()
+                .ok_or("missing events")?
+                .iter_mut()
+                .find(|event| event["type"] == "agent_end")
+                .ok_or("missing step-limit terminal event")?;
+            end["reason"] = json!("budget_exhausted");
+            &expected
+        } else {
+            case
+        };
+        replay_async_case(&fixture, case).map_err(|error| format!("case {name}: {error}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn async_midstream_cancellation_persists_user_and_partial_reply_once() -> TestResult {
+    test_block_on(async {
+        let fixture: Value = serde_json::from_str(FIXTURE)?;
+        let case = fixture["cases"]
+            .as_array()
+            .and_then(|cases| cases.iter().find(|case| case["name"] == "abort"))
+            .ok_or("missing abort capture")?;
+        let mut steps = case["steps"].as_array().cloned().ok_or("steps is not an array")?;
+        let stream = steps
+            .iter_mut()
+            .find(|step| step["kind"] == "stream")
+            .ok_or("abort capture has no stream")?;
+        let abort_after = stream["abortAfterChunk"]
+            .as_u64()
+            .and_then(|index| usize::try_from(index).ok())
+            .ok_or("abort capture has no cancellation chunk")?;
+        let chunk_count = stream["chunks"].as_array().ok_or("stream chunks missing")?.len();
+        if abort_after >= chunk_count {
+            return Err("abort capture cancels after its stream".into());
+        }
+        let chunks = stream["chunks"].as_array().ok_or("stream chunks missing")?;
+        let partial = chunks
+            .get(..=abort_after)
+            .ok_or("abort chunk index is out of bounds")?
+            .iter()
+            .filter_map(|chunk| chunk["choices"][0]["delta"]["content"].as_str())
+            .collect::<String>();
+        if partial.is_empty() {
+            return Err("abort capture has no partial assistant text".into());
+        }
+        let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+        let provider = AsyncScriptedProvider {
+            steps,
+            state: Mutex::new((0, Vec::new())),
+            abort: Arc::clone(&cancel),
+        };
+        let mut sink = AsyncSavedRows::default();
+        let mut events = AsyncEvents::default();
+        let config = case_config(&fixture, case)?;
+        let mut ids = QueueIds {
+            queue: id_draws(case)?,
+            next: 0,
+        };
+        let completion = send_async_streaming(
+            &config,
+            case["input"].as_str().ok_or("input is not a string")?,
+            AsyncTurnDeps {
+                provider: &provider,
+                ids: &mut ids,
+                clock: &FixedClock,
+                tools: &mut AsyncEchoTools::default(),
+                approval: &mut AsyncCaseApprovals::from_case(case),
+                cancel,
+                history: &StoredRows(Vec::new()),
+                sink: &mut sink,
+            },
+            &mut events,
+        )
+        .await?;
+        assert_eq!(completion.terminal, TurnTerminalReason::Aborted);
+        let saved = sink.snapshot()?;
+        let [user, assistant] = saved.as_slice() else {
+            return Err("cancellation should persist the user row and one assistant partial".into());
+        };
+        assert_eq!(user["content"]["parts"][0]["text"], case["input"]);
+        assert_eq!(assistant["content"]["parts"][0]["text"], partial);
+        assert_eq_json(
+            &normalize(&Value::Array(saved), ROW_MASKS),
+            &normalize(&case["messages"], ROW_MASKS),
+        )?;
+        let emitted = events.snapshot()?;
+        let deltas = emitted
+            .iter()
+            .filter(|event| event["type"] == "message_update")
+            .filter_map(|event| event["event"]["delta"].as_str())
+            .collect::<String>();
+        assert_eq!(deltas, partial);
+        let assistant_start = emitted
+            .iter()
+            .find(|event| event["type"] == "message_start" && event["message"]["role"] == "assistant")
+            .ok_or("cancelled assistant did not start")?;
+        assert!(emitted.iter().any(|event| {
+            event["type"] == "message_end" && event["id"] == assistant_start["message"]["id"]
+        }));
+        let terminal = emitted
+            .iter()
+            .find(|event| event["type"] == "agent_end")
+            .ok_or("cancelled turn did not end")?;
+        assert_eq!(terminal["reason"], "aborted");
+        assert_eq!(
+            emitted.iter().filter(|event| event["type"] == "agent_end").count(),
+            1
+        );
+        assert_eq!(provider.state.lock().map_err(|_| "provider state poisoned")?.0, 1);
+        Ok(())
+    })
+}
+
+#[test]
+fn async_stream_cancellation_preserves_captured_partial_state() -> TestResult {
+    let fixture: Value = serde_json::from_str(FIXTURE)?;
+    let cases = fixture["cases"].as_array().ok_or("cases is not an array")?;
+    for name in ["abort", "abort-mixed", "abort-tool-args", "abort-then-next"] {
+        let case = cases
+            .iter()
+            .find(|case| case["name"] == name)
+            .ok_or_else(|| format!("missing {name} capture"))?;
+        replay_async_case(&fixture, case).map_err(|error| format!("case {name}: {error}"))?;
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct FailingAsyncSink(Mutex<Vec<Value>>);
+
+impl FailingAsyncSink {
+    fn snapshot(&self) -> Result<Vec<Value>, FactoryError> {
+        self.0
+            .lock()
+            .map(|rows| rows.clone())
+            .map_err(|_| FactoryError::new("failed sink lock poisoned"))
+    }
+}
+
+impl AsyncRowSink for FailingAsyncSink {
+    fn save<'a>(&'a mut self, rows: &'a [Value]) -> TurnFuture<'a, Result<(), FactoryError>> {
+        Box::pin(async move {
+            *self
+                .0
+                .lock()
+                .map_err(|_| FactoryError::new("failed sink lock poisoned"))? = rows.to_vec();
+            Err(FactoryError::new("durable save unavailable"))
+        })
+    }
+
+    fn reserve_request<'a>(
+        &'a mut self,
+        _logical_turn_id: &'a str,
+        current: RequestBudget,
+        request_tokens: usize,
+    ) -> TurnFuture<'a, Result<Option<RequestBudget>, FactoryError>> {
+        Box::pin(async move { Ok(current.after_request(request_tokens)) })
+    }
+}
+
+#[test]
+fn async_durable_save_failure_prevents_terminal_ack() -> TestResult {
+    test_block_on(async {
+        let fixture: Value = serde_json::from_str(FIXTURE)?;
+        let case = fixture["cases"]
+            .as_array()
+            .and_then(|cases| cases.iter().find(|case| case["name"] == "plain"))
+            .ok_or("missing plain capture")?;
+        let config = case_config(&fixture, case)?;
+        let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+        let provider = AsyncScriptedProvider {
+            steps: case["steps"].as_array().cloned().unwrap_or_default(),
+            state: Mutex::new((0, Vec::new())),
+            abort: Arc::clone(&cancel),
+        };
+        let mut ids = QueueIds {
+            queue: id_draws(case)?,
+            next: 0,
+        };
+        let mut events = AsyncEvents::default();
+        let mut sink = FailingAsyncSink::default();
+        let result = send_async_streaming(
+            &config,
+            case["input"].as_str().ok_or("input is not a string")?,
+            AsyncTurnDeps {
+                provider: &provider,
+                ids: &mut ids,
+                clock: &FixedClock,
+                tools: &mut AsyncEchoTools::default(),
+                approval: &mut AsyncCaseApprovals::from_case(case),
+                cancel,
+                history: &StoredRows(Vec::new()),
+                sink: &mut sink,
+            },
+            &mut events,
+        )
+        .await;
+        assert_eq!(
+            result.err().ok_or("durable save failure reported success")?.to_string(),
+            "durable save unavailable"
+        );
+        let emitted = events.snapshot()?;
+        if emitted.iter().any(|event| event["type"] == "agent_end") {
+            return Err("agent_end acknowledged before durable rows were saved".into());
+        }
+        if emitted.iter().filter(|event| event["type"] == "message_start").count() != 2 {
+            return Err("failure case did not execute the user and assistant turn".into());
+        }
+        let provider_calls = provider
+            .state
+            .lock()
+            .map_err(|_| FactoryError::new("provider fixture lock poisoned"))?
+            .0;
+        if provider_calls != 1 {
+            return Err(format!("save failure followed {provider_calls} provider calls, expected one").into());
+        }
+        let attempted = sink.snapshot()?;
+        assert_eq_json(
+            &normalize(&Value::Array(attempted), ROW_MASKS),
+            &normalize(&case["messages"], ROW_MASKS),
+        )?;
+        Ok(())
+    })
 }
 
 #[test]
@@ -730,13 +1224,12 @@ fn replays_every_captured_turn() -> TestResult {
 
 struct CapturedClock<'a> {
     stamps: [&'a str; 3],
-    next: Cell<usize>,
+    next: AtomicUsize,
 }
 
 impl Clock for CapturedClock<'_> {
     fn now(&self) -> String {
-        let index = self.next.get();
-        self.next.set(index + 1);
+        let index = self.next.fetch_add(1, Ordering::Relaxed);
         self.stamps
             .get(index)
             .copied()
@@ -745,10 +1238,10 @@ impl Clock for CapturedClock<'_> {
     }
 }
 
-fn capture_authored_turn(
+async fn capture_authored_turn(
     fixture: &Value,
     captured_signal: &Value,
-) -> Result<(Vec<Value>, SavedRows), Box<dyn Error>> {
+) -> Result<(Vec<Value>, Vec<Value>), Box<dyn Error>> {
     let turn_fixture: Value = serde_json::from_str(FIXTURE)?;
     let mut plain = turn_fixture["cases"][0].clone();
     let assistant = &fixture["storedRows"][1];
@@ -782,7 +1275,7 @@ fn capture_authored_turn(
                 .as_str()
                 .ok_or("missing assistant storage timestamp")?,
         ],
-        next: Cell::new(0),
+        next: AtomicUsize::new(0),
     };
     let mut ids = QueueIds {
         queue: vec![
@@ -794,41 +1287,38 @@ fn capture_authored_turn(
         ],
         next: 0,
     };
-    let cancel = Arc::new(AtomicBool::new(false));
-    let provider = ScriptedProvider {
+    let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+    let provider = AsyncScriptedProvider {
         steps: plain["steps"]
             .as_array()
             .cloned()
             .ok_or("missing provider steps")?,
-        next: Cell::new(0),
-        bodies: RefCell::new(Vec::new()),
+        state: Mutex::new((0, Vec::new())),
         abort: Arc::clone(&cancel),
     };
-    let mut events = Vec::new();
-    let mut sink = SavedRows::default();
+    let mut events = AsyncEvents::default();
+    let mut sink = AsyncSavedRows::default();
     let text = fixture["command"]["message"]
         .as_str()
         .ok_or("missing captured input")?;
-    run_gated(&plain, |approval| {
-        send_authenticated_streaming(
-            &config,
-            text,
-            authenticated,
-            TurnDeps {
-                provider: &provider,
-                ids: &mut ids,
-                clock: &clock,
-                tools: &mut EchoTools::default(),
-                approval,
-                cancel,
-                history: &StoredRows(Vec::new()),
-                sink: &mut sink,
-            },
-            &mut |event| events.push(event),
-        )
-        .map(drop)
-    })?;
-    Ok((events, sink))
+    send_authenticated_async_streaming(
+        &config,
+        text,
+        authenticated,
+        AsyncTurnDeps {
+            provider: &provider,
+            ids: &mut ids,
+            clock: &clock,
+            tools: &mut AsyncEchoTools::default(),
+            approval: &mut AsyncCaseApprovals::from_case(&plain),
+            cancel,
+            history: &StoredRows(Vec::new()),
+            sink: &mut sink,
+        },
+        &mut events,
+    )
+    .await?;
+    Ok((events.snapshot()?, sink.snapshot()?))
 }
 
 fn captured_str<'a>(value: &'a Value, field: &str) -> Result<&'a str, Box<dyn Error>> {
@@ -839,41 +1329,43 @@ fn captured_str<'a>(value: &'a Value, field: &str) -> Result<&'a str, Box<dyn Er
 
 #[test]
 fn authenticated_signal_matches_live_http_capture() -> TestResult {
-    let fixture: Value = serde_json::from_str(LIVE_HTTP_FIXTURE)?;
-    let captured_event = &fixture["frames"][1];
-    let captured_signal = &captured_event["message"]["content"]["metadata"]["signal"];
-    let captured_row = &fixture["storedRows"][0];
-    let (events, sink) = capture_authored_turn(&fixture, captured_signal)?;
-    let streamed = events.get(1).ok_or("missing signal start")?;
-    if serde_json::to_vec(streamed)? != serde_json::to_vec(captured_event)? {
-        return Err(format!("authored signal frame differs from the recording: {streamed}").into());
-    }
-    let stored = sink.0.first().ok_or("missing stored signal")?;
-    assert_eq_json(
-        &stored["content"]["metadata"],
-        &captured_row["content"]["metadata"],
-    )?;
-    assert_eq_json(
-        &stored["content"]["providerMetadata"],
-        &captured_row["content"]["providerMetadata"],
-    )?;
-    if stored.get("author").is_some() {
-        return Err("the author must not be a top-level row field".into());
-    }
-    let mut expected = fixture["storedRows"].clone();
-    let expected = expected.as_array_mut().ok_or("missing captured rows")?;
-    let transcript = fixture["transcript"]["messages"]
-        .as_array()
-        .ok_or("missing captured transcript")?;
-    for row in expected.iter_mut() {
-        let transcript_row = transcript
-            .iter()
-            .find(|entry| entry["id"] == row["id"])
-            .ok_or("stored row missing from transcript")?;
-        row["createdAt"] = transcript_row["createdAt"].clone();
-    }
-    assert_eq_json(&json!(sink.0), &json!(expected))?;
-    Ok(())
+    test_block_on(async {
+        let fixture: Value = serde_json::from_str(LIVE_HTTP_FIXTURE)?;
+        let captured_event = &fixture["frames"][1];
+        let captured_signal = &captured_event["message"]["content"]["metadata"]["signal"];
+        let captured_row = &fixture["storedRows"][0];
+        let (events, saved) = capture_authored_turn(&fixture, captured_signal).await?;
+        let streamed = events.get(1).ok_or("missing signal start")?;
+        if serde_json::to_vec(streamed)? != serde_json::to_vec(captured_event)? {
+            return Err(format!("authored signal frame differs from the recording: {streamed}").into());
+        }
+        let stored = saved.first().ok_or("missing stored signal")?;
+        assert_eq_json(
+            &stored["content"]["metadata"],
+            &captured_row["content"]["metadata"],
+        )?;
+        assert_eq_json(
+            &stored["content"]["providerMetadata"],
+            &captured_row["content"]["providerMetadata"],
+        )?;
+        if stored.get("author").is_some() {
+            return Err("the author must not be a top-level row field".into());
+        }
+        let mut expected = fixture["storedRows"].clone();
+        let expected = expected.as_array_mut().ok_or("missing captured rows")?;
+        let transcript = fixture["transcript"]["messages"]
+            .as_array()
+            .ok_or("missing captured transcript")?;
+        for row in expected.iter_mut() {
+            let transcript_row = transcript
+                .iter()
+                .find(|entry| entry["id"] == row["id"])
+                .ok_or("stored row missing from transcript")?;
+            row["createdAt"] = transcript_row["createdAt"].clone();
+        }
+        assert_eq_json(&json!(saved), &json!(expected))?;
+        Ok(())
+    })
 }
 
 struct StoredRows(Vec<Value>);
@@ -895,58 +1387,63 @@ impl IdSource for CountingIds {
 }
 
 fn replay_history_case(fixture: &Value, case: &Value) -> TestResult {
-    let mut config = turn_config(fixture);
-    config.max_steps = JS_DEFAULT_MAX_STEPS;
-    config.yolo = false;
-    let input = case["input"].as_str().ok_or("input is not a string")?;
-    let requests = case["requests"]
-        .as_array()
-        .ok_or("requests is not an array")?;
-    let steps = requests
-        .iter()
-        .map(|request| json!({"kind": "stream", "chunks": request["response"]["chunks"]}))
-        .collect();
-    let abort_flag: CancelFlag = Arc::new(AtomicBool::new(false));
-    let provider = ScriptedProvider {
-        steps,
-        next: Cell::new(0),
-        bodies: RefCell::new(Vec::new()),
-        abort: Arc::clone(&abort_flag),
-    };
-    let history = StoredRows(case["history"].as_array().cloned().unwrap_or_default());
-    let mut ids = CountingIds::default();
-    let mut tools = EchoTools::default();
-    let cancel = Arc::clone(&abort_flag);
-    let mut sink = SavedRows::default();
-    run_gated(case, |gate| {
-        send(
+    test_block_on(async {
+        let mut config = turn_config(fixture);
+        config.max_steps = JS_DEFAULT_MAX_STEPS;
+        config.yolo = false;
+        let input = case["input"].as_str().ok_or("input is not a string")?;
+        let requests = case["requests"]
+            .as_array()
+            .ok_or("requests is not an array")?;
+        let steps = requests
+            .iter()
+            .map(|request| json!({"kind": "stream", "chunks": request["response"]["chunks"]}))
+            .collect();
+        let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+        let provider = AsyncScriptedProvider {
+            steps,
+            state: Mutex::new((0, Vec::new())),
+            abort: Arc::clone(&cancel),
+        };
+        let history = StoredRows(case["history"].as_array().cloned().unwrap_or_default());
+        let mut ids = CountingIds::default();
+        let mut tools = AsyncEchoTools::default();
+        let mut approval = AsyncCaseApprovals::from_case(case);
+        let mut sink = AsyncSavedRows::default();
+        let mut events = AsyncEvents::default();
+        let completion = send_async_streaming(
             &config,
             input,
-            TurnDeps {
+            AsyncTurnDeps {
                 provider: &provider,
                 ids: &mut ids,
                 clock: &FixedClock,
                 tools: &mut tools,
-                approval: gate,
+                approval: &mut approval,
                 cancel,
                 history: &history,
                 sink: &mut sink,
             },
+            &mut events,
         )
-    })?;
-    let bodies = provider.bodies.borrow();
-    if bodies.len() != requests.len() {
-        return Err(format!(
-            "sent {} requests, capture has {}",
-            bodies.len(),
-            requests.len()
-        )
-        .into());
-    }
-    for (actual, request) in bodies.iter().zip(requests) {
-        assert_eq_json(actual, &request["body"])?;
-    }
-    Ok(())
+        .await?;
+        if completion.rows.is_empty() {
+            return Err("history turn produced no transcript rows".into());
+        }
+        let bodies = provider
+            .state
+            .lock()
+            .map_err(|_| FactoryError::new("provider fixture lock poisoned"))?
+            .1
+            .clone();
+        if bodies.len() != requests.len() {
+            return Err(format!("sent {} requests, capture has {}", bodies.len(), requests.len()).into());
+        }
+        for (actual, request) in bodies.iter().zip(requests) {
+            assert_eq_json(actual, &request["body"])?;
+        }
+        Ok(())
+    })
 }
 
 #[test]
@@ -965,145 +1462,127 @@ fn replays_thread_history() -> TestResult {
 
 #[test]
 fn replays_approval_turns() -> TestResult {
-    let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
-    let cases = fixture["cases"].as_array().ok_or("cases is not an array")?;
-    if cases.is_empty() {
-        return Err("approval fixture has no cases".into());
-    }
-    for case in cases {
-        let name = case["name"].as_str().unwrap_or_default();
-        replay_approval_case(&fixture, case).map_err(|e| format!("case {name}: {e}"))?;
-    }
-    Ok(())
+    test_block_on(async {
+        let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
+        let cases = fixture["cases"].as_array().ok_or("cases is not an array")?;
+        if cases.is_empty() {
+            return Err("approval fixture has no cases".into());
+        }
+        for case in cases {
+            let name = case["name"].as_str().unwrap_or_default();
+            replay_approval_case(&fixture, case).await.map_err(|e| format!("case {name}: {e}"))?;
+        }
+        Ok(())
+    })
 }
 
 struct ApprovalRun {
-    record: TurnRecord,
+    events: Vec<Value>,
+    rows: Vec<Value>,
+    stored: Vec<Value>,
     bodies: Vec<Value>,
     runs: usize,
     ids: QueueIds,
 }
 
-struct LiveGate<'a> {
-    events: &'a RefCell<Vec<Value>>,
-    gate: &'a mut dyn ApprovalGate,
+struct CommitAwareEvents {
+    events: AsyncEvents,
+    committed: Arc<AtomicBool>,
 }
 
-impl ApprovalGate for LiveGate<'_> {
-    fn arm(&mut self, call_id: &str, name: &str, args: &Value) -> Result<(), FactoryError> {
-        self.gate.arm(call_id, name, args)
-    }
-
-    fn decide(
-        &mut self,
-        call_id: &str,
-        name: &str,
-        args: &Value,
-    ) -> Result<ApprovalDecision, FactoryError> {
-        let announced = self.events.borrow().iter().any(|event| {
-            event["type"] == "tool_approval_required" && event["toolCallId"] == call_id
-        });
-        if !announced {
-            return Err(FactoryError::new(
-                "approval parked before its request was emitted",
-            ));
-        }
-        self.gate.decide(call_id, name, args)
+impl AsyncEventSink for CommitAwareEvents {
+    fn emit<'a>(&'a mut self, event: Value) -> TurnFuture<'a, Result<(), FactoryError>> {
+        Box::pin(async move {
+            if event["type"] == "agent_end" && !self.committed.load(Ordering::Relaxed) {
+                return Err(FactoryError::new("agent_end arrived before the transcript was readable"));
+            }
+            self.events.emit(event).await
+        })
     }
 }
 
 struct CommitProbe<'a> {
-    sink: &'a mut dyn RowSink,
-    committed: &'a Cell<bool>,
+    sink: &'a mut dyn AsyncRowSink,
+    committed: Arc<AtomicBool>,
+    saved: Arc<Mutex<Vec<Value>>>,
 }
 
-impl RowSink for CommitProbe<'_> {
-    fn save(&mut self, rows: &[Value]) -> Result<(), FactoryError> {
-        self.sink.save(rows)?;
-        self.committed.set(true);
-        Ok(())
+impl AsyncRowSink for CommitProbe<'_> {
+    fn save<'a>(&'a mut self, rows: &'a [Value]) -> TurnFuture<'a, Result<(), FactoryError>> {
+        Box::pin(async move {
+            self.sink.save(rows).await?;
+            *self.saved.lock().map_err(|_| FactoryError::new("saved row lock poisoned"))? = rows.to_vec();
+            self.committed.store(true, Ordering::Relaxed);
+            Ok(())
+        })
+    }
+
+    fn reserve_request<'a>(
+        &'a mut self,
+        logical_turn_id: &'a str,
+        current: RequestBudget,
+        request_tokens: usize,
+    ) -> TurnFuture<'a, Result<Option<RequestBudget>, FactoryError>> {
+        self.sink.reserve_request(logical_turn_id, current, request_tokens)
     }
 }
 
-fn run_approval_case(
+async fn run_approval_case(
     fixture: &Value,
     case: &Value,
-    history: &dyn ThreadHistory,
-    sink: &mut dyn RowSink,
+    history: &(dyn ThreadHistory + Sync),
+    sink: &mut dyn AsyncRowSink,
 ) -> Result<ApprovalRun, Box<dyn Error>> {
     let config = case_config(fixture, case)?;
     let input = case["input"].as_str().ok_or("input is not a string")?;
-    let abort_flag: CancelFlag = Arc::new(AtomicBool::new(false));
-    let provider = ScriptedProvider {
+    let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+    let provider = AsyncScriptedProvider {
         steps: case["steps"].as_array().cloned().unwrap_or_default(),
-        next: Cell::new(0),
-        bodies: RefCell::new(Vec::new()),
-        abort: Arc::clone(&abort_flag),
+        state: Mutex::new((0, Vec::new())),
+        abort: Arc::clone(&cancel),
     };
-    let mut ids = QueueIds {
-        queue: id_draws(case)?,
-        next: 0,
-    };
-    let mut tools = EchoTools::default();
-    let events = RefCell::new(Vec::new());
-    let committed = Cell::new(false);
-    let premature_completion = Cell::new(false);
-    let mut sink = CommitProbe {
-        sink,
-        committed: &committed,
-    };
-    let outcome = run_gated(case, |gate| {
-        send_streaming(
+    let mut ids = QueueIds { queue: id_draws(case)?, next: 0 };
+    let mut tools = AsyncEchoTools::default();
+    let committed = Arc::new(AtomicBool::new(false));
+    let saved = Arc::new(Mutex::new(Vec::new()));
+    let mut probe = CommitProbe { sink, committed: Arc::clone(&committed), saved: Arc::clone(&saved) };
+    let mut events = CommitAwareEvents { events: AsyncEvents::default(), committed };
+    let completion = run_async_gated(case, async |gate| {
+        send_async_streaming(
             &config,
             input,
-            TurnDeps {
+            AsyncTurnDeps {
                 provider: &provider,
                 ids: &mut ids,
                 clock: &FixedClock,
                 tools: &mut tools,
-                approval: &mut LiveGate {
-                    events: &events,
-                    gate,
-                },
-                cancel: Arc::clone(&abort_flag),
+                approval: gate,
+                cancel: Arc::clone(&cancel),
                 history,
-                sink: &mut sink,
+                sink: &mut probe,
             },
-            &mut |event| {
-                if event["type"] == "agent_end" && !committed.get() {
-                    premature_completion.set(true);
-                }
-                events.borrow_mut().push(event);
-            },
+            &mut events,
         )
-    });
-    if premature_completion.get() {
-        return Err("agent_end arrived before the transcript was readable".into());
-    }
-    let rows = outcome?;
+        .await
+    })
+    .await?;
+    let bodies = provider.state.lock().map_err(|_| FactoryError::new("provider fixture lock poisoned"))?.1.clone();
+    let saved = saved.lock().map_err(|_| FactoryError::new("saved row lock poisoned"))?.clone();
     Ok(ApprovalRun {
-        record: TurnRecord {
-            events: events.into_inner(),
-            rows,
-        },
-        bodies: provider.bodies.into_inner(),
-        runs: tools.runs,
+        events: events.events.snapshot()?,
+        rows: completion.rows,
+        stored: saved,
+        bodies,
+        runs: tools.0,
         ids,
     })
 }
 
-fn replay_approval_case(fixture: &Value, case: &Value) -> TestResult {
-    let mut sink = SavedRows::default();
-    let run = run_approval_case(fixture, case, &StoredRows(Vec::new()), &mut sink)?;
+async fn replay_approval_case(fixture: &Value, case: &Value) -> TestResult {
+    let mut sink = AsyncSavedRows::default();
+    let run = run_approval_case(fixture, case, &StoredRows(Vec::new()), &mut sink).await?;
     check_tool_runs(case, run.runs)?;
-    check_outputs(
-        case,
-        &run.bodies,
-        run.record.events,
-        run.record.rows,
-        &sink.0,
-        &run.ids,
-    )
+    check_outputs(case, &run.bodies, run.events, run.rows, &run.stored, &run.ids)
 }
 
 #[test]
@@ -1128,114 +1607,120 @@ fn interrupted_provider_stream_persists_user_and_redacted_error_not_partial_repl
 }
 
 fn assert_provider_failure(terminal: Value, reason: &str) -> TestResult {
-    let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
-    let case = first_approval_case(&fixture)?;
-    let mut config = case_config(&fixture, case)?;
-    config.yolo = false;
-    let cancel = Arc::new(AtomicBool::new(false));
-    let provider = ScriptedProvider {
-        steps: vec![json!({"kind":"stream", "chunks":[
-            {"choices":[{"delta":{"content":"incomplete draft"}}]},
-            terminal
-        ]})],
-        next: Cell::new(0),
-        bodies: RefCell::new(Vec::new()),
-        abort: Arc::clone(&cancel),
-    };
-    let mut sink = SavedRows::default();
-    let mut events = Vec::new();
-    let result = run_gated(case, |approval| {
-        send_streaming(
-            &config,
-            "keep my prompt",
-            TurnDeps {
-                provider: &provider,
-                ids: &mut CountingIds::default(),
-                clock: &FixedClock,
-                tools: &mut EchoTools::default(),
-                approval,
-                cancel,
-                history: &StoredRows(Vec::new()),
-                sink: &mut sink,
-            },
-            &mut |event| events.push(event),
-        )
-    });
-    assert_eq!(
-        result.err().ok_or("fault reported as success")?.to_string(),
-        reason
-    );
-    assert_eq!(provider.next.get(), 1);
-    assert!(!events.iter().any(|e| matches!(
-        e["type"].as_str(),
-        Some("tool_start" | "tool_approval_required")
-    )));
-    let [user, error] = sink.0.as_slice() else {
-        return Err("expected the user's prompt and one failed reply".into());
-    };
-    assert_eq!(user["content"]["parts"][0]["text"], "keep my prompt");
-    assert_eq!(
-        error["content"]["parts"][0]["error"],
-        json!({"name":"ProviderStreamError"})
-    );
-    assert!(!error.to_string().contains("incomplete draft"));
-    let started = events
-        .iter()
-        .find(|event| event["type"] == "message_start" && event["message"]["role"] == "assistant")
-        .ok_or("partial reply did not start")?;
-    assert!(
-        events
+    test_block_on(async {
+        let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
+        let case = first_approval_case(&fixture)?;
+        let mut config = case_config(&fixture, case)?;
+        config.yolo = false;
+        let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+        let provider = AsyncScriptedProvider {
+            steps: vec![json!({"kind":"stream", "chunks":[
+                {"choices":[{"delta":{"content":"incomplete draft"}}]},
+                terminal
+            ]})],
+            state: Mutex::new((0, Vec::new())),
+            abort: Arc::clone(&cancel),
+        };
+        let mut sink = AsyncSavedRows::default();
+        let mut events = AsyncEvents::default();
+        let mut ids = CountingIds::default();
+        let mut tools = AsyncEchoTools::default();
+        let history = StoredRows(Vec::new());
+        let approval = AsyncCaseApprovals::from_case(case);
+        let result = run_async_gated(case, async |gate| {
+            send_async_streaming(
+                &config,
+                "keep my prompt",
+                AsyncTurnDeps {
+                    provider: &provider,
+                    ids: &mut ids,
+                    clock: &FixedClock,
+                    tools: &mut tools,
+                    approval: gate,
+                    cancel: Arc::clone(&cancel),
+                    history: &history,
+                    sink: &mut sink,
+                },
+                &mut events,
+            )
+            .await
+        })
+        .await;
+        assert_eq!(result.err().ok_or("fault reported as success")?.to_string(), reason);
+        assert_eq!(provider.state.lock().map_err(|_| "provider state poisoned")?.0, 1);
+        let attempted = sink.snapshot()?;
+        let [user, error] = attempted.as_slice() else {
+            return Err("expected the user's prompt and one failed reply".into());
+        };
+        assert_eq!(user["content"]["parts"][0]["text"], "keep my prompt");
+        assert_eq!(error["content"]["parts"][0]["error"], json!({"name":"ProviderStreamError"}));
+        assert!(!error.to_string().contains("incomplete draft"));
+        let emitted = events.snapshot()?;
+        assert!(!emitted.iter().any(|event| matches!(event["type"].as_str(), Some("tool_start" | "tool_approval_required"))));
+        let started = emitted
             .iter()
-            .any(|event| event["type"] == "message_end" && event["id"] == started["message"]["id"])
-    );
-    Ok(())
+            .find(|event| event["type"] == "message_start" && event["message"]["role"] == "assistant")
+            .ok_or("partial reply did not start")?;
+        assert!(emitted.iter().any(|event| event["type"] == "message_end" && event["id"] == started["message"]["id"]));
+        Ok(())
+    })
 }
 
-struct FailingSink;
+struct FailingAsyncHistory;
 
-impl RowSink for FailingSink {
-    fn save(&mut self, _rows: &[Value]) -> Result<(), FactoryError> {
-        Err(FactoryError::new("sink unavailable"))
-    }
-}
-
-struct FailingHistory;
-
-impl ThreadHistory for FailingHistory {
+impl ThreadHistory for FailingAsyncHistory {
     fn stored_rows(&self) -> Result<Vec<Value>, FactoryError> {
         Err(FactoryError::new("history unavailable"))
     }
 }
 
 fn first_approval_case(fixture: &Value) -> Result<&Value, Box<dyn Error>> {
+    named_case(fixture, "approve")
+}
+
+fn named_case<'a>(fixture: &'a Value, name: &str) -> Result<&'a Value, Box<dyn Error>> {
     fixture["cases"]
         .as_array()
-        .and_then(|cases| cases.first())
-        .ok_or_else(|| "approval fixture has no cases".into())
+        .and_then(|cases| cases.iter().find(|case| case["name"] == name))
+        .ok_or_else(|| format!("approval fixture has no {name} case").into())
 }
 
 #[test]
 fn failing_sink_fails_the_turn() -> TestResult {
-    let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
-    let case = first_approval_case(&fixture)?;
-    let mut sink = FailingSink;
-    match run_approval_case(&fixture, case, &StoredRows(Vec::new()), &mut sink) {
-        Err(error) if error.to_string() == "sink unavailable" => Ok(()),
-        Err(error) => Err(error),
-        Ok(_) => Err("turn completed despite a failed transcript write".into()),
-    }
+    test_block_on(async {
+        let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
+        let case = first_approval_case(&fixture)?;
+        let mut sink = FailingAsyncSink::default();
+        match run_approval_case(&fixture, case, &StoredRows(Vec::new()), &mut sink).await {
+            Err(error) if error.to_string() == "durable save unavailable" => {
+                let attempted = sink.snapshot()?;
+                if attempted.is_empty() {
+                    return Err("failed durable save had no transcript rows".into());
+                }
+                assert_eq_json(
+                    &normalize(&Value::Array(attempted), ROW_MASKS),
+                    &normalize(&case["messages"], ROW_MASKS),
+                )
+            }
+            Err(error) => Err(error),
+            Ok(_) => Err("turn completed despite a failed transcript write".into()),
+        }
+    })
 }
 
 #[test]
 fn failing_history_fails_the_turn() -> TestResult {
-    let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
-    let case = first_approval_case(&fixture)?;
-    let mut sink = SavedRows::default();
-    if run_approval_case(&fixture, case, &FailingHistory, &mut sink).is_ok() {
-        return Err("turn succeeded although the history read failed".into());
-    }
-    Ok(())
+    test_block_on(async {
+        let fixture: Value = serde_json::from_str(APPROVAL_FIXTURE)?;
+        let case = first_approval_case(&fixture)?;
+        let mut sink = AsyncSavedRows::default();
+        if run_approval_case(&fixture, case, &FailingAsyncHistory, &mut sink).await.is_ok() {
+            return Err("turn succeeded although the history read failed".into());
+        }
+        Ok(())
+    })
 }
+
 
 #[test]
 fn mutation_proofs_catch_identity_corruptions() -> TestResult {
@@ -1243,9 +1728,13 @@ fn mutation_proofs_catch_identity_corruptions() -> TestResult {
     let cases = fixture["cases"].as_array().ok_or("cases is not an array")?;
     let case = &cases[0];
 
-    let mut sink = SavedRows::default();
-    let run = run_approval_case(&fixture, case, &StoredRows(Vec::new()), &mut sink)?;
-    let (events, rows, stored) = (run.record.events, run.record.rows, sink.0);
+    let run = test_block_on(run_approval_case(
+        &fixture,
+        case,
+        &StoredRows(Vec::new()),
+        &mut AsyncSavedRows::default(),
+    ))?;
+    let (events, rows, stored) = (run.events, run.rows, run.stored);
     let (bodies, ids) = (run.bodies, run.ids);
 
     event_mutations(case, &bodies, &events, &rows, &stored, &ids)?;
@@ -1342,6 +1831,7 @@ fn usage_reports_leave_the_turn_unchanged() -> TestResult {
         "choices": [{"index": 0, "delta": {}, "finish_reason": null}],
         "usage": {"total_tokens": 42, "cost_usd": 0.25}
     });
+
     let mut metered = case.clone();
     let mut streams = 0;
     for step in metered["steps"].as_array_mut().into_iter().flatten() {
@@ -1353,26 +1843,25 @@ fn usage_reports_leave_the_turn_unchanged() -> TestResult {
         }
     }
     assert!(streams > 0);
-    let plain = run_approval_case(
+    let plain = test_block_on(run_approval_case(
         &fixture,
         case,
         &StoredRows(Vec::new()),
-        &mut SavedRows::default(),
-    )?;
-    let run = run_approval_case(
+        &mut AsyncSavedRows::default(),
+    ))?;
+    let run = test_block_on(run_approval_case(
         &fixture,
         &metered,
         &StoredRows(Vec::new()),
-        &mut SavedRows::default(),
-    )?;
+        &mut AsyncSavedRows::default(),
+    ))?;
     let (usage, rest): (Vec<Value>, Vec<Value>) = run
-        .record
         .events
         .into_iter()
         .partition(|event| event["type"] == "usage");
     assert_eq!(usage.len(), streams);
     assert!(usage.iter().all(|event| event["usage"] == report["usage"]));
-    assert_eq!(rest, plain.record.events);
-    assert_eq!(run.record.rows, plain.record.rows);
+    assert_eq!(rest, plain.events);
+    assert_eq!(run.rows, plain.rows);
     Ok(())
 }

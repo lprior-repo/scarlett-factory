@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,9 @@ use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use tokio::task::JoinHandle;
 
 use crate::sandbox::bwrap::BwrapPlan;
-use crate::sandbox::compiler_image::{CompilerImageStore, snapshot_workspace, toolchain_root};
+use crate::sandbox::compiler_image::{
+    CompilerImageStore, PinnedToolchain, snapshot_workspace, toolchain_root,
+};
 use crate::sandbox::paths::Scope;
 use crate::sandbox::{JobOutcome, JobSpec, JobStatus, SandboxError, Toolchain};
 
@@ -41,6 +44,55 @@ const REAP_INTERVAL: Duration = Duration::from_millis(10);
 const RESWEEP_ROUNDS: u32 = 3;
 const RESWEEP_INTERVAL: Duration = Duration::from_millis(150);
 const DRAIN_READ_BUDGET: Duration = Duration::from_millis(500);
+const LEGACY_TOOLCHAIN_STAGING_ENV: &str = "SCARLETT_LEGACY_TOOLCHAIN_STAGING";
+
+enum JobToolchain {
+    Cached {
+        store: CompilerImageStore,
+        pinned: PinnedToolchain,
+    },
+    Legacy(PathBuf),
+}
+
+fn parse_legacy_staging_selection(value: Option<&OsStr>) -> Result<bool, SandboxError> {
+    match value {
+        None => Ok(false),
+        Some(value) => match value.to_str() {
+            Some("0") => Ok(false),
+            Some("1") => Ok(true),
+            _ => Err(SandboxError::Staging {
+                message: format!("{LEGACY_TOOLCHAIN_STAGING_ENV} must be 0 or 1"),
+            }),
+        },
+    }
+}
+
+fn prepare_job_toolchain(
+    toolchain: &Toolchain,
+    job_root: &Path,
+    store: Option<CompilerImageStore>,
+) -> Result<JobToolchain, SandboxError> {
+    let Some(store) = store else {
+        let staged = job_root.join("toolchain");
+        stage_toolchain_to(toolchain, &staged)?;
+        return Ok(JobToolchain::Legacy(staged));
+    };
+    let pinned = store.prepare_toolchain_pinned(toolchain, |destination| {
+        stage_toolchain_to(toolchain, destination)
+    })?;
+    Ok(JobToolchain::Cached { store, pinned })
+}
+
+fn select_job_toolchain(
+    spec: &JobSpec,
+    job_root: &Path,
+    legacy_selection: Option<&OsStr>,
+    image_store: impl FnOnce() -> Result<CompilerImageStore, SandboxError>,
+) -> Result<JobToolchain, SandboxError> {
+    let legacy = parse_legacy_staging_selection(legacy_selection)?;
+    let store = if legacy { None } else { Some(image_store()?) };
+    prepare_job_toolchain(&spec.toolchain, job_root, store)
+}
 
 enum Completion {
     Normal(JobStatus, Option<i32>, Vec<u8>, Vec<u8>),
@@ -122,14 +174,16 @@ pub async fn run(
     isolated_roots.worktree = workspace;
     isolated_roots.temp = temp_root.clone();
     let scope = Scope::new(isolated_roots)?;
-    crate::sandbox::bwrap::ensure_isolated_root()?;
-    let images = CompilerImageStore::from_environment()?;
-    let pinned_toolchain = images.prepare_toolchain_pinned(&spec.toolchain, |destination| {
-        stage_toolchain_to(&spec.toolchain, destination)
-    })?;
+    let toolchain = select_job_toolchain(
+        &spec,
+        job.path(),
+        std::env::var_os(LEGACY_TOOLCHAIN_STAGING_ENV).as_deref(),
+        CompilerImageStore::from_environment,
+    )?;
     if *cancel.borrow() {
         return Ok(cancelled_outcome(started));
     }
+    crate::sandbox::bwrap::ensure_isolated_root()?;
     let mut cached_spec = spec.clone();
     if let crate::sandbox::JobRequest::Probe(crate::sandbox::Probe::Stat { path }) =
         &mut cached_spec.request
@@ -150,20 +204,32 @@ pub async fn run(
         None => scope.worktree().to_path_buf(),
     };
     stage_vendor(&cargo_directory, scope.temp(), spec.staging_limit_bytes)?;
-    let plan = BwrapPlan::build_with_pinned_toolchain(&cached_spec, &scope)?;
+    let plan = match &toolchain {
+        JobToolchain::Cached { .. } => {
+            BwrapPlan::build_with_pinned_toolchain(&cached_spec, &scope)?
+        }
+        JobToolchain::Legacy(path) => BwrapPlan::build_with_toolchain(&cached_spec, &scope, path)?,
+    };
     let vendor = scope.temp().join("vendor");
     let vendor = vendor.is_dir().then_some(vendor.as_path());
     let target_dir = scope.temp().join("target");
     if *cancel.borrow() {
         return Ok(cancelled_outcome(started));
     }
-    let mut target_cache = tokio::select! {
-        biased;
-        _ = cancel_watched(&mut cancel) => return Ok(cancelled_outcome(started)),
-        cache = images.prepare_target(
-            scope.worktree(), &cargo_directory, source_digest.as_deref(), vendor,
-            &pinned_toolchain.image_key, &spec.request, &target_dir,
-        ) => cache?,
+    let mut target_cache = match &toolchain {
+        JobToolchain::Cached { store, pinned } => tokio::select! {
+            biased;
+            _ = cancel_watched(&mut cancel) => return Ok(cancelled_outcome(started)),
+            cache = store.prepare_target(
+                scope.worktree(), &cargo_directory, source_digest.as_deref(), vendor,
+                &pinned.image_key, &spec.request, &target_dir,
+            ) => cache?,
+        },
+        JobToolchain::Legacy(_) => {
+            fs::create_dir_all(&target_dir)
+                .map_err(|error| staging_error(&target_dir, error))?;
+            None
+        }
     };
     fs::set_permissions(&target_dir, fs::Permissions::from_mode(0o700))
         .map_err(|error| staging_error(&target_dir, error))?;
@@ -185,14 +251,19 @@ pub async fn run(
     // bwrap closes it after mounting, so the job runs on the directory that was
     // verified even if its cache path was swapped since. Safe Rust can hand a
     // child only fds 0-2; stdin is the one this job never needs.
-    let toolchain_fd = pinned_toolchain
-        .try_clone_file()
-        .map_err(|error| staging_error(Path::new("/toolchain"), error))?;
+    let stdin = match &toolchain {
+        JobToolchain::Cached { pinned, .. } => Stdio::from(
+            pinned
+                .try_clone_file()
+                .map_err(|error| staging_error(Path::new("/toolchain"), error))?,
+        ),
+        JobToolchain::Legacy(_) => Stdio::null(),
+    };
     command
         .env_clear()
         .current_dir(&temp_root)
         .process_group(0)
-        .stdin(Stdio::from(toolchain_fd))
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let Some(mut child) = spawn_if_active(&mut command, &cancel)? else {
@@ -827,9 +898,12 @@ fn process_state_parent_group(process: &Path) -> Option<(u8, u32, u32)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{group_has_live_member, lock_packages, stage_vendor_from, terminate_process_tree};
+    use super::{
+        group_has_live_member, lock_packages, parse_legacy_staging_selection,
+        select_job_toolchain, stage_vendor_from, terminate_process_tree,
+    };
     use crate::sandbox::compiler_image::toolchain_root;
-    use crate::sandbox::{SandboxError, Toolchain};
+    use crate::sandbox::{JobSpec, SandboxError, Toolchain};
     use std::error::Error;
     use std::fs;
     use std::future::Future;
@@ -839,6 +913,172 @@ mod tests {
     use std::time::Duration;
     use tempfile::TempDir;
     use tokio::io::AsyncReadExt;
+
+    #[test]
+    fn legacy_staging_selector_is_explicit_and_rejects_other_values() {
+        use std::ffi::OsStr;
+
+        assert!(!parse_legacy_staging_selection(None).unwrap());
+        assert!(!parse_legacy_staging_selection(Some(OsStr::new("0"))).unwrap());
+        assert!(parse_legacy_staging_selection(Some(OsStr::new("1"))).unwrap());
+        assert!(parse_legacy_staging_selection(Some(OsStr::new("true"))).is_err());
+        assert!(parse_legacy_staging_selection(Some(OsStr::new(""))).is_err());
+        assert!(parse_legacy_staging_selection(Some(OsStr::new("2"))).is_err());
+    }
+
+    #[test]
+    fn corrupt_configured_image_fails_before_spawn() -> Result<(), Box<dyn Error>> {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let source = TempDir::new()?;
+        let cache = TempDir::new()?;
+        let job = TempDir::new()?;
+        let bindir = source.path().join("bin");
+        fs::create_dir_all(&bindir)?;
+        fs::create_dir_all(source.path().join("lib/rustlib"))?;
+        for name in ["cargo", "rustc", "rustdoc"] {
+            let executable = bindir.join(name);
+            fs::write(&executable, b"source")?;
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
+        }
+        let toolchain = Toolchain {
+            cargo: bindir.join("cargo"),
+            rustc: bindir.join("rustc"),
+        };
+        let store = super::CompilerImageStore::new(cache.path())?;
+        let (image, _) = store.prepare_toolchain(&toolchain, |destination| {
+            fs::create_dir_all(destination.join("bin")).map_err(|error| SandboxError::Staging {
+                message: error.to_string(),
+            })?;
+            fs::create_dir_all(destination.join("lib/rustlib")).map_err(|error| SandboxError::Staging {
+                message: error.to_string(),
+            })?;
+            for name in ["cargo", "rustc", "rustdoc"] {
+                let executable = destination.join("bin").join(name);
+                fs::write(&executable, b"verified").map_err(|error| SandboxError::Staging {
+                    message: error.to_string(),
+                })?;
+                fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).map_err(|error| {
+                    SandboxError::Staging { message: error.to_string() }
+                })?;
+            }
+            fs::write(destination.join("lib/rustlib/marker"), b"verified").map_err(|error| {
+                SandboxError::Staging { message: error.to_string() }
+            })?;
+            Ok(())
+        })?;
+        fs::set_permissions(image.join("bin/rustc"), fs::Permissions::from_mode(0o644))?;
+        fs::write(image.join("bin/rustc"), b"corrupt")?;
+
+        let spec = JobSpec {
+            roots: crate::sandbox::AllowedRoots {
+                worktree: source.path().to_path_buf(),
+                temp: job.path().to_path_buf(),
+            },
+            toolchain,
+            request: crate::sandbox::JobRequest::CargoCheck { package: String::from("fixture") },
+            directory: None,
+            timeout: Duration::from_secs(1),
+            output_limit_bytes: 1024,
+            staging_limit_bytes: 1024,
+            cpu_seconds: None,
+        };
+        let spawned = AtomicUsize::new(0);
+        let result = select_job_toolchain(&spec, job.path(), Some(std::ffi::OsStr::new("0")), || {
+            Ok(store.clone())
+        })
+        .and_then(|verified| {
+            let _verified = verified;
+            spawned.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+        assert!(matches!(result, Err(SandboxError::Staging { .. })));
+        assert_eq!(spawned.load(Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_toolchain_is_staged_into_each_private_job_directory() -> Result<(), Box<dyn Error>> {
+        use super::JobToolchain;
+        use std::os::unix::fs::PermissionsExt;
+
+        let source = TempDir::new()?;
+        let first_job = TempDir::new()?;
+        let second_job = TempDir::new()?;
+        let bindir = source.path().join("bin");
+        fs::create_dir_all(&bindir)?;
+        fs::create_dir_all(source.path().join("lib/rustlib"))?;
+        fs::write(source.path().join("lib/librustc_driver-fixture.so"), b"driver")?;
+        fs::write(source.path().join("lib/libLLVM-fixture.so"), b"llvm")?;
+        for name in ["cargo", "rustc", "rustdoc"] {
+            let executable = bindir.join(name);
+            fs::write(&executable, format!("source {name}"))?;
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
+        }
+        fs::write(source.path().join("lib/rustlib/marker"), b"toolchain data")?;
+        let toolchain = Toolchain {
+            cargo: bindir.join("cargo"),
+            rustc: bindir.join("rustc"),
+        };
+
+        let first = select_job_toolchain(
+            &JobSpec {
+                roots: crate::sandbox::AllowedRoots {
+                    worktree: source.path().to_path_buf(),
+                    temp: first_job.path().to_path_buf(),
+                },
+                toolchain: toolchain.clone(),
+                request: crate::sandbox::JobRequest::CargoCheck { package: String::new() },
+                directory: None,
+                timeout: Duration::from_secs(1),
+                output_limit_bytes: 1024,
+                staging_limit_bytes: 1024,
+                cpu_seconds: None,
+            },
+            first_job.path(),
+            Some(std::ffi::OsStr::new("1")),
+            || Err(SandboxError::Staging {
+                message: "image store must not be consulted".into(),
+            }),
+        )?;
+        let second = select_job_toolchain(
+            &JobSpec {
+                roots: crate::sandbox::AllowedRoots {
+                    worktree: source.path().to_path_buf(),
+                    temp: second_job.path().to_path_buf(),
+                },
+                toolchain: toolchain.clone(),
+                request: crate::sandbox::JobRequest::CargoCheck { package: String::new() },
+                directory: None,
+                timeout: Duration::from_secs(1),
+                output_limit_bytes: 1024,
+                staging_limit_bytes: 1024,
+                cpu_seconds: None,
+            },
+            second_job.path(),
+            Some(std::ffi::OsStr::new("1")),
+            || Err(SandboxError::Staging {
+                message: "image store must not be consulted".into(),
+            }),
+        )?;
+        let JobToolchain::Legacy(first_path) = first else {
+            return Err("legacy selector unexpectedly used the compiler image".into());
+        };
+        let JobToolchain::Legacy(second_path) = second else {
+            return Err("legacy selector unexpectedly used the compiler image".into());
+        };
+        assert_ne!(first_path, second_path);
+        assert_eq!(fs::read(first_path.join("bin/cargo"))?, b"source cargo");
+        assert_eq!(fs::read(second_path.join("lib/rustlib/marker"))?, b"toolchain data");
+        assert_eq!(fs::read(first_path.join("lib/librustc_driver-fixture.so"))?, b"driver");
+        assert_eq!(fs::read(second_path.join("lib/libLLVM-fixture.so"))?, b"llvm");
+        assert_ne!(
+            fs::canonicalize(first_path.join("bin/rustc"))?,
+            fs::canonicalize(bindir.join("rustc"))?
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn queued_cancel_does_not_consume_the_next_slot() -> Result<(), Box<dyn Error>> {

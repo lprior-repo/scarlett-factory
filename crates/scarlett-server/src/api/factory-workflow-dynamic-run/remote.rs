@@ -192,7 +192,6 @@ async fn execute(
 
 pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
     storage: &super::ProjectReads,
-    readiness: super::Arc<super::store::Readiness>,
     workflow: &str,
     run: &str,
     request: Request,
@@ -210,7 +209,6 @@ pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
     };
     let services = Services {
         storage,
-        readiness,
         extensions: &parts.extensions,
         headers,
     };

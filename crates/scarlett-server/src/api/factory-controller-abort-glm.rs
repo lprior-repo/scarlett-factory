@@ -174,7 +174,6 @@ mod tests {
             Arc::clone(&hub),
             thread_id.clone(),
             run_id.to_owned(),
-            None,
         );
         let sibling_cancel = Arc::new(AtomicBool::new(false));
         let _sibling = runtime.register_cancellation(
@@ -183,7 +182,6 @@ mod tests {
             Arc::new(scarlett_runtime::turn::approval_park::ApprovalHub::default()),
             "controller-abort-sibling-thread".to_owned(),
             "controller-abort-sibling-run".to_owned(),
-            None,
         );
         let response = handle(
             &registry,

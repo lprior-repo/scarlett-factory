@@ -1,6 +1,5 @@
 use super::*;
 use crate::units::factory_scarlett_api_workspaces::{skill_bundle, skills_base};
-use std::sync::Arc;
 
 pub(in crate::units) async fn import_registry_skill(
     pool: &PgPool,
@@ -8,13 +7,6 @@ pub(in crate::units) async fn import_registry_skill(
     input: Value,
 ) -> Response {
     let headers = request.headers();
-    let Some(readiness) = request.extensions().get::<Arc<Readiness>>() else {
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Skills storage domain is not available",
-            headers,
-        );
-    };
     let (Some(owner), Some(repo), Some(skill)) = (
         input["owner"].as_str(),
         input["repo"].as_str(),
@@ -55,13 +47,6 @@ pub(in crate::units) async fn import_registry_skill(
         "instructions":if instructions.is_empty() {&description} else {&instructions},
         "metadata":{"origin":{"type":"skills-sh","owner":owner,"repo":repo,"skillName":skill}}});
     config["files"] = Value::Array(files);
-    if ensure_tables(pool, readiness).await.is_err() {
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Skills storage domain is not available",
-            headers,
-        );
-    }
     match insert_skill(pool, id, visibility, &config).await {
         Ok(true) => native_json(
             StatusCode::OK,

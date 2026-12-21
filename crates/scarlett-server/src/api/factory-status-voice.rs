@@ -81,9 +81,6 @@ fn github_missing_config() -> Value {
 }
 
 async fn github_configured_status(pool: &PgPool, headers: &axum::http::HeaderMap) -> Response {
-    if ensure_installation_schema(pool).await.is_err() {
-        return internal_error(headers);
-    }
     let rows = sqlx::query_as::<_, GithubInstallation>(
         "SELECT external_id, account_name, account_type FROM source_control_installations WHERE integration_id = 'github' AND org_id = 'local'",
     )
@@ -129,7 +126,7 @@ async fn github_configured_status(pool: &PgPool, headers: &axum::http::HeaderMap
     )
 }
 
-async fn ensure_installation_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
+pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query("CREATE TABLE IF NOT EXISTS source_control_installations (id uuid PRIMARY KEY, integration_id text NOT NULL, org_id text NOT NULL, connected_by_user_id text NOT NULL, external_id text NOT NULL, account_name text NULL, account_type text NULL, provider_metadata jsonb NOT NULL, created_at timestamptz NOT NULL)")
         .execute(pool)
         .await?;

@@ -41,6 +41,17 @@ async fn assert_method_rejected(
 }
 
 #[tokio::test]
+async fn extracted_vector_routes_serve_without_a_configured_store() -> Result<(), Box<dyn Error>> {
+    let app = router();
+    let response = send(&app, Method::GET, "/api/vectors").await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 65_536).await?;
+    let value: serde_json::Value = serde_json::from_slice(&body)?;
+    assert_eq!(value, serde_json::json!({"vectors": []}));
+    Ok(())
+}
+
+#[tokio::test]
 async fn web_mutations_reject_wrong_methods_before_any_effect() -> Result<(), Box<dyn Error>> {
     let app = router();
     for action in ["archive", "read", "restore"] {

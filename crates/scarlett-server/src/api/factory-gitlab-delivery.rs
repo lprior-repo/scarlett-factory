@@ -17,6 +17,10 @@ use uuid::Uuid;
 mod summary;
 pub(crate) use summary::run;
 
+#[cfg(test)]
+#[path = "factory-gitlab-delivery-tests.rs"]
+mod tests;
+
 pub(super) async fn dispatch(
     storage: &ProjectReads,
     event: &ParsedGitLabWebhook,
@@ -103,7 +107,22 @@ async fn receive(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(active) = active else { return Ok(()) };
+    let claimed = sqlx::query(
+        "INSERT INTO public.gitlab_notification_deliveries (subscription_id, delivery_id)
+         VALUES ($1::uuid, $2) ON CONFLICT (subscription_id, delivery_id) DO NOTHING",
+    )
+    .bind(&sub.id)
+    .bind(delivery_id)
+    .execute(&mut *tx)
+    .await?;
+    if claimed.rows_affected() == 0 {
+        return Ok(());
+    }
     let mut signal = build_signal(note, delivery_id, sub);
+    if existing_delivery(&mut tx, scope, &signal).await? {
+        tx.commit().await?;
+        return Ok(());
+    }
     let reason = match (note.priority, active) {
         (Priority::Urgent, _) => "urgent",
         (Priority::High, false) => "idle-high",
@@ -161,6 +180,29 @@ async fn receive(
         respond(storage, scope, &content).await?;
     }
     Ok(())
+}
+
+async fn existing_delivery(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &SubscriptionFields,
+    signal: &Value,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (
+            SELECT 1 FROM scarlett_notifications
+            WHERE "threadId"=$1 AND "resourceId"=$2 AND "agentId"='code-agent' AND source='gitlab'
+              AND "coalesceKey"=$3
+              AND "dedupeKey"="sourceId" || ':' || $4 || ':' || "threadId"
+              AND ("sourceId"=$5 OR metadata->>'deliveryId'=$5)
+        )"#,
+    )
+    .bind(&scope.thread_id)
+    .bind(&scope.resource_id)
+    .bind(signal["coalesceKey"].as_str())
+    .bind(scope.session_id.as_deref().unwrap_or("null"))
+    .bind(signal["sourceId"].as_str())
+    .fetch_one(&mut **tx)
+    .await
 }
 
 async fn deliver(

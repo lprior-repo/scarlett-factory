@@ -1,12 +1,8 @@
-use super::{
-    BRANCH, ChildGuard, Lab, REMOTE, calls, git, intake, lab::signing_key, output, proposal, setup,
-};
+use super::{BRANCH, ChildGuard, Lab, REMOTE, calls, git, intake, output, proposal, setup};
 use anyhow::{Context, Result, ensure};
+use ring::signature::{ED25519, UnparsedPublicKey};
 use serde_json::{Map, Value, json};
-use std::{
-    fs,
-    time::{Instant, SystemTime, UNIX_EPOCH},
-};
+use std::{fs, time::Instant};
 
 const LIVE_PROVIDER: &str = "http://127.0.0.1:11001";
 
@@ -76,32 +72,63 @@ pub(super) fn verify(
         "patch identity changed"
     );
     fs::write(lab.file("approved.patch"), approved)?;
-    let raw = output(
-        lab.bin_cmd("scarlett-verify")
-            .env("SCARLETT_COMPILER_IMAGE_DIR", lab.file("verifier-images"))
-            .arg("--checkout")
-            .arg(&check)
-            .args([
-                "--base",
-                pin,
-                "--tree",
-                tree,
-                "--package",
-                setup::PACKAGE,
-                "--require-test",
-                setup::REQUIRED_TESTS[0],
-                "--cache",
-            ])
-            .arg(lab.file("evidence"))
-            .stdin(fs::File::open(lab.file("approved.patch"))?)
-            .stderr(fs::File::create(lab.file("verifier.log"))?),
-    )?;
+    fs::create_dir(lab.file("evidence"))?;
+    let mut verify = lab.bin_cmd("scarlett-verify");
+    verify
+        .env("SCARLETT_COMPILER_IMAGE_DIR", lab.file("verifier-images"))
+        .env("SCARLETT_ARTIFACT_STORE", lab.file("artifacts"))
+        .arg("verify")
+        .arg("--checkout")
+        .arg(&check)
+        .args([
+            "--base",
+            pin,
+            "--tree",
+            tree,
+            "--package",
+            setup::PACKAGE,
+            "--require-test",
+            setup::REQUIRED_TESTS[0],
+            "--cache",
+        ])
+        .arg(lab.file("evidence"))
+        .stdin(fs::File::open(lab.file("approved.patch"))?)
+        .stdout(std::process::Stdio::piped())
+        .stderr(fs::File::create(lab.file("verifier.log"))?);
+    if lab.mode == "reject-unsigned" {
+        verify.env_remove("SCARLETT_VERIFIER_SIGNING_KEY");
+    } else {
+        verify
+            .arg("--signing-key")
+            .arg(lab.file(if lab.mode == "reject-authority" {
+                "verifier-keys/rogue-verifier.pk8"
+            } else {
+                "verifier-keys/verifier.pk8"
+            }))
+            .arg("--receipt-dir")
+            .arg(lab.file("receipts"))
+            .arg("--task-id")
+            .arg(lease["task_id"].as_str().context("missing lease task")?)
+            .arg("--generation")
+            .arg(lease["generation"].as_u64().context("missing lease generation")?.to_string())
+            .arg("--worker-id")
+            .arg(lease["worker_id"].as_str().context("missing lease worker")?)
+            .arg("--author-id")
+            .arg(lease["worker_id"].as_str().context("missing lease worker")?)
+            .arg("--repository")
+            .arg(REMOTE)
+            .arg("--branch")
+            .arg(BRANCH);
+    }
+    let result = verify.output()?;
+    ensure!(result.status.success(), "independent verification failed: {}", result.status);
+    let raw = String::from_utf8(result.stdout)?;
     ensure!(
         fs::read(lab.file("protected.rs"))?
             == fs::read(check.join("approved-tool-fixture/tests/pair.rs"))?,
         "protected test changed"
     );
-    let mut evidence: Value = serde_json::from_str(&raw)?;
+    let evidence: Value = serde_json::from_str(&raw)?;
     ensure!(
         evidence["artifact_id"] == artifact
             && evidence["tree"] == tree
@@ -115,43 +142,41 @@ pub(super) fn verify(
         evidence["required_tests"] == json!(["adds_pair"]),
         "mandatory test missing"
     );
-    lab.write_json("evidence.json", &evidence)?;
-    for field in ["worker_id", "task_id", "generation"] {
-        evidence[field] = lease.get(field).context("incomplete lease")?.clone();
-    }
-    evidence["repository"] = json!(REMOTE);
-    evidence["branch"] = json!(BRANCH);
-    evidence["approved"] = json!(true);
-    evidence["expires"] = json!(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() + 600);
-    match lab.mode.as_str() {
-        "reject-receipt" => evidence["tree"] = json!("wrong-tree"),
-        "reject-expired" => evidence["expires"] = json!(1),
-        "reject-policy" => evidence["policy"] = json!("unapproved-policy"),
-        "reject-stale" => {
-            evidence["generation"] = json!(
-                lease["generation"]
-                    .as_u64()
-                    .and_then(|n| n.checked_sub(1))
-                    .context("invalid generation")?
-            )
-        }
-        "publish" | "reject-authority" | "reject-unsigned" => (),
-        _ => anyhow::bail!("invalid control"),
-    }
-    let bytes = serde_json::to_vec(&evidence)?;
-    fs::write(lab.file("receipts/pending"), &bytes)?;
-    if lab.mode != "reject-unsigned" {
-        let sig = if lab.mode == "reject-authority" {
-            signing_key()?.sign(&bytes)
+    if lab.mode == "reject-unsigned" {
+        ensure!(
+            evidence.get("reviewer_id").is_none(),
+            "unsigned verification unexpectedly emitted a reviewer"
+        );
+        fs::write(lab.file(&format!("receipts/{tree}.json")), raw.as_bytes())?;
+    } else {
+        let receipt_bytes = fs::read(lab.file(&format!("receipts/{tree}.json")))?;
+        let receipt: Value = serde_json::from_slice(&receipt_bytes)?;
+        let signature = fs::read(lab.file(&format!("receipts/{tree}.sig")))?;
+        let public_key = fs::read(lab.file(if lab.mode == "reject-authority" {
+            "rogue-verifier.pub"
         } else {
-            lab.signer.sign(&bytes)
-        };
-        fs::write(lab.file(&format!("receipts/{tree}.sig")), sig.as_ref())?;
+            "verifier.pub"
+        }))?;
+        UnparsedPublicKey::new(&ED25519, public_key)
+            .verify(&receipt_bytes, &signature)
+            .map_err(|_| anyhow::anyhow!("verifier receipt signature invalid"))?;
+        ensure!(
+            receipt == evidence && signature.len() == 64,
+            "signed receipt does not match verification evidence"
+        );
+        ensure!(
+            receipt["task_id"] == lease["task_id"]
+                && receipt["generation"] == lease["generation"]
+                && receipt["worker_id"] == lease["worker_id"]
+                && receipt["author_id"] == lease["worker_id"]
+                && receipt["branch"] == BRANCH
+                && receipt["repository"] == REMOTE
+                && receipt["reviewer_id"].as_str().is_some_and(|id| id.starts_with("ed25519:"))
+                && receipt["reviewer_id"] != receipt["author_id"],
+            "verification receipt identity binding mismatch"
+        );
     }
-    fs::rename(
-        lab.file("receipts/pending"),
-        lab.file(&format!("receipts/{tree}.json")),
-    )?;
+    lab.write_json("evidence.json", &evidence)?;
     absent(lab)
 }
 
@@ -167,6 +192,44 @@ fn remote(lab: &Lab) -> Result<ChildGuard> {
             .stdout(log.try_clone()?)
             .stderr(log),
     )
+}
+
+pub(super) fn apply_signed_rejection(lab: &Lab, tree: &str, lease: &Value) -> Result<()> {
+    if !matches!(
+        lab.mode.as_str(),
+        "reject-receipt" | "reject-stale" | "reject-expired" | "reject-policy"
+    ) {
+        return Ok(());
+    }
+    let receipt_path = lab.file(&format!("receipts/{tree}.json"));
+    let signature_path = lab.file(&format!("receipts/{tree}.sig"));
+    let mut receipt: Value = serde_json::from_slice(&fs::read(&receipt_path)?)?;
+    let lease_generation = lease["generation"]
+        .as_u64()
+        .context("missing lease generation")?;
+    match lab.mode.as_str() {
+        "reject-receipt" => {
+            let wrong_tree = if tree.starts_with('c') { "b" } else { "c" };
+            receipt["tree"] = json!(wrong_tree.repeat(40));
+        }
+        "reject-stale" => {
+            receipt["generation"] = json!(lease_generation.saturating_sub(1));
+        }
+        "reject-expired" => receipt["expires"] = json!(1),
+        "reject-policy" => receipt["policy"] = json!("unapproved-policy"),
+        _ => anyhow::bail!("unexpected reject mode"),
+    }
+    let bytes = serde_json::to_vec(&receipt)?;
+    let private_key = fs::read(lab.file("verifier-keys/verifier.pk8"))?;
+    let signer = ring::signature::Ed25519KeyPair::from_pkcs8(&private_key)
+        .map_err(|_| anyhow::anyhow!("fixture verifier key is invalid"))?;
+    let signature = signer.sign(&bytes);
+    fs::write(receipt_path, &bytes)?;
+    fs::write(signature_path, signature.as_ref())?;
+    UnparsedPublicKey::new(&ED25519, fs::read(lab.file("verifier.pub"))?)
+        .verify(&bytes, signature.as_ref())
+        .map_err(|_| anyhow::anyhow!("constructed rejection receipt signature invalid"))?;
+    Ok(())
 }
 
 pub(super) fn exercise(lab: &Lab) -> Result<()> {

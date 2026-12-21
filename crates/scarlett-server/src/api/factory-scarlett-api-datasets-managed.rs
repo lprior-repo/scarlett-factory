@@ -43,11 +43,6 @@ impl ManagedDatasetRuntime {
         Self
     }
 
-    pub(crate) async fn ensure_schema(pool: &PgPool) -> sqlx::Result<()> {
-        let mut connection = pool.acquire().await?;
-        install(&mut connection).await
-    }
-
     pub(crate) async fn run(self, pool: PgPool, mut shutdown: watch::Receiver<bool>) -> u64 {
         let mut settled = 0_u64;
         loop {

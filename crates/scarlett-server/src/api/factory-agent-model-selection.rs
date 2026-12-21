@@ -1,5 +1,5 @@
 use super::super::{factory_scarlett_api_agents as agents, factory_request_gate, native_json};
-use super::{ProjectReads, Readiness, invalid_issues, mutations, read_body, received, response};
+use super::{ProjectReads, invalid_issues, mutations, read_body, received, response};
 use axum::{
     extract::{Extension, Path, Request},
     http::{HeaderMap, StatusCode},
@@ -142,7 +142,6 @@ pub(in crate::units) struct Params {
 
 pub(in crate::units) async fn handle(
     Extension(storage): Extension<ProjectReads>,
-    Extension(readiness): Extension<Arc<Readiness>>,
     Extension(selections): Extension<Arc<Selections>>,
     Path(params): Path<Params>,
     request: Request,
@@ -156,7 +155,7 @@ pub(in crate::units) async fn handle(
     let version = if registered {
         None
     } else {
-        match super::editor_agent(&storage.pool, &readiness, &id, "published", None).await {
+        match super::editor_agent(&storage.pool, &id, "published", None).await {
             Ok(Some(agent)) => version(&agent).map(str::to_owned),
             Ok(None) => {
                 return response(

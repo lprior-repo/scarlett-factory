@@ -1736,6 +1736,63 @@ mod tests {
     }
 
     #[test]
+    fn corrupt_configured_compiler_image_is_rejected_before_execution() -> Result<(), Box<dyn Error>> {
+        use crate::sandbox::Toolchain;
+        use std::os::unix::fs::PermissionsExt;
+
+        let source = tempfile::tempdir()?;
+        let cache = tempfile::tempdir()?;
+        let bindir = source.path().join("bin");
+        fs::create_dir_all(&bindir)?;
+        fs::create_dir_all(source.path().join("lib/rustlib"))?;
+        for name in ["cargo", "rustc", "rustdoc"] {
+            let executable = bindir.join(name);
+            fs::write(&executable, b"source tool")?;
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
+        }
+        let toolchain = Toolchain {
+            cargo: bindir.join("cargo"),
+            rustc: bindir.join("rustc"),
+        };
+        let store = super::CompilerImageStore::new(cache.path())?;
+        let (image_toolchain, image_key) = store.prepare_toolchain(&toolchain, |destination| {
+            fs::create_dir_all(destination.join("bin")).map_err(|error| {
+                crate::sandbox::SandboxError::Staging { message: error.to_string() }
+            })?;
+            fs::create_dir_all(destination.join("lib/rustlib")).map_err(|error| {
+                crate::sandbox::SandboxError::Staging { message: error.to_string() }
+            })?;
+            for name in ["cargo", "rustc", "rustdoc"] {
+                let executable = destination.join("bin").join(name);
+                fs::write(&executable, b"verified tool").map_err(|error| {
+                    crate::sandbox::SandboxError::Staging { message: error.to_string() }
+                })?;
+                fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).map_err(|error| {
+                    crate::sandbox::SandboxError::Staging { message: error.to_string() }
+                })?;
+            }
+            fs::write(destination.join("lib/rustlib/marker"), b"verified").map_err(|error| {
+                crate::sandbox::SandboxError::Staging { message: error.to_string() }
+            })?;
+            Ok(())
+        })?;
+        let image = image_toolchain.parent().ok_or("image path has no parent")?;
+        fs::set_permissions(image_toolchain.join("bin/rustc"), fs::Permissions::from_mode(0o644))?;
+        fs::write(image_toolchain.join("bin/rustc"), b"corrupt tool")?;
+
+        let starts = std::sync::atomic::AtomicUsize::new(0);
+        let rejected = store.prepare_toolchain_pinned(&toolchain, |_| {
+            starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        });
+        assert!(matches!(rejected, Err(crate::sandbox::SandboxError::Staging { .. })));
+        assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(!image.exists());
+        assert!(cache.path().join("images").join(format!("{image_key}.lock")).is_file());
+        Ok(())
+    }
+
+    #[test]
     fn rejected_staging_is_deleted_although_its_tree_is_read_only() -> Result<(), Box<dyn Error>> {
         use crate::sandbox::{SandboxError, Toolchain};
         use std::os::unix::fs::PermissionsExt;

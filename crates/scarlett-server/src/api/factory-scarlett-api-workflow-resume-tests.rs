@@ -210,17 +210,6 @@ fn rejects_foreign_or_unreconstructable_replays() {
     );
     suspended["suspendedPaths"][TASK] = json!([0]);
     suspended["context"][TASK] = json!({"status":"suspended","startedAt":1,"suspendedAt":2});
-    let resume = json!({"step":TASK,"resumeData": {"allow": true}});
-    for route in ["resume"] {
-        rejected(
-            route,
-            INPUT,
-            true,
-            &suspended,
-            Some(&resume),
-            ReplayError::UnsupportedContinuation,
-        );
-    }
     rejected(
         "time-travel",
         INPUT,
@@ -229,6 +218,34 @@ fn rejects_foreign_or_unreconstructable_replays() {
         Some(&json!({"step":TASK})),
         ReplayError::WrongState,
     );
+}
+
+#[test]
+fn generic_resume_refuses_processor_suspension_and_foreign_checkpoints() {
+    for (workflow, workflow_id, step) in [
+        (ProcessorWorkflow::Input, INPUT, TASK),
+        (ProcessorWorkflow::Output, OUTPUT, CYBER),
+    ] {
+        let mut suspended = seeded(workflow, "suspended", json!({"phase":"input"}), &[step]);
+        suspended["suspendedPaths"][step] = json!([0]);
+        suspended["context"][step] = json!({"status":"suspended","startedAt":1,"suspendedAt":2});
+        let body = json!({"step":step,"resumeData":{"approved":true}});
+        for (id, native, expected) in [
+            (workflow_id, true, ReplayError::UnsupportedContinuation),
+            (workflow_id, false, ReplayError::ForeignRun),
+            ("factory-board", true, ReplayError::UnsupportedWorkflow),
+        ] {
+            rejected("resume", id, native, &suspended, Some(&body), expected);
+        }
+    }
+}
+
+#[test]
+fn generic_resume_refuses_terminal_processor_runs() {
+    for status in ["success", "failed", "canceled"] {
+        let snapshot = seeded(ProcessorWorkflow::Output, status, json!({}), &[]);
+        rejected("resume", OUTPUT, true, &snapshot, None, ReplayError::WrongState);
+    }
 }
 
 #[test]

@@ -344,6 +344,7 @@ mod verification;
 pub use verification::{CachedEvidence, VerificationCache, VerificationInputs};
 pub mod action_key;
 pub mod flight;
+pub mod rejection;
 
 /// Largest accepted artifact. The limit is enforced before any disk writes and
 /// again while reading, including if a file grows after its metadata is read.

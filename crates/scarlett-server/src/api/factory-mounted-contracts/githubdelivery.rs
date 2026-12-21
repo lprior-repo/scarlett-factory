@@ -13,6 +13,9 @@ const SOURCE_KEY: &str = "github:9901:issue:731";
 const DELIVERY_ID: &str = "native-ghdelivery-issue-opened-731";
 
 async fn github_router(fx: &Fixture) -> TestResult<Router> {
+    crate::units::factory_intake_init::ensure_schema(&fx.pool)
+        .await
+        .map_err(|error| format!("failed to initialize intake schema: {error}"))?;
     let mut storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
@@ -29,7 +32,6 @@ async fn github_router(fx: &Fixture) -> TestResult<Router> {
     .execute(&pool)
     .await?;
     crate::units::factory_intake_registry::seed_new_project(&pool, "local", PROJECT).await?;
-    crate::units::factory_intake_init::ensure_intake_ready(&pool).await?;
     crate::units::factory_intake_bootstrap::ensure(&pool, "local", PROJECT).await?;
     sqlx::query(
         "INSERT INTO source_control_installations \

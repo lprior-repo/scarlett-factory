@@ -32,6 +32,9 @@ impl Native {
             .connect(&db.url())
             .await?;
         crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+        crate::units::factory_router::ensure_github_project_schema(&storage.pool)
+            .await
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
         sqlx::raw_sql(SEED).execute(&storage.pool).await?;
         Ok(Self {
             storage,

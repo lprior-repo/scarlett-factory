@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use super::factory_feed_events::{Feed, bump_board_version};
 use super::factory_intake_config::get_config;
-use super::factory_intake_init::{ensure_intake_ready, selection_enabled, selection_source_ids};
+use super::factory_intake_init::{selection_enabled, selection_source_ids};
 use super::factory_intake_order_routes::OrderError;
 use super::factory_intake_order_store::uses_intake_order;
 use super::factory_intake_route_again::{Resolution, Source, SourceOwnership, resolve_for};
@@ -1077,7 +1077,6 @@ async fn gitlab_intake_requires_original(
     let mut targets = Vec::new();
     for (org, project) in projects {
         super::factory_intake_registry::registry_snapshot(pool, &org, &project).await?;
-        ensure_intake_ready(pool).await?;
         let Some(config) = get_config(pool, &org, &["gitlab"], true).await? else {
             return Ok(true);
         };

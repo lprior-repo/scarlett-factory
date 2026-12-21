@@ -35,23 +35,6 @@ pub(crate) struct ScoringRuntime {
 impl ScoringRuntime {
     pub(crate) const DRAIN_BUDGET: Duration = Duration::from_secs(7);
 
-    pub(crate) async fn ensure_schema(pool: &PgPool) -> sqlx::Result<()> {
-        let present: bool = sqlx::query_scalar(
-            "SELECT to_regclass('scarlett_experiment_scorer_jobs') IS NOT NULL
-               AND to_regclass('scarlett_experiment_scorer_jobs_claim_idx') IS NOT NULL
-               AND to_regclass('scarlett_experiment_results_scorer_job_fk_idx') IS NOT NULL",
-        )
-        .fetch_one(pool)
-        .await?;
-        if present {
-            return Ok(());
-        }
-        let mut tx = pool.begin().await?;
-        crate::fresh_schema::lock_schema_initialization(&mut tx).await?;
-        install(&mut tx).await?;
-        tx.commit().await
-    }
-
     pub(crate) fn new(config: StoredJudgeConfig) -> Self {
         Self {
             config,

@@ -88,6 +88,13 @@ fn statement_count_and_tables_match_the_pinned_manifest() {
 
 fn installed_tables(mut base: Vec<String>) -> Vec<String> {
     base.extend([
+        "factory_verification_rejections".to_owned(),
+        "factory_work_item_attempt_archive".to_owned(),
+        "factory_work_item_funding".to_owned(),
+        "factory_work_item_funding_reservations".to_owned(),
+        "factory_work_item_funding_tickets".to_owned(),
+        "gitlab_notification_deliveries".to_owned(),
+        "gitlab_notification_delivery_backfill".to_owned(),
         "scarlett_responses".to_owned(),
         "scarlett_response_members".to_owned(),
         "scarlett_controller_turn_budgets".to_owned(),
@@ -146,6 +153,15 @@ async fn applies_schema_to_an_opted_in_empty_disposable_database() -> Result<(),
         .map(str::to_owned)
         .collect();
     assert_eq!(actual, installed_tables(expected));
+    let lineage_columns_are_nullable: bool = sqlx::query_scalar(
+        "SELECT count(*) = 3 AND bool_and(is_nullable = 'YES')
+         FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'factory_pending_starts'
+           AND column_name IN ('work_item_generation', 'observed_parent', 'attempt_ordinal')",
+    )
+    .fetch_one(&mut connection)
+    .await?;
+    assert!(lineage_columns_are_nullable);
     connection.close().await?;
     sqlx::query(&format!("DROP DATABASE {scratch}"))
         .execute(&mut admin)
@@ -182,6 +198,15 @@ async fn installs_response_lineage_on_an_existing_base_schema_without_backfill()
             ensure_public_schema(&mut connection).await?,
             StartupSchemaOutcome::AlreadyPresent { altered: 0 },
         );
+        let lineage_columns_are_nullable: bool = sqlx::query_scalar(
+            "SELECT count(*) = 3 AND bool_and(is_nullable = 'YES')
+             FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'factory_pending_starts'
+               AND column_name IN ('work_item_generation', 'observed_parent', 'attempt_ordinal')",
+        )
+        .fetch_one(&mut *connection)
+        .await?;
+        assert!(lineage_columns_are_nullable);
         let mut tx = lab.pool.begin().await?;
         let original: String =
             sqlx::query_scalar("SELECT content FROM public.scarlett_messages WHERE id = $1")

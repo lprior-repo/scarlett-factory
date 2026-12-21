@@ -9,32 +9,20 @@ use sqlx::{PgPool, Row};
 use super::factory_scarlett_api_stored_agents::{invalid_body, read_body};
 use super::{ProjectReads, local_mutation_request, native_json};
 
-pub(super) const CREATE_FAVORITES: &str = "CREATE TABLE IF NOT EXISTS scarlett_favorites (\"userId\" TEXT NOT NULL,\"entityType\" TEXT NOT NULL,\"entityId\" TEXT NOT NULL,\"createdAt\" TIMESTAMP NOT NULL,PRIMARY KEY (\"userId\",\"entityType\",\"entityId\"))";
-
-#[derive(Default)]
-pub(super) struct Readiness(tokio::sync::OnceCell<()>);
-
-pub(super) async fn ensure_tables(pool: &PgPool, readiness: &Readiness) -> Result<(), sqlx::Error> {
-    readiness
-        .0
-        .get_or_try_init(|| async {
-            for ddl in [
-                "CREATE TABLE IF NOT EXISTS scarlett_mcp_clients (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,metadata JSONB,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
-                "CREATE TABLE IF NOT EXISTS scarlett_mcp_client_versions (id TEXT PRIMARY KEY NOT NULL,\"mcpClientId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,servers JSONB NOT NULL,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())",
-                "CREATE TABLE IF NOT EXISTS scarlett_workspaces (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,metadata JSONB,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
-"CREATE TABLE IF NOT EXISTS scarlett_workspace_versions (id TEXT PRIMARY KEY NOT NULL,\"workspaceId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,filesystem JSONB,sandbox JSONB,mounts JSONB,search JSONB,skills JSONB,tools JSONB,\"autoSync\" BOOLEAN,\"operationTimeout\" INTEGER,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())",
-                "CREATE TABLE IF NOT EXISTS scarlett_skills (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,visibility TEXT,\"favoriteCount\" INTEGER DEFAULT 0,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
-                "CREATE TABLE IF NOT EXISTS scarlett_skill_versions (id TEXT PRIMARY KEY NOT NULL,\"skillId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT NOT NULL,instructions TEXT NOT NULL,license TEXT,compatibility JSONB,source JSONB,\"references\" JSONB,scripts JSONB,assets JSONB,files JSONB,metadata JSONB,tree JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())",
-                "CREATE TABLE IF NOT EXISTS scarlett_workflow_definitions (id TEXT PRIMARY KEY NOT NULL,description TEXT,metadata JSONB,\"inputSchema\" JSONB NOT NULL,\"outputSchema\" JSONB NOT NULL,\"stateSchema\" JSONB,\"requestContextSchema\" JSONB,graph JSONB NOT NULL,schedule JSONB,status TEXT NOT NULL,source TEXT NOT NULL,\"authorId\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
-                CREATE_FAVORITES,
-                "CREATE TABLE IF NOT EXISTS scarlett_skill_blobs (hash TEXT PRIMARY KEY NOT NULL,content TEXT NOT NULL,size INTEGER NOT NULL,\"mimeType\" TEXT,\"createdAt\" TIMESTAMP NOT NULL)",
-            ] {
-                sqlx::query(ddl).execute(pool).await?;
-            }
-            Ok(())
-        })
-        .await
-        .map(|_| ())
+pub(super) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
+    for ddl in [
+        "CREATE TABLE IF NOT EXISTS scarlett_mcp_clients (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,metadata JSONB,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
+        "CREATE TABLE IF NOT EXISTS scarlett_mcp_client_versions (id TEXT PRIMARY KEY NOT NULL,\"mcpClientId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,servers JSONB NOT NULL,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())",
+        "CREATE TABLE IF NOT EXISTS scarlett_workspaces (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,metadata JSONB,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
+        "CREATE TABLE IF NOT EXISTS scarlett_workspace_versions (id TEXT PRIMARY KEY NOT NULL,\"workspaceId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,filesystem JSONB,sandbox JSONB,mounts JSONB,search JSONB,skills JSONB,tools JSONB,\"autoSync\" BOOLEAN,\"operationTimeout\" INTEGER,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())",
+        "CREATE TABLE IF NOT EXISTS scarlett_skills (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,visibility TEXT,\"favoriteCount\" INTEGER DEFAULT 0,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
+        "CREATE TABLE IF NOT EXISTS scarlett_skill_versions (id TEXT PRIMARY KEY NOT NULL,\"skillId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT NOT NULL,instructions TEXT NOT NULL,license TEXT,compatibility JSONB,source JSONB,\"references\" JSONB,scripts JSONB,assets JSONB,files JSONB,metadata JSONB,tree JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())",
+        "CREATE TABLE IF NOT EXISTS scarlett_workflow_definitions (id TEXT PRIMARY KEY NOT NULL,description TEXT,metadata JSONB,\"inputSchema\" JSONB NOT NULL,\"outputSchema\" JSONB NOT NULL,\"stateSchema\" JSONB,\"requestContextSchema\" JSONB,graph JSONB NOT NULL,schedule JSONB,status TEXT NOT NULL,source TEXT NOT NULL,\"authorId\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
+        "CREATE TABLE IF NOT EXISTS scarlett_skill_blobs (hash TEXT PRIMARY KEY NOT NULL,content TEXT NOT NULL,size INTEGER NOT NULL,\"mimeType\" TEXT,\"createdAt\" TIMESTAMP NOT NULL)",
+    ] {
+        sqlx::query(ddl).execute(pool).await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn toggle_favorite(
@@ -267,10 +255,8 @@ pub(super) use workflow_write::save_workflow_definition;
 
 pub(super) async fn delete_workflow_definition(
     pool: &PgPool,
-    readiness: &Readiness,
     id: &str,
 ) -> Result<(), sqlx::Error> {
-    ensure_tables(pool, readiness).await?;
     sqlx::query("DELETE FROM scarlett_workflow_definitions WHERE id=$1")
         .bind(id)
         .execute(pool)
@@ -280,7 +266,6 @@ pub(super) async fn delete_workflow_definition(
 
 async fn workflows(
     pool: &PgPool,
-    readiness: &Readiness,
     request: Request,
     headers: &HeaderMap,
 ) -> Response {
@@ -329,7 +314,7 @@ async fn workflows(
                     Ok(_) => return invalid_body(headers),
                     Err(response) => return response,
                 };
-                let (status, body) = save_workflow_definition(pool, readiness, &config).await;
+                let (status, body) = save_workflow_definition(pool, &config).await;
                 native_json(status, body, headers)
             }
             _ => err(
@@ -377,7 +362,7 @@ async fn workflows(
             ),
         },
         Method::DELETE => {
-            if delete_workflow_definition(pool, readiness, id)
+            if delete_workflow_definition(pool, id)
                 .await
                 .is_err()
             {
@@ -403,7 +388,6 @@ async fn workflows(
 
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
-    Extension(readiness): Extension<std::sync::Arc<Readiness>>,
     request: Request,
 ) -> Response {
     let path = request.uri().path().to_owned();
@@ -430,21 +414,12 @@ pub(super) async fn handle(
             &headers,
         );
     }
-    if !matches!(request.method(), &Method::GET | &Method::HEAD)
-        && ensure_tables(&storage.pool, &readiness).await.is_err()
-    {
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            &headers,
-        );
-    }
     if path.starts_with("/api/stored/mcp-clients") {
         clients::mcp(&storage.pool, request, &headers).await
     } else if path.starts_with("/api/stored/skills") {
         skill_store::skills(&storage.pool, request, &headers).await
     } else if path.starts_with("/api/stored/workflows") {
-        workflows(&storage.pool, &readiness, request, &headers).await
+        workflows(&storage.pool, request, &headers).await
     } else {
         spaces::workspaces(&storage.pool, request, &headers).await
     }

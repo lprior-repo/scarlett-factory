@@ -350,10 +350,12 @@ async fn prepare_in_tx<S: CardStore>(
     let pending_row = sqlx::query(&format!(
         "INSERT INTO factory_pending_starts
             (id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts,
-             available_at, lease_owner, lease_expires_at, created_at, updated_at)
+             available_at, lease_owner, lease_expires_at, created_at, updated_at,
+             work_item_generation, observed_parent, attempt_ordinal)
          VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, 'pending', 0,
                  to_timestamp($6::float8 / 1000::float8), NULL, NULL,
-                 to_timestamp($6::float8 / 1000::float8), to_timestamp($6::float8 / 1000::float8))
+                 to_timestamp($6::float8 / 1000::float8), to_timestamp($6::float8 / 1000::float8),
+                 1, NULL, NULL)
          RETURNING {PENDING_START_COLUMNS}"
     ))
     .bind(ctx.org_id)

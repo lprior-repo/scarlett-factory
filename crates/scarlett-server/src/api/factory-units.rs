@@ -98,7 +98,7 @@ mod factory_catalog_routes;
 #[allow(dead_code)]
 mod factory_credential_writer;
 #[path = "factory-custom-provider-readiness.rs"]
-mod factory_custom_provider_readiness;
+pub(crate) mod factory_custom_provider_readiness;
 #[path = "factory-custom-providers.rs"]
 mod factory_custom_providers;
 #[path = "factory-decision-actions.rs"]
@@ -163,7 +163,7 @@ mod factory_intake_dry_sample;
 #[path = "factory-intake-history-routes.rs"]
 mod factory_intake_history_routes;
 #[path = "factory-intake-init.rs"]
-mod factory_intake_init;
+pub(crate) mod factory_intake_init;
 #[path = "factory-intake-mutation-route.rs"]
 mod factory_intake_mutation_route;
 
@@ -198,7 +198,7 @@ mod factory_intake_rules;
 #[path = "factory-intake-sample.rs"]
 mod factory_intake_sample;
 #[path = "factory-intake-sources.rs"]
-mod factory_intake_sources;
+pub(crate) mod factory_intake_sources;
 #[path = "factory-intake-test.rs"]
 mod factory_intake_test;
 #[path = "factory-intake-test-history.rs"]
@@ -227,7 +227,7 @@ pub(crate) use factory_agent_queue_mounted_tests::Loopback as FleetLoopback;
 #[path = "factory-manual-run-preflight.rs"]
 mod factory_manual_run_preflight;
 #[path = "factory-manual-run-start.rs"]
-mod factory_manual_run_start;
+pub(crate) mod factory_manual_run_start;
 #[path = "factory-scarlett-api-agent-controller.rs"]
 mod factory_scarlett_api_agent_controller;
 #[path = "factory-scarlett-api-agent-generate.rs"]
@@ -243,7 +243,7 @@ mod factory_scarlett_api_background_tasks;
 #[path = "factory-scarlett-api-builder.rs"]
 mod factory_scarlett_api_builder;
 #[path = "factory-scarlett-api-datasets.rs"]
-mod factory_scarlett_api_datasets;
+pub(crate) mod factory_scarlett_api_datasets;
 pub(crate) use factory_scarlett_api_datasets::managed::ManagedDatasetRuntime;
 pub(crate) use factory_scarlett_api_datasets::targeted_scoring::ScoringRuntime;
 #[path = "factory-scarlett-api-a2a.rs"]
@@ -368,7 +368,7 @@ mod factory_scarlett_api_stored_agents;
 #[path = "factory-scarlett-api-stored-extra.rs"]
 mod factory_scarlett_api_stored_extra;
 #[path = "factory-scarlett-api-stored-resources.rs"]
-mod factory_scarlett_api_stored_resources;
+pub(crate) mod factory_scarlett_api_stored_resources;
 #[path = "factory-scarlett-api-vector.rs"]
 mod factory_scarlett_api_vector;
 #[path = "factory-scarlett-api-vector-pg.rs"]
@@ -415,7 +415,7 @@ mod factory_metrics_storage;
 #[path = "factory-model-catalog.rs"]
 mod factory_model_catalog;
 #[path = "factory-model-credential-readiness.rs"]
-mod factory_model_credential_readiness;
+pub(crate) mod factory_model_credential_readiness;
 #[path = "factory-model-credential-reads.rs"]
 mod factory_model_credential_reads;
 #[path = "factory-model-credential-write.rs"]
@@ -423,7 +423,7 @@ mod factory_model_credential_write;
 #[path = "factory-model-pack-input.rs"]
 mod factory_model_pack_input;
 #[path = "factory-model-preferences.rs"]
-mod factory_model_preferences;
+pub(crate) mod factory_model_preferences;
 #[path = "factory-model-projection.rs"]
 mod factory_model_projection;
 #[path = "factory-model-reasoning.rs"]
@@ -481,7 +481,7 @@ mod factory_route_dispatch_supervisor;
 #[path = "factory-route-registry.rs"]
 mod factory_route_registry;
 #[path = "factory-router.rs"]
-mod factory_router;
+pub(crate) mod factory_router;
 #[path = "factory-run-outcome.rs"]
 mod factory_run_outcome;
 #[path = "factory-run-queue.rs"]
@@ -552,7 +552,7 @@ mod factory_stage_message;
 #[path = "factory-starter-counts.rs"]
 mod factory_starter_counts;
 #[path = "factory-status-voice.rs"]
-mod factory_status_voice;
+pub(crate) mod factory_status_voice;
 #[path = "factory-stored-judge-runtime.rs"]
 pub(crate) mod factory_stored_judge_runtime;
 #[path = "factory-tenant-model-fallback.rs"]
@@ -563,7 +563,7 @@ mod factory_turn_repository;
 #[path = "factory-web-provider-key.rs"]
 mod factory_web_provider_key;
 #[path = "factory-web-voice.rs"]
-mod factory_web_voice;
+pub(crate) mod factory_web_voice;
 #[path = "factory-webhooks.rs"]
 mod factory_webhooks;
 pub(crate) use factory_webhooks::run_notifications;
@@ -595,7 +595,6 @@ mod factory_work_item_reads;
 mod factory_work_item_split_migration;
 #[path = "factory-work-item-split-pass.rs"]
 mod factory_work_item_split_pass;
-pub(crate) use factory_intake_sources::run_boot_source_migrations;
 pub(crate) use factory_session_thread_move::migrate_sessions;
 pub(crate) use factory_work_item_split_pass::complete_legacy_split;
 #[path = "factory-work-item-starters.rs"]

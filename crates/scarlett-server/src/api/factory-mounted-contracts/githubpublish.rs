@@ -148,6 +148,49 @@ async fn existing_pulls(
 }
 
 #[tokio::test]
+async fn pull_receipt_boot_migration_preserves_existing_receipts() -> TestResult {
+    let native = Native::new().await?;
+    sqlx::query("DROP TABLE scarlett_session_pull_receipts")
+        .execute(&native.storage.pool)
+        .await?;
+    sqlx::query(
+        "CREATE TABLE scarlett_session_pull_receipts (
+            identity_key jsonb PRIMARY KEY,
+            audit_id uuid NOT NULL DEFAULT gen_random_uuid(),
+            result jsonb,
+            completed boolean NOT NULL DEFAULT false
+        )",
+    )
+    .execute(&native.storage.pool)
+    .await?;
+    let key = json!(["org", "user", "link", "session", "owner/repo", "branch", "main", "oid"]);
+    sqlx::query(
+        "INSERT INTO scarlett_session_pull_receipts(identity_key, result, completed)
+         VALUES($1, $2, true)",
+    )
+    .bind(&key)
+    .bind(json!({"url":"https://example.test/pull/43","number":43}))
+    .execute(&native.storage.pool)
+    .await?;
+    crate::units::factory_router::ensure_github_project_schema(&native.storage.pool)
+        .await
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+
+    let (result, completed): (Option<Value>, bool) = sqlx::query_as(
+        "SELECT result, completed FROM scarlett_session_pull_receipts WHERE identity_key=$1",
+    )
+    .bind(&key)
+    .fetch_one(&native.storage.pool)
+    .await?;
+    assert_eq!(
+        result,
+        Some(json!({"url":"https://example.test/pull/43","number":43}))
+    );
+    assert!(completed);
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_github_owned_session_commits_pushes_opens_and_subscribes() -> TestResult {
     publish_session(false, false).await
 }

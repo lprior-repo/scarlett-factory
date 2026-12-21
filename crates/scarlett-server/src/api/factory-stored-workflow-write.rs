@@ -1,4 +1,4 @@
-use super::{PgPool, Readiness, StatusCode, Value, ensure_tables, json};
+use super::{PgPool, StatusCode, Value, json};
 
 fn err(status: StatusCode, message: impl Into<String>) -> (StatusCode, Value) {
     (status, json!({"error":message.into()}))
@@ -14,7 +14,6 @@ const SAVE: &str = r#"INSERT INTO scarlett_workflow_definitions
 
 pub(in crate::units) async fn save_workflow_definition(
     pool: &PgPool,
-    readiness: &Readiness,
     config: &Value,
 ) -> (StatusCode, Value) {
     let dependencies = match config.get("dependencies") {
@@ -41,10 +40,6 @@ pub(in crate::units) async fn save_workflow_definition(
                 ),
             );
         }
-    }
-    if let Err(error) = ensure_tables(pool, readiness).await {
-        tracing::error!(%error, "Workflow storage unavailable");
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
     }
     let order = match super::super::factory_workflow_preflight::validate(pool, config).await {
         Ok(order) => order,

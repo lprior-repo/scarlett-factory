@@ -573,18 +573,8 @@ pub(super) async fn handle(
         );
     }
     if workspace::route_controller(&path).is_some() {
-        let init = match sqlx::query_scalar::<_, i32>("SELECT 1")
-            .fetch_one(&storage.pool)
-            .await
+        return match workspace::try_handle(Some(storage.sessions.workspace_factory()), request).await
         {
-            Ok(_) => workspace::Init::Complete,
-            Err(_) => workspace::Init::Failed {
-                message: None,
-                status: None,
-            },
-        };
-        let controllers = std::collections::HashMap::from([("code".to_owned(), ())]);
-        return match workspace::try_handle(&controllers, &init, request) {
             Some(answer) => answer,
             None => native_json(
                 StatusCode::NOT_FOUND,

@@ -1,0 +1,355 @@
+use std::error::Error;
+
+use scarlett_runtime::{
+    funding_policy::FundingPolicy,
+    pg::{
+        factory_attempt_archive::{
+            AttemptRetirement, ExhaustionReason, MovedParentBoundary, RetirementOutcome,
+            retire_moved_parent_attempt,
+        },
+        work_item_funding::{
+            AttemptIdentity, reserve_initial_attempt, reserve_next_call,
+            set_work_item_limit, settle_call,
+        },
+    },
+    run_start::lineage::{PendingAttemptIdentity, bind_initial_attempt},
+};
+use sqlx::{PgPool, Postgres, Transaction};
+
+#[allow(dead_code)]
+#[path = "support/factory_schema.rs"]
+mod factory_schema;
+
+type TestResult = Result<(), Box<dyn Error>>;
+const ORG: &str = "org-archive";
+const PROJECT: &str = "project-archive";
+const ITEM: &str = "item-archive";
+const OWNER: &str = "lease-owner";
+const SCOPE: &str = "billing-main";
+const TURN: &str = "kickoff:item-archive";
+const OLD_PARENT: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const MOVED_PARENT: &str = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
+
+fn uuid(n: u64) -> String {
+    format!("00000000-0000-4000-8000-{n:012x}")
+}
+
+fn policy(generation_cap: u32, reservation_microusd: u64) -> FundingPolicy {
+    FundingPolicy::from_json(
+        format!(
+            r#"{{"entries":[{{"logicalTurnId":"{TURN}","providerFundingScope":"{SCOPE}","provider":"provider","model":"model","credentialScope":"user","orgId":"{ORG}","projectId":"{PROJECT}","workItemId":"{ITEM}","limitMicrousd":200,"perCallMaxMicrousd":100,"retryPolicy":{{"generationCap":{generation_cap},"reservationMicrousd":{reservation_microusd},"retryDelayMs":250}}}}]}}"#
+        )
+        .as_bytes(),
+    )
+    .expect("static test policy is valid")
+}
+
+fn identity(pending_start_id: &str) -> AttemptIdentity {
+    AttemptIdentity {
+        pending_start_id: pending_start_id.to_owned(),
+        org_id: ORG.to_owned(),
+        factory_project_id: PROJECT.to_owned(),
+        work_item_id: ITEM.to_owned(),
+        work_item_generation: 1,
+        attempt_ordinal: 1,
+        parent: Some(OLD_PARENT.to_owned()),
+        lease_owner: OWNER.to_owned(),
+        claim_generation: 7,
+    }
+}
+
+fn retirement(identity: AttemptIdentity, now_ms: i64) -> AttemptRetirement {
+    AttemptRetirement {
+        identity,
+        observed_parent: MOVED_PARENT.to_owned(),
+        provider_funding_scope: SCOPE.to_owned(),
+        logical_turn_id: TURN.to_owned(),
+        effect_history: serde_json::json!({
+            "candidateTree": "tree-1",
+            "artifactId": "artifact-1",
+            "branch": "workers/item-archive"
+        }),
+        boundary: MovedParentBoundary::Seal,
+        now_ms,
+    }
+}
+
+async fn schema_setup(pool: &PgPool) -> TestResult {
+    sqlx::raw_sql(
+        "CREATE TABLE factory_run_bindings (
+            id uuid PRIMARY KEY, org_id text NOT NULL,
+            factory_project_id text NOT NULL, work_item_id text NOT NULL,
+            role text NOT NULL, thread_id text NOT NULL, resource_id text NOT NULL,
+            session_id text NOT NULL, branch text NOT NULL, status text NOT NULL,
+            created_at timestamptz NOT NULL);
+         INSERT INTO factory_run_bindings VALUES
+            ('00000000-0000-4000-8000-000000000999', 'org-archive', 'project-archive',
+             'item-archive', 'worker', 'thread', 'resource', 'session', 'main', 'active', now());",
+    )
+    .execute(pool)
+    .await?;
+    let mut tx = pool.begin().await?;
+    scarlett_runtime::pg::work_item_funding::ensure_schema_in(&mut tx).await?;
+    scarlett_runtime::run_start::lineage::ensure_schema_in(&mut tx).await?;
+    scarlett_runtime::pg::factory_attempt_archive::ensure_schema_in(&mut tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn setup_attempt(
+    pool: &PgPool,
+    pending_id: &str,
+    limit: i64,
+    initial_grant: i64,
+) -> Result<AttemptIdentity, Box<dyn Error>> {
+    sqlx::query(
+        "INSERT INTO factory_pending_starts
+         (id, org_id, factory_project_id, binding_id, kickoff_key, message,
+          status, attempts, claim_generation, available_at, lease_owner, lease_expires_at,
+          work_item_generation, created_at, updated_at)
+         VALUES ($1::uuid, $2, $3, '00000000-0000-4000-8000-000000000999', 'kickoff', 'message',
+                 'leased', 1, 7, now(), $4, now() + interval '10 minutes', 1, now(), now())",
+    )
+    .bind(pending_id)
+    .bind(ORG)
+    .bind(PROJECT)
+    .bind(OWNER)
+    .execute(pool)
+    .await?;
+    set_work_item_limit(pool, ORG, PROJECT, ITEM, limit).await?;
+    let identity = identity(pending_id);
+    let mut tx = pool.begin().await?;
+    let bound = bind_initial_attempt(
+        &mut *tx,
+        &PendingAttemptIdentity {
+            pending_start_id: pending_id.to_owned(),
+            org_id: ORG.to_owned(),
+            factory_project_id: PROJECT.to_owned(),
+            work_item_id: ITEM.to_owned(),
+            lease_owner: OWNER.to_owned(),
+            claim_generation: 7,
+        },
+        OLD_PARENT,
+        1,
+    )
+    .await?;
+    if !bound {
+        return Err("initial attempt lineage was not bound".into());
+    }
+    tx.commit().await?;
+    reserve_initial_attempt(pool, &identity, initial_grant).await?;
+    Ok(identity)
+}
+
+async fn retire(
+    pool: &PgPool,
+    identity: AttemptIdentity,
+    authorization: &scarlett_runtime::funding_policy::FundingAuthorization,
+    now_ms: i64,
+) -> Result<RetirementOutcome, Box<dyn Error>> {
+    let mut tx = pool.begin().await?;
+    let result = retire_moved_parent_attempt(&mut tx, retirement(identity, now_ms), authorization).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn archive_row(
+    tx: &mut Transaction<'_, Postgres>,
+    pending_id: &str,
+) -> Result<(String, Option<String>, serde_json::Value), sqlx::Error> {
+    sqlx::query_as(
+        "SELECT outcome, terminal_reason, effect_history FROM factory_work_item_attempt_archive
+         WHERE pending_start_id = $1::uuid AND work_item_generation = 1 AND attempt_ordinal = 1",
+    )
+    .bind(pending_id)
+    .fetch_one(&mut **tx)
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and a disposable loopback PostgreSQL database"]
+async fn moved_parent_archives_and_queues_only_a_funded_successor() -> TestResult {
+    factory_schema::with_factory_pool("attemptarchive", |pool, _| async move {
+        schema_setup(&pool).await?;
+        let identity = setup_attempt(&pool, &uuid(801), 200, 100).await?;
+        let authorization = policy(3, 60).authorize_retry(TURN, SCOPE)?;
+        let outcome = retire(&pool, identity.clone(), &authorization, 10_000).await?;
+        let RetirementOutcome::Queued { successor, available_at_ms } = outcome else {
+            return Err("funded moved parent was not queued".into());
+        };
+        assert_eq!(successor.work_item_generation, 2);
+        assert_eq!(successor.attempt_ordinal, 2);
+        assert_eq!(successor.parent.as_deref(), Some(MOVED_PARENT));
+        assert_eq!(available_at_ms, 10_250);
+        let pending: (String, String, Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT status, work_item_generation::text, lease_owner, observed_parent
+             FROM factory_pending_starts WHERE id = $1::uuid",
+        )
+        .bind(&identity.pending_start_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(pending, ("retry".into(), "2".into(), None, Some(MOVED_PARENT.into())));
+        let attempt_lineage: (i64, String, i64) = sqlx::query_as(
+            "SELECT work_item_generation, observed_parent, attempt_ordinal
+             FROM factory_pending_starts WHERE id = $1::uuid",
+        )
+        .bind(&identity.pending_start_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(attempt_lineage, (2, MOVED_PARENT.into(), 2));
+        let mut tx = pool.begin().await?;
+        let archived = archive_row(&mut tx, &identity.pending_start_id).await?;
+        assert_eq!(archived.0, "retrying");
+        assert_eq!(archived.1, None);
+        assert_eq!(archived.2["artifactId"], "artifact-1");
+        let reservations: (String, i64, String) = sqlx::query_as(
+            "SELECT status, granted_microusd, lease_owner FROM factory_work_item_funding_reservations
+             WHERE pending_start_id = $1::uuid AND work_item_generation = 2 AND attempt_ordinal = 2",
+        )
+        .bind(&identity.pending_start_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        assert_eq!(reservations, ("reserved".into(), 60, OWNER.into()));
+        tx.rollback().await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and a disposable loopback PostgreSQL database"]
+async fn unresolved_provider_usage_prevents_archive_and_keeps_attempt_leased() -> TestResult {
+    factory_schema::with_factory_pool("archiveunresolved", |pool, _| async move {
+        schema_setup(&pool).await?;
+        let identity = setup_attempt(&pool, &uuid(804), 200, 100).await?;
+        reserve_next_call(&pool, &identity, 20, "provider", "model", SCOPE).await?;
+        let authorization = policy(3, 60).authorize_retry(TURN, SCOPE)?;
+        let mut tx = pool.begin().await?;
+        let result = retire_moved_parent_attempt(&mut tx, retirement(identity.clone(), 40_000), &authorization).await;
+        assert!(matches!(result, Err(scarlett_runtime::pg::factory_attempt_archive::AttemptArchiveError::Funding(
+            scarlett_runtime::pg::work_item_funding::FundingError::UnresolvedCalls
+        ))));
+        tx.rollback().await?;
+        let state: (String, i64, i64) = sqlx::query_as(
+            "SELECT p.status, (SELECT count(*) FROM factory_work_item_attempt_archive a WHERE a.pending_start_id = p.id),
+                    (SELECT remaining_microusd FROM factory_work_item_funding_reservations r
+                     WHERE r.pending_start_id = p.id AND r.work_item_generation = 1 AND r.attempt_ordinal = 1)
+             FROM factory_pending_starts p WHERE p.id = $1::uuid",
+        )
+        .bind(&identity.pending_start_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(state, ("leased".into(), 0, 80));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and a disposable loopback PostgreSQL database"]
+async fn unchanged_parent_does_not_retire_or_archive_the_attempt() -> TestResult {
+    factory_schema::with_factory_pool("archiveunchanged", |pool, _| async move {
+        schema_setup(&pool).await?;
+        let identity = setup_attempt(&pool, &uuid(805), 200, 100).await?;
+        let authorization = policy(3, 60).authorize_retry(TURN, SCOPE)?;
+        let mut input = retirement(identity.clone(), 50_000);
+        input.observed_parent = OLD_PARENT.to_owned();
+        let mut tx = pool.begin().await?;
+        let outcome = retire_moved_parent_attempt(&mut tx, input, &authorization).await?;
+        assert_eq!(outcome, RetirementOutcome::Stale);
+        tx.commit().await?;
+        let state: (String, i64, String, i64) = sqlx::query_as(
+            "SELECT p.status, (SELECT count(*) FROM factory_work_item_attempt_archive a WHERE a.pending_start_id = p.id),
+                    r.status, r.remaining_microusd
+             FROM factory_pending_starts p
+             JOIN factory_work_item_funding_reservations r
+               ON r.pending_start_id = p.id AND r.work_item_generation = 1 AND r.attempt_ordinal = 1
+             WHERE p.id = $1::uuid",
+        )
+        .bind(&identity.pending_start_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(state, ("leased".into(), 0, "reserved".into(), 100));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and a disposable loopback PostgreSQL database"]
+async fn generation_cap_archives_a_terminal_reason_without_queueing() -> TestResult {
+    factory_schema::with_factory_pool("archivegeneration", |pool, _| async move {
+        schema_setup(&pool).await?;
+        let identity = setup_attempt(&pool, &uuid(802), 200, 100).await?;
+        let authorization = policy(1, 60).authorize_retry(TURN, SCOPE)?;
+        let outcome = retire(&pool, identity.clone(), &authorization, 20_000).await?;
+        assert_eq!(outcome, RetirementOutcome::Exhausted { reason: ExhaustionReason::GenerationExhausted });
+        let row: (String, Option<String>) = sqlx::query_as(
+            "SELECT outcome, terminal_reason FROM factory_work_item_attempt_archive
+             WHERE pending_start_id = $1::uuid",
+        )
+        .bind(&identity.pending_start_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(row, ("exhausted-generation".into(), Some("generation-exhausted".into())));
+        let pending: (String, Option<String>) = sqlx::query_as(
+            "SELECT status, lease_owner FROM factory_pending_starts WHERE id = $1::uuid",
+        )
+        .bind(&identity.pending_start_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(pending, ("failed".into(), None));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and a disposable loopback PostgreSQL database"]
+async fn insufficient_successor_budget_rolls_back_lineage_before_terminal_archive() -> TestResult {
+    factory_schema::with_factory_pool("archivebudget", |pool, _| async move {
+        schema_setup(&pool).await?;
+        let identity = setup_attempt(&pool, &uuid(803), 80, 80).await?;
+        let ticket = reserve_next_call(&pool, &identity, 40, "provider", "model", SCOPE).await?;
+        settle_call(&pool, &ticket.ticket_id, 30).await?;
+        let authorization = policy(3, 60).authorize_retry(TURN, SCOPE)?;
+        let outcome = retire(&pool, identity.clone(), &authorization, 30_000).await?;
+        assert_eq!(outcome, RetirementOutcome::Exhausted { reason: ExhaustionReason::BudgetExhausted });
+        let ledger: (i64, i64) = sqlx::query_as(
+            "SELECT reserved_microusd, spent_microusd FROM factory_work_item_funding
+             WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3",
+        )
+        .bind(ORG)
+        .bind(PROJECT)
+        .bind(ITEM)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(ledger, (0, 30));
+        let reservation_status: String = sqlx::query_scalar(
+            "SELECT status FROM factory_work_item_funding_reservations
+             WHERE pending_start_id = $1::uuid AND work_item_generation = 1 AND attempt_ordinal = 1",
+        )
+        .bind(&identity.pending_start_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(reservation_status, "released");
+        let row: (String, Option<String>) = sqlx::query_as(
+            "SELECT outcome, terminal_reason FROM factory_work_item_attempt_archive
+             WHERE pending_start_id = $1::uuid",
+        )
+        .bind(&identity.pending_start_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(row, ("exhausted-budget".into(), Some("budget-exhausted".into())));
+        let lineage: (String, i64, String, i64) = sqlx::query_as(
+            "SELECT status, work_item_generation, observed_parent, attempt_ordinal
+             FROM factory_pending_starts WHERE id = $1::uuid",
+        )
+        .bind(&identity.pending_start_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(lineage, ("failed".into(), 1, OLD_PARENT.into(), 1));
+        Ok(())
+    })
+    .await
+}

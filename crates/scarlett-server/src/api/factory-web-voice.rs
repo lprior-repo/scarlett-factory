@@ -342,7 +342,7 @@ async fn resolve_scope(
     }
 }
 
-pub(super) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
+pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     static SCHEMA_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _schema_guard = SCHEMA_LOCK.lock().await;
     sqlx::query("CREATE TABLE IF NOT EXISTS voice_settings (id uuid PRIMARY KEY, org_id text NOT NULL, user_id text NOT NULL, provider text NOT NULL, model text NOT NULL, updated_at timestamptz NOT NULL)")
@@ -358,17 +358,9 @@ pub(super) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
         .execute(pool)
         .await?;
     sqlx::query(
-        "DO $$ BEGIN
-            IF NOT EXISTS (
-                SELECT FROM pg_attribute
-                WHERE attrelid = 'voice_live_mint_quota_slots'::regclass
-                  AND attname = 'reservation_id' AND NOT attisdropped
-            ) THEN
-                ALTER TABLE voice_live_mint_quota_slots
-                    ADD COLUMN IF NOT EXISTS reservation_id uuid,
-                    ADD COLUMN IF NOT EXISTS reserved_until timestamptz;
-            END IF;
-         END; $$",
+        "ALTER TABLE voice_live_mint_quota_slots
+            ADD COLUMN IF NOT EXISTS reservation_id uuid,
+            ADD COLUMN IF NOT EXISTS reserved_until timestamptz",
     )
     .execute(pool)
     .await?;
@@ -513,9 +505,6 @@ pub(super) async fn settings(storage: &ProjectReads, method: Method, request: Re
         Err(response) => return response,
     };
     let pool = &storage.pool;
-    if matches!(method, Method::PUT) && ensure_schema(pool).await.is_err() {
-        return unavailable(&headers);
-    }
     let stored = match (body.is_some(), update) {
         (true, Some(entry)) => {
             let written = sqlx::query("INSERT INTO voice_settings (id, org_id, user_id, provider, model, updated_at) VALUES (gen_random_uuid(), $1, $2, $3, $4, NOW()) ON CONFLICT (org_id, user_id) DO UPDATE SET provider = EXCLUDED.provider, model = EXCLUDED.model, updated_at = NOW()")
@@ -526,7 +515,7 @@ pub(super) async fn settings(storage: &ProjectReads, method: Method, request: Re
                 .execute(pool)
                 .await;
             if written.is_err() {
-                return internal_error(&headers);
+                return unavailable(&headers);
             }
             Some(entry)
         }
@@ -538,7 +527,7 @@ pub(super) async fn settings(storage: &ProjectReads, method: Method, request: Re
                 .await
                 .is_err()
             {
-                return internal_error(&headers);
+                return unavailable(&headers);
             }
             None
         }
@@ -993,9 +982,6 @@ async fn live_session(
     let Some(realtime_model) = selection.entry.realtime_model else {
         return native_json(StatusCode::OK, json!({"mode":"batch"}), &headers);
     };
-    if ensure_schema(&storage.pool).await.is_err() {
-        return unavailable(&headers);
-    }
     let mut reservation = match reserve_persistent_rate_limit(&storage.pool, &selection.scope).await {
         Ok(reservation) => reservation,
         Err(PersistentReserveError::Limited(retry_after)) => {

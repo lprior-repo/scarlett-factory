@@ -1,4 +1,5 @@
 use std::error::Error;
+use std::future::Future;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -7,7 +8,7 @@ use scarlett_runtime::turn::approval_park::{
     ApprovalHub, ApprovalRegistry, Field, GateScope, ParkWait, ParkingApprovalGate, Response,
     Resume,
 };
-use scarlett_runtime::turn::controller_turn::{ApprovalDecision, ApprovalGate};
+use scarlett_runtime::turn::controller_turn::{ApprovalDecision, AsyncApprovalGate};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -209,6 +210,19 @@ fn with_hub<T>(
     outcome
 }
 
+fn decide_async(
+    gate: &mut ParkingApprovalGate,
+    call: &str,
+    tool: &str,
+    args: &Value,
+) -> Result<ApprovalDecision, FactoryError> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| FactoryError::new(error.to_string()))?
+        .block_on(gate.decide(call, tool, args))
+}
+
 fn spawn_decide(
     hub: &Arc<ApprovalHub>,
     call: &'static str,
@@ -227,7 +241,7 @@ fn spawn_decide_on(
     let hub = Arc::clone(hub);
     std::thread::spawn(move || {
         let mut gate = ParkingApprovalGate::new(hub, thread, run);
-        let _ = tx.send(gate.decide(call, "ask_user", &json!({ "question": "ok?" })));
+        let _ = tx.send(decide_async(&mut gate, call, "ask_user", &json!({ "question": "ok?" })));
     });
     rx
 }
@@ -243,7 +257,7 @@ fn spawn_decide_payload(
     let hub = Arc::clone(hub);
     std::thread::spawn(move || {
         let mut gate = ParkingApprovalGate::new(hub, THREAD, run);
-        let _ = tx.send(gate.decide(call, tool, &args));
+        let _ = tx.send(decide_async(&mut gate, call, tool, &args));
     });
     rx
 }
@@ -1050,7 +1064,7 @@ fn response_after_close_is_not_pending_and_never_reaches_a_turn() -> TestResult 
         return Err(format!("late response answered {answer}").into());
     }
     let mut gate = ParkingApprovalGate::new(Arc::clone(&hub), THREAD, "run-1");
-    if gate.decide("call-1", TOOL, &json!({})).is_ok() {
+    if decide_async(&mut gate, "call-1", TOOL, &json!({})).is_ok() {
         return Err("a closed hub let a turn decide".into());
     }
     if hub.with_state(|state| state.gate_count())? != 0 {
@@ -1072,7 +1086,7 @@ fn decision_queued_before_close_is_not_consumed_after_close() -> TestResult {
     })?;
     hub.close()?;
     let mut gate = ParkingApprovalGate::new(Arc::clone(&hub), THREAD, "run-1");
-    match gate.decide("call-1", TOOL, &json!({})) {
+    match decide_async(&mut gate, "call-1", TOOL, &json!({})) {
         Ok(decision) => Err(format!("a cancelled turn consumed {decision:?}").into()),
         Err(_) => Ok(()),
     }
@@ -1092,6 +1106,102 @@ fn suspension_resume_after_close_is_rejected() -> TestResult {
     if hub.await_resume("call-1", THREAD, "run-1").is_ok() {
         return Err("a closed hub let a turn await a resume".into());
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn dropping_an_awaiting_gate_discards_its_pending_approval() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut gate = ParkingApprovalGate::with_cancel(Arc::clone(&hub), THREAD, "run-1", cancel);
+    let args = json!({ "question": "ok?" });
+    let mut future = Box::pin(gate.decide("call-1", "ask_user", &args));
+    let waker = futures::task::noop_waker();
+    let mut context = std::task::Context::from_waker(&waker);
+    assert!(matches!(
+        Future::poll(future.as_mut(), &mut context),
+        std::task::Poll::Pending
+    ));
+    assert_eq!(hub.with_state(|state| state.gate_count())?, 1);
+    drop(future);
+    assert_eq!(hub.with_state(|state| state.gate_count())?, 0);
+    assert_eq!(
+        hub.respond_to_approval(Response {
+            decision: Some("approve"),
+            call: Some("call-1"),
+            ..Response::default()
+        })?,
+        json!({ "accepted": false, "reason": "not_pending" })
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancellation_takes_precedence_over_a_queued_approval() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    hub.with_state(|state| {
+        state.arm("call-1", "ask_user", THREAD, "run-1", &json!({ "question": "ok?" }));
+        state.respond(Response {
+            decision: Some("approve"),
+            call: Some("call-1"),
+            ..Response::default()
+        })
+    })?;
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let mut gate = ParkingApprovalGate::with_cancel(Arc::clone(&hub), THREAD, "run-1", cancel);
+    let args = json!({ "question": "ok?" });
+
+    match gate.decide("call-1", "ask_user", &args).await {
+        Err(error) if error.to_string() == "controller turn cancelled" => {}
+        other => return Err(format!("expected cancellation, got {other:?}").into()),
+    }
+    let decision_remains = hub.with_state(|state| {
+        state.decision_for("call-1", THREAD, "run-1").is_some()
+    })?;
+    assert!(!decision_remains, "cancellation must discard an already queued decision");
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancellation_discards_a_parked_approval() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut gate = ParkingApprovalGate::with_cancel(
+        Arc::clone(&hub),
+        THREAD,
+        "run-1",
+        Arc::clone(&cancel),
+    );
+    let args = json!({ "question": "ok?" });
+    let deciding = gate.decide("call-1", "ask_user", &args);
+    tokio::pin!(deciding);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+    loop {
+        if hub.with_state(|state| state.gate_count())? == 1 {
+            break;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err("approval gate did not park".into());
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+
+    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    let result = tokio::time::timeout(Duration::from_secs(1), deciding.as_mut()).await?;
+    match result {
+        Err(error) if error.to_string() == "controller turn cancelled" => {}
+        other => return Err(format!("cancellation returned {other:?}").into()),
+    }
+    assert_eq!(hub.with_state(|state| state.gate_count())?, 0);
+    assert_eq!(
+        hub.respond_to_approval(Response {
+            decision: Some("approve"),
+            call: Some("call-1"),
+            ..Response::default()
+        })?,
+        json!({ "accepted": false, "reason": "not_pending" })
+    );
     Ok(())
 }
 

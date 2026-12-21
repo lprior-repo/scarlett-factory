@@ -129,8 +129,6 @@ async fn wait_for_settlement(pool: &PgPool, experiment_id: &str, count: i64) -> 
 
 async fn setup(db: &ReplayDb) -> TestResult<(Router, PgPool)> {
     let (router, pool) = mounted_fixture(db, true).await?;
-    crate::units::factory_scarlett_api_datasets::managed::ManagedDatasetRuntime::ensure_schema(&pool)
-        .await?;
     Ok((router, pool))
 }
 

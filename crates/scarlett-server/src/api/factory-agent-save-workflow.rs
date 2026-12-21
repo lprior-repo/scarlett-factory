@@ -2,7 +2,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::factory_scarlett_api_stored_extra;
+use super::super::factory_scarlett_api_stored_extra;
 
 const FIELDS: [&str; 9] = [
     "id",
@@ -19,7 +19,6 @@ const FIELDS: [&str; 9] = [
 pub(super) async fn execute(
     data: &Value,
     pool: &PgPool,
-    readiness: &factory_scarlett_api_stored_extra::Readiness,
 ) -> (StatusCode, Value) {
     let Some(definition) = data.as_object() else {
         return invalid("root", "Invalid input: expected object");
@@ -79,7 +78,7 @@ pub(super) async fn execute(
         return invalid("schedule", "Expected schedule object or array of objects");
     }
 
-    factory_scarlett_api_stored_extra::save_workflow_definition(pool, readiness, data).await
+    factory_scarlett_api_stored_extra::save_workflow_definition(pool, data).await
 }
 
 fn invalid(field: &str, message: &str) -> (StatusCode, Value) {

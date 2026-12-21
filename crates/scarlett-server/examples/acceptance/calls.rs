@@ -123,6 +123,9 @@ pub(super) fn approve(
                 .find(|id| id.len() == 64)
                 .context("no published artifact identity for the patch call")?;
             verify(lab, pin, tree, lease, artifact).context("receipt verification")?;
+            if mode != "publish" {
+                super::witness::apply_signed_rejection(lab, tree, lease)?;
+            }
             ensure!(
                 branch_absent(lab)?,
                 "publication branch appeared during receipt verification"
@@ -237,6 +240,34 @@ pub(super) fn approve(
             !requests.contains("git-receive-pack"),
             "rejected publish contacted receive-pack"
         );
+        let expected_rejection = match mode {
+            "reject-receipt" => Some("tree"),
+            "reject-stale" => Some("stale"),
+            "reject-expired" => Some("expiry"),
+            "reject-policy" => Some("policy"),
+            "reject-authority" => Some("invalid_signature"),
+            _ => None,
+        };
+        if let Some(code) = expected_rejection {
+            ensure!(
+                lab.sql(&format!(
+                    "SELECT count(*) FROM factory_verification_rejections WHERE category='receipt' AND code='{code}'"
+                ))? == "1",
+                "{mode} did not persist the expected typed receipt rejection {code}"
+            );
+        }
+        if matches!(mode, "reject-receipt" | "reject-stale" | "reject-expired" | "reject-policy") {
+            let key = fs::read(lab.file("verifier.pub"))?;
+            let key = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &key);
+            let tree = lab.read_json("evidence.json")?["tree"]
+                .as_str()
+                .context("missing rejection receipt tree")?
+                .to_owned();
+            let bytes = fs::read(lab.file(&format!("receipts/{tree}.json")))?;
+            let signature = fs::read(lab.file(&format!("receipts/{tree}.sig")))?;
+            key.verify(&bytes, &signature)
+                .map_err(|_| anyhow::anyhow!("negative receipt is not validly signed"))?;
+        }
     }
     Ok(())
 }

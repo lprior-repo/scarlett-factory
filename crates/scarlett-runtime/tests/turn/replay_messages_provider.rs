@@ -8,7 +8,8 @@ use std::thread;
 use std::time::Duration;
 
 use scarlett_runtime::turn::messages_provider::HttpMessagesProvider;
-use scarlett_runtime::turn::turn_loop::{outcome_json, run_turn};
+use scarlett_runtime::turn::provider::{AsyncProvider, Provider, ProviderReply, WireRequest};
+use scarlett_runtime::turn::turn_loop::{drive_turn, outcome_json, Unrestricted};
 use scarlett_runtime::turn::turn_registry::Registry;
 use scarlett_runtime::turn::turn_wire::ModelConfig;
 use serde_json::{Value, json};
@@ -16,6 +17,22 @@ use serde_json::{Value, json};
 type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURE: &str = include_str!("fixtures/messages_http.json");
+
+struct AsyncMessagesProvider(String);
+
+impl AsyncProvider for AsyncMessagesProvider {
+    async fn send(
+        &self,
+        request: &WireRequest,
+    ) -> Result<ProviderReply, scarlett_runtime::turn::FactoryError> {
+        let origin = self.0.clone();
+        let request = request.clone();
+        tokio::task::spawn_blocking(move || HttpMessagesProvider::new(&origin).send(&request))
+            .await
+            .map_err(|error| scarlett_runtime::turn::FactoryError::new(error.to_string()))?
+    }
+}
+
 const VOLATILE: [&str; 8] = [
     "host",
     "connection",
@@ -153,7 +170,7 @@ fn check(label: &str, actual: &Value, expected: &Value) -> TestResult {
     }
 }
 
-fn replay_case(case: &Value) -> TestResult {
+async fn replay_case(case: &Value) -> TestResult {
     let name = case["name"].as_str().ok_or("name")?;
     let replies = case["script"]
         .as_array()
@@ -168,9 +185,17 @@ fn replay_case(case: &Value) -> TestResult {
     let port = listener.local_addr()?.port();
     let stop = Arc::new(AtomicBool::new(false));
     let server = serve(listener, replies, Arc::clone(&stop));
-    let provider = HttpMessagesProvider::new(&format!("http://127.0.0.1:{port}"));
+    let provider = AsyncMessagesProvider(format!("http://127.0.0.1:{port}"));
     let tools = Registry::new(Vec::new())?.for_turn(None)?;
-    let result = run_turn(&provider, &config(), "hi", &tools);
+    let result = drive_turn(
+        &provider,
+        &Unrestricted,
+        &Unrestricted,
+        &config(),
+        "hi",
+        &tools,
+    )
+    .await;
     stop.store(true, Ordering::SeqCst);
     let seen = server.join().map_err(|_| "stub server panicked")??;
 
@@ -188,15 +213,15 @@ fn replay_case(case: &Value) -> TestResult {
     Ok(())
 }
 
-#[test]
-fn replays_every_captured_case() -> TestResult {
+#[tokio::test]
+async fn replays_every_captured_case() -> TestResult {
     let fixture: Value = serde_json::from_str(FIXTURE)?;
     let cases = fixture["cases"].as_array().ok_or("cases")?;
     if cases.is_empty() {
         return Err("fixture has no cases".into());
     }
     for case in cases {
-        replay_case(case)?;
+        replay_case(case).await?;
     }
     Ok(())
 }

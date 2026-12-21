@@ -11,7 +11,6 @@ fn builder() -> super::BuilderStore {
     super::BuilderStore {
         pool: storage.pool,
         browser: None,
-        readiness: Default::default(),
     }
 }
 

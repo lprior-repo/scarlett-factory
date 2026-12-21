@@ -1,7 +1,7 @@
 use chrono::{SecondsFormat, Utc};
 use scarlett_core::contracts::factory_phase_outcomes::{pending_phase_outcome, phase_outcomes};
 use scarlett_runtime::pg::factory_dispatch_leases::{LeaseIdentity, begin_claim_transaction};
-use scarlett_runtime::pg::factory_open_runs::lock_kickoff_lease;
+use scarlett_runtime::pg::factory_open_runs::{FactoryOpenRun, lock_kickoff_lease};
 use scarlett_runtime::run_start::{
     kickoff::kickoff_run_id, pending_start::PendingStart, session::RunBinding,
 };
@@ -22,14 +22,50 @@ const LOCAL: &str = "local";
 
 pub(super) struct OutcomeClaim {
     pending_id: String,
+    org_id: String,
+    factory_project_id: String,
+    binding_id: String,
     owner: String,
     attempt: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct AttemptIdentity {
+    pub(super) pending_start_id: String,
+    pub(super) run_id: String,
+    pub(super) org_id: String,
+    pub(super) factory_project_id: String,
+    pub(super) binding_id: String,
+    pub(super) work_item_id: String,
+    pub(super) role: String,
+    pub(super) session_id: String,
+    pub(super) thread_id: String,
+    pub(super) resource_id: String,
+    pub(super) logical_turn_id: String,
+    pub(super) lease_owner: String,
+    pub(super) attempt_ordinal: i64,
+    pub(super) claim_generation: i64,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub(super) enum AttemptIdentityError {
+    #[error("pending-start lease owner is invalid")]
+    InvalidLeaseOwner,
+    #[error("pending-start attempt number is invalid")]
+    InvalidAttempt,
+    #[error("kickoff run does not match the pending-start claim")]
+    RunMismatch,
+    #[error("kickoff run is missing execution scope")]
+    MissingExecutionScope,
 }
 
 impl OutcomeClaim {
     pub(super) fn new(record: &PendingStart, owner: &str) -> Self {
         Self {
             pending_id: record.id.clone(),
+            org_id: record.org_id.clone(),
+            factory_project_id: record.factory_project_id.clone(),
+            binding_id: record.binding_id.clone(),
             owner: owner.to_owned(),
             attempt: record.attempts,
         }
@@ -37,6 +73,57 @@ impl OutcomeClaim {
 
     pub(super) fn run_id(&self) -> String {
         kickoff_run_id(&self.pending_id, self.attempt)
+    }
+
+    pub(super) fn try_attempt_identity(
+        &self,
+        run: &FactoryOpenRun,
+        binding: &RunBinding,
+    ) -> Result<AttemptIdentity, AttemptIdentityError> {
+        if self.attempt <= 0 {
+            return Err(AttemptIdentityError::InvalidAttempt);
+        }
+        let claim_generation = scarlett_runtime::pg::factory_dispatch_leases::claim_generation(
+            &self.owner,
+        )
+        .ok_or(AttemptIdentityError::InvalidLeaseOwner)?;
+        let claim_generation = i64::try_from(claim_generation.get())
+            .map_err(|_| AttemptIdentityError::InvalidLeaseOwner)?;
+        if run.kickoff_id != self.run_id()
+            || run.org_id != self.org_id
+            || run.factory_project_id != self.factory_project_id
+            || run.binding_id != self.binding_id
+            || run.owner_id.as_deref() != Some(self.owner.as_str())
+        {
+            return Err(AttemptIdentityError::RunMismatch);
+        }
+        if run.work_item_id.is_empty()
+            || run.role.is_empty()
+            || binding.id != self.binding_id
+            || run.session_id != binding.session_id
+            || run.thread_id != binding.thread_id
+            || binding.session_id.is_empty()
+            || binding.thread_id.is_empty()
+            || binding.resource_id.is_empty()
+        {
+            return Err(AttemptIdentityError::MissingExecutionScope);
+        }
+        Ok(AttemptIdentity {
+            pending_start_id: self.pending_id.clone(),
+            run_id: run.kickoff_id.clone(),
+            org_id: run.org_id.clone(),
+            factory_project_id: run.factory_project_id.clone(),
+            binding_id: run.binding_id.clone(),
+            work_item_id: run.work_item_id.clone(),
+            role: run.role.clone(),
+            session_id: run.session_id.clone(),
+            thread_id: run.thread_id.clone(),
+            resource_id: binding.resource_id.clone(),
+            logical_turn_id: self.logical_turn_id(),
+            lease_owner: self.owner.clone(),
+            attempt_ordinal: self.attempt,
+            claim_generation,
+        })
     }
 
     /// Identity of the kickoff request, shared by every attempt at it. A retry

@@ -1,8 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::future::Future;
 use std::process::{Command, Stdio};
 
 use crate::artifacts::ArtifactStore;
+use crate::artifacts::rejection::{RejectionContext, RejectionCode, VerificationRejection};
 use crate::run_start::session::RunBinding;
 use crate::sandbox::AllowedRoots;
 use base64::Engine as _;
@@ -13,6 +15,7 @@ use sqlx::PgPool;
 use tempfile::TempDir;
 
 mod publication;
+pub use publication::PublishError;
 
 const MAP_ENV: &str = "SCARLETT_LOCAL_REPOSITORY_MAP";
 const GIT_ENV: &str = "SCARLETT_GIT";
@@ -29,6 +32,7 @@ pub struct PublicationLease {
 pub struct Checkout {
     pub roots: AllowedRoots,
     workspace: TempDir,
+    observed_parent: String,
     mapping: Mapping,
     applied_tree: Option<String>,
     applied_artifact: Option<String>,
@@ -74,6 +78,14 @@ impl Checkout {
 
     pub fn artifact_id(&self) -> Option<&str> {
         self.applied_artifact.as_deref()
+    }
+
+    pub fn publication_lease(&self) -> Option<&PublicationLease> {
+        self.publication_lease.as_ref()
+    }
+
+    pub fn observed_parent(&self) -> &str {
+        &self.observed_parent
     }
 
     pub async fn reserve_publication_lease(
@@ -239,7 +251,7 @@ impl Checkout {
 
     // The operator owns this directory outside the writable checkout. The agent
     // cannot provide its own evidence in tool arguments or through stdout.
-    pub fn require_receipt(
+    pub async fn require_receipt(
         &self,
         tree: &str,
         branch: &str,
@@ -312,7 +324,7 @@ impl Checkout {
             .ok()
             .filter(|value| !value.trim().is_empty())
             .ok_or("Missing SCARLETT_VERIFIED_TOOLCHAIN policy")?;
-        publication::verify_receipt(
+        if let Err(rejection) = publication::verify_receipt(
             &receipt_bytes,
             publication::ReceiptBinding {
                 task_id: &lease.task_id,
@@ -332,47 +344,81 @@ impl Checkout {
                 signature: &signature,
                 now: chrono::Utc::now().timestamp(),
             },
-        )
+        ) {
+            let code = RejectionCode::parse(rejection.code())
+                .ok_or_else(|| "Receipt rejection code is not registered".to_owned())?;
+            VerificationRejection::new(code)
+                .record_pg(
+                    &lease.pool,
+                    RejectionContext {
+                        task_id: &lease.task_id,
+                        generation: lease.generation,
+                        worker_id: &lease.worker_id,
+                        tree,
+                    },
+                )
+                .await
+                .map_err(|_| "Could not persist typed receipt rejection".to_owned())?;
+            return Err(format!("{}: {}", rejection.code(), rejection.message()));
+        }
+        Ok(())
     }
 
-    pub fn publish(
+    pub async fn publish<F, Fut>(
         &self,
         tree: &str,
         branch: &str,
         message: &str,
-        active: impl FnMut() -> bool,
-    ) -> Result<String, String> {
+        active: F,
+    ) -> Result<String, publication::PublishError>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = bool>,
+    {
+        let mut active = active;
         let expected_tree = self
             .applied_tree
             .as_deref()
-            .ok_or_else(|| "publish requires an applied and verified patch".to_owned())?;
+            .ok_or(publication::PublishError::NotVerified)?;
         if tree != expected_tree {
-            return Err("publish tree does not match the applied patch".to_owned());
+            return Err(publication::PublishError::NotVerified);
         }
         if message.is_empty() || message.len() > 500 || message.contains('\0') {
-            return Err(
-                "commit message must be nonempty, at most 500 bytes, and contain no NUL bytes"
-                    .to_owned(),
-            );
+            return Err(publication::PublishError::InvalidRequest(
+                "commit message must be nonempty, at most 500 bytes, and contain no NUL bytes".to_owned(),
+            ));
         }
         if self.mapping.publish_branch.as_deref() != Some(branch) {
-            return Err("publish branch does not match the operator-approved branch".to_owned());
+            return Err(publication::PublishError::InvalidRequest(
+                "publish branch does not match the operator-approved branch".to_owned(),
+            ));
         }
         let remote_url = self
             .mapping
             .remote_url
             .as_deref()
-            .ok_or_else(|| "publishing requires a configured HTTPS remote".to_owned())?;
-        let git = Git::new(self.workspace.path(), &self.roots.worktree)?;
-        if git.local(&["write-tree"])? != tree {
-            return Err("staged tree changed after verification".into());
+            .ok_or_else(|| publication::PublishError::InvalidRequest("publishing requires a configured HTTPS remote".to_owned()))?;
+        let git = Git::new(self.workspace.path(), &self.roots.worktree)
+            .map_err(publication::PublishError::GitStart)?;
+        let write_tree = publication::run_bounded(
+            git.command(None).map_err(publication::PublishError::GitStart)?,
+            &["write-tree"],
+            &mut active,
+        ).await?;
+        if write_tree.trim() != tree {
+            return Err(publication::PublishError::InvalidRequest("staged tree changed after verification".into()));
         }
         let target = format!("refs/heads/{branch}");
         let remote = Some((&self.mapping, remote_url));
-        let refs = git.run(
+        let refs_command = git.command(remote).map_err(publication::PublishError::GitStart)?;
+        let refs = publication::run_bounded(
+            refs_command,
             &["ls-remote", "--symref", remote_url, "HEAD", &target],
-            remote,
-        )?;
+            &mut active,
+        ).await.map_err(|error| match error {
+            publication::PublishError::InactiveBinding | publication::PublishError::Interrupted => error,
+            _ => publication::PublishError::RemoteProbeFailed,
+        })?;
         if !refs
             .lines()
             .any(|line| line.starts_with("ref: refs/heads/") && line.ends_with("\tHEAD"))
@@ -380,23 +426,31 @@ impl Checkout {
                 line.ends_with(&format!("\t{target}")) || line == format!("ref: {target}\tHEAD")
             })
         {
-            return Err("publishing requires a new non-default branch; select a fresh target and re-run independent verification".into());
+            return Err(publication::PublishError::InvalidRequest(
+                "publishing requires a new non-default branch; select a fresh target and re-run independent verification".into(),
+            ));
         }
-        let commit = git.local(&[
-            "-c",
-            "user.name=Scarlett",
-            "-c",
-            "user.email=scarlett@localhost",
-            "commit-tree",
-            tree,
-            "-p",
-            &self.mapping.revision,
-            "-m",
-            message,
-        ])?;
-        let mut push = git.command(remote)?;
-        publication::push_verified(&mut push, remote_url, &commit, &target, active)?;
-        Ok(commit)
+        let commit_command = git.command(None).map_err(publication::PublishError::GitStart)?;
+        if !active().await {
+            return Err(publication::PublishError::InactiveBinding);
+        }
+        let commit = publication::run_bounded(
+            commit_command,
+            &[
+                "-c", "user.name=Scarlett", "-c", "user.email=scarlett@localhost",
+                "commit-tree", tree, "-p", &self.mapping.revision, "-m", message,
+            ],
+            &mut active,
+        ).await?;
+        let commit = commit.trim();
+        if !active().await {
+            return Err(publication::PublishError::InactiveBinding);
+        }
+        let push = git.command(remote).map_err(publication::PublishError::GitStart)?;
+        let probe = git.command(remote).map_err(publication::PublishError::GitStart)?;
+        let parent_probe = git.command(remote).map_err(publication::PublishError::GitStart)?;
+        publication::push_verified(push, probe, parent_probe, remote_url, &commit, &target, &self.observed_parent, active).await?;
+        Ok(commit.to_owned())
     }
 }
 
@@ -676,7 +730,8 @@ fn provision_workspace(
         "--no-recurse-submodules",
         &mapping.revision,
     ])?;
-    if git.local(&["rev-parse", "HEAD"])? != mapping.revision {
+    let observed_parent = git.local(&["rev-parse", "HEAD"])?;
+    if observed_parent != mapping.revision {
         return Err("checkout does not match the pinned revision".into());
     }
     let temp_path = workspace.path().join("temp");
@@ -690,6 +745,7 @@ fn provision_workspace(
         },
         workspace,
         mapping,
+        observed_parent,
         applied_tree: None,
         applied_artifact: None,
         artifact_store,

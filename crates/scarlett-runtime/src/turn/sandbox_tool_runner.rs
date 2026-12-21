@@ -1,19 +1,22 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::runtime::Builder;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
+
+use crate::turn::controller_chat::{CancelFlag, TurnFuture};
 
 use crate::sandbox::supervisor;
 use crate::sandbox::{
     AllowedRoots, JobOutcome, JobRequest, JobSpec, JobStatus, SandboxError, Toolchain,
 };
 use crate::turn::FactoryError;
-use crate::turn::controller_turn::ToolRunner;
+use crate::turn::controller_turn::AsyncToolRunner;
 
 pub const RUN_CARGO_CHECK: &str = "run_cargo_check";
 pub const RUN_CARGO_TEST: &str = "run_cargo_test";
@@ -38,8 +41,8 @@ struct CargoCheckArgs {
 
 struct Command {
     spec: JobSpec,
-    cancel: watch::Receiver<bool>,
-    reply: Sender<Result<JobOutcome, SandboxError>>,
+    cancel: CancelFlag,
+    reply: oneshot::Sender<Result<JobOutcome, SandboxError>>,
 }
 
 struct Worker {
@@ -103,8 +106,38 @@ fn run_worker(receiver: Receiver<Command>, ready: SyncSender<Result<(), String>>
         return;
     }
     while let Ok(command) = receiver.recv() {
-        let outcome = runtime.block_on(supervisor::run(command.spec, command.cancel));
-        let _ = command.reply.send(outcome);
+        let outcome = runtime.block_on(run_command(command));
+        if let Some((reply, result)) = outcome {
+            let _ = reply.send(result);
+        }
+    }
+}
+
+async fn run_command(
+    command: Command,
+) -> Option<(
+    oneshot::Sender<Result<JobOutcome, SandboxError>>,
+    Result<JobOutcome, SandboxError>,
+)> {
+    let Command { spec, cancel, reply } = command;
+    if reply.is_closed() {
+        return None;
+    }
+    let (cancel_sender, cancel_receiver) = watch::channel(false);
+    let supervisor = supervisor::run(spec, cancel_receiver);
+    tokio::pin!(supervisor);
+    let mut poll = tokio::time::interval(Duration::from_millis(10));
+    poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            result = &mut supervisor => return Some((reply, result)),
+            _ = poll.tick() => {
+                if cancel.load(Ordering::Relaxed) || reply.is_closed() {
+                    let _ = cancel_sender.send(true);
+                    return Some((reply, supervisor.await));
+                }
+            }
+        }
     }
 }
 
@@ -159,129 +192,108 @@ impl Default for RunnerLimits {
     }
 }
 
-#[derive(Clone)]
-pub struct CancelHandle {
-    slot: Arc<Mutex<Option<watch::Sender<bool>>>>,
-}
-
-impl CancelHandle {
-    pub fn cancel(&self) -> Result<(), FactoryError> {
-        match self.slot.lock() {
-            Ok(guard) => {
-                if let Some(sender) = guard.as_ref() {
-                    let _ = sender.send(true);
-                }
-                Ok(())
-            }
-            Err(_) => Err(FactoryError::new("sandbox cancel slot poisoned".to_owned())),
-        }
-    }
-}
-
 pub struct SandboxToolRunner {
     roots: AllowedRoots,
     toolchain: Toolchain,
     limits: RunnerLimits,
-    cancel: Arc<Mutex<Option<watch::Sender<bool>>>>,
+    cancel: CancelFlag,
     worker: Option<Worker>,
 }
 
 impl SandboxToolRunner {
-    pub fn new(roots: AllowedRoots) -> Result<Self, FactoryError> {
-        Self::with_limits(roots, RunnerLimits::default())
+    pub fn new_with_cancel(roots: AllowedRoots, cancel: CancelFlag) -> Result<Self, FactoryError> {
+        Self::with_cancel(roots, RunnerLimits::default(), cancel)
     }
 
-    pub fn with_limits(roots: AllowedRoots, limits: RunnerLimits) -> Result<Self, FactoryError> {
+    pub fn with_cancel(
+        roots: AllowedRoots,
+        limits: RunnerLimits,
+        cancel: CancelFlag,
+    ) -> Result<Self, FactoryError> {
         let toolchain = toolchain_from_env()?;
         Ok(Self {
             roots,
             toolchain,
             limits,
-            cancel: Arc::new(Mutex::new(None)),
+            cancel,
             worker: None,
         })
     }
-
-    pub fn cancel_handle(&self) -> CancelHandle {
-        CancelHandle {
-            slot: Arc::clone(&self.cancel),
-        }
-    }
 }
 
-impl ToolRunner for SandboxToolRunner {
-    fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
-        let (request, directory) = match name {
-            RUN_CARGO_TEST => {
-                let CargoTestArgs {
-                    package,
-                    filter,
-                    directory,
-                } = serde_json::from_value(args.clone())
-                    .map_err(|error| FactoryError::new(error.to_string()))?;
-                (JobRequest::CargoTest { package, filter }, directory)
+impl AsyncToolRunner for SandboxToolRunner {
+    fn run<'a>(
+        &'a mut self,
+        name: &'a str,
+        args: &'a Value,
+    ) -> TurnFuture<'a, Result<Value, FactoryError>> {
+        Box::pin(async move {
+            let (request, directory) = match name {
+                RUN_CARGO_TEST => {
+                    let CargoTestArgs {
+                        package,
+                        filter,
+                        directory,
+                    } = serde_json::from_value(args.clone())
+                        .map_err(|error| FactoryError::new(error.to_string()))?;
+                    (JobRequest::CargoTest { package, filter }, directory)
+                }
+                RUN_CARGO_CHECK => {
+                    let CargoCheckArgs { package, directory } = serde_json::from_value(args.clone())
+                        .map_err(|error| FactoryError::new(error.to_string()))?;
+                    (JobRequest::CargoCheck { package }, directory)
+                }
+                _ => return Err(FactoryError::new(format!("unsupported tool: {name}"))),
+            };
+            let spec = JobSpec {
+                roots: self.roots.clone(),
+                toolchain: self.toolchain.clone(),
+                request,
+                directory,
+                timeout: self.limits.timeout,
+                output_limit_bytes: self.limits.output_limit_bytes,
+                staging_limit_bytes: self.limits.staging_limit_bytes,
+                cpu_seconds: self.limits.cpu_seconds,
+            };
+            if self.cancel.load(Ordering::Relaxed) {
+                return Err(FactoryError::new("controller turn cancelled"));
             }
-            RUN_CARGO_CHECK => {
-                let CargoCheckArgs { package, directory } = serde_json::from_value(args.clone())
-                    .map_err(|error| FactoryError::new(error.to_string()))?;
-                (JobRequest::CargoCheck { package }, directory)
-            }
-            _ => return Err(FactoryError::new(format!("unsupported tool: {name}"))),
-        };
-        let spec = JobSpec {
-            roots: self.roots.clone(),
-            toolchain: self.toolchain.clone(),
-            request,
-            directory,
-            timeout: self.limits.timeout,
-            output_limit_bytes: self.limits.output_limit_bytes,
-            staging_limit_bytes: self.limits.staging_limit_bytes,
-            cpu_seconds: self.limits.cpu_seconds,
-        };
-        let (cancel_sender, cancel_receiver) = watch::channel(false);
-        match self.cancel.lock() {
-            Ok(mut guard) => *guard = Some(cancel_sender),
-            Err(_) => return Err(FactoryError::new("sandbox cancel slot poisoned".to_owned())),
-        }
-        let outcome = (|| {
             let worker = match &mut self.worker {
                 Some(worker) => worker,
                 None => self.worker.insert(Worker::start()?),
             };
-            let (reply, receiver) = mpsc::channel();
+            let (reply, receiver) = oneshot::channel();
             let stopped = || FactoryError::new("sandbox runner worker stopped".to_owned());
-            let dispatched = worker.commands.send(Command {
-                spec,
-                cancel: cancel_receiver,
-                reply,
-            });
-            match dispatched {
-                Ok(()) => receiver.recv().map_err(|_| stopped()),
-                Err(_) => Err(stopped()),
-            }
-        })();
-        let outcome = match outcome {
-            Err(error) => {
-                // The worker thread died (a panic inside the supervisor is the
-                // reachable case): drop it so the next call spawns a fresh
-                // worker instead of failing every later call forever.
+            if worker
+                .commands
+                .send(Command {
+                    spec,
+                    cancel: Arc::clone(&self.cancel),
+                    reply,
+                })
+                .is_err()
+            {
                 self.worker = None;
-                Err(error)
+                return Err(stopped());
             }
-            Ok(outcome) => Ok(outcome),
-        };
-        if let Ok(mut guard) = self.cancel.lock() {
-            *guard = None;
-        }
-        let outcome =
-            outcome?.map_err(|error: SandboxError| FactoryError::new(error.to_string()))?;
-        Ok(outcome_json(&outcome))
+            let outcome = match receiver.await {
+                Ok(outcome) => outcome,
+                Err(_) => {
+                    self.worker = None;
+                    return Err(stopped());
+                }
+            };
+            let outcome = outcome
+                .map_err(|error: SandboxError| FactoryError::new(error.to_string()))?;
+            Ok(outcome_json(&outcome))
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicBool;
 
     const WORKER_STOPPED: &str = "sandbox runner worker stopped";
 
@@ -298,14 +310,15 @@ mod tests {
         }
     }
 
-    #[test]
-    fn dead_worker_is_replaced_so_the_next_run_reaches_a_live_worker() {
+    #[tokio::test]
+    async fn dead_worker_is_replaced_so_the_next_run_reaches_a_live_worker() {
         // Nested roots make the supervisor reject the job in `Scope::new`
         // before any toolchain, cache or sandbox state is consulted, so the
         // test needs no environment variables and no external tools.
         let worktree = tempfile::tempdir().expect("worktree");
         let temp = worktree.path().join("scratch");
         std::fs::create_dir(&temp).expect("temp root");
+        let cancel = Arc::new(AtomicBool::new(false));
         let mut runner = SandboxToolRunner {
             roots: AllowedRoots {
                 worktree: worktree.path().to_path_buf(),
@@ -316,28 +329,26 @@ mod tests {
                 rustc: PathBuf::from("/unused/bin/rustc"),
             },
             limits: RunnerLimits::default(),
-            cancel: Arc::new(Mutex::new(None)),
+            cancel,
             worker: Some(dying_worker()),
         };
         let args = json!({"package": "slow"});
 
         let error = runner
             .run(RUN_CARGO_CHECK, &args)
+            .await
             .expect_err("a worker that died mid-job cannot answer");
         assert!(error.to_string().contains(WORKER_STOPPED), "{error}");
         assert!(
             runner.worker.is_none(),
             "the dead worker must be dropped so the next run respawns"
         );
-        assert!(
-            runner.cancel.lock().expect("cancel slot").is_none(),
-            "the cancel slot must be cleared after a failed run"
-        );
 
         // A fresh worker answers with the supervisor's own verdict, proving
         // the job was dispatched and a reply came back.
         let error = runner
             .run(RUN_CARGO_CHECK, &args)
+            .await
             .expect_err("nested roots are rejected by the supervisor");
         let message = error.to_string();
         assert!(

@@ -76,8 +76,10 @@ async fn mounted_fixture_with_zone(
     if full_schema {
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     }
+    crate::units::factory_scarlett_api_datasets::ensure_schema(&pool)
+        .await
+        .map_err(std::io::Error::other)?;
     let router = crate::units::test_app(storage);
-    ready(&pool).await?;
     sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"createdAt\",\"updatedAt\") VALUES('ds','d',0,now(),now())")
         .execute(&pool)
         .await?;
@@ -86,6 +88,73 @@ async fn mounted_fixture_with_zone(
 }
 
 #[tokio::test]
+async fn startup_schema_upgrade_preserves_dataset_data_and_installs_optional_tables()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    let (status, added) = request(&router, Method::POST, "", json!({"input":{"keep":true}})).await?;
+    assert_eq!(status, StatusCode::OK);
+    let item_id = added["id"].as_str().ok_or("dataset item ID is missing")?;
+
+    sqlx::raw_sql(
+        "DROP TABLE scarlett_dataset_run_jobs; \
+         DROP TABLE scarlett_experiment_scorer_jobs; \
+         DROP INDEX scarlett_experiment_results_scorer_job_fk_idx",
+    )
+    .execute(&pool)
+    .await?;
+    crate::units::factory_scarlett_api_datasets::ensure_schema(&pool)
+        .await
+        .map_err(std::io::Error::other)?;
+
+    let version: i32 = sqlx::query_scalar("SELECT version FROM scarlett_datasets WHERE id='ds'")
+        .fetch_one(&pool)
+        .await?;
+    let preserved: Value = sqlx::query_scalar(
+        "SELECT input FROM scarlett_dataset_items WHERE id=$1 AND \"datasetVersion\"=1",
+    )
+    .bind(item_id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(version, 1);
+    assert_eq!(preserved, json!({"keep":true}));
+    let ready_tables: bool = sqlx::query_scalar(
+        "SELECT to_regclass('scarlett_dataset_run_jobs') IS NOT NULL
+            AND to_regclass('scarlett_experiment_scorer_jobs') IS NOT NULL
+            AND to_regclass('scarlett_experiment_results_scorer_job_fk_idx') IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert!(ready_tables, "startup migration reinstalls managed and scoring tables");
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_dataset_requests_do_not_create_optional_schema()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    sqlx::raw_sql(
+        "DROP TABLE scarlett_dataset_run_jobs; \
+         DROP TABLE scarlett_experiment_scorer_jobs; \
+         DROP INDEX scarlett_experiment_results_scorer_job_fk_idx",
+    )
+    .execute(&pool)
+    .await?;
+
+    let (status, response) = request(&router, Method::GET, "", Value::Null).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let optional_schema_exists: bool = sqlx::query_scalar(
+        "SELECT to_regclass('scarlett_dataset_run_jobs') IS NOT NULL
+            OR to_regclass('scarlett_experiment_scorer_jobs') IS NOT NULL
+            OR to_regclass('scarlett_experiment_results_scorer_job_fk_idx') IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert!(!optional_schema_exists, "request must not install optional dataset schema");
+    Ok(())
+}
+
 async fn failed_item_or_version_insert_does_not_advance_dataset_version()
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;

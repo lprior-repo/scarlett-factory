@@ -322,11 +322,6 @@ pub(super) async fn dispatch(
     let job = queue::Generation {
         storage,
         browser: browser::runtime(&parts.extensions, agent_id).cloned(),
-        readiness: parts
-            .extensions
-            .get::<std::sync::Arc<super::factory_scarlett_api_stored_extra::Readiness>>()
-            .cloned()
-            .unwrap_or_default(),
         auth,
         judge,
         #[cfg(test)]
@@ -355,7 +350,6 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
     let queue::Generation {
         storage,
         browser,
-        readiness,
         auth,
         judge,
         #[cfg(test)]
@@ -783,7 +777,6 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                     BuilderStore {
                         browser,
                         pool: storage.pool.clone(),
-                        readiness,
                     }
                 }),
                 framing,
@@ -856,7 +849,6 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 &BuilderStore {
                     pool: storage.pool.clone(),
                     browser,
-                    readiness,
                 },
                 approval.as_ref(),
                 stored.map(|run| (&storage.pool, run)),

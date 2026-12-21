@@ -8,7 +8,6 @@ use scarlett_core::contracts::gitlab_reference::decode_source_id;
 use serde_json::Value;
 use sqlx::{PgPool, Postgres, Row, Transaction};
 
-use super::factory_intake_init;
 
 const INTEGRATION_ID: &str = "gitlab";
 
@@ -49,7 +48,6 @@ pub(super) async fn reconcile(
     org: &str,
     canonical_source_ids: &[&str],
 ) -> Result<Receipt, Failure> {
-    factory_intake_init::ensure_intake_ready(pool).await?;
     reconcile_ready(pool, org, canonical_source_ids).await
 }
 

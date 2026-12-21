@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 pub(in crate::units) async fn get_agent_skill(
     Extension(storage): Extension<ProjectReads>,
-    Extension(readiness): Extension<Arc<agents::Readiness>>,
     Path((agent_id, skill_name)): Path<(String, String)>,
     request: Request,
 ) -> Response {
@@ -47,7 +46,7 @@ pub(in crate::units) async fn get_agent_skill(
             assignments,
         )
     } else {
-        stored = match agents::published_agent(&storage.pool, &readiness, &agent_id).await {
+        stored = match agents::published_agent(&storage.pool, &agent_id).await {
             Ok(Some(agent)) => agent,
             Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
             Err(_) => return failed(),

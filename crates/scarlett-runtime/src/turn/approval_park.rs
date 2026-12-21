@@ -1,8 +1,12 @@
 use crate::turn::FactoryError;
-use crate::turn::controller_turn::{ApprovalDecision, ApprovalGate};
+use crate::turn::controller_turn::{ApprovalDecision, AsyncApprovalGate};
 use serde_json::{Value, json};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
+use tokio::sync::Notify;
+
+use crate::turn::controller_chat::{CancelFlag, TurnFuture};
 
 pub const DEFAULT_DECLINE_REASON: &str = "Tool call was not approved by the user";
 
@@ -236,6 +240,11 @@ impl ApprovalRegistry {
         self.release(scope, || ApprovalDecision::Detached)
     }
 
+    fn discard(&mut self, scope: &GateScope<'_>) {
+        self.gates.retain(|gate| !gate.owner.matches(scope));
+        self.resolved.retain(|(gate, _)| !gate.owner.matches(scope));
+    }
+
     fn release(
         &mut self,
         scope: &GateScope<'_>,
@@ -396,6 +405,7 @@ pub enum ParkWait {
 pub struct ApprovalHub {
     state: Mutex<ApprovalRegistry>,
     changed: Condvar,
+    async_changed: Notify,
 }
 
 impl ApprovalHub {
@@ -428,6 +438,7 @@ impl ApprovalHub {
     ) -> Result<T, FactoryError> {
         let out = f(&mut *self.lock()?);
         self.changed.notify_all();
+        self.async_changed.notify_waiters();
         Ok(out)
     }
 
@@ -443,9 +454,14 @@ impl ApprovalHub {
         self.with_state(|state| state.detach(scope))
     }
 
+    fn discard(&self, scope: &GateScope<'_>) -> Result<(), FactoryError> {
+        self.with_state(|state| state.discard(scope))
+    }
+
     pub fn close(&self) -> Result<(), FactoryError> {
         self.lock()?.closed = true;
         self.changed.notify_all();
+        self.async_changed.notify_waiters();
         Ok(())
     }
 
@@ -531,14 +547,30 @@ pub struct ParkingApprovalGate {
     hub: Arc<ApprovalHub>,
     thread: String,
     run: String,
+    cancel: CancelFlag,
 }
 
 impl ParkingApprovalGate {
     pub fn new(hub: Arc<ApprovalHub>, thread: &str, run: &str) -> Self {
+        Self::with_cancel(
+            hub,
+            thread,
+            run,
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        )
+    }
+
+    pub fn with_cancel(
+        hub: Arc<ApprovalHub>,
+        thread: &str,
+        run: &str,
+        cancel: CancelFlag,
+    ) -> Self {
         Self {
             hub,
             thread: thread.to_owned(),
             run: run.to_owned(),
+            cancel,
         }
     }
 }
@@ -563,43 +595,114 @@ impl ParkingApprovalGate {
         }
         state.arm(call_id, name, &self.thread, &self.run, args);
         self.hub.changed.notify_all();
+        self.hub.async_changed.notify_waiters();
         Ok(())
-    }
-
-    fn wait_for_decision(
-        &self,
-        call_id: &str,
-        name: &str,
-        args: &Value,
-    ) -> Result<ApprovalDecision, FactoryError> {
-        let key = owner(call_id, Some(&self.thread), Some(&self.run));
-        let mut state = self.hub.lock()?;
-        loop {
-            if state.closed {
-                return Err(FactoryError::new(
-                    "approval hub closed before a decision arrived",
-                ));
-            }
-            if let Some(decision) = state.take_decision(&key, name, args) {
-                return Ok(decision);
-            }
-            state = self.hub.wait(state)?;
-        }
     }
 }
 
-impl ApprovalGate for ParkingApprovalGate {
-    fn arm(&mut self, call_id: &str, name: &str, args: &Value) -> Result<(), FactoryError> {
-        self.register_gate(call_id, name, args)
+impl AsyncApprovalGate for ParkingApprovalGate {
+    fn arm<'a>(
+        &'a mut self,
+        call_id: &'a str,
+        name: &'a str,
+        args: &'a Value,
+    ) -> TurnFuture<'a, Result<(), FactoryError>> {
+        Box::pin(async move { self.register_gate(call_id, name, args) })
     }
 
-    fn decide(
-        &mut self,
-        call_id: &str,
-        name: &str,
-        args: &Value,
-    ) -> Result<ApprovalDecision, FactoryError> {
-        self.register_gate(call_id, name, args)?;
-        self.wait_for_decision(call_id, name, args)
+    fn decide<'a>(
+        &'a mut self,
+        call_id: &'a str,
+        name: &'a str,
+        args: &'a Value,
+    ) -> TurnFuture<'a, Result<ApprovalDecision, FactoryError>> {
+        Box::pin(async move {
+            self.register_gate(call_id, name, args)?;
+            let key = owner(call_id, Some(&self.thread), Some(&self.run));
+            let scope = GateScope {
+                call: Some(call_id),
+                thread: Field::Is(&self.thread),
+                run: Field::Is(&self.run),
+            };
+            let mut cleanup = CancelGateOnDrop::new(
+                Arc::clone(&self.hub),
+                call_id,
+                &self.thread,
+                &self.run,
+            );
+            loop {
+                let notified = self.hub.async_changed.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+
+                let (closed, cancelled, decision) = {
+                    let mut state = self.hub.lock()?;
+                    if state.closed {
+                        (true, false, None)
+                    } else if self.cancel.load(Ordering::Relaxed) {
+                        state.discard(&scope);
+                        (false, true, None)
+                    } else {
+                        (false, false, state.take_decision(&key, name, args))
+                    }
+                };
+                if closed {
+                    return Err(FactoryError::new(
+                        "approval hub closed before a decision arrived",
+                    ));
+                }
+                if cancelled {
+                    self.hub.changed.notify_all();
+                    self.hub.async_changed.notify_waiters();
+                    cleanup.disarm();
+                    return Err(FactoryError::new("controller turn cancelled"));
+                }
+                if let Some(decision) = decision {
+                    cleanup.disarm();
+                    return Ok(decision);
+                }
+                tokio::select! {
+                    _ = notified => {},
+                    _ = tokio::time::sleep(Duration::from_millis(10)) => {},
+                }
+            }
+        })
+    }
+}
+
+struct CancelGateOnDrop {
+    hub: Arc<ApprovalHub>,
+    call: String,
+    thread: String,
+    run: String,
+    armed: bool,
+}
+
+impl CancelGateOnDrop {
+    fn new(hub: Arc<ApprovalHub>, call: &str, thread: &str, run: &str) -> Self {
+        Self {
+            hub,
+            call: call.to_owned(),
+            thread: thread.to_owned(),
+            run: run.to_owned(),
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for CancelGateOnDrop {
+    fn drop(&mut self) {
+        if self.armed {
+            let scope = GateScope {
+                call: Some(&self.call),
+                thread: Field::Is(&self.thread),
+                run: Field::Is(&self.run),
+            };
+            let _ = self.hub.discard(&scope);
+        }
     }
 }

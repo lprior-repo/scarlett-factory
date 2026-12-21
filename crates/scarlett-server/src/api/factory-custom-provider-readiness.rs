@@ -79,7 +79,7 @@ struct StoredSecrets {
     headers: Option<String>,
 }
 
-pub async fn ensure_schemas(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+async fn ensure_schemas(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS custom_providers (
             id uuid PRIMARY KEY, org_id text NOT NULL, created_by text NOT NULL,
@@ -157,6 +157,15 @@ pub async fn ensure_schemas(connection: &mut PgConnection) -> Result<(), sqlx::E
     Ok(())
 }
 
+pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('factory:custom-providers:schema'))")
+        .execute(&mut *transaction)
+        .await?;
+    ensure_schemas(&mut transaction).await?;
+    transaction.commit().await
+}
+
 async fn evolve_columns(
     connection: &mut PgConnection,
     table: &str,
@@ -192,7 +201,7 @@ impl ReadinessOwner {
     }
 }
 
-pub async fn init<C>(
+pub async fn migrate_secrets<C>(
     owner: &ReadinessOwner,
     pool: &PgPool,
     crypto: std::sync::Arc<C>,
@@ -201,12 +210,6 @@ where
     C: SecretCrypto + Send + Sync + 'static,
     C::Error: Send + 'static,
 {
-    let mut schema_tx = pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('factory:custom-providers:schema'))")
-        .execute(&mut *schema_tx)
-        .await?;
-    ensure_schemas(&mut schema_tx).await?;
-    schema_tx.commit().await?;
     initialize_collection(owner, pool, ORG_TABLE, std::sync::Arc::clone(&crypto)).await?;
     initialize_collection(owner, pool, USER_TABLE, crypto).await
 }
@@ -482,11 +485,7 @@ mod tests {
             .execute(&pool)
             .await
             .expect("clear dedicated test table");
-        let mut schema_tx = pool.begin().await.expect("begin cold DDL");
-        ensure_schemas(&mut schema_tx)
-            .await
-            .expect("create cold schemas");
-        schema_tx.commit().await.expect("commit cold schemas");
+        ensure_schema(&pool).await.expect("create cold schemas");
         sqlx::query("DROP TABLE user_custom_providers")
             .execute(&pool)
             .await
@@ -517,11 +516,38 @@ mod tests {
         .execute(&pool)
         .await
         .expect("create legacy user schema");
-        let mut schema_tx = pool.begin().await.expect("begin legacy DDL");
-        ensure_schemas(&mut schema_tx)
-            .await
-            .expect("evolve legacy schemas");
-        schema_tx.commit().await.expect("commit legacy DDL");
+        sqlx::query(
+            "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, models, created_at, updated_at) \
+             VALUES ('00000000-0000-4000-8000-000000000020', 'readiness-test', 'fixture', 'existing-org', 'existing org', 'http://localhost', 'legacy-key', '[]', now(), now())",
+        )
+        .execute(&pool)
+        .await
+        .expect("seed legacy org row before upgrade");
+        sqlx::query(
+            "INSERT INTO user_custom_providers (id, org_id, user_id, created_by, provider_id, name, url, api_key, models, created_at, updated_at) \
+             VALUES ('00000000-0000-4000-8000-000000000021', 'readiness-test', 'legacy-user', 'fixture', 'existing-user', 'existing user', 'http://localhost', 'legacy-user-key', '[]', now(), now())",
+        )
+        .execute(&pool)
+        .await
+        .expect("seed legacy user row before upgrade");
+        ensure_schema(&pool).await.expect("evolve legacy schemas");
+        let preserved: (String, String) = sqlx::query_as(
+            "SELECT name, api_key FROM custom_providers WHERE id = '00000000-0000-4000-8000-000000000020'::uuid",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("read preserved legacy org row");
+        assert_eq!(preserved, ("existing org".to_owned(), "legacy-key".to_owned()));
+        let preserved_user: (String, String) = sqlx::query_as(
+            "SELECT name, api_key FROM user_custom_providers WHERE id = '00000000-0000-4000-8000-000000000021'::uuid",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("read preserved legacy user row");
+        assert_eq!(
+            preserved_user,
+            ("existing user".to_owned(), "legacy-user-key".to_owned())
+        );
         let crypto = std::sync::Arc::new(fixture_crypto());
         let wrapped_v1 = include_str!(
             "../../../../rust/parity/factory-custom-provider-readiness-v1-fixture.txt"
@@ -628,7 +654,7 @@ mod tests {
         let crypto_for_init = std::sync::Arc::clone(&crypto);
         let init_task =
             tokio::spawn(
-                async move { init(&owner_for_init, &pool_for_init, crypto_for_init).await },
+                async move { migrate_secrets(&owner_for_init, &pool_for_init, crypto_for_init).await },
             );
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {
@@ -748,7 +774,7 @@ mod tests {
             .execute(&pool)
             .await
             .expect("repair synthetic corrupt fixture");
-        init(&owner, &migration_pool, std::sync::Arc::clone(&crypto))
+        migrate_secrets(&owner, &migration_pool, std::sync::Arc::clone(&crypto))
             .await
             .expect("retry after failed init");
         let key: String =

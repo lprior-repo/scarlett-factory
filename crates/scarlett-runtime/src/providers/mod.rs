@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use rig_core::catalog::ModelFacts;
@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use crate::sandbox::AllowedRoots;
 use crate::turn::FactoryError;
 use crate::turn::controller_chat::CancelFlag;
-use crate::turn::controller_turn::ToolRunner;
+use crate::turn::controller_turn::AsyncToolRunner;
 use crate::turn::sandbox_tool_runner::{RUN_CARGO_TEST, SandboxToolRunner};
 
 type ErrorRedactor = Arc<dyn Fn(&str) -> String + Send + Sync>;
@@ -36,13 +36,13 @@ pub struct RunCargoTestArgs {
 }
 
 pub struct RunCargoTestTool {
-    runner: Arc<Mutex<SandboxToolRunner>>,
+    runner: tokio::sync::Mutex<SandboxToolRunner>,
 }
 
 impl RunCargoTestTool {
     pub fn new(runner: SandboxToolRunner) -> Self {
         Self {
-            runner: Arc::new(Mutex::new(runner)),
+            runner: tokio::sync::Mutex::new(runner),
         }
     }
 }
@@ -82,19 +82,9 @@ impl Tool for RunCargoTestTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        {
-            let encoded = serde_json::to_value(&args)
-                .map_err(|error| FactoryError::new(error.to_string()))?;
-            let runner = Arc::clone(&self.runner);
-            tokio::task::spawn_blocking(move || {
-                let mut guard = runner
-                    .lock()
-                    .map_err(|_| FactoryError::new("sandbox runner lock poisoned".to_owned()))?;
-                guard.run(Self::NAME, &encoded)
-            })
-            .await
-            .map_err(|error| FactoryError::new(format!("sandbox task failed: {error}")))?
-        }
+        let encoded = serde_json::to_value(&args)
+            .map_err(|error| FactoryError::new(error.to_string()))?;
+        self.runner.lock().await.run(Self::NAME, &encoded).await
     }
 }
 
@@ -134,7 +124,10 @@ pub async fn smoke(
     filter: Option<String>,
 ) -> Result<SmokeReceipt, RigSmokeError> {
     let roots = AllowedRoots { worktree, temp };
-    let runner = SandboxToolRunner::new(roots)?;
+    let runner = SandboxToolRunner::new_with_cancel(
+        roots,
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    )?;
     let tool = RunCargoTestTool::new(runner);
     let api_key = env_or("SCARLETT_RIG_API_KEY", "scarlett");
     let base_url = env_or("SCARLETT_RIG_BASE_URL", "http://127.0.0.1:11001/v1");
@@ -181,8 +174,11 @@ pub async fn smoke(
 }
 
 use std::collections::HashMap;
+use std::future::Future;
 
-use crate::turn::controller_chat::{ChatProvider, ChatReply};
+use crate::turn::controller_chat::{
+    AsyncChatProvider, AsyncChatReply, ChatChunkStream, ChatProvider, ChatReply, TurnFuture,
+};
 use crate::turn::provider_endpoint::WireEndpoint;
 use crate::turn::turn_wire::WireKind;
 use rig_core::completion::ToolDefinition;
@@ -194,6 +190,9 @@ use rig_core::streaming::{CompletionStream, Item, StreamEvent};
 mod completed_usage;
 pub use completed_usage::{CompletedUsage, PartialUsage};
 use completed_usage::{CompletionObserver, InterruptedCompletionObserver, ObservedInvocation};
+pub mod provider_usage;
+pub mod funded_controller;
+pub use provider_usage::{FundableAsyncChatProvider, ProviderUsageOutcome, UsageHandle};
 
 pub struct RigChatProvider {
     base_url: String,
@@ -229,6 +228,15 @@ fn normalize_base_url(base_url: &str) -> Result<String, FactoryError> {
         ));
     }
     Ok(base_url.trim_end_matches('/').to_owned())
+}
+
+fn configured_provider(route: &RigChatRoute) -> Option<&'static str> {
+    match route {
+        RigChatRoute::Chat | RigChatRoute::DedicatedResponsesLow => None,
+        RigChatRoute::Custom { .. } => None,
+        RigChatRoute::Selected { kind: WireKind::OpenAi, .. } => Some("openai"),
+        RigChatRoute::Selected { kind: WireKind::Anthropic, .. } => Some("anthropic"),
+    }
 }
 
 impl RigChatProvider {
@@ -316,6 +324,10 @@ impl RigChatProvider {
         Ok(provider)
     }
 
+    fn configured_provider(&self) -> Option<&'static str> {
+        configured_provider(&self.route)
+    }
+
     pub fn observe_completions(
         mut self,
         provider: &str,
@@ -336,6 +348,97 @@ impl RigChatProvider {
     }
 }
 
+impl AsyncChatProvider for RigChatProvider {
+    fn stream<'a>(
+        &'a self,
+        body: &'a Value,
+        cancel: &'a CancelFlag,
+    ) -> TurnFuture<'a, Result<AsyncChatReply, FactoryError>> {
+        Box::pin(async move {
+            let (reply, _) = self.stream_with_usage(body, cancel).await?;
+            Ok(reply)
+        })
+    }
+}
+
+impl FundableAsyncChatProvider for RigChatProvider {
+    fn stream_with_usage<'a>(
+        &'a self,
+        body: &'a Value,
+        cancel: &'a CancelFlag,
+    ) -> TurnFuture<'a, Result<(AsyncChatReply, UsageHandle), FactoryError>> {
+        Box::pin(async move {
+            if cancel.load(Ordering::Relaxed) {
+                let handle = UsageHandle::default();
+                handle.missing();
+                return Ok((AsyncChatReply::Stream(Box::pin(futures::stream::empty())), handle));
+            }
+            let (request, model_name) = rig_request(body)?;
+            let error_redactor = match &self.route {
+                RigChatRoute::Custom { redactor, .. } => redactor.clone(),
+                _ => None,
+            };
+            let stream_redactor = match &self.route {
+                RigChatRoute::Custom { stream_redactor, .. } => {
+                    stream_redactor.as_ref().map(|factory| factory())
+                }
+                _ => None,
+            };
+            let openai = || {
+                OpenAIConfig::new(self.api_key.clone())
+                    .with_base_url(self.base_url.clone())
+                    .client()
+            };
+            let streamed = match &self.route {
+                RigChatRoute::Chat => openai().chat(model_name).stream(request),
+                RigChatRoute::Custom { client, .. } => OpenAIConfig::new("")
+                    .with_auth(Auth::OptionalBearer)
+                    .with_base_url(self.base_url.clone())
+                    .connect(ReqwestClient::from(client.clone()))
+                    .chat(model_name)
+                    .stream(request),
+                RigChatRoute::DedicatedResponsesLow => {
+                    let request = request.options(
+                        GenerationOptions::new().reasoning(Reasoning::Effort(Effort::Low)),
+                    );
+                    openai().responses(model_name).stream(request)
+                }
+                RigChatRoute::Selected {
+                    kind: WireKind::OpenAi,
+                    thinking,
+                } => {
+                    let request = openai_session_request(request, model_name, thinking.as_deref());
+                    openai().responses(model_name).stream(request)
+                }
+                RigChatRoute::Selected {
+                    kind: WireKind::Anthropic,
+                    thinking,
+                } => {
+                    let request = anthropic_session_request(request, model_name, thinking.as_deref());
+                    AnthropicConfig::new(self.api_key.clone())
+                        .with_base_url(&self.base_url)
+                        .client()
+                        .completion(model_name)
+                        .stream(request)
+                }
+            }
+            .map_err(|error| FactoryError::new(sanitize_error(&error_redactor, &error.to_string())))?;
+            let handle = UsageHandle::default();
+            let stream = RigAsyncChatStream::new(
+                streamed,
+                Arc::clone(cancel),
+                self.completion_observer.clone(),
+                self.interrupted_completion_observer.clone(),
+                self.configured_provider(),
+                error_redactor,
+                stream_redactor,
+                handle.clone(),
+            );
+            let stream: ChatChunkStream = Box::pin(stream);
+            Ok((AsyncChatReply::Stream(stream), handle))
+        })
+    }
+}
 impl ChatProvider for RigChatProvider {
     fn stream(
         &self,
@@ -493,6 +596,295 @@ fn reasoning(level: &str) -> Option<Reasoning> {
     })
 }
 
+struct RigAsyncChatStream {
+    streamed: Option<CompletionStream>,
+    cancel: CancelFlag,
+    invocation: Option<ObservedInvocation>,
+    error_redactor: Option<ErrorRedactor>,
+    stream_redactor: Option<Box<dyn StreamingTextRedactor>>,
+    pending_output: std::collections::VecDeque<Value>,
+    finishing: Option<std::pin::Pin<Box<dyn Future<Output = Result<CompletionResponse, ProviderError>> + Send>>>,
+    pending_partial: Option<CompletionResponse>,
+    cancel_wake: std::pin::Pin<Box<tokio::time::Sleep>>,
+    usage: UsageHandle,
+    terminal: bool,
+}
+
+impl RigAsyncChatStream {
+    fn new(
+        streamed: CompletionStream,
+        cancel: CancelFlag,
+        observer: Option<CompletionObserver>,
+        interrupted_observer: Option<InterruptedCompletionObserver>,
+        configured_provider: Option<&str>,
+        error_redactor: Option<ErrorRedactor>,
+        stream_redactor: Option<Box<dyn StreamingTextRedactor>>,
+        usage: UsageHandle,
+    ) -> Self {
+        let invocation = Some(ObservedInvocation::begin_configured(
+            observer,
+            interrupted_observer,
+            configured_provider,
+        ));
+        Self {
+            streamed: Some(streamed),
+            cancel,
+            invocation,
+            error_redactor,
+            stream_redactor,
+            pending_output: std::collections::VecDeque::new(),
+            finishing: None,
+            pending_partial: None,
+            cancel_wake: Box::pin(tokio::time::sleep(std::time::Duration::from_millis(20))),
+            usage,
+            terminal: false,
+        }
+    }
+
+    fn finish(&mut self, response: &CompletionResponse) -> Option<Result<Value, FactoryError>> {
+        self.terminal = true;
+        if let Some(invocation) = self.invocation.take() {
+            let completed = invocation.complete(response, SystemTime::now(), self.error_redactor.as_ref());
+            self.usage.completed(completed);
+        } else {
+            self.usage.missing();
+        }
+        self.finish_chunks(response)
+    }
+
+    fn finish_chunks(
+        &mut self,
+        response: &CompletionResponse,
+    ) -> Option<Result<Value, FactoryError>> {
+        let refusal = response
+            .raw
+            .pointer("/choices/0/message/refusal")
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.is_empty());
+        let content_filtered = response.finish_reason() == Some(FinishReason::ContentFilter);
+        if refusal || content_filtered {
+            if let Some(redactor) = &mut self.stream_redactor {
+                redactor.cancel();
+            }
+            return Some(Err(FactoryError::new("provider refused completion")));
+        }
+        let usage = usage_chunk(&response.usage);
+        if let Some(redactor) = &mut self.stream_redactor {
+            match redactor.push("", true) {
+                Ok(text) if !text.is_empty() => {
+                    self.pending_output.extend(usage.into_iter().take(1));
+                    return Some(Ok(chunk(json!({"content": text}))));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    redactor.cancel();
+                    return Some(Err(FactoryError::new(error)));
+                }
+            }
+        }
+        usage.map(Ok)
+    }
+
+    fn abort(&mut self) {
+        if let Some(finishing) = self.finishing.take() {
+            drop(finishing);
+        }
+        if let Some(partial) = self.pending_partial.take()
+            && let Some(invocation) = self.invocation.take()
+        {
+            self.usage.partial(invocation.interrupt(
+                &partial,
+                SystemTime::now(),
+                self.error_redactor.as_ref(),
+            ));
+        }
+        if let Some(streamed) = self.streamed.as_ref() {
+            let partial = streamed.partial();
+            if let Some(invocation) = self.invocation.take() {
+                self.usage.partial(invocation.interrupt(
+                    &partial,
+                    SystemTime::now(),
+                    self.error_redactor.as_ref(),
+                ));
+            } else {
+                self.usage.missing();
+            }
+        }
+        self.streamed = None;
+        if matches!(self.usage.snapshot(), ProviderUsageOutcome::Pending) {
+            self.usage.missing();
+        }
+        if let Some(redactor) = &mut self.stream_redactor {
+            redactor.cancel();
+        }
+        self.terminal = true;
+    }
+}
+
+impl futures::Stream for RigAsyncChatStream {
+    type Item = Result<Value, FactoryError>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        loop {
+            if self.cancel_wake.as_mut().poll(context).is_ready() {
+                self.cancel_wake
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + std::time::Duration::from_millis(20));
+                context.waker().wake_by_ref();
+            }
+            if self.cancel.load(Ordering::Relaxed) {
+                self.abort();
+                return std::task::Poll::Ready(Some(Err(FactoryError::new("chat stream cancelled"))));
+            }
+            if let Some(output) = self.pending_output.pop_front() {
+                return std::task::Poll::Ready(Some(Ok(output)));
+            }
+            if let Some(finishing) = self.finishing.as_mut() {
+                match finishing.as_mut().poll(context) {
+                    std::task::Poll::Pending => return std::task::Poll::Pending,
+                    std::task::Poll::Ready(Ok(response)) => {
+                        self.finishing = None;
+                        self.pending_partial = None;
+                        if let Some(item) = self.finish(&response) {
+                            return std::task::Poll::Ready(Some(item));
+                        }
+                        continue;
+                    }
+                    std::task::Poll::Ready(Err(error)) => {
+                        self.finishing = None;
+                        self.terminal = true;
+                        if let (Some(invocation), Some(partial)) =
+                            (self.invocation.take(), self.pending_partial.take())
+                        {
+                            self.usage.partial(invocation.interrupt(
+                                &partial,
+                                SystemTime::now(),
+                                self.error_redactor.as_ref(),
+                            ));
+                        } else {
+                            self.usage.missing();
+                        }
+                        return std::task::Poll::Ready(Some(Err(FactoryError::new(
+                            sanitize_error(&self.error_redactor, &error.to_string()),
+                        ))));
+                    }
+                }
+            }
+            if self.streamed.is_none() {
+                return std::task::Poll::Ready(None);
+            }
+            if self.cancel.load(Ordering::Relaxed) {
+                self.abort();
+                return std::task::Poll::Ready(Some(Err(FactoryError::new("chat stream cancelled"))));
+            }
+            let Some(streamed) = self.streamed.as_mut() else {
+                return std::task::Poll::Ready(None);
+            };
+            match futures::Stream::poll_next(std::pin::Pin::new(streamed), context) {
+                std::task::Poll::Pending => return std::task::Poll::Pending,
+                std::task::Poll::Ready(None) => {
+                    let Some(streamed) = self.streamed.take() else {
+                        self.usage.missing();
+                        return std::task::Poll::Ready(None);
+                    };
+                    self.pending_partial = Some(streamed.partial());
+                    self.finishing = Some(Box::pin(streamed.finish()));
+                }
+                std::task::Poll::Ready(Some(Err(error))) => {
+                    let partial = self.streamed.as_ref().map(CompletionStream::partial);
+                    self.streamed = None;
+                    self.terminal = true;
+                    if let (Some(invocation), Some(partial)) = (self.invocation.take(), partial) {
+                        self.usage.partial(invocation.interrupt(
+                            &partial,
+                            SystemTime::now(),
+                            self.error_redactor.as_ref(),
+                        ));
+                    } else {
+                        self.usage.missing();
+                    }
+                    return std::task::Poll::Ready(Some(Err(FactoryError::new(
+                        sanitize_error(&self.error_redactor, &error.to_string()),
+                    ))));
+                }
+                std::task::Poll::Ready(Some(Ok(Item::Event(event)))) => {
+                    if let Some(mut delta) = stream_delta(event) {
+                        if let Some(text) = delta.get("content").and_then(Value::as_str) {
+                            if let Some(redactor) = &mut self.stream_redactor {
+                                match redactor.push(text, false) {
+                                    Ok(text) if !text.is_empty() => {
+                                        return std::task::Poll::Ready(Some(Ok(chunk(json!({"content": text})))));
+                                    }
+                                    Ok(_) => continue,
+                                    Err(error) => {
+                                        self.abort();
+                                        return std::task::Poll::Ready(Some(Err(FactoryError::new(error))));
+                                    }
+                                }
+                            }
+                        } else if let Some(redactor) = &mut self.stream_redactor {
+                            match redactor.push("", true) {
+                                Ok(text) if !text.is_empty() => {
+                                    if let Err(error) = sanitize_value(&self.error_redactor, &mut delta) {
+                                        self.abort();
+                                        return std::task::Poll::Ready(Some(Err(error)));
+                                    }
+                                    self.pending_output.push_back(chunk(delta));
+                                    return std::task::Poll::Ready(Some(Ok(chunk(json!({"content": text})))));
+                                }
+                                Ok(_) => {}
+                                Err(error) => {
+                                    self.abort();
+                                    return std::task::Poll::Ready(Some(Err(FactoryError::new(error))));
+                                }
+                            }
+                        }
+                        if let Err(error) = sanitize_value(&self.error_redactor, &mut delta) {
+                            self.abort();
+                            return std::task::Poll::Ready(Some(Err(error)));
+                        }
+                        return std::task::Poll::Ready(Some(Ok(chunk(delta))));
+                    }
+                }
+                std::task::Poll::Ready(Some(Ok(Item::Unknown(_)))) => {}
+            }
+        }
+    }
+}
+
+impl Drop for RigAsyncChatStream {
+    fn drop(&mut self) {
+        if !self.terminal {
+            self.cancel.store(true, Ordering::Relaxed);
+            if let Some(partial) = self.pending_partial.take() {
+                if let Some(invocation) = self.invocation.take() {
+                    self.usage.partial(invocation.interrupt(
+                        &partial,
+                        SystemTime::now(),
+                        self.error_redactor.as_ref(),
+                    ));
+                } else {
+                    self.usage.missing();
+                }
+            } else if let Some(streamed) = self.streamed.as_ref() {
+                if let Some(invocation) = self.invocation.take() {
+                    let partial = streamed.partial();
+                    self.usage.partial(invocation.interrupt(
+                        &partial,
+                        SystemTime::now(),
+                        self.error_redactor.as_ref(),
+                    ));
+                } else {
+                    self.usage.missing();
+                }
+            }
+        }
+    }
+}
+
 struct RigChatStream {
     runtime: tokio::runtime::Handle,
     streamed: Option<CompletionStream>,
@@ -576,7 +968,7 @@ impl RigChatStream {
         if let Some(redactor) = &mut self.stream_redactor {
             match redactor.push("", true) {
                 Ok(text) if !text.is_empty() => {
-                    self.pending_output.extend(usage);
+                    self.pending_output.extend(usage.into_iter().take(1));
                     return Some(Ok(chunk(json!({"content": text}))));
                 }
                 Ok(_) => {}
@@ -1053,7 +1445,8 @@ mod tests {
             "messages": [{"role": "user", "content": "Say pong."}],
             "stream": true
         });
-        let result = provider.stream(
+        let result = ChatProvider::stream(
+            provider,
             &body,
             &Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
@@ -1245,7 +1638,8 @@ mod tests {
             "messages": [{"role": "user", "content": "Say pong."}],
             "stream": true
         });
-        let chunks = match provider.stream(
+        let chunks = match ChatProvider::stream(
+            &provider,
             &body,
             &std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         ) {
@@ -1328,7 +1722,8 @@ mod tests {
                 "messages": [{"role": "user", "content": "Say pong."}],
                 "stream": true
             });
-            let result = provider.stream(
+            let result = ChatProvider::stream(
+                &provider,
                 &request,
                 &Arc::new(std::sync::atomic::AtomicBool::new(false)),
             );
@@ -1486,7 +1881,8 @@ mod tests {
             "tools":[{"type":"function","function":{"name":"apply_patch","parameters":{"type":"object","properties":{}}}}],
             "stream":true
         });
-        let mut chunks = match provider.stream(
+        let mut chunks = match ChatProvider::stream(
+            &provider,
             &request,
             &Arc::new(std::sync::atomic::AtomicBool::new(false)),
         ) {

@@ -51,6 +51,10 @@ impl SessionRegistry {
         self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub fn workspace_factory(&self) -> &LocalFactorySandbox {
+        &self.sandboxes
+    }
+
     pub fn get_session(&self, id: &str) -> Option<Arc<LiveSession>> {
         self.lock().get(id).cloned()
     }

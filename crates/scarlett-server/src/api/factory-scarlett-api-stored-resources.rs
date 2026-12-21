@@ -35,27 +35,20 @@ const CREATE_PROMPT_BLOCK_VERSIONS: &str = "CREATE TABLE IF NOT EXISTS scarlett_
 const CREATE_SCORERS: &str = "CREATE TABLE IF NOT EXISTS scarlett_scorer_definitions (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,\"organizationId\" TEXT,\"projectId\" TEXT,metadata JSONB,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())";
 const CREATE_SCORER_VERSIONS: &str = "CREATE TABLE IF NOT EXISTS scarlett_scorer_definition_versions (id TEXT PRIMARY KEY NOT NULL,\"scorerDefinitionId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,type TEXT NOT NULL,model JSONB,instructions TEXT,\"scoreRange\" JSONB,\"presetConfig\" JSONB,\"defaultSampling\" JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())";
 
-#[derive(Default)]
-pub(super) struct Readiness(tokio::sync::OnceCell<()>);
-
-pub(super) async fn ensure_tables(pool: &PgPool, readiness: &Readiness) -> Result<(), sqlx::Error> {
-    readiness
-        .0
-        .get_or_try_init(|| async {
-            for ddl in [
-                CREATE_PROMPT_BLOCKS,
-                CREATE_PROMPT_BLOCK_VERSIONS,
-                CREATE_SCORERS,
-                CREATE_SCORER_VERSIONS,
-            ] {
-                sqlx::query(ddl).execute(pool).await?;
-            }
-            sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_prompt_block_versions_block_version ON scarlett_prompt_block_versions (\"blockId\", \"versionNumber\")").execute(pool).await?;
-            sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_scorer_definition_versions_def_version ON scarlett_scorer_definition_versions (\"scorerDefinitionId\", \"versionNumber\")").execute(pool).await?;
-            Ok(())
-        })
-        .await
-        .map(|_| ())
+pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
+    super::factory_scarlett_api_stored_agents::ensure_schema(pool).await?;
+    super::factory_scarlett_api_stored_extra::ensure_schema(pool).await?;
+    for ddl in [
+        CREATE_PROMPT_BLOCKS,
+        CREATE_PROMPT_BLOCK_VERSIONS,
+        CREATE_SCORERS,
+        CREATE_SCORER_VERSIONS,
+    ] {
+        sqlx::query(ddl).execute(pool).await?;
+    }
+    sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_prompt_block_versions_block_version ON scarlett_prompt_block_versions (\"blockId\", \"versionNumber\")").execute(pool).await?;
+    sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS idx_scorer_definition_versions_def_version ON scarlett_scorer_definition_versions (\"scorerDefinitionId\", \"versionNumber\")").execute(pool).await?;
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -1000,7 +993,6 @@ async fn delete_resource(
 
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
-    Extension(readiness): Extension<std::sync::Arc<Readiness>>,
     request: Request,
 ) -> Response {
     let path = request.uri().path().to_owned();
@@ -1026,15 +1018,6 @@ pub(super) async fn handle(
         );
     }
     let prompt_scope = prompt_scope_for(kind, request.extensions());
-    if !matches!(request.method(), &Method::GET | &Method::HEAD)
-        && ensure_tables(&storage.pool, &readiness).await.is_err()
-    {
-        return error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            &headers,
-        );
-    }
     let method = request.method().clone();
     let query = request.uri().query().map(str::to_owned);
     let path_tail = path.strip_prefix(kind.root()).unwrap_or_default();

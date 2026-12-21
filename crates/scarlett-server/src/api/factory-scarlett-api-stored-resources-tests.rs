@@ -68,6 +68,101 @@ async fn version_snapshots(router: &axum::Router, path: &str) -> TestResult<Vec<
 }
 
 #[tokio::test]
+async fn mounted_reads_do_not_create_missing_stored_resource_schema() -> TestResult {
+    let fixture = fixture().await?;
+    let router = router_for(&fixture).await?;
+    sqlx::query("DROP TABLE scarlett_prompt_block_versions, scarlett_prompt_blocks, scarlett_scorer_definition_versions, scarlett_scorer_definitions, scarlett_agent_versions, scarlett_agents, scarlett_favorites, scarlett_mcp_client_versions, scarlett_mcp_clients, scarlett_workspace_versions, scarlett_workspaces, scarlett_skill_versions, scarlett_skills, scarlett_workflow_definitions, scarlett_skill_blobs CASCADE")
+        .execute(&fixture.pool)
+        .await?;
+    let missing_stored_schema: bool = sqlx::query_scalar(
+        "SELECT to_regclass('public.scarlett_agents') IS NULL AND to_regclass('public.scarlett_agent_versions') IS NULL AND to_regclass('public.scarlett_mcp_clients') IS NULL AND to_regclass('public.scarlett_workflow_definitions') IS NULL",
+    )
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert!(missing_stored_schema);
+
+    let (status, _) = send(&router, Method::GET, "/api/stored/workflows", None).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let stored_schema_exists: bool = sqlx::query_scalar(
+        "SELECT to_regclass('public.scarlett_agents') IS NOT NULL OR to_regclass('public.scarlett_agent_versions') IS NOT NULL OR to_regclass('public.scarlett_mcp_clients') IS NOT NULL OR to_regclass('public.scarlett_workflow_definitions') IS NOT NULL",
+    )
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert!(!stored_schema_exists);
+    Ok(())
+}
+
+#[tokio::test]
+async fn startup_schema_is_idempotent_and_preserves_stored_data_for_mounted_routes() -> TestResult {
+    let fixture = fixture().await?;
+    let resource_scope = "startup-schema-scope";
+    let router = router_for(&fixture).await?.layer(axum::Extension(
+        super::super::factory_scarlett_api_conversations::ConversationScope(
+            resource_scope.to_owned(),
+        ),
+    ));
+    sqlx::query("DROP TABLE scarlett_prompt_block_versions, scarlett_prompt_blocks, scarlett_scorer_definition_versions, scarlett_scorer_definitions, scarlett_agent_versions, scarlett_agents, scarlett_favorites, scarlett_mcp_client_versions, scarlett_mcp_clients, scarlett_workspace_versions, scarlett_workspaces, scarlett_skill_versions, scarlett_skills, scarlett_workflow_definitions, scarlett_skill_blobs CASCADE")
+        .execute(&fixture.pool)
+        .await?;
+
+    crate::boot::initialize(&fixture.pool)
+        .await
+        .map_err(std::io::Error::other)?;
+    let required_tables: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename = ANY($1)",
+    )
+    .bind(vec![
+        "scarlett_prompt_blocks",
+        "scarlett_prompt_block_versions",
+        "scarlett_scorer_definitions",
+        "scarlett_scorer_definition_versions",
+        "scarlett_agents",
+        "scarlett_agent_versions",
+        "scarlett_favorites",
+        "scarlett_mcp_clients",
+        "scarlett_mcp_client_versions",
+        "scarlett_workspaces",
+        "scarlett_workspace_versions",
+        "scarlett_skills",
+        "scarlett_skill_versions",
+        "scarlett_workflow_definitions",
+        "scarlett_skill_blobs",
+    ])
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(required_tables, 15);
+
+    sqlx::query("INSERT INTO scarlett_prompt_blocks (id,status,metadata,\"createdAt\",\"updatedAt\") VALUES ($1,'published',$2,$3,$3)")
+        .bind("startup-schema-preserved")
+        .bind(serde_json::json!({"scarlett.resourceId":resource_scope}))
+        .bind(chrono::Utc::now().naive_utc())
+        .execute(&fixture.pool)
+        .await?;
+    crate::boot::initialize(&fixture.pool)
+        .await
+        .map_err(std::io::Error::other)?;
+    let preserved: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM scarlett_prompt_blocks WHERE id=$1 AND status='published' AND metadata -> 'scarlett.resourceId' = to_jsonb($2::text))",
+    )
+        .bind("startup-schema-preserved")
+        .bind(resource_scope)
+        .fetch_one(&fixture.pool)
+        .await?;
+    assert!(preserved);
+
+    let (status, response) = send(
+        &router,
+        Method::GET,
+        "/api/stored/prompt-blocks/startup-schema-preserved",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    assert_eq!(response["id"], "startup-schema-preserved");
+    Ok(())
+}
+
+#[tokio::test]
 async fn prompt_patch_replay_preserves_version_and_parent_timestamps() -> TestResult {
     let fixture = fixture().await?;
     let router = router_for(&fixture).await?;
@@ -292,13 +387,13 @@ async fn scorer_patch_replay_preserves_version_and_parent_timestamps() -> TestRe
 #[tokio::test]
 async fn prompt_delete_is_limited_to_the_active_resource_scope() -> TestResult<()> {
     let fixture = fixture().await?;
-    let base = router_for(&fixture).await?;
-    let scoped = base.clone().layer(axum::Extension(
+    let scoped_base = router_for(&fixture).await?;
+    let scoped = scoped_base.clone().layer(axum::Extension(
         super::super::factory_scarlett_api_conversations::ConversationScope(
             "scope-a".to_owned(),
         ),
     ));
-    let foreign_scope = base.layer(axum::Extension(
+    let foreign_scope = scoped_base.layer(axum::Extension(
         super::super::factory_scarlett_api_conversations::ConversationScope(
             "scope-b".to_owned(),
         ),

@@ -1,6 +1,6 @@
 use super::{ProjectReads, ToolPolicy, queue, stored, stream};
 use crate::units::{
-    factory_health, factory_scarlett_api_agents as agents, factory_scarlett_api_stored_extra as store,
+    factory_health, factory_scarlett_api_agents as agents,
     factory_scarlett_api_workflows::dynamic,
     factory_request_auth::{RequestAuth, resolve_request_auth},
     factory_request_gate, factory_workflow_dynamic_invoke as invoke, native_json, native_raw_json,
@@ -13,7 +13,7 @@ use axum::{
 };
 use scarlett_runtime::pg::scarlett_memory::{self, NewMessage};
 use serde_json::{Value, json};
-use std::{collections::VecDeque, convert::Infallible, future::Future, sync::Arc};
+use std::{collections::VecDeque, convert::Infallible, future::Future};
 const MEMORY_REQUIRED: &str = "Memory is required for the agent network to function properly. Please configure memory for the agent.";
 const RESOURCE_REQUIRED: &str = "A resource ID is required when using memory. Provide memory.resource in the request body, or configure server auth with mapUserToResourceId to derive it from the authenticated user.";
 const MAX_ITERATIONS: usize = 10;
@@ -27,7 +27,6 @@ pub(in crate::units) struct PendingTool {
 
 struct Network {
     storage: ProjectReads,
-    readiness: Arc<store::Readiness>,
     auth: RequestAuth,
     parts: Parts,
     input: Value,
@@ -50,7 +49,6 @@ struct Network {
 
 pub(in crate::units) async fn handle(
     Extension(storage): Extension<ProjectReads>,
-    Extension(readiness): Extension<Arc<store::Readiness>>,
     Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
@@ -72,7 +70,7 @@ pub(in crate::units) async fn handle(
         Err(response) => return response,
     };
     let (parts, _) = request.into_parts();
-    run(storage, readiness, auth, parts, agent_id, input, None).await
+    run(storage, auth, parts, agent_id, input, None).await
 }
 
 pub(in crate::units) async fn resume(
@@ -81,16 +79,10 @@ pub(in crate::units) async fn resume(
     parts: Parts,
     mut state: super::approval::Cursor,
 ) -> Response {
-    let readiness = parts
-        .extensions
-        .get::<Arc<store::Readiness>>()
-        .cloned()
-        .unwrap_or_default();
     let agent_id = std::mem::take(&mut state.agent_id);
     let input = state.input.take();
     run(
         storage,
-        readiness,
         auth,
         parts,
         agent_id,
@@ -102,7 +94,6 @@ pub(in crate::units) async fn resume(
 
 async fn run(
     storage: ProjectReads,
-    readiness: Arc<store::Readiness>,
     auth: RequestAuth,
     parts: Parts,
     agent_id: String,
@@ -250,7 +241,6 @@ async fn run(
     let approval_claim = resume.as_ref().and_then(|state| state.claim.clone());
     let mut network = Network {
         storage,
-        readiness,
         auth,
         parts,
         input,
@@ -398,7 +388,6 @@ impl Network {
         let job = queue::Generation {
             storage: self.storage.clone(),
             browser: None,
-            readiness: self.readiness.clone(),
             auth: self.auth.clone(),
             judge: self.parts.extensions.get().cloned().unwrap_or_default(),
             #[cfg(test)]
@@ -540,7 +529,6 @@ impl Network {
     async fn dispatch(&self, primitive: &Value, prompt: &str) -> Result<Value, Failure> {
         let services = dynamic::Services {
             storage: &self.storage,
-            readiness: self.readiness.clone(),
             extensions: &self.parts.extensions,
             headers: &self.parts.headers,
         };
@@ -596,7 +584,6 @@ impl Network {
                 let args = serde_json::from_str(prompt).map_err(failure)?;
                 invoke::invoke_tool(
                     &self.storage,
-                    self.readiness.clone(),
                     id,
                     &args,
                     services.headers,

@@ -1,12 +1,35 @@
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use futures::Stream;
 use serde_json::{Value, json};
 
 use crate::turn::FactoryError;
 
 pub type CancelFlag = Arc<AtomicBool>;
+pub type TurnFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub type ChatChunkStream = Pin<Box<dyn Stream<Item = Result<Value, FactoryError>> + Send + 'static>>;
+
+pub enum AsyncChatReply {
+    Stream(ChatChunkStream),
+    Status {
+        status: u16,
+        url: String,
+        headers: BTreeMap<String, String>,
+        body: String,
+    },
+}
+
+pub trait AsyncChatProvider: Send + Sync {
+    fn stream<'a>(
+        &'a self,
+        body: &'a Value,
+        cancel: &'a CancelFlag,
+    ) -> TurnFuture<'a, Result<AsyncChatReply, FactoryError>>;
+}
 
 pub fn build_chat_request(model: &str, messages: &[Value], tools: &[Value]) -> Value {
     json!({

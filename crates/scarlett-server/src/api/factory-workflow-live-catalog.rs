@@ -1,11 +1,10 @@
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
-use super::{factory_scarlett_api_stored_extra as store, factory_scarlett_api_workflows::run_detail};
+use super::factory_scarlett_api_workflows::run_detail;
 
 pub(super) async fn resolve_read(
     pool: &PgPool,
-    readiness: &store::Readiness,
     mut registered: Value,
     segments: &[&str],
 ) -> Result<Value, sqlx::Error> {
@@ -14,7 +13,6 @@ pub(super) async fn resolve_read(
         [raw_id] | [raw_id, "runs"] | [raw_id, "runs", _] => {
             let id = run_detail::decode_segment(raw_id);
             if registered.get(id.as_ref()).is_none() {
-                store::ensure_tables(pool, readiness).await?;
                 if let Some(workflow) = workflow_for_get(pool, &registered, &id).await? {
                     registered[id.as_ref()] = workflow;
                 }

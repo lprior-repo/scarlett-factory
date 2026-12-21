@@ -14,6 +14,7 @@ pub struct CompletedUsage {
     pub model: Option<String>,
     pub started_at: SystemTime,
     pub ended_at: SystemTime,
+    pub provider_reported_cost: Option<String>,
     pub usage: Usage,
 }
 
@@ -43,6 +44,7 @@ pub(super) struct InterruptedCompletionObserver {
 pub(super) struct ObservedInvocation {
     observer: Option<CompletionObserver>,
     interrupted_observer: Option<InterruptedCompletionObserver>,
+    provider: Option<Arc<str>>,
     started_at: SystemTime,
 }
 
@@ -75,9 +77,19 @@ impl ObservedInvocation {
         observer: Option<CompletionObserver>,
         interrupted_observer: Option<InterruptedCompletionObserver>,
     ) -> Self {
+        Self::begin_configured(observer, interrupted_observer, None)
+    }
+
+    pub(super) fn begin_configured(
+        observer: Option<CompletionObserver>,
+        interrupted_observer: Option<InterruptedCompletionObserver>,
+        configured_provider: Option<&str>,
+    ) -> Self {
+        let provider = configured_provider.and_then(bounded_attribution).map(Arc::from);
         Self {
             observer,
             interrupted_observer,
+            provider,
             started_at: SystemTime::now(),
         }
     }
@@ -86,19 +98,23 @@ impl ObservedInvocation {
         response: &CompletionResponse,
         ended_at: SystemTime,
         redact: Option<&ErrorRedactor>,
-    ) {
-        let Some(observer) = self.observer else {
-            return;
-        };
-        let model = reported_model(response, redact);
-        let usage = reported_usage(response);
-        (observer.observe)(CompletedUsage {
-            provider: observer.provider,
-            model,
+    ) -> CompletedUsage {
+        let completed = CompletedUsage {
+            provider: self
+                .observer
+                .as_ref()
+                .and_then(|observer| observer.provider.clone())
+                .or_else(|| self.provider.clone()),
+            model: reported_model(response, redact),
             started_at: self.started_at,
             ended_at,
-            usage,
-        });
+            provider_reported_cost: None,
+            usage: reported_usage(response),
+        };
+        if let Some(observer) = self.observer {
+            (observer.observe)(completed.clone());
+        }
+        completed
     }
 
     pub(super) fn observes_interruption(&self) -> bool {
@@ -110,17 +126,43 @@ impl ObservedInvocation {
         response: &CompletionResponse,
         interrupted_at: SystemTime,
         redact: Option<&ErrorRedactor>,
-    ) {
-        let Some(observer) = self.interrupted_observer else {
-            return;
-        };
-        (observer.observe)(PartialUsage {
-            provider: observer.provider,
+    ) -> PartialUsage {
+        let partial = PartialUsage {
+            provider: self
+                .interrupted_observer
+                .as_ref()
+                .and_then(|observer| observer.provider.clone())
+                .or_else(|| self.provider.clone()),
             model: reported_model(response, redact),
             started_at: self.started_at,
             interrupted_at,
             usage: interrupted_usage(response),
-        });
+        };
+        if let Some(observer) = self.interrupted_observer {
+            (observer.observe)(partial.clone());
+        }
+        partial
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completed_usage_keeps_only_exact_provider_cost_provenance() {
+        let observer = CompletionObserver::new("openai", |_| {});
+        let invocation = ObservedInvocation::begin(Some(observer), None);
+        let response = CompletionResponse::new(
+            Vec::new(),
+            Usage::new(),
+            rig_core::completion::message::Origin::new("openai.chat", "openai", "model"),
+            serde_json::json!({"usage":{"prompt_tokens":10,"cost":0.2}}),
+        );
+        let completed = invocation.complete(&response, SystemTime::now(), None);
+        assert_eq!(completed.provider.as_deref(), Some("openai"));
+        assert_eq!(completed.provider_reported_cost, None);
+        assert_eq!(completed.usage.cost, None);
     }
 }
 

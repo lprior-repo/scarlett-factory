@@ -7,13 +7,12 @@ use crate::turn::reply_source::ReplySource;
 use crate::turn::responses_stream::StreamReducer;
 use crate::turn::responses_wire::parse_responses_step;
 use crate::turn::turn_loop::{
-    Authorization, ToolAuthorizer, TurnFailure, Unrestricted, drive_turn_with,
+    Authorization, ToolAuthorizer, TurnFailure, Unrestricted, drive_turn_with_local,
 };
 use crate::turn::turn_messages::{Message, Part, Role};
 use crate::turn::turn_registry::Registry;
 use crate::turn::turn_tools::ToolSet;
 use crate::turn::turn_wire::{ModelStep, TurnWire};
-use futures_executor::block_on;
 use serde_json::{Value, json};
 
 use crate::harness::env::Env;
@@ -223,7 +222,7 @@ impl<P: Provider, E: Env, L: RunLifecycle> Runtime<P, E, L> {
             recorder: &recorder,
             failure: RefCell::new(None),
         };
-        let outcome = block_on(drive_turn_with(
+        let outcome = futures_executor::block_on(drive_turn_with_local(
             &adapter,
             &ParkAll,
             &Unrestricted,

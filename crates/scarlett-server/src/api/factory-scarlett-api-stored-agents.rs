@@ -9,6 +9,7 @@ use sqlx::{Executor, PgPool, Postgres, Row};
 
 use super::factory_request_auth::LOCAL_USER_ID;
 use super::{ProjectReads, local_mutation_request, native_json};
+
 pub(super) use scarlett_core::domain::stored_agent_schema::{
     received, received_or_undefined, rule_group_valid, snapshot_config_issues,
 };
@@ -84,24 +85,16 @@ const VERSION_CONFIG: [&str; 22] = [
     "durable",
     "skillsFormat",
 ];
+const CREATE_FAVORITES: &str = "CREATE TABLE IF NOT EXISTS scarlett_favorites (\"userId\" TEXT NOT NULL,\"entityType\" TEXT NOT NULL,\"entityId\" TEXT NOT NULL,\"createdAt\" TIMESTAMP WITHOUT TIME ZONE NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT now(),PRIMARY KEY (\"userId\",\"entityType\",\"entityId\"))";
 const CREATE_AGENTS: &str = "CREATE TABLE IF NOT EXISTS scarlett_agents (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,visibility TEXT,metadata JSONB,\"favoriteCount\" INTEGER DEFAULT 0,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())";
 const CREATE_AGENT_VERSIONS: &str = "CREATE TABLE IF NOT EXISTS scarlett_agent_versions (id TEXT PRIMARY KEY NOT NULL,\"agentId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,instructions TEXT NOT NULL,model JSONB NOT NULL,\"modelList\" JSONB,tools JSONB,\"defaultOptions\" JSONB,workflows JSONB,agents JSONB,\"integrationTools\" JSONB,\"toolProviders\" JSONB,\"inputProcessors\" JSONB,\"outputProcessors\" JSONB,memory JSONB,scorers JSONB,\"mcpClients\" JSONB,\"requestContextSchema\" JSONB,workspace JSONB,skills JSONB,\"skillsFormat\" TEXT,durable JSONB,browser JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())";
-#[derive(Default)]
-pub(super) struct Readiness(tokio::sync::OnceCell<()>);
 
-async fn ensure_tables(pool: &PgPool, readiness: &Readiness) -> Result<(), sqlx::Error> {
-    readiness
-        .0
-        .get_or_try_init(|| async {
-            sqlx::query(CREATE_AGENTS).execute(pool).await?;
-            sqlx::query(super::factory_scarlett_api_stored_extra::CREATE_FAVORITES)
-                .execute(pool)
-                .await?;
-            sqlx::query(CREATE_AGENT_VERSIONS).execute(pool).await?;
-            Ok(())
-        })
-        .await
-        .map(|_| ())
+pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query(CREATE_AGENTS).execute(pool).await?;
+    sqlx::query(CREATE_AGENT_VERSIONS).execute(pool).await?;
+    sqlx::query(CREATE_FAVORITES).execute(pool).await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_favorites_entity ON scarlett_favorites (\"entityType\", \"entityId\")").execute(pool).await?;
+    Ok(())
 }
 
 fn response(
@@ -260,7 +253,6 @@ fn parsed_version(mut version: Value) -> Value {
 
 pub(super) async fn editor_agents(
     pool: &PgPool,
-    _readiness: &Readiness,
 ) -> Result<Vec<Value>, sqlx::Error> {
     published_editor_agents(pool).await
 }
@@ -316,7 +308,6 @@ async fn published_editor_agent_page(pool: &PgPool) -> Result<(Vec<Value>, i64),
 
 pub(super) async fn published_agent(
     pool: &PgPool,
-    _readiness: &Readiness,
     id: &str,
 ) -> Result<Option<Value>, sqlx::Error> {
     Ok(get_resolved(pool, id, "published").await?.filter(|agent| {
@@ -328,7 +319,6 @@ pub(super) async fn published_agent(
 
 pub(super) async fn editor_agent(
     pool: &PgPool,
-    _readiness: &Readiness,
     id: &str,
     status: &str,
     version_id: Option<&str>,
@@ -1201,7 +1191,6 @@ fn decode_run(run: &[u8], keep_escape: fn(u8) -> bool) -> Option<Vec<u8>> {
 
 pub(super) async fn handle(
     Extension(storage): Extension<ProjectReads>,
-    Extension(readiness): Extension<std::sync::Arc<Readiness>>,
     request: Request,
 ) -> Response {
     if !request.uri().path().starts_with("/api/stored/agents") {
@@ -1222,13 +1211,6 @@ pub(super) async fn handle(
     let read_only = matches!(request.method(), &Method::GET | &Method::HEAD)
         || (request.method() == Method::POST
             && path == "/api/stored/agents/preview-instructions");
-    if !read_only && ensure_tables(&storage.pool, &readiness).await.is_err() {
-        return response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            &headers,
-        );
-    }
     let method = request.method().clone();
     if path == "/api/stored/agents" {
         return match method {

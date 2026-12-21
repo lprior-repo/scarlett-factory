@@ -13,8 +13,6 @@ pub(super) const OAUTH_SESSIONS_TABLE: &str = "oauth_login_sessions";
 
 #[derive(Debug, Error)]
 pub(super) enum ReadinessError {
-    #[error("model credential storage initialization failed: {0}")]
-    Database(#[from] sqlx::Error),
     #[error("model credential migration failed: {0}")]
     Migration(#[from] CredentialReadError),
 }
@@ -68,13 +66,16 @@ impl ReadinessGate {
     }
 }
 
-pub(super) async fn ensure_ready(pool: &PgPool, key: &SecretKey) -> Result<(), ReadinessError> {
+pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     let mut transaction = pool.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('factory:model-credentials:schema'))")
         .execute(&mut *transaction)
         .await?;
     ensure_schemas(&mut transaction).await?;
-    transaction.commit().await?;
+    transaction.commit().await
+}
+
+pub(super) async fn ensure_ready(pool: &PgPool, key: &SecretKey) -> Result<(), ReadinessError> {
     factory_model_credential_reads::migrate_credentials(pool, key).await?;
     Ok(())
 }
@@ -220,9 +221,21 @@ mod tests {
         .expect("reset cold-schema case");
         let gate = ReadinessGate::default();
         assert!(
+            ensure_ready(&pool, &key).await.is_err(),
+            "request readiness must not create credential tables"
+        );
+        let credential_table_exists: bool = sqlx::query_scalar(
+            "SELECT to_regclass('model_provider_credentials') IS NOT NULL",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("inspect missing credential table");
+        assert!(!credential_table_exists);
+        ensure_schema(&pool).await.expect("startup creates cold schemas");
+        assert!(
             gate.ensure_ready_soft(&pool, &key)
                 .await
-                .expect("create cold schemas")
+                .expect("ready after startup migration")
         );
         assert!(
             gate.ensure_ready_soft(&pool, &key)
@@ -270,7 +283,7 @@ mod tests {
             .expect("seed duplicate legacy owner rows");
         }
         assert!(
-            ensure_ready(&pool, &key).await.is_err(),
+            ensure_schema(&pool).await.is_err(),
             "duplicate owner keys fail unique-index creation"
         );
         sqlx::query(
@@ -280,7 +293,23 @@ mod tests {
         .execute(&pool)
         .await
         .expect("remove duplicate before retry");
-        ensure_ready(&pool, &key).await.expect("retry after repair");
+        ensure_schema(&pool).await.expect("retry schema migration after repair");
+        let (preserved_id, preserved_data): (String, Json<Value>) = sqlx::query_as(
+            "SELECT id::text, data FROM model_provider_credentials WHERE id = $1::uuid",
+        )
+        .bind("00000000-0000-0000-0000-000000000001")
+        .fetch_one(&pool)
+        .await
+        .expect("read legacy credential after startup migration");
+        assert_eq!(preserved_id, "00000000-0000-0000-0000-000000000001");
+        assert_eq!(
+            preserved_data.0,
+            Value::String(r#"{"type":"api_key","key":"x"}"#.to_owned())
+        );
+        ensure_schema(&pool)
+            .await
+            .expect("startup schema migration is repeatable");
+        ensure_ready(&pool, &key).await.expect("migrate credential data");
         assert!(
             sqlx::query_scalar::<_, bool>(
                 "SELECT EXISTS (

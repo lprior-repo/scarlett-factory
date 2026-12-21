@@ -19,8 +19,11 @@ mod http1_front;
 mod http1_serve;
 mod studio_assets;
 mod workflow_import_boot;
+#[path = "api/factory-boot.rs"]
+mod boot;
 
 use std::error::Error;
+
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -54,6 +57,62 @@ fn database_url() -> Result<String, Box<dyn Error>> {
     launch_environment::var("DATABASE_URL")
         .filter(|url| !url.trim().is_empty())
         .ok_or_else(|| "DATABASE_URL is required".into())
+}
+
+fn listener_address(
+    configured: Option<&str>,
+    port: u16,
+) -> Result<SocketAddr, std::io::Error> {
+    let address = match configured {
+        Some(value) => value.parse::<std::net::IpAddr>().map_err(|error| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("SCARLETT_LISTEN_ADDRESS is invalid: {error}"),
+            )
+        })?,
+        None => Ipv4Addr::LOCALHOST.into(),
+    };
+    if !address.is_loopback() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "SCARLETT_LISTEN_ADDRESS must be a loopback address",
+        ));
+    }
+    Ok(SocketAddr::new(address, port))
+}
+
+#[cfg(test)]
+mod listener_address_tests {
+    use super::listener_address;
+    use std::net::SocketAddr;
+
+    #[test]
+    fn defaults_to_ipv4_loopback() {
+        assert_eq!(
+            listener_address(None, 4112).ok(),
+            Some(SocketAddr::from(([127, 0, 0, 1], 4112))),
+        );
+    }
+
+    #[test]
+    fn accepts_configured_ipv4_and_ipv6_loopback() {
+        assert_eq!(
+            listener_address(Some("127.0.0.2"), 4112).ok(),
+            Some(SocketAddr::from(([127, 0, 0, 2], 4112))),
+        );
+        assert_eq!(
+            listener_address(Some("::1"), 4112).ok(),
+            Some(SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], 4112))),
+        );
+    }
+
+    #[test]
+    fn rejects_non_loopback_and_malformed_addresses() {
+        for address in ["0.0.0.0", "192.0.2.1", "::"] {
+            assert!(listener_address(Some(address), 4112).is_err());
+        }
+        assert!(listener_address(Some("localhost"), 4112).is_err());
+    }
 }
 
 fn source_control_integrations(
@@ -435,6 +494,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return serve_health_only(address).await;
     }
     launch_environment::load(launch_root::root())?;
+    let port = match launch_environment::var("PORT") {
+        Some(port) => port.parse()?,
+        None => 8080,
+    };
+    let address = listener_address(
+        launch_environment::var("SCARLETT_LISTEN_ADDRESS").as_deref(),
+        port,
+    )?;
     let database_url = database_url()?;
     let raw = match launch_environment::var("FACTORY_CREDENTIAL_ENCRYPTION_KEY") {
         Some(raw) if !raw.trim_matches(is_js_whitespace).is_empty() => raw,
@@ -447,10 +514,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let Some(sandbox_env_key) = units::SandboxEnvKey::from_config(&raw) else {
         eprintln!("Error: [FactorySecretEncryption] Key \"v1\" must be exactly 32 bytes.");
         std::process::exit(1);
-    };
-    let port = match launch_environment::var("PORT") {
-        Some(port) => port.parse()?,
-        None => 8080,
     };
     let browser = if let Some(app_dir) = catalog_environment::app_data_dir() {
         let settings_path = app_dir.join("settings.json");
@@ -532,8 +595,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     eprintln!("public schema startup: {schema_outcome:?}");
     let altered = fresh_schema::reconcile_scarlett_tables(&pool).await?;
     eprintln!("reconciled {altered} existing scarlett table(s) to expected columns");
-    units::ScoringRuntime::ensure_schema(&pool).await?;
-    units::ManagedDatasetRuntime::ensure_schema(&pool).await?;
+    boot::initialize(&pool)
+        .await
+        .map_err(std::io::Error::other)?;
     let mcp_configuration = units::mcp_metadata::discover();
     let native_features = !units::mcp_metadata::routes_enabled(mcp_configuration.as_deref());
     let dispatch_enabled = native_features;
@@ -581,7 +645,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let copied = units::complete_legacy_split(&pool).await?;
     eprintln!("work item split copied {copied} legacy card(s)");
     units::preload_boards(&pool).await;
-    units::run_boot_source_migrations(&pool).await;
     if let Err(error) = units::migrate_sessions(&pool).await {
         tracing::warn!(%error, "Could not load sessions for resource migration");
     }
@@ -589,8 +652,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     eprintln!(
         "workflow history import complete; confirmed retirement of {retired} legacy snapshot(s)"
     );
-    let listener =
-        tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?;
+    let listener = tokio::net::TcpListener::bind(address).await?;
     launch_root::report_fallbacks();
     let custom_providers = Arc::new(units::CustomProviders::new(
         pool.clone(),

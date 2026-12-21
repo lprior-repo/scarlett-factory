@@ -1,4 +1,3 @@
-use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::SystemTime;
@@ -7,17 +6,62 @@ use rig_core::completion::Usage;
 use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
 use scarlett_runtime::providers::CompletedUsage;
 use scarlett_runtime::run_start::session::RunBinding;
-use scarlett_runtime::turn::FactoryError;
 use scarlett_runtime::turn::approval_park::ApprovalHub;
-use scarlett_runtime::turn::controller_turn::RowSink;
+use scarlett_runtime::turn::controller_chat::{AsyncChatProvider, AsyncChatReply, CancelFlag};
+use futures_util::StreamExt;
+use scarlett_runtime::turn::controller_turn::AsyncRowSink;
+use scarlett_runtime::turn_pg::{PgTurnRowSink, TurnStoreScope};
 use serde_json::{Map, Value, json};
+
+const TEST_TURN_THREAD: &str = "controller-sink-thread";
+const TEST_TURN_RESOURCE: &str = "controller-sink-resource";
+
+async fn turn_sink_storage() -> Result<(replay_db_rs::ReplayDb, ProjectReads), Box<dyn std::error::Error>> {
+    let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&database.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
+    ensure_thread(&storage.pool, TEST_TURN_THREAD, TEST_TURN_RESOURCE, "").await?;
+    Ok((database, storage))
+}
+
+fn stored_row(id: &str, role: &str, kind: &str, parts: Value) -> Value {
+    json!({
+        "id": id,
+        "role": role,
+        "type": kind,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "threadId": TEST_TURN_THREAD,
+        "resourceId": TEST_TURN_RESOURCE,
+        "content": {"parts": parts}
+    })
+}
+
+fn error_row(id: &str) -> Value {
+    stored_row(id, "assistant", "text", json!([{"type":"error"}]))
+}
+
+fn text_row(id: &str) -> Value {
+    stored_row(id, "assistant", "text", json!([{"type":"text"}]))
+}
+
+fn turn_sink<N: FnMut() + Send>(storage: &ProjectReads, notify: N, saved_error: Arc<SavedError>) -> super::AsyncTurnRowSink<N> {
+    super::AsyncTurnRowSink {
+        inner: PgTurnRowSink::new(
+            storage.pool.clone(),
+            TurnStoreScope::new(TEST_TURN_THREAD, TEST_TURN_RESOURCE),
+        ),
+        notify,
+        saved_error,
+    }
+}
 
 use super::super::ProjectReads;
 use super::super::lifecycle::{Session, ensure_thread};
 use super::super::test_support::{registry, storage_at};
 use super::{
-    ReauthorizingProvider, RouteAuthorization, SavedError, StreamProvider, TurnMeter,
-    TurnReadinessError, TurnRowSink, TurnRuntime, TurnStartError, TurnTerminal,
+    ReauthorizingProvider, RouteAuthorization, SavedError, TurnMeter,
+    TurnReadinessError, TurnRuntime, TurnStartError, TurnTerminal,
     attach_persisted_error, readiness_error, require_same_authorization,
 };
 
@@ -43,30 +87,11 @@ fn fixture_runtime(storage: &ProjectReads, model_configured: bool) -> TurnRuntim
         sandbox: None,
         live_runs: Arc::new(LiveRunRegistry::default()),
         cancellations: Arc::new(super::TurnCancellationRegistry::default()),
+        funding_policy: None,
     }
 }
 
-struct FakeSink {
-    fail: bool,
-}
 
-impl RowSink for FakeSink {
-    fn save(&mut self, _rows: &[Value]) -> Result<(), FactoryError> {
-        if self.fail {
-            Err(FactoryError::new("disk full"))
-        } else {
-            Ok(())
-        }
-    }
-}
-
-fn error_row(id: &str) -> Value {
-    json!({"id": id, "role": "assistant", "content": {"parts": [{"type": "error"}]}})
-}
-
-fn text_row(id: &str) -> Value {
-    json!({"id": id, "role": "assistant", "content": {"parts": [{"type": "text"}]}})
-}
 
 #[test]
 fn cancelling_a_session_thread_cancels_its_registered_turns_but_not_siblings() {
@@ -79,7 +104,6 @@ fn cancelling_a_session_thread_cancels_its_registered_turns_but_not_siblings() {
         hub: Arc::new(ApprovalHub::default()),
         thread: "thread".to_owned(),
         run: "run".to_owned(),
-        sandbox: None,
     };
     let _first = registry.register("session-a".to_owned(), make(Arc::clone(&first_cancel)));
     let _second = registry.register("session-a".to_owned(), make(Arc::clone(&second_cancel)));
@@ -106,7 +130,6 @@ fn cancellation_registry_cancels_only_the_requested_session_thread() {
         hub: Arc::new(ApprovalHub::default()),
         thread: thread.to_owned(),
         run: "run".to_owned(),
-        sandbox: None,
     };
     let _target = registry.register(
         "session-a".to_owned(),
@@ -138,7 +161,6 @@ fn cancellation_registry_is_session_scoped_and_removes_only_its_own_registration
         hub: Arc::new(ApprovalHub::default()),
         thread: "thread-a".to_owned(),
         run: "run-a".to_owned(),
-        sandbox: None,
     };
 
     let first = registry.register("session-a".to_owned(), make_cancellation(Arc::clone(&first_cancel)));
@@ -165,7 +187,6 @@ fn stale_cancellation_registration_does_not_remove_replacement_turn() {
         hub: Arc::new(ApprovalHub::default()),
         thread: "thread-a".to_owned(),
         run: "run-a".to_owned(),
-        sandbox: None,
     };
 
     let stale = registry.register("session-a".to_owned(), make_cancellation(Arc::clone(&stale_cancel)));
@@ -192,27 +213,11 @@ fn timeout_drops_late_frames_and_never_publishes_a_second_terminal() {
     assert_eq!(frames, ["user message", "timeout"]);
 }
 
-struct CountingProvider(Arc<AtomicUsize>);
-
-impl scarlett_runtime::turn::controller_chat::ChatProvider for CountingProvider {
-    fn stream(
-        &self,
-        _body: &Value,
-        _cancel: &scarlett_runtime::turn::controller_chat::CancelFlag,
-    ) -> Result<scarlett_runtime::turn::controller_chat::ChatReply, FactoryError> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(scarlett_runtime::turn::controller_chat::ChatReply::Status {
-            status: 200,
-            url: String::new(),
-            headers: Default::default(),
-            body: String::new(),
-        })
-    }
-}
-
-#[test]
-fn later_provider_calls_fail_closed_when_route_authority_changes() {
-    use scarlett_runtime::turn::controller_chat::{CancelFlag, ChatProvider};
+#[tokio::test]
+async fn later_provider_calls_fail_closed_when_route_authority_changes() -> Result<(), Box<dyn std::error::Error>> {
+    use axum::{Router, routing::post};
+    use scarlett_runtime::providers::RigChatProvider;
+    use tokio::net::TcpListener;
 
     let expected = RouteAuthorization {
         provider: "openai".to_owned(),
@@ -223,30 +228,70 @@ fn later_provider_calls_fail_closed_when_route_authority_changes() {
     };
     let changed = Arc::new(AtomicBool::new(false));
     let effects = Arc::new(AtomicUsize::new(0));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/v1", listener.local_addr()?);
+    let route_effects = Arc::clone(&effects);
+    let server = tokio::spawn(async move {
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(move || {
+                route_effects.fetch_add(1, Ordering::SeqCst);
+                async {
+                    (
+                        [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"authorized\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+                    )
+                }
+            }),
+        );
+        axum::serve(listener, app).await
+    });
     let resolve_changed = Arc::clone(&changed);
-    let resolve_effects = Arc::clone(&effects);
+    let resolve_endpoint = endpoint.clone();
     let provider = ReauthorizingProvider::new(
         expected.clone(),
         Box::new(move |expected| {
-            let mut current = expected.clone();
-            if resolve_changed.load(Ordering::SeqCst) {
-                current.owner = Some("different-owner".to_owned());
-            }
-            require_same_authorization(expected, &current)?;
-            Ok(Box::new(CountingProvider(Arc::clone(&resolve_effects))) as StreamProvider)
+            let expected = expected.clone();
+            let endpoint = resolve_endpoint.clone();
+            let changed = Arc::clone(&resolve_changed);
+            Box::pin(async move {
+                let mut current = expected.clone();
+                if changed.load(Ordering::SeqCst) {
+                    current.owner = Some("different-owner".to_owned());
+                }
+                require_same_authorization(&expected, &current)?;
+                RigChatProvider::new(&endpoint, "synthetic-key")
+            })
         }),
+        None,
+        sqlx::PgPool::connect_lazy("postgres://localhost/controller_test")?,
     );
     let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
-    assert!(provider.stream(&json!({}), &cancel).is_ok());
+    let body = json!({
+        "model": "fixture-model",
+        "messages": [{"role":"user","content":"continue"}],
+        "tools": [],
+        "stream": true
+    });
+    let mut stream = match provider.stream(&body, &cancel).await? {
+        AsyncChatReply::Stream(stream) => stream,
+        AsyncChatReply::Status { status, .. } => panic!("unexpected provider HTTP status {status}"),
+    };
+    while let Some(chunk) = stream.next().await {
+        chunk?;
+    }
     assert_eq!(effects.load(Ordering::SeqCst), 1);
 
     changed.store(true, Ordering::SeqCst);
-    let error = match provider.stream(&json!({}), &cancel) {
+    let error = match provider.stream(&json!({}), &cancel).await {
         Ok(_) => panic!("changed authority must deny a later provider request"),
         Err(error) => error,
     };
     assert_eq!(error.to_string(), "session model authorization changed");
     assert_eq!(effects.load(Ordering::SeqCst), 1);
+    server.abort();
+    let _ = server.await;
+    Ok(())
 }
 
 #[tokio::test]
@@ -598,21 +643,24 @@ async fn mounted_controller_refuses_reserved_resolved_thread()
     Ok(())
 }
 
-#[test]
-fn commit_after_timeout_still_notifies_the_feed_without_publishing_late_frames() {
+#[tokio::test]
+async fn commit_after_timeout_still_notifies_the_feed_without_publishing_late_frames() -> Result<(), Box<dyn std::error::Error>> {
+    let (_database, storage) = turn_sink_storage().await?;
+    let frames = std::sync::Mutex::new(Vec::new());
     let terminal = TurnTerminal::default();
-    let mut frames = Vec::new();
-    terminal.publish(true, || frames.push("timeout"));
-    let notifies = Cell::new(0);
-    let saved_error = std::sync::Arc::new(SavedError::default());
-    let mut sink = TurnRowSink {
-        inner: FakeSink { fail: false },
-        notify: || terminal.publish_after_terminal(|| notifies.set(notifies.get() + 1)),
+    terminal.publish(true, || frames.lock().expect("frames").push("timeout"));
+    let notifies = Arc::new(AtomicUsize::new(0));
+    let saved_error = Arc::new(SavedError::default());
+    let notify_count = Arc::clone(&notifies);
+    let mut sink = turn_sink(
+        &storage,
+        move || terminal.publish_after_terminal(|| { notify_count.fetch_add(1, Ordering::SeqCst); }),
         saved_error,
-    };
-    sink.save(&[text_row("a1")]).expect("commit succeeds");
-    assert_eq!(notifies.get(), 1);
-    assert_eq!(frames, ["timeout"]);
+    );
+    sink.save(&[text_row("a1")]).await.expect("commit succeeds");
+    assert_eq!(notifies.load(Ordering::SeqCst), 1);
+    assert_eq!(*frames.lock().expect("frames"), ["timeout"]);
+    Ok(())
 }
 
 #[test]
@@ -624,6 +672,7 @@ fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
         started_at: SystemTime::UNIX_EPOCH,
         ended_at: SystemTime::UNIX_EPOCH,
         usage: Usage::new().input_tokens(0),
+        provider_reported_cost: None,
     };
     meter.record_completion(first.clone());
     meter.add(&json!({"total_tokens": null, "cost_usd": null}));
@@ -649,30 +698,26 @@ fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
     assert_eq!(meter.cost_usd(), None);
 }
 
-#[test]
-fn rejected_commit_neither_notifies_nor_records_an_error_id() {
-    let notifies = Cell::new(0);
-    let saved_error = std::sync::Arc::new(SavedError::default());
-    let mut sink = TurnRowSink {
-        inner: FakeSink { fail: true },
-        notify: || notifies.set(notifies.get() + 1),
-        saved_error: std::sync::Arc::clone(&saved_error),
-    };
-    assert!(sink.save(&[error_row("e1")]).is_err());
-    assert_eq!(notifies.get(), 0);
+#[tokio::test]
+async fn rejected_commit_neither_notifies_nor_records_an_error_id() -> Result<(), Box<dyn std::error::Error>> {
+    let (_database, storage) = turn_sink_storage().await?;
+    storage.pool.close().await;
+    let notifies = Arc::new(AtomicUsize::new(0));
+    let saved_error = Arc::new(SavedError::default());
+    let notify_count = Arc::clone(&notifies);
+    let mut sink = turn_sink(&storage, move || { notify_count.fetch_add(1, Ordering::SeqCst); }, Arc::clone(&saved_error));
+    assert!(sink.save(&[error_row("e1")]).await.is_err());
+    assert_eq!(notifies.load(Ordering::SeqCst), 0);
     assert_eq!(saved_error.take(), None);
+    Ok(())
 }
 
-#[test]
-fn persisted_error_id_attaches_only_to_error_agent_end_and_only_once() {
-    let saved_error = std::sync::Arc::new(SavedError::default());
-    let mut sink = TurnRowSink {
-        inner: FakeSink { fail: false },
-        notify: || {},
-        saved_error: std::sync::Arc::clone(&saved_error),
-    };
-    sink.save(&[text_row("a1"), error_row("e1")])
-        .expect("commit succeeds");
+#[tokio::test]
+async fn persisted_error_id_attaches_only_to_error_agent_end_and_only_once() -> Result<(), Box<dyn std::error::Error>> {
+    let (_database, storage) = turn_sink_storage().await?;
+    let saved_error = Arc::new(SavedError::default());
+    let mut sink = turn_sink(&storage, || {}, Arc::clone(&saved_error));
+    sink.save(&[text_row("a1"), error_row("e1")]).await.expect("commit succeeds");
 
     let mut suspend = json!({"type": "agent_end", "reason": "suspend"});
     attach_persisted_error(&mut suspend, &saved_error);
@@ -685,19 +730,18 @@ fn persisted_error_id_attaches_only_to_error_agent_end_and_only_once() {
     let mut second = json!({"type": "agent_end", "reason": "error"});
     attach_persisted_error(&mut second, &saved_error);
     assert!(second.get("persistedErrorMessageId").is_none());
+    Ok(())
 }
 
-#[test]
-fn user_row_with_error_part_is_not_recorded_as_a_persisted_error() {
-    let saved_error = std::sync::Arc::new(SavedError::default());
-    let mut sink = TurnRowSink {
-        inner: FakeSink { fail: false },
-        notify: || {},
-        saved_error: std::sync::Arc::clone(&saved_error),
-    };
-    let user = json!({"id": "u1", "role": "user", "content": {"parts": [{"type": "error"}]}});
-    sink.save(&[user]).expect("commit succeeds");
+#[tokio::test]
+async fn user_row_with_error_part_is_not_recorded_as_a_persisted_error() -> Result<(), Box<dyn std::error::Error>> {
+    let (_database, storage) = turn_sink_storage().await?;
+    let saved_error = Arc::new(SavedError::default());
+    let mut sink = turn_sink(&storage, || {}, Arc::clone(&saved_error));
+    let user = stored_row("u1", "signal", "text", json!([{"type":"error"}]));
+    sink.save(&[user]).await.expect("commit succeeds");
     assert_eq!(saved_error.take(), None);
+    Ok(())
 }
 
 const RESUMED_ROLE_CHILD: &str = "SCARLETT_CONTROLLER_RESUMED_ROLE_CHILD";
@@ -953,10 +997,7 @@ async fn resumed_role_child() -> RoleTestResult {
     storage.integrations = &["github"];
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
-    crate::units::factory_custom_provider_readiness::ensure_schemas(
-        &mut *storage.pool.acquire().await?,
-    )
-    .await?;
+    crate::units::factory_custom_provider_readiness::ensure_schema(&storage.pool).await?;
     sqlx::query(
         "INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, default_model_id, created_at, updated_at) \
          VALUES ($1::uuid, 'local', 'local', 'resumed role fixture', 'factory', $2, now(), now())",

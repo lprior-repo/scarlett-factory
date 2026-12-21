@@ -7,7 +7,6 @@ use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::OnceLock;
 
-use super::factory_scarlett_api_stored_extra;
 use super::factory_request_auth::{RequestAuth, resolve_request_auth};
 #[path = "factory-agent-create-workflow.rs"]
 mod create_workflow;
@@ -779,9 +778,6 @@ pub(super) async fn list_agents(
     Extension(models): Extension<
         std::sync::Arc<super::factory_scarlett_api_stored_agents::models::Selections>,
     >,
-    Extension(readiness): Extension<
-        std::sync::Arc<super::factory_scarlett_api_stored_agents::Readiness>,
-    >,
     request: Request,
 ) -> Response {
     if let Some(response) = route_gate_failure(&request) {
@@ -801,7 +797,7 @@ pub(super) async fn list_agents(
     };
     let mut agents = rendered_agents(key);
     let stored =
-        match super::factory_scarlett_api_stored_agents::editor_agents(&storage.pool, &readiness)
+        match super::factory_scarlett_api_stored_agents::editor_agents(&storage.pool)
             .await
         {
             Ok(agents) => agents,
@@ -931,9 +927,6 @@ pub(super) async fn enhance_instructions(
     Extension(models): Extension<
         std::sync::Arc<super::factory_scarlett_api_stored_agents::models::Selections>,
     >,
-    Extension(readiness): Extension<
-        std::sync::Arc<super::factory_scarlett_api_stored_agents::Readiness>,
-    >,
     Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
@@ -980,7 +973,7 @@ pub(super) async fn enhance_instructions(
             request.headers(),
         );
     }
-    let agent = match agent_detail(&storage, &readiness, &agent_id, &serde_json::Map::new()).await {
+    let agent = match agent_detail(&storage, &agent_id, &serde_json::Map::new()).await {
         Ok(Some(agent)) => agent,
         Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
         Err(_) => return snapshot_unavailable(&request),
@@ -1020,7 +1013,6 @@ pub(super) fn listing_name(tool_id: &str) -> Option<&'static str> {
 
 pub(super) async fn execute_tool(
     Extension(storage): Extension<ProjectReads>,
-    Extension(readiness): Extension<std::sync::Arc<factory_scarlett_api_stored_extra::Readiness>>,
     Path(tool_id): Path<String>,
     request: Request,
 ) -> Response {
@@ -1045,7 +1037,7 @@ pub(super) async fn execute_tool(
         Ok(call) => call,
         Err(response) => return response,
     };
-    dispatch_tool(&tool_id, &data, &headers, &storage, &readiness, &auth, None).await
+    dispatch_tool(&tool_id, &data, &headers, &storage, &auth, None).await
 }
 
 async fn read_tool_call(request: Request) -> Result<(Value, HeaderMap), Response> {
@@ -1107,7 +1099,6 @@ async fn dispatch_tool(
     data: &Value,
     headers: &HeaderMap,
     storage: &ProjectReads,
-    readiness: &factory_scarlett_api_stored_extra::Readiness,
     auth: &RequestAuth,
     agent_id: Option<&str>,
 ) -> Response {
@@ -1115,7 +1106,7 @@ async fn dispatch_tool(
         return direct_inbox::execute(storage, auth, agent_id, data, headers).await;
     }
     if builder_name(tool_id).is_some() {
-        let (status, body) = builder_call(tool_id, data, &storage.pool, readiness).await;
+        let (status, body) = builder_call(tool_id, data, &storage.pool).await;
         return native_json(status, body, headers);
     }
     if let Some(task_tool) = factory_scarlett_task_tools::TaskTool::parse(tool_id) {
@@ -1146,10 +1137,9 @@ async fn builder_call(
     name: &str,
     data: &Value,
     pool: &sqlx::PgPool,
-    readiness: &factory_scarlett_api_stored_extra::Readiness,
 ) -> (StatusCode, Value) {
     match name {
-        "save-workflow" => save_workflow::execute(data, pool, readiness).await,
+        "save-workflow" => save_workflow::execute(data, pool).await,
         "list-available-workflows" => {
             let result =
                 super::factory_workflow_live_catalog::builder_listing(pool, &LISTING_SNAPSHOT[name])
@@ -1178,7 +1168,6 @@ async fn builder_call(
 pub(super) struct BuilderStore {
     pub pool: sqlx::PgPool,
     pub browser: Option<browser::Tools>,
-    pub readiness: std::sync::Arc<factory_scarlett_api_stored_extra::Readiness>,
 }
 
 pub(super) struct BuilderResolver<'a> {
@@ -1270,7 +1259,7 @@ impl BuilderStore {
         {
             return tools.call(name, args).await;
         }
-        let (status, body) = builder_call(name, args, &self.pool, &self.readiness).await;
+        let (status, body) = builder_call(name, args, &self.pool).await;
         if status.is_success() {
             Ok(body)
         } else {
@@ -1306,7 +1295,6 @@ fn available_agents() -> Vec<Value> {
 
 async fn agent_detail(
     storage: &ProjectReads,
-    readiness: &super::factory_scarlett_api_stored_agents::Readiness,
     id: &str,
     query: &serde_json::Map<String, Value>,
 ) -> Result<Option<Value>, sqlx::Error> {
@@ -1323,7 +1311,6 @@ async fn agent_detail(
         .filter(|id| !id.is_empty());
     let mut agent = super::factory_scarlett_api_stored_agents::editor_agent(
         &storage.pool,
-        readiness,
         id,
         status,
         version,
@@ -1339,9 +1326,6 @@ pub(super) async fn get_agent(
     Extension(storage): Extension<ProjectReads>,
     Extension(models): Extension<
         std::sync::Arc<super::factory_scarlett_api_stored_agents::models::Selections>,
-    >,
-    Extension(readiness): Extension<
-        std::sync::Arc<super::factory_scarlett_api_stored_agents::Readiness>,
     >,
     Path(agent_id): Path<String>,
     request: Request,
@@ -1361,7 +1345,7 @@ pub(super) async fn get_agent(
     if let Some(response) = invalid_query(issues, &request) {
         return response;
     }
-    match agent_detail(&storage, &readiness, &agent_id, &query).await {
+    match agent_detail(&storage, &agent_id, &query).await {
         Ok(Some(mut agent)) => {
             let pinned = query.contains_key("versionId") || query.contains_key("status");
             browser::add_tools(request.extensions(), &agent_id, &mut agent);
@@ -1434,7 +1418,6 @@ fn assigned_tool<'a>(agent: &'a Value, tool_id: &str) -> Option<&'a Value> {
 
 pub(super) async fn execute_agent_tool(
     Extension(storage): Extension<ProjectReads>,
-    Extension(readiness): Extension<std::sync::Arc<factory_scarlett_api_stored_extra::Readiness>>,
     Path((agent_id, tool_id)): Path<(String, String)>,
     request: Request,
 ) -> Response {
@@ -1516,7 +1499,6 @@ pub(super) async fn execute_agent_tool(
     if tool_id == "run-workflow" {
         let services = super::factory_scarlett_api_workflows::dynamic::Services {
             storage: &storage,
-            readiness,
             extensions: request.extensions(),
             headers: request.headers(),
         };
@@ -1532,7 +1514,6 @@ pub(super) async fn execute_agent_tool(
     ) {
         return workflow_management::execute(
             &storage,
-            &readiness,
             &tool_id,
             &data,
             request.headers(),
@@ -1544,7 +1525,6 @@ pub(super) async fn execute_agent_tool(
         &data,
         request.headers(),
         &storage,
-        &readiness,
         &auth,
         Some(&agent_id),
     )
@@ -1560,9 +1540,6 @@ mod agent_plan_file;
 
 pub(super) async fn get_agent_plan(
     Extension(storage): Extension<ProjectReads>,
-    Extension(readiness): Extension<
-        std::sync::Arc<super::factory_scarlett_api_stored_agents::Readiness>,
-    >,
     Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
@@ -1593,7 +1570,7 @@ pub(super) async fn get_agent_plan(
             request.headers(),
         );
     };
-    match agent_detail(&storage, &readiness, &agent_id, &query).await {
+    match agent_detail(&storage, &agent_id, &query).await {
         Ok(Some(agent)) => agent_plan_file::read(&storage, &agent, path, request).await,
         Ok(None) => not_found(format!("Agent with id {agent_id} not found"), &request),
         Err(_) => snapshot_unavailable(&request),

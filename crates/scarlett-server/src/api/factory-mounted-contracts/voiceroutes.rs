@@ -13,6 +13,7 @@ mod voiceprovider;
 #[tokio::test]
 async fn mounted_voice_settings_are_persisted_per_scope_and_drive_voice_routes() -> TestResult {
     let fx = fixture().await?;
+    ensure_schema(&fx.pool).await?;
     sqlx::raw_sql(VOICE_FIXTURES).execute(&fx.pool).await?;
     let router = router_for(&fx).await?;
 

@@ -508,10 +508,86 @@ async fn manual_run_start_persists_registered_session_and_schedules_work_without
 
 #[tokio::test]
 async fn manual_run_start_replays_durable_receipt_after_binding_completion() -> TestResult {
+    durable_receipt_replay(&fixture().await?).await
+}
+
+#[tokio::test]
+async fn manual_run_start_rejects_legacy_completed_key_after_schema_upgrade() -> TestResult {
     let fx = fixture().await?;
     seed_registered_run_target(&fx.pool).await?;
     crate::units::factory_intake_registry::registry_snapshot(&fx.pool, "local", PROJECT).await?;
+    let start = format!("/web/factory/projects/{PROJECT}/runs/start");
+    let body = json!({
+        "sessionId": SESSION,
+        "threadTitle": "Legacy run",
+        "kickoffKey": KICKOFF,
+        "workItem": {"id": CARD, "role":"work", "input":{"title":"Legacy payload"}}
+    });
     let router = integration_router(&fx, &["github"]);
+    let (status, first) = send(&router, Method::POST, &start, Some(body.clone())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{first}");
+    let binding = first["prepared"]["bindingId"]
+        .as_str()
+        .ok_or("first start omitted its binding")?
+        .to_owned();
+    let revision: i64 = sqlx::query_scalar(
+        "SELECT revision::bigint FROM factory_board_items \
+         WHERE id::text=$1 AND org_id='local' AND factory_project_id=$2",
+    )
+    .bind(CARD)
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    sqlx::query(
+        "ALTER TABLE public.factory_pending_starts \
+         DROP COLUMN request_fingerprint, DROP COLUMN prepared_response",
+    )
+    .execute(&fx.pool)
+    .await?;
+    let outcome = crate::fresh_schema::ensure_public_schema(&mut *fx.pool.acquire().await?).await?;
+    assert!(matches!(
+        outcome,
+        crate::fresh_schema::StartupSchemaOutcome::AlreadyPresent { .. }
+    ));
+    sqlx::query(
+        "UPDATE factory_run_bindings SET status='revoked', revoked_at=now() \
+         WHERE id::text=$1 AND org_id='local' AND factory_project_id=$2",
+    )
+    .bind(&binding)
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    let router = integration_router(&fx, &["github"]);
+    let (status, conflict) = send(&router, Method::POST, &start, Some(body)).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+    assert_eq!(conflict["error"], "legacy_run_start_conflict");
+    assert_eq!(
+        conflict["message"],
+        crate::units::factory_manual_run_start::LEGACY_CONFLICT_MESSAGE
+    );
+    let (stored_revision, bindings, starts): (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT revision::bigint FROM factory_board_items \
+                    WHERE id::text=$1 AND org_id='local' AND factory_project_id=$2), \
+                (SELECT count(*) FROM factory_run_bindings \
+                    WHERE org_id='local' AND factory_project_id=$2), \
+                (SELECT count(*) FROM factory_pending_starts \
+                    WHERE org_id='local' AND factory_project_id=$2 AND kickoff_key=$3)",
+    )
+    .bind(CARD)
+    .bind(PROJECT)
+    .bind(KICKOFF)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(stored_revision, revision);
+    assert_eq!(bindings, 1);
+    assert_eq!(starts, 1);
+    Ok(())
+}
+
+async fn durable_receipt_replay(fx: &Fixture) -> TestResult {
+    seed_registered_run_target(&fx.pool).await?;
+    crate::units::factory_intake_registry::registry_snapshot(&fx.pool, "local", PROJECT).await?;
+    let router = integration_router(fx, &["github"]);
     let start = format!("/web/factory/projects/{PROJECT}/runs/start");
     let body = json!({
         "sessionId": SESSION,
@@ -552,7 +628,7 @@ async fn manual_run_start_replays_durable_receipt_after_binding_completion() -> 
     .fetch_one(&fx.pool)
     .await?;
 
-    let replay_router = integration_router(&fx, &["github"]);
+    let replay_router = integration_router(fx, &["github"]);
     let (status, replay) = send(
         &replay_router,
         Method::POST,

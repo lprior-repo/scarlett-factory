@@ -1,11 +1,7 @@
 use std::collections::BTreeMap;
-use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
-use sqlx::postgres::PgConnectOptions;
-use tokio::sync::OnceCell;
 
 const COPY_LEGACY_BINDINGS_MIGRATION: &str = "copy_intake_source_bindings_to_subscriptions";
 const SERIALIZABLE_ATTEMPTS: u32 = 3;
@@ -191,42 +187,9 @@ WHERE NOT EXISTS ( \
   WHERE s.org_id = b.org_id AND s.integration_id = b.integration_id \
     AND s.source_id = b.source_id AND s.factory_project_id = b.factory_project_id)";
 
-static READY: Mutex<BTreeMap<String, Arc<OnceCell<()>>>> = Mutex::new(BTreeMap::new());
-
-pub(super) async fn ensure_intake_ready(pool: &PgPool) -> Result<(), sqlx::Error> {
-    initialize_once(&READY, database_key(&pool.connect_options()), || init(pool)).await
-}
-
-async fn initialize_once<F, Fut>(
-    registry: &Mutex<BTreeMap<String, Arc<OnceCell<()>>>>,
-    key: String,
-    run: F,
-) -> Result<(), sqlx::Error>
-where
-    F: FnOnce() -> Fut,
-    Fut: Future<Output = Result<(), sqlx::Error>>,
-{
-    let cell = {
-        let mut cells = registry.lock().unwrap_or_else(PoisonError::into_inner);
-        Arc::clone(cells.entry(key).or_default())
-    };
-    cell.get_or_try_init(run).await?;
-    Ok(())
-}
-
-fn database_key(options: &PgConnectOptions) -> String {
-    let socket = options.get_socket().map(|path| path.display().to_string());
-    format!(
-        "{}@{}:{}/{}?socket={}",
-        options.get_username(),
-        options.get_host(),
-        options.get_port(),
-        options.get_database().unwrap_or_default(),
-        socket.unwrap_or_default()
-    )
-}
-
-async fn init(pool: &PgPool) -> Result<(), sqlx::Error> {
+pub(crate) async fn ensure_schema(
+    pool: &PgPool,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     for collection in [&ORG_SETTINGS, &SUBSCRIPTIONS, &DATA_MIGRATIONS] {
         ensure_collection(pool, collection).await?;
     }
@@ -493,8 +456,6 @@ pub(super) fn unsupported(detail: &str) -> sqlx::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlx::postgres::PgPoolOptions;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     #[test]
     fn merge_unions_enabled_sources_in_order() -> Result<(), sqlx::Error> {
         let configs = [
@@ -513,61 +474,4 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn initialize_once_runs_each_database_key_once() -> Result<(), sqlx::Error> {
-        let registry = Mutex::new(BTreeMap::new());
-        let runs = AtomicUsize::new(0);
-        for key in ["first", "second", "first"] {
-            initialize_once(&registry, key.to_owned(), || async {
-                runs.fetch_add(1, Ordering::SeqCst);
-                Ok(())
-            })
-            .await?;
-        }
-        assert_eq!(runs.load(Ordering::SeqCst), 2);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn failed_initialization_is_retried_for_the_same_database() -> Result<(), sqlx::Error> {
-        let registry = Mutex::new(BTreeMap::new());
-        let attempts = AtomicUsize::new(0);
-        let failed = initialize_once(&registry, "db".to_owned(), || async {
-            attempts.fetch_add(1, Ordering::SeqCst);
-            Err(unsupported("interrupted"))
-        })
-        .await;
-        assert!(failed.is_err());
-        initialize_once(&registry, "db".to_owned(), || async {
-            attempts.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
-        .await?;
-        assert_eq!(attempts.load(Ordering::SeqCst), 2);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn each_database_has_its_own_readiness_key() -> Result<(), sqlx::Error> {
-        let first =
-            PgPoolOptions::new().connect_lazy("postgres://scarlett@localhost:5432/first")?;
-        let second =
-            PgPoolOptions::new().connect_lazy("postgres://scarlett@localhost:5432/second")?;
-        assert_ne!(
-            database_key(&first.connect_options()),
-            database_key(&second.connect_options())
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn readiness_key_separates_unix_socket_endpoints() {
-        let first = PgConnectOptions::new()
-            .socket("/run/postgresql-a")
-            .database("app");
-        let second = PgConnectOptions::new()
-            .socket("/run/postgresql-b")
-            .database("app");
-        assert_ne!(database_key(&first), database_key(&second));
-    }
 }

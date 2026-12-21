@@ -7,6 +7,13 @@ async fn mounted_model_preferences_round_trip_defaults_and_packs() -> TestResult
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
 
+    let schema_ready: bool = sqlx::query_scalar(
+        "SELECT to_regclass('public.user_default_models') IS NOT NULL",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert!(schema_ready, "mounted fixture must install model preference schema before requests");
+
     let (status, cold) = send(&router, Method::GET, "/web/config/default-model", None).await?;
     assert_eq!(status, StatusCode::OK, "{cold}");
     assert_eq!(cold["modelId"], Value::Null);

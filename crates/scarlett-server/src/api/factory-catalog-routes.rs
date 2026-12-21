@@ -172,7 +172,7 @@ impl CustomProviders {
         let owner = Arc::clone(&self.migrations);
         let crypto = Arc::new(FactorySecretCrypto::new(self.key.clone()));
         let task = tokio::spawn(async move {
-            let outcome = match readiness::init(&owner, &pool, crypto).await {
+            let outcome = match readiness::migrate_secrets(&owner, &pool, crypto).await {
                 Ok(()) => Readiness::Ready,
                 Err(error) => {
                     eprintln!("Native Factory custom-provider readiness failed: {error}");

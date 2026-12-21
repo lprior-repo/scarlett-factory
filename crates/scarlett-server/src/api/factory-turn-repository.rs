@@ -2,14 +2,19 @@ use std::io::Read;
 use std::path::{Component, Path};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::factory_run_outcome::AttemptIdentity;
+use scarlett_runtime::funding_policy::FundingAuthorization;
+use scarlett_runtime::pg::factory_attempt_archive::{
+    AttemptRetirement, MovedParentBoundary, RetirementOutcome, retire_moved_parent_attempt,
+};
+use scarlett_runtime::pg::work_item_funding::AttemptIdentity as FundingAttemptIdentity;
 use scarlett_runtime::turn::FactoryError;
 use scarlett_runtime::turn::sandbox_tool_runner::RUN_CARGO_TEST;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tokio::runtime::Handle;
 
 use super::factory_turn_checkout::Checkout;
 
@@ -24,6 +29,9 @@ pub(super) struct Repository {
     checked_tree: Option<CheckedTree>,
     published: bool,
     cancel: Arc<AtomicBool>,
+    attempt: AttemptIdentity,
+    funding_identity: Option<FundingAttemptIdentity>,
+    funding_authorization: Option<FundingAuthorization>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -53,6 +61,9 @@ impl Repository {
         pool: PgPool,
         run: &str,
         cancel: Arc<AtomicBool>,
+        attempt: AttemptIdentity,
+        funding_identity: Option<FundingAttemptIdentity>,
+        funding_authorization: Option<FundingAuthorization>,
     ) -> Self {
         Self {
             checkout,
@@ -61,11 +72,73 @@ impl Repository {
             checked_tree: None,
             published: false,
             cancel,
+            attempt,
+            funding_identity,
+            funding_authorization,
         }
     }
 
+    async fn retire_moved_parent(
+        &self,
+        observed_parent: &str,
+        tree: &str,
+        branch: &str,
+    ) -> Result<RetirementOutcome, FactoryError> {
+        let (Some(identity), Some(authorization)) = (
+            self.funding_identity.as_ref(),
+            self.funding_authorization.as_ref(),
+        ) else {
+            return Err(FactoryError::new("Moved repository target has no funded retry authorization"));
+        };
+        if identity.pending_start_id != self.attempt.pending_start_id
+            || identity.org_id != self.attempt.org_id
+            || identity.factory_project_id != self.attempt.factory_project_id
+            || identity.work_item_id != self.attempt.work_item_id
+            || identity.attempt_ordinal != self.attempt.attempt_ordinal
+            || identity.lease_owner != self.attempt.lease_owner
+            || identity.claim_generation != self.attempt.claim_generation
+            || identity.parent.as_deref() != Some(self.checkout.observed_parent())
+            || authorization.logical_turn_id() != self.attempt.logical_turn_id
+            || authorization.org_id() != self.attempt.org_id
+            || authorization.project_id() != self.attempt.factory_project_id
+            || authorization.work_item_id() != self.attempt.work_item_id
+        {
+            return Err(FactoryError::new("Moved repository retry identity does not match the active attempt"));
+        }
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|duration| i64::try_from(duration.as_millis()).ok())
+            .ok_or_else(|| FactoryError::new("Could not timestamp moved repository attempt"))?;
+        let mut tx = self.pool.begin().await
+            .map_err(|_| FactoryError::new("Could not begin moved repository attempt retirement"))?;
+        let outcome = retire_moved_parent_attempt(
+            &mut tx,
+            AttemptRetirement {
+                identity: identity.clone(),
+                observed_parent: observed_parent.to_owned(),
+                provider_funding_scope: authorization.provider_funding_scope().to_owned(),
+                logical_turn_id: authorization.logical_turn_id().to_owned(),
+                effect_history: json!({
+                    "tree": tree,
+                    "artifactId": self.checkout.artifact_id(),
+                    "branch": branch,
+                }),
+                boundary: MovedParentBoundary::Deliver,
+                now_ms,
+            },
+            authorization,
+        )
+        .await
+        .map_err(|_| FactoryError::new("Could not durably retire moved repository attempt"))?;
+        tx.commit().await
+            .map_err(|_| FactoryError::new("Could not commit moved repository attempt retirement"))?;
+        Ok(outcome)
+    }
+
     async fn writable(&self) -> Result<bool, FactoryError> {
-        if self.cancel.load(Ordering::Relaxed)
+        if self.published
+            || self.cancel.load(Ordering::Relaxed)
             || self.checkout.publish_branch().is_none()
             || !self
                 .checkout
@@ -140,7 +213,7 @@ impl Repository {
         );
     }
 
-    pub(super) fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
+    pub(super) async fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
         let argument = |key: &str| {
             args[key]
                 .as_str()
@@ -150,7 +223,7 @@ impl Repository {
         if name == READ {
             return read_file(&self.checkout.roots.worktree, argument("path")?);
         }
-        if !Handle::current().block_on(self.writable())? {
+        if !self.writable().await? {
             return Err(FactoryError::new("No active writable repository binding"));
         }
         if name == APPLY {
@@ -206,28 +279,53 @@ impl Repository {
         }
         self.checkout
             .require_receipt(tree, input.branch, package, passed)
+            .await
             .map_err(FactoryError::new)?;
-        let mut lease_fence = Handle::current()
-            .block_on(self.checkout.reserve_publication_lease())
-            .map_err(FactoryError::new)?;
-        let commit = self
+        let lease_fence = Arc::new(tokio::sync::Mutex::new(
+            self.checkout
+                .reserve_publication_lease()
+                .await
+                .map_err(FactoryError::new)?,
+        ));
+        let repository = &*self;
+        let commit = match self
             .checkout
             .publish(input.tree, input.branch, input.message, || {
-                let binding = Handle::current().block_on(async {
-                    tokio::time::timeout(Duration::from_secs(2), self.writable()).await
-                });
-                let lease_current = Handle::current().block_on(async {
-                    tokio::time::timeout(
+                let lease_fence = Arc::clone(&lease_fence);
+                async move {
+                    let binding = tokio::time::timeout(Duration::from_secs(2), repository.writable()).await;
+                    let lease_current = tokio::time::timeout(
                         Duration::from_secs(2),
-                        self.checkout.refresh_publication_lease(&mut lease_fence),
+                        async {
+                            let mut lease_fence = lease_fence.lock().await;
+                            repository
+                                .checkout
+                                .refresh_publication_lease(&mut lease_fence)
+                                .await
+                        },
                     )
-                    .await
-                });
-                matches!(binding, Ok(Ok(true)))
-                    && matches!(lease_current, Ok(Ok(true)))
-                    && !self.cancel.load(Ordering::Relaxed)
+                    .await;
+                    matches!(binding, Ok(Ok(true)))
+                        && matches!(lease_current, Ok(Ok(true)))
+                        && !repository.cancel.load(Ordering::Relaxed)
+                }
             })
-            .map_err(FactoryError::new)?;
+            .await
+        {
+            Ok(commit) => commit,
+            Err(error) => {
+                let Some(observed_parent) = error.moved_target_parent() else {
+                    return Err(FactoryError::new(error.message()));
+                };
+                drop(lease_fence);
+                let outcome = self
+                    .retire_moved_parent(observed_parent, input.tree, input.branch)
+                    .await?;
+                self.published = true;
+                self.checked_tree = None;
+                return moved_parent_delivery(outcome);
+            }
+        };
         self.published = true;
         self.checked_tree = None;
         Ok(json!({"status":"published","branch":input.branch,"commit":commit,"tree":input.tree}))
@@ -339,6 +437,61 @@ fn publication_requires_real_test_counts() {
         let mut result = ok.clone();
         result["stdout"] = json!(format!("test result: ok. {n}"));
         assert_eq!(test_count("run_cargo_test", &json!({}), &result), None);
+    }
+}
+
+#[cfg(test)]
+mod moved_parent_delivery_tests {
+    use super::*;
+
+    #[test]
+    fn queued_moved_parent_retirement_is_reported_at_delivery_boundary() {
+        let result = moved_parent_delivery(RetirementOutcome::Queued {
+            successor: FundingAttemptIdentity {
+                pending_start_id: "00000000-0000-4000-8000-000000000001".into(),
+                org_id: "local".into(),
+                factory_project_id: "project".into(),
+                work_item_id: "item".into(),
+                work_item_generation: 2,
+                attempt_ordinal: 2,
+                parent: Some("new-parent".into()),
+                lease_owner: "worker".into(),
+                claim_generation: 3,
+            },
+            available_at_ms: 42,
+        })
+        .expect("queued retirement should be delivered");
+        assert_eq!(result["status"], "attempt_retired");
+        assert_eq!(result["outcome"], "queued");
+        assert_eq!(result["available_at_ms"], 42);
+
+        let exhausted = moved_parent_delivery(RetirementOutcome::Exhausted {
+            reason: scarlett_runtime::pg::factory_attempt_archive::ExhaustionReason::BudgetExhausted,
+        })
+        .expect("funding exhaustion is a delivered terminal result");
+        assert_eq!(exhausted["status"], "attempt_retired");
+        assert_eq!(exhausted["outcome"], "exhausted");
+        assert_eq!(exhausted["reason"], "budget-exhausted");
+        assert!(moved_parent_delivery(RetirementOutcome::Stale).is_err());
+    }
+}
+
+fn moved_parent_delivery(outcome: RetirementOutcome) -> Result<Value, FactoryError> {
+    match outcome {
+        RetirementOutcome::Queued { available_at_ms, .. } => Ok(json!({
+            "status": "attempt_retired",
+            "outcome": "queued",
+            "available_at_ms": available_at_ms,
+        })),
+        RetirementOutcome::Exhausted { reason } => Ok(json!({
+            "status": "attempt_retired",
+            "outcome": "exhausted",
+            "reason": match reason {
+                scarlett_runtime::pg::factory_attempt_archive::ExhaustionReason::GenerationExhausted => "generation-exhausted",
+                scarlett_runtime::pg::factory_attempt_archive::ExhaustionReason::BudgetExhausted => "budget-exhausted",
+            },
+        })),
+        RetirementOutcome::Stale => Err(FactoryError::new("Moved repository attempt is no longer current")),
     }
 }
 

@@ -1,6 +1,9 @@
-use std::os::unix::process::CommandExt;
+use std::future::Future;
 use std::process::{Command, Stdio};
 use std::time::Duration;
+
+use tokio::io::AsyncReadExt;
+use tokio::process::Command as AsyncCommand;
 
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::Deserialize;
@@ -30,6 +33,8 @@ struct RawReceipt {
     task_id: Option<String>,
     generation: Option<u64>,
     worker_id: Option<String>,
+    author_id: Option<String>,
+    reviewer_id: Option<String>,
     tree: Option<String>,
     base: Option<String>,
     branch: Option<String>,
@@ -51,6 +56,8 @@ struct Receipt {
     task_id: String,
     generation: u64,
     worker_id: String,
+    author_id: String,
+    reviewer_id: String,
     tree: String,
     base: String,
     branch: String,
@@ -75,6 +82,8 @@ impl TryFrom<RawReceipt> for Receipt {
             task_id: required_text(raw.task_id)?,
             generation: required(raw.generation)?,
             worker_id: required_text(raw.worker_id)?,
+            author_id: required_text(raw.author_id)?,
+            reviewer_id: required_text(raw.reviewer_id)?,
             tree: required_text(raw.tree)?,
             base: required_text(raw.base)?,
             branch: required_text(raw.branch)?,
@@ -112,9 +121,10 @@ fn parse_receipt(bytes: &[u8]) -> Result<Receipt, ReceiptRejection> {
 /// Every variant is classified before any push is attempted so publication can
 /// distinguish malformed, incomplete, stale, and mismatched evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ReceiptRejection {
+pub(super) enum ReceiptRejection {
     /// The signed bytes could not be parsed as the closed receipt schema.
     InvalidReceipt,
+    InvalidSignature,
     /// A mandatory receipt claim was absent or a mandatory identity was blank.
     MissingBinding,
     /// Signed under a policy other than the accepted publication policy.
@@ -124,6 +134,8 @@ enum ReceiptRejection {
     /// Signed without approval authority for this publication: wrong worker
     /// or the independent approval bit is unset.
     Authority,
+    AuthorMismatch,
+    AuthorReviewerConflict,
     /// Validly signed but fenced out by a superseded generation lease.
     Stale,
     /// The expiry is outside the accepted time window.
@@ -136,17 +148,40 @@ enum ReceiptRejection {
 }
 
 impl ReceiptRejection {
-    fn message(self) -> &'static str {
+    pub(super) fn code(self) -> &'static str {
+        match self {
+            Self::InvalidReceipt => "invalid_receipt",
+            Self::InvalidSignature => "invalid_signature",
+            Self::MissingBinding => "missing_binding",
+            Self::Policy => "policy",
+            Self::Tree => "tree",
+            Self::Authority => "authority",
+            Self::AuthorMismatch => "author_mismatch",
+            Self::AuthorReviewerConflict => "author_reviewer_conflict",
+            Self::Stale => "stale",
+            Self::Expiry => "expiry",
+            Self::IdentityMismatch => "identity_mismatch",
+            Self::Mismatch => "mismatch",
+        }
+    }
+
+    pub(super) fn message(self) -> &'static str {
         match self {
             Self::InvalidReceipt | Self::MissingBinding => "Invalid receipt JSON",
+            Self::InvalidSignature => "Independent receipt signature is invalid",
             Self::Policy => "Verification receipt policy is not scarlett-cargo-v1",
             Self::Tree => "Verification receipt tree does not match the published tree",
             Self::Authority => {
                 "Verification receipt worker approval does not authorize this publication"
             }
-            Self::Stale | Self::Expiry => {
-                "Verification receipt is signed stale: expired or fenced by a newer generation"
+            Self::AuthorMismatch => {
+                "Verification receipt author does not match the candidate worker"
             }
+            Self::AuthorReviewerConflict => {
+                "Verification receipt author and reviewer must differ"
+            }
+            Self::Stale => "Verification receipt is fenced by a newer generation",
+            Self::Expiry => "Verification receipt is outside the accepted expiry window",
             Self::IdentityMismatch | Self::Mismatch => {
                 "Verification receipt does not match this publication"
             }
@@ -154,16 +189,21 @@ impl ReceiptRejection {
     }
 }
 
-pub(super) fn verify_receipt(bytes: &[u8], binding: ReceiptBinding<'_>) -> Result<(), String> {
+pub(super) fn verify_receipt(
+    bytes: &[u8],
+    binding: ReceiptBinding<'_>,
+) -> Result<(), ReceiptRejection> {
     UnparsedPublicKey::new(&ED25519, binding.public_key)
         .verify(bytes, binding.signature)
-        .map_err(|_| "Independent receipt signature is invalid")?;
-    let receipt = parse_receipt(bytes).map_err(|rejection| rejection.message().to_owned())?;
+        .map_err(|_| ReceiptRejection::InvalidSignature)?;
+    let receipt = parse_receipt(bytes)?;
     let expires_in_window =
         receipt.expires > binding.now && receipt.expires <= binding.now.saturating_add(3600);
     let matches = receipt.policy == "scarlett-cargo-v1"
         && receipt.task_id == binding.task_id
         && receipt.worker_id == binding.worker_id
+        && receipt.author_id == binding.worker_id
+        && receipt.author_id != receipt.reviewer_id
         && receipt.base == binding.base
         && receipt.branch == binding.branch
         && receipt.repository == binding.repository
@@ -185,9 +225,7 @@ pub(super) fn verify_receipt(bytes: &[u8], binding: ReceiptBinding<'_>) -> Resul
     ) {
         return Ok(());
     }
-    Err(receipt_rejection(&receipt, binding, expires_in_window)
-        .message()
-        .to_owned())
+    Err(receipt_rejection(&receipt, binding, expires_in_window))
 }
 
 /// Classifies why a signed receipt failed the publication gate, with a fixed
@@ -203,6 +241,10 @@ fn receipt_rejection(
         ReceiptRejection::Tree
     } else if receipt.worker_id != binding.worker_id || !receipt.approved {
         ReceiptRejection::Authority
+    } else if receipt.author_id != binding.worker_id {
+        ReceiptRejection::AuthorMismatch
+    } else if receipt.author_id == receipt.reviewer_id {
+        ReceiptRejection::AuthorReviewerConflict
     } else if binding.generation == 0 || receipt.generation != binding.generation {
         ReceiptRejection::Stale
     } else if !expires_in_window {
@@ -235,57 +277,304 @@ fn required_tests_valid(required: Option<&Vec<String>>, passed: u64) -> bool {
 /// Pushes the verified commit with an exact no-clobber lease. A rejected target
 /// means the remote branch moved or appeared after verification: classify it as
 /// such so publication demands fresh re-verification instead of a bare retry.
-pub(super) fn push_verified(
-    command: &mut Command,
+#[derive(Debug, PartialEq, Eq)]
+pub enum PublishError {
+    InactiveBinding,
+    NotVerified,
+    InvalidRequest(String),
+    GitStart(String),
+    PushFailed,
+    OutputLimitExceeded,
+    MovedTarget { observed_parent: String },
+    Interrupted,
+    RemoteProbeFailed,
+}
+
+impl From<String> for PublishError {
+    fn from(error: String) -> Self {
+        Self::GitStart(error)
+    }
+}
+
+impl From<&str> for PublishError {
+    fn from(error: &str) -> Self {
+        Self::GitStart(error.to_owned())
+    }
+}
+
+impl PublishError {
+    pub fn moved_target_parent(&self) -> Option<&str> {
+        match self {
+            Self::MovedTarget { observed_parent } => Some(observed_parent),
+            _ => None,
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            Self::InactiveBinding => "No active writable repository binding".to_owned(),
+            Self::NotVerified => "publish requires an applied and verified patch".to_owned(),
+            Self::InvalidRequest(error) => error.clone(),
+            Self::GitStart(error) => format!("Git failed to start: {error}"),
+            Self::PushFailed => "Git push failed; the remote branch may have moved or appeared; re-run independent verification before retrying".to_owned(),
+            Self::OutputLimitExceeded => "Git command output exceeded the publication limit".to_owned(),
+            Self::MovedTarget { .. } => "Git push was rejected because the target branch now exists; re-run independent verification against its observed head before retrying".to_owned(),
+            Self::Interrupted => "Git push interrupted, verify the remote branch before retrying".to_owned(),
+            Self::RemoteProbeFailed => "Git push failed and the target branch could not be inspected".to_owned(),
+        }
+    }
+}
+
+const MAX_PUBLICATION_OUTPUT: usize = 64 * 1024;
+impl std::fmt::Display for PublishError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message())
+    }
+}
+
+impl std::error::Error for PublishError {}
+
+
+struct ProcessGroupGuard(Option<i32>);
+
+impl ProcessGroupGuard {
+    fn new(child: &tokio::process::Child) -> Self {
+        let group = child.id().and_then(|pid| i32::try_from(pid).ok());
+        Self(group)
+    }
+
+    fn stop(&mut self) {
+        if let Some(raw) = self.0.take()
+            && let Some(group) = rustix::process::Pid::from_raw(raw)
+        {
+            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for ProcessGroupGuard {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+pub(super) async fn run_bounded<F, Fut>(
+    command: Command,
+    args: &[&str],
+    active: &mut F,
+) -> Result<String, PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let mut command = AsyncCommand::from(command);
+    command.args(args);
+    run_async_bounded(&mut command, active).await
+}
+
+async fn run_async_bounded<F, Fut>(
+    command: &mut AsyncCommand,
+    active: &mut F,
+) -> Result<String, PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    command.kill_on_drop(true).process_group(0);
+    if !active().await {
+        return Err(PublishError::InactiveBinding);
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| PublishError::GitStart(error.to_string()))?;
+    let mut process_group = ProcessGroupGuard::new(&child);
+    let stdout = child.stdout.take().ok_or(PublishError::PushFailed)?;
+    let mut bytes = Vec::with_capacity(MAX_PUBLICATION_OUTPUT.min(4096));
+    let deadline = tokio::time::sleep(Duration::from_secs(120));
+    tokio::pin!(deadline);
+    {
+        let mut limited_stdout = stdout.take((MAX_PUBLICATION_OUTPUT + 1) as u64);
+        let mut read = Box::pin(limited_stdout.read_to_end(&mut bytes));
+        loop {
+            tokio::select! {
+                result = &mut read => {
+                    result.map_err(|_| PublishError::PushFailed)?;
+                    break;
+                }
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                    if !active().await {
+                        process_group.stop();
+                        let _ = child.kill().await;
+                        let _ = child.wait().await;
+                        return Err(PublishError::Interrupted);
+                    }
+                }
+                _ = &mut deadline => {
+                    process_group.stop();
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return Err(PublishError::Interrupted);
+                }
+            }
+        }
+    }
+    if bytes.len() > MAX_PUBLICATION_OUTPUT {
+        process_group.stop();
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        return Err(PublishError::OutputLimitExceeded);
+    }
+    loop {
+        tokio::select! {
+            status = child.wait() => {
+                if !status.map_err(|_| PublishError::PushFailed)?.success() {
+                    return Err(PublishError::PushFailed);
+                }
+                process_group.disarm();
+                break;
+            }
+            _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                if !active().await {
+                    process_group.stop();
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return Err(PublishError::Interrupted);
+                }
+            }
+            _ = &mut deadline => {
+                process_group.stop();
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                return Err(PublishError::Interrupted);
+            }
+        }
+    }
+    String::from_utf8(bytes).map_err(|_| PublishError::PushFailed)
+}
+
+pub(super) async fn push_verified<F, Fut>(
+    command: Command,
+    probe: Command,
+    parent_probe: Command,
     remote: &str,
     commit: &str,
     target: &str,
-    mut active: impl FnMut() -> bool,
-) -> Result<(), String> {
-    command.args([
-        "push",
-        "--porcelain",
-        &format!("--force-with-lease={target}:"),
-        remote,
-        &format!("{commit}:{target}"),
-    ]);
-    publish_push(command, target, &mut active)
+    pinned_parent: &str,
+    mut active: F,
+) -> Result<(), PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let mut command = AsyncCommand::from(command);
+    command
+        .arg("push")
+        .arg("--porcelain")
+        .arg(format!("--force-with-lease={target}:"))
+        .arg(remote)
+        .arg(format!("{commit}:{target}"));
+    let mut probe = AsyncCommand::from(probe);
+    probe.kill_on_drop(true);
+    let mut parent_probe = AsyncCommand::from(parent_probe);
+    parent_probe.kill_on_drop(true);
+    publish_push(&mut command, &mut probe, &mut parent_probe, remote, target, pinned_parent, &mut active).await
 }
 
-fn publish_push(
-    command: &mut Command,
+async fn publish_push<F, Fut>(
+    command: &mut AsyncCommand,
+    probe: &mut AsyncCommand,
+    parent_probe: &mut AsyncCommand,
+    remote: &str,
     target: &str,
-    active: &mut impl FnMut() -> bool,
-) -> Result<(), String> {
-    if !active() {
-        return Err("No active writable repository binding".to_owned());
+    pinned_parent: &str,
+    active: &mut F,
+) -> Result<(), PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    if !active().await {
+        return Err(PublishError::InactiveBinding);
     }
+    command.kill_on_drop(true).process_group(0);
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .process_group(0)
         .spawn()
-        .map_err(|e| format!("Git failed to start: {e}"))?;
+        .map_err(|error| PublishError::GitStart(error.to_string()))?;
+    let mut process_group = ProcessGroupGuard::new(&child);
+    let deadline = tokio::time::sleep(Duration::from_secs(120));
+    tokio::pin!(deadline);
     loop {
-        std::thread::sleep(Duration::from_millis(100));
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) => {
-                return Err(format!(
-                    "Git push failed ({status}); check whether {target} moved or appeared and re-run independent verification before retrying"
-                ));
+        tokio::select! {
+            status = child.wait() => match status {
+                Ok(status) if status.success() => {
+                    process_group.disarm();
+                    return Ok(());
+                }
+                Ok(_) => {
+                    process_group.stop();
+                    return match observe_target(probe, parent_probe, remote, target, active).await {
+                        Ok(observed_parent) if observed_parent != pinned_parent => {
+                            Err(PublishError::MovedTarget { observed_parent })
+                        }
+                        Ok(_) => Err(PublishError::PushFailed),
+                        Err(PublishError::InactiveBinding | PublishError::Interrupted) => {
+                            Err(PublishError::Interrupted)
+                        }
+                        Err(_) => Err(PublishError::RemoteProbeFailed),
+                    };
+                }
+                Err(_) => break,
+            },
+            _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                if !active().await {
+                    break;
+                }
             }
-            Ok(None) if active() => continue,
-            Ok(None) | Err(_) => break,
+            _ = &mut deadline => break,
         }
     }
-    let _ = rustix::process::kill_process_group(
-        rustix::process::Pid::from_child(&child),
-        rustix::process::Signal::KILL,
-    );
-    let _ = child.wait();
-    Err("Git push interrupted, verify the remote branch before retrying".to_owned())
+    process_group.stop();
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+    Err(PublishError::Interrupted)
+}
+
+async fn observe_target<F, Fut>(
+    fetch: &mut AsyncCommand,
+    parent_probe: &mut AsyncCommand,
+    remote: &str,
+    target: &str,
+    active: &mut F,
+) -> Result<String, PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    if !active().await {
+        return Err(PublishError::InactiveBinding);
+    }
+    let observed_ref = format!("refs/scarlett-observed-target/{}", uuid::Uuid::new_v4());
+    let refspec = format!("+{target}:{observed_ref}");
+    fetch.args(["fetch", "--no-tags", "--no-recurse-submodules", "--", remote, &refspec]);
+    run_async_bounded(fetch, active).await?;
+    parent_probe.args(["rev-parse", "--verify", &observed_ref]);
+    let output = run_async_bounded(parent_probe, active).await?;
+    let parent = output;
+    let parent = parent.trim();
+    if super::validate_revision(parent).is_err() {
+        return Err(PublishError::RemoteProbeFailed);
+    }
+    Ok(parent.to_owned())
 }
 
 #[cfg(test)]
@@ -295,6 +584,7 @@ mod tests {
     use serde_json::json;
     use std::cell::Cell;
     use std::fs;
+    use std::os::unix::process::CommandExt;
     use std::path::Path;
 
     fn binding<'a>() -> ReceiptBinding<'a> {
@@ -316,7 +606,10 @@ mod tests {
         }
     }
 
-    fn verify_signed(bytes: &[u8], binding: ReceiptBinding<'_>) -> Result<(), String> {
+    fn verify_signed_typed(
+        bytes: &[u8],
+        binding: ReceiptBinding<'_>,
+    ) -> Result<(), ReceiptRejection> {
         let seed = [7; 32];
         let key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&seed)
             .expect("fixed Ed25519 seed is valid");
@@ -331,12 +624,18 @@ mod tests {
         )
     }
 
+    fn verify_signed(bytes: &[u8], binding: ReceiptBinding<'_>) -> Result<(), String> {
+        verify_signed_typed(bytes, binding).map_err(|rejection| rejection.message().to_owned())
+    }
+
     fn receipt(binding: ReceiptBinding<'_>) -> Vec<u8> {
         serde_json::to_vec(&json!({
             "policy":"scarlett-cargo-v1",
             "task_id":binding.task_id,
             "generation":binding.generation,
             "worker_id":binding.worker_id,
+            "author_id":binding.worker_id,
+            "reviewer_id":"reviewer-b",
             "tree":binding.tree,
             "base":binding.base,
             "branch":binding.branch,
@@ -370,7 +669,16 @@ mod tests {
                 serde_json::from_slice(&bytes).expect("valid JSON");
             changed_value[key] = replacement;
             let changed = serde_json::to_vec(&changed_value).expect("test JSON serializes");
-            assert!(verify_signed(&changed, expected).is_err(), "{key}");
+            let code = verify_signed_typed(&changed, expected)
+                .expect_err("mutated receipt must be rejected")
+                .code();
+            let expected_code = match key {
+                "tree" => "tree",
+                "worker_id" => "authority",
+                "generation" => "stale",
+                _ => "mismatch",
+            };
+            assert_eq!(code, expected_code, "{key}");
         }
     }
 
@@ -387,25 +695,45 @@ mod tests {
             .expect("receipt is an object")
             .remove("passed");
         let missing_evidence = serde_json::to_vec(&missing_evidence).expect("test JSON serializes");
-        assert!(verify_signed(&missing_evidence, expected).is_err());
+        assert_eq!(
+            verify_signed_typed(&missing_evidence, expected)
+                .expect_err("missing evidence must reject")
+                .code(),
+            "missing_binding"
+        );
 
         let mut zero_evidence: serde_json::Value =
             serde_json::from_slice(&bytes).expect("valid JSON");
         zero_evidence["passed"] = json!(0);
         let zero_evidence = serde_json::to_vec(&zero_evidence).expect("test JSON serializes");
-        assert!(verify_signed(&zero_evidence, expected).is_err());
+        assert_eq!(
+            verify_signed_typed(&zero_evidence, expected)
+                .expect_err("zero test evidence must reject")
+                .code(),
+            "mismatch"
+        );
 
         let wrong_toolchain = ReceiptBinding {
             toolchain: "stable-2026-11-01",
             ..expected
         };
-        assert!(verify_signed(&bytes, wrong_toolchain).is_err());
+        assert_eq!(
+            verify_signed_typed(&bytes, wrong_toolchain)
+                .expect_err("toolchain binding must match")
+                .code(),
+            "mismatch"
+        );
 
         let wrong_branch = ReceiptBinding {
             branch: "workers/other-change",
             ..expected
         };
-        assert!(verify_signed(&bytes, wrong_branch).is_err());
+        assert_eq!(
+            verify_signed_typed(&bytes, wrong_branch)
+                .expect_err("branch binding must match")
+                .code(),
+            "mismatch"
+        );
     }
 
     #[test]
@@ -418,6 +746,8 @@ mod tests {
             "task_id",
             "generation",
             "worker_id",
+            "author_id",
+            "reviewer_id",
             "tree",
             "base",
             "branch",
@@ -445,9 +775,11 @@ mod tests {
                 "{key} must be mandatory"
             );
             assert_eq!(
-                verify_signed(&missing, expected),
-                Err("Invalid receipt JSON".to_owned()),
-                "{key} must be rejected at the acceptance boundary"
+                verify_signed_typed(&missing, expected)
+                    .expect_err("missing mandatory binding must reject")
+                    .code(),
+                "missing_binding",
+                "{key}"
             );
         }
 
@@ -455,6 +787,8 @@ mod tests {
             "policy",
             "task_id",
             "worker_id",
+            "author_id",
+            "reviewer_id",
             "tree",
             "base",
             "branch",
@@ -470,7 +804,13 @@ mod tests {
                 matches!(parse_receipt(&blank), Err(ReceiptRejection::MissingBinding)),
                 "{key} must not be blank"
             );
-            assert!(verify_signed(&blank, expected).is_err(), "{key}");
+            assert_eq!(
+                verify_signed_typed(&blank, expected)
+                    .expect_err("blank mandatory binding must reject")
+                    .code(),
+                "missing_binding",
+                "{key}"
+            );
         }
 
         let mut null_required = base;
@@ -480,6 +820,37 @@ mod tests {
             parse_receipt(&null_required),
             Err(ReceiptRejection::MissingBinding)
         ));
+
+        for key in ["author_id", "reviewer_id"] {
+            let mut missing_identity: serde_json::Value =
+                serde_json::from_slice(&bytes).expect("valid JSON");
+            missing_identity
+                .as_object_mut()
+                .expect("receipt is an object")
+                .remove(key);
+            let missing_identity =
+                serde_json::to_vec(&missing_identity).expect("test JSON serializes");
+            assert_eq!(
+                verify_signed_typed(&missing_identity, expected)
+                    .expect_err("author and reviewer are mandatory")
+                    .code(),
+                "missing_binding",
+                "{key}"
+            );
+
+            let mut blank_identity: serde_json::Value =
+                serde_json::from_slice(&bytes).expect("valid JSON");
+            blank_identity[key] = json!("  \t ");
+            let blank_identity =
+                serde_json::to_vec(&blank_identity).expect("test JSON serializes");
+            assert_eq!(
+                verify_signed_typed(&blank_identity, expected)
+                    .expect_err("author and reviewer cannot be blank")
+                    .code(),
+                "missing_binding",
+                "{key}"
+            );
+        }
     }
 
     #[test]
@@ -491,10 +862,16 @@ mod tests {
         let mut wrong_identity = base.clone();
         wrong_identity["task_id"] = json!("other-task");
         let wrong_identity = serde_json::to_vec(&wrong_identity).expect("test JSON serializes");
-        let wrong_identity = parse_receipt(&wrong_identity).expect("receipt schema is complete");
+        let parsed = parse_receipt(&wrong_identity).expect("receipt schema is complete");
         assert_eq!(
-            receipt_rejection(&wrong_identity, expected, true),
+            receipt_rejection(&parsed, expected, true),
             ReceiptRejection::IdentityMismatch
+        );
+        assert_eq!(
+            verify_signed_typed(&wrong_identity, expected)
+                .expect_err("receipt task identity must match")
+                .code(),
+            "identity_mismatch"
         );
 
         let mut expired = base;
@@ -511,20 +888,47 @@ mod tests {
     fn receipt_requires_fresh_approval_and_exact_schema() {
         let expected = binding();
         let bytes = receipt(expected);
+        let mut stale: serde_json::Value = serde_json::from_slice(&bytes).expect("valid JSON");
+        stale["generation"] = json!(expected.generation - 1);
+        let stale = serde_json::to_vec(&stale).expect("test JSON serializes");
+        assert_eq!(
+            verify_signed_typed(&stale, expected)
+                .expect_err("a receipt from a superseded generation must reject")
+                .code(),
+            "stale"
+        );
+
         for expires in [100, 3701] {
             let mut value: serde_json::Value = serde_json::from_slice(&bytes).expect("valid JSON");
             value["expires"] = json!(expires);
             let changed = serde_json::to_vec(&value).expect("test JSON serializes");
-            assert!(verify_signed(&changed, expected).is_err());
+            assert_eq!(
+                verify_signed_typed(&changed, expected)
+                    .expect_err("expired receipts must be rejected")
+                    .code(),
+                "expiry",
+            );
         }
         let mut value: serde_json::Value = serde_json::from_slice(&bytes).expect("valid JSON");
         value["unexpected"] = json!(true);
         let changed = serde_json::to_vec(&value).expect("test JSON serializes");
-        assert!(verify_signed(&changed, expected).is_err());
+        assert_eq!(
+            verify_signed_typed(&changed, expected)
+                .expect_err("unknown receipt fields must be rejected")
+                .code(),
+            "invalid_receipt"
+        );
+        let wrong_key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[8; 32])
+            .expect("fixed Ed25519 seed is valid");
         let mut invalid_signature = expected;
         invalid_signature.signature = &[0; 64];
-        invalid_signature.public_key = &[0; 32];
-        assert!(verify_receipt(&bytes, invalid_signature).is_err());
+        invalid_signature.public_key = wrong_key.public_key().as_ref();
+        assert_eq!(
+            verify_receipt(&bytes, invalid_signature)
+                .expect_err("an untrusted key cannot authorize publication")
+                .code(),
+            "invalid_signature"
+        );
     }
 
     #[test]
@@ -541,14 +945,29 @@ mod tests {
         assert!(verify_signed(&receipt(expected), expected).is_ok());
         assert!(verify_signed(&with(json!(["adds_pair"])), expected).is_ok());
         assert!(verify_signed(&with(json!(["adds_pair", "regression"])), expected).is_ok());
-        assert!(verify_signed(&with(json!([])), expected).is_err());
+        assert_eq!(
+            verify_signed_typed(&with(json!([])), expected)
+                .expect_err("an empty required test list must reject")
+                .code(),
+            "mismatch"
+        );
         let names: Vec<_> = (0..33).map(|i| format!("test_{i}")).collect();
         assert!(!required_tests_valid(Some(&names), 33));
         // binding.passed is 3, so four required tests cannot be covered.
-        assert!(verify_signed(&with(json!(["a", "b", "c", "d"])), expected).is_err());
-        assert!(verify_signed(&with(json!(["adds_pair", "adds_pair"])), expected).is_err());
-        assert!(verify_signed(&with(json!([""])), expected).is_err());
-        assert!(verify_signed(&with(json!(["   "])), expected).is_err());
+        assert_eq!(
+            verify_signed_typed(&with(json!(["a", "b", "c", "d"])), expected)
+                .expect_err("required tests cannot exceed passing evidence")
+                .code(),
+            "mismatch"
+        );
+        for names in [json!(["adds_pair", "adds_pair"]), json!([""]), json!(["   "])] {
+            assert_eq!(
+                verify_signed_typed(&with(names), expected)
+                    .expect_err("invalid required test names must reject")
+                    .code(),
+                "mismatch"
+            );
+        }
     }
 
     #[test]
@@ -563,6 +982,11 @@ mod tests {
             value_json[key] = value;
             serde_json::to_vec(&value_json).expect("test JSON serializes")
         };
+        let code_for = |bytes: &[u8], binding: ReceiptBinding<'_>| {
+            verify_signed_typed(bytes, binding)
+                .expect_err("a mutated receipt must be rejected")
+                .code()
+        };
         let err_for = |bytes: &[u8], binding: ReceiptBinding<'_>| {
             verify_signed(bytes, binding).expect_err("a mutated receipt must be rejected")
         };
@@ -572,41 +996,78 @@ mod tests {
             err_for(&mutate("policy", json!("scarlett-cargo-v0")), expected),
             "Verification receipt policy is not scarlett-cargo-v1"
         );
+        assert_eq!(code_for(&mutate("policy", json!("scarlett-cargo-v0")), expected), "policy");
 
         // Wrong tree: signed for a different worktree than the one published.
         assert_eq!(
             err_for(&mutate("tree", json!("c".repeat(40))), expected),
             "Verification receipt tree does not match the published tree"
         );
+        assert_eq!(code_for(&mutate("tree", json!("c".repeat(40))), expected), "tree");
 
         // Authority: wrong worker, or the independent approval bit unset.
         assert_eq!(
             err_for(&mutate("worker_id", json!("worker-b")), expected),
             "Verification receipt worker approval does not authorize this publication"
         );
+        assert_eq!(code_for(&mutate("worker_id", json!("worker-b")), expected), "authority");
+        assert_eq!(
+            err_for(&mutate("author_id", json!("worker-b")), expected),
+            "Verification receipt author does not match the candidate worker"
+        );
+        let wrong_author = mutate("author_id", json!("worker-b"));
+        let wrong_author = parse_receipt(&wrong_author).expect("receipt schema is complete");
+        assert_eq!(
+            receipt_rejection(&wrong_author, expected, true).code(),
+            "author_mismatch"
+        );
+        assert_eq!(code_for(&mutate("author_id", json!("worker-b")), expected), "author_mismatch");
+        assert_eq!(
+            err_for(&mutate("reviewer_id", json!("worker-a")), expected),
+            "Verification receipt author and reviewer must differ"
+        );
+        let self_review = mutate("reviewer_id", json!("worker-a"));
+        assert_eq!(
+            verify_signed_typed(&self_review, expected)
+                .expect_err("the candidate author cannot review their own work")
+                .code(),
+            "author_reviewer_conflict"
+        );
+        assert_eq!(code_for(&self_review, expected), "author_reviewer_conflict");
         assert_eq!(
             err_for(&mutate("approved", json!(false)), expected),
             "Verification receipt worker approval does not authorize this publication"
         );
+        assert_eq!(code_for(&mutate("approved", json!(false)), expected), "authority");
 
         // Signed stale: expired evidence, or evidence fenced by an older
         // generation lease than the current one.
         assert_eq!(
             err_for(&mutate("expires", json!(100)), expected),
-            "Verification receipt is signed stale: expired or fenced by a newer generation"
+            "Verification receipt is outside the accepted expiry window"
         );
+        assert_eq!(code_for(&mutate("expires", json!(100)), expected), "expiry");
         let superseded = ReceiptBinding {
             generation: 5,
             ..expected
         };
         assert_eq!(
             err_for(&bytes, superseded),
-            "Verification receipt is signed stale: expired or fenced by a newer generation"
+            "Verification receipt is fenced by a newer generation"
+        );
+        assert_eq!(code_for(&bytes, superseded), "stale");
+
+        assert_eq!(
+            err_for(&mutate("task_id", json!("task-2")), expected),
+            "Verification receipt does not match this publication"
+        );
+        assert_eq!(
+            code_for(&mutate("task_id", json!("task-2")), expected),
+            "identity_mismatch"
         );
 
         // Every other bound field falls into the catch-all mismatch reason.
         for (key, replacement) in [
-            ("task_id", json!("task-2")),
             ("base", json!("d".repeat(40))),
             ("branch", json!("workers/other")),
             ("repository", json!("https://example.test/other.git")),
@@ -615,38 +1076,53 @@ mod tests {
             ("artifact_id", json!("artifact-2")),
         ] {
             assert_eq!(
-                err_for(&mutate(key, replacement), expected),
+                err_for(&mutate(key, replacement.clone()), expected),
                 "Verification receipt does not match this publication",
                 "{key}"
             );
+            assert_eq!(code_for(&mutate(key, json!(replacement)), expected), "mismatch", "{key}");
         }
     }
 
-    #[test]
-    fn publish_push_revokes_before_spawn_and_interrupts_a_running_push() {
-        let result = publish_push(
-            &mut Command::new("/nonexistent"),
-            "refs/heads/x",
-            &mut || false,
-        );
-        assert_eq!(
-            result,
-            Err("No active writable repository binding".to_owned())
-        );
+    #[tokio::test]
+    async fn publish_push_revokes_before_spawn_and_interrupts_a_running_push() {
+        let mut never = || std::future::ready(false);
+        let mut command = AsyncCommand::new("/nonexistent");
+        let mut probe = AsyncCommand::new("/nonexistent");
+        let mut parent_probe = AsyncCommand::new("/nonexistent");
+        command.kill_on_drop(true);
+        let result = publish_push(&mut command, &mut probe, &mut parent_probe, "origin", "refs/heads/x", "a".repeat(40).as_str(), &mut never).await;
+        assert_eq!(result, Err(PublishError::InactiveBinding));
+
         let first = Cell::new(true);
-        let result = publish_push(
-            &mut Command::new("/usr/bin/sleep").arg("5"),
-            "refs/heads/x",
-            &mut || first.replace(false),
-        );
-        assert_eq!(
-            result,
-            Err("Git push interrupted, verify the remote branch before retrying".to_owned())
-        );
+        let mut command = AsyncCommand::new("/usr/bin/sleep");
+        command.arg("5").kill_on_drop(true);
+        let mut probe = AsyncCommand::new("/nonexistent");
+        let mut parent_probe = AsyncCommand::new("/nonexistent");
+        let result = publish_push(&mut command, &mut probe, &mut parent_probe, "origin", "refs/heads/x", "a".repeat(40).as_str(), &mut || std::future::ready(first.replace(false))).await;
+        assert_eq!(result, Err(PublishError::Interrupted));
     }
 
-    #[test]
-    fn publish_race_rejects_moved_target_and_requires_reverification()
+    #[tokio::test]
+    async fn bounded_git_runner_caps_output_and_interrupts_cancelled_process() {
+        let mut active = || std::future::ready(true);
+        let mut oversized_command = Command::new("/usr/bin/head");
+        oversized_command.args(["-c", "65537", "/dev/zero"]);
+        let oversized = run_bounded(oversized_command, &[], &mut active)
+        .await;
+        assert!(matches!(oversized, Err(PublishError::OutputLimitExceeded)));
+
+        let first = Cell::new(true);
+        let mut active = || std::future::ready(first.replace(false));
+        let mut interrupted_command = Command::new("/usr/bin/sleep");
+        interrupted_command.arg("5");
+        let interrupted = run_bounded(interrupted_command, &[], &mut active)
+        .await;
+        assert!(matches!(interrupted, Err(PublishError::Interrupted)));
+    }
+
+    #[tokio::test]
+    async fn publish_race_rejects_moved_target_and_requires_reverification()
     -> Result<(), Box<dyn std::error::Error>> {
         let lab = tempfile::tempdir()?;
         let lab_path = lab.path();
@@ -667,27 +1143,49 @@ mod tests {
         )?;
         let target = "refs/heads/scarlett/race";
         let remote = bare.to_str().ok_or("invalid path")?;
+        let push_command = || {
+            let mut command = Command::new("/usr/bin/timeout");
+            command
+                .args(["--kill-after=5s", "120s", "/usr/bin/git"])
+                .current_dir(&seed)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env("GIT_NO_REPLACE_OBJECTS", "1")
+                .env("GIT_ATTR_NOSYSTEM", "1")
+                .env("GIT_ALLOW_PROTOCOL", "file")
+                .args(["-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false", "-c", "http.followRedirects=false", "-c", "http.lowSpeedLimit=1024", "-c", "http.lowSpeedTime=30"]);
+            command
+        };
         fs::write(seed.join("value.txt"), "patched\n")?;
         git_output(&seed, &["commit", "-qam", "verified change"])?;
         let commit = git_output(&seed, &["rev-parse", "HEAD"])?;
         let tree = git_output(&seed, &["rev-parse", "HEAD^{tree}"])?;
-        let push = || {
+        let push = || async {
             push_verified(
-                Command::new("git").current_dir(&seed),
+                push_command(),
+                push_command(),
+                push_command(),
                 remote,
                 &commit,
                 target,
-                || true,
+                &revision,
+                || async { true },
             )
+            .await
         };
         assert!(git_output(&seed, &["ls-remote", remote, target])?.is_empty());
         // A fast-forward would succeed without the exact empty lease.
         git_output(&bare, &["update-ref", target, &revision])?;
-        let moved = push().expect_err("a competing creation must win");
-        assert!(moved.contains("re-run independent verification"), "{moved}");
+        let moved = push()
+            .await
+            .expect_err("a competing creation must win");
+        assert!(moved.message().contains("re-run independent verification"), "{moved}");
         assert_eq!(git_output(&bare, &["rev-parse", target])?, revision);
         git_output(&bare, &["update-ref", "-d", target])?;
-        push()?;
+        push().await.expect("empty target push succeeds");
         assert_eq!(git_output(&bare, &["rev-parse", target])?, commit);
         assert_eq!(
             git_output(&bare, &["rev-parse", &format!("{target}^")])?,
@@ -807,8 +1305,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn loopback_race_elects_one_winner_and_blocks_the_stale_candidate_until_new_evidence()
+    #[tokio::test]
+    async fn loopback_race_elects_one_winner_and_blocks_the_stale_candidate_until_new_evidence()
     -> Result<(), Box<dyn std::error::Error>> {
         let lab = tempfile::tempdir()?;
         let lab_path = lab.path();
@@ -847,20 +1345,50 @@ mod tests {
         assert!(verify_signed(&evidence_a, binding_a).is_ok());
         assert!(verify_signed(&evidence_b, binding_b).is_ok());
 
-        let target = "refs/heads/scarlett/loopback-race";
-        let push = |commit: &str, target: &str| {
+        async fn push_candidate<'a>(
+            seed: &'a Path,
+            remote: &'a str,
+            commit: &'a str,
+            target: &'a str,
+            parent: &'a str,
+        ) -> Result<(), PublishError> {
             push_verified(
-                Command::new("git").current_dir(&seed),
-                &remote,
+                async_git_command(seed),
+                async_git_command(seed),
+                async_git_command(seed),
+                remote,
                 commit,
                 target,
-                || true,
+                parent,
+                || async { true },
             )
-        };
+            .await
+        }
+
+        fn async_git_command(directory: &Path) -> Command {
+            let mut command = Command::new("/usr/bin/timeout");
+            command
+                .args(["--kill-after=5s", "120s", "/usr/bin/git"])
+                .current_dir(directory)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env("GIT_NO_REPLACE_OBJECTS", "1")
+                .env("GIT_ATTR_NOSYSTEM", "1")
+                .env("GIT_ALLOW_PROTOCOL", "git")
+                .args(["-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false", "-c", "http.followRedirects=false", "-c", "http.lowSpeedLimit=1024", "-c", "http.lowSpeedTime=30"]);
+            command
+        }
+
+        let target = "refs/heads/scarlett/loopback-race";
         assert!(git_output(&seed, &["ls-remote", &remote, target])?.is_empty());
 
         // Exactly one candidate wins the race for the empty target.
-        push(&candidate_a, target)?;
+        push_candidate(&seed, &remote, &candidate_a, target, &expected_head)
+            .await
+            .expect("first candidate publishes");
         assert_eq!(
             git_output(&seed, &["ls-remote", &remote, target])?,
             format!("{candidate_a}\t{target}")
@@ -868,8 +1396,10 @@ mod tests {
 
         // The losing candidate's verified push is blocked as stale; the winner's
         // head must not move.
-        let stale = push(&candidate_b, target).expect_err("the losing candidate must be blocked");
-        assert!(stale.contains("re-run independent verification"), "{stale}");
+        let stale = push_candidate(&seed, &remote, &candidate_b, target, &expected_head)
+            .await
+            .expect_err("the losing candidate must be blocked");
+        assert!(stale.message().contains("re-run independent verification"), "{stale}");
         assert_eq!(
             git_output(&seed, &["ls-remote", &remote, target])?,
             format!("{candidate_a}\t{target}")
@@ -914,7 +1444,9 @@ mod tests {
         assert!(verify_signed(&fresh_evidence, fresh_binding).is_ok());
         let retry_target = "refs/heads/scarlett/loopback-race-2";
         assert!(git_output(&seed, &["ls-remote", &remote, retry_target])?.is_empty());
-        push(&rebased, retry_target)?;
+        push_candidate(&seed, &remote, &rebased, retry_target, &candidate_a)
+            .await
+            .expect("freshly verified candidate publishes");
         assert_eq!(
             git_output(&seed, &["ls-remote", &remote, retry_target])?,
             format!("{rebased}\t{retry_target}")

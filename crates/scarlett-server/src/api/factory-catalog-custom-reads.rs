@@ -432,17 +432,20 @@ mod tests {
         .await
         .expect("seed the checked-in catalog replay rows");
         let key = SecretKey::from_config(KEY).expect("32-byte synthetic key");
+        crate::units::factory_custom_provider_readiness::ensure_schema(&pool)
+            .await
+            .expect("initialize custom-provider schema");
         use crate::units::factory_custom_provider_readiness::{
-            FactorySecretCrypto, ReadinessOwner, init,
+            FactorySecretCrypto, ReadinessOwner, migrate_secrets,
         };
         let owner = ReadinessOwner::default();
-        init(
+        migrate_secrets(
             &owner,
             &pool,
             std::sync::Arc::new(FactorySecretCrypto::new(key.clone())),
         )
         .await
-        .expect("initialize seeded credentials");
+        .expect("migrate seeded credentials");
         owner.drain().await.expect("finish provider migrations");
         let expected =
             include_str!("../../../../rust/parity/factory-catalog-authenticated-original.jsonl")

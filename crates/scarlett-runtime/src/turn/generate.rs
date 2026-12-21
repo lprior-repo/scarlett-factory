@@ -33,9 +33,10 @@ pub async fn generate<P, A, L>(
     request: &GenerateRequest<'_>,
 ) -> Result<GenerateOutput, TurnFailure>
 where
-    P: AsyncProvider,
-    A: ToolAuthorizer,
-    L: RunLifecycle,
+    P: AsyncProvider + Sync,
+    A: ToolAuthorizer + Sync,
+    L: RunLifecycle + Sync,
+    TurnTools: Sync,
 {
     let output = drive_turn(
         provider,

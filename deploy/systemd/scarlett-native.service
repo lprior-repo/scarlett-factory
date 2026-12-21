@@ -13,6 +13,7 @@ Environment=SCARLETT_SANDBOX_TEMP=%t/scarlett-native
 Environment=SCARLETT_SKIP_DOTENV=true
 Environment=SCARLETT_AUTO_REFRESH_PROVIDERS=false
 Environment=PORT=4112
+Environment=SCARLETT_LISTEN_ADDRESS=127.0.0.1
 Environment=SCARLETT_UI_DIST=ui
 Environment=SCARLETT_DIOXUS_UI_DIST=ui
 UMask=0077

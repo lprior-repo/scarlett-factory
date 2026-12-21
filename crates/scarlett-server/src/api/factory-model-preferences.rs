@@ -8,7 +8,6 @@ use axum::{
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::{net::Ipv4Addr, sync::Arc};
-use tokio::sync::OnceCell;
 
 use super::{
     Original, ProjectReads, factory_health,
@@ -19,8 +18,6 @@ use super::{
 use scarlett_runtime::pg::collection::{CollectionSchema, Column, ColumnType, Index, Partial};
 
 const BODY_LIMIT: usize = 4_718_592;
-const DEFAULTS_UNAVAILABLE: &str =
-    "Default model storage is unavailable — the app database is not configured or failed to start.";
 const USER_DEFAULT_MODELS: CollectionSchema = CollectionSchema {
     name: "user_default_models",
     columns: &[
@@ -42,29 +39,13 @@ const USER_DEFAULT_MODELS: CollectionSchema = CollectionSchema {
 };
 const UPSERT_DEFAULTS: &str = "INSERT INTO user_default_models (id, org_id, user_id, model_id, thinking_level, model_packs, default_model_pack_id, updated_at) VALUES (gen_random_uuid(), 'local', 'local', $1, $2, $3, $4, now()) ON CONFLICT (org_id, user_id) DO UPDATE SET model_id = EXCLUDED.model_id, thinking_level = EXCLUDED.thinking_level, model_packs = EXCLUDED.model_packs, default_model_pack_id = EXCLUDED.default_model_pack_id, updated_at = EXCLUDED.updated_at";
 
-#[derive(Default)]
-pub(super) struct Readiness(OnceCell<()>);
-
-async fn ensure_ready(
+pub(crate) async fn ensure_schema(
     pool: &PgPool,
-    readiness: &Readiness,
-    headers: &HeaderMap,
-) -> Result<(), Response> {
-    readiness
-        .0
-        .get_or_try_init(|| {
-            scarlett_runtime::pg::collection::ensure_collection(pool, &USER_DEFAULT_MODELS)
-        })
-        .await
-        .map(|&()| ())
-        .map_err(|_| {
-            native_json(
-                StatusCode::SERVICE_UNAVAILABLE,
-                json!({"error":"model_defaults_unavailable","message":DEFAULTS_UNAVAILABLE}),
-                headers,
-            )
-        })
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    scarlett_runtime::pg::collection::ensure_collection(pool, &USER_DEFAULT_MODELS).await?;
+    Ok(())
 }
+
 const LEVELS: [&str; 6] = ["off", "low", "medium", "high", "xhigh", "max"];
 
 #[derive(sqlx::FromRow)]
@@ -79,7 +60,6 @@ pub(super) async fn handle(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(registry): Extension<Arc<Registry>>,
-    Extension(readiness): Extension<Arc<Readiness>>,
     request: Request,
 ) -> Response {
     if request.method() == Method::OPTIONS {
@@ -154,9 +134,6 @@ pub(super) async fn handle(
         if value.get("modelId").and_then(parse_model_id).is_none() {
             return bad_body(&parts.headers, "Invalid modelId", StatusCode::BAD_REQUEST);
         }
-        if let Err(response) = ensure_ready(&storage.pool, &readiness, &parts.headers).await {
-            return response;
-        }
         return set_default_model(&storage.pool, &parts.headers, &value).await;
     }
     let (packs, default_id) = match parse_pack_set(&value) {
@@ -169,9 +146,6 @@ pub(super) async fn handle(
             );
         }
     };
-    if let Err(response) = ensure_ready(&storage.pool, &readiness, &parts.headers).await {
-        return response;
-    }
     set_model_packs(&storage.pool, &parts.headers, packs, default_id).await
 }
 

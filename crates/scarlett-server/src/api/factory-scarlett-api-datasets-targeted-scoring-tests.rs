@@ -655,7 +655,9 @@ async fn targeted_scoring_admission_rolls_back_the_processor_result() -> TestRes
     let (router, pool, item) = setup(&db, &runtime).await?;
     sqlx::raw_sql("DROP TABLE scarlett_experiment_scorer_jobs; DROP INDEX scarlett_experiment_results_scorer_job_fk_idx")
         .execute(&pool).await?;
-    ready(&pool).await?;
+    crate::units::factory_scarlett_api_datasets::ensure_schema(&pool)
+        .await
+        .map_err(std::io::Error::other)?;
     assert_eq!(results(&router).await?["results"], json!([]));
     sqlx::query("CREATE TRIGGER reject_score_jobs BEFORE INSERT ON scarlett_experiment_scorer_jobs FOR EACH ROW EXECUTE FUNCTION fail_dataset_insert()")
         .execute(&pool).await?;

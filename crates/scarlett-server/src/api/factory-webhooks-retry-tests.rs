@@ -118,7 +118,9 @@ async fn mounted() -> TestResult<Mounted> {
         .ok_or("created project ID missing")?
         .to_owned();
 
-    crate::units::factory_intake_init::ensure_intake_ready(&pool).await?;
+    crate::units::factory_intake_init::ensure_schema(&pool)
+        .await
+        .map_err(|error| format!("failed to initialize intake schema: {error}"))?;
     link_gitlab_repository(&pool, &project, &requester.host).await?;
     install_fail_once_trigger(&pool).await?;
 

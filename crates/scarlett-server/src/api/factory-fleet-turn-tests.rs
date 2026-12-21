@@ -87,6 +87,7 @@ fn runtime(config: FleetConfig, pool: sqlx::PgPool) -> TurnRuntime {
         sandbox: None,
         live_runs: Arc::new(LiveRunRegistry::default()),
         cancellations: Default::default(),
+        funding_policy: None,
     }
 }
 

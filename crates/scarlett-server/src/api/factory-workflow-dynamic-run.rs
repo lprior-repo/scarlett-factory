@@ -3,7 +3,7 @@ use super::{
     execution_header, invalid_query, owner_conflict, run_admission, workflow_execution_body,
 };
 use crate::units::{
-    ProjectReads, factory_scarlett_api_stored_extra as store, factory_scarlett_api_workflow_stream,
+    ProjectReads, factory_scarlett_api_workflow_stream,
     factory_workflow_dynamic_invoke::{invoke_agent, invoke_tool, matches_schema},
     factory_workflow_live_catalog, native_json,
 };
@@ -19,7 +19,7 @@ use scarlett_runtime::pg::{
     workflow_run_checkpoints::{RunWriteFence, lock_workflow_run_checkpoint},
 };
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 #[path = "factory-workflow-dynamic-run/graph.rs"]
 mod graph;
 #[path = "factory-workflow-dynamic-run/remote.rs"]
@@ -27,7 +27,6 @@ pub(in crate::units::factory_scarlett_api_workflows) mod remote;
 
 pub(in crate::units) struct Services<'a> {
     pub storage: &'a ProjectReads,
-    pub readiness: Arc<store::Readiness>,
     pub extensions: &'a axum::http::Extensions,
     pub headers: &'a HeaderMap,
 }
@@ -354,12 +353,10 @@ mod tests {
 
 pub(in crate::units) async fn lookup(
     storage: &ProjectReads,
-    readiness: &store::Readiness,
     id: &str,
     headers: &HeaderMap,
 ) -> Result<Value, Response> {
     let result = async {
-        store::ensure_tables(&storage.pool, readiness).await?;
         factory_workflow_live_catalog::get_active(&storage.pool, id).await
     }
     .await;
@@ -385,7 +382,6 @@ pub(in crate::units) fn run_new<'a>(
     Box::pin(async move {
         let workflow = lookup(
             services.storage,
-            &services.readiness,
             workflow_id,
             services.headers,
         )
@@ -403,7 +399,6 @@ pub(in crate::units) fn run_new<'a>(
 
 pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
     storage: &ProjectReads,
-    readiness: Arc<store::Readiness>,
     workflow_id: &str,
     workflow: &Value,
     requested: Option<&str>,
@@ -429,7 +424,6 @@ pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
     let extensions = request.extensions().clone();
     let services = Services {
         storage,
-        readiness,
         extensions: &extensions,
         headers,
     };

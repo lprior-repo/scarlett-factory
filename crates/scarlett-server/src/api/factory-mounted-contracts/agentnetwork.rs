@@ -134,18 +134,10 @@ async fn public_network_cannot_dispatch_another_owners_attachments_or_create_mem
     Ok(())
 }
 
-async fn ensure_agent_tables(pool: &sqlx::PgPool) -> TestResult {
-    for ddl in [
-        "CREATE TABLE IF NOT EXISTS scarlett_agents (id TEXT PRIMARY KEY,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,visibility TEXT,metadata JSONB,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
-        "CREATE TABLE IF NOT EXISTS scarlett_agent_versions (id TEXT PRIMARY KEY,\"agentId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,instructions TEXT NOT NULL,model JSONB NOT NULL,\"modelList\" JSONB,tools JSONB,\"defaultOptions\" JSONB,workflows JSONB,agents JSONB,\"integrationTools\" JSONB,\"toolProviders\" JSONB,\"inputProcessors\" JSONB,\"outputProcessors\" JSONB,memory JSONB,scorers JSONB,\"mcpClients\" JSONB,\"requestContextSchema\" JSONB,workspace JSONB,skills JSONB,\"skillsFormat\" TEXT,durable JSONB,browser JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())",
-    ] {
-        sqlx::query(ddl).execute(pool).await?;
-    }
-    Ok(())
-}
-
 async fn seed_network_root(pool: &sqlx::PgPool, agents: Value) -> TestResult {
-    ensure_agent_tables(pool).await?;
+    crate::boot::initialize(pool)
+        .await
+        .map_err(std::io::Error::other)?;
     sqlx::query("INSERT INTO scarlett_agents (id,status,\"activeVersionId\",\"authorId\",visibility,\"createdAt\",\"updatedAt\") VALUES ($1,'published',$2,'local','private',now(),now())")
         .bind(STORED_ROOT)
         .bind(format!("{STORED_ROOT}-v1"))

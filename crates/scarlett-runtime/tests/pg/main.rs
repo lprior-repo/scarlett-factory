@@ -8,6 +8,9 @@ mod factory_board_workflow;
 mod factory_board_workflow_native;
 mod factory_dispatch_cycle_atomic;
 mod factory_dispatch_lease_renewal;
+#[allow(dead_code)]
+#[path = "support/factory_schema.rs"]
+mod factory_schema;
 mod factory_dispatch_leases;
 mod factory_dispatch_loop;
 mod factory_dispatch_settle_replay;
@@ -53,3 +56,7 @@ mod workflow_state_writes;
 mod workflow_step_merge;
 mod workflow_step_reads;
 mod workflow_summary_list;
+mod work_item_attempt_archive;
+mod work_item_funding;
+mod work_item_lineage;
+mod verification_rejections;

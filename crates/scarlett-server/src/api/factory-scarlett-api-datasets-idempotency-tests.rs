@@ -82,7 +82,9 @@ async fn idempotency_fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn 
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let pool = storage.pool.clone();
     let router = crate::units::test_app(storage);
-    ready(&pool).await?;
+    crate::units::factory_scarlett_api_datasets::ensure_schema(&pool)
+        .await
+        .map_err(std::io::Error::other)?;
     sqlx::query("INSERT INTO scarlett_datasets(id,name,version,\"createdAt\",\"updatedAt\") VALUES('ds','d',0,now(),now())")
         .execute(&pool)
         .await?;

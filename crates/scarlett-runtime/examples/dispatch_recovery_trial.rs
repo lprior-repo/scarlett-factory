@@ -13,7 +13,6 @@ use std::{
     error::Error,
     future::Future,
     io,
-    str::FromStr,
     time::{Duration, Instant},
 };
 
@@ -36,6 +35,9 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 use uuid::Uuid;
+
+#[path = "trial_safety.rs"]
+mod trial_safety;
 
 const DDL: &str = "
 CREATE TABLE factory_deferred_decisions (
@@ -97,12 +99,12 @@ async fn main() -> TrialResult<()> {
 }
 
 fn disposable_options() -> TrialResult<PgConnectOptions> {
-    if std::env::var("SCARLETT_DISPATCH_RECOVERY_TRIAL_DISPOSABLE_DB").as_deref() != Ok("yes") {
-        return Err(io::Error::other("refusing to run without SCARLETT_DISPATCH_RECOVERY_TRIAL_DISPOSABLE_DB=yes and SCARLETT_DISPATCH_RECOVERY_TRIAL_DATABASE_URL").into());
-    }
-    Ok(PgConnectOptions::from_str(&std::env::var(
+    trial_safety::disposable_database_options(
+        std::env::var("SCARLETT_DISPATCH_RECOVERY_TRIAL_DISPOSABLE_DB").ok(),
+        std::env::var("SCARLETT_DISPATCH_RECOVERY_TRIAL_DATABASE_URL").ok(),
+        "SCARLETT_DISPATCH_RECOVERY_TRIAL_DISPOSABLE_DB",
         "SCARLETT_DISPATCH_RECOVERY_TRIAL_DATABASE_URL",
-    )?)?)
+    )
 }
 
 async fn run_in_database(options: PgConnectOptions) -> TrialResult<()> {

@@ -53,7 +53,6 @@ pub(super) async fn opened(
     if repo.to_string() != repository_id {
         return Ok(GithubIngress::Proxy);
     }
-    ensure_intake_ready(pool).await?;
     let mut targets = Vec::new();
     for (org, project) in linked {
         let Some(config) = get_config(pool, org, &["github"], true).await? else {

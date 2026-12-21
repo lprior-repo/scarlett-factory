@@ -2551,9 +2551,9 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 - **Access** gate local · handler scope public · availability always
 - **Effect** read-only · idempotency safe · effects none · errors 401, 404, 500
 - **Requires** Controller id is code; Loopback gate passes
-- **Ensures** Returns hasWorkspace and isReady when init completes; No state changes
+- **Ensures** Returns hasWorkspace and isReady; No factory workspace binding returns false for both; A binding returns hasWorkspace as true and isReady only when its absolute non-root sandbox path is a directory or does not yet exist; The sandbox directory and session checkouts are not created; No state changes
 - **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HReadsPure in families 6, 7, 8, 9, 10, 11, 12
-- **Handler** [`crates/scarlett-server/src/api/factory-controller-workspace.rs:58`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-controller-workspace.rs#L58) (high confidence) · Failure status comes from the workspace init result.
+- **Handler** [`crates/scarlett-server/src/api/factory-controller-workspace.rs:58`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-controller-workspace.rs#L58) (high confidence) · This is controller workspace binding readiness, not session checkout readiness. An invalid or obstructed sandbox path is not ready; unexpected inspection errors return 500.
 
 ### `/api/agents`
 
@@ -5931,11 +5931,11 @@ Gate `local` means the router admits only a loopback Host with a loopback or abs
 
 - **Operation** `post_api_workflows_workflowId_resume` · action of `workflow` · node `/api/workflows/{}` under `/`
 - **Access** gate local · handler scope public · availability always
-- **Effect** mutates · idempotency none · effects store_update, model_inference · errors 400, 401, 404, 409, 413, 500
-- **Requires** runId query is present; Run exists and is suspended
-- **Ensures** Run continues from the named step; Response returns the resumed outcome
-- **Checked by** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in families 118
-- **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-workflows-execution.rs:622`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-workflows-execution.rs#L622) (high confidence) · Body with forEachIndex, step, resumeData and similar fields is parsed as a JSON object.
+- **Effect** read-only · idempotency none · effects none · errors 400, 401, 404, 409, 413, 500
+- **Requires** Loopback gate passes; A registered code-agent input or output processor workflow and runId are supplied
+- **Ensures** Native processors cannot suspend or resume; A suspended checkpoint is rejected with 409 without mutation or model inference; Unknown runs return 404; Native runs in other states and imported or foreign runs under a registered workflow return 409
+- **Baseline model checks** HRefusalHasNoEffect, HEveryOperationServes, HMutationsGated in family 118
+- **Handler** [`crates/scarlett-server/src/api/factory-legacy-api-workflows-execution.rs:622`](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/crates/scarlett-server/src/api/factory-legacy-api-workflows-execution.rs#L622) (high confidence) · Dynamic workflows are not mounted for resume. Builder and agent approvals and cancellations use separate routes. The shipped HTTP model retains the baseline action classification and does not verify this refusal contract.
 
 #### `GET /api/workflows/{workflowId}/runs`
 

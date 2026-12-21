@@ -4,7 +4,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 
-use super::{ProjectReads, factory_scarlett_api_stored_extra, native_json};
+use super::{ProjectReads, native_json};
 use crate::units::factory_scarlett_api_workflows::dynamic;
 
 pub(super) async fn run(
@@ -57,21 +57,14 @@ pub(super) async fn run(
 
 pub(super) async fn execute(
     storage: &ProjectReads,
-    readiness: &factory_scarlett_api_stored_extra::Readiness,
     tool_id: &str,
     data: &Value,
     headers: &HeaderMap,
 ) -> Response {
-    if factory_scarlett_api_stored_extra::ensure_tables(&storage.pool, readiness)
-        .await
-        .is_err()
-    {
-        return internal_error(headers);
-    }
     match tool_id {
         "list-workflows" => list_workflows(storage, headers).await,
         "get-workflow" => get_workflow(storage, data, headers).await,
-        "delete-workflow" => delete_workflow(storage, readiness, data, headers).await,
+        "delete-workflow" => delete_workflow(storage, data, headers).await,
         _ => native_json(
             StatusCode::NOT_FOUND,
             json!({"error": "Tool not found"}),
@@ -152,7 +145,6 @@ async fn get_workflow(storage: &ProjectReads, data: &Value, headers: &HeaderMap)
 
 async fn delete_workflow(
     storage: &ProjectReads,
-    readiness: &factory_scarlett_api_stored_extra::Readiness,
     data: &Value,
     headers: &HeaderMap,
 ) -> Response {
@@ -161,7 +153,6 @@ async fn delete_workflow(
     };
     if crate::units::factory_scarlett_api_stored_extra::delete_workflow_definition(
         &storage.pool,
-        readiness,
         id,
     )
     .await

@@ -26,7 +26,7 @@ use super::{
     Original, ProjectReads, factory_catalog_routes, factory_health, local_auth_host, native_json,
 };
 
-use super::{factory_scarlett_api_stored_extra, factory_workflow_live_catalog as catalog};
+use super::factory_workflow_live_catalog as catalog;
 const WORKFLOWS: &str = include_str!("../../assets/factory-scarlett-api-workflows.json");
 
 #[path = "factory-scarlett-api-workflows-execution.rs"]
@@ -429,7 +429,6 @@ fn processor_run(workflow_id: &str, run_id: &str, input: Option<Value>) -> Value
 pub(super) async fn handle(
     State(_original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
-    Extension(readiness): Extension<std::sync::Arc<factory_scarlett_api_stored_extra::Readiness>>,
     request: Request,
 ) -> Response {
     let path = request
@@ -476,7 +475,7 @@ pub(super) async fn handle(
         return execution::events::receive(&storage.pool, &workflows, request, headers).await;
     }
     if request.method() == Method::GET {
-        let result = catalog::resolve_read(&storage.pool, &readiness, workflows, &segments).await;
+        let result = catalog::resolve_read(&storage.pool, workflows, &segments).await;
         workflows = match result {
             Ok(workflows) => workflows,
             Err(cause) => {
@@ -584,7 +583,7 @@ pub(super) async fn handle(
             let workflow = if let Some(registered) = workflows.get(workflow_id) {
                 registered
             } else {
-                definition = match dynamic::lookup(&storage, &readiness, workflow_id, headers).await
+                definition = match dynamic::lookup(&storage, workflow_id, headers).await
                 {
                     Ok(saved) => saved,
                     Err(response) => return response,
@@ -593,7 +592,6 @@ pub(super) async fn handle(
                     (&Method::POST, [_, route @ ("start" | "stream")]) => {
                         return dynamic::handle(
                             &storage,
-                            readiness,
                             workflow_id,
                             &definition,
                             params.run_id.as_deref(),
@@ -615,7 +613,6 @@ pub(super) async fn handle(
             {
                 return dynamic::remote::handle(
                     &storage,
-                    readiness,
                     workflow_id,
                     &run_detail::decode_segment(run_id),
                     request,

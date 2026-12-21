@@ -8,7 +8,7 @@ use scarlett_runtime::pg::js_value::{JsValue, js_stringify};
 use scarlett_runtime::pg::memory_messages::MemoryMessage;
 use scarlett_runtime::pg::memory_threads::{NewMemoryThread, save_thread};
 use scarlett_runtime::turn::FactoryError;
-use scarlett_runtime::turn::controller_turn::{RequestBudget, RowSink};
+use scarlett_runtime::turn::controller_turn::{AsyncRowSink, RequestBudget};
 use scarlett_runtime::turn::thread_history::{ThreadHistory, chat_history};
 use scarlett_runtime::turn_pg::scope::{RunFence, TurnStoreScope};
 use scarlett_runtime::turn_pg::sink::PgTurnRowSink;
@@ -19,7 +19,6 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
     raw_sql,
 };
-use tokio::runtime::Handle;
 
 const DDL: &str = include_str!("../pg/fixtures/memory_threads_ddl.sql");
 const CAPTURE: &str =
@@ -176,14 +175,13 @@ async fn save_in_lane(
     scope: TurnStoreScope,
     fence: Option<RunFence>,
     rows: Vec<Value>,
-) -> Result<Result<(), FactoryError>, tokio::task::JoinError> {
-    let handle = Handle::current();
-    let sink = PgTurnRowSink::new(handle.clone(), pool, scope);
+) -> Result<(), FactoryError> {
+    let sink = PgTurnRowSink::new(pool, scope);
     let mut sink = match fence {
         Some(fence) => sink.with_fence(fence),
         None => sink,
     };
-    handle.spawn_blocking(move || sink.save(&rows)).await
+    sink.save(&rows).await
 }
 
 type Reservation = Result<Option<RequestBudget>, String>;
@@ -199,31 +197,28 @@ fn granted(tokens: usize, rounds: usize) -> Reservation {
     Ok(Some(budget(tokens, rounds)))
 }
 
-/// Runs `(logical turn, in-memory budget, request tokens)` reservations on one
-/// new sink the way the blocking turn lane does, one per provider request.
+/// Reserves each provider request on one sink, keeping the same durable sink
+/// state across calls through the async interface.
 async fn reserve_in_lane(
     pool: PgPool,
     scope: TurnStoreScope,
     fence: Option<RunFence>,
     reservations: Vec<(&'static str, RequestBudget, usize)>,
-) -> Result<Vec<Reservation>, tokio::task::JoinError> {
-    let handle = Handle::current();
-    let sink = PgTurnRowSink::new(handle.clone(), pool, scope);
+) -> Vec<Reservation> {
+    let sink = PgTurnRowSink::new(pool, scope);
     let mut sink = match fence {
         Some(fence) => sink.with_fence(fence),
         None => sink,
     };
-    handle
-        .spawn_blocking(move || {
-            reservations
-                .into_iter()
-                .map(|(turn, current, tokens)| {
-                    sink.reserve_request(turn, current, tokens)
-                        .map_err(|error| error.0)
-                })
-                .collect()
-        })
-        .await
+    let mut results = Vec::with_capacity(reservations.len());
+    for (turn, current, tokens) in reservations {
+        results.push(
+            sink.reserve_request(turn, current, tokens)
+                .await
+                .map_err(|error| error.0),
+        );
+    }
+    results
 }
 
 async fn budget_rows(pool: &PgPool) -> Result<i64, Box<dyn Error>> {
@@ -246,12 +241,11 @@ async fn scoped_turn_stores_parsed_rows_and_reloads_them_as_ordered_history()
     let empty = load_thread_history(&pool, scope.turn_scope()).await?;
     assert!(empty.rows().is_empty(), "a fresh thread must load empty");
 
-    let handle = Handle::current();
-    let mut sink = PgTurnRowSink::new(handle.clone(), pool.clone(), scope.clone());
-    let saved = handle.spawn_blocking(move || sink.save(&rows)).await?;
+    let mut sink = PgTurnRowSink::new(pool.clone(), scope.clone());
+    let saved = sink.save(&rows).await;
     assert!(
         saved.is_ok(),
-        "the blocking lane must store the parsed rows: {saved:?}"
+        "the async sink must store the parsed rows: {saved:?}"
     );
 
     let history = load_thread_history(&pool, scope.turn_scope()).await?;
@@ -318,7 +312,7 @@ async fn scoped_turn_sink_refuses_malformed_and_foreign_rows_before_writing()
         .as_object_mut()
         .ok_or("row is not an object")?
         .insert("threadId".to_owned(), json!("elsewhere-thread"));
-    let message = refusal(save_in_lane(pool.clone(), scope.clone(), None, foreign_thread).await?)?;
+    let message = refusal(save_in_lane(pool.clone(), scope.clone(), None, foreign_thread).await)?;
     assert_eq!(
         message,
         format!(
@@ -335,7 +329,7 @@ async fn scoped_turn_sink_refuses_malformed_and_foreign_rows_before_writing()
         .as_object_mut()
         .ok_or("row is not an object")?
         .insert("createdAt".to_owned(), json!("2026-12-09 07:53:12"));
-    let message = refusal(save_in_lane(pool.clone(), scope.clone(), None, bad_stamp).await?)?;
+    let message = refusal(save_in_lane(pool.clone(), scope.clone(), None, bad_stamp).await)?;
     assert_eq!(
         message,
         format!("stored row 0 ({SIGNAL_ID}) has a non-RFC3339 createdAt \"2026-12-09 07:53:12\"")
@@ -350,7 +344,7 @@ async fn scoped_turn_sink_refuses_malformed_and_foreign_rows_before_writing()
         .as_object_mut()
         .ok_or("row is not an object")?
         .insert("role".to_owned(), json!("system"));
-    let message = refusal(save_in_lane(pool.clone(), scope.clone(), None, system_role).await?)?;
+    let message = refusal(save_in_lane(pool.clone(), scope.clone(), None, system_role).await)?;
     assert_eq!(
         message,
         format!(
@@ -360,7 +354,7 @@ async fn scoped_turn_sink_refuses_malformed_and_foreign_rows_before_writing()
     let empty = load_thread_history(&pool, scope.turn_scope()).await?;
     assert!(empty.rows().is_empty(), "a refused save must write nothing");
 
-    let saved = save_in_lane(pool.clone(), scope.clone(), None, rows).await?;
+    let saved = save_in_lane(pool.clone(), scope.clone(), None, rows).await;
     assert!(
         saved.is_ok(),
         "a clean save must follow the refusals: {saved:?}"
@@ -388,16 +382,9 @@ async fn scoped_turn_sink_allows_same_sink_updates_but_rejects_replayed_conflict
         "parts": [{"type": "text", "text": "incremental final content"}],
     });
     let scope = TurnStoreScope::new(THREAD_ID, RESOURCE_ID);
-    let handle = Handle::current();
-    let mut sink = PgTurnRowSink::new(handle.clone(), pool.clone(), scope.clone());
-    let first = rows.clone();
-    let second = updated.clone();
-    handle
-        .spawn_blocking(move || {
-            sink.save(&first)?;
-            sink.save(&second)
-        })
-        .await??;
+    let mut sink = PgTurnRowSink::new(pool.clone(), scope.clone());
+    sink.save(&rows).await?;
+    sink.save(&updated).await?;
 
     let after_update = load_thread_history(&pool, scope.turn_scope()).await?;
     let updated_row = after_update
@@ -410,7 +397,7 @@ async fn scoped_turn_sink_allows_same_sink_updates_but_rejects_replayed_conflict
         "incremental final content"
     );
 
-    let rejected = save_in_lane(pool.clone(), scope.clone(), None, rows).await?;
+    let rejected = save_in_lane(pool.clone(), scope.clone(), None, rows).await;
     assert!(
         rejected.is_err(),
         "a new sink must reject conflicting replay"
@@ -522,7 +509,7 @@ async fn scoped_turn_sink_claims_the_run_fence_and_translates_store_errors()
             Some(RunFence::new("run-1", 4, "owner-a")),
             rows.clone(),
         )
-        .await?,
+        .await,
     )?;
     assert_eq!(
         message,
@@ -571,7 +558,7 @@ async fn scoped_turn_sink_budget_resumes_after_a_restart_and_exhaustion_is_none(
             ("turn-1", budget(900, 2), 100),
         ],
     )
-    .await?;
+    .await;
     assert_eq!(first_process, vec![granted(900, 2), granted(800, 1)]);
 
     // The first process is gone. Its replacement builds a new sink and starts
@@ -587,13 +574,53 @@ async fn scoped_turn_sink_budget_resumes_after_a_restart_and_exhaustion_is_none(
             ("turn-2", budget(500, 2), 10),
         ],
     )
-    .await?;
+    .await;
     assert_eq!(
         resumed,
         vec![granted(700, 0), Ok(None), granted(490, 1)],
         "rounds run out with tokens left, and another turn keeps its own allowance"
     );
     assert_eq!(budget_rows(&pool).await?, 2);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires the in-process disposable PostgreSQL lab"]
+async fn scoped_turn_sink_concurrent_budget_reservations_are_durably_accounted()
+-> Result<(), Box<dyn Error>> {
+    let pool = fresh_pool().await?;
+    seed_thread(&pool, THREAD_ID, RESOURCE_ID).await?;
+    let scope = TurnStoreScope::new(THREAD_ID, RESOURCE_ID);
+    let opening = budget(100, 1);
+    let first = reserve_in_lane(
+        pool.clone(),
+        scope.clone(),
+        None,
+        vec![("turn-race", opening, 100)],
+    );
+    let second = reserve_in_lane(
+        pool.clone(),
+        scope.clone(),
+        None,
+        vec![("turn-race", opening, 100)],
+    );
+    let (first, second) = tokio::join!(first, second);
+    let outcomes: Vec<_> = first.into_iter().chain(second).flatten().collect();
+    assert_eq!(outcomes.len(), 2);
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|result| matches!(result, Ok(Some(remaining)) if *remaining == budget(0, 0)))
+            .count(),
+        1,
+        "exactly one caller may spend the final request"
+    );
+    assert_eq!(
+        outcomes.iter().filter(|result| matches!(result, Ok(None))).count(),
+        1,
+        "the other caller must observe the durable exhausted budget"
+    );
+    assert_eq!(budget_rows(&pool).await?, 1);
     Ok(())
 }
 
@@ -612,7 +639,7 @@ async fn scoped_turn_sink_budget_honours_the_run_fence_and_the_thread_scope()
         Some(RunFence::new("run-1", 4, "owner-a")),
         vec![("turn-1", budget(1_000, 3), 100)],
     )
-    .await?;
+    .await;
     let [Err(message)] = stale.as_slice() else {
         return Err(format!("expected one fence refusal, got {stale:?}").into());
     };
@@ -632,7 +659,7 @@ async fn scoped_turn_sink_budget_honours_the_run_fence_and_the_thread_scope()
         Some(RunFence::new("run-1", 5, "owner-a")),
         vec![("turn-1", budget(1_000, 3), 100)],
     )
-    .await?;
+    .await;
     let [Err(message)] = foreign.as_slice() else {
         return Err(format!("expected one scope refusal, got {foreign:?}").into());
     };
@@ -648,7 +675,7 @@ async fn scoped_turn_sink_budget_honours_the_run_fence_and_the_thread_scope()
         Some(RunFence::new("run-1", 5, "owner-a")),
         vec![("turn-1", budget(1_000, 3), 100)],
     )
-    .await?;
+    .await;
     assert_eq!(current, vec![granted(900, 2)]);
     Ok(())
 }

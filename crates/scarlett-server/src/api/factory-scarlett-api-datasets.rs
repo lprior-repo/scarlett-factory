@@ -30,24 +30,14 @@ const VERSIONS_DDL: &str = "CREATE TABLE IF NOT EXISTS scarlett_dataset_versions
 const EXPERIMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS scarlett_experiments (id TEXT PRIMARY KEY, name TEXT, description TEXT, metadata JSONB, provenance JSONB, \"runnerAttestation\" JSONB, \"experimentSetId\" TEXT, \"comparisonId\" TEXT, \"variantId\" TEXT, \"trialIndex\" INTEGER, \"datasetId\" TEXT, \"datasetVersion\" INTEGER, \"targetType\" TEXT, \"targetId\" TEXT, \"scorerIds\" JSONB, \"scorerVersions\" JSONB, status TEXT NOT NULL, \"totalItems\" INTEGER NOT NULL, \"succeededCount\" INTEGER NOT NULL, \"failedCount\" INTEGER NOT NULL, \"skippedCount\" INTEGER NOT NULL DEFAULT 0, \"startedAt\" TIMESTAMP, \"completedAt\" TIMESTAMP, \"startedAtZ\" TIMESTAMPTZ, \"completedAtZ\" TIMESTAMPTZ, \"agentVersion\" TEXT, \"organizationId\" TEXT, \"projectId\" TEXT, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMP, \"updatedAt\" TIMESTAMP NOT NULL, \"updatedAtZ\" TIMESTAMP)";
 const EXPERIMENT_RESULTS_DDL: &str = "CREATE TABLE IF NOT EXISTS scarlett_experiment_results (id TEXT PRIMARY KEY, \"experimentId\" TEXT NOT NULL, \"itemId\" TEXT NOT NULL, \"itemDatasetVersion\" INTEGER, input JSONB NOT NULL, output JSONB, \"groundTruth\" JSONB, metadata JSONB, error JSONB, \"startedAt\" TIMESTAMP NOT NULL, \"startedAtZ\" TIMESTAMP, \"completedAt\" TIMESTAMP NOT NULL, \"completedAtZ\" TIMESTAMP, \"retryCount\" INTEGER NOT NULL, attempt INTEGER, \"traceId\" TEXT, status TEXT, tags JSONB, comment TEXT, \"toolMockReport\" JSONB, \"organizationId\" TEXT, \"projectId\" TEXT, \"createdAt\" TIMESTAMP NOT NULL, \"createdAtZ\" TIMESTAMP)";
 
-async fn ready(pool: &PgPool) -> Result<(), sqlx::Error> {
-    let present = sqlx::query_scalar::<_, bool>(
-        "SELECT to_regclass('scarlett_datasets') IS NOT NULL
-            AND to_regclass('scarlett_dataset_items') IS NOT NULL
-            AND to_regclass('scarlett_dataset_versions') IS NOT NULL
-            AND to_regclass('scarlett_experiments') IS NOT NULL
-            AND to_regclass('scarlett_experiment_results') IS NOT NULL",
-    )
-    .fetch_one(pool)
-    .await?;
-    if present {
-        targeted_scoring::ScoringRuntime::ensure_schema(pool).await?;
-        return managed::ManagedDatasetRuntime::ensure_schema(pool).await;
-    }
-    initialize_storage(pool).await
+pub(crate) async fn ensure_schema(
+    pool: &PgPool,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    install_schema(pool).await?;
+    Ok(())
 }
 
-async fn initialize_storage(pool: &PgPool) -> Result<(), sqlx::Error> {
+async fn install_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     let mut transaction = pool.begin().await?;
     crate::fresh_schema::lock_schema_initialization(&mut transaction).await?;
     for ddl in [
@@ -298,13 +288,6 @@ pub(super) async fn handle(
     }
     let path = request.uri().path().to_owned();
     let method = request.method().clone();
-    if method != Method::GET && ready(&storage.pool).await.is_err() {
-        return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"Datasets storage unavailable"}),
-            request.headers(),
-        );
-    }
     let query = request
         .uri()
         .query()

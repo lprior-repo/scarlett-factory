@@ -229,6 +229,11 @@ pub(super) async fn handle(
             json!({"error":"internal_error","message":factory_manual_run_start::SUPERSEDED_MESSAGE}),
             &parts.headers,
         ),
+        Ok(Started::LegacyConflict) => native_json(
+            StatusCode::CONFLICT,
+            json!({"error":"legacy_run_start_conflict","message":factory_manual_run_start::LEGACY_CONFLICT_MESSAGE}),
+            &parts.headers,
+        ),
         Err(failure) => {
             eprintln!("Native run start failed: {failure}");
             error(

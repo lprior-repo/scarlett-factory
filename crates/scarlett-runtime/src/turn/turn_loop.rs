@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
+use std::future::Future;
 
-use futures_executor::block_on;
 use rig_agent::run::{
     AgentRun, AgentRunStep, ModelTurn, ModelTurnOutcome, PendingToolCall, PromptError, TurnPolicy,
 };
@@ -13,7 +13,7 @@ use rig_core::tool::{ToolContext, ToolExecutionError, ToolResult};
 use serde_json::{Value, json};
 
 use crate::turn::FactoryError;
-use crate::turn::provider::{AsyncProvider, Provider, ProviderReply, WireRequest};
+use crate::turn::provider::{AsyncProvider, ProviderReply};
 use crate::turn::reply_source::ReplySource;
 use crate::turn::retry::is_retryable;
 use crate::turn::round_driver::{self, RoundControl};
@@ -105,33 +105,6 @@ impl RunLifecycle for Unrestricted {
     }
 }
 
-struct Blocking<'a>(&'a dyn Provider);
-
-impl AsyncProvider for Blocking<'_> {
-    fn send(
-        &self,
-        request: &WireRequest,
-    ) -> impl Future<Output = Result<ProviderReply, FactoryError>> + Send {
-        std::future::ready(self.0.send(request))
-    }
-}
-
-pub fn run_turn(
-    provider: &dyn Provider,
-    config: &ModelConfig,
-    prompt: &str,
-    tools: &TurnTools,
-) -> Result<TurnOutput, TurnFailure> {
-    block_on(drive_turn(
-        &Blocking(provider),
-        &Unrestricted,
-        &Unrestricted,
-        config,
-        prompt,
-        tools,
-    ))
-}
-
 pub async fn drive_turn<P, A, L>(
     provider: &P,
     authorizer: &A,
@@ -141,9 +114,9 @@ pub async fn drive_turn<P, A, L>(
     tools: &TurnTools,
 ) -> Result<TurnOutput, TurnFailure>
 where
-    P: AsyncProvider,
-    A: ToolAuthorizer,
-    L: RunLifecycle,
+    P: AsyncProvider + Sync,
+    A: ToolAuthorizer + Sync,
+    L: RunLifecycle + Sync,
 {
     let api_key = config
         .api_key
@@ -166,10 +139,12 @@ pub async fn drive_turn_with<P, A, L, W>(
     tools: &TurnTools,
 ) -> Result<TurnOutput<W::Transcript>, TurnFailure>
 where
-    P: ReplySource,
-    A: ToolAuthorizer,
-    L: RunLifecycle,
-    W: TurnWire,
+    P: ReplySource + Sync,
+    A: ToolAuthorizer + Sync,
+    L: RunLifecycle + Sync,
+    W: TurnWire + Sync,
+    W::Transcript: Send,
+    TurnTools: Sync,
 {
     drive_turn_seeded(
         provider,
@@ -181,6 +156,32 @@ where
         W::Transcript::default(),
     )
     .await
+}
+
+pub(crate) async fn drive_turn_with_local<P, A, L, W>(
+    provider: &P,
+    authorizer: &A,
+    lifecycle: &L,
+    wire: &W,
+    prompt: &str,
+    tools: &TurnTools,
+) -> Result<TurnOutput<W::Transcript>, TurnFailure>
+where
+    P: ReplySource,
+    A: ToolAuthorizer,
+    L: RunLifecycle,
+    W: TurnWire,
+{
+    let state = TurnStart {
+        run: AgentRun::new(RigMessage::user(prompt)).max_turns(MAX_STEPS),
+        transcript: W::Transcript::default(),
+        text: String::new(),
+        finish_reason: "stop",
+        steps: 0,
+        step_records: Vec::new(),
+        pending: None,
+    };
+    drive_from_local(provider, authorizer, lifecycle, wire, tools, state).await
 }
 
 pub struct Resume<T> {
@@ -201,9 +202,9 @@ pub async fn resume_turn<P, A, L>(
     resume: Resume<Vec<Message>>,
 ) -> Result<TurnOutput, TurnFailure>
 where
-    P: AsyncProvider,
-    A: ToolAuthorizer,
-    L: RunLifecycle,
+    P: AsyncProvider + Sync,
+    A: ToolAuthorizer + Sync,
+    L: RunLifecycle + Sync,
 {
     let api_key = config
         .api_key
@@ -220,7 +221,7 @@ where
     .await
 }
 
-pub async fn resume_turn_with<P, A, L, W>(
+pub(crate) async fn resume_turn_with_local<P, A, L, W>(
     provider: &P,
     authorizer: &A,
     lifecycle: &L,
@@ -235,6 +236,35 @@ where
     L: RunLifecycle,
     W: TurnWire,
 {
+    let start = resume_start::<W>(prompt, resume)?;
+    drive_from_local(provider, authorizer, lifecycle, wire, tools, start).await
+}
+
+pub async fn resume_turn_with<P, A, L, W>(
+    provider: &P,
+    authorizer: &A,
+    lifecycle: &L,
+    wire: &W,
+    prompt: &str,
+    tools: &TurnTools,
+    resume: Resume<W::Transcript>,
+) -> Result<TurnOutput<W::Transcript>, TurnFailure>
+where
+    P: ReplySource + Sync,
+    A: ToolAuthorizer + Sync,
+    L: RunLifecycle + Sync,
+    W: TurnWire + Sync,
+    W::Transcript: Send,
+    TurnTools: Sync,
+{
+    let start = resume_start::<W>(prompt, resume)?;
+    drive_from(provider, authorizer, lifecycle, wire, tools, start).await
+}
+
+fn resume_start<W: TurnWire>(
+    prompt: &str,
+    resume: Resume<W::Transcript>,
+) -> Result<TurnStart<W::Transcript>, TurnFailure> {
     let parked_error =
         || TurnFailure::Other(FactoryError::new("parked turn has no step to resume"));
     let messages = W::messages(&resume.transcript);
@@ -247,8 +277,6 @@ where
         stop: StopReason::ToolUse,
     };
     let steps = resume.steps;
-    // The parked response is seeded into AgentRun as its first turn, so include
-    // it when setting the remaining budget even though `steps` already counts it.
     let remaining_turns = MAX_STEPS.saturating_sub(steps).saturating_add(1);
     let mut run = AgentRun::new(RigMessage::user(prompt)).max_turns(remaining_turns);
     match run.next_step().map_err(run_error)? {
@@ -262,7 +290,7 @@ where
             return Err(parked_error());
         }
     }
-    let start = TurnStart {
+    Ok(TurnStart {
         run,
         transcript: resume.transcript,
         text: step_text(&parked),
@@ -270,8 +298,7 @@ where
         steps,
         step_records: resume.step_records,
         pending: Some((resume.call_id, resume.decision)),
-    };
-    drive_from(provider, authorizer, lifecycle, wire, tools, start).await
+    })
 }
 
 struct TurnStart<T> {
@@ -296,7 +323,7 @@ where
     state: TurnStart<W::Transcript>,
 }
 
-impl<P, A, L, W> round_driver::RoundDriver for TurnRounds<'_, P, A, L, W>
+impl<P, A, L, W> round_driver::LocalRoundDriver for TurnRounds<'_, P, A, L, W>
 where
     P: ReplySource,
     A: ToolAuthorizer,
@@ -306,10 +333,56 @@ where
     type Output = TurnOutput<W::Transcript>;
     type Error = TurnFailure;
 
+    async fn before_round(&mut self, _index: usize) -> Result<(), Self::Error> {
+        if self.lifecycle.is_cancelled() {
+            Err(cancelled_error())
+        } else {
+            Ok(())
+        }
+    }
+
+    async fn round(&mut self, _index: usize) -> Result<RoundControl<Self::Output>, Self::Error> {
+        drive_turn_round(
+            self.provider,
+            self.authorizer,
+            self.lifecycle,
+            self.wire,
+            self.tools,
+            &mut self.state,
+        )
+        .await
+    }
+}
+
+impl<P, A, L, W> round_driver::RoundDriver for TurnRounds<'_, P, A, L, W>
+where
+    P: ReplySource + Sync,
+    A: ToolAuthorizer + Sync,
+    L: RunLifecycle + Sync,
+    W: TurnWire + Sync,
+    W::Transcript: Send,
+    TurnTools: Sync,
+{
+    type Output = TurnOutput<W::Transcript>;
+    type Error = TurnFailure;
+
+    fn before_round(
+        &mut self,
+        _index: usize,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        async move {
+            if self.lifecycle.is_cancelled() {
+                Err(cancelled_error())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
     fn round(
         &mut self,
         _index: usize,
-    ) -> impl Future<Output = Result<RoundControl<Self::Output>, Self::Error>> {
+    ) -> impl Future<Output = Result<RoundControl<Self::Output>, Self::Error>> + Send {
         drive_turn_round(
             self.provider,
             self.authorizer,
@@ -322,6 +395,38 @@ where
 }
 
 async fn drive_from<P, A, L, W>(
+    provider: &P,
+    authorizer: &A,
+    lifecycle: &L,
+    wire: &W,
+    tools: &TurnTools,
+    state: TurnStart<W::Transcript>,
+) -> Result<TurnOutput<W::Transcript>, TurnFailure>
+where
+    P: ReplySource + Sync,
+    A: ToolAuthorizer + Sync,
+    L: RunLifecycle + Sync,
+    W: TurnWire + Sync,
+    W::Transcript: Send,
+    TurnTools: Sync,
+{
+    let mut rounds = TurnRounds {
+        provider,
+        authorizer,
+        lifecycle,
+        wire,
+        tools,
+        state,
+    };
+    match round_driver::drive(&mut rounds, MAX_STEPS.saturating_mul(2).saturating_add(1)).await? {
+        round_driver::DriveOutcome::Stopped(output) => Ok(output),
+        round_driver::DriveOutcome::LimitReached => Err(TurnFailure::Other(FactoryError::new(
+            "turn round limit reached before completion",
+        ))),
+    }
+}
+
+async fn drive_from_local<P, A, L, W>(
     provider: &P,
     authorizer: &A,
     lifecycle: &L,
@@ -343,13 +448,17 @@ where
         tools,
         state,
     };
-    let result =
-        round_driver::drive(&mut rounds, MAX_STEPS.saturating_mul(2).saturating_add(1)).await?;
-    result.ok_or_else(|| {
-        TurnFailure::Other(FactoryError::new(
+    match round_driver::drive_local(
+        &mut rounds,
+        MAX_STEPS.saturating_mul(2).saturating_add(1),
+    )
+    .await?
+    {
+        round_driver::DriveOutcome::Stopped(output) => Ok(output),
+        round_driver::DriveOutcome::LimitReached => Err(TurnFailure::Other(FactoryError::new(
             "turn round limit reached before completion",
-        ))
-    })
+        ))),
+    }
 }
 
 async fn drive_turn_round<P, A, L, W>(
@@ -368,9 +477,6 @@ where
 {
     match state.run.next_step() {
         Ok(AgentRunStep::CallModel { .. }) => {
-            if lifecycle.is_cancelled() {
-                return Err(cancelled_error());
-            }
             let request = wire
                 .request(&state.transcript, &tools.set)
                 .map_err(TurnFailure::Other)?;
@@ -596,10 +702,12 @@ pub async fn drive_turn_seeded<P, A, L, W>(
     transcript: W::Transcript,
 ) -> Result<TurnOutput<W::Transcript>, TurnFailure>
 where
-    P: ReplySource,
-    A: ToolAuthorizer,
-    L: RunLifecycle,
-    W: TurnWire,
+    P: ReplySource + Sync,
+    A: ToolAuthorizer + Sync,
+    L: RunLifecycle + Sync,
+    W: TurnWire + Sync,
+    W::Transcript: Send,
+    TurnTools: Sync,
 {
     let run = AgentRun::new(RigMessage::user(prompt)).max_turns(MAX_STEPS);
     let text = String::new();

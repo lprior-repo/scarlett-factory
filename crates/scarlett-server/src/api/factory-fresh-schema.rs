@@ -96,6 +96,16 @@ pub async fn ensure_public_schema(
     for table in ["factory_deferred_decisions", "factory_pending_starts"] {
         ensure_claim_generation_column(&mut transaction, table).await?;
     }
+    ensure_manual_run_receipt_columns(&mut transaction).await?;
+    scarlett_runtime::pg::work_item_funding::ensure_schema_in(&mut transaction).await?;
+    scarlett_runtime::run_start::lineage::ensure_schema_in(&mut transaction).await?;
+    scarlett_runtime::pg::factory_attempt_archive::ensure_schema_in(&mut transaction).await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/gitlab-notification-deliveries.sql"))
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/verification-rejections.sql"))
+        .execute(&mut *transaction)
+        .await?;
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
     sqlx::query(
@@ -147,6 +157,28 @@ async fn ensure_claim_generation_column(
             "ALTER TABLE public.{table} ADD COLUMN IF NOT EXISTS claim_generation bigint NOT NULL DEFAULT 0"
         ))
         .execute(&mut **transaction)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn ensure_manual_run_receipt_columns(
+    tx: &mut Transaction<'_, Postgres>,
+) -> Result<(), sqlx::Error> {
+    let installed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_attribute \
+         WHERE attrelid = 'public.factory_pending_starts'::regclass \
+           AND attname IN ('request_fingerprint', 'prepared_response') AND NOT attisdropped",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if installed != 2 {
+        sqlx::query(
+            "ALTER TABLE public.factory_pending_starts \
+             ADD COLUMN IF NOT EXISTS request_fingerprint text, \
+             ADD COLUMN IF NOT EXISTS prepared_response jsonb",
+        )
+        .execute(&mut **tx)
         .await?;
     }
     Ok(())

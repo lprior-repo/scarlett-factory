@@ -19,6 +19,7 @@ pub mod fleet_metrics;
 pub mod fleet_pressure;
 pub mod fleet_workspace;
 pub mod fleet_turn_lease;
+pub mod funding_policy;
 pub mod flow;
 pub mod github;
 pub mod gitlab;

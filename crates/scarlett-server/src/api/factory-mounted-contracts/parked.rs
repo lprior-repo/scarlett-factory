@@ -2,7 +2,7 @@ use super::*;
 use scarlett_runtime::turn::approval_park::{
     ApprovalHub, ParkWait, ParkingApprovalGate, Response as ParkedResponse,
 };
-use scarlett_runtime::turn::controller_turn::{ApprovalDecision, ApprovalGate};
+use scarlett_runtime::turn::controller_turn::{ApprovalDecision, AsyncApprovalGate};
 use std::sync::Arc;
 
 struct Close(Arc<ApprovalHub>);
@@ -46,8 +46,10 @@ async fn parked_calls_wake_once_on_their_bound_thread_and_record_each_decision()
     let _guard = Close(hub.clone());
     let wait = |call: &'static str, tool: &'static str| {
         let hub = hub.clone();
-        tokio::task::spawn_blocking(move || {
-            ParkingApprovalGate::new(hub, SESSION_PARKED, "live-run").decide(call, tool, &json!({}))
+        tokio::spawn(async move {
+            let mut gate = ParkingApprovalGate::new(hub, SESSION_PARKED, "live-run");
+            let args = json!({});
+            gate.decide(call, tool, &args).await
         })
     };
     let publish = wait("publish-call", "publish_patch");
@@ -100,12 +102,10 @@ async fn parked_calls_wake_once_on_their_bound_thread_and_record_each_decision()
     );
     let other_thread = "mounted-parked-other-thread";
     let other_hub = hub.clone();
-    let other_call = tokio::task::spawn_blocking(move || {
-        ParkingApprovalGate::new(other_hub, other_thread, "other-run").decide(
-            "other-call",
-            "other_tool",
-            &json!({}),
-        )
+    let other_call = tokio::spawn(async move {
+        let mut gate = ParkingApprovalGate::new(other_hub, other_thread, "other-run");
+        let args = json!({});
+        gate.decide("other-call", "other_tool", &args).await
     });
     let other = hub.clone();
     let pending = tokio::task::spawn_blocking(move || {
@@ -150,12 +150,10 @@ async fn parked_calls_wake_once_on_their_bound_thread_and_record_each_decision()
 
     let same_call = wait("same-call", "same_thread_tool");
     let other_hub = hub.clone();
-    let same_call_on_other_thread = tokio::task::spawn_blocking(move || {
-        ParkingApprovalGate::new(other_hub, other_thread, "other-run").decide(
-            "same-call",
-            "other_thread_tool",
-            &json!({}),
-        )
+    let same_call_on_other_thread = tokio::spawn(async move {
+        let mut gate = ParkingApprovalGate::new(other_hub, other_thread, "other-run");
+        let args = json!({});
+        gate.decide("same-call", "other_thread_tool", &args).await
     });
     let other = hub.clone();
     let pending = tokio::task::spawn_blocking(move || {

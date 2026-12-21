@@ -14249,24 +14249,37 @@ paths:
       operationId: post_api_workflows_workflowId_observe
   /api/workflows/{workflowId}/resume:
     post:
-      summary: Resume workflow
-      description: Resumes a suspended workflow execution from a specific step
+      summary: Reject unsupported processor resume
+      description: >
+        Only registered code-agent input and output processor workflows are handled here.
+        They do not suspend, so a suspended checkpoint is rejected without mutation or model inference.
+        Imported runs and dynamic workflows are not resumed. Builder and agent approvals and
+        cancellations use separate routes.
       tags:
       - Workflows
       responses:
-        '200':
-          description: Successful response
+        '400':
+          description: Malformed request or invalid replay options
+        '401':
+          description: The local-caller check failed
+        '404':
+          description: Workflow or run not found, or the workflow does not mount this operation
+        '409':
+          description: No resumable processor step, unsupported run state, or foreign run owner
           content:
             application/json:
               schema:
-                $schema: http://json-schema.org/draft-07/schema#
                 type: object
                 properties:
-                  message:
+                  error:
                     type: string
                 required:
-                - message
+                - error
                 additionalProperties: false
+        '413':
+          description: The checkpoint exceeds the replay size limit
+        '500':
+          description: Failed to read the workflow run
       parameters:
       - name: workflowId
         in: path
@@ -185162,8 +185175,11 @@ paths:
   /api/agent-controller/{controllerId}/workspace:
     get:
       summary: Get workspace status
-      description: Returns whether the controller has a workspace configured and whether
-        it is ready.
+      description: >
+        Reports the code controller's workspace binding, not its session checkout.
+        Without a binding, both flags are false. A binding has hasWorkspace true and
+        isReady true only when its absolute non-root sandbox path is a directory or is not
+        yet present. This does not create the sandbox directory or inspect a session checkout.
       tags:
       - AgentController
       responses:
@@ -185183,6 +185199,12 @@ paths:
                 - hasWorkspace
                 - isReady
                 additionalProperties: false
+        '401':
+          description: The local-caller check failed
+        '404':
+          description: Unknown controller
+        '500':
+          description: Unexpected error inspecting the sandbox path
       parameters:
       - name: controllerId
         in: path

@@ -25,7 +25,6 @@ const TURN_LIMIT: Duration = Duration::from_secs(180);
 pub(super) struct Generation {
     pub storage: ProjectReads,
     pub browser: Option<std::sync::Arc<crate::units::browser::Runtime>>,
-    pub readiness: std::sync::Arc<super::super::factory_scarlett_api_stored_extra::Readiness>,
     pub auth: RequestAuth,
     pub judge: StoredJudgeConfig,
     #[cfg(test)]

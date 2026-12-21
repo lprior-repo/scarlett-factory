@@ -281,6 +281,242 @@ async fn oauth_complete_poll_and_credential_delete_validate_inputs_and_scope() -
 }
 
 #[tokio::test]
+async fn oauth_delete_cancels_reserved_start_before_provider_response() -> TestResult {
+    use crate::units::factory_oauth_sessions::{NewLoginReservation, complete_start, reserve};
+
+    let fx = fixture().await?;
+    crate::units::factory_model_credential_readiness::ensure_schema(&fx.pool).await?;
+    let router = catalog_router(&fx);
+    for (scope, marker) in [
+        ("user", "delete-start-user-credential-fixture"),
+        ("org", "delete-start-org-credential-fixture"),
+    ] {
+        let (status, body) = send(
+            &router,
+            Method::PUT,
+            "/web/config/providers/openai/key",
+            Some(json!({"key": marker, "scope": scope})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let expiry = chrono::Utc::now() + chrono::Duration::minutes(5);
+    for (session_id, scope) in [
+        ("late-user-start", None),
+        ("live-org-start", Some("org")),
+    ] {
+        reserve(
+            &fx.pool,
+            NewLoginReservation {
+                session_id,
+                org_id: "local",
+                user_id: "local",
+                provider: "openai",
+                kind: "device-code",
+                credential_scope: scope,
+                expires_at: expiry,
+            },
+        )
+        .await?;
+    }
+    reserve(
+        &fx.pool,
+        NewLoginReservation {
+            session_id: "failed-start",
+            org_id: "local",
+            user_id: "local",
+            provider: "openai",
+            kind: "device-code",
+            credential_scope: None,
+            expires_at: expiry,
+        },
+    )
+    .await?;
+
+    let (status, body) = send(
+        &router,
+        Method::DELETE,
+        "/web/config/providers/openai/oauth?scope=user",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    crate::units::factory_oauth_sessions::fail_start(&fx.pool, "failed-start").await?;
+    let failed_row: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM oauth_login_sessions WHERE session_id = 'failed-start'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(failed_row, 0);
+
+    let provider_response = json!({"device_code": "late-provider-response"});
+    assert!(
+        !complete_start(
+            &fx.pool,
+            "late-user-start",
+            &provider_response,
+            expiry,
+            None,
+        )
+        .await?,
+        "a provider response arriving after deletion must not revive its reservation"
+    );
+    assert!(complete_start(
+        &fx.pool,
+        "live-org-start",
+        &provider_response,
+        expiry,
+        None,
+    )
+    .await?);
+    assert!(
+        !complete_start(
+            &fx.pool,
+            "live-org-start",
+            &json!({"device_code": "stale-provider-response"}),
+            expiry,
+            None,
+        )
+        .await?,
+        "provider completion must be accepted only once for a live reservation"
+    );
+
+    let sessions: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT session_id, credential_scope FROM oauth_login_sessions
+         WHERE org_id = 'local' AND provider = 'openai' ORDER BY session_id",
+    )
+    .fetch_all(&fx.pool)
+    .await?;
+    assert_eq!(sessions, [("live-org-start".to_owned(), Some("org".to_owned()))]);
+    let credentials: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT user_id FROM model_provider_credentials
+         WHERE org_id = 'local' AND provider = 'openai-codex' ORDER BY user_id NULLS FIRST",
+    )
+    .fetch_all(&fx.pool)
+    .await?;
+    assert_eq!(credentials, [None]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn oauth_delete_cancels_only_matching_sessions_and_blocks_late_completion() -> TestResult {
+    use crate::units::factory_model_credential_write::{Tenant, finish_oauth};
+    use crate::units::factory_oauth_sessions::{Owner, claim};
+
+    let fx = fixture().await?;
+    let router = catalog_router(&fx);
+    for scope in ["user", "org"] {
+        let (status, body) = send(
+            &router,
+            Method::PUT,
+            "/web/config/providers/openai/key",
+            Some(json!({"key": "disposable-fixture-only", "scope": scope})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    sqlx::query(
+        "INSERT INTO oauth_login_sessions
+         (session_id, org_id, user_id, provider, kind, credential_scope, pending, expires_at, created_at)
+         SELECT id, org_id, user_id, provider, 'device-code', scope, '{}'::jsonb,
+                now() + interval '5 minutes', now()
+         FROM (VALUES ('claimed', 'local', 'local', 'openai', NULL),
+                      ('canonical', 'local', 'local', 'openai-codex', 'user'),
+                      ('org', 'local', 'another-user', 'openai', 'org'),
+                      ('other-user', 'local', 'another-user', 'openai', NULL),
+                      ('other-org', 'other-org', 'local', 'openai', NULL),
+                      ('other-provider', 'local', 'local', 'anthropic', NULL))
+         AS sessions(id, org_id, user_id, provider, scope)",
+    )
+    .execute(&fx.pool)
+    .await?;
+    let claimed = claim(
+        &fx.pool,
+        "claimed",
+        Owner {
+            org_id: "local",
+            user_id: "local",
+            provider: "openai",
+            kind: "device-code",
+        },
+        chrono::Utc::now(),
+    )
+    .await?
+    .ok_or("fixture device poll must claim the session before deletion")?;
+    let session_ids = || {
+        sqlx::query_scalar::<_, String>("SELECT session_id FROM oauth_login_sessions ORDER BY 1")
+            .fetch_all(&fx.pool)
+    };
+
+    let delete_user = "/web/config/providers/openai-codex/oauth?scope=user";
+    sqlx::query(
+        "CREATE TABLE fixture_credential_delete_guard
+         (credential_id UUID REFERENCES model_provider_credentials(id))",
+    )
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO fixture_credential_delete_guard
+         SELECT id FROM model_provider_credentials
+         WHERE org_id = 'local' AND user_id = 'local' AND provider = 'openai-codex'",
+    )
+    .execute(&fx.pool)
+    .await?;
+    let (status, body) = send(&router, Method::DELETE, delete_user, None).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(
+        session_ids().await?,
+        ["canonical", "claimed", "org", "other-org", "other-provider", "other-user"]
+    );
+    sqlx::query("DROP TABLE fixture_credential_delete_guard")
+        .execute(&fx.pool)
+        .await?;
+
+    let (status, body) = send(&router, Method::DELETE, delete_user, None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(session_ids().await?, ["org", "other-org", "other-provider", "other-user"]);
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
+    let credential = json!({"type": "oauth", "access": "disposable-fixture-only"});
+    let tenant = Tenant {
+        org_id: &claimed.org_id,
+        user_id: Some(&claimed.user_id),
+    };
+    assert!(
+        !finish_oauth(
+            &fx.pool,
+            &storage.sandbox_env_key,
+            tenant,
+            "openai-codex",
+            "claimed",
+            &credential,
+        )
+        .await?
+    );
+    let credential_scopes = || {
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT user_id FROM model_provider_credentials
+             WHERE org_id = 'local' AND provider = 'openai-codex'",
+        )
+        .fetch_all(&fx.pool)
+    };
+    assert_eq!(credential_scopes().await?, [None]);
+
+    let (status, body) = send(
+        &router,
+        Method::DELETE,
+        "/web/config/providers/openai/oauth?scope=org",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(session_ids().await?, ["other-org", "other-provider", "other-user"]);
+    assert!(credential_scopes().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn custom_provider_check_rejects_query_url_before_any_connection_attempt() -> TestResult {
     let fx = fixture().await?;
     let router = catalog_router(&fx);

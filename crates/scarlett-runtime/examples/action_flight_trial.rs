@@ -9,9 +9,11 @@
 
 use std::error::Error;
 use std::io;
-use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
+
+#[path = "trial_safety.rs"]
+mod trial_safety;
 
 use scarlett_runtime::artifacts::ArtifactStore;
 use scarlett_runtime::artifacts::action_key::{ActionIdentity, ActionInputs};
@@ -79,20 +81,12 @@ async fn main() -> TrialResult<()> {
 }
 
 fn disposable_database_options() -> TrialResult<PgConnectOptions> {
-    if std::env::var("SCARLETT_ACTION_FLIGHT_TRIAL_DISPOSABLE_DB").as_deref() != Ok("yes") {
-        return Err(io::Error::other(
-            "refusing to run without SCARLETT_ACTION_FLIGHT_TRIAL_DISPOSABLE_DB=yes and SCARLETT_ACTION_FLIGHT_TRIAL_DATABASE_URL",
-        )
-        .into());
-    }
-    let url = std::env::var("SCARLETT_ACTION_FLIGHT_TRIAL_DATABASE_URL")?;
-    if url.trim().is_empty() {
-        return Err(io::Error::other(
-            "SCARLETT_ACTION_FLIGHT_TRIAL_DATABASE_URL must name an admin database on a disposable PostgreSQL cluster",
-        )
-        .into());
-    }
-    Ok(PgConnectOptions::from_str(&url)?)
+    trial_safety::disposable_database_options(
+        std::env::var("SCARLETT_ACTION_FLIGHT_TRIAL_DISPOSABLE_DB").ok(),
+        std::env::var("SCARLETT_ACTION_FLIGHT_TRIAL_DATABASE_URL").ok(),
+        "SCARLETT_ACTION_FLIGHT_TRIAL_DISPOSABLE_DB",
+        "SCARLETT_ACTION_FLIGHT_TRIAL_DATABASE_URL",
+    )
 }
 
 async fn run_in_private_database(options: PgConnectOptions, schema: &str) -> TrialResult<()> {

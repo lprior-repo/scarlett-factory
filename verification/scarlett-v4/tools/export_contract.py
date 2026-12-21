@@ -1,4 +1,5 @@
 """Export the per-operation HTTP contract (YAML) and its Markdown appendix."""
+import argparse
 import collections
 import json
 from pathlib import Path
@@ -8,14 +9,16 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 HTTP = ROOT / "http"
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--output-dir", type=Path, default=HTTP)
+output_dir = parser.parse_args().output_dir
 T = json.load(open(HTTP / "ops_table.json"))
-ops, parent, findings = T["ops"], T["parent"], T["findings"]
+ops, parent = T["ops"], T["parent"]
 NEW = "42db5275b5b7662dad856f82d5b56b9e70ce7832"
-GH = f"historical-source://external-archive/blob/{NEW}/"
+GH = f"historical-revision://{NEW}/"
 natural_nodes = {o["node"] for o in ops if o["creates"] and o["idem"] == "natural_key" and o["node"] != "/"}
-mixed = set(findings.get("mixed_create_dedupe", []))
-pub_mut = set(findings["public_mutation"])
-no_cascade = set(findings["delete_without_cascade"])
+pub_mut = {o["id"] for o in ops if o["mutates"] and o["gate"] == "public" and o["contract_gate"] == "local"}
+no_cascade = {"delete_web_config_providers_provider_oauth"}
 
 policy = runpy.run_path(str(HTTP / "run_controls.py"))
 operation_ids, model_members = policy["model_membership"](ROOT / "ScarlettHTTP.tla", HTTP / "families.json")
@@ -65,8 +68,6 @@ def gaps(o):
                  "key takes effect again. Keep the key's result durably (IMP-015).")
     if o["id"] in no_cascade:
         g.append("Deletes a resource while dependent records (pending OAuth flows) survive. Cancel them in the same transaction or reject the delete (IMP-013).")
-    if o["creates"] and o["node"] in mixed and o["idem"] != "natural_key":
-        g.append("Creates a resource that other endpoints deduplicate by natural key. Enforce the same key (upsert or 409).")
     if o["avail"] == "retired":
         pass  # retired in 1f953cc9 and no longer routed: matches the contract
     return g
@@ -77,6 +78,34 @@ NOTE_FIX = {
     "get_well_known_oauth_protected_resource":
         "Returns 404 unless protection is configured. The router still applies the local-caller gate to this path.",
 }
+CURRENT_CONTRACT = {
+    "get_api_agent_controller_controllerId_workspace": {
+        "postconditions": [
+            "Returns hasWorkspace and isReady",
+            "No factory workspace binding returns false for both",
+            "A binding returns hasWorkspace as true and isReady only when its absolute non-root sandbox path is a directory or does not yet exist",
+            "The sandbox directory and session checkouts are not created",
+            "No state changes",
+        ],
+        "notes": "This is controller workspace binding readiness, not session checkout readiness. An invalid or obstructed sandbox path is not ready; unexpected inspection errors return 500.",
+    },
+    "post_api_workflows_workflowId_resume": {
+        "mutates": False,
+        "effects": ["none"],
+        "preconditions": [
+            "Loopback gate passes",
+            "A registered code-agent input or output processor workflow and runId are supplied",
+        ],
+        "postconditions": [
+            "Native processors cannot suspend or resume",
+            "A suspended checkpoint is rejected with 409 without mutation or model inference",
+            "Unknown runs return 404",
+            "Native runs in other states and imported or foreign runs under a registered workflow return 409",
+        ],
+        "notes": "Dynamic workflows are not mounted for resume. Builder and agent approvals and cancellations use separate routes. The shipped HTTP model retains the baseline action classification and does not verify this refusal contract.",
+    },
+}
+
 import glob as _g
 AUDIT = {}
 for _f in sorted(_g.glob(str(ROOT / "checks/http/audit/audit-*.yaml"))):
@@ -104,9 +133,10 @@ for o in ops:
         "model_properties": properties(o), "model_families": fam_of[o["id"]], "gaps": gaps(o),
         "as_built_schema_ddl": o["built_ddl"], "audit": AUDIT.get(o["id"]),
     })
+    contract[-1].update(CURRENT_CONTRACT.get(o["id"], {}))
 yaml.Dumper.ignore_aliases = lambda *a: True
 live_operations = sum(c["availability"] != "retired" for c in contract)
-with open(HTTP / "Endpoint-contract.yaml", "w") as fh:
+with open(output_dir / "Endpoint-contract.yaml", "w") as fh:
     yaml.dump({"format_version": "4.0", "implementation_baseline": NEW,
                "operations": len(contract), "live_openapi_operations": live_operations,
                "retired_operations": len(contract) - live_operations,
@@ -157,12 +187,18 @@ for a, cs in groups.items():
           f"effects {', '.join(c['effects'])}" + (f" · errors {', '.join(map(str, c['errors']))}" if c["errors"] else ""))
         w(f"- **Requires** {'; '.join(c['preconditions'])}")
         w(f"- **Ensures** {'; '.join(c['postconditions'])}")
-        w(f"- **Checked by** {', '.join(c['model_properties'])} in families {', '.join(map(str, c['model_families']))}")
+        family_list = ", ".join(map(str, c["model_families"]))
+        properties_list = ", ".join(c["model_properties"])
+        if "mutates" in CURRENT_CONTRACT.get(c["id"], {}):
+            family_label = "family" if len(c["model_families"]) == 1 else "families"
+            w(f"- **Baseline model checks** {properties_list} in {family_label} {family_list}")
+        else:
+            w(f"- **Checked by** {properties_list} in families {family_list}")
         w(f"- **Handler** {hl} ({c['classification_confidence']} confidence)" + (f" · {c['notes']}" if c["notes"] else ""))
         for g in c["gaps"]:
             w(f"- **Gap** {g}")
         w("")
-open(HTTP / "appendix_operations.md", "w").write("\n".join(md))
+open(output_dir / "appendix_operations.md", "w").write("\n".join(md))
 print("operations", len(contract), "with gaps", sum(1 for c in contract if c["gaps"]), "areas", len(groups),
       "lines", len(md))
 print("gap kinds", collections.Counter(g.split('.')[0] for c in contract for g in c["gaps"]))

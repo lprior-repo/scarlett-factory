@@ -1,5 +1,5 @@
 use super::super::{
-    factory_scarlett_api_stored_extra as store, factory_scarlett_api_workflows::dynamic::Services,
+    factory_scarlett_api_workflows::dynamic::Services,
     factory_workflow_dynamic_invoke as invoke, factory_workflow_live_catalog as catalog,
 };
 use serde::{Deserialize, Serialize};
@@ -270,9 +270,6 @@ impl Engine<'_> {
     }
     async fn existing(&self, id: &str) -> Result<Option<Value>, RuntimeError> {
         let pool = &self.services.storage.pool;
-        store::ensure_tables(pool, &self.services.readiness)
-            .await
-            .map_err(|e| RuntimeError::Store(e.to_string()))?;
         catalog::get_active(pool, id)
             .await
             .map_err(|e| RuntimeError::Store(e.to_string()))
@@ -329,7 +326,6 @@ impl Engine<'_> {
         }
         let result = invoke::invoke_tool(
             self.services.storage,
-            self.services.readiness.clone(),
             "save-workflow",
             &definition,
             self.services.headers,
