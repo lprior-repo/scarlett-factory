@@ -320,7 +320,7 @@ impl FundingPolicy {
                 return Err(FundingPolicyError::InvalidAmount);
             }
             if raw_entry.retry_policy.generation_cap == 0
-                || raw_entry.retry_policy.reservation_microusd == 0
+                || raw_entry.retry_policy.reservation_microusd < raw_entry.per_call_max_microusd
                 || raw_entry.retry_policy.reservation_microusd > raw_entry.limit_microusd
                 || raw_entry.retry_policy.retry_delay_ms > MAX_RETRY_DELAY_MS
             {
@@ -520,6 +520,20 @@ mod tests {
         assert!(matches!(
             FundingPolicy::from_json(unbounded.as_bytes()),
             Err(FundingPolicyError::InvalidAmount)
+        ));
+    }
+
+    #[test]
+    fn retry_reservation_cannot_be_less_than_per_call_maximum() {
+        let at_call_maximum =
+            VALID.replace("\"reservationMicrousd\":2000000", "\"reservationMicrousd\":1000000");
+        assert!(FundingPolicy::from_json(at_call_maximum.as_bytes()).is_ok());
+
+        let insufficient_retry_grant =
+            VALID.replace("\"reservationMicrousd\":2000000", "\"reservationMicrousd\":999999");
+        assert!(matches!(
+            FundingPolicy::from_json(insufficient_retry_grant.as_bytes()),
+            Err(FundingPolicyError::InvalidRetryPolicy)
         ));
     }
 }

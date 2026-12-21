@@ -44,7 +44,8 @@ fn policy(generation_cap: u32, reservation_microusd: u64) -> FundingPolicy {
 fn policy_for_item(work_item_id: &str, generation_cap: u32, reservation_microusd: u64) -> FundingPolicy {
     FundingPolicy::from_json(
         format!(
-            r#"{{"entries":[{{"logicalTurnId":"{TURN}","providerFundingScope":"{SCOPE}","provider":"provider","model":"model","credentialScope":"user","orgId":"{ORG}","projectId":"{PROJECT}","workItemId":"{work_item_id}","limitMicrousd":200,"perCallMaxMicrousd":100,"retryPolicy":{{"generationCap":{generation_cap},"reservationMicrousd":{reservation_microusd},"retryDelayMs":{RETRY_DELAY_MS}}}}}]}}"#
+            r#"{{"entries":[{{"logicalTurnId":"{TURN}","providerFundingScope":"{SCOPE}","provider":"provider","model":"model","credentialScope":"user","orgId":"{ORG}","projectId":"{PROJECT}","workItemId":"{work_item_id}","limitMicrousd":200,"perCallMaxMicrousd":{},"retryPolicy":{{"generationCap":{generation_cap},"reservationMicrousd":{reservation_microusd},"retryDelayMs":{RETRY_DELAY_MS}}}}}]}}"#,
+            reservation_microusd.min(100)
         )
         .as_bytes(),
     )
@@ -773,7 +774,7 @@ async fn moved_parent_archives_and_queues_only_a_funded_successor() -> TestResul
     factory_schema::with_factory_pool("attemptarchive", |pool, _| async move {
         schema_setup(&pool).await?;
         let identity = setup_attempt(&pool, &uuid(801), 200, 100).await?;
-        let authorization = policy(3, 60).authorize_retry(TURN, SCOPE)?;
+        let authorization = policy(3, 100).authorize_retry(TURN, SCOPE)?;
         let outcome = retire(&pool, identity.clone(), &authorization, 10_000).await?;
         let RetirementOutcome::Queued { successor, available_at_ms } = outcome else {
             return Err("funded moved parent was not queued".into());
@@ -810,7 +811,7 @@ async fn moved_parent_archives_and_queues_only_a_funded_successor() -> TestResul
         .bind(&identity.pending_start_id)
         .fetch_one(&mut *tx)
         .await?;
-        assert_eq!(reservations, ("reserved".into(), 60, OWNER.into()));
+        assert_eq!(reservations, ("reserved".into(), 100, OWNER.into()));
         tx.rollback().await?;
         Ok(())
     })
@@ -824,7 +825,7 @@ async fn unresolved_provider_usage_prevents_archive_and_keeps_attempt_leased() -
         schema_setup(&pool).await?;
         let identity = setup_attempt(&pool, &uuid(804), 200, 100).await?;
         reserve_next_call(&pool, &identity, 20, "provider", "model", SCOPE).await?;
-        let authorization = policy(3, 60).authorize_retry(TURN, SCOPE)?;
+        let authorization = policy(3, 100).authorize_retry(TURN, SCOPE)?;
         let mut tx = pool.begin().await?;
         let result = retire_moved_parent_attempt(
             &mut tx,
@@ -856,7 +857,7 @@ async fn unchanged_parent_does_not_retire_or_archive_the_attempt() -> TestResult
     factory_schema::with_factory_pool("archiveunchanged", |pool, _| async move {
         schema_setup(&pool).await?;
         let identity = setup_attempt(&pool, &uuid(805), 200, 100).await?;
-        let authorization = policy(3, 60).authorize_retry(TURN, SCOPE)?;
+        let authorization = policy(3, 100).authorize_retry(TURN, SCOPE)?;
         let input = retirement(identity.clone(), OLD_PARENT.to_owned(), 50_000);
         let mut tx = pool.begin().await?;
         let outcome = retire_moved_parent_attempt(&mut tx, input, &authorization).await?;
@@ -885,7 +886,7 @@ async fn generation_cap_archives_a_terminal_reason_without_queueing() -> TestRes
     factory_schema::with_factory_pool("archivegeneration", |pool, _| async move {
         schema_setup(&pool).await?;
         let identity = setup_attempt(&pool, &uuid(802), 200, 100).await?;
-        let authorization = policy(1, 60).authorize_retry(TURN, SCOPE)?;
+        let authorization = policy(1, 100).authorize_retry(TURN, SCOPE)?;
         let outcome = retire(&pool, identity.clone(), &authorization, 20_000).await?;
         assert_eq!(outcome, RetirementOutcome::Exhausted { reason: ExhaustionReason::GenerationExhausted });
         let row: (String, Option<String>) = sqlx::query_as(
@@ -916,7 +917,7 @@ async fn insufficient_successor_budget_rolls_back_lineage_before_terminal_archiv
         let identity = setup_attempt(&pool, &uuid(803), 80, 80).await?;
         let ticket = reserve_next_call(&pool, &identity, 40, "provider", "model", SCOPE).await?;
         settle_call(&pool, &ticket.ticket_id, 30).await?;
-        let authorization = policy(3, 60).authorize_retry(TURN, SCOPE)?;
+        let authorization = policy(3, 100).authorize_retry(TURN, SCOPE)?;
         let outcome = retire(&pool, identity.clone(), &authorization, 30_000).await?;
         assert_eq!(outcome, RetirementOutcome::Exhausted { reason: ExhaustionReason::BudgetExhausted });
         let ledger: (i64, i64) = sqlx::query_as(

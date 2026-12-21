@@ -338,7 +338,7 @@ fn spawn_settlements<DE, H>(
         let effects = decision_effects.clone();
         let ledger_for_task = ledger.clone();
         let pool = pool.clone();
-        spawn_guarded(in_flight, &ledger_for_task, slot, wake, async move {
+        spawn_guarded(in_flight, &ledger_for_task, slot, wake, Box::pin(async move {
             let Some(owner_id) = claim_token.as_deref() else {
                 return false;
             };
@@ -360,7 +360,7 @@ fn spawn_settlements<DE, H>(
                 }
             };
             worked
-        });
+        }));
     }
     for row in claims.pending_starts {
         let Some(lease_owner) = row.lease_owner.clone() else {
@@ -383,7 +383,7 @@ fn spawn_settlements<DE, H>(
             pool: pool.clone(),
             owner_id: lease_owner.clone(),
         };
-        spawn_guarded(in_flight, &ledger, Slot::Run, &wake, async move {
+        spawn_guarded(in_flight, &ledger, Slot::Run, &wake, Box::pin(async move {
             if record.message.is_none() {
                 let completed = pending_store.complete_claim(&record).await.unwrap_or(false);
                 if completed {
@@ -395,10 +395,10 @@ fn spawn_settlements<DE, H>(
                 return false;
             };
             let outcome = while_pending(
-                handler.run(record.clone(), &lease_owner),
+                Box::pin(handler.run(record.clone(), &lease_owner)),
                 Duration::from_millis((LEASE_MS / 3) as u64),
                 expires,
-                || async {
+                || Box::pin(async {
                     let Some(until_ms) = SystemClock::now_ms().checked_add(LEASE_MS) else {
                         return Renewal::Lost;
                     };
@@ -414,7 +414,7 @@ fn spawn_settlements<DE, H>(
                             Renewal::Transient
                         }
                     }
-                },
+                }),
             )
             .await;
             let worked = match outcome {
@@ -455,7 +455,7 @@ fn spawn_settlements<DE, H>(
                 None => false,
             };
             worked
-        });
+        }));
     }
 }
 
