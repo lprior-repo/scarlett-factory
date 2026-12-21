@@ -29,11 +29,11 @@ runs_under_vocabulary:
   example_binary: A standalone example. Not wired into tests or CI.
 
 summary:
-  milestones: {done: 0, partial: 6, not_started: 3}
+  milestones: {done: 0, partial: 7, not_started: 2}
   acceptance_cases: {covered: 9, partial: 11, missing: 0}
   estimate: >-
     About half of the single-host verified loop (M0 to M4 plus A01 to A20) and about a third of
-    the full specification. Distributed execution, measured performance and self-improvement
+    the full specification. Cross-host execution, measured performance and self-improvement
     have not started. These percentages are reviewer judgement, not a computed metric.
   headline_risks:
     - IMP-001
@@ -134,22 +134,25 @@ milestones:
     estimate_percent: 25
     evidence:
       - {kind: code, ref: crates/scarlett-runtime/src/artifacts.rs, note: "BLAKE3 store, re-hash on read, atomic publish and quarantine."}
-      - {kind: code, ref: crates/scarlett-runtime/src/artifacts/flight.rs, note: "PostgreSQL action-key claims use fenced generations; bounded stable subscriber identities cancel independently, and published artifacts require a matching scoped access grant authorized by a store-pinned caller key."}
-      - {kind: test, file: crates/scarlett-runtime/src/artifacts/flight.rs, name: cancelling_unknown_subscriber_does_not_create_action_row}
-      - {kind: test, file: crates/scarlett-runtime/src/artifacts/flight.rs, name: cancelling_one_subscriber_preserves_shared_work_and_other_subscribers}
-      - {kind: test, file: crates/scarlett-runtime/src/artifacts/flight.rs, name: lost_leader_lease_is_reclaimed_and_old_generation_is_fenced}
-      - {kind: test, file: crates/scarlett-runtime/src/artifacts/flight.rs, name: concurrent_subscriber_admission_is_serialized_at_limit}
-      - {kind: code, ref: crates/scarlett-runtime/examples/action_flight_trial.rs, note: "Disposable PostgreSQL trial exercises authorized artifact access, subscriber independence across producer loss, and stale-generation fencing."}
+      - {kind: commit, ref: e77a2550a, note: "Updated crates/scarlett-runtime/src/artifacts/flight.rs: PostgreSQL action-key claims use fenced generations; bounded stable subscriber identities cancel independently, and published artifacts require a matching scoped access grant authorized by a store-pinned caller key."}
+      - {kind: commit, ref: adb937750, note: "Updated crates/scarlett-runtime/src/artifacts/flight.rs with tests cancelling_unknown_subscriber_does_not_create_action_row, cancelling_one_subscriber_preserves_shared_work_and_other_subscribers, lost_leader_lease_is_reclaimed_and_old_generation_is_fenced, and concurrent_subscriber_admission_is_serialized_at_limit; added crates/scarlett-runtime/examples/action_flight_trial.rs, a disposable PostgreSQL trial exercising authorized artifact access, subscriber independence across producer loss, and stale-generation fencing."}
       - {kind: test, file: crates/scarlett-runtime/src/sandbox/compiler_image.rs, name: target_cache_only_reuses_verified_successful_builds}
     remaining:
       - Per-host source mirror and private source overlays.
       - Versioned canonical tree encoding and per-access authorization from the BLAKE3 object contract.
   M6:
-    status: not_started
-    estimate_percent: 0
+    status: partial
+    estimate_percent: 15
     evidence:
-      - {kind: code, ref: crates/scarlett-core/examples/local_worker_trial.rs, note: "Single-host rehearsal only. It states it does not measure durable dispatch."}
-    remaining: ["Cross-host leases, transport, locality hints and the hardware matrix."]
+      - {kind: commit, ref: 7dfddbeca, note: "Introduced crates/scarlett-runtime/src/pg/fleet/ledger.rs: durable PostgreSQL reservations with generations and lease-fenced promotion, renewal, release and recovery."}
+      - {kind: commit, ref: 628826b87, note: "Added the bounded host selector in crates/scarlett-core/src/contracts/factory_dispatch_policy/placement.rs; locality test locality_is_used_only_when_saved_time_exceeds_added_queue_delay checks the saved-time versus extra-queue threshold, and rejects_each_host_that_fails_eligibility_capability_privacy_or_capacity checks constraints."}
+      - {kind: commit, ref: 939cb2b73, note: "Added crates/scarlett-server/src/bin/worker-gateway.rs and worker_gateway/access.rs: bounded mutual-TLS gateway, certificate-bound grants and scoped artifact access. Integration test worker_gateway_requires_verified_identity_and_live_fenced_reservation covers certificate identity and live reservation fencing."}
+      - {kind: commit, ref: d6421b093, note: "Added reservation-to-preparation ordering coverage in crates/scarlett-server/src/api/factory-fleet-turn-tests.rs, test preparation_runs_after_reservation_and_before_provider_with_terminal_cleanup."}
+      - {kind: commit, ref: a09e70d32, note: "Added worker-stage client in crates/scarlett-server/src/bin/worker-stage.rs and worker_stage/transport.rs. It authenticates over mutual TLS, checks the live grant, reservation identity, lease and BLAKE3 digest, then stages authorized input without clobbering an existing output; this is input staging only, not worker execution."}
+      - {kind: code, ref: crates/scarlett-core/examples/local_worker_trial.rs, note: "Baseline rehearsal is explicitly single-host and does not measure durable dispatch."}
+    remaining:
+      - No end-to-end execution connects durable reservation, host placement, gateway delivery and a worker running on a distinct host; the a09e70d32 client stages verified inputs but does not execute work.
+      - No fixed or scaled hardware matrix or cross-host throughput, cost and latency measurements.
   M7:
     status: not_started
     estimate_percent: 0
@@ -189,10 +192,8 @@ requirements:
     remaining: No work-item ledger, per-call ticket, unknown-bill hold or settlement (IMP-005).
   CACHE-001:
     status: partial
-    implemented: Compiler and target caches use locked single producers with verified reuse. The PostgreSQL action-flight ledger provides stable subscriber fan-out, independent cancellation, immutable result publication, and generation-fenced producer recovery.
-    evidence:
-      - {kind: test, file: crates/scarlett-runtime/src/artifacts/flight.rs, name: cancelling_one_subscriber_preserves_shared_work_and_other_subscribers}
-      - {kind: test, file: crates/scarlett-runtime/src/artifacts/flight.rs, name: lost_leader_lease_is_reclaimed_and_old_generation_is_fenced}
+    implemented: >-
+      Compiler and target caches use locked single producers with verified reuse. The PostgreSQL action-flight ledger provides stable subscriber fan-out, independent cancellation, immutable result publication, and generation-fenced producer recovery. Evidence includes the tests cancelling_one_subscriber_preserves_shared_work_and_other_subscribers and lost_leader_lease_is_reclaimed_and_old_generation_is_fenced in crates/scarlett-runtime/src/artifacts/flight.rs.
     remaining: No cross-tenant client isolation test.
   TURN-001:
     status: partial
