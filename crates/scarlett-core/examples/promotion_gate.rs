@@ -629,6 +629,8 @@ fn compare_dispatch(baseline: &Value, shadow: &Value) -> Result<Value, String> {
             || !base["command_wait_ms"].is_object()
             || base["batch_virtual_ms"] != candidate["batch_virtual_ms"]
             || !base["batch_virtual_ms"].is_object()
+            || base["shadow_scheduler_comparison"] != candidate["shadow_scheduler_comparison"]
+            || !base["shadow_scheduler_comparison"].is_object()
         {
             return Err(format!(
                 "tier {agents} dispatch counters or deterministic measurements differ"
@@ -719,6 +721,15 @@ fn validate_dispatch_correctness(report: &Value, grants: u64, agents: u64) -> Re
     let eq = report
         .get("decision_equivalence")
         .ok_or_else(|| format!("tier {agents} lacks decision equivalence"))?;
+    let shadow = report
+        .get("shadow_scheduler_comparison")
+        .ok_or_else(|| format!("tier {agents} lacks shadow scheduler comparison"))?;
+    if required_u64(shadow, "samples")? < 400
+        || required_u64(shadow, "mismatches")? != 0
+        || shadow["matches"].as_bool() != Some(true)
+    {
+        return Err(format!("tier {agents} shadow scheduler comparison failed or is incomplete"));
+    }
     if required_u64(eq, "settlement_replays")? != grants
         || required_u64(eq, "lane_recompute_mismatches")? != 0
         || required_u64(eq, "stage_lane_mismatches")? != 0
@@ -929,6 +940,53 @@ fn compare_cohorts(baseline: &Value, shadow: &Value) -> Result<Value, String> {
     Ok(
         json!({"integrations_per_hour": {"baseline": base_rate, "shadow": shadow_rate}, "cost_usd": {"baseline": base_cost, "shadow": shadow_cost}, "uncached_tokens": {"baseline": base_tokens, "shadow": shadow_tokens}, "unknown_usage": 0}),
     )
+}
+
+#[cfg(test)]
+mod shadow_scheduler_gate_tests {
+    use super::*;
+
+    #[test]
+    fn dispatch_correctness_requires_shadow_comparison_evidence() {
+        let report = json!({
+            "decision_equivalence": {
+                "settlement_replays": 1,
+                "lane_recompute_mismatches": 0,
+                "stage_lane_mismatches": 0,
+                "settlement_replay_mismatches": 0
+            }
+        });
+        assert!(validate_dispatch_correctness(&report, 1, 1).is_err());
+
+        let valid = json!({
+            "decision_equivalence": {
+                "settlement_replays": 1,
+                "lane_recompute_mismatches": 0,
+                "stage_lane_mismatches": 0,
+                "settlement_replay_mismatches": 0
+            },
+            "shadow_scheduler_comparison": {
+                "samples": 400,
+                "mismatches": 0,
+                "matches": true
+            }
+        });
+        assert!(validate_dispatch_correctness(&valid, 1, 1).is_ok());
+
+        let mut too_few = valid.clone();
+        too_few["shadow_scheduler_comparison"]["samples"] = json!(399);
+        assert!(validate_dispatch_correctness(&too_few, 1, 1).is_err());
+
+        let failed = json!({
+            "decision_equivalence": valid["decision_equivalence"].clone(),
+            "shadow_scheduler_comparison": {
+                "samples": 400,
+                "mismatches": 1,
+                "matches": false
+            }
+        });
+        assert!(validate_dispatch_correctness(&failed, 1, 1).is_err());
+    }
 }
 
 #[cfg(test)]

@@ -18,6 +18,7 @@ pub mod factory_dispatch_owed;
 pub mod factory_dispatch_policy;
 pub mod factory_dispatch_settle;
 pub mod factory_dispatch_wake;
+pub mod factory_dispatch_shadow;
 pub mod factory_phase_outcomes;
 pub mod github_pull_request_projection;
 
