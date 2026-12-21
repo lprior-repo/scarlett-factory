@@ -21,6 +21,9 @@ use super::{
 
 const PROTECTED_ID_PREFIX: &str = "scarlett-queue:";
 
+#[path = "factory-fleet-turn-tests.rs"]
+mod fleet;
+
 fn fixture_runtime(storage: &ProjectReads, model_configured: bool) -> TurnRuntime {
     let (provider_url, model) = if model_configured {
         ("http://127.0.0.1:9/v1", "openai/synthetic-turn-model")
@@ -29,6 +32,8 @@ fn fixture_runtime(storage: &ProjectReads, model_configured: bool) -> TurnRuntim
     };
     TurnRuntime {
         pool: storage.pool.clone(),
+        fleet_config: None,
+        pressure_monitors: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         provider_url: provider_url.to_owned(),
         api_key: "synthetic-turn-key".to_owned(),
         model: model.to_owned(),
@@ -295,7 +300,7 @@ async fn reserved_bindings_are_refused_before_resume_and_after_resolution()
     };
     assert_eq!(
         runtime
-            .ready_for_binding(&registry, &storage, &binding)
+            .ready_for_binding(&registry, &storage, &binding, None)
             .await
             .unwrap_err(),
         TurnReadinessError::ThreadReserved
@@ -309,7 +314,7 @@ async fn reserved_bindings_are_refused_before_resume_and_after_resolution()
     };
     assert_eq!(
         runtime
-            .ready_for_binding(&registry, &storage, &binding)
+            .ready_for_binding(&registry, &storage, &binding, None)
             .await
             .unwrap_err(),
         TurnReadinessError::ThreadReserved
@@ -889,13 +894,18 @@ async fn resumed_role_child() -> RoleTestResult {
             &binding,
             claim,
             "Resume using the saved plan.",
+            super::FleetAdmission::Unconfigured,
+            None,
         )
-        .await;
+        .await
+        .map_err(|_| std::io::Error::other("controller dispatch failed"))?;
     if !matches!(disposition, super::TurnDisposition::Complete) {
         let detail = match &disposition {
             super::TurnDisposition::Complete => "complete".to_owned(),
             super::TurnDisposition::Failed(reason) => format!("failed: {reason}"),
+            super::TurnDisposition::Cancelled => "cancelled".to_owned(),
             super::TurnDisposition::Unknown(reason) => format!("unknown: {reason}"),
+            super::TurnDisposition::Deferred { available_at_ms } => format!("deferred until {available_at_ms}"),
         };
         return Err(format!(
             "resumed controller dispatch did not complete after the denied tool ({detail})"

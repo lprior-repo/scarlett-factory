@@ -66,11 +66,9 @@ async fn lease_state(
 }
 
 #[tokio::test]
-#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn later_stage_failure_rolls_back_every_earlier_stage_lease() -> TestResult {
-    let Some((pool, schema)) = fresh_factory_pool("cycle-atomic").await? else {
-        return Ok(());
-    };
+    let (pool, schema) = fresh_factory_pool("cycle-atomic").await?;
     let now_ms = wall_clock_ms()?;
     seed(&pool, now_ms - 1_000).await?;
     // The pending-start stage runs first and leases its row; the automated stage then

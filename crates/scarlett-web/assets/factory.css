@@ -496,6 +496,35 @@ button:disabled { opacity: .55; }
 .flow-board .metrics-tiles dd { font-size: 22px; }
 .outcome-sources dd { margin: 0; color: var(--muted); }
 
+.fleet-page { min-width: 0; padding: clamp(1.25rem, 3vw, 2.5rem); }
+.fleet-page-header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 1rem; margin-block-end: 1.5rem; }
+.fleet-page-header h1 { margin: 0; font-size: clamp(1.8rem, 4vw, 2.4rem); letter-spacing: -.04em; }
+.fleet-page-header p { margin: .45rem 0 0; }
+.fleet-kicker { color: var(--accent); font-size: .8rem; font-weight: 650; }
+.fleet-page-header button { align-self: center; }
+.fleet-scope { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; padding: .75rem 0; border-block: 1px solid var(--rule); }
+.fleet-scope-label { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; }
+.fleet-badge { padding: .25rem .55rem; border-radius: 999px; font-size: .8rem; font-weight: 600; }
+.fleet-badge-warning { color: var(--error); background: var(--soft); }
+.fleet-badge-good, .fleet-drift-good { color: var(--primary); }
+.fleet-drift-warning { color: var(--error); }
+.fleet-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; align-items: start; margin-block: 1rem; }
+.fleet-card { min-width: 0; padding: 1rem; border: 1px solid var(--rule); border-radius: .7rem; background: var(--panel); }
+.fleet-card h2 { margin: 0 0 .75rem; font-size: 1.05rem; }
+.fleet-card h3 { margin-block: 1rem .35rem; font-size: .9rem; }
+.fleet-primary-stat { margin: .2rem 0; font-size: 2rem; line-height: 1.1; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fleet-meter { display: flex; align-items: center; gap: .75rem; margin-block: 1rem; font-size: .82rem; color: var(--muted); }
+.fleet-meter progress { width: min(18rem, 68%); height: .65rem; accent-color: var(--primary); }
+.fleet-stats { display: grid; gap: .35rem; margin: 1rem 0 0; }
+.fleet-stats > div { display: flex; justify-content: space-between; gap: .75rem; padding-block: .25rem; border-block-end: 1px solid var(--rule); }
+.fleet-stats dt { color: var(--muted); }
+.fleet-stats dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; font-weight: 600; }
+.fleet-blockers { display: grid; gap: .3rem; padding-inline-start: 1.2rem; }
+.fleet-blockers li { display: flex; justify-content: space-between; gap: 1rem; }
+.fleet-unavailable { max-width: 45rem; padding: 1rem; border: 1px solid var(--rule); border-radius: .7rem; background: var(--panel); }
+.fleet-unavailable h2 { margin-block-start: 0; }
+.fleet-status-line { font-weight: 650; }
+
 .workflow-history { max-inline-size: 70rem; margin-inline: auto; padding: clamp(1rem, 4vw, 2rem); }
 .workflow-history nav { display: flex; flex-wrap: wrap; gap: 1rem; }
 .workflow-history-table { overflow-x: auto; }

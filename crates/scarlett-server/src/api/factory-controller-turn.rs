@@ -1,15 +1,25 @@
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use scarlett_core::contracts::model_selection::CredentialScope;
 use scarlett_core::failure::FailureClass;
+use scarlett_runtime::fleet_config::{FleetConfig, FleetLaneConfig, FleetRoute};
+use scarlett_runtime::fleet_identity::FleetJobConfig;
+use scarlett_runtime::fleet_pressure::{PressureMonitor, PressureSnapshot};
+use scarlett_runtime::fleet_turn_lease::{
+    ProviderOutcome, ReservedTurn, ReserveTurnOutcome, TurnExecution,
+    TurnLeaseError, execute_reserved_turn, release_reserved_turn, retry_at_ms, reserve_turn,
+};
 use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
 use scarlett_runtime::pg::controller_turn_messages::TurnScope;
+use scarlett_runtime::pg::fleet::{DEFAULT_LEASE_MS, ReserveRequest};
 use scarlett_runtime::providers::{CompletedUsage, RigChatProvider};
 use scarlett_runtime::sandbox::AllowedRoots;
 use scarlett_runtime::turn::FactoryError;
@@ -42,6 +52,7 @@ use crate::units::{Feed, factory_run_outcome, factory_turn_checkout, hono_decode
 
 struct Dispatch<'a> {
     feed: &'a Arc<Feed>,
+    fleet_plan: Option<FleetDispatchPlan>,
     project: &'a str,
     role: Option<AgentRole>,
     binding: &'a scarlett_runtime::run_start::session::RunBinding,
@@ -49,11 +60,83 @@ struct Dispatch<'a> {
     meter: Arc<Mutex<TurnMeter>>,
 }
 
+#[derive(Clone, Debug)]
+pub(in crate::units) struct FleetDispatchPlan {
+    lane: FleetLaneConfig,
+    route: FleetRoute,
+}
+
+impl FleetDispatchPlan {
+    pub(in crate::units) fn route_identity(
+        &self,
+    ) -> &scarlett_runtime::fleet_identity::ProviderIdentity {
+        self.route.identity()
+    }
+}
+
+fn current_time_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| i64::try_from(duration.as_millis()).map_or(i64::MAX, |millis| millis))
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(in crate::units) enum FleetPreflightError {
+    #[error("configured fleet project has no route for the raw Factory role")]
+    MissingRoute,
+    #[error("configured fleet provider identity is unsupported")]
+    UnsupportedIdentity,
+    #[error("fleet resource pressure is not ready")]
+    PressureDeferred { available_at_ms: i64 },
+    #[error("fleet provider identity could not be resolved")]
+    IdentityUnavailable,
+}
+
+#[derive(Debug)]
 pub(in crate::units) enum TurnDisposition {
     Complete,
     Failed(String),
+    Cancelled,
     Unknown(String),
+    Deferred { available_at_ms: i64 },
 }
+
+pub(in crate::units) enum FleetAdmission {
+    Unconfigured,
+    Deferred { available_at_ms: i64 },
+    Reserved { plan: FleetDispatchPlan, turn: ReservedTurn },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(in crate::units) enum FleetAdmissionFailure {
+    #[error("fleet preflight failed")]
+    Preflight(#[source] FleetPreflightError),
+    #[error("fleet ledger admission failed")]
+    Ledger(#[source] TurnLeaseError),
+}
+
+pub(in crate::units) type FleetKickoff<E = FleetPrepareError> = Box<
+    dyn FnOnce(
+            scarlett_runtime::fleet_workspace::WorkspaceFence,
+            scarlett_runtime::fleet_turn_lease::TurnPreparationContext,
+        ) -> std::pin::Pin<
+            Box<
+                dyn Future<
+                        Output = Result<scarlett_runtime::fleet_workspace::WorkspaceFence, E>,
+                    > + Send,
+            >,
+        > + Send,
+>;
+
+#[derive(Debug)]
+pub(in crate::units) enum FleetPrepareError {
+    Workspace(scarlett_runtime::fleet_workspace::WorkspaceError),
+    Kickoff(super::super::factory_dispatch_runtime::kickoff_settlement::Error),
+    Ledger(TurnLeaseError),
+    Provider(TurnDisposition),
+    Setup(TurnStartError),
+}
+
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::units) struct TurnMeter {
@@ -206,6 +289,8 @@ fn attach_persisted_error(event: &mut Value, saved_error: &SavedError) {
 
 pub struct TurnRuntime {
     pool: PgPool,
+    fleet_config: Option<Arc<FleetConfig>>,
+    pressure_monitors: Arc<Mutex<HashMap<String, PressureMonitor>>>,
     provider_url: String,
     api_key: String,
     model: String,
@@ -215,7 +300,11 @@ pub struct TurnRuntime {
 }
 
 impl TurnRuntime {
-    pub(in crate::units) fn from_env(pool: PgPool, live_runs: Arc<LiveRunRegistry>) -> Self {
+    pub(in crate::units) fn from_env(
+        pool: PgPool,
+        live_runs: Arc<LiveRunRegistry>,
+        fleet_config: Option<Arc<FleetConfig>>,
+    ) -> Self {
         let provider_url = std::env::var("SCARLETT_TURN_PROVIDER_URL")
             .map(|url| url.trim().trim_end_matches('/').to_owned())
             .unwrap_or_default();
@@ -236,6 +325,8 @@ impl TurnRuntime {
         };
         Self {
             pool,
+            fleet_config,
+            pressure_monitors: Arc::new(Mutex::new(HashMap::new())),
             provider_url,
             api_key,
             model,
@@ -249,6 +340,125 @@ impl TurnRuntime {
         !self.provider_url.is_empty() && !self.model.is_empty()
     }
 
+    pub(in crate::units) fn fleet_preflight(
+        &self,
+        run: &scarlett_runtime::pg::factory_open_runs::FactoryOpenRun,
+        snapshot: &PressureSnapshot,
+    ) -> Result<Option<FleetDispatchPlan>, FleetPreflightError> {
+        let Some(config) = &self.fleet_config else {
+            return Ok(None);
+        };
+        let route = match config.configured_route_for_role(&run.factory_project_id, &run.role) {
+            Ok(Some(route)) => route,
+            Ok(None) => {
+                if config.lane(&run.factory_project_id).is_some() {
+                    return Err(FleetPreflightError::MissingRoute);
+                }
+                return Ok(None);
+            }
+            Err(_) => return Err(FleetPreflightError::MissingRoute),
+        };
+        let lane = config.lane(&run.factory_project_id).ok_or(FleetPreflightError::MissingRoute)?;
+        if !snapshot.is_ready()
+            || snapshot.budget.memory_bytes < route.resources().memory_bytes
+            || snapshot.budget.disk_bytes < route.resources().disk_bytes
+        {
+            return Err(FleetPreflightError::PressureDeferred {
+                available_at_ms: retry_at_ms(current_time_ms()),
+            });
+        }
+        let job = FleetJobConfig::from_identity(route.identity());
+        if job
+            .verify_runtime_identity(
+                route.identity().provider(),
+                route.identity().model(),
+                route.identity().effort(),
+            )
+            .is_err()
+        {
+            return Err(FleetPreflightError::UnsupportedIdentity);
+        }
+        Ok(Some(FleetDispatchPlan {
+            lane: lane.clone(),
+            route: route.clone(),
+        }))
+    }
+
+    fn pressure_snapshot(
+        &self,
+        lane: &FleetLaneConfig,
+    ) -> Result<PressureSnapshot, FleetPreflightError> {
+        let monitor = {
+            let mut monitors = self.pressure_monitors.lock().map_err(|_| {
+                FleetPreflightError::PressureDeferred {
+                    available_at_ms: retry_at_ms(current_time_ms()),
+                }
+            })?;
+            if let Some(monitor) = monitors.get(lane.key()) {
+                monitor.clone()
+            } else {
+                let monitor = PressureMonitor::new(lane.pressure_config().map_err(|_| {
+                    FleetPreflightError::PressureDeferred {
+                        available_at_ms: retry_at_ms(current_time_ms()),
+                    }
+                })?).map_err(|_| FleetPreflightError::PressureDeferred {
+                    available_at_ms: retry_at_ms(current_time_ms()),
+                })?;
+                monitors.insert(lane.key().to_owned(), monitor.clone());
+                monitor
+            }
+        };
+        Ok(monitor.snapshot(std::time::Instant::now()))
+    }
+
+    pub(in crate::units) fn fleet_preflight_live(
+        &self,
+        run: &scarlett_runtime::pg::factory_open_runs::FactoryOpenRun,
+    ) -> Result<Option<FleetDispatchPlan>, FleetPreflightError> {
+        let Some(config) = &self.fleet_config else {
+            return Ok(None);
+        };
+        let lane = config.lane(&run.factory_project_id);
+        let Some(lane) = lane else { return Ok(None); };
+        let snapshot = self.pressure_snapshot(lane)?;
+        self.fleet_preflight(run, &snapshot)
+    }
+
+    pub(in crate::units) async fn reserve_fleet_turn(
+        &self,
+        run: &scarlett_runtime::pg::factory_open_runs::FactoryOpenRun,
+        kickoff_id: &str,
+        work_item_id: &str,
+    ) -> Result<FleetAdmission, FleetAdmissionFailure> {
+        let Some(plan) = self.fleet_preflight_live(run).map_err(FleetAdmissionFailure::Preflight)? else {
+            return Ok(FleetAdmission::Unconfigured);
+        };
+        let identity = plan.route_identity();
+        let request = ReserveRequest {
+            reservation_id: kickoff_id,
+            work_id: work_item_id,
+            owner_id: plan.lane.owner_id(),
+            repo_id: plan.lane.repo_id(),
+            role: &run.role,
+            provider: identity.provider(),
+            model: identity.model(),
+            effort: identity.effort(),
+            model_tier: identity.model_tier(),
+            resources: plan.route.resources(),
+            reserved_slots: plan.route.resources().builds,
+            lease_ms: DEFAULT_LEASE_MS,
+        };
+        match reserve_turn(&self.pool, "public", request)
+            .await
+            .map_err(FleetAdmissionFailure::Ledger)?
+        {
+            ReserveTurnOutcome::Granted(turn) => Ok(FleetAdmission::Reserved { plan, turn }),
+            ReserveTurnOutcome::Waiting { available_at_ms } => {
+                Ok(FleetAdmission::Deferred { available_at_ms })
+            }
+            ReserveTurnOutcome::Rejected(reason) => Err(FleetAdmissionFailure::Ledger(TurnLeaseError::Rejected(reason))),
+        }
+    }
     pub(in crate::units) async fn project_has_model_configuration(
         &self,
         storage: &ProjectReads,
@@ -305,6 +515,7 @@ impl TurnRuntime {
                 thread: &binding.1,
                 session: session_id,
             },
+            None,
         )
         .await
         .map(|_| true)
@@ -316,6 +527,7 @@ impl TurnRuntime {
         registry: &Registry,
         storage: &ProjectReads,
         binding: &scarlett_runtime::run_start::session::RunBinding,
+        fleet_run: Option<&scarlett_runtime::pg::factory_open_runs::FactoryOpenRun>,
     ) -> Result<(), TurnReadinessError> {
         let session_id = hono_decode_component(&binding.session_id);
         if queue_reserved(&binding.thread_id) {
@@ -336,6 +548,19 @@ impl TurnRuntime {
         if session.thread != binding.thread_id || session.resource != binding.resource_id {
             return Err(TurnReadinessError::SessionUnavailable);
         }
+        let route = match fleet_run {
+            Some(run) => match self.fleet_config.as_ref() {
+                Some(config) if config.lane(&run.factory_project_id).is_some() => Some(
+                    config
+                        .configured_route_for_role(&run.factory_project_id, &run.role)
+                        .map_err(|_| TurnReadinessError::MissingFleetRoute)?
+                        .ok_or(TurnReadinessError::MissingFleetRoute)?
+                        .clone(),
+                ),
+                _ => None,
+            },
+            None => None,
+        };
         self.turn_model(
             storage,
             Address {
@@ -343,6 +568,7 @@ impl TurnRuntime {
                 thread: &session.thread,
                 session: session_id.as_ref(),
             },
+            route.as_ref(),
         )
         .await
         .map(|_| ())
@@ -365,18 +591,31 @@ impl TurnRuntime {
         binding: &scarlett_runtime::run_start::session::RunBinding,
         claim: factory_run_outcome::OutcomeClaim,
         text: &str,
-    ) -> (TurnMeter, TurnDisposition) {
+        admission: FleetAdmission,
+        kickoff: Option<FleetKickoff<FleetPrepareError>>,
+    ) -> Result<(TurnMeter, TurnDisposition), FleetPrepareError> {
+        let (fleet_plan, reserved) = match admission {
+            FleetAdmission::Unconfigured => (None, None),
+            FleetAdmission::Deferred { available_at_ms } => {
+                return Ok((TurnMeter::default(), TurnDisposition::Deferred { available_at_ms }));
+            }
+            FleetAdmission::Reserved { plan, turn } => (Some(plan), Some(turn)),
+        };
+        if reserved.is_some() != kickoff.is_some() {
+            return Err(FleetPrepareError::Ledger(TurnLeaseError::SupervisorFailed));
+        }
         let run_id = claim.run_id();
         let meter = Arc::new(Mutex::new(TurnMeter::default()));
         let dispatch = Dispatch {
             feed: feed.0,
             project: &feed.1.factory_project_id,
+            fleet_plan: fleet_plan.clone(),
             role: AgentRole::from_binding(&feed.1.role),
             binding,
             claim,
             meter: Arc::clone(&meter),
         };
-        let result = match self
+        let turn = match self
             .start(
                 registry,
                 storage,
@@ -388,24 +627,97 @@ impl TurnRuntime {
             )
             .await
         {
-            Ok(turn) => turn.await,
+            Ok(turn) => turn,
             Err(error) => {
+                if let Some(reserved) = reserved {
+                    release_reserved_turn(&self.pool, "public", reserved)
+                        .await
+                        .map_err(FleetPrepareError::Ledger)?;
+                    return Err(FleetPrepareError::Setup(error));
+                }
                 if error.environment() {
                     metered(Some(&meter), |meter| {
                         meter.failure = Some(FailureClass::EnvFailure);
                     });
                 }
-                TurnDisposition::Failed(error.to_string())
+                let result = TurnDisposition::Failed(error.to_string());
+                let meter = meter.lock().map(|meter| meter.clone()).unwrap_or_default();
+                return Ok((meter, result));
             }
         };
+        let result = match (reserved, fleet_plan, kickoff) {
+            (Some(reserved), Some(plan), Some(kickoff)) => {
+                let workspace_owner = plan.lane.owner_id().to_owned();
+                let scopes = self.fleet_config.as_ref().map(|config| config.workspace_scopes().clone());
+                let checkout = plan.lane.checkout().to_path_buf();
+                let workspace_prepare = move |context: scarlett_runtime::fleet_turn_lease::TurnPreparationContext| {
+                    let scopes = scopes.clone();
+                    let checkout = checkout.clone();
+                    async move {
+                        let scopes = scopes.ok_or_else(|| FleetPrepareError::Ledger(TurnLeaseError::SupervisorFailed))?;
+                        scopes.fence_for_reservation(
+                            &context.reservation.fence.repo_id,
+                            &context.workspace_owner_id,
+                            &checkout,
+                            &context.reservation.fence,
+                        ).map_err(FleetPrepareError::Workspace)
+                    }
+                };
+                let execution = execute_reserved_turn(
+                    &self.pool,
+                    "public",
+                    reserved,
+                    &workspace_owner,
+                    feed.1.owner_id.as_deref().unwrap_or(&feed.1.kickoff_id),
+                    &feed.1.kickoff_id,
+                    workspace_prepare,
+                    move |fence, context| kickoff(fence, context),
+                    move |fence, mut cancel| async move {
+                        let _fence = fence;
+                        let mut turn = Box::pin(turn);
+                        tokio::select! {
+                            biased;
+                            result = &mut turn => match result {
+                                TurnDisposition::Unknown(reason) => ProviderOutcome::Uncertain(FleetPrepareError::Provider(TurnDisposition::Unknown(reason))),
+                                TurnDisposition::Cancelled => ProviderOutcome::Cancelled,
+                                TurnDisposition::Failed(_) => ProviderOutcome::Failed(FleetPrepareError::Provider(result)),
+                                disposition => ProviderOutcome::Succeeded(disposition),
+                            },
+                            changed = cancel.changed() => {
+                                if changed.is_err() || *cancel.borrow() {
+                                    ProviderOutcome::Cancelled
+                                } else {
+                                    ProviderOutcome::Uncertain(FleetPrepareError::Ledger(TurnLeaseError::SupervisorFailed))
+                                }
+                            }
+                        }
+                    },
+                ).await.map_err(FleetPrepareError::Ledger)?;
+                match execution {
+                    TurnExecution::Deferred { available_at_ms } => TurnDisposition::Deferred { available_at_ms },
+                    TurnExecution::PreparationFailed { error } => return Err(error),
+                    TurnExecution::KickoffFailed { error, .. } => return Err(error),
+                    TurnExecution::Completed { output, .. } => output,
+                    TurnExecution::Failed { error, .. } => match error {
+                        FleetPrepareError::Provider(disposition) => disposition,
+                        other => return Err(other),
+                    },
+                    TurnExecution::Cancelled { .. } => TurnDisposition::Cancelled,
+                    TurnExecution::Charged { error, reason } => TurnDisposition::Unknown(format!("fleet turn charge uncertain ({reason:?}): {error:?}")),
+                }
+            }
+            (None, None, None) => turn.await,
+            _ => return Err(FleetPrepareError::Ledger(TurnLeaseError::SupervisorFailed)),
+        };
         let meter = meter.lock().map(|meter| meter.clone()).unwrap_or_default();
-        (meter, result)
+        Ok((meter, result))
     }
 
     async fn turn_model(
         &self,
         storage: &ProjectReads,
         address: Address<'_>,
+        fleet_route: Option<&FleetRoute>,
     ) -> Result<
         (
             String,
@@ -425,6 +737,58 @@ impl TurnRuntime {
         .await?
         .ok_or(TurnStartError::MissingSession)?
         .unwrap_or(Value::Null);
+        if let Some(route) = fleet_route {
+            let identity = route.identity();
+            if identity.model_tier() == scarlett_core::fleet::ModelTier::SolLow {
+                let base = std::env::var("SCARLETT_SOL_PROVIDER_URL")
+                    .ok()
+                    .filter(|value| !value.trim().is_empty())
+                    .ok_or(TurnStartError::ModelUnavailable)?;
+                let key = std::env::var("SCARLETT_SOL_PROVIDER_KEY")
+                    .ok()
+                    .filter(|value| !value.trim().is_empty())
+                    .ok_or(TurnStartError::CredentialUnavailable(missing_key(None, identity.provider(), identity.model())))?;
+                let client = RigChatProvider::dedicated_responses_low(&base, &key)?;
+                return Ok((identity.provider().to_owned(), identity.model().to_owned(), client, None, false));
+            }
+            if identity.provider() == "ai-deals" {
+                let base = std::env::var("SCARLETT_TURN_PROVIDER_URL")
+                    .ok()
+                    .filter(|value| !value.trim().is_empty())
+                    .ok_or(TurnStartError::ModelUnavailable)?;
+                let key = std::env::var("SCARLETT_TURN_PROVIDER_KEY")
+                    .ok()
+                    .filter(|value| !value.trim().is_empty())
+                    .ok_or(TurnStartError::CredentialUnavailable(missing_key(None, identity.provider(), identity.model())))?;
+                let client = RigChatProvider::new(&base, &key)?;
+                return Ok((identity.provider().to_owned(), identity.model().to_owned(), client, None, false));
+            }
+            let custom = super::super::factory_custom_providers::turn_provider(
+                storage,
+                identity.provider(),
+                None,
+            )
+            .await
+            .map_err(|error| match error {
+                super::super::factory_custom_providers::TurnProviderError::Storage(error) => TurnStartError::Storage(error),
+                _ => TurnStartError::ModelUnavailable,
+            })?;
+            let provider_redactor = custom.redactor.clone();
+            let stream_redactor = custom.redactor.clone();
+            let client = RigChatProvider::custom_with_error_redactor(
+                &custom.url,
+                custom.headers,
+                Arc::new(move |message| provider_redactor.message(message)),
+                Arc::new(move || Box::new(stream_redactor.streaming())),
+            )?;
+            return Ok((
+                identity.provider().to_owned(),
+                identity.model().to_owned(),
+                client,
+                Some(custom.redactor),
+                false,
+            ));
+        }
         let selected_explicitly = matches!(
             metadata["factoryModelSelection"]["kind"].as_str(),
             Some("model" | "pack" | "default")
@@ -573,6 +937,7 @@ impl TurnRuntime {
                         thread: &session.thread,
                         session: session_id,
                     },
+                    dispatch.as_ref().and_then(|job| job.fleet_plan.as_ref()).map(|plan| &plan.route),
                 )
                 .await?,
             )
@@ -621,6 +986,7 @@ impl TurnRuntime {
             .as_ref()
             .map(|checkout| &checkout.roots)
             .or(trusted);
+        let is_fleet_dispatch = dispatch.as_ref().is_some_and(|job| job.fleet_plan.is_some());
         let (outcome, feed) = match dispatch {
             Some(job) => {
                 let outcome = factory_run_outcome::prepare(storage, job.binding, run_id)
@@ -676,7 +1042,7 @@ impl TurnRuntime {
         let (instructions, allowed_tools) = match role {
             Some(role) => {
                 // Role profiles cannot change provider credentials or grant new tools.
-                if local_default {
+                if local_default && !is_fleet_dispatch {
                     model = role.model;
                 }
                 retain_role_tools(&mut schemas, &role.allowed_tools);
@@ -867,7 +1233,7 @@ fn parse_role_config(raw: &OsStr) -> Result<RoleModelConfig, TurnStartError> {
     raw.to_str()
         .and_then(|value| serde_json::from_str::<RoleModelConfig>(value).ok())
         .filter(|role| !role.model.trim().is_empty())
-        .ok_or_else(|| TurnStartError::Failed("Invalid role configuration".into()))
+        .ok_or(TurnStartError::InvalidRoleConfig)
 }
 
 fn retain_role_tools(schemas: &mut Vec<Value>, allowed: &std::collections::BTreeSet<String>) {
@@ -985,6 +1351,12 @@ pub(in crate::units) async fn submit_message(
                     TurnDisposition::Failed(error) | TurnDisposition::Unknown(error) => {
                         tracing::error!(%error, session = %session_id, run = %run_id, "controller turn failed");
                     }
+                    TurnDisposition::Cancelled => {
+                        tracing::warn!(session = %session_id, run = %run_id, "controller turn cancelled");
+                    }
+                    TurnDisposition::Deferred { available_at_ms } => {
+                        tracing::warn!(%available_at_ms, session = %session_id, run = %run_id, "controller turn deferred");
+                    }
                 }
             });
             native_json(StatusCode::OK, json!({"ok": true}), headers)
@@ -1021,7 +1393,7 @@ pub(in crate::units) async fn submit_message(
 }
 
 #[derive(Debug, thiserror::Error)]
-enum TurnStartError {
+pub(in crate::units) enum TurnStartError {
     #[error("controller model storage failed: {0}")]
     Storage(#[from] sqlx::Error),
     #[error(transparent)]
@@ -1038,11 +1410,20 @@ enum TurnStartError {
     CredentialUnavailable(String),
     #[error("thread already has blocking run {0}")]
     Conflict(String),
+    #[error("controller role configuration is invalid")]
+    InvalidRoleConfig,
     #[error("{0}")]
     Failed(String),
 }
 
 impl TurnStartError {
+    pub(in crate::units) fn retryable(&self) -> bool {
+        matches!(
+            self,
+            TurnStartError::Storage(_) | TurnStartError::Conflict(_)
+        )
+    }
+
     fn environment(&self) -> bool {
         matches!(
             self,
@@ -1056,6 +1437,7 @@ impl TurnStartError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::units) enum TurnReadinessError {
     SessionUnavailable,
+    MissingFleetRoute,
     ModelUnavailable,
     CredentialUnavailable,
     ThreadReserved,

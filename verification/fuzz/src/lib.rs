@@ -7,6 +7,7 @@ use scarlett_core::contracts::factory_board_run::{
 use scarlett_core::decisions::js_date::{MAX_TIME_CLIP, parse_js_date, to_iso_string};
 use serde_json::Value;
 
+mod fleet_planner;
 const MAX_INPUT: usize = 4096;
 const REJECT_CODES: [&str; 9] = [
     "forbidden",
@@ -19,6 +20,18 @@ const REJECT_CODES: [&str; 9] = [
     "repeated_transition",
     "approval_required",
 ];
+
+pub use fleet_planner::FleetPlannerCoverage;
+pub fn fuzz_fleet_planner(data: &[u8]) {
+    fleet_planner::fuzz_fleet_planner(data);
+}
+
+pub fn check_fleet_planner_concurrency(seed: u64) -> FleetPlannerCoverage {
+    fleet_planner::check_fleet_planner_concurrency(seed)
+}
+pub fn check_fleet_planner_seed(data: &[u8]) -> FleetPlannerCoverage {
+    fleet_planner::check_fleet_planner_seed(data)
+}
 
 pub fn fuzz_js_date(data: &[u8]) {
     if data.len() > MAX_INPUT {
@@ -55,8 +68,15 @@ pub fn fuzz_transition_policy(data: &[u8]) {
     };
     if let Ok(Some(result)) = parse_policy_result(Some(&input)) {
         match &result {
-            TransitionPolicyResult::Allow { triage_type, accept } => {
-                assert!(triage_type.as_deref().is_none_or(|name| TRIAGE_TYPES.contains(&name)));
+            TransitionPolicyResult::Allow {
+                triage_type,
+                accept,
+            } => {
+                assert!(
+                    triage_type
+                        .as_deref()
+                        .is_none_or(|name| TRIAGE_TYPES.contains(&name))
+                );
                 assert!(accept.is_none_or(|value| value));
             }
             TransitionPolicyResult::Reject { code, reason } => {
@@ -74,26 +94,27 @@ pub fn fuzz_transition_policy(data: &[u8]) {
 
 pub fn check_transition_policy_seed(data: &[u8]) {
     let input = serde_json::from_slice::<Value>(data).expect("policy seed is JSON");
-    let expected: Result<Option<TransitionPolicyResult>, InvalidPolicyResult> =
-        if input == serde_json::json!({"type":"allow","triageType":"bug","accept":true}) {
-            Ok(Some(TransitionPolicyResult::Allow {
-                triage_type: Some("bug".to_owned()),
-                accept: Some(true),
-            }))
-        } else if input == serde_json::json!({"type":"reject","code":"stale","reason":[]}) {
-            Err(InvalidPolicyResult)
-        } else if input
-            == serde_json::json!({"type":"reject","code":"stale","reason":"\u{2003}reload transition\u{2003}"})
-        {
-            Ok(Some(TransitionPolicyResult::Reject {
-                code: "stale".to_owned(),
-                reason: "reload transition".to_owned(),
-            }))
-        } else if input == serde_json::json!({"type":"allow","accept":true,"ignored":1}) {
-            Err(InvalidPolicyResult)
-        } else {
-            panic!("missing semantic expectation for transition policy seed")
-        };
+    let expected: Result<Option<TransitionPolicyResult>, InvalidPolicyResult> = if input
+        == serde_json::json!({"type":"allow","triageType":"bug","accept":true})
+    {
+        Ok(Some(TransitionPolicyResult::Allow {
+            triage_type: Some("bug".to_owned()),
+            accept: Some(true),
+        }))
+    } else if input == serde_json::json!({"type":"reject","code":"stale","reason":[]}) {
+        Err(InvalidPolicyResult)
+    } else if input
+        == serde_json::json!({"type":"reject","code":"stale","reason":"\u{2003}reload transition\u{2003}"})
+    {
+        Ok(Some(TransitionPolicyResult::Reject {
+            code: "stale".to_owned(),
+            reason: "reload transition".to_owned(),
+        }))
+    } else if input == serde_json::json!({"type":"allow","accept":true,"ignored":1}) {
+        Err(InvalidPolicyResult)
+    } else {
+        panic!("missing semantic expectation for transition policy seed")
+    };
     assert_eq!(parse_policy_result(Some(&input)), expected);
 }
 
@@ -108,13 +129,14 @@ fn js_whitespace(character: char) -> bool {
             | '\u{0020}'
             | '\u{00A0}'
             | '\u{1680}'
-            | '\u{2000}'..='\u{200A}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202F}'
-            | '\u{205F}'
-            | '\u{3000}'
-            | '\u{FEFF}'
+            | '\u{2000}'
+            ..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
     )
 }
 
@@ -244,12 +266,18 @@ fn assert_move_effects(previous: &RunState, next: &RunState, input: &MoveInput<'
 
     let prior_moves = previous.applied_moves.as_deref().unwrap_or_default();
     if input.accepted {
-        let moves = next.applied_moves.as_deref().expect("accepted move is recorded");
+        let moves = next
+            .applied_moves
+            .as_deref()
+            .expect("accepted move is recorded");
         let retained = prior_moves.len().min(APPLIED_MOVES - 1);
         assert_eq!(moves.len(), retained + 1);
         assert!(moves.len() <= APPLIED_MOVES);
         assert_eq!(moves.last().map(String::as_str), Some(input.transition_id));
-        assert_eq!(&moves[..retained], &prior_moves[prior_moves.len() - retained..]);
+        assert_eq!(
+            &moves[..retained],
+            &prior_moves[prior_moves.len() - retained..]
+        );
     } else {
         assert_eq!(next.applied_moves, previous.applied_moves);
     }
@@ -268,7 +296,11 @@ pub fn fuzz_run_state_transition(data: &[u8]) {
     assert_move_effects(&next, &repeated, &input);
 
     let intervening = MoveInput {
-        phase: if case.phase == "work" { "review" } else { "work" },
+        phase: if case.phase == "work" {
+            "review"
+        } else {
+            "work"
+        },
         board: if case.board == "main" { "aux" } else { "main" },
         kind: WorkKind::Resting,
         actor: Actor::Human,

@@ -35,8 +35,12 @@
      "git [/src/isoloated/vb-automerge] clean -fdq -e target/",
      "git [/src/isoloated/vb-automerge] rev-parse HEAD",
      "git [/src/isoloated/vb-automerge] merge --no-ff --no-edit -m Merge pull request #7 from feat/widget bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "git [/src/isoloated/vb-automerge] rev-parse --verify HEAD^{commit}",
      "moon [/src/isoloated/vb-automerge] ci",
-     "git [/src/isoloated/vb-automerge] push origin HEAD:refs/heads/main"
+     "git [/src/isoloated/vb-automerge] rev-parse --verify HEAD^{commit}",
+     "git [/src/isoloated/vb-automerge] merge-base --is-ancestor aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa cccccccccccccccccccccccccccccccccccccccc",
+     "git [/src/isoloated/vb-automerge] rev-list --parents -n 1 cccccccccccccccccccccccccccccccccccccccc",
+     "git [/src/isoloated/vb-automerge] push origin --force-with-lease=refs/heads/main:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa cccccccccccccccccccccccccccccccccccccccc:refs/heads/main"
     ],
     "state": null,
     "stdout": [
@@ -125,6 +129,7 @@
      "git [/src/isoloated/vb-automerge] clean -fdq -e target/",
      "git [/src/isoloated/vb-automerge] rev-parse HEAD",
      "git [/src/isoloated/vb-automerge] merge --no-ff --no-edit -m Merge pull request #7 from feat/widget bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "git [/src/isoloated/vb-automerge] rev-parse --verify HEAD^{commit}",
      "moon [/src/isoloated/vb-automerge] ci",
      "git [/src/isoloated/vb-automerge] checkout --detach --force refs/remotes/origin/main",
      "git [/src/isoloated/vb-automerge] clean -fdq -e target/",
@@ -181,6 +186,7 @@
      "git [/src/isoloated/vb-automerge] clean -fdq -e target/",
      "git [/src/isoloated/vb-automerge] rev-parse HEAD",
      "git [/src/isoloated/vb-automerge] merge --no-ff --no-edit -m Merge pull request #7 from feat/widget bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "git [/src/isoloated/vb-automerge] rev-parse --verify HEAD^{commit}",
      "moon [/src/isoloated/vb-automerge] ci",
      "git [/src/isoloated/vb-automerge] checkout --detach --force refs/remotes/origin/main",
      "git [/src/isoloated/vb-automerge] clean -fdq -e target/",
@@ -289,13 +295,17 @@
      "git [/src/isoloated/vb-automerge] clean -fdq -e target/",
      "git [/src/isoloated/vb-automerge] rev-parse HEAD",
      "git [/src/isoloated/vb-automerge] merge --no-ff --no-edit -m Merge pull request #7 from feat/widget bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "git [/src/isoloated/vb-automerge] rev-parse --verify HEAD^{commit}",
      "moon [/src/isoloated/vb-automerge] ci",
-     "git [/src/isoloated/vb-automerge] push origin HEAD:refs/heads/main"
+     "git [/src/isoloated/vb-automerge] rev-parse --verify HEAD^{commit}",
+     "git [/src/isoloated/vb-automerge] merge-base --is-ancestor aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa cccccccccccccccccccccccccccccccccccccccc",
+     "git [/src/isoloated/vb-automerge] rev-list --parents -n 1 cccccccccccccccccccccccccccccccccccccccc",
+     "git [/src/isoloated/vb-automerge] push origin --force-with-lease=refs/heads/main:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa cccccccccccccccccccccccccccccccccccccccc:refs/heads/main"
     ],
     "state": null,
     "stdout": [
      "#7@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: approved, merging onto main and running moon ci",
-     "pass failed: Error: Command failed: git push origin HEAD:refs/heads/main",
+     "pass failed: Error: Command failed: git push origin --force-with-lease=refs/heads/main:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa cccccccccccccccccccccccccccccccccccccccc:refs/heads/main",
      "! [rejected] HEAD -> main (fetch first)",
      ""
     ],

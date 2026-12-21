@@ -5,7 +5,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone)]
 pub struct Request {
@@ -212,7 +212,12 @@ fn handle_request(request: &Request, state: &mut ServerState) -> (u16, Option<Va
             (200, Some(json!({"intakeRoutes": state.intake_routes})))
         }
         ("GET", path) if path.ends_with("/work-items") => {
-            (200, Some(json!({"workItems": state.work_items})))
+            let work_items = if path.contains("30903090-439f-4a78-b524-c13801228534") {
+                Vec::new()
+            } else {
+                state.work_items.clone()
+            };
+            (200, Some(json!({"workItems": work_items})))
         }
         ("GET", path) if path.contains("/decisions?") => {
             let limit = path

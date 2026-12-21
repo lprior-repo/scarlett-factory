@@ -204,6 +204,7 @@ pub struct RigChatProvider {
 
 enum RigChatRoute {
     Chat,
+    DedicatedResponsesLow,
     Custom {
         client: reqwest::Client,
         redactor: Option<ErrorRedactor>,
@@ -251,6 +252,23 @@ impl RigChatProvider {
                 kind,
                 thinking: thinking.map(str::to_owned),
             },
+            completion_observer: None,
+        })
+    }
+
+    pub fn dedicated_responses_low(
+        base_url: &str,
+        api_key: &str,
+    ) -> Result<Self, FactoryError> {
+        if api_key.trim().is_empty() {
+            return Err(FactoryError::new(
+                "dedicated Responses provider has no API key".to_owned(),
+            ));
+        }
+        Ok(Self {
+            base_url: normalize_base_url(base_url)?,
+            api_key: api_key.to_owned(),
+            route: RigChatRoute::DedicatedResponsesLow,
             completion_observer: None,
         })
     }
@@ -354,6 +372,12 @@ impl ChatProvider for RigChatProvider {
                 .connect(ReqwestClient::from(client.clone()))
                 .chat(model_name)
                 .stream(request),
+            RigChatRoute::DedicatedResponsesLow => {
+                let request = request.options(
+                    GenerationOptions::new().reasoning(Reasoning::Effort(Effort::Low)),
+                );
+                openai().responses(model_name).stream(request)
+            }
             RigChatRoute::Selected {
                 kind: WireKind::OpenAi,
                 thinking,
@@ -903,6 +927,167 @@ mod tests {
                 .replace("direct-header", "[redacted]")
                 .replace("scoped-header", "[redacted]"))
         }
+    }
+
+    fn read_provider_request(socket: &mut std::net::TcpStream) -> String {
+        use std::io::Read;
+
+        let mut request = Vec::new();
+        let mut buffer = [0_u8; 2048];
+        loop {
+            let count = match socket.read(&mut buffer) {
+                Ok(count) => count,
+                Err(error) => panic!("loopback request read failed: {error}"),
+            };
+            assert_ne!(count, 0);
+            request.extend_from_slice(&buffer[..count]);
+            let Some(head_end) = request
+                .windows(4)
+                .position(|window| window == b"\r\n\r\n")
+            else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&request[..head_end]);
+            let content_length = head
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or_default();
+            let expected = head_end + 4 + content_length;
+            while request.len() < expected {
+                let count = match socket.read(&mut buffer) {
+                    Ok(count) => count,
+                    Err(error) => panic!("loopback body read failed: {error}"),
+                };
+                assert_ne!(count, 0);
+                request.extend_from_slice(&buffer[..count]);
+            }
+            return String::from_utf8_lossy(&request).into_owned();
+        }
+    }
+
+    fn capture_provider_request() -> (String, std::thread::JoinHandle<String>) {
+        use std::io::Write;
+        use std::net::TcpListener;
+
+        let listener = match TcpListener::bind(("127.0.0.1", 0)) {
+            Ok(listener) => listener,
+            Err(error) => panic!("loopback listener failed: {error}"),
+        };
+        let address = match listener.local_addr() {
+            Ok(address) => address,
+            Err(error) => panic!("loopback address unavailable: {error}"),
+        };
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = match listener.accept() {
+                Ok(accepted) => accepted,
+                Err(error) => panic!("loopback accept failed: {error}"),
+            };
+            let request = read_provider_request(&mut socket);
+            let response = "{\"error\":{\"message\":\"test response\"}}";
+            let response_head = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                response.len()
+            );
+            if let Err(error) = socket.write_all(response_head.as_bytes()) {
+                panic!("loopback response header write failed: {error}");
+            }
+            if let Err(error) = socket.write_all(response.as_bytes()) {
+                panic!("loopback response body write failed: {error}");
+            }
+            request
+        });
+        (format!("http://{address}/v1"), server)
+    }
+
+    fn send_rejected_stream(provider: &RigChatProvider) {
+        let body = json!({
+            "model": "gpt-6.2-sol",
+            "messages": [{"role": "user", "content": "Say pong."}],
+            "stream": true
+        });
+        let result = provider.stream(
+            &body,
+            &Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        match result {
+            Ok(ChatReply::Stream(chunks)) => {
+                assert!(chunks.collect::<Result<Vec<_>, _>>().is_err());
+            }
+            Ok(ChatReply::Status { status, .. }) => assert_eq!(status, 400),
+            Err(_) => {}
+        }
+    }
+
+    fn assert_provider_request(
+        request: &str,
+        path: &str,
+        key: &str,
+        other_key: &str,
+        effort: Option<&str>,
+    ) {
+        let Some((head, body)) = request.split_once("\r\n\r\n") else {
+            panic!("captured request had no HTTP body separator");
+        };
+        assert!(head.starts_with(&format!("POST {path} ")), "{head}");
+        let lower_head = head.to_ascii_lowercase();
+        assert!(
+            lower_head.contains(&format!("authorization: bearer {key}")),
+            "{head}"
+        );
+        assert!(!lower_head.contains(other_key), "{head}");
+        let body: Value = match serde_json::from_str(body) {
+            Ok(body) => body,
+            Err(error) => panic!("request body was invalid JSON: {error}"),
+        };
+        assert_eq!(body["model"], "gpt-6.2-sol");
+        match effort {
+            Some(effort) => assert_eq!(body["reasoning"]["effort"], effort),
+            None => assert!(body.get("reasoning").is_none()),
+        }
+    }
+
+    #[test]
+    fn dedicated_responses_low_keeps_endpoint_effort_and_credentials_scoped() {
+        let (dedicated_base, dedicated_server) = capture_provider_request();
+        let dedicated = match RigChatProvider::dedicated_responses_low(&dedicated_base, "sol-key") {
+            Ok(provider) => provider,
+            Err(error) => panic!("dedicated Responses provider failed: {error}"),
+        };
+        send_rejected_stream(&dedicated);
+        let dedicated_request = match dedicated_server.join() {
+            Ok(request) => request,
+            Err(_) => panic!("dedicated loopback server panicked"),
+        };
+        assert_provider_request(
+            &dedicated_request,
+            "/v1/responses",
+            "sol-key",
+            "ordinary-key",
+            Some("low"),
+        );
+
+        let (ordinary_base, ordinary_server) = capture_provider_request();
+        let ordinary = match RigChatProvider::new(&ordinary_base, "ordinary-key") {
+            Ok(provider) => provider,
+            Err(error) => panic!("ordinary provider failed: {error}"),
+        };
+        send_rejected_stream(&ordinary);
+        let ordinary_request = match ordinary_server.join() {
+            Ok(request) => request,
+            Err(_) => panic!("ordinary loopback server panicked"),
+        };
+        assert_provider_request(
+            &ordinary_request,
+            "/v1/chat/completions",
+            "ordinary-key",
+            "sol-key",
+            None,
+        );
     }
 
     #[test]

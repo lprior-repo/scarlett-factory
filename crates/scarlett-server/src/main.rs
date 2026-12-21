@@ -37,7 +37,7 @@ use hyper::body::Incoming;
 use launch_root::shutdown_signal;
 use scarlett_runtime::environment;
 use scarlett_runtime::workspace::local_sandbox::{LocalFactorySandbox, SandboxEnv};
-use sqlx::postgres::PgPoolOptions;
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::sync::watch;
 
 fn github_test_root() -> Result<Option<reqwest::Certificate>, Box<dyn Error>> {
@@ -355,6 +355,76 @@ fn is_js_whitespace(character: char) -> bool {
 
 const BUILD_MODE: &str = "scarlett-build-mode:native-only";
 
+fn fleet_catalog_validation_enabled(dispatch_enabled: bool, configured: bool) -> bool {
+    dispatch_enabled && configured
+}
+
+fn configured_project_matches(
+    expected_id: &str,
+    expected_name: &str,
+    actual: Option<(&str, &str)>,
+) -> bool {
+    actual == Some((expected_id, expected_name))
+}
+
+async fn validate_fleet_catalog(
+    pool: &PgPool,
+    config: Option<&scarlett_runtime::fleet_config::FleetConfig>,
+) -> Result<(), Box<dyn Error>> {
+    let Some(config) = config else {
+        return Ok(());
+    };
+    for lane in config.lanes() {
+        let actual = sqlx::query_as::<_, (String, String)>(
+            "SELECT id::text, name FROM factory_projects WHERE org_id = 'local' AND id::text = $1",
+        )
+        .bind(lane.project_id())
+        .fetch_optional(pool)
+        .await?;
+        if !configured_project_matches(
+            lane.project_id(),
+            lane.project_name(),
+            actual.as_ref().map(|(id, name)| (id.as_str(), name.as_str())),
+        ) {
+            return Err(std::io::Error::other(format!(
+                "Fleet startup failed: configured project {} is missing from the trusted local Factory catalog or its name does not match",
+                lane.project_id()
+            ))
+            .into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod fleet_catalog_startup_tests {
+    use super::{configured_project_matches, fleet_catalog_validation_enabled};
+
+    #[test]
+    fn enabled_catalog_rejects_a_configured_name_mismatch() {
+        assert!(fleet_catalog_validation_enabled(true, true));
+        assert!(!configured_project_matches(
+            "configured-id",
+            "Trusted project",
+            Some(("configured-id", "Different project")),
+        ));
+    }
+
+    #[test]
+    fn enabled_catalog_rejects_an_id_mismatch() {
+        assert!(!configured_project_matches(
+            "configured-id",
+            "Trusted project",
+            Some(("other-id", "Trusted project")),
+        ));
+    }
+
+    #[test]
+    fn disabled_dispatch_skips_fleet_catalog_validation() {
+        assert!(!fleet_catalog_validation_enabled(false, true));
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--build-mode")) {
@@ -471,6 +541,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mcp_configuration = units::mcp_metadata::discover();
     let native_features = !units::mcp_metadata::routes_enabled(mcp_configuration.as_deref());
     let dispatch_enabled = native_features;
+    let fleet_config = scarlett_runtime::fleet_config::FleetConfig::load_from_env()?
+        .map(Arc::new);
     units::observability_store::ensure_schema(&pool).await?;
     match scarlett_runtime::events::ensure_schema(&pool).await {
         Ok(installed) => eprintln!("scarlett outcome events: {installed:?}"),
@@ -480,6 +552,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
             );
         }
         Err(error) => tracing::warn!(%error, "Could not install Scarlett outcome events"),
+    }
+    if fleet_catalog_validation_enabled(dispatch_enabled, fleet_config.is_some()) {
+        validate_fleet_catalog(&pool, fleet_config.as_deref()).await?;
+    }
+    if let Some(config) = fleet_config.as_ref() {
+        scarlett_runtime::pg::fleet::ensure_fleet_schema_in(&pool, "public", config.policy())
+            .await
+            .map_err(|error| {
+                let detail = match error {
+                    scarlett_runtime::pg::fleet::FleetError::PolicyMismatch => {
+                        "SCARLETT_FLEET_CONFIG policy differs from the persisted public fleet policy; align the config with the stored policy or update it through the Fleet policy CAS API".to_owned()
+                    }
+                    error => format!("could not ensure the public schema: {error}"),
+                };
+                std::io::Error::other(format!("Fleet startup failed: {detail}"))
+            })?;
     }
     drop(connection);
     let vector_store = match units::factory_mastra_api_vector_pg::VectorPgConfig::from_env(
@@ -525,7 +613,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let original = delegation::Original::Disabled;
     let feed = Arc::new(units::Feed::default());
     let (stop, _) = watch::channel(false);
-    let runtime = units::DispatchRuntime::new(pool.clone(), stop.subscribe());
+    let runtime = units::DispatchRuntime::with_fleet_config(
+        pool.clone(),
+        stop.subscribe(),
+        fleet_config.clone(),
+    );
     let signal_runtime = runtime.controller_shutdown();
     let http_shutdown = stop.subscribe();
     let signal = async {
@@ -597,6 +689,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     );
     let projects = units::ProjectReads {
         pool,
+        fleet_config: fleet_config.clone(),
         integrations,
         session_repository_registered: version_control_configured
             || std::env::var_os("SCARLETT_PARITY_SOURCE_CONTROL").is_some(),

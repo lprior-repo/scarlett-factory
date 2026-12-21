@@ -21,7 +21,7 @@ pub(super) struct Attempt<'a> {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(super) enum Error {
+pub(in crate::units) enum Error {
     #[error("Kickoff run ownership lost")]
     OwnershipLost,
     #[error("Kickoff attempt is already in progress or has incomplete terminal state")]

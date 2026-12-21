@@ -13,6 +13,7 @@ mod create_board;
 mod dates;
 mod factory_switcher;
 mod feed;
+mod fleet;
 mod flow_count;
 mod flow_snapshot;
 mod intake;
@@ -110,6 +111,8 @@ enum Route {
     Activity { project_id: String },
     #[route("/factories/:project_id/metrics")]
     Metrics { project_id: String },
+    #[route("/factories/:project_id/fleet")]
+    Fleet { project_id: String },
     #[route("/factories/:project_id/audit")]
     Audit { project_id: String },
     #[route("/factories/:project_id/work/rules?:into")]
@@ -616,6 +619,12 @@ fn Activity(project_id: String) -> Element {
 }
 
 #[component]
+fn Fleet(project_id: String) -> Element {
+    let child = rsx! { fleet::FleetPage {} };
+    rsx! { FactoryShell { project_id, active: "fleet".to_string(), child } }
+}
+
+#[component]
 fn Metrics(project_id: String) -> Element {
     let child =
         rsx! { overview::OverviewScreen { key: "{project_id}", project_id: project_id.clone() } };
@@ -878,6 +887,7 @@ fn Sidebar(active: String) -> Element {
                 }
                 Link { to: Route::Attention { project_id: project.id.clone() }, aria_current: if attention_selected { "page" } else { "false" }, "Needs Attention" }
                 Link { to: Route::Metrics { project_id: project.id.clone() }, aria_current: if metrics_selected { "page" } else { "false" }, "Operations" }
+                Link { to: Route::Fleet { project_id: project.id.clone() }, aria_current: if matches!(route, Route::Fleet { .. }) { "page" } else { "false" }, "Fleet" }
             }
             nav { aria_label: "Boards",
                 p { class: "nav-caption", "Boards" }
@@ -1023,6 +1033,10 @@ mod tests {
                 "{page}"
             );
         }
+        assert!(matches!(
+            route("/factories/f1/fleet"),
+            Route::Fleet { project_id } if project_id == "f1"
+        ));
         assert!(matches!(
             route("/factories/f1/boards/ops/moves?into=build"),
             Route::BoardMoves { board_id, into: Some(into), .. } if board_id == "ops" && into == "build"

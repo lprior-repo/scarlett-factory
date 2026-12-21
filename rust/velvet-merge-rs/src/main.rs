@@ -1,3 +1,4 @@
+mod config;
 mod model;
 mod process;
 mod worker;
@@ -21,7 +22,7 @@ async fn main() -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let worker = match Worker::from_env() {
+    let worker = match Worker::from_env().await {
         Ok(worker) => worker,
         Err(error) => {
             log(format_args!("{}", pass_failure(&error)));

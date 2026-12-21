@@ -121,7 +121,7 @@ struct ProviderState {
     first_gate: Mutex<Option<oneshot::Receiver<()>>>,
 }
 
-struct Loopback {
+pub(crate) struct Loopback {
     base: String,
     requests: Arc<Mutex<Vec<Value>>>,
     request_rx: mpsc::UnboundedReceiver<Value>,
@@ -136,7 +136,15 @@ impl Drop for Loopback {
 }
 
 impl Loopback {
-    async fn start(hold_first: bool) -> TestResult<Self> {
+    pub(super) fn base(&self) -> &str {
+        &self.base
+    }
+
+    pub(super) fn key(&self) -> &'static str {
+        KEY
+    }
+
+    pub(super) async fn start(hold_first: bool) -> TestResult<Self> {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let (request_tx, request_rx) = mpsc::unbounded_channel();
         let (release_first, first_gate) = if hold_first {
@@ -154,6 +162,7 @@ impl Loopback {
         let base = format!("http://{}/v1", listener.local_addr()?);
         let app = Router::new()
             .route("/v1/responses", post(responses))
+            .route("/v1/chat/completions", post(chat_completions))
             .with_state(state);
         let server = tokio::spawn(async move {
             axum::serve(listener, app)
@@ -169,29 +178,86 @@ impl Loopback {
         })
     }
 
-    fn router(&self, router: Router) -> Router {
+    pub(super) fn router(&self, router: Router) -> Router {
         router.layer(Extension(ProviderEndpointOverride {
             base: self.base.clone(),
             key: KEY.to_owned(),
         }))
     }
 
-    fn requests(&self) -> Vec<Value> {
+    pub(super) fn requests(&self) -> Vec<Value> {
         self.requests.lock().expect("provider capture lock").clone()
     }
 
-    async fn next_request(&mut self) -> TestResult<Value> {
+    pub(super) async fn next_request(&mut self) -> TestResult<Value> {
         tokio::time::timeout(WAIT, self.request_rx.recv())
             .await?
             .ok_or_else(|| std::io::Error::other("loopback provider request channel closed").into())
     }
 
-    fn release_first(&mut self) -> TestResult {
+    pub(super) fn release_first(&mut self) -> TestResult {
         self.release_first
             .take()
             .ok_or_else(|| std::io::Error::other("first provider response is not held"))?
             .send(())
             .map_err(|_| std::io::Error::other("first provider response receiver closed").into())
+    }
+}
+
+async fn chat_completions(
+    State(state): State<Arc<ProviderState>>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    assert_eq!(headers[header::AUTHORIZATION], format!("Bearer {KEY}"));
+    let (index, gate) = {
+        let mut requests = state.requests.lock().expect("provider capture lock");
+        let index = requests.len();
+        requests.push(body.clone());
+        let gate = if index == 0 {
+            state.first_gate.lock().expect("provider gate lock").take()
+        } else {
+            None
+        };
+        (index, gate)
+    };
+    let streaming = body["stream"] == true;
+    let _ = state.request_tx.send(body);
+    if let Some(gate) = gate {
+        let _ = gate.await;
+    }
+    let content = format!("loopback response {index}");
+    let response = json!({
+        "id": format!("chatcmpl-{index}"),
+        "object": "chat.completion",
+        "model": MODEL,
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": content},
+            "finish_reason": "stop"
+        }],
+        "usage": {"prompt_tokens": 8, "completion_tokens": 3, "total_tokens": 11}
+    });
+    if streaming {
+        let event = json!({
+            "id": format!("chatcmpl-{index}"),
+            "object": "chat.completion.chunk",
+            "model": MODEL,
+            "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": null}]
+        });
+        let final_event = json!({
+            "id": format!("chatcmpl-{index}"),
+            "object": "chat.completion.chunk",
+            "model": MODEL,
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]
+        });
+        (
+            [(header::CONTENT_TYPE, "text/event-stream")],
+            format!("data: {event}\n\ndata: {final_event}\n\ndata: [DONE]\n\n"),
+        )
+            .into_response()
+    } else {
+        Json(response).into_response()
     }
 }
 

@@ -105,6 +105,10 @@ mod turn;
 
 use super::factory_mastra_api_agent_generate::RESERVED_QUEUE_THREAD_ERROR;
 pub(in crate::units) use turn::TurnReadinessError;
+pub(in crate::units) use turn::{
+    FleetAdmission, FleetAdmissionFailure, FleetKickoff, FleetPreflightError,
+    FleetPrepareError, TurnStartError,
+};
 pub(super) use turn::{TurnDisposition, TurnMeter, TurnRuntime, submit_message};
 
 use std::sync::Arc;
@@ -1029,6 +1033,13 @@ pub(super) async fn handle(
                     &parts.headers,
                 );
             }
+            Err(turn::TurnReadinessError::MissingFleetRoute) => {
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"configured fleet project has no route for this role"}),
+                    &parts.headers,
+                );
+            }
             Err(turn::TurnReadinessError::ModelUnavailable) => {
                 return native_json(
                     StatusCode::FORBIDDEN,
@@ -1312,6 +1323,7 @@ pub(crate) mod test_support {
         let readiness = crate::units::IntegrationReadiness::new(pool.clone(), sandbox_key.clone());
         ProjectReads {
             pool,
+            fleet_config: None,
             integrations: &[],
             session_repository_registered: false,
             version_control_configured: false,

@@ -819,7 +819,48 @@ async fn maintenance_progress_reaps_completed_settlements_before_continuing() {
     assert_eq!(report.unresolved, 0);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
+async fn guarded_settlement_release_interrupts_backlog_pacing()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let ledger = SlotsLedger::new();
+    ledger.add_claims(SlotsInUse {
+        run: 1,
+        interactive: 0,
+        bookkeeping: 0,
+    });
+    let settlement_wake = Arc::new(Notify::new());
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let mut in_flight = JoinSet::new();
+    let task_started = Arc::clone(&started);
+    let task_release = Arc::clone(&release);
+    super::spawn_guarded(
+        &mut in_flight,
+        &ledger,
+        Slot::Run,
+        &settlement_wake,
+        async move {
+            task_started.notify_one();
+            task_release.notified().await;
+            true
+        },
+    );
+    timeout(Duration::from_secs(1), started.notified()).await?;
+    let (_shutdown_tx, mut shutdown) = watch::channel(false);
+    let pace_wake = Arc::clone(&settlement_wake);
+    let pacing = tokio::spawn(async move {
+        super::pace_wake_backlog(&mut shutdown, &pace_wake).await
+    });
+    tokio::task::yield_now().await;
+    release.notify_one();
+    assert!(timeout(Duration::from_millis(100), pacing)
+        .await?
+        .is_ok_and(|resumed| resumed));
+    assert_eq!(ledger.snapshot(), SlotsInUse::default());
+    assert!(in_flight.join_next().await.is_some());
+    Ok(())
+}
+
 async fn serve_loop_keeps_cycling_under_sustained_peer_wakes_with_a_failing_cycle() {
     let broker = MemoryBroker::new();
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);

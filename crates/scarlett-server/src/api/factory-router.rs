@@ -1543,6 +1543,7 @@ pub(super) fn router_with_provider_registry(
             any(factory_mastra_api_datasets::handle),
         )
         .route("/api/experiments", any(factory_mastra_api_datasets::handle))
+        .route("/api/factory/fleet/status", get(factory_fleet_status::handle))
         .route(
             "/api/experiments/review-summary",
             any(factory_mastra_api_datasets::handle),

@@ -1,7 +1,7 @@
 use std::env;
 use std::fmt::Arguments;
-use std::fs;
-use std::io::Read;
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -15,7 +15,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::cli::FetchFailure;
-use crate::model::{ACTOR, State, now, prefix};
+use crate::config::{FleetConfig, LaneConfig};
+use crate::model::{ACTOR, OWNER, State, now, prefix};
 
 const OUTPUT_LIMIT: u64 = 64 * 1024 * 1024;
 
@@ -24,6 +25,43 @@ pub(crate) struct Effects {
     factory: String,
     checkout: PathBuf,
     state_file: PathBuf,
+    owner: String,
+    actor: String,
+    fleet: Option<FleetConfig>,
+    lane: Option<LaneConfig>,
+    _locks: Vec<FileLock>,
+}
+
+struct FileLock {
+    _file: std::fs::File,
+}
+
+impl FileLock {
+    fn acquire(state_file: &Path) -> Result<Self> {
+        if std::fs::symlink_metadata(state_file).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+            bail!("state file must not be a symlink");
+        }
+        let parent = state_file.parent().context("state file has no parent directory")?;
+        fs::create_dir_all(parent)?;
+        let parent = fs::canonicalize(parent)?;
+        let name = state_file.file_name().context("state file has no filename")?;
+        let lock_file = parent.join(name).with_extension(format!(
+            "{}.lock",
+            state_file.extension().and_then(|ext| ext.to_str()).unwrap_or_default()
+        ));
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_file)
+            .with_context(|| format!("could not open state lock {}", lock_file.display()))?;
+        file.try_lock().map_err(|error| match error {
+            std::fs::TryLockError::WouldBlock => anyhow::anyhow!("state file is already in use"),
+            std::fs::TryLockError::Error(error) => anyhow::Error::from(error).context("could not acquire state lock"),
+        })?;
+        Ok(Self { _file: file })
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -41,6 +79,12 @@ impl HttpFailure {
             (400..500).contains(&failure.status) && !matches!(failure.status, 408 | 425 | 429)
         })
     }
+
+    pub fn definitely_refused(error: &anyhow::Error) -> bool {
+        error.downcast_ref::<Self>().is_some_and(|failure| {
+            (400..500).contains(&failure.status) && !matches!(failure.status, 408 | 425 | 429)
+        })
+    }
 }
 
 impl Effects {
@@ -50,12 +94,78 @@ impl Effects {
             .timeout(Duration::from_secs(60))
             .no_proxy()
             .build()?;
+        let factory = env::var("FACTORY_URL").unwrap_or_else(|_| "http://127.0.0.1:4111".into());
+        let fleet = FleetConfig::from_env()?;
         Ok(Self {
             client,
-            factory: env::var("FACTORY_URL").unwrap_or_else(|_| "http://127.0.0.1:4111".into()),
+            factory,
             checkout: home.join("src/velvet-ballistics"),
             state_file: home.join(".local/state/scarlett/velvet-feeder.json"),
+            owner: OWNER.into(),
+            actor: ACTOR.into(),
+            lane: None,
+            fleet,
+            _locks: Vec::new(),
         })
+    }
+
+    pub fn profiles(&self) -> Vec<Result<Self>> {
+        let mut profiles: Vec<Self> = match self.fleet.as_ref() {
+            Some(config) => config.lanes.iter().cloned().map(|lane| self.with_lane(lane)).collect(),
+            None => vec![self.clone_profile()],
+        };
+        profiles.sort_by(|left, right| left.state_file.cmp(&right.state_file));
+        profiles
+            .into_iter()
+            .map(|mut profile| {
+                profile._locks.push(FileLock::acquire(&profile.state_file)?);
+                Ok(profile)
+            })
+            .collect()
+    }
+
+    fn clone_profile(&self) -> Self {
+        Self {
+            client: self.client.clone(),
+            factory: self.factory.clone(),
+            checkout: self.checkout.clone(),
+            state_file: self.state_file.clone(),
+            owner: self.owner.clone(),
+            actor: self.actor.clone(),
+            fleet: self.fleet.clone(),
+            lane: self.lane.clone(),
+            _locks: Vec::new(),
+        }
+    }
+
+    fn with_lane(&self, lane: LaneConfig) -> Self {
+        Self {
+            client: self.client.clone(),
+            factory: self.factory.clone(),
+            checkout: lane.checkout.clone(),
+            state_file: lane.state_file.clone(),
+            owner: lane.owner.clone(),
+            actor: lane.actor.clone().unwrap_or_else(|| ACTOR.into()),
+            fleet: self.fleet.clone(),
+            lane: Some(lane),
+            _locks: Vec::new(),
+        }
+    }
+
+    pub fn lane(&self) -> Option<&LaneConfig> {
+        self.lane.as_ref()
+    }
+
+    pub fn fleet(&self) -> Option<&FleetConfig> {
+        self.fleet.as_ref()
+    }
+
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    pub fn actor(&self) -> &str {
+        &self.actor
     }
 
     pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
@@ -105,18 +215,19 @@ impl Effects {
     }
 
     pub fn bead_json<T: DeserializeOwned>(&self, args: &[&str]) -> Result<T> {
-        Ok(serde_json::from_slice(&run_bd(&self.checkout, args)?)?)
+        Ok(serde_json::from_slice(&run_bd(&self.checkout, &self.actor, args)?)?)
     }
 
     pub fn bead_write(&self, args: &[&str]) -> Result<()> {
-        run_bd(&self.checkout, args).map(drop)
+        run_bd(&self.checkout, &self.actor, args).map(drop)
     }
 
-    pub fn load(&self) -> State {
-        fs::read(&self.state_file)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+    pub fn load(&self) -> Result<State> {
+        match fs::read(&self.state_file) {
+            Ok(bytes) => serde_json::from_slice(&bytes).context("invalid feeder state JSON"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
+            Err(error) => Err(error).context("could not read feeder state"),
+        }
     }
 
     pub fn save(&self, state: &State) -> Result<()> {
@@ -127,7 +238,22 @@ impl Effects {
         fs::create_dir_all(parent)?;
         let mut json = serde_json::to_vec_pretty(state)?;
         json.push(b'\n');
-        fs::write(&self.state_file, json)?;
+        let temp = self.state_file.with_extension(format!(
+            "{}.{}.tmp",
+            self.state_file.extension().and_then(|ext| ext.to_str()).unwrap_or_default(),
+            request_id()?
+        ));
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        let write_result = file.write_all(&json).and_then(|()| file.sync_all());
+        if let Err(error) = write_result {
+            let _ = fs::remove_file(&temp);
+            return Err(error).context("could not write feeder state replacement");
+        }
+        drop(file);
+        if let Err(error) = fs::rename(&temp, &self.state_file) {
+            let _ = fs::remove_file(&temp);
+            return Err(error).context("could not publish feeder state replacement");
+        }
         Ok(())
     }
 }
@@ -141,9 +267,9 @@ fn capture(reader: impl Read) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn run_bd(checkout: &Path, args: &[&str]) -> Result<Vec<u8>> {
+fn run_bd(checkout: &Path, actor: &str, args: &[&str]) -> Result<Vec<u8>> {
     let mut child = Command::new("bd")
-        .args(["--actor", ACTOR])
+        .args(["--actor", actor])
         .args(args)
         .current_dir(checkout)
         .stdin(Stdio::null())
@@ -230,6 +356,7 @@ mod http_error_recording_tests {
     use serde_json::Value;
 
     use super::{Effects, FetchFailure, HttpFailure, prefix};
+    use crate::model::{ACTOR, OWNER};
 
     #[test]
     fn http_error_message_matches_node_recording() -> Result<(), Box<dyn std::error::Error>> {
@@ -247,6 +374,24 @@ mod http_error_recording_tests {
     }
 
     #[test]
+    fn state_lock_collapses_symlinked_parent_aliases() -> Result<(), Box<dyn std::error::Error>> {
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let root = std::env::temp_dir().join(format!("fleet-state-lock-{}-{stamp}", std::process::id()));
+        fs::create_dir_all(root.join("real"))?;
+        std::os::unix::fs::symlink(root.join("real"), root.join("alias"))?;
+        let first_path = root.join("real/state.json");
+        let alias_path = root.join("alias/state.json");
+        let first = super::FileLock::acquire(&first_path)?;
+        assert!(super::FileLock::acquire(&alias_path).is_err());
+        drop(first);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn refused_factory_connection_maps_to_fetch_failure() -> Result<(), Box<dyn std::error::Error>>
     {
         let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -257,6 +402,11 @@ mod http_error_recording_tests {
             factory: format!("http://{address}"),
             checkout: PathBuf::new(),
             state_file: PathBuf::new(),
+            owner: OWNER.into(),
+            actor: ACTOR.into(),
+            fleet: None,
+            lane: None,
+            _locks: Vec::new(),
         };
         let error = effects
             .get::<Value>("/")

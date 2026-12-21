@@ -1,43 +1,72 @@
-# Scarlett production guards: Kani
+# Scarlett production policy and guards: Kani
 
-This standalone Cargo package includes `crates/scarlett-core/src/guards.rs` by
-path, so every predicate under check is the production implementation. It is
-kept outside both the root and `rust/verified-factory` Cargo workspaces.
+This standalone Cargo package includes production code by path: `crates/scarlett-core/src/guards.rs`, `crates/scarlett-core/src/fleet/model.rs`, and `crates/scarlett-core/src/fleet/planner.rs`. The `src/fleet.rs` adapter exposes production fleet types because Rust resolves child modules relative to the including module. No fleet policy or planner logic is copied. This package is outside the root and `rust/verified-factory` Cargo workspaces.
 
-## Run
+## Focused commands
 
-From the repository root, with the repository's pinned Rust toolchain and
-Kani installed:
+From the repository root, with the pinned Rust toolchain and Kani installed, run each selected harness individually. Each command below runs serially under a 24 GiB memory cgroup cap with swap disabled:
 
 ```sh
-systemd-run --user --scope --collect \
-  -p MemoryHigh=20G -p MemoryMax=24G -p MemorySwapMax=0 \
-  cargo kani --manifest-path "$PWD/verification/kani/Cargo.toml" -j 1
+run_kani() {
+  systemd-run --user --scope --collect \
+    -p MemoryHigh=20G -p MemoryMax=24G -p MemorySwapMax=0 \
+    cargo kani --manifest-path "$PWD/verification/kani/Cargo.toml" -j 1 \
+      --harness "proofs::$1"
+}
 
-cd "$PWD/verification/kani" && systemd-run --user --scope --collect \
-  -p MemoryHigh=20G -p MemoryMax=24G -p MemorySwapMax=0 \
-  cargo kani list --format json
-
-systemd-run --user --scope --collect \
-  -p MemoryHigh=20G -p MemoryMax=24G -p MemorySwapMax=0 \
-  cargo kani --manifest-path "$PWD/rust/verified-factory/Cargo.toml" \
-  --package engine -j 1
+run_kani sol_low_trial_ratio_uses_only_running_auto_at_19_20_boundary
+run_kani sol_low_default_ratio_uses_only_running_auto_at_98_99_boundary
+run_kani sol_low_reservation_overflow_rejects_without_wrapping
+run_kani sol_low_trial_running_and_reserved_workers_obey_19_20_boundary
+run_kani sol_low_default_running_and_reserved_workers_obey_98_99_boundary
+run_kani sol_low_trial_policy_constructor_rejects_ratios_21_through_98
+run_kani sol_low_default_policy_constructor_accepts_all_supported_ratios
+run_kani sol_low_ratio_counts_running_and_reserved_denominator_but_not_reserved_auto
+run_kani sol_low_planner_capacity_exhaustion_is_exactly_one_worker
+run_kani planner_rejects_over_capacity_snapshot
+run_kani planner_rejects_invalid_global_capacity
+run_kani planner_selects_sol_low_only_with_running_auto_and_respects_reservations
+run_kani planner_default_sol_low_boundary_uses_running_auto_only
+run_kani resource_multiplication_checks_all_dimensions_for_overflow
+run_kani resource_addition_checks_all_dimensions_for_overflow
+run_kani global_capacity_remaining_is_bounded_and_rejects_exhaustion_overflow
 ```
 
-## Evidence
+The existing guard harnesses use the same function, e.g. `run_kani credit_guard_enforces_all_boundaries`. Harness inventory can be listed from the package directory with `cargo kani list --format json`.
 
-- `cargo kani --manifest-path /home/lewis/src/Scarlett/verification/kani/Cargo.toml -j 1 --output-format=regular`, under `systemd-run --user --scope --collect -p MemoryHigh=20G -p MemoryMax=24G -p MemorySwapMax=0`: exit 0; Kani 0.68.0, CBMC 6.11.0; five harnesses passed, all 17/17 cover points satisfied, `VERIFICATION:- SUCCESSFUL`.
-- `cargo kani list --format json`, run from `verification/kani`: exit 0; JSON inventory reports exactly these five proof harnesses and zero contract harnesses. The generated inventory is intentionally not checked in.
-- `cargo kani --manifest-path /home/lewis/src/Scarlett/rust/verified-factory/Cargo.toml --package engine -j 1 --output-format=regular`, under the same systemd scope and memory cap: exit 0; the existing two engine harnesses passed, 0/191 properties failed, `VERIFICATION:- SUCCESSFUL`. Existing engine harness source was left intact. Kani warned that the engine crate contains unsupported constructs (`caller_location` and `foreign function`); because both selected harnesses verified successfully, those constructs were not reachable from the checked paths. Kani list for the existing whole workspace was not retained; it triggers extra package compilation and wrote a transient `kani-list.json`, which was removed after inspection.
-- Rust toolchain: `rustc 1.97.1`, pinned by repository `rust-toolchain.toml`; cargo 1.97.1. Kani reported `CBMC 6.11.0`; solver output identifies CaDiCaL 3.0.0. No custom solver/backend flags or disabled-check flags were used.
-- Both verification runs used `-j 1`, `MemoryHigh=20G`, `MemoryMax=24G`, `MemorySwapMax=0`; no custom unwind bound was needed (no loops or recursive code in the new harnesses).
+## Fleet harnesses
 
-## Harnesses and limits
+- `proofs::sol_low_trial_ratio_uses_only_running_auto_at_19_20_boundary`: over arbitrary `u32` running-Auto and active-SolLow counts, checks the production 20:1 helper against integer division; covers the 19/20 Auto and allowed/exhausted SolLow boundaries.
+- `proofs::sol_low_default_ratio_uses_only_running_auto_at_98_99_boundary`: same helper property for the default 99:1 ratio and 98/99 boundary.
+- `proofs::sol_low_reservation_overflow_rejects_without_wrapping`: checks that production checked addition of running and reserved SolLow counts rejects overflow and otherwise applies the 20:1 limit.
+- `proofs::sol_low_trial_running_and_reserved_workers_obey_19_20_boundary`: asserts 19 Auto rejects SolLow and 20 Auto admits one; asserts both one running SolLow and one reserved SolLow exhaust capacity. Its cover confirms the admission boundary is reachable; rejection evidence comes from assertions.
+- `proofs::sol_low_default_running_and_reserved_workers_obey_98_99_boundary`: asserts 98 Auto rejects SolLow and 99 Auto admits one; asserts both one running SolLow and one reserved SolLow exhaust capacity. Its cover confirms the admission boundary is reachable; rejection evidence comes from assertions.
+- `proofs::sol_low_trial_policy_constructor_rejects_ratios_21_through_98`: exercises production policy construction throughout the unsupported ratio gap; covers 21 and 98.
+- `proofs::sol_low_default_policy_constructor_accepts_all_supported_ratios`: exercises production construction for every `u16` ratio from 99 through `u16::MAX`; covers 99.
+- `proofs::sol_low_ratio_counts_running_and_reserved_denominator_but_not_reserved_auto`: checks the production three-count helper over arbitrary `u32` values, including sum-overflow rejection and running/reserved SolLow consumption. Tuple covers establish input reachability; assertions check the returned admission result.
+- `proofs::sol_low_planner_capacity_exhaustion_is_exactly_one_worker`: uses production planner snapshots to check SolLow admission at 20 running Auto and rejection at 19, plus Auto selection at capacity and rejection when running plus reserved slots exhaust the global cap.
+- `proofs::planner_rejects_over_capacity_snapshot`: checks the exact `OverCapacity { used: 2, cap: 1 }` result from the production planner.
+- `proofs::planner_rejects_invalid_global_capacity`: checks exact `InvalidGlobalCap(0)` rejection from the production planner.
+- `proofs::planner_selects_sol_low_only_with_running_auto_and_respects_reservations`: checks using production planner snapshots that a reservation blocks trial SolLow at 20 running Auto, 19 running Auto rejects it, and 20 running Auto without an active SolLow admits it.
+- `proofs::planner_default_sol_low_boundary_uses_running_auto_only`: checks the production planner at 98/99 running Auto for the default 99:1 policy.
+- `proofs::resource_multiplication_checks_all_dimensions_for_overflow`: checks production reservation-resource multiplication for all resource fields and all `u16` slot counts, including each overflow branch.
+- `proofs::resource_addition_checks_all_dimensions_for_overflow`: checks production checked resource addition over full-domain inputs, including each component's overflow branch.
+- `proofs::global_capacity_remaining_is_bounded_and_rejects_exhaustion_overflow`: constrains only the cap to the production range 1..=400 and checks arbitrary active-slot counts, exact exhaustion, and exact over-capacity rejection.
 
-- `proofs::credit_guard_enforces_all_boundaries`: exact-credit acceptance, zero-cost rejection, unmet dependency-counter rejection, exhausted-credit rejection, and insufficient-credit rejection over arbitrary `u32` inputs.
-- `proofs::generation_increment_rolls_over_without_wrapping`: checks production checked increment for every `u64`, including first generation and exhaustion.
-- `proofs::stale_generation_is_rejected`: checks that zero and stale fences cannot pass the production current-fence check or publish guard; the matching-positive and rejected domains are covered.
-- `proofs::publication_requires_current_verified_matching_artifact`: checks each conjunct of the production publication predicate and its positive case; verification failure and tree mismatch are reachable rejected cases.
-- `proofs::recovery_refunds_credit_and_fences_the_old_attempt`: a bounded two-attempt consumer trace exercising production eligibility and generation guards; models one reserved credit being refunded on failure/expiry, then checks the old fence cannot publish and a verified recovery result can. Credit bookkeeping is the harness's explicit one-credit transition model, not a claim that the pure guard module implements runtime recovery or concurrency.
+The capacity harness constrains `cap` to the valid range `1..=400`, with endpoint covers. Constructor harnesses constrain the ratio only to the documented unsupported gap or supported default range and cover the endpoints. Worker/reservation counts and resource inputs are otherwise arbitrary. There are no stubs, contracts, unsafe blocks, custom unwind bounds, or harness-local loops. Fleet harnesses have not been Kani-verified.
 
-The recovery trace assumes only that two generation increments fit; covers establish the initial and last admissible generation values are reachable. The credit harness also covers a dependency-ready task with zero available credits, demonstrating the exhausted-credit rejection case; the other harnesses use no assumptions. No stubs, contracts, unsafe blocks, or experimental Kani APIs are used. These are bounded checks of production pure guards and one small modeled recovery trace, not end-to-end, concurrency, or unbounded workflow proofs.
+## Historical guard-only evidence
+
+The historical evidence below refers only to an earlier guard-only package state and a different checkout path; it does not verify the fleet harnesses in this checkout.
+
+- Historical guard-only verification reported five harnesses passed with Kani 0.68.0 / CBMC 6.11.0 under a 20G/24G memory scope. No current Kani result is claimed here.
+
+## Existing guard harnesses and limits
+
+- `proofs::credit_guard_enforces_all_boundaries`: production credit eligibility over arbitrary `u32` inputs, including zero-cost, dependency, exhausted-credit, and insufficient-credit rejection.
+- `proofs::generation_increment_rolls_over_without_wrapping`: production checked generation increment over every `u64` value.
+- `proofs::stale_generation_is_rejected`: production current-fence and publish guards, including matching-positive and stale/zero rejected cases.
+- `proofs::publication_requires_current_verified_matching_artifact`: production publication predicate and each conjunct, with reachable verification-failure and tree-mismatch rejection.
+- `proofs::recovery_refunds_credit_and_fences_the_old_attempt`: a bounded two-attempt consumer trace using production eligibility and generation guards. Its one-credit bookkeeping is harness modeling, not a claim that the pure guard module implements runtime recovery or concurrency.
+
+The recovery trace assumes only that two generation increments fit; covers establish reachability of the first and last admissible generation. The credit harness covers a dependency-ready task with zero credits; the other guard harnesses use no assumptions. These are bounded checks of pure guards and one modeled trace, not end-to-end, concurrent, temporal, or unbounded workflow proofs.

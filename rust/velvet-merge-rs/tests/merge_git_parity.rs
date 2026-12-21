@@ -62,9 +62,14 @@ fn main() {
     } else if key == "git rev-parse --show-toplevel" || key.starts_with("jj root ") {
         println!("{home_raw}/src/isoloated/vb-automerge");
     } else if key == "git rev-parse --verify" {
-        print!("{}", fs::read_to_string(scn.join("pull_head")).unwrap_or_default());
+        let revision = args.get(2).map(String::as_str).unwrap_or_default();
+        let path = if revision.starts_with("refs/") { "pull_head" } else { "merge_sha" };
+        print!("{}", fs::read_to_string(scn.join(path)).unwrap_or_else(|_| "cccccccccccccccccccccccccccccccccccccccc".to_owned()));
     } else if key == "git rev-parse HEAD" {
         print!("{}", fs::read_to_string(scn.join("main_head")).unwrap_or_default());
+    } else if key == "git merge-base --is-ancestor" {
+    } else if key == "git rev-list --parents" {
+        println!("{} {} {}", fs::read_to_string(scn.join("merge_sha")).unwrap_or_else(|_| "cccccccccccccccccccccccccccccccccccccccc".to_owned()).trim(), fs::read_to_string(scn.join("live_main")).unwrap_or_default().trim(), fs::read_to_string(scn.join("pull_head")).unwrap_or_default().trim());
     } else if key == "git worktree add" {
         if let Some(target) = args.get(3) {
             let dir = Path::new(target);
@@ -197,6 +202,7 @@ fn write_scenario(home: &Path, setup: &Value) -> TestResult {
     fs::write(scn.join("live_main"), text("live_main")?)?;
     fs::write(scn.join("pull_head"), text("pull_head")?)?;
     fs::write(scn.join("main_head"), text("main_head")?)?;
+    fs::write(scn.join("merge_sha"), "cccccccccccccccccccccccccccccccccccccccc\n")?;
     fs::write(scn.join("pr.json"), setup["pr"].to_string())?;
     let exits: Vec<String> = setup["moon_exits"]
         .as_array()

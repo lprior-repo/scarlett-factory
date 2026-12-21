@@ -28,7 +28,7 @@ fn scratch_home(tag: &str) -> Result<PathBuf, std::io::Error> {
 fn write_stub_bd(home: &Path, ready: &str) -> Result<(), std::io::Error> {
     let log = home.join("bd.log");
     let script = format!(
-        "#!/bin/sh\necho \"$@\" >> {log}\nif [ \"$1\" = \"--actor\" ]; then shift 2; fi\ncase \"$1\" in\n  ready) echo '{ready}';;\n  show) echo '[{{\"assignee\": null}}]';;\nesac\nexit 0\n",
+        "#!/bin/sh\necho \"$@\" >> {log}\nif [ \"$1\" = \"--actor\" ]; then shift 2; fi\ncase \"$1\" in\n  ready) echo '{ready}';;\n  show) if [ \"$2\" = \"vb-abc1\" ]; then printf '[{{\"id\":\"%s\",\"title\":\"Add widget\",\"description\":\"Do it\",\"priority\":1,\"issue_type\":\"task\",\"status\":\"in_progress\",\"assignee\":\"scarlett-factory\",\"created_at\":\"2026-01-01T00:00:00Z\"}}]' \"$2\"; else printf '[{{\"id\":\"%s\",\"title\":\"Fixture bead\",\"description\":\"Fixture description\",\"priority\":1,\"issue_type\":\"task\",\"status\":\"in_progress\",\"assignee\":\"scarlett-factory\",\"created_at\":\"2026-01-01T00:00:00Z\"}}]' \"$2\"; fi;;\nesac\nexit 0\n",
         log = log.display()
     );
     let path = home.join("bin/bd");
@@ -46,7 +46,7 @@ fn check(name: &str, ready: &str) -> TestResult {
 
     let output = run_feed_once(&home, &server)?;
 
-    let stdout: Vec<String> = String::from_utf8(output.stdout)?
+    let stdout: Vec<String> = String::from_utf8_lossy(&output.stdout)
         .lines()
         .map(|line| {
             line.split_once(' ')
@@ -84,7 +84,9 @@ fn check(name: &str, ready: &str) -> TestResult {
     assert_eq!(
         output.status.code(),
         expected["exit"].as_i64().map(|c| c as i32),
-        "{name}: exit"
+        "{name}: exit; stdout: {}; stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(stdout, strings(&expected["stdout"]), "{name}: stdout");
     assert_eq!(

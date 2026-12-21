@@ -74,6 +74,7 @@
    "bd_calls": [
     "--actor scarlett-factory ready -n 1000 --json",
     "--actor scarlett-factory update vb-abc1 --claim",
+    "--actor scarlett-factory show vb-abc1 --json",
     "--actor scarlett-factory dolt push"
    ],
    "exit": 0
@@ -99,8 +100,7 @@
     "GET /web/factory/projects/25f2524e-439f-4a78-b524-c13801228534/work-items",
     "GET /web/factory/projects/25f2524e-439f-4a78-b524-c13801228534/decisions?limit=50",
     "POST /web/factory/projects/25f2524e-439f-4a78-b524-c13801228534/decisions/decision-retry1/retry",
-    "GET /web/factory/projects/30903090-439f-4a78-b524-c13801228534/work-items",
-    "GET /web/factory/projects/30903090-439f-4a78-b524-c13801228534/decisions?limit=50"
+    "GET /web/factory/projects/30903090-439f-4a78-b524-c13801228534/work-items"
    ],
    "stdout": [
     "lane 5090: model -> local-5090/qwen3.8-27b-uncensored",
@@ -109,13 +109,10 @@
     "intake: \"Pull requests go to Review\" files only pull requests no Factory card opened, on lane 5090",
     "lane 3090: created project 30903090-439f-4a78-b524-c13801228534 on local-3090/qwen3.8-27b-uncensored",
     "intake: \"Pull requests go to Review\" disabled on lane 3090",
-    "vb-retry1: retried, execute run failed (build_error)",
-    "vb-retry1: parked, execute run failed (build_error)"
+    "vb-retry1: retried, execute run failed (build_error)"
    ],
    "bd_calls": [
-    "--actor scarlett-factory comments add vb-retry1 Factory card \"[vb-retry1] Add retry test widget\" is parked: its execute run failed (build_error) and Factory will not run it again (Compilation failed: undefined symbol). A person must restart or cancel the card.",
-    "--actor scarlett-factory ready -n 1000 --json",
-    "--actor scarlett-factory dolt push"
+    "--actor scarlett-factory ready -n 1000 --json"
    ],
    "exit": 0
   },
@@ -140,8 +137,7 @@
     "GET /web/factory/projects/25f2524e-439f-4a78-b524-c13801228534/work-items",
     "GET /web/factory/projects/25f2524e-439f-4a78-b524-c13801228534/decisions?limit=50",
     "POST /web/factory/projects/25f2524e-439f-4a78-b524-c13801228534/decisions/decision-refused/retry",
-    "GET /web/factory/projects/30903090-439f-4a78-b524-c13801228534/work-items",
-    "GET /web/factory/projects/30903090-439f-4a78-b524-c13801228534/decisions?limit=50"
+    "GET /web/factory/projects/30903090-439f-4a78-b524-c13801228534/work-items"
    ],
    "stdout": [
     "lane 5090: model -> local-5090/qwen3.8-27b-uncensored",
@@ -154,7 +150,7 @@
     "vb-refused: parked, execute run failed (build_error)"
    ],
    "bd_calls": [
-    "--actor scarlett-factory comments add vb-refused Factory card \"[vb-refused] Add refused retry test widget\" is parked: its execute run failed (build_error) and Factory will not run it again (Compilation failed: undefined symbol). A person must restart or cancel the card.",
+    "--actor scarlett-factory comments add vb-refused Factory card \"[vb-refused] Add refused retry test widget\" is parked after retry decision decision-refused: its execute run failed (build_error) and Factory will not run it again (Compilation failed: undefined symbol). A person must restart or cancel the card.",
     "--actor scarlett-factory ready -n 1000 --json",
     "--actor scarlett-factory dolt push"
    ],
@@ -181,9 +177,7 @@
     "GET /web/factory/projects/25f2524e-439f-4a78-b524-c13801228534/work-items",
     "GET /web/factory/projects/25f2524e-439f-4a78-b524-c13801228534/decisions?limit=50",
     "GET /web/factory/projects/25f2524e-439f-4a78-b524-c13801228534/decisions?limit=50&before=cursor-2",
-    "GET /web/factory/projects/30903090-439f-4a78-b524-c13801228534/work-items",
-    "GET /web/factory/projects/30903090-439f-4a78-b524-c13801228534/decisions?limit=50",
-    "GET /web/factory/projects/30903090-439f-4a78-b524-c13801228534/decisions?limit=50&before=cursor-2"
+    "GET /web/factory/projects/30903090-439f-4a78-b524-c13801228534/work-items"
    ],
    "stdout": [
     "lane 5090: model -> local-5090/qwen3.8-27b-uncensored",
@@ -196,8 +190,8 @@
     "vb-page2: parked, planning run failed (crash)"
    ],
    "bd_calls": [
-    "--actor scarlett-factory comments add vb-page1 Factory card \"[vb-page1] Paging test card one\" is parked: its execute run failed (timeout) and Factory will not run it again (Timeout after 3600s). A person must restart or cancel the card.",
-    "--actor scarlett-factory comments add vb-page2 Factory card \"[vb-page2] Paging test card two\" is parked: its planning run failed (crash) and Factory will not run it again (Planner crashed). A person must restart or cancel the card.",
+    "--actor scarlett-factory comments add vb-page1 Factory card \"[vb-page1] Paging test card one\" is parked after retry decision decision-page1: its execute run failed (timeout) and Factory will not run it again (Timeout after 3600s). A person must restart or cancel the card.",
+    "--actor scarlett-factory comments add vb-page2 Factory card \"[vb-page2] Paging test card two\" is parked after retry decision decision-page2: its planning run failed (crash) and Factory will not run it again (Planner crashed). A person must restart or cancel the card.",
     "--actor scarlett-factory ready -n 1000 --json",
     "--actor scarlett-factory dolt push"
    ],
@@ -235,7 +229,7 @@
    ],
    "bd_calls": [
     "--actor scarlett-factory show vb-canceled --json",
-    "--actor scarlett-factory update vb-canceled --status open",
+    "--actor scarlett-factory update vb-canceled --status open --assignee ",
     "--actor scarlett-factory comments add vb-canceled Factory card \"[vb-canceled] Add canceled test widget\" was canceled; claim released.",
     "--actor scarlett-factory ready -n 1000 --json",
     "--actor scarlett-factory dolt push"

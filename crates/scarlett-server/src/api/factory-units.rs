@@ -121,6 +121,13 @@ mod factory_decision_retry;
 
 #[path = "factory-dispatch-runtime.rs"]
 mod factory_dispatch_runtime;
+#[path = "factory-dispatch-supervisor.rs"]
+mod factory_dispatch_supervisor;
+#[path = "factory-fleet-status.rs"]
+mod factory_fleet_status;
+#[cfg(test)]
+#[path = "factory-fleet-mounted-tests.rs"]
+mod factory_fleet_mounted_tests;
 #[path = "factory-environment.rs"]
 mod factory_environment;
 #[path = "factory-environment-patch-input.rs"]
@@ -220,6 +227,8 @@ mod factory_agent_queue_input;
 #[cfg(test)]
 #[path = "factory-agent-queue-mounted-tests.rs"]
 mod factory_agent_queue_mounted_tests;
+#[cfg(test)]
+pub(crate) use factory_agent_queue_mounted_tests::Loopback as FleetLoopback;
 #[path = "factory-manual-run-preflight.rs"]
 mod factory_manual_run_preflight;
 #[path = "factory-manual-run-start.rs"]
@@ -730,6 +739,7 @@ pub(crate) mod mcp_metadata;
 #[derive(Clone)]
 pub struct ProjectReads {
     pub pool: PgPool,
+    pub fleet_config: Option<Arc<scarlett_runtime::fleet_config::FleetConfig>>,
     pub sessions: Arc<scarlett_runtime::session_runtime::SessionRegistry>,
     pub integrations: &'static [&'static str],
     pub session_repository_registered: bool,

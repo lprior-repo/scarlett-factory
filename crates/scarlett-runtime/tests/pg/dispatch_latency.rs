@@ -8,10 +8,7 @@ use scarlett_runtime::pg::factory_dispatch_leases::{
     DecisionClaim, LeaseClaim, LeaseIdentity, claim_deferred_decisions, complete_deferred_decision,
 };
 use serde_json::json;
-use sqlx::{
-    PgPool,
-    postgres::{PgConnectOptions, PgListener},
-};
+use sqlx::{PgPool, postgres::PgListener};
 use std::{
     error::Error,
     time::{Duration, Instant},
@@ -109,16 +106,13 @@ async fn replay(
 }
 
 #[tokio::test]
-#[ignore = "requires disposable SCARLETT_PG_TEST_URL; run with --nocapture"]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL; run with --nocapture"]
 async fn committed_wakes_and_batch_sizes() -> Trial {
-    let url = std::env::var("SCARLETT_PG_TEST_URL")?;
-    assert_eq!(url.parse::<PgConnectOptions>()?.get_host(), "127.0.0.1");
+    let url = schema::disposable_test_url()?;
     let channel = format!("trial_{}", Uuid::new_v4().simple());
     let mut listener = PgListener::connect(&url).await?;
     listener.listen(&channel).await?;
-    let (pool, name) = schema::fresh_factory_pool(&channel)
-        .await?
-        .ok_or("missing database")?;
+    let (pool, name) = schema::fresh_factory_pool(&channel).await?;
     let result: Trial = async {
         for count in [1, 8, 32, 100] {
             for (full, limit) in [(false, 1), (true, 1), (false, 8), (true, 8)] {

@@ -35,6 +35,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "fleet_planner"
+path = "fuzz_targets/fleet_planner.rs"
+test = false
+doc = false
+bench = false
+
 [[example]]
 name = "offline_smoke"
 path = "examples/offline_smoke.rs"

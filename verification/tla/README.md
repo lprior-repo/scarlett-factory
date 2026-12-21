@@ -1,55 +1,87 @@
-# Scheduler model
+# Fleet ledger model
 
-Run from the repository root with TLC on `PATH`:
+`Fleet400.tla` abstracts the runtime durable ledger protocol. The singleton ledger
+lock makes `Reserve` and `Promote` atomic: competing replicas observe each prior
+committed slot/charge before their next transition. Per-work active state models
+unique active work and owner; generations fence stale promote/renew/complete
+attempts. Lease expiration applies only to `Reserved` rows. Running capacity is
+released only by completion or authoritative, fresh inventory absence. Intake
+pause gates new reservations only; already-reserved work may promote and renew.
+
+## Models and reproducible commands
+
+Run at the repo root, with TLC on `PATH`:
 
 ```sh
 cd verification/tla
-tlc -config Scheduler.cfg Scheduler.tla
+tlc -config Fleet400-smoke.cfg Fleet400.tla
+tlc -config Fleet400.cfg Fleet400.tla
+tlc -config Fleet400-witness.cfg Fleet400.tla
+tlc -config Fleet400-pause-witness.cfg Fleet400.tla
 ```
 
-The successful checked configuration used TLC2 `2026.12.06.053005` and
-exhaustively visited 99,748 generated states / 20,685 distinct states, graph
-depth 26, with zero states left on the queue. Deadlock checking was enabled;
-TLC reported no error and no counterexample. No symmetry or other state-space
-reduction was used.
+- `Fleet400-smoke.cfg`: one observed Auto, three unit-bounded work items, two
+  replicas, one reservation operation, one inventory version, two generations.
+  `Fleet400-smoke.cfg` checks `NoReserveWhilePaused`; TLC passed with 1,323
+  generated states, 462 distinct states, and depth 8.
+  Safety-only; no fairness or symmetry.
+- `Fleet400.cfg`: bounded temporal run. Global cap 4, resource scalar budget 8,
+  ratio 1, observed Auto 1..2, two replicas, generation bound 2, inventory
+  generation bound 2 and at most 3 reservations. `FairSpec` applies weak
+  fairness to listed actions. The `<>flag` properties are universal liveness
+  claims under those assumptions, not existential reachability checks.
+- `Fleet400-witness.cfg`: expanded finite model with generation bound 2, inventory
+  generation bound 2 and up to 2 reservation actions. Safety-only, no fairness
+  or symmetry. It checks invariants only; witness reachability is not checked by
+  this config.
+- `Fleet400-pause-witness.cfg`: small directed reachability check for promoting
+  an existing reservation while intake is paused. TLC is expected to report a
+  counterexample to `NoPausedPromotionWitness`; that counterexample is the
+  existential witness, not a safety failure. It uses generation bound 2 and one
+  reservation action, with no fairness or symmetry.
 
-The config checks exhaustive finite-state safety and temporal liveness under
-`FairSpec`'s explicit weak-fairness assumptions. Default TLC deadlock checking
-is enabled. `DoneStutter` is the only intentional terminal stutter and is enabled only after every task reaches `Published` or
-`Failed`, all active leases and completion messages are gone, and all credits
-are returned. The model has no state/action constraints, no symmetry
-reduction, and no view reduction.
+TLC deadlock detection remains enabled in all configs. There are no state or
+action constraints, symmetry reductions, or view reductions. The constants in
+each config are bounds, not claims about production fleet sizes. No model-checker
+results are claimed until the commands above have been run against this exact
+revision; record TLC version, generated/distinct states, graph depth, deadlock
+status, temporal outcomes and any trace before asserting verification. In particular, the bounded `Fleet400-witness.cfg` run timed out after 30 seconds at
+18,581 total states during temporal checking; this is not witness evidence. The
+pause-promotion reachability check found a counterexample to
+`NoPausedPromotionWitness` in 88 generated / 55 distinct states at depth 4; the
+trace is the expected existential witness. This check used a deliberately false
+invariant so TLC's invariant counterexample acts as the bounded state reachability
+search; no check of alternate witnesses is implied.
 
-Bounds: three tasks (`A`, `B`, `C`), two worker slots (`W1`, `W2`), one
-prerequisite DAG (`C` depends on `A` and `B`), unit task cost except `C` costs
-two, two total credits, two tree identities (expected and adverse), and at most
-two generations per task (initial generation zero). The batch claim is
-nondeterministic over every nonempty feasible subset and worker assignment.
-Worker output may be valid or invalid and may target either tree. Expiry/crash
-is adversarial; each reclaim increments the fencing generation and attempts
-are bounded. Workers are single-task slots; `CrashWorker` takes down one
-worker and releases its current task lease. Weak fairness applies
-only to enabled internal claim, worker completion, stale-message handling,
-verifier/recovery, publication, and failure propagation actions; no fairness
-assumption prevents crashes. Liveness means
-each task eventually publishes or fails, not that every task publishes.
+## Properties
 
-Invariants checked: `TypeOK`, `DependencyInvariant`, `CapacityInvariant`,
-`OwnershipInvariant`, `ArtifactInvariant`, `PublicationInvariant`.
-Temporal properties checked: `EventuallyTerminal`, `GenerationMonotonic`,
-`ClaimGenerationAdvances`, `CompletionWritesAreFenced`, and
-`StaleMessagesDoNotWrite`.
-`GenerationMonotonic` is stutter-invariant generation nondecrease;
-`ClaimGenerationAdvances` requires every Ready-to-Running transition to add
-exactly one generation; `CompletionWritesAreFenced` binds each artifact write
-to the current Running lease generation before writing;
-`StaleMessagesDoNotWrite` requires stale-message discard to preserve every
-artifact-write counter. TLC checks deadlocks with no
-`CHECK_DEADLOCK FALSE` setting. No counterexample trace was produced on a
-successful run.
+Safety invariants: `TypeOK`, `ProtocolInvariant`, `ReservationUniqueness`,
+`GenerationMonotonic`, and `SolAdmissionsRemainValid`. These enforce bounded
+state shapes, global/resource/ratio limits, live reservation state, row fences,
+no duplicate active owner, monotone generation and valid recorded Sol admissions.
+`NoReserveWhilePaused` checks the actual transition property that pause holds
+reserve-action count constant. Existing reservations may promote while paused.
 
-The comments in `Scheduler.tla` give the runtime refinement map: task slots,
-dependency counts, claims and credits; fenced completion acceptance before
-artifact writes; expiry/crash and stale-message discard; independent artifact
-verification and same-tree guarded publication. This is an abstract temporal
-design model only, not a proof that Rust/SQL implementation code refines it.
+Witness predicates: `ConcurrentReservationsPossible`, `DuplicateOwnerRejected`,
+`ExistingReservationPromotesWhilePaused`, `ExpiredReservationRecovers`,
+`StalePromotionWasFenced`, `WorkerAttritionReconcilesFreshInventory`,
+`StaleInventoryCannotReclaim`, and `SolWorkPromotes` name observed event flags.
+Their `<>flag` formulas are universal liveness properties under a behavior spec,
+not existential reachability checks. The witness config does not assert them;
+explicit directed bounded reachability checking is required before claiming any
+witness. The admission formula uses only observed running Auto plus currently
+running Auto workers in the numerator. Reserved Auto never counts; Reserved and
+Running SolLow both consume the denominator. Resource charges are scalar bounded
+values, not the production vector.
+
+## Runtime refinement boundary
+
+`Reserve`, `Promote`, `ReclaimExpired`, and `RenewReservation` map to ledger
+reservation creation, promotion, recovery and renewal serialized by the ledger
+row lock. `rowState`, `generation`, `caller` and `leaseLive` map to persisted
+state, generation, owner/replica, and lease validity. `intakePaused` gates only
+reserve. `observedAuto` and `inventoryGeneration` represent canonical observed
+running-Auto inventory and its freshness fence. Only fresh observed worker
+absence releases a Running worker; a running lease timeout does not. This
+abstract model does not prove Rust or SQL implementation refinement; runtime
+integration and database concurrency tests remain necessary.

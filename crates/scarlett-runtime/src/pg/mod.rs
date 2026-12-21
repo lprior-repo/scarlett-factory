@@ -3,6 +3,7 @@ pub mod collection;
 pub mod controller_turn_messages;
 pub mod dataset_items;
 pub mod factory_board_workflow;
+pub mod fleet;
 
 pub mod factory_dispatch_cycle;
 pub mod factory_dispatch_lease_renewal;
