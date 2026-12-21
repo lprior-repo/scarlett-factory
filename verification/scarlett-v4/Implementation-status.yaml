@@ -134,9 +134,14 @@ milestones:
     estimate_percent: 25
     evidence:
       - {kind: code, ref: crates/scarlett-runtime/src/artifacts.rs, note: "BLAKE3 store, re-hash on read, atomic publish and quarantine."}
+      - {kind: code, ref: crates/scarlett-runtime/src/artifacts/flight.rs, note: "PostgreSQL action-key claims use fenced generations; bounded stable subscriber identities cancel independently, and published artifacts require a matching scoped access grant authorized by a store-pinned caller key."}
+      - {kind: test, file: crates/scarlett-runtime/src/artifacts/flight.rs, name: cancelling_unknown_subscriber_does_not_create_action_row}
+      - {kind: test, file: crates/scarlett-runtime/src/artifacts/flight.rs, name: cancelling_one_subscriber_preserves_shared_work_and_other_subscribers}
+      - {kind: test, file: crates/scarlett-runtime/src/artifacts/flight.rs, name: lost_leader_lease_is_reclaimed_and_old_generation_is_fenced}
+      - {kind: test, file: crates/scarlett-runtime/src/artifacts/flight.rs, name: concurrent_subscriber_admission_is_serialized_at_limit}
+      - {kind: code, ref: crates/scarlett-runtime/examples/action_flight_trial.rs, note: "Disposable PostgreSQL trial exercises authorized artifact access, subscriber independence across producer loss, and stale-generation fencing."}
       - {kind: test, file: crates/scarlett-runtime/src/sandbox/compiler_image.rs, name: target_cache_only_reuses_verified_successful_builds}
     remaining:
-      - General action-key single-flight with subscriber fan-out.
       - Per-host source mirror and private source overlays.
       - Versioned canonical tree encoding and per-access authorization from the BLAKE3 object contract.
   M6:
@@ -184,8 +189,11 @@ requirements:
     remaining: No work-item ledger, per-call ticket, unknown-bill hold or settlement (IMP-005).
   CACHE-001:
     status: partial
-    implemented: Compiler and target caches use locked single producers with verified reuse.
-    remaining: No general action-key single-flight. No cross-tenant client isolation test.
+    implemented: Compiler and target caches use locked single producers with verified reuse. The PostgreSQL action-flight ledger provides stable subscriber fan-out, independent cancellation, immutable result publication, and generation-fenced producer recovery.
+    evidence:
+      - {kind: test, file: crates/scarlett-runtime/src/artifacts/flight.rs, name: cancelling_one_subscriber_preserves_shared_work_and_other_subscribers}
+      - {kind: test, file: crates/scarlett-runtime/src/artifacts/flight.rs, name: lost_leader_lease_is_reclaimed_and_old_generation_is_fenced}
+    remaining: No cross-tenant client isolation test.
   TURN-001:
     status: partial
     implemented: Approvals bind to the exact tool and arguments. A shared round driver bounds every loop.

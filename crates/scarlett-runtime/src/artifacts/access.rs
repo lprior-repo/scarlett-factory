@@ -1,0 +1,431 @@
+use std::io;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ArtifactAccessScope {
+    tenant: String,
+    resource: String,
+}
+
+impl ArtifactAccessScope {
+    pub fn new(tenant: impl Into<String>, resource: impl Into<String>) -> io::Result<Self> {
+        let tenant = tenant.into();
+        let resource = resource.into();
+        if !valid_scope_component(&tenant) || !valid_scope_component(&resource) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "artifact access scope components must be nonempty bounded identifiers",
+            ));
+        }
+        Ok(Self { tenant, resource })
+    }
+
+    pub fn tenant(&self) -> &str {
+        &self.tenant
+    }
+
+    pub fn resource(&self) -> &str {
+        &self.resource
+    }
+
+    pub(crate) fn key(&self) -> [u8; 32] {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"scarlett-artifact-access-scope\0");
+        update_component(&mut hasher, &self.tenant);
+        update_component(&mut hasher, &self.resource);
+        *hasher.finalize().as_bytes()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TrustedCallerScope {
+    scope: ArtifactAccessScope,
+}
+
+impl TrustedCallerScope {
+    pub(crate) fn from_verified_database_scope(scope: ArtifactAccessScope) -> Self {
+        Self { scope }
+    }
+
+    pub(crate) fn from_signed_binding(
+        tenant: impl Into<String>,
+        resource: impl Into<String>,
+        signature: &[u8],
+        pinned_public_key: &[u8],
+    ) -> io::Result<Self> {
+        let scope = ArtifactAccessScope::new(tenant, resource)?;
+        let payload = signed_scope_payload(&scope);
+        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, pinned_public_key)
+            .verify(&payload, signature)
+            .map_err(|_| io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "artifact caller binding signature is invalid",
+            ))?;
+        Ok(Self { scope })
+    }
+
+    pub fn scope(&self) -> &ArtifactAccessScope {
+        &self.scope
+    }
+}
+
+pub fn signed_scope_payload(scope: &ArtifactAccessScope) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(32 + scope.tenant.len() + scope.resource.len());
+    payload.extend_from_slice(b"scarlett-artifact-caller-scope-v1:");
+    update_component_bytes(&mut payload, scope.tenant());
+    update_component_bytes(&mut payload, scope.resource());
+    payload
+}
+
+fn decode_signed_binding(
+    bytes: &[u8],
+    pinned_public_key: &[u8],
+) -> io::Result<TrustedCallerScope> {
+    const MAGIC: &[u8] = b"SCARLETT-CALLER-SCOPE-V1:";
+    let Some(header) = bytes.get(..MAGIC.len()) else {
+        return invalid_binding();
+    };
+    if header != MAGIC {
+        return invalid_binding();
+    }
+    let lengths = bytes.get(MAGIC.len()..MAGIC.len() + 4).ok_or_else(binding_error)?;
+    let tenant_len = usize::from(u16::from_be_bytes([lengths[0], lengths[1]]));
+    let resource_len = usize::from(u16::from_be_bytes([lengths[2], lengths[3]]));
+    let scope_end = MAGIC.len() + 4 + tenant_len + resource_len;
+    if tenant_len == 0 || resource_len == 0 || bytes.len() != scope_end + 64 {
+        return invalid_binding();
+    }
+    let tenant = std::str::from_utf8(&bytes[MAGIC.len() + 4..MAGIC.len() + 4 + tenant_len])
+        .map_err(|_| binding_error())?;
+    let resource = std::str::from_utf8(&bytes[MAGIC.len() + 4 + tenant_len..scope_end])
+        .map_err(|_| binding_error())?;
+    let scope = ArtifactAccessScope::new(tenant, resource)?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, pinned_public_key)
+        .verify(&signed_scope_payload(&scope), &bytes[scope_end..])
+        .map_err(|_| io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "artifact caller binding signature is invalid",
+        ))?;
+    Ok(TrustedCallerScope { scope })
+}
+
+pub fn encode_signed_binding(
+    scope: &ArtifactAccessScope,
+    signature: &[u8],
+) -> io::Result<Vec<u8>> {
+    const MAGIC: &[u8] = b"SCARLETT-CALLER-SCOPE-V1:";
+    if signature.len() != 64 || scope.tenant.len() > usize::from(u16::MAX)
+        || scope.resource.len() > usize::from(u16::MAX)
+    {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid caller binding"));
+    }
+    let mut bytes = Vec::with_capacity(MAGIC.len() + 4 + scope.tenant.len() + scope.resource.len() + 64);
+    bytes.extend_from_slice(MAGIC);
+    bytes.extend_from_slice(&(scope.tenant.len() as u16).to_be_bytes());
+    bytes.extend_from_slice(&(scope.resource.len() as u16).to_be_bytes());
+    bytes.extend_from_slice(scope.tenant.as_bytes());
+    bytes.extend_from_slice(scope.resource.as_bytes());
+    bytes.extend_from_slice(signature);
+    Ok(bytes)
+}
+
+fn binding_error() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "invalid supervisor caller binding")
+}
+
+fn invalid_binding<T>() -> io::Result<T> {
+    Err(binding_error())
+}
+
+#[cfg(test)]
+use ring::signature::KeyPair;
+
+#[cfg(test)]
+pub fn test_signed_caller(tenant: &str, resource: &str) -> io::Result<TrustedCallerScope> {
+    let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
+        .map_err(|_| io::Error::other("invalid test signing seed"))?;
+    let scope = ArtifactAccessScope::new(tenant, resource)?;
+    let signature = private.sign(&signed_scope_payload(&scope));
+    TrustedCallerScope::from_signed_binding(
+        tenant, resource, signature.as_ref(), private.public_key().as_ref(),
+    )
+}
+
+fn update_component_bytes(payload: &mut Vec<u8>, value: &str) {
+    payload.extend_from_slice(&(value.len() as u64).to_be_bytes());
+    payload.extend_from_slice(value.as_bytes());
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorizedAccess {
+    scope: ArtifactAccessScope,
+}
+
+impl AuthorizedAccess {
+    pub(crate) fn authorize(
+        caller: &TrustedCallerScope,
+        resource_scope: &ArtifactAccessScope,
+    ) -> io::Result<Self> {
+        if caller.scope != *resource_scope {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "artifact access scope does not authorize this logical resource",
+            ));
+        }
+        Ok(Self {
+            scope: caller.scope.clone(),
+        })
+    }
+
+    pub fn scope(&self) -> &ArtifactAccessScope {
+        &self.scope
+    }
+}
+
+fn valid_scope_component(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 256
+        && !value.bytes().any(|byte| byte.is_ascii_control())
+}
+
+fn update_component(hasher: &mut blake3::Hasher, value: &str) {
+    hasher.update(&(value.len() as u64).to_be_bytes());
+    hasher.update(value.as_bytes());
+}
+
+const ACCESS_GRANT_VERSION: u8 = 1;
+
+impl super::ArtifactStore {
+    pub fn initialize_with_trusted_caller_authority(
+        root: &std::path::Path,
+        public_key: &[u8],
+    ) -> io::Result<Self> {
+        let store = Self::open(root)?;
+        store.provision_trusted_caller_authority(public_key)?;
+        Ok(store)
+    }
+
+    pub(crate) fn provision_trusted_caller_authority(&self, public_key: &[u8]) -> io::Result<()> {
+        if public_key.len() != 32 {
+            return Err(super::invalid_input("trusted caller key must contain 32 bytes"));
+        }
+        let path = self.trusted_caller_authority_path();
+        let result = super::publish_immutable(&path, public_key)?;
+        if !result && super::read_bounded(&path, 32)? != public_key {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "artifact store caller authority is already pinned to another key",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn open_with_trusted_caller_authority(
+        root: &std::path::Path,
+        expected_public_key: &[u8],
+    ) -> io::Result<Self> {
+        let store = Self::open(root)?;
+        let metadata = std::fs::symlink_metadata(store.trusted_caller_authority_path())?;
+        if !metadata.file_type().is_file() || metadata.len() != 32 {
+            return Err(super::invalid_data("artifact store caller authority is invalid"));
+        }
+        let pinned = super::read_bounded(&store.trusted_caller_authority_path(), 32)?;
+        if pinned != expected_public_key {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "artifact store caller authority does not match trusted configuration",
+            ));
+        }
+        Ok(store)
+    }
+
+    pub fn authorize_signed_binding(&self, bytes: &[u8]) -> io::Result<AuthorizedAccess> {
+        let public_key = super::read_bounded(&self.trusted_caller_authority_path(), 32)?;
+        let caller = decode_signed_binding(bytes, &public_key)?;
+        AuthorizedAccess::authorize(&caller, caller.scope())
+    }
+
+    pub(crate) fn trusted_caller_authority_path(&self) -> std::path::PathBuf {
+        self.root.join("trusted-caller.pub")
+    }
+
+    pub fn put_scoped(&self, access: &AuthorizedAccess, bytes: &[u8]) -> io::Result<String> {
+        let digest = self.put(bytes)?;
+        self.publish_scope_grant(access.scope(), &digest)?;
+        Ok(digest)
+    }
+
+    pub fn get_scoped(
+        &self,
+        digest: &str,
+        access: &AuthorizedAccess,
+    ) -> io::Result<Vec<u8>> {
+        self.pin_scoped(digest, access)?.finish()
+    }
+
+    pub fn pin_scoped(
+        &self,
+        digest: &str,
+        access: &AuthorizedAccess,
+    ) -> io::Result<super::ArtifactPin> {
+        super::validate_digest(digest)?;
+        let grant_path = self.grant_path(access.scope(), digest);
+        let expected = encode_grant(access.scope(), digest);
+        let actual = match super::read_bounded(&grant_path, expected.len()) {
+            Ok(actual) => actual,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "artifact is not authorized for this logical scope",
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "artifact is not authorized for this logical scope",
+                ));
+            }
+            Err(error) => return Err(error),
+        };
+        if actual != expected {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "artifact is not authorized for this logical scope",
+            ));
+        }
+        self.pin(digest)
+    }
+
+    fn publish_scope_grant(&self, scope: &ArtifactAccessScope, digest: &str) -> io::Result<()> {
+        super::validate_digest(digest)?;
+        let grant_path = self.grant_path(scope, digest);
+        if let Some(parent) = grant_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let grant = encode_grant(scope, digest);
+        if !super::publish_immutable(&grant_path, &grant)? {
+            let existing = super::read_bounded(&grant_path, grant.len())?;
+            if existing != grant {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "artifact access grant conflicts with its logical scope",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn grant_path(&self, scope: &ArtifactAccessScope, digest: &str) -> std::path::PathBuf {
+        let scope_key = blake3::Hash::from_bytes(scope.key()).to_hex().to_string();
+        self.root
+            .join("access")
+            .join(&scope_key[..2])
+            .join(format!("{scope_key}-{digest}.grant"))
+    }
+}
+
+fn encode_grant(scope: &ArtifactAccessScope, digest: &str) -> Vec<u8> {
+    let mut grant = Vec::with_capacity(1 + 32 + 64);
+    grant.push(ACCESS_GRANT_VERSION);
+    grant.extend_from_slice(&scope.key());
+    grant.extend_from_slice(digest.as_bytes());
+    grant
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ArtifactAccessScope, AuthorizedAccess, TrustedCallerScope};
+    use ring::signature::KeyPair;
+    use std::io;
+
+    #[test]
+    fn scoped_artifact_reads_require_prior_grant() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = super::super::ArtifactStore::initialize_with_trusted_caller_authority(
+            directory.path(), &public_key()?,
+        )?;
+        let owner_scope = ArtifactAccessScope::new("tenant-a", "repository-1")?;
+        let other_scope = ArtifactAccessScope::new("tenant-b", "repository-1")?;
+        let owner_access = store.authorize_signed_binding(&scope_binding("tenant-a", "repository-1")?)?;
+        let digest = store.put_scoped(&owner_access, b"private bytes")?;
+        let other_access = store.authorize_signed_binding(&scope_binding("tenant-b", "repository-1")?)?;
+
+        assert_eq!(store.get_scoped(&digest, &owner_access)?, b"private bytes");
+        let error = store.get_scoped(&digest, &other_access)
+            .err()
+            .ok_or_else(|| io::Error::other("cross-tenant artifact read succeeded"))?;
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        Ok(())
+    }
+
+    #[test]
+    fn authorization_is_bound_to_tenant_and_resource() -> io::Result<()> {
+        let first = ArtifactAccessScope::new("tenant-a", "repository-1")?;
+        let same = ArtifactAccessScope::new("tenant-a", "repository-1")?;
+        let other_tenant = ArtifactAccessScope::new("tenant-b", "repository-1")?;
+        let other_resource = ArtifactAccessScope::new("tenant-a", "repository-2")?;
+
+        let caller = TrustedCallerScope::from_signed_binding(
+            "tenant-a", "repository-1", &scope_signature("tenant-a", "repository-1"), &public_key()?,
+        )?;
+        let access = AuthorizedAccess::authorize(&caller, &same)?;
+        assert_eq!(access.scope(), &first);
+        for denied in [&other_tenant, &other_resource] {
+            let error = AuthorizedAccess::authorize(&caller, denied)
+                .err()
+                .ok_or_else(|| io::Error::other("cross-scope access was authorized"))?;
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        }
+        Ok(())
+    }
+
+    fn public_key() -> io::Result<Vec<u8>> {
+        let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
+            .map_err(|_| io::Error::other("invalid test signing seed"))?;
+        Ok(private.public_key().as_ref().to_vec())
+    }
+
+    fn scope_signature(tenant: &str, resource: &str) -> Vec<u8> {
+        let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
+            .expect("test signing seed is valid");
+        let scope = ArtifactAccessScope::new(tenant, resource).expect("test scope is valid");
+        private.sign(&super::signed_scope_payload(&scope)).as_ref().to_vec()
+    }
+
+    fn scope_binding(tenant: &str, resource: &str) -> io::Result<Vec<u8>> {
+        let scope = ArtifactAccessScope::new(tenant, resource)?;
+        super::encode_signed_binding(&scope, &scope_signature(tenant, resource))
+    }
+
+    #[test]
+    fn unsigned_or_wrong_key_caller_bindings_are_denied() -> io::Result<()> {
+        let signature = scope_signature("tenant-a", "repository-1");
+        let caller = TrustedCallerScope::from_signed_binding(
+            "tenant-a", "repository-1", &signature, &public_key()?,
+        )?;
+        let wrong_key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[8; 32])
+            .map_err(|_| io::Error::other("invalid test signing seed"))?;
+        assert_eq!(
+            TrustedCallerScope::from_signed_binding(
+                "tenant-a", "repository-1", &[], &public_key()?,
+            ).err().map(|error| error.kind()),
+            Some(io::ErrorKind::PermissionDenied),
+        );
+        assert_eq!(
+            TrustedCallerScope::from_signed_binding(
+                "tenant-a", "repository-1", &signature, wrong_key.public_key().as_ref(),
+            ).err().map(|error| error.kind()),
+            Some(io::ErrorKind::PermissionDenied),
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn scope_key_is_unambiguous_and_tenant_specific() -> io::Result<()> {
+        let joined = ArtifactAccessScope::new("tenant:resource", "item")?;
+        let split = ArtifactAccessScope::new("tenant", "resource:item")?;
+        let other_tenant = ArtifactAccessScope::new("other", "item")?;
+        assert_ne!(joined.key(), split.key());
+        assert_ne!(joined.key(), other_tenant.key());
+        Ok(())
+    }
+}

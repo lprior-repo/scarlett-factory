@@ -106,6 +106,10 @@ pub async fn ensure_public_schema(
     sqlx::raw_sql(include_str!("../../../../migrations/verification-rejections.sql"))
         .execute(&mut *transaction)
         .await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/protected-publication-effects.sql"))
+        .execute(&mut *transaction)
+        .await?;
+
     scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
     sqlx::query(

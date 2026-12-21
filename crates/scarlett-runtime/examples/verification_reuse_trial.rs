@@ -12,7 +12,7 @@
 //! neither flushed nor controlled. Cache opening and setup are outside the
 //! timed interval; cold-record timing includes the actual record API work.
 //! Fresh full-read verification reopens and integrity-checks all input objects
-//! through `ArtifactStore::get`; cached reuse checks the exact input key and
+//! through `ArtifactStore::get_scoped`; cached reuse checks the exact input key and
 //! reads the evidence object. The trial exercises artifact I/O only: it does
 //! not run Cargo tests or another independent verifier, grant publication
 //! authority, or measure compilation speed. It makes no general performance
@@ -22,8 +22,10 @@
 //! Use `--help` for iteration, warmup, candidate-size, and seed options.
 
 use clap::Parser;
+use ring::signature::KeyPair;
 use scarlett_runtime::artifacts::{
     ArtifactStore, CachedEvidence, VerificationCache, VerificationInputs,
+    access::{ArtifactAccessScope, AuthorizedAccess, encode_signed_binding, signed_scope_payload},
 };
 use serde_json::{Value, json};
 use std::error::Error;
@@ -173,13 +175,42 @@ fn command_output(program: &str, arg: &str) -> TrialResult<Vec<u8>> {
     Ok(output.stdout)
 }
 
+fn trial_signing_key() -> TrialResult<ring::signature::Ed25519KeyPair> {
+    ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
+        .map_err(|_| io::Error::other("invalid test signing seed").into())
+}
+
+fn trial_access(store: &ArtifactStore) -> TrialResult<AuthorizedAccess> {
+    let scope = ArtifactAccessScope::new("trial-tenant", "trial-repository")?;
+    let signer = trial_signing_key()?;
+    let signature = signer.sign(&signed_scope_payload(&scope));
+    let binding = encode_signed_binding(&scope, signature.as_ref())?;
+    Ok(store.authorize_signed_binding(&binding)?)
+}
+
+fn trial_cache_access(cache_root: &Path) -> TrialResult<AuthorizedAccess> {
+    let signer = trial_signing_key()?;
+    let scope = ArtifactAccessScope::new("trial-tenant", "trial-repository")?;
+    let signature = signer.sign(&signed_scope_payload(&scope));
+    let binding = encode_signed_binding(&scope, signature.as_ref())?;
+    Ok(VerificationCache::authorize_signed_binding(cache_root, &binding)?)
+}
+
+fn open_trial_store(root: &Path) -> TrialResult<ArtifactStore> {
+    let signer = trial_signing_key()?;
+    Ok(ArtifactStore::initialize_with_trusted_caller_authority(
+        root, signer.public_key().as_ref(),
+    )?)
+}
+
 fn store_input(
     store: &ArtifactStore,
     name: &'static str,
     bytes: &[u8],
 ) -> TrialResult<InputArtifact> {
     let byte_len = u64::try_from(bytes.len())?;
-    let digest = store.put(bytes)?;
+    let access = trial_access(store)?;
+    let digest = store.put_scoped(&access, bytes)?;
     Ok(InputArtifact {
         name,
         digest,
@@ -289,10 +320,14 @@ fn prepare_candidate(
     })
 }
 
-fn full_read_verification(store: &ArtifactStore, candidate: &Candidate) -> TrialResult<Vec<u8>> {
+fn full_read_verification(
+    store: &ArtifactStore,
+    candidate: &Candidate,
+    access: &AuthorizedAccess,
+) -> TrialResult<Vec<u8>> {
     let mut read_bytes = 0_u64;
     for artifact in &candidate.artifacts {
-        let bytes = store.get(&artifact.digest)?;
+        let bytes = store.get_scoped(&artifact.digest, &access)?;
         let observed_len = u64::try_from(bytes.len())?;
         if observed_len != artifact.byte_len {
             return Err(io::Error::other(format!(
@@ -321,7 +356,8 @@ fn full_read_verification(store: &ArtifactStore, candidate: &Candidate) -> Trial
 }
 
 fn initialize_evidence(store: &ArtifactStore, candidate: &mut Candidate) -> TrialResult<()> {
-    candidate.evidence = full_read_verification(store, candidate)?;
+    let access = trial_access(store)?;
+    candidate.evidence = full_read_verification(store, candidate, &access)?;
     candidate.evidence_digest = blake3::hash(&candidate.evidence).to_hex().to_string();
     Ok(())
 }
@@ -343,17 +379,18 @@ fn validate_evidence(
 
 fn cold_record_sample(
     cache: &VerificationCache,
+    access: &AuthorizedAccess,
     candidate: &Candidate,
     input_key: &str,
 ) -> TrialResult<u64> {
-    if cache.get(&candidate.inputs)?.is_some() {
+    if cache.get(&candidate.inputs, access)?.is_some() {
         return Err(io::Error::other("cold-record cache namespace was not empty").into());
     }
     let start = Instant::now();
-    let recorded = cache.record_after_verification(&candidate.inputs, &candidate.evidence)?;
+    let recorded = cache.record_after_verification(&candidate.inputs, &candidate.evidence, access)?;
     let elapsed_ns = u64::try_from(start.elapsed().as_nanos())?;
     validate_evidence(Some(recorded), candidate, input_key)?;
-    validate_evidence(cache.get(&candidate.inputs)?, candidate, input_key)?;
+    validate_evidence(cache.get(&candidate.inputs, access)?, candidate, input_key)?;
     Ok(elapsed_ns)
 }
 
@@ -363,25 +400,33 @@ fn cold_record_in_fresh_namespace(
     input_key: &str,
 ) -> TrialResult<u64> {
     let directory = tempfile::tempdir_in(parent)?;
-    let cache = VerificationCache::open(directory.path())?;
-    cold_record_sample(&cache, candidate, input_key)
+    let cache = VerificationCache::open_with_trusted_caller_authority(
+        directory.path(), trial_signing_key()?.public_key().as_ref(),
+    )?;
+    let access = trial_cache_access(directory.path())?;
+    cold_record_sample(&cache, &access, candidate, input_key)
 }
 
 fn timed_hit(
     cache: &VerificationCache,
+    access: &AuthorizedAccess,
     candidate: &Candidate,
     input_key: &str,
 ) -> TrialResult<u64> {
     let start = Instant::now();
-    let result = cache.get(&candidate.inputs)?;
+    let result = cache.get(&candidate.inputs, access)?;
     let elapsed_ns = u64::try_from(start.elapsed().as_nanos())?;
     validate_evidence(result, candidate, input_key)?;
     Ok(elapsed_ns)
 }
 
-fn timed_miss(cache: &VerificationCache, candidate: &Candidate) -> TrialResult<u64> {
+fn timed_miss(
+    cache: &VerificationCache,
+    access: &AuthorizedAccess,
+    candidate: &Candidate,
+) -> TrialResult<u64> {
     let start = Instant::now();
-    let result = cache.get(&candidate.inputs)?;
+    let result = cache.get(&candidate.inputs, access)?;
     let elapsed_ns = u64::try_from(start.elapsed().as_nanos())?;
     if result.is_some() {
         return Err(io::Error::other("changed candidate unexpectedly reused old evidence").into());
@@ -389,9 +434,13 @@ fn timed_miss(cache: &VerificationCache, candidate: &Candidate) -> TrialResult<u
     Ok(elapsed_ns)
 }
 
-fn timed_full_read(store: &ArtifactStore, candidate: &Candidate) -> TrialResult<u64> {
+fn timed_full_read(
+    store: &ArtifactStore,
+    candidate: &Candidate,
+    access: &AuthorizedAccess,
+) -> TrialResult<u64> {
     let start = Instant::now();
-    let evidence = full_read_verification(store, candidate)?;
+    let evidence = full_read_verification(store, candidate, access)?;
     let elapsed_ns = u64::try_from(start.elapsed().as_nanos())?;
     if evidence != candidate.evidence {
         return Err(io::Error::other("fresh full-read evidence differed from preflight").into());
@@ -401,6 +450,8 @@ fn timed_full_read(store: &ArtifactStore, candidate: &Candidate) -> TrialResult<
 
 fn run_candidate_pair(
     store: &ArtifactStore,
+    store_access: &AuthorizedAccess,
+    access: &AuthorizedAccess,
     cache: &VerificationCache,
     original: &Candidate,
     original_key: &str,
@@ -412,10 +463,10 @@ fn run_candidate_pair(
     let mut samples = samples;
     for iteration in 0..iterations {
         if iteration % 2 == 0 {
-            let warm = timed_hit(cache, original, original_key)?;
-            let fresh = timed_full_read(store, original)?;
-            let miss = timed_miss(cache, changed)?;
-            let changed_fresh = timed_full_read(store, changed)?;
+            let warm = timed_hit(cache, access, original, original_key)?;
+            let fresh = timed_full_read(store, original, store_access)?;
+            let miss = timed_miss(cache, access, changed)?;
+            let changed_fresh = timed_full_read(store, changed, store_access)?;
             if let Some(samples) = samples.as_deref_mut() {
                 samples.warm_reuse_ns.push(warm);
                 samples.fresh_full_read_ns.push(fresh);
@@ -423,10 +474,10 @@ fn run_candidate_pair(
                 samples.changed_candidate_full_read_ns.push(changed_fresh);
             }
         } else {
-            let fresh = timed_full_read(store, original)?;
-            let warm = timed_hit(cache, original, original_key)?;
-            let changed_fresh = timed_full_read(store, changed)?;
-            let miss = timed_miss(cache, changed)?;
+            let fresh = timed_full_read(store, original, store_access)?;
+            let warm = timed_hit(cache, access, original, original_key)?;
+            let changed_fresh = timed_full_read(store, changed, store_access)?;
+            let miss = timed_miss(cache, access, changed)?;
             if let Some(samples) = samples.as_deref_mut() {
                 samples.warm_reuse_ns.push(warm);
                 samples.fresh_full_read_ns.push(fresh);
@@ -464,7 +515,7 @@ fn summarize(samples: &mut [u64]) -> Value {
 
 fn run(args: Args) -> TrialResult<()> {
     let root = tempfile::tempdir()?;
-    let store = ArtifactStore::open(&root.path().join("inputs"))?;
+    let store = open_trial_store(&root.path().join("inputs"))?;
     let shared = prepare_shared_inputs(&store, args.seed)?;
     validate_args(&args, shared.byte_len()?)?;
 
@@ -485,15 +536,19 @@ fn run(args: Args) -> TrialResult<()> {
     }
     let original_key = original.inputs.key()?;
     let changed_key = changed.inputs.key()?;
-    let cache = VerificationCache::open(&root.path().join("cache"))?;
+    let cache = VerificationCache::open_with_trusted_caller_authority(
+        &root.path().join("cache"), trial_signing_key()?.public_key().as_ref(),
+    )?;
     let mut samples = Samples::default();
 
+    let cache_access = trial_cache_access(&root.path().join("cache"))?;
+    let store_access = trial_access(&store)?;
     for _ in 0..args.warmup {
         cold_record_in_fresh_namespace(root.path(), &original, &original_key)?;
     }
     samples
         .cold_record_ns
-        .push(cold_record_sample(&cache, &original, &original_key)?);
+        .push(cold_record_sample(&cache, &cache_access, &original, &original_key)?);
     for _ in 1..args.iterations {
         samples.cold_record_ns.push(cold_record_in_fresh_namespace(
             root.path(),
@@ -502,11 +557,13 @@ fn run(args: Args) -> TrialResult<()> {
         )?);
     }
 
-    if cache.get(&changed.inputs)?.is_some() {
+    if cache.get(&changed.inputs, &cache_access)?.is_some() {
         return Err(io::Error::other("changed candidate hit during invalidation preflight").into());
     }
     run_candidate_pair(
         &store,
+        &store_access,
+        &cache_access,
         &cache,
         &original,
         &original_key,
@@ -517,6 +574,8 @@ fn run(args: Args) -> TrialResult<()> {
     )?;
     run_candidate_pair(
         &store,
+        &store_access,
+        &cache_access,
         &cache,
         &original,
         &original_key,
@@ -530,7 +589,7 @@ fn run(args: Args) -> TrialResult<()> {
         "trial": "verification_reuse",
         "scope": {
             "actual_cache_api": ["VerificationCache::record_after_verification", "VerificationCache::get"],
-            "fresh_baseline": "ArtifactStore::get on every exact keyed input; each read rechecks the artifact index and content digest",
+            "fresh_baseline": "ArtifactStore::get_scoped on every exact keyed input; each read rechecks the artifact index and content digest",
             "cargo_tests_run": false,
             "independent_verifier_run": false,
             "publication_authority": false,

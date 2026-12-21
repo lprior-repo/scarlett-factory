@@ -139,9 +139,12 @@ impl Lab {
         let public_key = dir.join("verifier.pub");
         let rogue_private_key = dir.join("verifier-keys/rogue-verifier.pk8");
         let rogue_public_key = dir.join("rogue-verifier.pub");
+        let caller_private_key = dir.join("verifier-keys/caller.pk8");
+        let caller_public_key = dir.join("caller.pub");
         for (private, public) in [
             (&private_key, &public_key),
             (&rogue_private_key, &rogue_public_key),
+            (&caller_private_key, &caller_public_key),
         ] {
             output(
                 &mut Command::new(bin.join("scarlett-verify"))
@@ -331,6 +334,7 @@ impl Lab {
                 )
                 .env("FACTORY_CREDENTIAL_ENCRYPTION_KEY", &self.key)
                 .env("SCARLETT_VERIFIER_PUBLIC_KEY", self.file("verifier.pub"))
+                .env("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY", self.file("caller.pub"))
                 .env("SCARLETT_COMPILER_IMAGE_DIR", self.file("worker-images"))
                 .env("SCARLETT_SKIP_DOTENV", "true")
                 .env("SCARLETT_TURN_PROVIDER_URL", format!("{provider}/v1"))

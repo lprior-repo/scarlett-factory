@@ -1,4 +1,5 @@
 use super::{BRANCH, ChildGuard, Lab, REMOTE, calls, git, intake, output, proposal, setup};
+use scarlett_runtime::artifacts::access::{ArtifactAccessScope, encode_signed_binding, signed_scope_payload};
 use anyhow::{Context, Result, ensure};
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde_json::{Map, Value, json};
@@ -73,10 +74,33 @@ pub(super) fn verify(
     );
     fs::write(lab.file("approved.patch"), approved)?;
     fs::create_dir(lab.file("evidence"))?;
+    let repository_binding = lab.read_json("repositories.json")?;
+    let tenant = repository_binding[0]["org_id"]
+        .as_str()
+        .context("trusted repository tenant missing")?;
+    let project = repository_binding[0]["factory_project_id"]
+        .as_str()
+        .context("trusted repository project missing")?;
+    let repository = repository_binding[0]["project_repository_id"]
+        .as_str()
+        .context("trusted repository link missing")?;
+    let resource = format!("project:{project}:repository:{repository}");
+    let scope = ArtifactAccessScope::new(tenant, &resource)?;
+    let signing_key_bytes = fs::read(lab.file("verifier-keys/caller.pk8"))?;
+    let signing_key = ring::signature::Ed25519KeyPair::from_pkcs8(&signing_key_bytes)
+        .map_err(|_| anyhow::anyhow!("trusted supervisor binding signer is invalid"))?;
+    let binding_signature = signing_key.sign(&signed_scope_payload(&scope));
+    let binding = encode_signed_binding(&scope, binding_signature.as_ref())?;
+    let _store = scarlett_runtime::artifacts::ArtifactStore::initialize_with_trusted_caller_authority(
+        &lab.file("artifacts"), &fs::read(lab.file("caller.pub"))?,
+    )?;
+    fs::write(lab.file("caller-binding"), &binding)?;
     let mut verify = lab.bin_cmd("scarlett-verify");
     verify
         .env("SCARLETT_COMPILER_IMAGE_DIR", lab.file("verifier-images"))
         .env("SCARLETT_ARTIFACT_STORE", lab.file("artifacts"))
+        .env("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY", lab.file("caller.pub"))
+        .env("SCARLETT_VERIFIER_PUBLIC_KEY", lab.file("verifier.pub"))
         .arg("verify")
         .arg("--checkout")
         .arg(&check)
@@ -91,8 +115,11 @@ pub(super) fn verify(
             setup::REQUIRED_TESTS[0],
             "--cache",
         ])
-        .arg(lab.file("evidence"))
-        .stdin(fs::File::open(lab.file("approved.patch"))?)
+        .arg(lab.file("evidence"));
+    let mut supervisor_input = binding;
+    supervisor_input.extend_from_slice(&fs::read(lab.file("approved.patch"))?);
+    verify
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(fs::File::create(lab.file("verifier.log"))?);
     if lab.mode == "reject-unsigned" {
@@ -120,7 +147,15 @@ pub(super) fn verify(
             .arg("--branch")
             .arg(BRANCH);
     }
-    let result = verify.output()?;
+    let mut verifier = verify.spawn()?;
+    use std::io::Write;
+    let mut stdin = verifier.stdin.take().context("verifier input pipe unavailable")?;
+    let result = std::thread::scope(|scope| {
+        let writer = scope.spawn(move || stdin.write_all(&supervisor_input));
+        let output = verifier.wait_with_output()?;
+        writer.join().map_err(|_| anyhow::anyhow!("supervisor input writer panicked"))??;
+        Ok::<_, anyhow::Error>(output)
+    })?;
     ensure!(result.status.success(), "independent verification failed: {}", result.status);
     let raw = String::from_utf8(result.stdout)?;
     ensure!(

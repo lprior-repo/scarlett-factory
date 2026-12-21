@@ -1,14 +1,83 @@
+use ring::signature::KeyPair;
 use std::{
     error::Error,
     fs,
+    io,
     io::Write,
     process::{Command, Stdio},
 };
 
-use scarlett_runtime::artifacts::{ArtifactStore, rejection::RejectionHistory};
+use scarlett_runtime::artifacts::{
+    ArtifactStore,
+    access::{ArtifactAccessScope, encode_signed_binding, signed_scope_payload},
+    rejection::RejectionHistory,
+};
 use tempfile::tempdir;
 
+fn run_verifier(
+    repository: &std::path::Path,
+    base: &str,
+    tree: &str,
+    patch: &[u8],
+    store_path: &std::path::Path,
+    cache_path: &std::path::Path,
+    tenant: &str,
+    resource: &str,
+    forged_key: bool,
+) -> Result<std::process::Output, Box<dyn Error>> {
+    let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let forged = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[8; 32])
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let scope = ArtifactAccessScope::new(tenant, resource)?;
+    let signature = private.sign(&signed_scope_payload(&scope));
+    let binding = encode_signed_binding(&scope, signature.as_ref())?;
+    let caller_key_path = store_path.join("caller.pub");
+    fs::write(
+        &caller_key_path,
+        if forged_key { forged.public_key().as_ref() } else { private.public_key().as_ref() },
+    )?;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_scarlett-verify"))
+        .env("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY", &caller_key_path)
+        .env("SCARLETT_AUTHENTICATED_TENANT", "worker-forged-tenant")
+        .env("SCARLETT_AUTHENTICATED_RESOURCE", "worker-forged-resource")
+        .args([
+            "--checkout",
+            repository.to_str().ok_or("non-UTF8 fixture path")?,
+            "--base",
+            base,
+            "--tree",
+            tree,
+            "--package",
+            "fixture",
+            "--cache",
+            cache_path.to_str().ok_or("non-UTF8 cache path")?,
+            "--store",
+            store_path.to_str().ok_or("non-UTF8 store path")?,
+            "--cargo",
+            "/usr/bin/false",
+            "--rustc",
+            "/usr/bin/false",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut input = binding;
+    input.extend_from_slice(patch);
+    child.stdin.take().ok_or("verifier stdin unavailable")?.write_all(&input)?;
+    Ok(child.wait_with_output()?)
+}
+
 type TestResult = Result<(), Box<dyn Error>>;
+
+fn signed_binding(tenant: &str, resource: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+    let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let scope = ArtifactAccessScope::new(tenant, resource)?;
+    let signature = private.sign(&signed_scope_payload(&scope));
+    Ok(encode_signed_binding(&scope, signature.as_ref())?)
+}
 
 fn git(repository: &std::path::Path, args: &[&str]) -> std::process::Output {
     let output = Command::new("/usr/bin/git")
@@ -63,38 +132,54 @@ fn evaluator_rejects_candidate_patch_that_changes_a_protected_test() -> TestResu
     git(&repository, &["reset", "--hard", &base]);
 
     let store_path = root.path().join("store");
-    let store = ArtifactStore::open(&store_path)?;
-    store.put(&patch)?;
+    let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let store = ArtifactStore::initialize_with_trusted_caller_authority(
+        &store_path, private.public_key().as_ref(),
+    )?;
+    let owner_access = store.authorize_signed_binding(&signed_binding("tenant-a", "repository-a")?)?;
+    store.put_scoped(&owner_access, &patch)?;
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_scarlett-verify"))
-        .args([
-            "--checkout",
-            repository.to_str().ok_or("non-UTF8 fixture path")?,
-            "--base",
-            &base,
-            "--tree",
-            &tree,
-            "--package",
-            "fixture",
-            "--cache",
-            root.path().join("cache").to_str().ok_or("non-UTF8 cache path")?,
-            "--store",
-            store_path.to_str().ok_or("non-UTF8 store path")?,
-            "--cargo",
-            "/usr/bin/false",
-            "--rustc",
-            "/usr/bin/false",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    child
-        .stdin
-        .take()
-        .ok_or("verifier stdin unavailable")?
-        .write_all(&patch)?;
-    let output = child.wait_with_output()?;
+    let cache_path = root.path().join("cache");
+    let forged_authority = run_verifier(
+        &repository, &base, &tree, &patch, &store_path, &cache_path,
+        "tenant-a", "repository-a", true,
+    )?;
+    assert!(!forged_authority.status.success());
+    assert!(String::from_utf8_lossy(&forged_authority.stderr).contains("caller authority"));
+    assert!(!cache_path.exists());
+
+    let unauthorized = run_verifier(
+        &repository,
+        &base,
+        &tree,
+        &patch,
+        &store_path,
+        &cache_path,
+        "tenant-b",
+        "repository-a",
+        false,
+    )?;
+    assert!(!unauthorized.status.success());
+    assert!(String::from_utf8_lossy(&unauthorized.stderr).contains("PermissionDenied"));
+    assert!(!cache_path.exists());
+    assert!(RejectionHistory::open(&store_path)?.records()?.is_empty());
+    assert_eq!(
+        String::from_utf8(git(&repository, &["rev-parse", "HEAD"]).stdout)?.trim(),
+        base
+    );
+
+    let output = run_verifier(
+        &repository,
+        &base,
+        &tree,
+        &patch,
+        &store_path,
+        &cache_path,
+        "tenant-a",
+        "repository-a",
+        false,
+    )?;
 
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -103,5 +188,121 @@ fn evaluator_rejects_candidate_patch_that_changes_a_protected_test() -> TestResu
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].code(), "manifest_policy");
     assert!(!root.path().join("cache").exists());
+    Ok(())
+}
+
+#[test]
+fn verifier_rejects_cross_tenant_artifact_before_checkout_or_cache_effects() -> TestResult {
+    let root = tempdir()?;
+    let repository = root.path().join("candidate");
+    fs::create_dir(&repository)?;
+    git(&repository, &["init", "-q"]);
+    fs::write(repository.join("value.txt"), "trusted\n")?;
+    git(&repository, &["add", "value.txt"]);
+    git(
+        &repository,
+        &[
+            "-c",
+            "user.name=verifier fixture",
+            "-c",
+            "user.email=verifier@example.invalid",
+            "commit",
+            "-qm",
+            "trusted base",
+        ],
+    );
+    let base = String::from_utf8(git(&repository, &["rev-parse", "HEAD"]).stdout)?
+        .trim()
+        .to_owned();
+    let patch = b"untrusted patch bytes";
+    let tree = String::from_utf8(git(&repository, &["rev-parse", "HEAD^{tree}"]).stdout)?
+        .trim()
+        .to_owned();
+    let store_path = root.path().join("store");
+    let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let store = ArtifactStore::initialize_with_trusted_caller_authority(
+        &store_path, private.public_key().as_ref(),
+    )?;
+    let owner_access = store.authorize_signed_binding(&signed_binding("tenant-a", "repository-a")?)?;
+    store.put_scoped(&owner_access, patch)?;
+
+    let output = run_verifier(
+        &repository,
+        &base,
+        &tree,
+        patch,
+        &store_path,
+        &root.path().join("cache"),
+        "tenant-b",
+        "repository-a",
+        false,
+    )?;
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("PermissionDenied"));
+    assert!(!root.path().join("cache").exists());
+    assert!(RejectionHistory::open(&store_path)?.records()?.is_empty());
+    assert_eq!(
+        String::from_utf8(git(&repository, &["rev-parse", "HEAD"]).stdout)?.trim(),
+        base
+    );
+    Ok(())
+}
+
+#[test]
+fn verifier_rejects_artifact_from_another_logical_resource() -> TestResult {
+    let root = tempdir()?;
+    let repository = root.path().join("candidate");
+    fs::create_dir(&repository)?;
+    git(&repository, &["init", "-q"]);
+    fs::write(repository.join("value.txt"), "trusted\n")?;
+    git(&repository, &["add", "value.txt"]);
+    git(
+        &repository,
+        &[
+            "-c",
+            "user.name=verifier fixture",
+            "-c",
+            "user.email=verifier@example.invalid",
+            "commit",
+            "-qm",
+            "trusted base",
+        ],
+    );
+    let base = String::from_utf8(git(&repository, &["rev-parse", "HEAD"]).stdout)?
+        .trim()
+        .to_owned();
+    let patch = b"untrusted patch bytes";
+    let tree = String::from_utf8(git(&repository, &["rev-parse", "HEAD^{tree}"]).stdout)?
+        .trim()
+        .to_owned();
+    let store_path = root.path().join("store");
+    let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let store = ArtifactStore::initialize_with_trusted_caller_authority(
+        &store_path, private.public_key().as_ref(),
+    )?;
+    let owner_access = store.authorize_signed_binding(&signed_binding("tenant-a", "repository-a")?)?;
+    store.put_scoped(&owner_access, patch)?;
+
+    let output = run_verifier(
+        &repository,
+        &base,
+        &tree,
+        patch,
+        &store_path,
+        &root.path().join("cache"),
+        "tenant-a",
+        "repository-b",
+        false,
+    )?;
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("PermissionDenied"));
+    assert!(!root.path().join("cache").exists());
+    assert!(RejectionHistory::open(&store_path)?.records()?.is_empty());
+    assert_eq!(
+        String::from_utf8(git(&repository, &["rev-parse", "HEAD"]).stdout)?.trim(),
+        base
+    );
     Ok(())
 }

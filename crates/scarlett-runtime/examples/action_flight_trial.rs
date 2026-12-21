@@ -15,7 +15,11 @@ use std::time::Duration;
 #[path = "trial_safety.rs"]
 mod trial_safety;
 
+use ring::signature::KeyPair;
 use scarlett_runtime::artifacts::ArtifactStore;
+use scarlett_runtime::artifacts::access::{
+    ArtifactAccessScope, AuthorizedAccess, encode_signed_binding, signed_scope_payload,
+};
 use scarlett_runtime::artifacts::action_key::{ActionIdentity, ActionInputs};
 use scarlett_runtime::artifacts::flight::{
     ActionFlightLedger, ActionLease, ClaimResult, FlightError,
@@ -28,6 +32,7 @@ use uuid::Uuid;
 type TrialResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
 const CONTENT: &[u8] = b"identical artifact from concurrent action workers";
+const TEST_SIGNER_SEED: [u8; 32] = [7; 32];
 
 #[tokio::main]
 async fn main() -> TrialResult<()> {
@@ -67,7 +72,7 @@ async fn main() -> TrialResult<()> {
     match (trial, cleanup) {
         (Ok(()), Ok(())) => {
             println!(
-                "Action-flight trial passed: crash recovery, subscriber cancellation, stale fencing, and one accepted identical-content publication."
+                "Action-flight trial passed: independent subscriber cancellation, producer-loss recovery, stale fencing, and one accepted identical-content publication."
             );
             Ok(())
         }
@@ -155,6 +160,18 @@ async fn run_in_private_schema(options: PgConnectOptions, schema: &str) -> Trial
     outcome
 }
 
+fn trial_access(
+    store: &ArtifactStore,
+    tenant: &str,
+    resource: &str,
+) -> TrialResult<AuthorizedAccess> {
+    let private = ring::signature::Ed25519KeyPair::from_seed_unchecked(&TEST_SIGNER_SEED)
+        .map_err(|_| io::Error::other("invalid test signing seed"))?;
+    let scope = ArtifactAccessScope::new(tenant, resource)?;
+    let signature = private.sign(&signed_scope_payload(&scope));
+    let envelope = encode_signed_binding(&scope, signature.as_ref())?;
+    Ok(store.authorize_signed_binding(&envelope)?)
+}
 async fn run_trial(pool: &PgPool, expected_schema: &str) -> TrialResult<()> {
     let current_schema: String = sqlx::query_scalar("SELECT current_schema()")
         .fetch_one(pool)
@@ -167,6 +184,17 @@ async fn run_trial(pool: &PgPool, expected_schema: &str) -> TrialResult<()> {
     }
     let ledger = ActionFlightLedger::new(pool.clone());
     ledger.initialize().await?;
+    let public_key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&TEST_SIGNER_SEED)
+        .map_err(|_| io::Error::other("invalid test signing seed"))?
+        .public_key()
+        .as_ref()
+        .to_vec();
+    let directory = tempfile::tempdir()?;
+    let store = Arc::new(ArtifactStore::initialize_with_trusted_caller_authority(
+        directory.path(),
+        &public_key,
+    )?);
+    let access = trial_access(&store, "trial-tenant", "trial-repository")?;
     let inputs = pinned_trial_inputs()?;
     let action_key = inputs
         .digest()
@@ -174,33 +202,54 @@ async fn run_trial(pool: &PgPool, expected_schema: &str) -> TrialResult<()> {
 
     exercise_subscriber_cancellation(&ledger, &inputs).await?;
     let stale_probe = crash_generation_one_worker(pool, &ledger, &inputs).await?;
+    assert_eq!(ledger.subscriber_count(&inputs).await?, 1);
+    assert!(
+        !ledger
+            .cancel_subscription(&inputs, "trial-cancelled-follower")
+            .await?,
+        "cancelling a departed subscriber must not remove the survivor"
+    );
+    assert_eq!(ledger.subscriber_count(&inputs).await?, 1);
     let recovered = recover_generation_two(&ledger, &inputs).await?;
     assert_eq!(recovered.action_key(), action_key);
+    assert_eq!(ledger.subscriber_count(&inputs).await?, 1);
+    assert!(matches!(
+        ledger
+            .claim(
+                &inputs,
+                "trial-second-recovered-worker",
+                Duration::from_secs(1)
+            )
+            .await?,
+        ClaimResult::Busy { generation: 2, .. }
+    ));
 
-    let directory = tempfile::tempdir()?;
-    let store = Arc::new(ArtifactStore::open(directory.path())?);
-    let stale_digest = store.put(b"discarded output from crashed generation one")?;
-    assert_typed_stale_generation(&ledger, &stale_probe, &store, action_key, &stale_digest).await?;
+    let stale_digest =
+        store.put_scoped(&access, b"discarded output from crashed generation one")?;
+    assert_typed_stale_generation(
+        &ledger,
+        &stale_probe,
+        &store,
+        &access,
+        action_key,
+        &stale_digest,
+    )
+    .await?;
 
-    let (digest, accepted_count) = race_identical_publication(pool, &store, &recovered).await?;
+    let (digest, accepted_count) =
+        race_identical_publication(pool, &store, &recovered, &access).await?;
     assert_eq!(accepted_count, 1);
-    assert_eq!(store.get(&digest)?.as_slice(), CONTENT);
+    assert_eq!(store.get_scoped(&digest, &access)?.as_slice(), CONTENT);
     assert_eq!(
-        ledger.lookup(&inputs, &store).await?.as_ref(),
+        ledger.lookup(&inputs, &store, &access).await?.as_ref(),
         Some(&digest)
     );
-    match ledger
-        .claim(&inputs, "trial-after-publication", Duration::from_secs(1))
-        .await?
-    {
-        ClaimResult::Published { artifact_digest } if artifact_digest == digest => {}
-        other => {
-            return Err(io::Error::other(format!(
-                "expected completed claim to return published artifact {digest}, got {other:?}"
-            ))
-            .into());
-        }
-    }
+    assert!(matches!(
+        ledger
+            .claim(&inputs, "trial-after-publication", Duration::from_secs(1))
+            .await?,
+        ClaimResult::Published { artifact_digest } if artifact_digest == digest
+    ));
     assert_eq!(ledger.subscriber_count(&inputs).await?, 1);
     Ok(())
 }
@@ -320,7 +369,8 @@ async fn recover_generation_two(
         loop {
             match ledger
                 .claim(inputs, "trial-recovered-worker", Duration::from_secs(30))
-                .await?
+                .await
+                .map_err(|error| io::Error::other(error.to_string()))?
             {
                 ClaimResult::Acquired(lease) => break Ok(lease),
                 ClaimResult::Busy { generation: 1, .. } => {
@@ -343,10 +393,11 @@ async fn assert_typed_stale_generation(
     ledger: &ActionFlightLedger,
     stale_probe: &ActionLease,
     store: &ArtifactStore,
+    access: &AuthorizedAccess,
     action_key: [u8; 32],
     digest: &str,
 ) -> TrialResult<()> {
-    match ledger.publish(stale_probe, digest, store).await {
+    match ledger.publish(stale_probe, digest, store, access).await {
         Err(FlightError::StaleGeneration {
             action_key: found_key,
             expected_generation,
@@ -368,6 +419,7 @@ async fn race_identical_publication(
     pool: &PgPool,
     store: &Arc<ArtifactStore>,
     lease: &ActionLease,
+    access: &AuthorizedAccess,
 ) -> TrialResult<(String, u8)> {
     let artifact_barrier = Arc::new(Barrier::new(2));
     let publish_barrier = Arc::new(Barrier::new(2));
@@ -377,6 +429,7 @@ async fn race_identical_publication(
         Arc::clone(&artifact_barrier),
         Arc::clone(&publish_barrier),
         lease.clone(),
+        access.clone(),
     ));
     let right = tokio::spawn(race_identical_publish(
         pool.clone(),
@@ -384,6 +437,7 @@ async fn race_identical_publication(
         artifact_barrier,
         publish_barrier,
         lease.clone(),
+        access.clone(),
     ));
     let (left, right) = tokio::join!(left, right);
     let (left_digest, left_accepted) = left??;
@@ -444,12 +498,16 @@ async fn race_identical_publish(
     artifact_barrier: Arc<Barrier>,
     publish_barrier: Arc<Barrier>,
     lease: ActionLease,
+    access: AuthorizedAccess,
 ) -> TrialResult<(String, bool)> {
     artifact_barrier.wait().await;
     let writer_store = Arc::clone(&store);
-    let digest = tokio::task::spawn_blocking(move || writer_store.put(CONTENT)).await??;
+    let writer_access = access.clone();
+    let digest =
+        tokio::task::spawn_blocking(move || writer_store.put_scoped(&writer_access, CONTENT))
+            .await??;
     publish_barrier.wait().await;
     let ledger = ActionFlightLedger::new(pool);
-    let accepted = ledger.publish(&lease, &digest, &store).await?;
+    let accepted = ledger.publish(&lease, &digest, &store, &access).await?;
     Ok((digest, accepted))
 }
