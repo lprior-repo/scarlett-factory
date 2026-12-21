@@ -227,18 +227,20 @@ impl Checkout {
     }
 
     pub fn apply_patch(&mut self, patch: &str) -> Result<String, String> {
-        if self.applied_tree.is_some() {
-            return Err("a patch has already been applied to this checkout".to_owned());
-        }
         if patch.is_empty() || patch.len() > 2 * 1024 * 1024 || patch.contains('\0') {
             return Err(
                 "patch must be nonempty, at most 2 MiB, and contain no NUL bytes".to_owned(),
             );
         }
         let mut git = Git::new(self.workspace.path(), &self.roots.worktree)?;
-        if !git
-            .local(&["status", "--porcelain", "--untracked-files=all"])?
-            .is_empty()
+        let base = self.applied_tree.as_deref().unwrap_or("HEAD");
+        if !git.local(&["diff", "--name-only", "--"])?.is_empty()
+            || !git
+                .local(&["ls-files", "--others", "--exclude-standard", "-z"])?
+                .is_empty()
+            || !git
+                .local(&["diff", "--cached", "--name-only", base, "--"])?
+                .is_empty()
         {
             return Err("checkout changed before patch application".into());
         }
@@ -251,24 +253,37 @@ impl Checkout {
         .map_err(|e| e.to_string())?;
         let input = input.to_str().ok_or("patch path is not UTF-8")?;
         git.index = Some(scratch.path().join("index"));
-        git.local(&["read-tree", "HEAD"])?;
+        git.local(&["read-tree", base])?;
         git.local(&["apply", "--cached", "--whitespace=error", "--", input])?;
-        validate_staged_edits(&git.local(&["diff", "--cached", "--raw", "-z"])?)?;
+        validate_staged_edits(&git.local(&["diff", "--cached", "--raw", "-z", base, "--"])?)?;
         let tree = git.local(&["write-tree"])?;
+        let combined;
+        let artifact = if self.applied_tree.is_some() {
+            combined = git.replayable_diff(scratch.path(), &tree)?;
+            combined.as_slice()
+        } else {
+            patch.as_bytes()
+        };
+        let artifact_id = self
+            .artifact_store
+            .as_ref()
+            .map(|store| {
+                store.put_scoped(&self.artifact_access, artifact).map_err(|error| {
+                    format!("could not store exact applied patch artifact: {error}")
+                })
+            })
+            .transpose()?;
+        if let Some(previous) = self.applied_tree.as_deref() {
+            self.invalidate_receipt(previous)?;
+            self.invalidate_release_authorization(previous)?;
+        }
+        self.invalidate_receipt(&tree)?;
+        self.invalidate_release_authorization(&tree)?;
         git.index = None;
         git.local(&["apply", "--index", "--whitespace=error", "--", input])?;
         if git.local(&["write-tree"])? != tree {
             return Err("applied patch differs from the validated tree".into());
         }
-        let artifact_id = self
-            .artifact_store
-            .as_ref()
-            .map(|store| {
-                store.put_scoped(&self.artifact_access, patch.as_bytes()).map_err(|error| {
-                    format!("could not store exact applied patch artifact: {error}")
-                })
-            })
-            .transpose()?;
         self.applied_artifact = artifact_id;
         self.applied_tree = Some(tree.clone());
         Ok(tree)
@@ -400,6 +415,50 @@ impl Checkout {
 
     // The operator owns this directory outside the writable checkout. The agent
     // cannot provide its own evidence in tool arguments or through stdout.
+    fn invalidate_receipt(&self, tree: &str) -> Result<(), String> {
+        let Some(path) = std::env::var_os("SCARLETT_VERIFIED_RECEIPTS") else {
+            return if self.applied_tree.is_some() {
+                Err("Missing receipt directory; cannot safely repair a verified tree".into())
+            } else {
+                Ok(())
+            };
+        };
+        let root = PathBuf::from(path);
+        if !root.is_absolute() {
+            return Err("SCARLETT_VERIFIED_RECEIPTS must be an absolute directory".into());
+        }
+        let root = root
+            .canonicalize()
+            .map_err(|_| "Receipt directory unavailable")?;
+        if paths_overlap(&root, &self.roots.worktree)
+            || paths_overlap(&root, self.workspace.path())
+            || paths_overlap(&root, &self.roots.temp)
+        {
+            return Err("Verification receipts must live outside checkout and temporary roots".into());
+        }
+        remove_receipt_pair(&root, tree)
+    }
+
+    fn invalidate_release_authorization(&self, tree: &str) -> Result<(), String> {
+        let Some(path) = std::env::var_os(RELEASE_AUTHORIZATIONS_ENV) else {
+            return Ok(());
+        };
+        let root = PathBuf::from(path);
+        if !root.is_absolute() {
+            return Err("SCARLETT_RELEASE_AUTHORIZATIONS must be an absolute directory".into());
+        }
+        let root = root
+            .canonicalize()
+            .map_err(|_| "Release authorization directory unavailable")?;
+        if paths_overlap(&root, &self.roots.worktree)
+            || paths_overlap(&root, self.workspace.path())
+            || paths_overlap(&root, &self.roots.temp)
+        {
+            return Err("Release authorizations must live outside checkout and temporary roots".into());
+        }
+        remove_receipt_pair(&root, tree)
+    }
+
     pub async fn require_receipt(
         &self,
         tree: &str,
@@ -1258,6 +1317,51 @@ pub(super) fn paths_overlap(a: &Path, b: &Path) -> bool {
     a.starts_with(b) || b.starts_with(a)
 }
 
+#[cfg(test)]
+mod receipt_invalidation_tests {
+    use super::*;
+
+    #[test]
+    fn invalidation_removes_receipt_and_signature_before_reverification(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        fs::write(root.path().join("tree.json"), b"old receipt")?;
+        fs::write(root.path().join("tree.sig"), b"old signature")?;
+
+        remove_receipt_pair(root.path(), "tree")?;
+
+        assert!(!root.path().join("tree.json").exists());
+        assert!(!root.path().join("tree.sig").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn invalidation_fails_closed_on_non_file_receipts(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("tree.json"))?;
+        assert!(remove_receipt_pair(root.path(), "tree").is_err());
+        assert!(root.path().join("tree.json").is_dir());
+        Ok(())
+    }
+}
+
+fn remove_receipt_pair(root: &Path, tree: &str) -> Result<(), String> {
+    for extension in ["json", "sig"] {
+        let path = root.join(format!("{tree}.{extension}"));
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() || metadata.file_type().is_symlink() => {
+                fs::remove_file(&path)
+                    .map_err(|_| "Could not invalidate prior verification receipt")?;
+            }
+            Ok(_) => return Err("Prior verification receipt has an invalid file type".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err("Could not inspect prior verification receipt".into()),
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_revision(revision: &str) -> Result<(), String> {
     if matches!(revision.len(), 40 | 64)
         && revision
@@ -1295,6 +1399,32 @@ impl<'a> Git<'a> {
             home,
             cwd,
         })
+    }
+    // A repair artifact must reproduce the complete tree from the pinned revision.
+    fn replayable_diff(&self, scratch: &Path, tree: &str) -> Result<Vec<u8>, String> {
+        let path = scratch.join("combined.patch");
+        let output = path.to_str().ok_or("patch path is not UTF-8")?;
+        self.local(&[
+            "diff",
+            "--cached",
+            "--binary",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--output",
+            output,
+            "HEAD",
+            "--",
+        ])?;
+        let len = fs::metadata(&path).map_err(|error| error.to_string())?.len();
+        if len == 0 || len > 2 * 1024 * 1024 {
+            return Err("combined patch must be nonempty and at most 2 MiB".into());
+        }
+        self.local(&["read-tree", "HEAD"])?;
+        self.local(&["apply", "--cached", "--whitespace=error", "--", output])?;
+        if self.local(&["write-tree"])? != tree {
+            return Err("combined patch does not reproduce the repaired tree".into());
+        }
+        fs::read(path).map_err(|error| error.to_string())
     }
     fn local(&self, args: &[&str]) -> Result<String, String> {
         self.run(args, None)
@@ -1599,7 +1729,8 @@ mod tests {
             "fixture@example.invalid",
         ])?;
         fs::write(seed.join("value.txt"), "pinned\n")?;
-        run(&["-C", path, "add", "value.txt"])?;
+        fs::write(seed.join("second.txt"), "original\n")?;
+        run(&["-C", path, "add", "value.txt", "second.txt"])?;
         run(&["-C", path, "commit", "-qm", "fixture"])?;
         let revision = run(&["-C", path, "rev-parse", "HEAD"])?;
         run(&["-C", path, "tag", "-a", "tag", "-m", "tag"])?;
@@ -1658,6 +1789,26 @@ mod tests {
             "patched\n"
         );
         assert!(checkout.apply_patch(patch).is_err());
+        let repair = "--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-patched\n+fixed\n--- a/second.txt\n+++ b/second.txt\n@@ -1 +1 @@\n-original\n+updated\n";
+        let second = checkout.roots.worktree.join("second.txt");
+        fs::write(&second, "externally changed\n")?;
+        assert!(checkout.apply_patch(repair).is_err());
+        assert_eq!(fs::read_to_string(&second)?, "externally changed\n");
+        fs::write(&second, "original\n")?;
+        let repaired = checkout.apply_patch(repair)?;
+        assert_ne!(tree, repaired);
+        assert_eq!(fs::read_to_string(&second)?, "updated\n");
+        assert_eq!(
+            fs::read_to_string(checkout.roots.worktree.join("value.txt"))?,
+            "fixed\n"
+        );
+        let stored = ArtifactStore::open(&artifact_root)?.get_scoped(
+            checkout.artifact_id().ok_or("missing combined repair artifact")?,
+            &checkout.artifact_access,
+        )?;
+        let mut fresh = provision_workspace(mapping.clone(), workspaces.clone(), None, None)?;
+        assert_eq!(fresh.apply_patch(std::str::from_utf8(&stored)?)?, repaired);
+        drop(fresh);
         drop(checkout);
         assert_eq!(fs::read_dir(&workspaces)?.count(), 0);
         for invalid in [tag.trim().to_owned(), "0".repeat(40)] {

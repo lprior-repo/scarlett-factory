@@ -382,6 +382,7 @@ fn push(batch: &mut String, remaining: &mut usize, event: &str) -> Result<(), Fo
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) async fn observe_run(run: MountedRun<'_>, headers: &HeaderMap) -> Response {
     observe(run, 0, true, headers).await
 }

@@ -28,6 +28,7 @@ pub(crate) struct UserSignal<'a> {
     text: &'a str,
     now: &'a str,
     authenticated: Option<AuthenticatedTurn<'a>>,
+    supplied_signal: Option<&'a Value>,
 }
 
 impl<'a> UserSignal<'a> {
@@ -42,6 +43,22 @@ impl<'a> UserSignal<'a> {
             text,
             now,
             authenticated,
+            supplied_signal: None,
+        }
+    }
+
+    pub(crate) fn with_signal(
+        id: &'a str,
+        text: &'a str,
+        now: &'a str,
+        signal: &'a Value,
+    ) -> Self {
+        Self {
+            id,
+            text,
+            now,
+            authenticated: None,
+            supplied_signal: Some(signal),
         }
     }
 
@@ -50,10 +67,10 @@ impl<'a> UserSignal<'a> {
     }
 
     pub(crate) fn start(&self) -> Value {
-        let mut signal = json!({
+        let mut signal = self.supplied_signal.cloned().unwrap_or_else(|| json!({
             "id": self.id, "type": "user", "tagName": "user",
             "contents": self.text, "createdAt": self.now, "acceptedAt": self.accepted_at(),
-        });
+        }));
         if let Some(turn) = self.authenticated {
             signal["author"] = turn.author.json();
             signal["providerOptions"] = json!({"scarlett": {"author": turn.author.json()}});
@@ -75,10 +92,10 @@ impl<'a> UserSignal<'a> {
             "format": 2,
             "parts": [{"type": "text", "text": self.text, "createdAt": self.now}],
         });
-        let mut signal = json!({
+        let mut signal = self.supplied_signal.cloned().unwrap_or_else(|| json!({
             "id": self.id, "type": "user", "tagName": "user",
             "createdAt": self.now, "acceptedAt": self.accepted_at(),
-        });
+        }));
         if let Some(turn) = self.authenticated {
             signal["author"] = turn.author.json();
             content["providerMetadata"] = json!({"scarlett": {"author": turn.author.json()}});

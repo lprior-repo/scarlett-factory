@@ -180,7 +180,7 @@ pub fn is_terminal_failure(attempts: i64, code: FailureCode) -> bool {
 }
 
 pub fn retry_at_ms(now_ms: i64, attempts: i64) -> i64 {
-    let exponent = (attempts - 1).clamp(0, 20) as u32;
+    let exponent = attempts.saturating_sub(1).clamp(0, 20) as u32;
     let delay = (1_000_i64 << exponent).min(MAX_BACKOFF_MS);
     now_ms.saturating_add(delay)
 }
@@ -317,6 +317,7 @@ mod tests {
 
     #[test]
     fn retry_backoff_doubles_and_caps_at_one_minute() {
+        assert_eq!(retry_at_ms(10_000, i64::MIN), 11_000);
         assert_eq!(retry_at_ms(10_000, 0), 11_000);
         assert_eq!(retry_at_ms(10_000, 1), 11_000);
         assert_eq!(retry_at_ms(10_000, 2), 12_000);

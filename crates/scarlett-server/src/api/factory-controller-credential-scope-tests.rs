@@ -12,7 +12,7 @@ use axum::{Json, Router, routing::post};
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, task::JoinHandle};
 
-use super::{fixture_runtime, registry};
+use super::fixture_runtime;
 use super::super::{ProjectReads, TurnDisposition};
 use super::super::super::{
     lifecycle::{Session, ensure_thread},

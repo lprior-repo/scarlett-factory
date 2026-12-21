@@ -285,8 +285,16 @@ async fn network_approval_resumes_saved_selection_without_rerouting_or_replaying
             listing["runs"][0]["toolCalls"][0]["toolName"], "list-available-workflows",
             "{listing}"
         );
-        let route = format!("/api/agents/{STORED_ROOT}/{decision}-network-tool-call");
-        let input = json!({"runId":run_id,"reason":"no listing permitted"});
+        let route = format!("/api/agents/{STORED_ROOT}/network/approval");
+        let input = json!({"runId":run_id,"threadId":run_id,"resourceId":"local","decision":decision,"reason":"no listing permitted"});
+        for (key, value, expected) in [
+            ("decision", "accept", StatusCode::BAD_REQUEST),
+            ("threadId", "another-thread", StatusCode::NOT_FOUND),
+        ] {
+            let mut invalid = input.clone();
+            invalid[key] = json!(value);
+            assert_eq!(raw(&router, Method::POST, &route, Some(invalid)).await?.0, expected);
+        }
         let (status, _, bytes) = raw(&router, Method::POST, &route, Some(input.clone())).await?;
         let result = std::str::from_utf8(&bytes)?;
         assert_eq!(status, StatusCode::OK, "{result}");

@@ -31,6 +31,9 @@ where
     RenewFut: Future<Output = Result<bool, R>>,
     Effect: Future<Output = Result<T, X>>,
 {
+    if lease_ms <= 0 {
+        return Err(LeaseError::Lease(LeaseFailure::Lost));
+    }
     let period_ms = lease_ms.div_euclid(3).max(1);
     let period = Duration::from_millis(u64::try_from(period_ms).unwrap_or(1));
     let (stop_tx, stop_rx) = oneshot::channel::<()>();

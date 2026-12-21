@@ -34,7 +34,7 @@ fn replay(tape: &str, translate: Translate, wire: Wire) -> Result<(), Box<dyn Er
         match translate(input) {
             Ok(None) => assert!(record.get("ok").is_some_and(undefined), "{line}"),
             Ok(Some(actual)) => {
-                let expected = record.get("ok").ok_or_else(|| io::Error::other(line))?;
+                let expected = record.get("corrected").or_else(|| record.get("ok")).ok_or_else(|| io::Error::other(line))?;
                 let parsed;
                 let expected =
                     if let (Wire::JsonInputAndOutput, Some(value)) = (wire, expected.as_str()) {
@@ -186,6 +186,48 @@ fn duckdb_preserves_original_sql_literals_and_order() -> Result<(), Box<dyn Erro
         duckdb::translate,
         Wire::Direct,
     )
+}
+
+#[test]
+fn duckdb_contains_escapes_like_metacharacters_and_accepts_empty_arrays() -> Result<(), String> {
+    for (field, needle, expected) in [
+        ("percent", "%", "LIKE '%!%%' ESCAPE '!'"),
+        ("underscore", "_", "LIKE '%!_%' ESCAPE '!'"),
+        ("backslash", "\\", "LIKE '%\\%' ESCAPE '!'"),
+        ("escape", "!", "LIKE '%!!%' ESCAPE '!'"),
+    ] {
+        let input = json!({(field): {"$contains": needle}});
+        let translated = duckdb::translate(Some(&input))?.ok_or("DuckDB always returns a filter")?;
+        let clause = translated
+            .get("clause")
+            .and_then(Value::as_str)
+            .ok_or("DuckDB clause must be a string")?;
+        assert!(clause.ends_with(expected), "{clause}");
+    }
+    for operator in ["$contains", "$all"] {
+        let input = json!({"items": {(operator): []}});
+        let translated = duckdb::translate(Some(&input))?.ok_or("DuckDB always returns a filter")?;
+        let clause = translated
+            .get("clause")
+            .and_then(Value::as_str)
+            .ok_or("DuckDB clause must be a string")?;
+        assert_eq!(clause, "1=1");
+    }
+    Ok(())
+}
+
+#[test]
+fn azure_search_rejects_object_literals_instead_of_stringifying_them() {
+    let object_literal = json!({"field": {"$eq": {"a": 1}}});
+    assert_eq!(
+        azure_search::translate(Some(&object_literal)),
+        Err("Object literals are not supported in Azure AI Search filters".to_owned())
+    );
+    let in_object_literal = json!({"field": {"$in": [{"a": 1}]}});
+    assert_eq!(
+        azure_search::translate(Some(&in_object_literal)),
+        Err("Object literals are not supported in Azure AI Search filters".to_owned())
+    );
 }
 
 #[test]

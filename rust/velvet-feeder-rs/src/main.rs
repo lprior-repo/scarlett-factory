@@ -26,7 +26,7 @@ fn main() -> ExitCode {
     let io = match Effects::from_env() {
         Ok(io) => io,
         Err(error) => {
-            log(format_args!("{}", pass_failure(&error)));
+            eprintln!("{}", pass_failure(&error));
             return ExitCode::FAILURE;
         }
     };

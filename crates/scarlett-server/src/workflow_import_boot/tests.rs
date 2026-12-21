@@ -74,20 +74,20 @@ async fn fresh_boot_accepts_an_empty_source() {
 async fn short_progress_page_does_not_open_the_gate() {
     let mut pages = [
         progress(1),
-        progress(8),
+        progress(32),
         WorkflowHistoryImportPage::Complete,
     ]
     .into_iter();
     let retired = drain(
         async |limit| {
-            assert_eq!(limit.get(), 8);
+            assert_eq!(limit.get(), 32);
             Ok(pages.next().expect("no work after the empty head"))
         },
         WALL_BUDGET,
     )
     .await
     .unwrap();
-    assert_eq!(retired, 9);
+    assert_eq!(retired, 33);
     assert!(pages.next().is_none());
 }
 
@@ -183,16 +183,34 @@ async fn dropped_connection_requires_restart_to_recheck_the_source() {
 }
 
 #[tokio::test]
+async fn boot_drains_more_than_512_legacy_rows() {
+    let mut pages = (0..16)
+        .map(|_| progress(32))
+        .chain([progress(1), WorkflowHistoryImportPage::Complete]);
+    let retired = drain(
+        async |limit| {
+            assert_eq!(limit.get(), 32);
+            Ok(pages.next().expect("unexpected page call"))
+        },
+        WALL_BUDGET,
+    )
+    .await
+    .unwrap();
+    assert_eq!(retired, 513);
+    assert!(pages.next().is_none());
+}
+
+#[tokio::test]
 async fn full_page_budget_fails_closed_and_restart_drains_the_remaining_head() {
-    let mut pages = (0..64)
-        .map(|_| progress(8))
+    let mut pages = (0..MAX_PAGES)
+        .map(|_| progress(32))
         .chain([progress(1), WorkflowHistoryImportPage::Complete]);
     let mut import = async |_| Ok(pages.next().expect("source already empty"));
 
     let error = drain(&mut import, WALL_BUDGET).await.unwrap_err();
     assert!(matches!(
         error,
-        BootImportError::PageBudget { retired: 512 }
+        BootImportError::PageBudget { retired: 2048 }
     ));
 
     let retired = drain(import, WALL_BUDGET).await.unwrap();
@@ -201,7 +219,7 @@ async fn full_page_budget_fails_closed_and_restart_drains_the_remaining_head() {
 }
 
 #[tokio::test]
-async fn exactly_512_rows_use_the_bounded_completion_check() {
+async fn exact_page_budget_uses_the_bounded_completion_check() {
     let mut page_calls = 0;
     let mut completion_checks = 0;
     let retired = drain_with_completion_check(
@@ -219,7 +237,7 @@ async fn exactly_512_rows_use_the_bounded_completion_check() {
     .await
     .unwrap();
 
-    assert_eq!(retired, 512);
+    assert_eq!(retired, u64::from(PAGE_SIZE.get()) * u64::from(MAX_PAGES));
     assert_eq!(page_calls, MAX_PAGES);
     assert_eq!(completion_checks, 1);
 }
@@ -355,19 +373,10 @@ async fn postgres_boot_accepts_exactly_512_source_rows() -> Result<(), Box<dyn s
 
 #[tokio::test]
 #[ignore = "requires local initdb and pg_ctl for a private replay database"]
-async fn postgres_boot_rejects_513_source_rows_until_restart()
+async fn postgres_boot_drains_513_source_rows_in_one_start()
 -> Result<(), Box<dyn std::error::Error>> {
     let (db, pool) = seed_boot_source(513).await?;
-
-    assert!(matches!(
-        complete(&pool).await,
-        Err(BootImportError::PageBudget { retired: 512 })
-    ));
-    assert_eq!(boot_source_and_native_counts(&pool).await?, (1, 512));
-
-    pool.close().await;
-    let pool = PgPool::connect(&db.url()).await?;
-    assert_eq!(complete(&pool).await?, 1);
+    assert_eq!(complete(&pool).await?, 513);
     assert_eq!(boot_source_and_native_counts(&pool).await?, (0, 513));
 
     pool.close().await;

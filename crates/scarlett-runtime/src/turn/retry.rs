@@ -73,11 +73,67 @@ fn retry_after_ms(value: &str, now_ms: f64) -> Option<f64> {
 
 fn js_parse_float(text: &str) -> Option<f64> {
     let text = text.trim_start();
-    (1..=text.len())
-        .rev()
-        .filter(|&end| text.is_char_boundary(end))
-        .find_map(|end| text[..end].parse::<f64>().ok())
-        .filter(|ms| !ms.is_nan())
+    let bytes = text.as_bytes();
+    let mut end = usize::from(
+        bytes
+            .first()
+            .is_some_and(|byte| matches!(*byte, b'+' | b'-')),
+    );
+    if bytes
+        .get(end..)
+        .is_some_and(|tail| tail.starts_with(b"Infinity"))
+    {
+        return Some(if bytes.first() == Some(&b'-') {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        });
+    }
+
+    let integer_start = end;
+    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+        end += 1;
+    }
+    let has_integer = end > integer_start;
+    if bytes.get(end) == Some(&b'.') {
+        end += 1;
+        let fraction_start = end;
+        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+            end += 1;
+        }
+        if !has_integer && end == fraction_start {
+            return None;
+        }
+    } else if !has_integer {
+        return None;
+    }
+
+    if bytes
+        .get(end)
+        .is_some_and(|byte| matches!(*byte, b'e' | b'E'))
+    {
+        let exponent_start = end;
+        let mut exponent_end = end + 1;
+        if bytes
+            .get(exponent_end)
+            .is_some_and(|byte| matches!(*byte, b'+' | b'-'))
+        {
+            exponent_end += 1;
+        }
+        let digits_start = exponent_end;
+        while bytes.get(exponent_end).is_some_and(u8::is_ascii_digit) {
+            exponent_end += 1;
+        }
+        if exponent_end > digits_start {
+            end = exponent_end;
+        } else {
+            end = exponent_start;
+        }
+    }
+
+    text.get(..end)
+        .and_then(|number| number.parse::<f64>().ok())
+        .filter(|number| !number.is_nan())
 }
 
 fn http_date_epoch_ms(text: &str) -> Option<f64> {
@@ -142,7 +198,7 @@ fn http_date_epoch_ms(text: &str) -> Option<f64> {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::{http_date_epoch_ms, is_retryable, retry_delay_ms};
+    use super::{http_date_epoch_ms, is_retryable, js_parse_float, retry_delay_ms};
 
     #[test]
     fn retries_only_timeouts_conflicts_rate_limits_and_server_errors() {
@@ -204,6 +260,34 @@ mod tests {
 
     #[test]
     fn parse_float_reads_a_leading_number() {
+        assert_eq!(
+            retry_delay_ms(&headers(&[("retry-after", "7s")]), 2000.0, NOW),
+            7000.0
+        );
+        assert_eq!(
+            retry_delay_ms(&headers(&[("retry-after-ms", "250ms")]), 2000.0, NOW),
+            250.0
+        );
+    }
+
+    #[test]
+    fn parse_float_keeps_only_a_complete_numeric_prefix() {
+        for (value, expected) in [
+            ("  -12.5seconds", Some(-12.5)),
+            (".5seconds", Some(0.5)),
+            ("+2.5e1x", Some(25.0)),
+            ("1e+tail", Some(1.0)),
+            ("1e", Some(1.0)),
+            ("1e-", Some(1.0)),
+            ("Infinityx", Some(f64::INFINITY)),
+            ("-Infinityx", Some(f64::NEG_INFINITY)),
+            ("+Infinity", Some(f64::INFINITY)),
+        ] {
+            assert_eq!(js_parse_float(value), expected, "{value}");
+        }
+        for value in ["+tail", ".tail", "NaN", ""] {
+            assert_eq!(js_parse_float(value), None, "{value}");
+        }
         assert_eq!(
             retry_delay_ms(&headers(&[("retry-after", "7s")]), 2000.0, NOW),
             7000.0

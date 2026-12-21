@@ -27,9 +27,10 @@ pub enum Field<'a> {
 impl Field<'_> {
     fn admits(self, tag: Option<&str>) -> bool {
         match (self, tag) {
-            (Field::Any, _) | (_, None) => true,
+            (Field::Any, _) => true,
             (Field::Is(wanted), Some(owner)) => wanted == owner,
-            (Field::Untagged, Some(_)) => false,
+            (Field::Is(_), None) | (Field::Untagged, Some(_)) => false,
+            (Field::Untagged, None) => true,
         }
     }
 }
@@ -198,6 +199,12 @@ impl ApprovalRegistry {
         if self.closed {
             return json!({ "accepted": false, "reason": "not_pending" });
         }
+        if !matches!(
+            response.decision,
+            Some("approve" | "decline" | "always_allow_category")
+        ) {
+            return json!({ "accepted": false, "reason": "invalid_decision" });
+        }
         let scope = response.scope();
         let matched: Vec<usize> = self
             .gates
@@ -307,10 +314,16 @@ impl ApprovalRegistry {
         self.suspensions.iter().any(|s| s.owner == key)
     }
 
-    fn resolve_suspension(&self, call: Option<&str>, run: Option<&str>) -> Option<usize> {
+    fn resolve_suspension(
+        &self,
+        call: Option<&str>,
+        thread: Option<&str>,
+        run: Option<&str>,
+    ) -> Option<usize> {
+        let thread = thread?;
         let scope = GateScope {
             call,
-            thread: Field::Any,
+            thread: Field::Is(thread),
             run: named(run),
         };
         let mut found = self
@@ -323,8 +336,13 @@ impl ApprovalRegistry {
         found.next().is_none().then_some(index)
     }
 
-    pub fn claim_suspension(&mut self, call: Option<&str>, run: Option<&str>) -> Value {
-        let Some(index) = self.resolve_suspension(call, run) else {
+    pub fn claim_suspension(
+        &mut self,
+        call: Option<&str>,
+        thread: Option<&str>,
+        run: Option<&str>,
+    ) -> Value {
+        let Some(index) = self.resolve_suspension(call, thread, run) else {
             return json!({ "accepted": false, "reason": "no_pending_suspension" });
         };
         let suspension = &mut self.suspensions[index];
@@ -343,12 +361,13 @@ impl ApprovalRegistry {
         &mut self,
         data: Value,
         call: Option<&str>,
+        thread: Option<&str>,
         run: Option<&str>,
     ) -> Option<Resume> {
         if self.closed {
             return None;
         }
-        let index = self.resolve_suspension(call, run)?;
+        let index = self.resolve_suspension(call, thread, run)?;
         let suspension = self.suspensions.remove(index);
         let resume = Resume {
             call: suspension.owner.call,
@@ -359,17 +378,32 @@ impl ApprovalRegistry {
         Some(resume)
     }
 
-    pub fn has_pending_suspension(&self, call: Option<&str>, run: Option<&str>) -> bool {
-        self.resolve_suspension(call, run).is_some()
+    pub fn has_pending_suspension(
+        &self,
+        call: Option<&str>,
+        thread: Option<&str>,
+        run: Option<&str>,
+    ) -> bool {
+        self.resolve_suspension(call, thread, run).is_some()
     }
 
-    pub fn suspension_tool_name(&self, call: Option<&str>, run: Option<&str>) -> Option<String> {
-        let index = self.resolve_suspension(call, run)?;
+    pub fn suspension_tool_name(
+        &self,
+        call: Option<&str>,
+        thread: Option<&str>,
+        run: Option<&str>,
+    ) -> Option<String> {
+        let index = self.resolve_suspension(call, thread, run)?;
         Some(self.suspensions[index].tool_name.clone())
     }
 
-    pub fn release_suspension_claim(&mut self, call: Option<&str>, run: Option<&str>) {
-        if let Some(index) = self.resolve_suspension(call, run) {
+    pub fn release_suspension_claim(
+        &mut self,
+        call: Option<&str>,
+        thread: Option<&str>,
+        run: Option<&str>,
+    ) {
+        if let Some(index) = self.resolve_suspension(call, thread, run) {
             self.suspensions[index].claimed = false;
         }
     }
@@ -499,6 +533,9 @@ impl ApprovalHub {
             if state.has_suspension(call, thread, run) {
                 return Ok(true);
             }
+            if state.closed {
+                return Ok(false);
+            }
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {
                 return Ok(false);
             };
@@ -510,9 +547,10 @@ impl ApprovalHub {
         &self,
         data: Value,
         call: Option<&str>,
+        thread: Option<&str>,
         run: Option<&str>,
     ) -> Result<Option<Resume>, FactoryError> {
-        self.with_state(|state| state.respond_to_suspension(data, call, run))
+        self.with_state(|state| state.respond_to_suspension(data, call, thread, run))
     }
 
     pub fn await_resume(

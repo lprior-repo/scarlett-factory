@@ -247,7 +247,7 @@ impl Repository {
             json!({"path":{"type":"string"}}),
         ));
         if self.writable().await? {
-            tools.push(tool(APPLY,"Apply one unified diff to tracked files. This checkout admits one patch only; a failed unfiltered root run_cargo_test is terminal and cannot be repaired in-place. Obtain independent verification for a passing tree before publishing.",json!({"patch":{"type":"string"}})));
+            tools.push(tool(APPLY,"Apply a unified diff to tracked files. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
             if self.checkout.publish_branch().is_some_and(is_candidate_branch) {
                 tools.push(tool(PUBLISH,"Publish to the configured scarlett/ candidate namespace after the independent verifier's trusted signed receipt is accepted, or integrate to a protected ref only with a separate trusted release-owner authorization.",json!({
                     "repository":{"type":"string","enum":[self.checkout.remote_url()]},
@@ -297,16 +297,23 @@ impl Repository {
             }
         }
         if name == APPLY {
-            if let Some(message) = self
+            if self
                 .checked_tree
                 .as_ref()
-                .and_then(CheckedTree::apply_rejection)
+                .is_some_and(|checked| matches!(&checked.result, CheckedResult::Passed { .. }))
             {
-                return Err(FactoryError::new(message));
-            }
-            if self.checked_tree.is_some() {
                 return Err(FactoryError::new(
-                    "This checkout already has terminal test evidence and cannot be patched again",
+                    "This checkout already has successful terminal test evidence and cannot be patched again",
+                ));
+            }
+            if self.checkout.applied_tree().is_some()
+                && !self
+                    .checked_tree
+                    .as_ref()
+                    .is_some_and(|checked| matches!(&checked.result, CheckedResult::Failed { .. }))
+            {
+                return Err(FactoryError::new(
+                    "An existing tree may be repaired only after a completed failed unfiltered test run",
                 ));
             }
             let tree = self
@@ -433,15 +440,6 @@ impl Repository {
 }
 
 impl CheckedTree {
-    fn apply_rejection(&self) -> Option<String> {
-        let CheckedResult::Failed { package, exit_code } = &self.result else {
-            return None;
-        };
-        Some(format!(
-            "The final checked tree {} failed unfiltered tests for package {package} (exit code {exit_code}); this single-apply checkout cannot be edited again.",
-            self.tree
-        ))
-    }
 
     fn publish_rejection(&self) -> Option<String> {
         let CheckedResult::Failed { package, exit_code } = &self.result else {
@@ -473,13 +471,11 @@ fn next_checked_tree(
     if name != RUN_CARGO_TEST {
         return previous;
     }
-    let failed = previous
-        .as_ref()
-        .is_some_and(|checked| matches!(&checked.result, CheckedResult::Failed { .. }));
-    if failed {
-        return previous;
+    let current = tree.and_then(|tree| checked_tree(tree, name, args, result));
+    match previous {
+        Some(prior) if matches!(prior.result, CheckedResult::Passed { .. }) => current.map(|_| prior),
+        other => current.or(other),
     }
-    tree.and_then(|tree| checked_tree(tree, name, args, result))
 }
 
 fn checked_tree(
@@ -660,9 +656,31 @@ mod checked_tree_tests {
     use super::*;
 
     #[test]
-    fn failed_final_test_blocks_edit_and_publish() {
+    fn completed_cargo_failures_are_repairable_but_interrupted_runs_are_not() {
+        let build_failure = Ok(json!({"status":"failed","exit_code":101,"stdout":"error: could not compile `workspace`","stderr":""}));
+        assert!(checked_tree(
+            "tree",
+            RUN_CARGO_TEST,
+            &json!({"package":"workspace"}),
+            &build_failure
+        )
+        .is_some());
+        for status in ["timed_out", "cancelled", "output_limit"] {
+            let interrupted = Ok(json!({"status":status,"exit_code":null,"stdout":"error: could not compile `workspace`","stderr":""}));
+            assert!(checked_tree(
+                "tree",
+                RUN_CARGO_TEST,
+                &json!({"package":"workspace"}),
+                &interrupted
+            )
+            .is_none());
+        }
+    }
+
+    #[test]
+    fn failed_test_is_repairable_and_cannot_be_published() {
         let result = Ok(
-            json!({"status":"failed","exit_code":101,"stdout":"test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"}),
+            json!({"status":"failed","exit_code":101,"stdout":"test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s","stderr":""}),
         );
         let state = next_checked_tree(
             None,
@@ -673,12 +691,6 @@ mod checked_tree_tests {
         )
         .expect("a completed final failed test must be retained");
         assert_eq!(
-            state.apply_rejection().as_deref(),
-            Some(
-                "The final checked tree tree-final failed unfiltered tests for package workspace (exit code 101); this single-apply checkout cannot be edited again."
-            )
-        );
-        assert_eq!(
             state.publish_rejection().as_deref(),
             Some(
                 "The final checked tree tree-final failed unfiltered tests for package workspace (exit code 101) and cannot be published."
@@ -688,9 +700,9 @@ mod checked_tree_tests {
     }
 
     #[test]
-    fn later_incomplete_attempt_keeps_terminal_failed_tree_unverified() {
+    fn incomplete_attempt_keeps_repairable_failure_until_repair_or_new_result() {
         let failed = Ok(
-            json!({"status":"failed","exit_code":101,"stdout":"test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"}),
+            json!({"status":"failed","exit_code":101,"stdout":"test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s","stderr":""}),
         );
         let incomplete = Ok(json!({"status":"timed_out","exit_code":null}));
         let state = next_checked_tree(
@@ -700,7 +712,7 @@ mod checked_tree_tests {
             &json!({"package":"workspace"}),
             &failed,
         )
-        .expect("completed failure is terminal");
+        .expect("completed failure is retained as repairable evidence");
         let state = next_checked_tree(
             Some(state),
             Some("tree-final"),
@@ -708,9 +720,82 @@ mod checked_tree_tests {
             &json!({"package":"workspace"}),
             &incomplete,
         )
-        .expect("incomplete retry cannot erase final failure");
-        assert!(state.apply_rejection().is_some());
+        .expect("incomplete retry cannot erase completed failure evidence");
         assert!(state.publish_evidence().is_none());
+    }
+
+    #[test]
+    fn failed_test_can_be_replaced_by_a_new_repaired_tree() {
+        let failed = Ok(json!({
+            "status": "failed",
+            "exit_code": 101,
+            "stdout": "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        }));
+        let repaired_pass = Ok(json!({
+            "status": "succeeded",
+            "exit_code": 0,
+            "stdout": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        }));
+        let failure = next_checked_tree(
+            None,
+            Some("tree-old"),
+            RUN_CARGO_TEST,
+            &json!({"package":"workspace"}),
+            &failed,
+        )
+        .expect("failed tree evidence");
+        let state = next_checked_tree(
+            Some(failure),
+            Some("tree-repaired"),
+            RUN_CARGO_TEST,
+            &json!({"package":"workspace"}),
+            &repaired_pass,
+        )
+        .expect("repaired tree verification");
+        assert_eq!(
+            state.publish_evidence(),
+            Some(("tree-repaired", "workspace", 1))
+        );
+    }
+
+    #[test]
+    fn completed_pass_supersedes_a_repairable_failure_but_stays_terminal() {
+        let failed = Ok(json!({
+            "status": "failed",
+            "exit_code": 101,
+            "stdout": "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        }));
+        let passed = Ok(json!({
+            "status": "succeeded",
+            "exit_code": 0,
+            "stdout": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+        }));
+        let failed_state = next_checked_tree(
+            None,
+            Some("tree"),
+            RUN_CARGO_TEST,
+            &json!({"package":"workspace"}),
+            &failed,
+        )
+        .expect("completed failure is recorded");
+        let passed_state = next_checked_tree(
+            Some(failed_state),
+            Some("tree"),
+            RUN_CARGO_TEST,
+            &json!({"package":"workspace"}),
+            &passed,
+        )
+        .expect("later complete verification updates the tree");
+        assert!(matches!(&passed_state.result, CheckedResult::Passed { .. }));
+        let later_failure = next_checked_tree(
+            Some(passed_state),
+            Some("tree"),
+            RUN_CARGO_TEST,
+            &json!({"package":"workspace"}),
+            &failed,
+        )
+        .expect("successful evidence remains terminal");
+        assert!(matches!(&later_failure.result, CheckedResult::Passed { .. }));
     }
 
     #[test]

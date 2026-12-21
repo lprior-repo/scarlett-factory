@@ -4,7 +4,7 @@ use aes_gcm::{Nonce, Tag, aead::AeadInPlace};
 use base64::Engine;
 use serde_json::Value;
 
-use super::{ENVELOPE_PREFIX, KEY_BASE64, SecretKey, URL_SAFE_NO_PAD};
+use super::{KEY_BASE64, SecretKey, URL_SAFE_NO_PAD, envelope_payload};
 
 const MAX_NESTED_ENVELOPES: usize = 4;
 
@@ -14,7 +14,7 @@ pub(in crate::units) struct ReadSecret {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(in crate::units) enum ReadError {
+pub(crate) enum ReadError {
     InvalidEnvelope,
     WrongKey,
     UnknownKeyId(String),
@@ -50,7 +50,7 @@ fn read_at_depth(key: &SecretKey, stored: Value, depth: usize) -> Result<ReadSec
             needs_reencryption: true,
         });
     };
-    if let Some(encoded) = text.strip_prefix(ENVELOPE_PREFIX) {
+    if let Some(encoded) = envelope_payload(&text) {
         let envelope = parse_envelope(encoded)?;
         let value = decrypt_envelope(key, &envelope)?;
         let nested = unwrap_nested(key, &value, depth);
@@ -73,7 +73,7 @@ fn read_at_depth(key: &SecretKey, stored: Value, depth: usize) -> Result<ReadSec
 }
 
 fn unwrap_nested(key: &SecretKey, value: &Value, depth: usize) -> Option<Value> {
-    let encoded = value.as_str()?.strip_prefix(ENVELOPE_PREFIX)?;
+    let encoded = envelope_payload(value.as_str()?)?;
     if depth >= MAX_NESTED_ENVELOPES {
         return None;
     }

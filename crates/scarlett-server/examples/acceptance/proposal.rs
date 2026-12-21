@@ -362,7 +362,7 @@ pub(super) fn provider(
             Some(guard),
         ));
     }
-    let mut instructions = "This is an approved local addition correction. You must complete the four tool calls below; a text response is not a substitute for using tools. Start with factory_read_file. Do not run any test until factory_apply_patch succeeds. Use exactly one tool per response. Wait for each result. Do not add optional arguments. Execute these four calls in order, using the exact JSON arguments listed below. Copy the patch string verbatim: it ends at the closing brace, with no trailing newline or Git marker. Do not answer Done or claim success until factory_publish returns success. On a tool error or unavailable tool, stop and report the failure honestly. Never invent a tool result, skip a tool, or publish data you did not obtain. /no_think".to_owned();
+    let mut instructions = "You are working in a fresh local checkout. No actions have been performed. The numbered list below is a plan, NOT tool results. Your first response must call factory_read_file. At each step call exactly the first tool whose successful result is missing from the conversation. Use one native tool call per response, with the exact JSON arguments below, no optional arguments. Copy the patch verbatim through its closing brace without a trailing newline. Stop on error. Only after receiving the successful factory_publish result, summarize the commit. /no_think".to_owned();
     for index in 1..=4 {
         let args = fs::read_to_string(lab.file(&format!("a{index}")))?
             .trim_end()

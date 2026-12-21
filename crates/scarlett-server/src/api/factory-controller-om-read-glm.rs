@@ -270,13 +270,7 @@ pub(super) async fn handle_overview(
         "projectedMessageRemoval":0,
         "projectedReflectionSavings":0
     });
-    let token_usage = json!({
-        "promptTokens":0,
-        "completionTokens":0,
-        "totalTokens":0,
-        "cachedInputTokens":0,
-        "cacheCreationInputTokens":0
-    });
+    let token_usage = super::stream::Snapshot::token_usage(metadata.get("tokenUsage"));
     let mut body = Map::with_capacity(11);
     body.insert("controllerId".to_owned(), json!(controller_id));
     body.insert("sessionId".to_owned(), json!(session_id));

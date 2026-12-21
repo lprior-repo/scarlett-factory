@@ -22,7 +22,7 @@ use scarlett_runtime::pg::{
 };
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, time::Duration};
 use tokio::sync::oneshot;
 const WORKFLOW: &str = "workflow-builder";
 const PLANNING: &str = "planning-and-approval";

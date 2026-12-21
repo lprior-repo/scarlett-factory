@@ -198,7 +198,7 @@ impl WorkspaceScopes {
         let fence = WorkspaceFence {
             checkout,
             identity: Some(identity),
-            locks,
+            _locks: locks,
             pinned_checkout,
             read_only: false,
         };
@@ -238,7 +238,7 @@ impl WorkspaceScopes {
         let fence = WorkspaceFence {
             checkout,
             identity: Some(identity),
-            locks,
+            _locks: locks,
             pinned_checkout,
             read_only: false,
         };
@@ -266,7 +266,7 @@ impl WorkspaceScopes {
         let fence = WorkspaceFence {
             checkout,
             identity: None,
-            locks,
+            _locks: locks,
             pinned_checkout,
             read_only: true,
         };
@@ -279,7 +279,7 @@ impl WorkspaceScopes {
 pub struct WorkspaceFence {
     checkout: PathBuf,
     identity: Option<WriterIdentity>,
-    locks: Vec<File>,
+    _locks: Vec<File>,
     pinned_checkout: File,
     read_only: bool,
 }

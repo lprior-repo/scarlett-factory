@@ -455,6 +455,49 @@ async fn fleet_admission_uses_exact_factory_role_and_releases_retryable_reservat
 }
 
 #[tokio::test]
+async fn abandoned_turn_stops_renewing_while_provider_drains() -> TestResult {
+    let fixture = fixture().await?;
+    let pressure = pressure(PressureStatus::Ready, 4_000, 4_000);
+    let plan = fixture.runtime.fleet_preflight(&run(ROLE), &pressure)?.ok_or("missing plan")?;
+    let pool = &fixture.runtime.pool;
+    let id = "controller-abandoned";
+    let mut request = reserve_request(&plan, id, "abandoned-work");
+    request.lease_ms = 1_000;
+    let ReserveTurnOutcome::Granted(reserved) = reserve_turn(pool, "public", request).await? else {
+        return Err("reservation was not granted".into());
+    };
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let (cancelled, observed) = tokio::sync::oneshot::channel();
+    let (finish, drain) = tokio::sync::oneshot::channel();
+    let turn = execute_reserved_turn(
+        pool, "public", reserved, "fixture-owner", "fixture-worker", "abandoned-provider",
+        |_| async { Ok::<_, &'static str>(()) },
+        |guard, _| async move { Ok(guard) },
+        move |(), mut cancel| async move {
+            let _ = started.send(());
+            if cancel.changed().await.is_ok() && *cancel.borrow() {
+                let _ = cancelled.send(());
+            }
+            let _ = drain.await;
+            ProviderOutcome::<(), &'static str>::Cancelled
+        },
+    );
+    let mut turn = Box::pin(turn);
+    tokio::select! {
+        result = ready => result?,
+        _ = &mut turn => return Err("turn ended before provider started".into()),
+    }
+    drop(turn);
+    tokio::time::timeout(std::time::Duration::from_secs(3), observed).await??;
+    let before = fleet::get_reservation(pool, "public", id).await?.ok_or("missing lease")?;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let after = fleet::get_reservation(pool, "public", id).await?.ok_or("missing lease")?;
+    assert_eq!(after.lease_expires_at_ms, before.lease_expires_at_ms);
+    finish.send(()).map_err(|_| "provider exited before drain")?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn preparation_runs_after_reservation_and_before_provider_with_terminal_cleanup() -> TestResult {
     let fixture = fixture().await?;
     let pressure = pressure(PressureStatus::Ready, 4_000, 4_000);

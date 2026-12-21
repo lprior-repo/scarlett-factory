@@ -545,7 +545,7 @@ async fn kickoff_settlement_retries_statement_timeout_inside_the_owned_claim() -
     .execute(&fixture.pool)
     .await?;
     let meter = super::super::TurnMeter::default();
-    let end = super::super::metered_end(&meter, false);
+    let end = super::super::metered_end(&meter, RunOutcome::Complete);
     persist_kickoff_completion(
         &fixture.attempt(OWNER),
         &fixture.pool,
@@ -655,7 +655,7 @@ async fn kickoff_settlement_retries_lock_timeout_inside_the_owned_claim() -> Tes
         .execute(&mut *blocker)
         .await?;
     let meter = TurnMeter::default();
-    let end = super::super::metered_end(&meter, false);
+    let end = super::super::metered_end(&meter, RunOutcome::Complete);
     persist_kickoff_completion(
         &fixture.attempt(OWNER),
         &fixture.pool,
@@ -719,7 +719,7 @@ async fn kickoff_settlement_classifies_transient_database_failures_for_retry() -
 async fn kickoff_settlement_cascades_staged_telemetry_when_receipt_is_deleted() -> TestResult {
     let fixture = Fixture::start().await?;
     let meter = super::super::TurnMeter::default();
-    let end = super::super::metered_end(&meter, false);
+    let end = super::super::metered_end(&meter, RunOutcome::Complete);
     fixture.stage(end).await?;
     sqlx::query(
         "INSERT INTO scarlett.kickoff_completion_telemetry

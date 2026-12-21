@@ -426,20 +426,12 @@ pub(in crate::units) enum ClaimError {
     Database(#[from] sqlx::Error),
 }
 
-pub(in crate::units) enum Target {
-    Thread,
-    Generate,
-    Stream,
-    Network,
-}
-
 pub(in crate::units) async fn claim(
     pool: &PgPool,
     owner: &str,
     agent: &str,
     body: &Value,
     approved: bool,
-    target: Target,
 ) -> Result<Cursor, ClaimError> {
     let run_id = body["runId"].as_str();
     let thread = body["threadId"]
@@ -451,7 +443,7 @@ pub(in crate::units) async fn claim(
         .or_else(|| body.pointer("/memory/resource").and_then(Value::as_str));
     let call_id = body["toolCallId"].as_str();
     let mut tx = pool.begin().await?;
-    if matches!(target, Target::Thread) {
+    if thread.is_some() && resource.is_some() {
         let current = sqlx::query_scalar::<_, String>(
             r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 FOR SHARE"#,
         )
@@ -469,70 +461,8 @@ pub(in crate::units) async fn claim(
  AND ($4 IS NOT NULL OR snapshot->'calls' @> jsonb_build_array(jsonb_build_object('toolCallId',$7::text)))
  ORDER BY run_id LIMIT 2 FOR UPDATE"#).bind(WORKFLOW).bind(owner).bind(agent).bind(run_id).bind(thread).bind(resource).bind(call_id).fetch_all(&mut *tx).await?;
     let mut state = rows.pop().ok_or(ClaimError::Missing)?.0;
-    let compatible = match target {
-        Target::Thread => state.network.is_none(),
-        Target::Generate => !state.stream && state.network.is_none(),
-        Target::Stream => state.stream && state.network.is_none(),
-        Target::Network => state.stream && state.network.is_some(),
-    };
-    if !rows.is_empty() || !compatible {
+    if !rows.is_empty() || !state.stream || state.network.is_none() || state.status != "suspended" {
         return Err(ClaimError::Conflict);
-    }
-    match state.status.as_str() {
-        "resuming" => return Err(ClaimError::Conflict),
-        "retryable" => {
-            if !matches!(target, Target::Generate) || state.stream || state.network.is_some() {
-                return Err(ClaimError::Conflict);
-            }
-            let Some(id) = call_id else {
-                return Err(ClaimError::Conflict);
-            };
-            if state.calls.iter().any(|call| {
-                call["requiresApproval"] == true
-                    && call["approved"] == true
-                    && call.get("executionResult").is_none()
-            }) {
-                return Err(ClaimError::Conflict);
-            }
-            let Some(call) = state.calls.iter().find(|call| call["toolCallId"] == id) else {
-                return Err(ClaimError::Conflict);
-            };
-            let same_reason = call["reason"]
-                == body
-                    .get("reason")
-                    .or_else(|| body.pointer("/resumeData/reason"))
-                    .cloned()
-                    .unwrap_or_default();
-            if call["requiresApproval"] != true
-                || call["approved"].as_bool() != Some(approved)
-                || (!approved && !same_reason)
-            {
-                return Err(ClaimError::Conflict);
-            }
-            let previous_claim = state.claim.clone().ok_or(ClaimError::Conflict)?;
-            let next_claim = uuid::Uuid::new_v4().to_string();
-            state.status = "resuming".into();
-            state.claim = Some(next_claim);
-            let snapshot = state.snapshot()?;
-            let changed = sqlx::query(
-                r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=$3,"updatedAt"=now(),"updatedAtZ"=now()
-                   WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$4
-                     AND snapshot->>'status'='retryable'"#,
-            )
-            .bind(WORKFLOW)
-            .bind(&state.run_id)
-            .bind(sqlx::types::Json(snapshot))
-            .bind(previous_claim)
-            .execute(&mut *tx)
-            .await?;
-            if changed.rows_affected() != 1 {
-                return Err(ClaimError::Conflict);
-            }
-            tx.commit().await?;
-            return Ok(state);
-        }
-        "suspended" => {}
-        _ => return Err(ClaimError::Conflict),
     }
     let index = if let Some(id) = call_id {
         state.calls.iter().position(|c| c["toolCallId"] == id)
@@ -576,32 +506,6 @@ pub(in crate::units) async fn claim(
     }
     tx.commit().await?;
     Ok(state)
-}
-
-pub(in crate::units) async fn mark_retryable(
-    pool: &PgPool,
-    run_id: &str,
-    token: &str,
-) -> Result<(), sqlx::Error> {
-    let changed = sqlx::query(
-        r#"UPDATE public.scarlett_workflow_snapshot
-           SET snapshot=jsonb_set(snapshot,'{status}','"retryable"'::jsonb),
-               "updatedAt"=now(),"updatedAtZ"=now()
-           WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3
-             AND snapshot->>'status'='resuming' AND snapshot->>'stream'='false'
-             AND COALESCE(snapshot->'network','null'::jsonb)='null'::jsonb"#,
-    )
-    .bind(WORKFLOW)
-    .bind(run_id)
-    .bind(token)
-    .execute(pool)
-    .await?;
-    if changed.rows_affected() != 1 {
-        return Err(sqlx::Error::Protocol(
-            "Failed approval checkpoint no longer matches the active claim".into(),
-        ));
-    }
-    Ok(())
 }
 
 pub(in crate::units) async fn release(

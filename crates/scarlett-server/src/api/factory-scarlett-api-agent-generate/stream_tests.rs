@@ -136,7 +136,6 @@ async fn test_relay(
             subscription: None,
             journal: None,
             builder: None,
-            framing: Framing::Sse,
             run_id: STABLE_UUID,
         }),
     )
@@ -433,7 +432,7 @@ async fn reserved_child() -> TestResult {
             memory_body("scarlett-queue:parity-thread-1"),
         ),
         (
-            "/api/agents/workflow-builder/generate/vnext",
+            "/api/agents/workflow-builder/generate",
             memory_body("scarlett-queue:not-a-canonical-uuid"),
         ),
         (
@@ -441,7 +440,7 @@ async fn reserved_child() -> TestResult {
             memory_body("scarlett-queue:"),
         ),
         (
-            "/api/agents/workflow-builder/stream/vnext",
+            "/api/agents/workflow-builder/stream",
             memory_body("scarlett-queue:hp"),
         ),
         (
@@ -452,6 +451,10 @@ async fn reserved_child() -> TestResult {
         let (status, text) = reserved_post(&client, &base, path, &body.to_string()).await?;
         assert_eq!(status, StatusCode::CONFLICT, "{path}");
         assert_eq!(serde_json::from_str::<Value>(&text)?, refused, "{path}");
+    }
+    for path in ["/api/agents/workflow-builder/generate/vnext", "/api/agents/workflow-builder/stream/vnext"] {
+        let (status, _) = reserved_post(&client, &base, path, &memory_body("scarlett-queue:hp").to_string()).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
     for escaped in [
         r#"{"messages":[{"role":"user","content":"Escaped probe."}],"model":"anthropic/claude-sonnet-4-5","activeTools":[],"memory":{"resource":"parity-res","thread":"scarlett\u002dqueue:esc-dash"}}"#,

@@ -8,7 +8,7 @@ use sqlx::PgPool;
 use thiserror::Error;
 use tokio::time::Instant;
 
-const PAGE_SIZE: NonZeroU32 = NonZeroU32::MIN.saturating_add(7);
+const PAGE_SIZE: NonZeroU32 = NonZeroU32::MIN.saturating_add(31);
 const MAX_PAGES: u32 = 64;
 const WALL_BUDGET: Duration = Duration::from_secs(45);
 const RETRY_DELAYS: [Duration; 2] = [Duration::from_millis(50), Duration::from_millis(150)];

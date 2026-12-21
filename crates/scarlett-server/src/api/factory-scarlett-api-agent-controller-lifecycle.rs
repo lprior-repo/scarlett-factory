@@ -135,6 +135,7 @@ pub(super) struct CloneCtx {
 }
 
 impl Registry {
+    #[cfg(test)]
     pub(in crate::units) fn new(shutdown: watch::Receiver<bool>) -> Self {
         Self::build(shutdown, None)
     }
@@ -177,19 +178,6 @@ impl Registry {
             .and_then(|session| (!session.thread.is_empty()).then(|| session.thread.clone()))
     }
 
-    pub(super) async fn thread_for_abort(
-        &self,
-        storage: &ProjectReads,
-        session_id: &str,
-    ) -> Result<Option<String>, CreateError> {
-        let mut sessions = self.shard(session_id).lock().await;
-        if let Some(session) = sessions.get(session_id) {
-            return Ok(Some(session.thread.clone()));
-        }
-        let session = resume_session(&mut sessions, storage, session_id).await?;
-        Ok(session.map(|session| session.thread.clone()))
-    }
-
     pub(in crate::units) async fn waiting_for_approval(&self, session_id: &str) -> bool {
         let sessions = self.shard(session_id).lock().await;
         sessions.get(session_id).is_some_and(|session| {
@@ -200,6 +188,7 @@ impl Registry {
         })
     }
 
+    #[cfg(test)]
     pub(super) async fn set_thread(&self, session_id: &str, thread_id: &str) -> Option<String> {
         let mut sessions = self.shard(session_id).lock().await;
         let session = sessions.get_mut(session_id)?;
@@ -402,7 +391,7 @@ impl Registry {
             storage.integrations,
             Some(session_id),
             Some(resource),
-            live,
+            live.map(|session| session.resource.as_str()),
         )
         .await?
         .is_some_and(|authorized| authorized == resource);
@@ -425,7 +414,7 @@ impl Registry {
             };
             (row.id, live.is_none())
         };
-        let current = lookup_thread(connection, &current_thread, resource)
+        lookup_thread(connection, &current_thread, resource)
             .await?
             .filter(|row| row.resource_id == resource)
             .filter(|row| {
@@ -495,46 +484,6 @@ impl Registry {
         })
     }
 
-    pub(super) async fn bind_thread(
-        &self,
-        storage: &ProjectReads,
-        session_id: &str,
-        thread: &str,
-    ) -> Result<BindOutcome, CreateError> {
-        let mut sessions = self.shard(session_id).lock().await;
-        let Some(session) = resume_session(&mut sessions, storage, session_id).await? else {
-            return Ok(BindOutcome::NotStarted);
-        };
-        if session.thread == thread {
-            return Ok(BindOutcome::Bound {
-                resource: session.resource.clone(),
-                events: session.stream.clone(),
-            });
-        }
-        let owned = sqlx::query_scalar::<_, String>(
-            r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#,
-        )
-        .bind(thread)
-        .fetch_optional(&storage.pool)
-        .await?;
-        if !matches!(&owned, Some(row) if *row == session.resource) {
-            return Err(CreateError::ForeignThread(thread.to_owned()));
-        }
-        let previous = std::mem::replace(&mut session.thread, thread.to_owned());
-        if let Some(events) = &session.stream {
-            match Snapshot::load(&storage.pool, &session.resource, thread).await {
-                Ok(Some(snapshot)) => stream::rebind(events, snapshot),
-                Ok(None) => {}
-                Err(error) => tracing::error!(%error, "controller stream thread rebind failed"),
-            }
-        }
-        Ok(BindOutcome::Switched {
-            resource: session.resource.clone(),
-            previous,
-            events: session.stream.clone(),
-        })
-    }
-
     pub(super) async fn resume(
         &self,
         storage: &ProjectReads,
@@ -569,11 +518,11 @@ pub(super) async fn resume_session<'a>(
 ) -> Result<Option<&'a mut Session>, CreateError> {
     let pool = &storage.pool;
     let integrations = storage.integrations;
-    let live = sessions.get(session_id);
-    let resource = authorize(pool, integrations, Some(session_id), None, live)
+    let live_resource = sessions.get(session_id).map(|session| session.resource.clone());
+    let resource = authorize(pool, integrations, Some(session_id), None, live_resource.as_deref())
         .await?
         .ok_or(CreateError::Denied)?;
-    let candidate = if live.is_some() {
+    let candidate = if sessions.contains_key(session_id) {
         None
     } else {
         let mut connection = pool.acquire().await?;
@@ -588,7 +537,8 @@ pub(super) async fn resume_session<'a>(
         }
         Some(row.id)
     };
-    let thread = live
+    let thread = sessions
+        .get(session_id)
         .map(|session| session.thread.as_str())
         .or(candidate.as_deref())
         .ok_or(CreateError::Denied)?;
@@ -623,6 +573,7 @@ struct Create<'a> {
     resource: Option<&'a str>,
     thread: Option<&'a str>,
     factory_project: Option<&'a str>,
+    work_item: Option<&'a str>,
     tags: Map<String, Value>,
 }
 
@@ -653,6 +604,10 @@ impl<'a> Create<'a> {
         }
         let thread = optional_string(body, "threadId", &mut issues).filter(|id| !id.is_empty());
         let factory_project = optional_string(body, "factoryProjectId", &mut issues);
+        let work_item = optional_string(body, "factoryWorkItemId", &mut issues);
+        if work_item.is_some() && factory_project.is_none() {
+            issues.push(json!({"field":"factoryProjectId","message":"Required for a card draft"}));
+        }
         if !issues.is_empty() {
             return Err(issues);
         }
@@ -666,6 +621,7 @@ impl<'a> Create<'a> {
             resource,
             thread,
             factory_project,
+            work_item,
             tags,
         })
     }
@@ -740,14 +696,11 @@ impl From<AttachError> for CreateError {
     }
 }
 
-pub(in crate::units) enum BindOutcome {
-    NotStarted,
+pub(super) enum BindOutcome {
     Bound {
-        resource: String,
         events: Option<Arc<Events>>,
     },
     Switched {
-        resource: String,
         previous: String,
         events: Option<Arc<Events>>,
     },
@@ -770,7 +723,7 @@ impl PreparedBinding {
         self.previous_thread.as_deref()
     }
 
-    pub(in crate::units) async fn commit_with<F>(
+    pub(super) async fn commit_with<F>(
         self,
         transaction: sqlx::Transaction<'static, sqlx::Postgres>,
         after_finalize: F,
@@ -802,14 +755,12 @@ impl PreparedBinding {
                 },
             );
             return BindOutcome::Bound {
-                resource: self.resource.clone(),
                 events: None,
             };
         }
         let previous = self.previous_thread.take().unwrap_or_default();
         if previous == self.target_thread {
             return BindOutcome::Bound {
-                resource: self.resource.clone(),
                 events: self.events.clone(),
             };
         }
@@ -820,7 +771,6 @@ impl PreparedBinding {
             session.thread.clone_from(&self.target_thread);
         }
         BindOutcome::Switched {
-            resource: self.resource.clone(),
             previous,
             events: self.events.clone(),
         }
@@ -846,9 +796,6 @@ fn error_response(error: CreateError, headers: &HeaderMap) -> Response {
     native_json(status, json!({"error":message}), headers)
 }
 
-fn body_field<'a>(body: Option<&'a Value>, field: &str) -> Option<&'a str> {
-    body?.get(field)?.as_str().filter(|text| !text.is_empty())
-}
 
 pub(in crate::units) async fn handle(
     registry: &Registry,
@@ -858,30 +805,6 @@ pub(in crate::units) async fn handle(
     removed_scope: bool,
     headers: &HeaderMap,
 ) -> Response {
-    let requested_resource = body_field(body, "resourceId");
-    let addressed = body_field(body, "sessionId").or(requested_resource);
-    let controller = hono_decode_component(controller);
-    let integrations = storage.integrations;
-    let binding_key = body
-        .and_then(|body| body.get("sessionId"))
-        .and_then(Value::as_str)
-        .or(requested_resource)
-        .unwrap_or_default();
-    let mut sessions = registry.shard(binding_key).lock().await;
-    let resolved = match authorize(
-        &storage.pool,
-        integrations,
-        addressed,
-        requested_resource,
-        (controller == "code" && addressed == Some(binding_key))
-            .then(|| sessions.get(binding_key))
-            .flatten(),
-    )
-    .await
-    {
-        Ok(resolved) => resolved,
-        Err(error) => return error_response(error, headers),
-    };
     if removed_scope {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -895,10 +818,13 @@ pub(in crate::units) async fn handle(
     let body = body.filter(|_| super::json_request(headers));
     let create = match Create::parse(body) {
         Ok(create) => create,
-        Err(issues) => {
-            return super::invalid_body_response(issues, headers);
-        }
+        Err(issues) => return super::invalid_body_response(issues, headers),
     };
+    let requested_resource = create.resource.filter(|resource| !resource.is_empty());
+    let addressed = (!create.id.is_empty())
+        .then_some(create.id)
+        .or(requested_resource);
+    let controller = hono_decode_component(controller);
     if controller != "code" {
         return native_json(
             StatusCode::NOT_FOUND,
@@ -906,6 +832,39 @@ pub(in crate::units) async fn handle(
             headers,
         );
     }
+    let binding_key = create.id;
+    let integrations = storage.integrations;
+    let _transition = registry.transition_guard(binding_key).await;
+    let (mut sessions, resolved) = loop {
+        let live_resource = {
+            let sessions = registry.shard(binding_key).lock().await;
+            (addressed == Some(binding_key))
+                .then(|| sessions.get(binding_key))
+                .flatten()
+                .map(|session| session.resource.clone())
+        };
+        let resolved = match authorize(
+            &storage.pool,
+            integrations,
+            addressed,
+            requested_resource,
+            live_resource.as_deref(),
+        )
+        .await
+        {
+            Ok(resolved) => resolved,
+            Err(error) => return error_response(error, headers),
+        };
+        let sessions = registry.shard(binding_key).lock().await;
+        let current_resource = (addressed == Some(binding_key))
+            .then(|| sessions.get(binding_key))
+            .flatten()
+            .map(|session| session.resource.clone());
+        if current_resource == live_resource {
+            break (sessions, resolved);
+        }
+        drop(sessions);
+    };
     let id = create.id;
     let live = sessions.get(id);
     let resource = create
@@ -959,7 +918,7 @@ async fn authorize(
     integrations: &[&str],
     addressed: Option<&str>,
     resource: Option<&str>,
-    live: Option<&Session>,
+    live: Option<&str>,
 ) -> Result<Option<String>, CreateError> {
     let resolved = match addressed {
         Some(id) => Some(
@@ -967,7 +926,7 @@ async fn authorize(
                 pool,
                 id,
                 integrations,
-                live.map(|session| session.resource.as_str()),
+                live,
             )
             .await?
             .ok_or(CreateError::Denied)?,
@@ -1039,11 +998,33 @@ async fn attach_thread(
         Some(thread) => lookup_thread(conn, thread, resource).await?,
         None => latest_thread(conn, resource, tags).await?,
     };
+    if let Some(item) = create.work_item {
+        let found = sqlx::query_scalar::<_, bool>(
+            "SELECT true FROM factory_work_items
+             WHERE org_id = 'local' AND factory_project_id = $1 AND id::text = $2 FOR SHARE",
+        )
+        .bind(create.factory_project)
+        .bind(item)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if found.is_none() {
+            return Err(CreateError::Denied);
+        }
+        if let Some(row) = &candidate
+            && (row.metadata.get("factoryWorkItemId").and_then(Value::as_str) != Some(item)
+                || row.metadata.get("factorySessionId").and_then(Value::as_str) != Some(create.id))
+        {
+            return Err(CreateError::Conflict);
+        }
+    }
     let (thread, create_thread) = plan_thread(candidate, requested, live, resource)?;
     if !create_thread {
         return thread.ok_or(CreateError::Denied);
     }
     let mut metadata = thread_metadata(tags.clone(), "scarlett-code", model);
+    if let Some(item) = create.work_item {
+        metadata.insert("factoryWorkItemId".to_owned(), json!(item));
+    }
     if live.is_some()
         || create.factory_project.is_some()
         || super::super::factory_projects::is_uuid(resource)

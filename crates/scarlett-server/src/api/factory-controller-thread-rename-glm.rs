@@ -5,7 +5,9 @@ use axum::{
     response::Response,
 };
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgConnection;
+#[cfg(test)]
+use sqlx::PgPool;
 
 use super::lifecycle::{BindOutcome, CreateError};
 use super::stream::Events;
@@ -170,7 +172,6 @@ fn publish_rename_outcome(outcome: BindOutcome, thread: &str, title: &str) {
             }
             publish_title_updated(events.as_ref(), thread, title);
         }
-        BindOutcome::NotStarted => {}
     }
 }
 

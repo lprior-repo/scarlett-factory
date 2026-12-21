@@ -46,6 +46,7 @@ impl TrustedCallerScope {
         Self { scope }
     }
 
+    #[cfg(test)]
     pub(crate) fn from_signed_binding(
         tenant: impl Into<String>,
         resource: impl Into<String>,
@@ -343,8 +344,6 @@ mod tests {
         let store = super::super::ArtifactStore::initialize_with_trusted_caller_authority(
             directory.path(), &public_key()?,
         )?;
-        let owner_scope = ArtifactAccessScope::new("tenant-a", "repository-1")?;
-        let other_scope = ArtifactAccessScope::new("tenant-b", "repository-1")?;
         let owner_access = store.authorize_signed_binding(&scope_binding("tenant-a", "repository-1")?)?;
         let digest = store.put_scoped(&owner_access, b"private bytes")?;
         let other_access = store.authorize_signed_binding(&scope_binding("tenant-b", "repository-1")?)?;
@@ -399,7 +398,7 @@ mod tests {
     #[test]
     fn unsigned_or_wrong_key_caller_bindings_are_denied() -> io::Result<()> {
         let signature = scope_signature("tenant-a", "repository-1");
-        let caller = TrustedCallerScope::from_signed_binding(
+        TrustedCallerScope::from_signed_binding(
             "tenant-a", "repository-1", &signature, &public_key()?,
         )?;
         let wrong_key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[8; 32])

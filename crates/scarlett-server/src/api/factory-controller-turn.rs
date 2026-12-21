@@ -21,6 +21,7 @@ use scarlett_runtime::pg::controller_turn_messages::TurnScope;
 use scarlett_runtime::pg::fleet::{DEFAULT_LEASE_MS, ReserveRequest};
 use scarlett_runtime::funding_policy::{FundingAuthorization, FundingPolicy};
 use scarlett_runtime::pg::work_item_funding::{self, AttemptIdentity as FundingAttemptIdentity};
+use rig_core::completion::Usage;
 use scarlett_runtime::providers::funded_controller::FundedControllerProvider;
 use scarlett_runtime::providers::{CompletedUsage, PartialUsage};
 use scarlett_runtime::run_start::lineage;
@@ -38,6 +39,7 @@ use scarlett_runtime::turn::provider_endpoint::WireEndpoint;
 use scarlett_runtime::turn::role_config::{AgentRole, RoleModelConfig};
 use scarlett_runtime::turn::sandbox_tool_runner::{RUN_CARGO_CHECK, RUN_CARGO_TEST, SandboxToolRunner};
 use scarlett_runtime::turn::thread_history::ThreadHistory;
+use crate::units::factory_scarlett_api_agent_subscribe::{self as runs, ThreadRunGuard};
 use scarlett_runtime::turn::turn_wire::WireKind;
 use scarlett_runtime::turn_pg::{PgTurnRowSink, TurnStoreScope, history::load_prompt_history};
 use serde_json::{Value, json};
@@ -45,7 +47,7 @@ use sqlx::PgPool;
 use tokio::time::{Duration, timeout};
 
 use super::lifecycle::{CreateError, Registry, resume_session};
-use super::stream;
+use super::stream::{self, Snapshot};
 use super::{ProjectReads, controller_not_found, native_json, session_not_started};
 use crate::units::factory_model_credential_reads::{
     CredentialReadError, missing_key, provider_key,
@@ -58,7 +60,6 @@ use crate::units::{Feed, factory_run_outcome, factory_turn_checkout, hono_decode
 struct Dispatch<'a> {
     feed: &'a Arc<Feed>,
     fleet_plan: Option<FleetDispatchPlan>,
-    funding_policy: Option<Arc<FundingPolicy>>,
     run: &'a scarlett_runtime::pg::factory_open_runs::FactoryOpenRun,
     project: &'a str,
     role: Option<AgentRole>,
@@ -95,8 +96,6 @@ pub(in crate::units) enum FleetPreflightError {
     UnsupportedIdentity,
     #[error("fleet resource pressure is not ready")]
     PressureDeferred { available_at_ms: i64 },
-    #[error("fleet provider identity could not be resolved")]
-    IdentityUnavailable,
 }
 
 #[derive(Debug)]
@@ -158,10 +157,13 @@ pub(in crate::units) struct TurnMeter {
     interrupted_completions: Vec<PartialUsage>,
     completion_overflow: bool,
     interrupted_completion_overflow: bool,
+    token_usage: serde_json::Map<String, Value>,
+    token_usage_overflow: bool,
 }
 
 impl TurnMeter {
-    fn record_interrupted_completion(&mut self, usage: scarlett_runtime::providers::PartialUsage) {
+    fn record_interrupted_completion(&mut self, usage: PartialUsage) {
+        self.add_usage(&completion_token_usage(&usage.usage));
         if self.interrupted_completions.len() < MAX_METERED_COMPLETIONS {
             self.interrupted_completions.push(usage);
         } else {
@@ -170,6 +172,7 @@ impl TurnMeter {
     }
 
     fn record_completion(&mut self, usage: CompletedUsage) {
+        self.add_usage(&completion_token_usage(&usage.usage));
         if self.completion_overflow {
             return;
         }
@@ -219,6 +222,156 @@ impl TurnMeter {
     pub(in crate::units) fn cost_usd(&self) -> Option<f64> {
         self.cost.filter(|_| !self.unpriced && self.steps > 0)
     }
+
+    fn add_usage(&mut self, usage: &Value) {
+        if let Some(fields) = usage.as_object() {
+            for (name, increment) in fields {
+                let Some(increment) = increment.as_u64() else {
+                    continue;
+                };
+                let Some(total) = self
+                    .token_usage
+                    .get(name)
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    .checked_add(increment)
+                else {
+                    self.token_usage_overflow = true;
+                    continue;
+                };
+                self.token_usage.insert(name.clone(), json!(total));
+            }
+        }
+    }
+
+    fn token_usage(&self) -> Option<Value> {
+        if self.token_usage_overflow || self.token_usage.is_empty() {
+            return None;
+        }
+        Some(Value::Object(self.token_usage.clone()))
+    }
+
+    fn acknowledge_token_usage(&mut self, persisted: &Value) {
+        let Some(fields) = persisted.as_object() else {
+            return;
+        };
+        for (name, count) in fields {
+            let Some(count) = count.as_u64() else {
+                continue;
+            };
+            let Some(remaining) = self
+                .token_usage
+                .get(name)
+                .and_then(Value::as_u64)
+                .and_then(|total| total.checked_sub(count))
+            else {
+                continue;
+            };
+            if remaining == 0 {
+                self.token_usage.remove(name);
+            } else {
+                self.token_usage.insert(name.clone(), json!(remaining));
+            }
+        }
+    }
+
+    fn add_persisted_usage(increment: &Value, saved: &Value) -> Option<Value> {
+        let mut combined = saved.as_object().cloned().unwrap_or_default();
+        for (name, increment) in increment.as_object()? {
+            let count = increment.as_u64()?;
+            let prior = combined.get(name).and_then(Value::as_u64).unwrap_or(0);
+            combined.insert(name.clone(), json!(prior.checked_add(count)?));
+        }
+        Some(Value::Object(combined))
+    }
+}
+
+fn completion_token_usage(usage: &Usage) -> Value {
+    let mut fields = serde_json::Map::new();
+    for (name, count) in [
+        ("promptTokens", usage.input_tokens),
+        ("completionTokens", usage.output_tokens),
+        ("totalTokens", usage.total_tokens),
+        ("reasoningTokens", usage.reasoning_tokens),
+        ("cachedInputTokens", usage.cached_input_tokens),
+        ("cacheCreationInputTokens", usage.cache_creation_input_tokens),
+    ] {
+        if let Some(count) = count {
+            fields.insert(name.to_owned(), json!(count));
+        }
+    }
+    Value::Object(fields)
+}
+
+async fn settle_token_usage(
+    pool: &PgPool,
+    resource: &str,
+    thread: &str,
+    events: &stream::Events,
+    meter: &Arc<Mutex<TurnMeter>>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let increment = meter
+        .lock()
+        .map_err(|_| std::io::Error::other("controller usage meter lock poisoned"))?
+        .token_usage();
+    let Some(increment) = increment else {
+        return Ok(());
+    };
+    let Some(total) = persist_token_usage(pool, resource, thread, &increment).await? else {
+        return Ok(());
+    };
+    meter
+        .lock()
+        .map_err(|_| std::io::Error::other("controller usage meter lock poisoned"))?
+        .acknowledge_token_usage(&increment);
+    stream::publish_model_events(
+        events,
+        [json!({
+            "type":"usage_update",
+            "usage":Snapshot::token_usage(Some(&increment)),
+            "total":total
+        })],
+    );
+    if let Some(snapshot) = Snapshot::load(pool, resource, thread).await? {
+        stream::rebind(events, snapshot);
+    }
+    Ok(())
+}
+
+async fn persist_token_usage(
+    pool: &PgPool,
+    resource: &str,
+    thread: &str,
+    increment: &Value,
+) -> Result<Option<Value>, Box<dyn std::error::Error + Send + Sync>> {
+    let mut transaction = pool.begin().await?;
+    let metadata = sqlx::query_scalar::<_, Option<Value>>(
+        r#"SELECT metadata FROM scarlett_threads WHERE id=$1 AND "resourceId"=$2 FOR UPDATE"#,
+    )
+    .bind(thread)
+    .bind(resource)
+    .fetch_optional(&mut *transaction)
+    .await?;
+    let Some(metadata) = metadata else {
+        return Ok(None);
+    };
+    let mut metadata = metadata.and_then(|value| value.as_object().cloned()).unwrap_or_default();
+    let combined = TurnMeter::add_persisted_usage(
+        increment,
+        metadata.get("tokenUsage").unwrap_or(&Value::Null),
+    )
+    .ok_or_else(|| std::io::Error::other("provider token usage total overflow"))?;
+    metadata.insert("tokenUsage".to_owned(), combined.clone());
+    sqlx::query(
+        r#"UPDATE scarlett_threads SET metadata=$3 WHERE id=$1 AND "resourceId"=$2"#,
+    )
+    .bind(thread)
+    .bind(resource)
+    .bind(Value::Object(metadata))
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(Some(combined))
 }
 
 fn metered(meter: Option<&Arc<Mutex<TurnMeter>>>, change: impl FnOnce(&mut TurnMeter)) {
@@ -938,10 +1091,6 @@ impl TurnRuntime {
         .map_err(readiness_error)
     }
 
-    pub(in crate::units) fn title_provider(&self) -> Option<(&str, &str, &str)> {
-        self.enabled()
-            .then_some((&self.provider_url, &self.api_key, &self.model))
-    }
 
     pub(in crate::units) fn dispatch<'a>(
         &'a self,
@@ -999,7 +1148,6 @@ impl TurnRuntime {
             run: feed.1,
             project: &feed.1.factory_project_id,
             fleet_plan: fleet_plan.clone(),
-            funding_policy: self.funding_policy.clone(),
             role: AgentRole::from_binding(&feed.1.role),
             binding,
             claim,
@@ -1463,7 +1611,10 @@ impl TurnRuntime {
                 cancellation_registration,
             )
         };
-        let meter = dispatch.as_ref().map(|job| Arc::clone(&job.meter));
+        let meter = dispatch
+            .as_ref()
+            .map(|job| Arc::clone(&job.meter))
+            .unwrap_or_else(|| Arc::new(Mutex::new(TurnMeter::default())));
         // The durable request budget belongs to the request, not to one
         // execution of it: a kickoff retried after a restart is a new run but
         // the same logical turn, while every chat prompt starts its own.
@@ -1664,7 +1815,7 @@ impl TurnRuntime {
             }
             None => (self.instructions.clone(), None),
         };
-        metered(meter.as_ref(), |meter| {
+        metered(Some(&meter), |meter| {
             meter.model = Some(format!("{provider}/{model}"))
         });
         let config = TurnConfig {
@@ -1678,6 +1829,15 @@ impl TurnRuntime {
             max_steps: MAX_STEPS,
             yolo: false,
         };
+        let thread_run_guard = runs::begin_thread_run(
+            runs::storage_instance_id(storage),
+            "code",
+            Some(&resource),
+            &thread,
+            run_id,
+            &config.model,
+        )
+        .map_err(|error| TurnStartError::Conflict(format!("thread run rejected: {error:?}")))?;
         let mut shutdown = registry.shutdown_receiver();
         if *shutdown.borrow() {
             return Err(TurnStartError::Failed(
@@ -1698,7 +1858,7 @@ impl TurnRuntime {
         let text = text.to_owned();
         let turn_cancel = Arc::clone(&cancel);
         let durable = feed.is_some();
-        let turn_meter = meter.clone();
+        let turn_meter = Arc::clone(&meter);
         let cancellation_hub = Arc::clone(&hub);
         let cancellation_thread = thread.clone();
         let cancellation_run = run_id.clone();
@@ -1716,6 +1876,7 @@ impl TurnRuntime {
                 cancellation_thread,
                 cancellation_run,
             );
+            let settlement_pool = pool.clone();
             let work = async move {
                 drop(reservation);
                 let mut run_guard = run_guard;
@@ -1735,7 +1896,7 @@ impl TurnRuntime {
                 let redactor = redactor.as_ref();
                 let mut emit = |mut event: Value| {
                     if event["type"].as_str() == Some("usage") {
-                        metered(turn_meter.as_ref(), |meter| meter.add(&event["usage"]));
+                        metered(Some(&turn_meter), |meter| meter.add(&event["usage"]));
                         return;
                     }
                     if let Some(redactor) = redactor {
@@ -1777,17 +1938,16 @@ impl TurnRuntime {
                         }
                     });
                 };
-                let interrupted_observer: Option<InterruptedUsageObserver> =
-                    turn_meter.as_ref().map(|meter| {
-                        let meter = Arc::clone(meter);
-                        Arc::new(move |usage| {
-                            metered(Some(&meter), |meter| {
-                                meter.record_interrupted_completion(usage);
-                            });
-                        }) as InterruptedUsageObserver
-                    });
-                let observer: Option<UsageObserver> = turn_meter.as_ref().map(|meter| {
-                    let meter = Arc::clone(meter);
+                let interrupted_observer: Option<InterruptedUsageObserver> = Some({
+                    let meter = Arc::clone(&turn_meter);
+                    Arc::new(move |usage| {
+                        metered(Some(&meter), |meter| {
+                            meter.record_interrupted_completion(usage);
+                        });
+                    }) as InterruptedUsageObserver
+                });
+                let observer: Option<UsageObserver> = Some({
+                    let meter = Arc::clone(&turn_meter);
                     let terminal = Arc::clone(&worker_terminal);
                     Arc::new(move |usage| {
                         terminal.publish(false, || {
@@ -1836,7 +1996,7 @@ impl TurnRuntime {
                     pool.clone(),
                 );
                 let mut event_sink = TurnEventSink { emit: &mut emit };
-                let outcome = run_turn(
+                let outcome = Box::pin(run_turn(
                     &config,
                     allowed_tools.as_ref(),
                     &text,
@@ -1845,13 +2005,23 @@ impl TurnRuntime {
                     &pool,
                     hub,
                     history,
+                    thread_run_guard,
                     &run_id,
                     turn_cancel,
                     redactor,
                     &mut event_sink,
                     Arc::clone(&worker_saved_error),
                     notify,
-                ).await;
+                )).await;
+                if let Err(error) = settle_token_usage(
+                    &pool,
+                    &config.resource_id,
+                    &config.thread_id,
+                    &worker_events,
+                    &turn_meter,
+                ).await {
+                    tracing::error!(%error, thread = %config.thread_id, "controller token usage persistence failed");
+                }
                 match outcome {
                     Err(error) => {
                         emit(json!({"type": "error", "error": "controller turn failed"}));
@@ -1876,11 +2046,14 @@ impl TurnRuntime {
                     Err(_) => "controller turn timed out".to_owned(),
                 },
                 _ = shutdown.changed() => {
-                    metered(meter.as_ref(), |meter| meter.interrupted = true);
+                    metered(Some(&meter), |meter| meter.interrupted = true);
                     "controller turn cancelled during shutdown".to_owned()
                 }
             };
             drop(cancellation);
+            if let Err(error) = settle_token_usage(&settlement_pool, &resource, &thread, &events, &meter).await {
+                tracing::error!(%error, thread = %thread, "controller token usage persistence failed");
+            }
             terminal.publish(true, || {
                 let mut event = json!({"type":"agent_end", "reason":"error", "threadId": thread});
                 attach_persisted_error(&mut event, &saved_error);
@@ -2409,6 +2582,7 @@ async fn run_turn(
     pool: &PgPool,
     hub: Arc<scarlett_runtime::turn::approval_park::ApprovalHub>,
     history: impl ThreadHistory + Sync,
+    thread_run_guard: ThreadRunGuard,
     run_id: &str,
     cancel: CancelFlag,
     redactor: Option<&super::super::factory_custom_providers::TurnErrorRedactor>,
@@ -2427,6 +2601,33 @@ async fn run_turn(
         notify,
         saved_error,
     };
+    struct RunThreadHistory<'a, H> {
+        history: &'a H,
+        guard: &'a ThreadRunGuard,
+    }
+
+    impl<H: ThreadHistory> ThreadHistory for RunThreadHistory<'_, H> {
+        fn stored_rows(&self) -> Result<Vec<Value>, FactoryError> {
+            self.history.stored_rows()
+        }
+
+        fn prompt_messages(&self) -> Result<Vec<Value>, FactoryError> {
+            self.history.prompt_messages()
+        }
+
+        fn take_pending_user_messages(&self) -> Result<Vec<(String, Value)>, FactoryError> {
+            self.guard
+                .take_follow_ups()
+                .into_iter()
+            .map(|follow_up| Ok((follow_up.text, follow_up.signal)))
+            .collect()
+        }
+
+    }
+    let history = RunThreadHistory {
+        history: &history,
+        guard: &thread_run_guard,
+    };
     let deps = AsyncTurnDeps {
         provider,
         ids: &mut ids,
@@ -2441,6 +2642,7 @@ async fn run_turn(
         Some(tools) => send_role_async_streaming(config, text, tools, deps, emit).await,
         None => send_async_streaming(config, text, deps, emit).await,
     };
+    thread_run_guard.finish(if result.is_ok() { "complete" } else { "aborted" });
     match result {
         Ok(_) => Ok(()),
         Err(error) => match redactor {

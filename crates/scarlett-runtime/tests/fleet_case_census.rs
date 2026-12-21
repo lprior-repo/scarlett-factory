@@ -316,7 +316,6 @@ async fn incomplete_and_delayed_prior_epoch_censuses_preserve_running_generation
         .await?;
         assert!(accepted.accepted);
         assert_eq!(accepted.workers_seen, 2, "the census contains both running workers");
-        assert_eq!(accepted.ledger_workers_retired, 0);
 
         assert!(matches!(
             scarlett_runtime::pg::fleet::release(
@@ -359,7 +358,6 @@ async fn incomplete_and_delayed_prior_epoch_censuses_preserve_running_generation
         )
         .await?;
         assert!(incomplete.accepted);
-        assert_eq!(incomplete.ledger_workers_retired, 0);
         for reservation_id in ["census-generation", "census-peer-reservation"] {
             assert_eq!(
                 get_reservation(&pool, &schema, reservation_id)
@@ -383,7 +381,6 @@ async fn incomplete_and_delayed_prior_epoch_censuses_preserve_running_generation
         .await?;
         assert!(!delayed.accepted);
         assert!(delayed.stale, "an older complete census cannot replace the newer epoch");
-        assert_eq!(delayed.ledger_workers_retired, 0);
         let current = get_reservation(&pool, &schema, "census-generation")
             .await?
             .ok_or("new generation disappeared")?;
@@ -405,7 +402,7 @@ async fn incomplete_and_delayed_prior_epoch_censuses_preserve_running_generation
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn expired_running_recovery_requires_fresh_complete_absence_census() -> TestResult {
+async fn expired_running_reservations_are_not_retired_by_census_absence() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetcensusexpiry").await?;
     let result: TestResult = async {
         ensure_fleet_schema_in(&pool, &schema, policy()?).await?;
@@ -527,13 +524,13 @@ async fn expired_running_recovery_requires_fresh_complete_absence_census() -> Te
         )
         .await?;
         assert!(complete.accepted);
-        assert_eq!(recover_expired(&pool, &schema, 10).await?, 1);
+        assert_eq!(recover_expired(&pool, &schema, 10).await?, 0);
         assert_eq!(
             get_reservation(&pool, &schema, &expired.fence.reservation_id)
                 .await?
                 .map(|reservation| reservation.state),
-            Some(ReservationState::Expired),
-            "fresh complete absence is the only recovery trigger for an expired running worker",
+            Some(ReservationState::Running),
+            "a complete census cannot retire a running reservation; recovery remains a separate fenced operation",
         );
         assert_eq!(
             get_reservation(&pool, &schema, &peer.fence.reservation_id)

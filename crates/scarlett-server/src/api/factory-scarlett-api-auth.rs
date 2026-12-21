@@ -1,5 +1,6 @@
 use axum::Extension;
 use axum::extract::{Path, Request};
+use axum::http::header::LOCATION;
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::json;
@@ -271,6 +272,13 @@ pub(super) async fn github_connect(
     Extension(storage): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
+    github_start(Extension(storage), request).await
+}
+
+async fn github_start(
+    Extension(storage): Extension<ProjectReads>,
+    request: Request,
+) -> Response {
     if !super::factory_request_gate::local_request(&request) {
         return native_json(
             StatusCode::UNAUTHORIZED,
@@ -289,17 +297,22 @@ pub(super) async fn github_connect(
             request.headers(),
         );
     }
-    let Some(token) = storage.github_token else {
-        return github_redirect(request, "/?github=connected");
+    let Some(token) = &storage.github_token else {
+        let location = github_oauth::start(&storage).await;
+        return github_redirect(request, location.as_deref().unwrap_or("/?github=error"));
     };
     let Some((external_id, account_name)) = token.owner().await else {
         return github_redirect(request, "/?github=error");
     };
+    save_installation(&storage, request, external_id, account_name, "User").await
+}
+
+async fn save_installation(storage: &ProjectReads, request: Request, external_id: String, account_name: String, account_type: &str) -> Response {
     let stored = sqlx::query(
         "INSERT INTO source_control_installations \
          (id, integration_id, org_id, connected_by_user_id, external_id, account_name, account_type, \
           provider_metadata, created_at) \
-         VALUES (gen_random_uuid(), 'github', 'local', 'local', $1, $2, 'User', '{}'::jsonb, \
+         VALUES (gen_random_uuid(), 'github', 'local', 'local', $1, $2, $3, '{}'::jsonb, \
           date_trunc('milliseconds', transaction_timestamp())) \
          ON CONFLICT (integration_id, org_id, external_id) DO UPDATE SET \
           connected_by_user_id = EXCLUDED.connected_by_user_id, \
@@ -310,6 +323,7 @@ pub(super) async fn github_connect(
     )
     .bind(external_id)
     .bind(account_name)
+    .bind(account_type)
     .execute(&storage.pool)
     .await;
     if stored.is_err() {
@@ -318,15 +332,24 @@ pub(super) async fn github_connect(
     github_redirect(request, "/?github=connected")
 }
 
-pub(super) async fn github_callback(request: Request) -> Response {
-    github_redirect(request, "/?github=connected")
+#[path = "factory-github-oauth.rs"]
+mod github_oauth;
+
+pub(super) async fn github_callback(Extension(storage): Extension<ProjectReads>, request: Request) -> Response {
+    if !super::factory_request_gate::local_request(&request) {
+        return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), request.headers());
+    }
+    let Some((id, name, kind)) = github_oauth::complete(&storage, request.uri().query().unwrap_or_default()).await else {
+        return github_redirect(request, "/?github=error");
+    };
+    save_installation(&storage, request, id, name, &kind).await
 }
 
 fn github_redirect(request: Request, location: &str) -> Response {
     let mut response = Response::new(axum::body::Body::empty());
     *response.status_mut() = StatusCode::FOUND;
     if let Ok(location) = location.parse() {
-        response.headers_mut().insert("location", location);
+        response.headers_mut().insert(LOCATION, location);
     }
     super::add_cors(request.headers(), response.headers_mut());
     response

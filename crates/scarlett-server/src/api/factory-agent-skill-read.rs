@@ -5,7 +5,6 @@ use super::{
 use crate::units::{
     factory_scarlett_api_stored_agents as agents, factory_request_auth::LOCAL_USER_ID,
 };
-use std::sync::Arc;
 
 pub(in crate::units) async fn get_agent_skill(
     Extension(storage): Extension<ProjectReads>,

@@ -16,7 +16,6 @@ use ring::{
 use scarlett_core::verification::passed_tests;
 use scarlett_runtime::artifacts::{
     ArtifactStore, MAX_ARTIFACT_BYTES, VerificationCache, VerificationInputs,
-    access::{ArtifactAccessScope, AuthorizedAccess},
     rejection::{RejectionCode, RejectionHistory, VerificationRejection},
 };
 use scarlett_runtime::sandbox::{

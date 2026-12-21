@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::Ordering;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -45,8 +45,15 @@ struct Command {
     reply: oneshot::Sender<Result<JobOutcome, SandboxError>>,
 }
 
+#[derive(Default)]
+struct WorkerState {
+    stopping: bool,
+    active_cancel: Option<oneshot::Sender<()>>,
+}
+
 struct Worker {
     commands: Sender<Command>,
+    state: Arc<Mutex<WorkerState>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -54,15 +61,18 @@ impl Worker {
     fn start() -> Result<Self, FactoryError> {
         let (commands, receiver) = mpsc::channel();
         let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
+        let state = Arc::new(Mutex::new(WorkerState::default()));
+        let worker_state = Arc::clone(&state);
         let thread = thread::Builder::new()
             .name("factory-sandbox-runner".to_owned())
-            .spawn(move || run_worker(receiver, ready_sender))
+            .spawn(move || run_worker(receiver, ready_sender, worker_state))
             .map_err(|error| {
                 FactoryError::new(format!("sandbox runner thread spawn failed: {error}"))
             })?;
         match ready_receiver.recv() {
             Ok(Ok(())) => Ok(Self {
                 commands,
+                state,
                 thread: Some(thread),
             }),
             Ok(Err(error)) => {
@@ -83,6 +93,15 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.stopping = true;
+        if let Some(cancel) = state.active_cancel.take() {
+            let _ = cancel.send(());
+        }
+        drop(state);
         let (closed, _) = mpsc::channel();
         let commands = std::mem::replace(&mut self.commands, closed);
         drop(commands);
@@ -94,7 +113,11 @@ impl Drop for Worker {
     }
 }
 
-fn run_worker(receiver: Receiver<Command>, ready: SyncSender<Result<(), String>>) {
+fn run_worker(
+    receiver: Receiver<Command>,
+    ready: SyncSender<Result<(), String>>,
+    state: Arc<Mutex<WorkerState>>,
+) {
     let runtime = match Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -106,7 +129,26 @@ fn run_worker(receiver: Receiver<Command>, ready: SyncSender<Result<(), String>>
         return;
     }
     while let Ok(command) = receiver.recv() {
-        let outcome = runtime.block_on(run_command(command));
+        let (cancel_sender, cancel_receiver) = oneshot::channel();
+        let should_run = {
+            let mut state = state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.stopping {
+                false
+            } else {
+                state.active_cancel = Some(cancel_sender);
+                true
+            }
+        };
+        if !should_run {
+            continue;
+        }
+        let outcome = runtime.block_on(run_command(command, cancel_receiver));
+        state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .active_cancel = None;
         if let Some((reply, result)) = outcome {
             let _ = reply.send(result);
         }
@@ -115,6 +157,7 @@ fn run_worker(receiver: Receiver<Command>, ready: SyncSender<Result<(), String>>
 
 async fn run_command(
     command: Command,
+    worker_cancel: oneshot::Receiver<()>,
 ) -> Option<(
     oneshot::Sender<Result<JobOutcome, SandboxError>>,
     Result<JobOutcome, SandboxError>,
@@ -126,6 +169,7 @@ async fn run_command(
     let (cancel_sender, cancel_receiver) = watch::channel(false);
     let supervisor = supervisor::run(spec, cancel_receiver);
     tokio::pin!(supervisor);
+    tokio::pin!(worker_cancel);
     let mut poll = tokio::time::interval(Duration::from_millis(10));
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -136,6 +180,10 @@ async fn run_command(
                     let _ = cancel_sender.send(true);
                     return Some((reply, supervisor.await));
                 }
+            }
+            _ = &mut worker_cancel => {
+                let _ = cancel_sender.send(true);
+                return Some((reply, supervisor.await));
             }
         }
     }
@@ -306,8 +354,50 @@ mod tests {
         });
         Worker {
             commands,
+            state: Arc::new(Mutex::new(WorkerState::default())),
             thread: Some(thread),
         }
+    }
+
+    #[test]
+    fn dropping_worker_cancels_a_blocked_command_before_joining() {
+        let (commands, _receiver) = mpsc::channel();
+        let (cancel_sender, cancel_receiver) = oneshot::channel();
+        let state = Arc::new(Mutex::new(WorkerState {
+            stopping: false,
+            active_cancel: Some(cancel_sender),
+        }));
+        let worker_state = Arc::clone(&state);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_cancelled = Arc::clone(&cancelled);
+        let (entered, entered_receiver) = mpsc::sync_channel(1);
+        let thread = thread::spawn(move || {
+            let runtime = Builder::new_current_thread().enable_all().build();
+            let Ok(runtime) = runtime else {
+                return;
+            };
+            let was_cancelled = runtime.block_on(async {
+                let _ = entered.send(());
+                tokio::select! {
+                    result = cancel_receiver => result.is_ok(),
+                    _ = tokio::time::sleep(Duration::from_secs(5)) => false,
+                }
+            });
+            worker_cancelled.store(was_cancelled, Ordering::SeqCst);
+        });
+        let worker = Worker {
+            commands,
+            state: worker_state,
+            thread: Some(thread),
+        };
+        entered_receiver.recv().expect("blocked worker entered");
+
+        drop(worker);
+
+        assert!(
+            cancelled.load(Ordering::SeqCst),
+            "worker shutdown must cancel active work before joining it"
+        );
     }
 
     #[tokio::test]

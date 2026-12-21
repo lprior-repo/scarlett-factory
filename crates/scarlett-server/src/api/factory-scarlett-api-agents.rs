@@ -148,10 +148,6 @@ pub(super) fn agent_memory_resolution_threw(agent_id: &str) -> bool {
     agent_memory_resolution(agent_id) == Some("threw")
 }
 
-pub(super) fn agent_has_memory(agent_id: &str) -> bool {
-    agent_memory_resolution(agent_id).is_some_and(|resolution| resolution != "none")
-}
-
 fn not_found(message: String, request: &Request) -> Response {
     not_found_response(message, request.headers())
 }

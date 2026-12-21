@@ -66,6 +66,24 @@ impl<'a> Attachment<'a> {
         !self.external() && !self.mime.starts_with("image/") && self.mime != "application/pdf"
     }
 
+    pub fn chat_image_url(&self) -> Option<Value> {
+        if !self.mime.starts_with("image/") {
+            return None;
+        }
+        let url = if self.external() {
+            self.data.as_ref()
+        } else {
+            let (metadata, payload) = self.data.strip_prefix("data:")?.split_once(',')?;
+            if metadata.split(';').next()? != self.mime {
+                return None;
+            }
+            let bytes = STANDARD.decode(payload).ok()?;
+            ImageMediaType::sniff(&bytes)?;
+            self.data.as_ref()
+        };
+        Some(json!({"type":"image_url","image_url":{"url":url}}))
+    }
+
     pub fn content(&self, provider: AgentProvider) -> Result<Option<UserContent>, FactoryError> {
         let AgentProvider::Native(kind) = provider else {
             return Ok(None);

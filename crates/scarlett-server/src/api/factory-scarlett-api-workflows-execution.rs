@@ -30,7 +30,6 @@ pub(in crate::units) mod dynamic;
 pub(super) mod events;
 pub(in super::super) const NATIVE_ORIGIN: &str = "__scarlettNativeProcessor";
 const MAX_EXECUTION_BODY_BYTES: usize = 1_048_576;
-pub(super) const BULK_RESTART_BATCH_SIZE: i64 = 256;
 
 #[derive(Debug, thiserror::Error)]
 pub(in super::super) enum StartError {

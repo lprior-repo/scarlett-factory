@@ -407,7 +407,7 @@ where
                 let _ = cancel_sender.send(true);
                 let _ = result;
             }
-            _ = heartbeat.tick() => match timeout(
+            _ = heartbeat.tick(), if !caller_is_gone && !ownership_lost && !renewal_unconfirmed => match timeout(
                 Duration::from_millis(heartbeat_ms),
                 fleet::renew(
                     pool,

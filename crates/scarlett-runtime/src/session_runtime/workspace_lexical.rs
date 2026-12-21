@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use indexmap::IndexMap;
 
@@ -14,7 +14,13 @@ const STOPWORDS: [&str; 26] = [
 ];
 
 #[derive(Debug, Default)]
-pub(super) struct Index(Mutex<IndexMap<String, Document>>);
+pub(super) struct Index(Mutex<IndexState>);
+
+#[derive(Debug, Default)]
+struct IndexState {
+    documents: IndexMap<String, Arc<Document>>,
+    next_revision: u64,
+}
 
 #[derive(Debug)]
 struct Document {
@@ -23,6 +29,7 @@ struct Document {
     terms: HashMap<String, usize>,
     length: usize,
     index_bytes: usize,
+    revision: u64,
 }
 
 pub struct Match {
@@ -64,6 +71,7 @@ impl Document {
             terms,
             length,
             index_bytes,
+            revision: 0,
         })
     }
 }
@@ -115,7 +123,7 @@ impl Checkout {
             remaining = remaining
                 .checked_sub(doc.index_bytes)
                 .ok_or(FsError::Limit)?;
-            index.insert(id, doc);
+            index.insert(id, Arc::new(doc));
         }
         Ok(matches(&index, &query, limit as f64, min_score))
     }
@@ -126,30 +134,61 @@ impl Checkout {
         }
         let path = self.resolve_path(&id)?;
         let key = path.absolute();
-        let doc = Document::new(id, content, &key)?;
-        let mut index = self
+        let mut doc = Document::new(id, content, &key)?;
+        let revision = {
+            let mut state = self
+                .keyword_index
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            state.next_revision = state.next_revision.checked_add(1).ok_or(FsError::Limit)?;
+            state.next_revision
+        };
+
+        // Keep filesystem I/O outside the index lock. Arc snapshots let us discard stale
+        // entries later without deleting a document refreshed while validation was in flight.
+        current(self, &path, &doc.content)?;
+        let snapshot = {
+            let state = self
+                .keyword_index
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            state
+                .documents
+                .iter()
+                .map(|(key, doc)| (key.clone(), Arc::clone(doc)))
+                .collect::<Vec<_>>()
+        };
+        let stale = stale_documents(self, snapshot);
+
+        let mut state = self
             .keyword_index
             .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        current(self, &path, &doc.content)?;
-        index.retain(|key, doc| {
-            self.resolve_path(key)
-                .and_then(|path| current(self, &path, &doc.content))
-                .is_ok()
-        });
-        let total = index
+        remove_unchanged(&mut state.documents, &stale);
+        if state
+            .documents
+            .get(&key)
+            .is_some_and(|current| current.revision > revision)
+        {
+            return Ok(());
+        }
+        doc.revision = revision;
+        let total = state
+            .documents
             .iter()
             .filter(|(path, _)| *path != &key)
             .map(|(_, doc)| doc.index_bytes)
             .sum::<usize>();
         if total + doc.index_bytes > MAX_INDEX_BYTES
-            || (index.len() == MAX_DOCUMENTS && !index.contains_key(&key))
+            || (state.documents.len() == MAX_DOCUMENTS && !state.documents.contains_key(&key))
         {
             return Err(FsError::Limit);
         }
-        index.shift_remove(&key);
-        index.insert(key, doc);
+        state.documents.shift_remove(&key);
+        state.documents.insert(key, Arc::new(doc));
         Ok(())
     }
 
@@ -158,22 +197,81 @@ impl Checkout {
         if query.is_empty() {
             return Vec::new();
         }
-        let mut index = self
+        let snapshot = {
+            let state = self
+                .keyword_index
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            state
+                .documents
+                .iter()
+                .map(|(key, doc)| (key.clone(), Arc::clone(doc)))
+                .collect::<Vec<_>>()
+        };
+        let (fresh, stale) = validated_documents(self, snapshot);
+        let mut state = self
             .keyword_index
             .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        index.retain(|key, doc| {
-            self.resolve_path(key)
-                .and_then(|path| current(self, &path, &doc.content))
-                .is_ok()
-        });
-        matches(&index, &query, top_k, min_score)
+        remove_unchanged(&mut state.documents, &stale);
+        drop(state);
+        matches(&fresh, &query, top_k, min_score)
+    }
+}
+
+fn stale_documents(
+    checkout: &Checkout,
+    snapshot: Vec<(String, Arc<Document>)>,
+) -> Vec<(String, Arc<Document>)> {
+    snapshot
+        .into_iter()
+        .filter(|(key, doc)| {
+            checkout
+                .resolve_path(key)
+                .and_then(|path| current(checkout, &path, &doc.content))
+                .is_err()
+        })
+        .collect()
+}
+
+fn validated_documents(
+    checkout: &Checkout,
+    snapshot: Vec<(String, Arc<Document>)>,
+) -> (IndexMap<String, Arc<Document>>, Vec<(String, Arc<Document>)>) {
+    let mut fresh = IndexMap::new();
+    let mut stale = Vec::new();
+    for (key, doc) in snapshot {
+        let is_current = checkout
+            .resolve_path(&key)
+            .and_then(|path| current(checkout, &path, &doc.content))
+            .is_ok();
+        if is_current {
+            fresh.insert(key, doc);
+        } else {
+            stale.push((key, doc));
+        }
+    }
+    (fresh, stale)
+}
+
+fn remove_unchanged(
+    documents: &mut IndexMap<String, Arc<Document>>,
+    stale: &[(String, Arc<Document>)],
+) {
+    for (key, snapshot) in stale {
+        if documents
+            .get(key)
+            .is_some_and(|current| Arc::ptr_eq(current, snapshot))
+        {
+            documents.shift_remove(key);
+        }
     }
 }
 
 fn matches(
-    index: &IndexMap<String, Document>,
+    index: &IndexMap<String, Arc<Document>>,
     query: &[String],
     top_k: f64,
     min_score: f64,
@@ -198,7 +296,7 @@ fn matches(
 }
 
 fn rank<'a>(
-    index: &'a IndexMap<String, Document>,
+    index: &'a IndexMap<String, Arc<Document>>,
     query: &[String],
     min_score: f64,
 ) -> Vec<(&'a Document, f64)> {
@@ -218,7 +316,7 @@ fn rank<'a>(
             .filter(|(_, doc)| doc.terms.contains_key(term));
         let frequency = matching.clone().count();
         for (position, doc) in matching {
-            let (_, score) = scores.entry(position).or_insert((doc, 0.0));
+            let (_, score) = scores.entry(position).or_insert((doc.as_ref(), 0.0));
             *score += base.term(doc, term, frequency);
         }
     }
@@ -238,4 +336,28 @@ fn line_range(content: &str, query: &HashSet<&str>) -> Option<(usize, usize)> {
     });
     let first = matches.next()?;
     Some((first, matches.last().map_or(first, |last| last)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_validation_cannot_remove_a_concurrently_refreshed_document() {
+        let key = "/src/lib.rs".to_owned();
+        let stale = Arc::new(
+            Document::new("src/lib.rs".to_owned(), "old text".to_owned(), &key).unwrap(),
+        );
+        let refreshed = Arc::new(
+            Document::new("src/lib.rs".to_owned(), "new text".to_owned(), &key).unwrap(),
+        );
+        let stale_snapshot = vec![(key.clone(), Arc::clone(&stale))];
+        let mut documents = IndexMap::from([(key.clone(), Arc::clone(&refreshed))]);
+
+        remove_unchanged(&mut documents, &stale_snapshot);
+
+        assert!(documents
+            .get(&key)
+            .is_some_and(|document| Arc::ptr_eq(document, &refreshed)));
+    }
 }

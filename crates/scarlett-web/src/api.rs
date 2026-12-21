@@ -420,6 +420,8 @@ struct CreateSession<'a> {
     resource_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     factory_project_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    factory_work_item_id: Option<&'a str>,
     session_id: &'a str,
     thread_id: &'a str,
 }
@@ -438,12 +440,14 @@ pub(super) async fn create_session(
     thread_id: &str,
     resource_id: Option<&str>,
     factory_project_id: Option<&str>,
+    factory_work_item_id: Option<&str>,
 ) -> Result<CreatedSession, ApiError> {
     post(
         CREATE_SESSION_PATH,
         &CreateSession {
             resource_id,
             factory_project_id,
+            factory_work_item_id,
             session_id,
             thread_id,
         },
@@ -460,6 +464,7 @@ mod create_session_tests {
         let request = CreateSession {
             resource_id: Some("account-user"),
             factory_project_id: Some("factory-project"),
+            factory_work_item_id: Some("factory-card"),
             session_id: "draft-session",
             thread_id: "draft-thread",
         };
@@ -470,6 +475,7 @@ mod create_session_tests {
             serde_json::json!({
                 "resourceId": "account-user",
                 "factoryProjectId": "factory-project",
+                "factoryWorkItemId": "factory-card",
                 "sessionId": "draft-session",
                 "threadId": "draft-thread"
             })
@@ -481,6 +487,7 @@ mod create_session_tests {
         let request = CreateSession {
             resource_id: None,
             factory_project_id: None,
+            factory_work_item_id: None,
             session_id: "draft-session",
             thread_id: "draft-thread",
         };

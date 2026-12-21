@@ -1,5 +1,7 @@
 use super::{Issue, issue};
 use serde_json::{Map, Value};
+use crate::contracts::workflow_dynamic_graph::is_single_step;
+
 pub(super) fn validate_entry(entry: &Value, path: &str, top_level: bool, issues: &mut Vec<Issue>) {
     let Some(object) = entry.as_object() else {
         issues.push(issue(
@@ -371,13 +373,6 @@ pub(super) fn validate_entry(entry: &Value, path: &str, top_level: bool, issues:
             "Workflow id must be a non-empty string.",
         ));
     }
-}
-
-fn is_single_step(entry: &Value) -> bool {
-    matches!(
-        entry.get("type").and_then(Value::as_str),
-        Some("agent" | "tool" | "classifier" | "workflow")
-    )
 }
 
 fn check_strings(

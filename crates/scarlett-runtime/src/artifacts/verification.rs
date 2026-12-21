@@ -10,8 +10,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use rkyv::{Archive, Deserialize, Serialize};
-#[cfg(test)]
-use ring::signature::KeyPair;
 
 use super::{
     ArtifactStore, MAX_ARTIFACT_BYTES, invalid_data, invalid_input, publish_immutable,
@@ -673,7 +671,7 @@ mod tests {
         assert!(!other_index.exists());
 
         let authority = test_signing_key()?;
-        let mut evidence_store = super::ArtifactStore::open_with_trusted_caller_authority(
+        let evidence_store = super::ArtifactStore::open_with_trusted_caller_authority(
             &directory.path().join("evidence"), authority.public_key().as_ref(),
         )?;
         for unauthorized in [&other_tenant, &same_tenant_other_resource] {

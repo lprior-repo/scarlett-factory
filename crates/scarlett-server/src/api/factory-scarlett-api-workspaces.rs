@@ -259,16 +259,6 @@ async fn route(request: Request, rest: &str) -> Response {
     }
 }
 
-fn required_path(request: &Request) -> Result<String, Response> {
-    let Some(path) = query(request, "path") else {
-        return Err(invalid_query(vec![missing_query_issue("path")], request));
-    };
-    if path.is_empty() {
-        return Err(error(StatusCode::BAD_REQUEST, "Path is required", request));
-    }
-    Ok(path)
-}
-
 fn string_fields_issues(value: &Value, fields: &[&str]) -> Vec<Value> {
     fields
         .iter()

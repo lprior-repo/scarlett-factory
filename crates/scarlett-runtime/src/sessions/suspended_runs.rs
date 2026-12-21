@@ -18,39 +18,32 @@ pub fn approval_calls(snapshot: &Value) -> Vec<ApprovalCall> {
         let Some(payload) = step.get("suspendPayload").filter(|value| value.is_object()) else {
             continue;
         };
-        let iterations = suspended_foreach_payloads(payload);
-        if iterations.is_empty() {
-            push_approval_call(payload, &mut calls);
-        } else {
+        if let Some(iterations) = suspended_foreach_payloads(payload) {
             for iteration in iterations {
                 push_approval_call(iteration, &mut calls);
             }
+        } else {
+            push_approval_call(payload, &mut calls);
         }
     }
     calls
 }
 
-fn suspended_foreach_payloads(payload: &Value) -> Vec<&Value> {
-    let Some(output) = payload
+fn suspended_foreach_payloads(payload: &Value) -> Option<Vec<&Value>> {
+    let output = payload
         .get("__workflow_meta")
-        .and_then(|meta| meta.get("foreachOutput"))
-    else {
-        return Vec::new();
-    };
-    let entries: Vec<&Value> = match output {
-        Value::Array(items) => items.iter().collect(),
-        Value::Object(map) => map.values().collect(),
-        _ => Vec::new(),
-    };
-    entries
-        .into_iter()
-        .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("suspended"))
-        .filter_map(|entry| {
-            entry
-                .get("suspendPayload")
-                .filter(|value| value.is_object())
-        })
-        .collect()
+        .and_then(|meta| meta.get("foreachOutput"))?;
+    fn suspended_payload(entry: &Value) -> Option<&Value> {
+        (entry.get("status").and_then(Value::as_str) == Some("suspended"))
+            .then(|| entry.get("suspendPayload"))
+            .flatten()
+            .filter(|value| value.is_object())
+    }
+    Some(match output {
+        Value::Array(items) => items.iter().filter_map(suspended_payload).collect(),
+        Value::Object(map) => map.values().filter_map(suspended_payload).collect(),
+        _ => return None,
+    })
 }
 
 fn push_approval_call(payload: &Value, calls: &mut Vec<ApprovalCall>) {
@@ -218,6 +211,49 @@ mod tests {
             .map(|call| call.tool_call_id)
             .collect();
         assert_eq!(ids, vec!["item_1".to_owned(), "item_2".to_owned()]);
+    }
+
+    #[test]
+    fn foreach_object_payloads_are_used_and_stale_outer_calls_are_ignored() {
+        let snapshot = json!({
+            "context": {
+                "loop": {
+                    "status": "suspended",
+                    "suspendPayload": {
+                        "requireToolApproval": {"toolCallId": "stale-outer"},
+                        "__workflow_meta": {"foreachOutput": {
+                            "done": {"status": "success"},
+                            "waiting": {"status": "suspended", "suspendPayload": {
+                                "requireToolApproval": {"toolCallId": "current", "toolName": "approve"}
+                            }}
+                        }}
+                    }
+                }
+            }
+        });
+        assert_eq!(
+            approval_calls(&snapshot),
+            vec![ApprovalCall {
+                tool_call_id: "current".to_owned(),
+                tool_name: Some("approve".to_owned()),
+            }]
+        );
+    }
+
+    #[test]
+    fn completed_foreach_output_does_not_reuse_stale_outer_approval() {
+        let snapshot = json!({
+            "context": {
+                "loop": {
+                    "status": "suspended",
+                    "suspendPayload": {
+                        "requireToolApproval": {"toolCallId": "stale-outer"},
+                        "__workflow_meta": {"foreachOutput": [{"status": "success"}]}
+                    }
+                }
+            }
+        });
+        assert!(approval_calls(&snapshot).is_empty());
     }
 
     #[test]

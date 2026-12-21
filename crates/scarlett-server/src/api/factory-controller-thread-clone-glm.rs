@@ -214,14 +214,9 @@ async fn handle_inner(
         &ctx.resource,
         &created_at,
     );
-    let event_session = session.into_owned();
     if let Err(error) = prepared
         .commit_with(tx, move |binding| {
             let events = match &binding {
-                BindOutcome::NotStarted => {
-                    tracing::error!(session_id = %event_session, thread_id = %new_id, "prepared clone binding was not started");
-                    None
-                }
                 BindOutcome::Bound { events, .. } | BindOutcome::Switched { events, .. } => {
                     events.as_ref()
                 }

@@ -390,7 +390,17 @@ async fn saved_model(
         Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("42P01") => None,
         Err(_) => return Err(unavailable(headers)),
     };
-    Ok(saved.and_then(|saved| find_model(&saved.provider, &saved.model)))
+    saved
+        .map(|saved| {
+            find_model(&saved.provider, &saved.model).ok_or_else(|| {
+                native_json(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    json!({"error":"unsupported_voice_provider","message":"The saved voice provider or model is no longer supported. Choose a supported transcription model in Voice settings."}),
+                    headers,
+                )
+            })
+        })
+        .transpose()
 }
 
 fn choice(entry: &SttModel) -> Value {
@@ -928,13 +938,6 @@ async fn transcribe(
     };
     if let Some(response) = rate_limited(&selection.rate_key, true) {
         return cors(response, &headers);
-    }
-    if !selection.entry.resolver.supports() {
-        return native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"native_route_unavailable"}),
-            &headers,
-        );
     }
     let body = match axum::body::to_bytes(request.into_body(), MAX_TRANSCRIBE_AUDIO_BYTES).await {
         Ok(bytes) => bytes,

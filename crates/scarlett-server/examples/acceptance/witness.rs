@@ -229,6 +229,25 @@ fn remote(lab: &Lab) -> Result<ChildGuard> {
     )
 }
 
+fn verify_interrupted_receipt(lab: &Lab, tree: &str) -> Result<()> {
+    let signed = fs::read(lab.file(&format!("receipts/{tree}.json")))?;
+    let signature = fs::read(lab.file(&format!("receipts/{tree}.sig")))?;
+    let receipt: Value = serde_json::from_slice(&signed)?;
+    let evidence = lab.read_json("evidence.json")?;
+    ensure!(
+        receipt == evidence,
+        "interrupted receipt differs from verified evidence"
+    );
+    ensure!(
+        signature.len() == 64,
+        "interrupted receipt signature has invalid length"
+    );
+    UnparsedPublicKey::new(&ED25519, fs::read(lab.file("verifier.pub"))?)
+        .verify(&signed, &signature)
+        .map_err(|_| anyhow::anyhow!("interrupted receipt signature mismatch"))?;
+    Ok(())
+}
+
 pub(super) fn apply_signed_rejection(lab: &Lab, tree: &str, lease: &Value) -> Result<()> {
     if !matches!(
         lab.mode.as_str(),
@@ -358,7 +377,44 @@ pub(super) fn exercise(lab: &Lab) -> Result<()> {
     phases.mark("execution_ms");
     drop(streams);
     let mut result = json!({"mode":lab.mode,"execution":lab.execution,"tool_provider":tool_provider,"model":model,"base":pin,"tree":tree});
-    if lab.mode == "publish" {
+    if lab.mode == super::INTERRUPT {
+        // Kill both workers while the owner is parked, without approving publication.
+        drop(app);
+        drop(peer);
+        let _replacement = lab.app(4218, &url, &executor, &instructions)?;
+        let generation = lease["generation"].as_u64().context("missing lease generation")?;
+        let recovered = format!(
+            "SELECT count(*) FROM factory_pending_starts WHERE status='failed' \
+             AND claim_generation > {generation} AND lease_owner IS NULL"
+        );
+        let deadline = Instant::now() + std::time::Duration::from_secs(75);
+        while lab.sql(&recovered)? != "1" {
+            ensure!(Instant::now() < deadline, "replacement did not fence the interrupted run");
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        intake::replay(lab, &intake).context("replay after interruption")?;
+        ensure!(
+            lab.sql("SELECT count(*) FROM factory_open_runs")? == "1"
+                && lab.sql(
+                    "SELECT count(*) FROM factory_open_runs \
+                     WHERE closed_at IS NOT NULL AND end_reason IS NULL"
+                )? == "1",
+            "interrupted run was duplicated or given a fabricated outcome"
+        );
+        verify_interrupted_receipt(lab, &tree)?;
+        absent(lab)?;
+        ensure!(
+            !fs::read_to_string(lab.file("requests"))?.contains("git-receive-pack"),
+            "interrupted worker attempted publication"
+        );
+        result["terminal"] = json!("failed");
+        result["receipt_verified"] = json!(true);
+        result["replayed"] = json!(true);
+        result["conflict_rejected"] = json!(true);
+        result["branch_created"] = json!(false);
+        result["receive_pack"] = json!(false);
+        phases.mark("closeout_ms");
+    } else if lab.mode == "publish" {
         lab.wait_sql(
             "SELECT end_reason FROM factory_open_runs WHERE closed_at IS NOT NULL",
             "complete",

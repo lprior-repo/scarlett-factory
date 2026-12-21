@@ -41,10 +41,19 @@ pub(super) async fn handle(
     }
     match resumable(registry, &storage.pool, &session_id).await {
         Ok(true) => {
-            if let Some(runtime) = runtime
-                && let Some(thread_id) = registry.thread_for(&session_id).await
-            {
-                runtime.abort_session_thread(&session_id, &thread_id);
+            if let Some(thread_id) = registry.thread_for(&session_id).await {
+                if let Some(runtime) = runtime {
+                    runtime.abort_session_thread(&session_id, &thread_id);
+                }
+                if let Some(resource) = registry.resource_for(&session_id).await {
+                    use crate::units::factory_scarlett_api_agent_subscribe as runs;
+                    if let Err(error) = runs::abort_thread(
+                        runs::storage_instance_id(storage), "code", Some(&resource), &thread_id, None, true
+                    ).await {
+                        tracing::error!(?error, "controller inbox abort failed");
+                        return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"error aborting controller session"}), headers);
+                    }
+                }
             }
             native_json(StatusCode::OK, json!({"ok": true}), headers)
         }

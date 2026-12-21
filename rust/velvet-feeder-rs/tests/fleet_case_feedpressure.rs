@@ -2,6 +2,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[path = "support/factory_fixture.rs"]
 mod factory_fixture;
@@ -22,7 +23,8 @@ struct ScratchHome(PathBuf);
 
 impl ScratchHome {
     fn new() -> Result<Self, std::io::Error> {
-        let root = std::env::temp_dir().join(format!("velvet-feedpressure-{}", std::process::id()));
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_err(std::io::Error::other)?.as_nanos();
+        let root = std::env::temp_dir().join(format!("velvet-feedpressure-{}-{nonce}", std::process::id()));
         fs::create_dir_all(root.join("bin"))?;
         fs::create_dir_all(root.join("checkout"))?;
         fs::create_dir_all(root.join("workspace"))?;
@@ -40,9 +42,9 @@ impl Drop for ScratchHome {
     }
 }
 
-fn configure(home: &ScratchHome) -> Result<PathBuf, Box<dyn std::error::Error>> {
+fn configure(home: &ScratchHome, project_prefix: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let root = home.path();
-    let config_path = root.join("fleet.json");
+    let config_path = root.join(format!("fleet-{}.json", project_prefix.replace('-', "_")));
     let config = json!({
         "active": true,
         "policy": {
@@ -54,7 +56,7 @@ fn configure(home: &ScratchHome) -> Result<PathBuf, Box<dyn std::error::Error>> 
             "key": "pressure-test",
             "projectId": PROJECT_ID,
             "projectName": "velvet-ballistics",
-            "projectPrefix": "velvet-ballistics",
+            "projectPrefix": project_prefix,
             "modelPrefix": "local-5090/",
             "repoId": "fixture-repository",
             "ownerId": "fixture-owner",
@@ -97,6 +99,16 @@ fn active_card(id: &str, stage: &str) -> Value {
     })
 }
 
+fn configured_prefix_card() -> Value {
+    json!({
+        "id": "card-ops-vb-prefix",
+        "title": "[ops-vb-prefix] configured prefix work",
+        "revision": 1,
+        "stages": ["intake"],
+        "stageHistory": []
+    })
+}
+
 fn parked_card() -> Value {
     json!({
         "id": "card-vb-parked",
@@ -119,6 +131,9 @@ fn pass(
     }
     if parked {
         server.add_work_item(parked_card());
+        if !home.path().join("reported.json").exists() {
+            fs::write(home.path().join("reported.json"), r#"{"reported":{"decision-parked":"2026-01-01T00:00:00Z"}}"#)?;
+        }
         server.set_decisions(vec![json!({
             "id": "decision-parked",
             "workItemId": "card-vb-parked",
@@ -129,6 +144,10 @@ fn pass(
             "lastError": "fixture failure",
             "createdAt": "2026-01-01T00:00:00Z"
         })]);
+    }
+    if parked && !home.path().join("state/feeder.json").exists() {
+        fs::create_dir_all(home.path().join("state"))?;
+        fs::copy(home.path().join("reported.json"), home.path().join("state/feeder.json"))?;
     }
     let output = Command::new(env!("CARGO_BIN_EXE_velvet-feeder"))
         .args(["feed", "--once"])
@@ -204,15 +223,28 @@ fn check_caps(
 #[test]
 fn parked_pressure_suppresses_refill_then_refills_within_gpu_and_active_caps() -> TestResult {
     let home = ScratchHome::new()?;
-    let config_path = configure(&home)?;
+    let config_path = configure(&home, "vb-")?;
 
     let parked_threshold = vec![
         active_card("vb-running", "execute"),
         active_card("vb-review1", "review"),
         active_card("vb-review2", "pr-review"),
     ];
+    let alternate_home = ScratchHome::new()?;
+    let alternate_prefix_config = configure(&alternate_home, "ops-")?;
+    let prefixed = pass(&alternate_home, &alternate_prefix_config, &[configured_prefix_card()], false)?;
+    assert!(prefixed.iter().any(|request| {
+        request.method == "POST"
+            && request.path.ends_with("/card-ops-vb-prefix/transition")
+    }), "configured project prefix must identify existing work items for intake progression");
+
     let requests = pass(&home, &config_path, &parked_threshold, true)?;
     check_caps(&requests, 1, 3, &[]);
+    let restart_pressure = vec![active_card("vb-review1", "review")];
+    let restarted_parked = pass(&home, &config_path, &restart_pressure, true)?;
+    assert!(dispatched_ids(&restarted_parked).is_empty(),
+        "a persisted report keyed by decision id must keep its work item parked across restart");
+
 
     let below_parked_threshold = vec![
         active_card("vb-running", "execute"),

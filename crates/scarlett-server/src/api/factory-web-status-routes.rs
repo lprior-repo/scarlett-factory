@@ -26,7 +26,7 @@ pub(super) fn router(integration_readiness: Arc<IntegrationReadiness>) -> Router
             "/web/config/session-model",
             any(factory_model_preferences::handle),
         )
-        .route("/web/linear/status", any(integration_status_or_original))
+        .route("/web/linear/status", any(factory_intake_reads::linear_status_route))
         .route(
             "/web/github/status",
             integration_readiness.guard("github", any(factory_status_voice::handle)),

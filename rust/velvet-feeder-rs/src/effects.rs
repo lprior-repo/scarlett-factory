@@ -74,16 +74,25 @@ pub(crate) struct HttpFailure {
 }
 
 impl HttpFailure {
-    pub fn refused(error: &anyhow::Error) -> bool {
-        error.downcast_ref::<Self>().is_some_and(|failure| {
-            (400..500).contains(&failure.status) && !matches!(failure.status, 408 | 425 | 429)
-        })
-    }
-
     pub fn definitely_refused(error: &anyhow::Error) -> bool {
         error.downcast_ref::<Self>().is_some_and(|failure| {
             (400..500).contains(&failure.status) && !matches!(failure.status, 408 | 425 | 429)
-        })
+        }) || error.downcast_ref::<BdFailure>().is_some_and(BdFailure::definitely_refused)
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Command failed: bd --actor {actor} {command}\n{message}")]
+struct BdFailure {
+    actor: String,
+    command: String,
+    message: String,
+    permanent_refusal: bool,
+}
+
+impl BdFailure {
+    fn definitely_refused(&self) -> bool {
+        self.permanent_refusal
     }
 }
 
@@ -280,11 +289,13 @@ fn run_bd(checkout: &Path, actor: &str, args: &[&str]) -> Result<Vec<u8>> {
     let status = child.wait()?;
     let (stdout, stderr) = result?;
     if !status.success() {
-        bail!(
-            "Command failed: bd --actor {ACTOR} {}\n{}",
-            args.join(" "),
-            String::from_utf8_lossy(&stderr)
-        );
+        return Err(BdFailure {
+            actor: actor.to_owned(),
+            command: args.join(" "),
+            message: String::from_utf8_lossy(&stderr).into_owned(),
+            permanent_refusal: status.code().is_some_and(|code| code != 0) && permanent_bd_refusal(&stderr),
+        }
+        .into());
     }
     Ok(stdout)
 }
@@ -329,6 +340,26 @@ fn collect_output(child: &mut Child) -> Result<Output> {
     })
 }
 
+fn permanent_bd_refusal(stderr: &[u8]) -> bool {
+    let message = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    [
+        "bead not found",
+        "issue not found",
+        "already claimed",
+        "cannot be claimed",
+        "not claimable",
+        "invalid issue",
+        "issue is closed",
+        "issue is not open",
+    ]
+    .iter()
+    .any(|marker| message.contains(marker))
+}
+
+pub(crate) fn definitely_refused(error: &anyhow::Error) -> bool {
+    HttpFailure::definitely_refused(error)
+}
+
 pub(crate) fn request_id() -> Result<String> {
     let mut entropy = [0_u8; 16];
     getrandom::fill(&mut entropy)
@@ -358,7 +389,43 @@ mod http_error_recording_tests {
     use super::{Effects, FetchFailure, HttpFailure, prefix};
     use crate::model::{ACTOR, OWNER};
 
-    
+    #[test]
+    fn bd_failure_records_the_invoked_actor_and_command() {
+        let failure = super::BdFailure {
+            actor: "lane-specific-actor".into(),
+            command: "comments add vb-abc reason".into(),
+            message: "database unavailable".into(),
+            permanent_refusal: false,
+        };
+        let display = failure.to_string();
+        assert!(display.contains("bd --actor lane-specific-actor comments add vb-abc reason"));
+        assert!(display.contains("database unavailable"));
+    }
+    #[test]
+    fn bd_permanent_refusal_is_distinguished_from_unknown_failure() -> Result<(), Box<dyn std::error::Error>> {
+        use super::{BdFailure, definitely_refused, permanent_bd_refusal};
+
+        let refused = anyhow::Error::new(BdFailure {
+            actor: "lane-actor".into(),
+            command: "update vb-abc --claim".into(),
+            message: "bead already claimed".into(),
+            permanent_refusal: true,
+        });
+        let ambiguous = anyhow::Error::new(BdFailure {
+            actor: "lane-actor".into(),
+            command: "update vb-abc --claim".into(),
+            message: "connection reset".into(),
+            permanent_refusal: false,
+        });
+        assert!(definitely_refused(&refused));
+        assert!(!definitely_refused(&ambiguous));
+        assert!(permanent_bd_refusal(b"bead not found: vb-abc"));
+        assert!(permanent_bd_refusal(b"issue is closed"));
+        assert!(!permanent_bd_refusal(b"could not connect to beads database"));
+        assert!(!permanent_bd_refusal(b"timeout while updating issue"));
+        assert!(refused.to_string().contains("bd --actor lane-actor"));
+        Ok(())
+    }
 
     #[test]
     fn state_lock_collapses_symlinked_parent_aliases() -> Result<(), Box<dyn std::error::Error>> {

@@ -397,17 +397,9 @@ const fn model_tier_as_str(model_tier: ModelTier) -> &'static str {
 }
 
 fn validate_schema(schema: &str) -> Result<(), FleetMetricsError> {
-    let mut bytes = schema.bytes();
-    let Some(first) = bytes.next() else {
-        return Err(FleetMetricsError::InvalidSchema);
-    };
-    if !(first.is_ascii_alphabetic() || first == b'_')
-        || bytes.any(|byte| !(byte.is_ascii_alphanumeric() || byte == b'_'))
-        || schema.len() > 63
-    {
-        return Err(FleetMetricsError::InvalidSchema);
-    }
-    Ok(())
+    crate::fleet_schema::is_valid_schema_identifier(schema)
+        .then_some(())
+        .ok_or(FleetMetricsError::InvalidSchema)
 }
 
 fn qualified_table(schema: &str, table: &str) -> String {

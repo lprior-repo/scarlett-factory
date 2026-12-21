@@ -1208,9 +1208,6 @@ pub(super) async fn handle(
         );
     }
     let path = hono_routed_path(request.uri().path());
-    let read_only = matches!(request.method(), &Method::GET | &Method::HEAD)
-        || (request.method() == Method::POST
-            && path == "/api/stored/agents/preview-instructions");
     let method = request.method().clone();
     if path == "/api/stored/agents" {
         return match method {

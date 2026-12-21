@@ -115,9 +115,9 @@ pub fn parse_gitlab_platform_event(body: Value, delivery_id: &str) -> Option<Par
 }
 
 fn verify_gitlab_token(received_token: &str, secret: &str) -> bool {
-    let received = received_token.as_bytes();
-    let expected = secret.as_bytes();
-    received.len() == expected.len() && bool::from(received.ct_eq(expected))
+    let received_digest = Sha256::digest(received_token.as_bytes());
+    let expected_digest = Sha256::digest(secret.as_bytes());
+    bool::from(received_digest[..].ct_eq(&expected_digest[..]))
 }
 
 fn normalized_header(value: Option<&str>) -> Option<&str> {
@@ -251,6 +251,16 @@ mod tests {
             parsed.map(|value| value.delivery_id).as_deref(),
             Ok("retry-1")
         );
+    }
+
+    #[test]
+    fn token_verification_accepts_only_the_exact_secret() {
+        use super::verify_gitlab_token;
+
+        assert!(verify_gitlab_token("secret", "secret"));
+        assert!(!verify_gitlab_token("secreu", "secret"));
+        assert!(!verify_gitlab_token("secret-extra", "secret"));
+        assert!(!verify_gitlab_token("", "secret"));
     }
 
     #[test]

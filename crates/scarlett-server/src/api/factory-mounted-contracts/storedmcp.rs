@@ -450,7 +450,6 @@ async fn concurrent_mcp_parent_delete_and_version_delete_return_missing_parent()
 async fn concurrent_mcp_version_create_and_delete_leave_no_orphan_rows() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
-    let base = "/api/stored/mcp-clients/mcp-concurrent-delete";
     let (status, created) = send(
         &router,
         Method::POST,

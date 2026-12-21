@@ -29,11 +29,6 @@ pub(super) enum Resolver {
     Mistral,
 }
 
-impl Resolver {
-    pub(super) fn supports(self) -> bool {
-        true
-    }
-}
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Failure(pub(super) Value);

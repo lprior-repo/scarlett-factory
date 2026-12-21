@@ -669,6 +669,143 @@ async fn commit_after_timeout_still_notifies_the_feed_without_publishing_late_fr
 }
 
 #[test]
+fn observed_provider_usage_sums_once_and_preserves_prior_session_usage() {
+    let mut meter = TurnMeter::default();
+    let sample = CompletedUsage {
+        provider: Some(Arc::from("auto")),
+        model: Some("reported-model".to_owned()),
+        provider_reported_cost: None,
+        started_at: SystemTime::UNIX_EPOCH,
+        ended_at: SystemTime::UNIX_EPOCH,
+        usage: Usage::new()
+            .input_tokens(11)
+            .output_tokens(3)
+            .total_tokens(14)
+            .cached_input_tokens(5)
+            .cache_creation_input_tokens(2),
+    };
+    meter.record_completion(sample.clone());
+    meter.record_completion(sample);
+    assert_eq!(
+        meter.token_usage(),
+        Some(json!({
+            "promptTokens":22,
+            "completionTokens":6,
+            "totalTokens":28,
+            "cachedInputTokens":10,
+            "cacheCreationInputTokens":4
+        }))
+    );
+    assert_eq!(
+        TurnMeter::add_persisted_usage(
+            &json!({"promptTokens":22,"completionTokens":6,"totalTokens":28,"cachedInputTokens":10,"cacheCreationInputTokens":4}),
+            &json!({"promptTokens":7,"totalTokens":8,"legacy":true}),
+        ),
+        Some(json!({
+            "promptTokens":29,
+            "completionTokens":6,
+            "totalTokens":36,
+            "cachedInputTokens":10,
+            "cacheCreationInputTokens":4,
+            "legacy":true
+        }))
+    );
+    assert_eq!(
+        TurnMeter::add_persisted_usage(
+            &json!({"promptTokens":22,"completionTokens":6,"totalTokens":28,"cachedInputTokens":10,"cacheCreationInputTokens":4}),
+            &json!({"promptTokens":7}),
+        ),
+        Some(json!({
+            "promptTokens":29,
+            "completionTokens":6,
+            "totalTokens":28,
+            "cachedInputTokens":10,
+            "cacheCreationInputTokens":4
+        }))
+    );
+}
+
+#[tokio::test]
+async fn observed_controller_usage_persists_and_reloads_without_fabrication()
+-> Result<(), Box<dyn std::error::Error>> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    let thread = "reported-usage-thread";
+    ensure_thread(&storage.pool, thread, "local", "").await?;
+    let mut meter = TurnMeter::default();
+    meter.record_completion(CompletedUsage {
+        provider: Some(Arc::from("auto")),
+        model: Some("reported-model".to_owned()),
+        provider_reported_cost: None,
+        started_at: SystemTime::UNIX_EPOCH,
+        ended_at: SystemTime::UNIX_EPOCH,
+        usage: Usage::new()
+            .input_tokens(11)
+            .output_tokens(3)
+            .total_tokens(14),
+    });
+    super::persist_token_usage(
+        &storage.pool,
+        "local",
+        thread,
+        &meter.token_usage().ok_or("missing provider usage")?,
+    )
+        .await
+        .map_err(std::io::Error::other)?;
+    let metadata = sqlx::query_scalar::<_, Option<Value>>(
+        r#"SELECT metadata FROM scarlett_threads WHERE id=$1 AND "resourceId"=$2"#,
+    )
+    .bind(thread)
+    .bind("local")
+    .fetch_one(&storage.pool)
+    .await?;
+    let saved_metadata = metadata.as_ref().ok_or("thread metadata was null")?;
+    let snapshot = super::super::stream::Snapshot::new(Some(saved_metadata));
+    let usage = &saved_metadata["tokenUsage"];
+    assert_eq!(usage, &json!({"promptTokens":11,"completionTokens":3,"totalTokens":14}));
+    let frame = match snapshot.full() {
+        scarlett_runtime::stream::session_sse::SseMessage::Raw(frame) => frame,
+        _ => return Err(std::io::Error::other("snapshot was not a raw SSE frame").into()),
+    };
+    let replay: Value = serde_json::from_str(
+        frame.as_str().strip_prefix("data: ")
+            .ok_or("snapshot missing SSE data prefix")?.trim(),
+    )?;
+    assert_eq!(
+        replay["displayState"]["tokenUsage"],
+        json!({
+            "promptTokens":11,
+            "completionTokens":3,
+            "totalTokens":14,
+            "cachedInputTokens":0,
+            "cacheCreationInputTokens":0
+        })
+    );
+    assert!(TurnMeter::default().token_usage().is_none());
+    Ok(())
+}
+
+#[test]
+fn unreported_provider_usage_is_not_fabricated_or_counted_twice() {
+    let mut meter = TurnMeter::default();
+    meter.add(&json!({"total_tokens":14}));
+    assert_eq!(meter.token_usage(), None);
+    let sample = CompletedUsage {
+        provider: Some(Arc::from("auto")),
+        model: Some("reported-model".to_owned()),
+        provider_reported_cost: None,
+        started_at: SystemTime::UNIX_EPOCH,
+        ended_at: SystemTime::UNIX_EPOCH,
+        usage: Usage::new().input_tokens(11).output_tokens(3),
+    };
+    meter.record_completion(sample);
+    assert_eq!(
+        meter.token_usage(),
+        Some(json!({"promptTokens":11,"completionTokens":3}))
+    );
+}
+#[test]
 fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
     let mut meter = TurnMeter::default();
     let first = CompletedUsage {

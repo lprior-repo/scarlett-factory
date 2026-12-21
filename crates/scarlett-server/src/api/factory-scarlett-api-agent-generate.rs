@@ -227,7 +227,7 @@ pub(super) async fn dispatch(
             &headers,
         );
     };
-    let Some((agent_id, action, framing)) = parse_path(&path) else {
+    let Some((agent_id, action)) = parse_path(&path) else {
         return plain_not_found(&headers);
     };
     let action = match &resume {
@@ -334,7 +334,6 @@ pub(super) async fn dispatch(
         input,
         run_id,
         is_stream: action == "stream",
-        framing,
         resume,
     };
     if until_idle {
@@ -362,7 +361,6 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
         input,
         run_id,
         is_stream,
-        framing,
         mut resume,
     } = job;
     let agent_id = agent_id.as_str();
@@ -397,7 +395,6 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 &headers,
             );
         }
-        Turns::Unsupported => return unavailable(&headers),
     };
     if let Some(active) = input.get("activeTools").filter(|active| !active.is_array()) {
         return invalid_request(
@@ -470,13 +467,6 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 && (key_override.is_some()
                     || scarlett_runtime::turn::models_dev::api_key(provider).is_some())
             {
-                if turns
-                    .iter()
-                    .flat_map(|turn| &turn.parts)
-                    .any(|part| part.text().is_none())
-                {
-                    return native_unavailable(&headers);
-                }
                 AgentProvider::Chat(chat)
             } else if let Some((status, error)) =
                 super::factory_scarlett_model_dispatch::unknown_provider_error(provider, model)
@@ -794,7 +784,6 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                         pool: storage.pool.clone(),
                     }
                 }),
-                framing,
                 run_id: &run_id,
             })
             .await;
@@ -1072,13 +1061,13 @@ async fn tool_run_result(
     }
 }
 
-fn parse_path(path: &str) -> Option<(&str, &str, stream::Framing)> {
+fn parse_path(path: &str) -> Option<(&str, &str)> {
     let rest = path.strip_prefix("/api/agents/")?;
     let (agent_id, action) = rest.split_once('/')?;
     if agent_id.contains('/') {
         return None;
     }
-    (!action.contains('/')).then_some((agent_id, action, stream::Framing::Sse))
+    (!action.contains('/')).then_some((agent_id, action))
 }
 
 fn plain_not_found(headers: &HeaderMap) -> Response {

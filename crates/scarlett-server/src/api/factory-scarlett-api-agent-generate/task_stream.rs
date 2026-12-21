@@ -525,7 +525,7 @@ impl Relay {
 #[cfg(test)]
 mod tests {
     use super::super::super::approval::Cursor;
-    use super::super::{Framing, RelayInput, start_relay};
+    use super::super::{RelayInput, start_relay};
     use super::*;
     use axum::http::HeaderMap;
     use scarlett_runtime::turn::rig_http::RigHttp;
@@ -681,7 +681,6 @@ mod tests {
             subscription: None,
             journal: None,
             builder: None,
-            framing: Framing::Sse,
             run_id: "run",
         })
     }

@@ -216,6 +216,90 @@ pub fn array_index(key: &str) -> Option<u32> {
     key.parse().ok().filter(|index| *index != u32::MAX)
 }
 
+pub fn js_number(raw: Option<&str>) -> f64 {
+    let Some(raw) = raw else {
+        return f64::NAN;
+    };
+    let text = raw.trim_matches(crate::contracts::js_whitespace);
+    if text.is_empty() {
+        return 0.0;
+    }
+    for (prefix, radix) in [
+        ("0x", 16),
+        ("0X", 16),
+        ("0o", 8),
+        ("0O", 8),
+        ("0b", 2),
+        ("0B", 2),
+    ] {
+        if let Some(digits) = text.strip_prefix(prefix) {
+            return radix_value(digits, radix);
+        }
+    }
+    decimal_value(text)
+}
+
+fn radix_value(digits: &str, radix: u32) -> f64 {
+    if digits.is_empty() {
+        return f64::NAN;
+    }
+    let mut value = 0.0_f64;
+    for c in digits.chars() {
+        let Some(digit) = c.to_digit(radix) else {
+            return f64::NAN;
+        };
+        value = value * f64::from(radix) + f64::from(digit);
+    }
+    value
+}
+
+fn decimal_value(text: &str) -> f64 {
+    let body = text.strip_prefix('+').or_else(|| text.strip_prefix('-')).unwrap_or(text);
+    if body == "Infinity" {
+        return if text.starts_with('-') { f64::NEG_INFINITY } else { f64::INFINITY };
+    }
+    if !is_decimal_literal(body) {
+        return f64::NAN;
+    }
+    text.parse::<f64>().unwrap_or(f64::NAN)
+}
+
+fn is_decimal_literal(body: &str) -> bool {
+    let (mantissa, exponent) = match body.find(['e', 'E']) {
+        Some(index) => (&body[..index], Some(&body[index + 1..])),
+        None => (body, None),
+    };
+    let (int_part, frac_part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    let mantissa_ok = (!int_part.is_empty() || !frac_part.is_empty()) && digits(int_part) && digits(frac_part);
+    let exponent_ok = exponent.is_none_or(|exponent| {
+        let digits = exponent.strip_prefix('+').or_else(|| exponent.strip_prefix('-')).unwrap_or(exponent);
+        !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    mantissa_ok && exponent_ok
+}
+
+pub(crate) fn array_index_units(key: &[u16]) -> Option<u32> {
+    let (&first, rest) = key.split_first()?;
+    if key.len() > 10 {
+        return None;
+    }
+    if first == u16::from(b'0') {
+        return rest.is_empty().then_some(0);
+    }
+    if !(u16::from(b'1')..=u16::from(b'9')).contains(&first) {
+        return None;
+    }
+    let mut index = u32::from(first - u16::from(b'0'));
+    for &unit in rest {
+        if !(u16::from(b'0')..=u16::from(b'9')).contains(&unit) {
+            return None;
+        }
+        index = index.checked_mul(10)?.checked_add(u32::from(unit - u16::from(b'0')))?;
+    }
+    (index != u32::MAX).then_some(index)
+}
+
 pub fn write_js_value(value: &Value, out: &mut String) {
     match value {
         Value::Null => out.push_str("null"),

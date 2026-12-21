@@ -199,13 +199,6 @@ fn unauthorized(headers: &HeaderMap) -> Response {
     )
 }
 
-fn native_route_unavailable(headers: &HeaderMap) -> Response {
-    native_json(
-        StatusCode::NOT_IMPLEMENTED,
-        json!({ "error": "native_route_unavailable" }),
-        headers,
-    )
-}
 
 async fn readiness(
     Extension(storage): Extension<ProjectReads>,
@@ -824,7 +817,14 @@ async fn run_queue_or_original(
             format!("Board item {board_id} has no work item {work_item_id}."),
             request.headers(),
         ),
-        Ok(factory_run_queue::Read::NeedsMigration) => native_route_unavailable(request.headers()),
+        Ok(factory_run_queue::Read::NeedsMigration) => native_json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "error": "run_queue_migration_required",
+                "message": "The run queue needs a database migration before it can be read. Apply the current Factory database migrations and retry."
+            }),
+            request.headers(),
+        ),
         Err(error) => {
             eprintln!("Native run queue storage error: {error}");
             internal_error_message(error.to_string(), request.headers())
@@ -933,15 +933,6 @@ async fn features_or_original(
     factory_features::get(request.headers(), mcp_enabled)
 }
 
-async fn integration_status_or_original(request: Request) -> Response {
-    if request.method() != Method::GET {
-        return factory_request_gate::not_found(&request);
-    }
-    if let Some(body) = factory_disabled_integrations::body(request.uri().path()) {
-        return native_raw_json(StatusCode::OK, body, request.headers());
-    }
-    native_route_unavailable(request.headers())
-}
 
 #[cfg(target_os = "linux")]
 pub(crate) async fn ensure_github_project_schema(
@@ -986,6 +977,7 @@ pub(super) fn router_with_provider_registry(
         .merge(api_auth_routes::router())
         .merge(api_background_task_routes::stream_router())
         .merge(api_auth_routes::channel_routes())
+        .merge(api_auth_routes::fallback_routes())
         .merge(api_mcp_routes::router())
         .merge(api_schedule_routes::system_router())
         .merge(api_builder_routes::router())
@@ -999,6 +991,7 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_web_status_routes::router(Arc::clone(&integration_readiness)))
         .merge(factory_web_voice::routes())
         .merge(factory_web_channel_account_routes::router())
+        .merge(factory_web_jira_routes::router())
         .merge(factory_web_project_routes::router(boards))
         .merge(api_score_routes::router())
         .merge(api_agent_controller_routes::router())

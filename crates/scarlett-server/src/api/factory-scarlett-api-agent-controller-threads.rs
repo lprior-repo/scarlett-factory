@@ -1,4 +1,4 @@
-use std::{borrow::Cow, cmp::Reverse};
+use std::borrow::Cow;
 
 use axum::{
     extract::Request,
@@ -21,10 +21,10 @@ use crate::units::{
 const THREAD_PAGE_FLOOR: usize = 50;
 const THREADS_SQL: &str = r#"
     SELECT id, title, metadata,
-           COALESCE("updatedAtZ", "updatedAt" AT TIME ZONE 'UTC') AS updated_at
+           date_trunc('milliseconds', COALESCE("updatedAtZ", "updatedAt" AT TIME ZONE 'UTC')) AS updated_at
     FROM scarlett_threads
     WHERE "resourceId" = $1 AND ($2::jsonb IS NULL OR metadata @> $2)
-    ORDER BY COALESCE("updatedAtZ", "updatedAt") DESC, id DESC
+    ORDER BY date_trunc('milliseconds', COALESCE("updatedAtZ", "updatedAt" AT TIME ZONE 'UTC')) DESC, id DESC
 "#;
 
 #[derive(sqlx::FromRow)]
@@ -244,6 +244,7 @@ pub(super) fn reserved(key: &str) -> bool {
                 | "ownerId"
                 | "createdBy"
                 | "factorySessionId"
+                | "factoryWorkItemId"
                 | "thinkingLevel"
                 | "notifications"
                 | "permissionRules"
@@ -312,7 +313,6 @@ async fn list(pool: &PgPool, resource: &str, query: ThreadQuery) -> Result<Vec<V
             }
         }
     }
-    candidates.sort_by_key(|(_, _, updated_at, _)| Reverse(updated_at.timestamp_millis()));
     let count = query.limit.unwrap_or(candidates.len());
     Ok(candidates
         .into_iter()
@@ -329,4 +329,60 @@ async fn list(pool: &PgPool, resource: &str, query: ThreadQuery) -> Result<Vec<V
             body
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn list_order_matches_millisecond_timestamp_projection_and_id_tie_break() {
+        let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path().unwrap())
+            .await
+            .unwrap();
+        let storage = super::super::test_support::storage_at(&db.url());
+        crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await.unwrap())
+            .await
+            .unwrap();
+        sqlx::query(
+            r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+               VALUES
+               ('z-same-ms', 'local', 'z', '{}', '2026-01-01', '2026-01-01', '2026-01-01 00:00:00.000100+00', '2026-01-01 00:00:00.000100+00'),
+               ('a-same-ms', 'local', 'a', '{}', '2026-01-01', '2026-01-01', '2026-01-01 00:00:00.000900+00', '2026-01-01 00:00:00.000900+00'),
+               ('later-ms', 'local', 'later', '{}', '2026-01-01', '2026-01-01', '2026-01-01 00:00:00.001000+00', '2026-01-01 00:00:00.001000+00')"#,
+        )
+        .execute(&storage.pool)
+        .await
+        .unwrap();
+
+        let threads = list(
+            &storage.pool,
+            "local",
+            ThreadQuery {
+                tags: Map::new(),
+                limit: None,
+            },
+        )
+        .await
+        .unwrap();
+        let ids: Vec<_> = threads
+            .iter()
+            .map(|thread| thread["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["later-ms", "z-same-ms", "a-same-ms"]);
+        assert_eq!(threads[1]["updatedAt"], "2026-01-01T00:00:00.000Z");
+        assert_eq!(threads[2]["updatedAt"], threads[1]["updatedAt"]);
+
+        let first_page = list(
+            &storage.pool,
+            "local",
+            ThreadQuery {
+                tags: Map::new(),
+                limit: Some(1),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(first_page[0]["id"], "later-ms");
+    }
 }

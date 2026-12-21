@@ -242,7 +242,7 @@ pub(in crate::units) fn compile_predicate(
             };
             let nested = compile_predicate(predicate, "rel", params, counter);
             let exists = format!(
-                "EXISTS (SELECT 1 FROM {table} rel WHERE rel.\"traceId\" = {prefix}.\"traceId\" AND rel.\"endedAt\" IS NOT NULL AND ({nested}))"
+                "EXISTS (SELECT 1 FROM {table} rel WHERE rel.\"traceId\" = {prefix}.\"traceId\" AND rel.\"organizationId\" IS NOT DISTINCT FROM {prefix}.\"organizationId\" AND rel.\"userId\" IS NOT DISTINCT FROM {prefix}.\"userId\" AND rel.\"endedAt\" IS NOT NULL AND ({nested}))"
             );
             if quantifier == "none" {
                 format!("NOT {exists}")
@@ -439,7 +439,6 @@ pub(super) fn build_span_query(
 
 pub(super) enum HydrateError {
     Row(sqlx::Error),
-    Decode,
 }
 
 pub(super) async fn hydrate_payloads(

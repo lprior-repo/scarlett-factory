@@ -64,7 +64,7 @@ pub(crate) struct Runtime {
     pub(super) turns: Arc<TurnRuntime>,
     pub(super) live_runs: Arc<LiveRunRegistry>,
     pub(crate) wake: Arc<Notify>,
-    fleet_config: Option<Arc<scarlett_runtime::fleet_config::FleetConfig>>,
+    #[cfg(test)]
     shutdown: watch::Sender<bool>,
 }
 
@@ -93,6 +93,7 @@ async fn supervise_with_drain<T, D: Future<Output = ()>>(
 }
 
 impl Runtime {
+    #[cfg(test)]
     pub(crate) fn new(pool: PgPool, shutdown: watch::Receiver<bool>) -> Self {
         Self::with_fleet_config(pool, shutdown, None)
     }
@@ -116,11 +117,12 @@ impl Runtime {
             )),
             live_runs,
             wake: Arc::new(Notify::new()),
-            fleet_config,
+            #[cfg(test)]
             shutdown: shutdown_signal,
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn controller_shutdown(&self) -> watch::Sender<bool> {
         self.shutdown.clone()
     }
@@ -314,11 +316,10 @@ fn storage_error(error: impl std::fmt::Display) -> StartError {
     StartError::unknown(error.to_string())
 }
 
-fn metered_end(meter: &TurnMeter, failed: bool) -> RunEnd<'_> {
-    let outcome = match (failed, meter.interrupted) {
-        (false, _) => RunOutcome::Complete,
-        (true, true) => RunOutcome::Interrupted,
-        (true, false) => RunOutcome::Error,
+fn metered_end(meter: &TurnMeter, requested: RunOutcome) -> RunEnd<'_> {
+    let outcome = match (requested, meter.interrupted) {
+        (RunOutcome::Error, true) => RunOutcome::Interrupted,
+        (outcome, _) => outcome,
     };
     let usage = Usage {
         tokens: meter.tokens().and_then(|tokens| i64::try_from(tokens).ok()),
@@ -615,14 +616,18 @@ impl Effects {
         }
         let at = SystemClock::now_ms();
         let end = match result {
-            TurnDisposition::Complete => metered_end(&meter, false),
+            TurnDisposition::Complete => metered_end(&meter, RunOutcome::Complete),
             TurnDisposition::Deferred { available_at_ms } => {
                 tracing::warn!(pending_start_id = %attempt.record.id, reason = "turn_deferred", "Factory kickoff deferred");
                 return Ok(PendingStartDisposition::Defer { available_at_ms });
             }
-            TurnDisposition::Failed(_) | TurnDisposition::Cancelled => {
-                tracing::warn!(kickoff = %run.kickoff_id, "Factory provider turn failed or was cancelled");
-                metered_end(&meter, true)
+            TurnDisposition::Failed(_) => {
+                tracing::warn!(kickoff = %run.kickoff_id, failure_class = ?meter.failure, "Factory provider turn failed");
+                metered_end(&meter, RunOutcome::Error)
+            }
+            TurnDisposition::Cancelled => {
+                tracing::warn!(kickoff = %run.kickoff_id, "Factory provider turn cancelled");
+                metered_end(&meter, RunOutcome::Interrupted)
             }
             TurnDisposition::Unknown(_) => {
                 tracing::warn!(kickoff = %run.kickoff_id, "Factory provider outcome is unknown");
@@ -1168,7 +1173,7 @@ mod tests {
     fn metered_end_keeps_usage_and_classes_only_errors() {
         let mut meter = TurnMeter::default();
         assert_eq!(
-            metered_end(&meter, false),
+            metered_end(&meter, RunOutcome::Complete),
             RunEnd {
                 outcome: RunOutcome::Complete,
                 failure: None,
@@ -1179,7 +1184,7 @@ mod tests {
         meter.model = Some("openai/gpt-5".to_owned());
         meter.add(&serde_json::json!({"total_tokens": 40, "cost_usd": 0.5}));
         meter.add(&serde_json::json!({"total_tokens": 2, "cost_usd": 0.25}));
-        let end = metered_end(&meter, false);
+        let end = metered_end(&meter, RunOutcome::Complete);
         assert_eq!(end.model, Some("openai/gpt-5"));
         assert_eq!(
             end.usage,
@@ -1190,22 +1195,30 @@ mod tests {
         );
         meter.add(&serde_json::json!({"total_tokens": 1, "cost_usd": null}));
         assert_eq!(
-            metered_end(&meter, false).usage,
+            metered_end(&meter, RunOutcome::Complete).usage,
             Some(Usage {
                 tokens: Some(43),
                 cost_usd: None,
             })
         );
         meter.failure = Some(scarlett_core::failure::FailureClass::EnvFailure);
-        assert_eq!(metered_end(&meter, false).failure, None);
-        let failed = metered_end(&meter, true);
+        assert_eq!(metered_end(&meter, RunOutcome::Complete).failure, None);
+        let failed = metered_end(&meter, RunOutcome::Error);
         assert_eq!(failed.outcome, RunOutcome::Error);
         assert_eq!(failed.failure, meter.failure);
         meter.interrupted = true;
-        let stopped = metered_end(&meter, true);
+        let stopped = metered_end(&meter, RunOutcome::Error);
         assert_eq!(stopped.outcome, RunOutcome::Interrupted);
         assert_eq!(stopped.failure, None);
         assert!(stopped.check().is_ok());
+
+        meter.interrupted = false;
+        let cancelled = metered_end(&meter, RunOutcome::Interrupted);
+        assert_eq!(cancelled.outcome, RunOutcome::Interrupted);
+        assert_eq!(cancelled.failure, None);
+        assert_eq!(cancelled.model, Some("openai/gpt-5"));
+        assert_eq!(cancelled.usage, Some(Usage { tokens: Some(43), cost_usd: None }));
+        assert!(cancelled.check().is_ok());
     }
 
     #[tokio::test]

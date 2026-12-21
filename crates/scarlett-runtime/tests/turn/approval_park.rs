@@ -66,12 +66,14 @@ fn run_op(registry: &mut ApprovalRegistry, op: &str, args: &Value) -> Result<Val
         )),
         "claim" => Ok(registry.claim_suspension(
             str_arg(args, "toolCallId"),
+            Some(THREAD),
             str_arg(args, "runId"),
         )),
         "resume" => {
             registry.respond_to_suspension(
                 args["resumeData"].clone(),
                 str_arg(args, "toolCallId"),
+                Some(THREAD),
                 str_arg(args, "runId"),
             );
             Ok(json!("returned"))
@@ -562,10 +564,10 @@ fn delivered_resume_is_removed_from_pending_suspensions() -> TestResult {
     let rx = spawn_await(&hub, "call-1", "run-1");
     with_hub(&hub, || {
         expect_suspended(&hub, "call-1", "run-1")?;
-        hub.respond_to_suspension(json!({ "ok": 1 }), Some("call-1"), Some("run-1"))?;
+        hub.respond_to_suspension(json!({ "ok": 1 }), Some("call-1"), Some(THREAD), Some("run-1"))?;
         recv(&rx)?;
         if hub
-            .respond_to_suspension(json!({}), Some("call-1"), Some("run-1"))?
+            .respond_to_suspension(json!({}), Some("call-1"), Some(THREAD), Some("run-1"))?
             .is_some()
         {
             return Err("resume was delivered twice".into());
@@ -581,12 +583,12 @@ fn resume_is_keyed_by_exact_run() -> TestResult {
     with_hub(&hub, || {
         expect_suspended(&hub, "call-1", "run-1")?;
         if hub
-            .respond_to_suspension(json!({}), Some("call-1"), Some("run-2"))?
+            .respond_to_suspension(json!({}), Some("call-1"), Some(THREAD), Some("run-2"))?
             .is_some()
         {
             return Err("resume for run-2 reached run-1 suspension".into());
         }
-        hub.respond_to_suspension(json!({}), Some("call-1"), Some("run-1"))?;
+        hub.respond_to_suspension(json!({}), Some("call-1"), Some(THREAD), Some("run-1"))?;
         recv(&rx)?;
         Ok(())
     })
@@ -599,7 +601,7 @@ fn suspension_blocks_until_resume_delivers_data() -> TestResult {
     let rx = spawn_await(&hub, "call-1", "run-1");
     with_hub(&hub, || {
         expect_suspended(&hub, "call-1", "run-1")?;
-        hub.respond_to_suspension(data.clone(), Some("call-1"), Some("run-1"))?;
+        hub.respond_to_suspension(data.clone(), Some("call-1"), Some(THREAD), Some("run-1"))?;
         let resume = recv(&rx)?;
         if resume.data != data || resume.call != "call-1" || resume.run != "run-1" {
             return Err(format!("resume delivered {resume:?}").into());
@@ -772,6 +774,75 @@ fn redecide_with_changed_args_parks_again_instead_of_inheriting() -> TestResult 
 }
 
 #[test]
+fn unsupported_approval_decisions_are_rejected_without_consuming_the_gate() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    registry.arm("call-1", TOOL, THREAD, "run-1", &json!({}));
+
+    for decision in [None, Some("allow"), Some("unknown")] {
+        let response = registry.respond(Response {
+            decision,
+            call: Some("call-1"),
+            ..Response::default()
+        });
+        if response != json!({ "accepted": false, "reason": "invalid_decision" }) {
+            return Err(format!("unsupported decision {decision:?} returned {response}").into());
+        }
+        if registry.gate_count() != 1 {
+            return Err(format!("unsupported decision {decision:?} consumed the gate").into());
+        }
+    }
+    if !registry.always_allowed().is_empty() {
+        return Err("unsupported decision recorded an always-allow".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn is_scope_does_not_match_an_untagged_owner() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    registry.arm_tagged("call-1", TOOL, None, None, &json!({}));
+    let scope = GateScope {
+        thread: Field::Is(THREAD),
+        ..GateScope::default()
+    };
+    if registry.is_armed_in(&scope) {
+        return Err("an exact thread scope matched an untagged gate".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn suspension_operations_require_matching_thread() -> TestResult {
+    let mut registry = ApprovalRegistry::default();
+    registry.register_suspension("call-1", "thread-a", "run-1");
+    let rejected = registry.claim_suspension(Some("call-1"), None, Some("run-1"));
+    if rejected["accepted"] != json!(false) {
+        return Err(format!("threadless claim was accepted: {rejected}").into());
+    }
+    let rejected = registry.claim_suspension(Some("call-1"), Some("thread-b"), Some("run-1"));
+    if rejected["accepted"] != json!(false) {
+        return Err(format!("wrong-thread claim was accepted: {rejected}").into());
+    }
+    if registry
+        .respond_to_suspension(json!({}), Some("call-1"), Some("thread-b"), Some("run-1"))
+        .is_some()
+    {
+        return Err("wrong-thread response resumed the suspension".into());
+    }
+    if !registry.has_pending_suspension(Some("call-1"), Some("thread-a"), Some("run-1")) {
+        return Err("wrong-thread operations consumed the suspension".into());
+    }
+    if registry.suspension_tool_name(Some("call-1"), None, Some("run-1")).is_some()
+        || registry
+            .suspension_tool_name(Some("call-1"), Some("thread-b"), Some("run-1"))
+            .is_some()
+    {
+        return Err("threadless or wrong-thread lookup exposed the suspension".into());
+    }
+    Ok(())
+}
+
+#[test]
 fn absent_tool_call_id_matches_any_call() -> TestResult {
     let mut registry = ApprovalRegistry::default();
     registry.arm("call-1", TOOL, THREAD, "run-1", &json!({}));
@@ -908,7 +979,7 @@ fn register_suspension_is_deduplicated() -> TestResult {
     let mut registry = ApprovalRegistry::default();
     registry.register_suspension("call-1", THREAD, "run-1");
     registry.register_suspension("call-1", THREAD, "run-1");
-    let claim = registry.claim_suspension(Some("call-1"), Some("run-1"));
+    let claim = registry.claim_suspension(Some("call-1"), Some(THREAD), Some("run-1"));
     if claim["accepted"] != json!(true) {
         return Err(format!("a duplicated suspension was not claimable: {claim}").into());
     }
@@ -965,6 +1036,50 @@ fn has_suspension_matches_exact_call_and_thread() -> TestResult {
     }
     if registry.has_suspension("call-1", "thread-x", "run-1") {
         return Err("another thread found the suspension".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn closed_hub_wakes_suspension_waiter() -> TestResult {
+    let hub = Arc::new(ApprovalHub::default());
+    let (started_tx, started_rx) = mpsc::channel();
+    let suspension_waiter = {
+        let hub = Arc::clone(&hub);
+        let started_tx = started_tx.clone();
+        std::thread::spawn(move || {
+            let _ = started_tx.send(());
+            let start = std::time::Instant::now();
+            let result = hub.wait_for_suspension_within("call-1", THREAD, "run-1", WAIT);
+            (result, start.elapsed())
+        })
+    };
+    let parked_waiter = {
+        let hub = Arc::clone(&hub);
+        std::thread::spawn(move || {
+            let _ = started_tx.send(());
+            let start = std::time::Instant::now();
+            let result = hub.wait_for_parked_within(1, WAIT);
+            (result, start.elapsed())
+        })
+    };
+    started_rx.recv_timeout(WAIT)?;
+    started_rx.recv_timeout(WAIT)?;
+    std::thread::sleep(Duration::from_millis(50));
+    hub.close()?;
+    let (suspension_result, suspension_elapsed) = suspension_waiter
+        .join()
+        .map_err(|_| "suspension waiter panicked")?;
+    if suspension_result? {
+        return Err("closed empty hub reported a suspension".into());
+    }
+    let (parked_result, parked_elapsed) =
+        parked_waiter.join().map_err(|_| "parked waiter panicked")?;
+    if parked_result? != ParkWait::Closed {
+        return Err("closed hub did not report closure to parked waiter".into());
+    }
+    if suspension_elapsed >= WAIT / 2 || parked_elapsed >= WAIT / 2 {
+        return Err("closed hub did not promptly release waiters".into());
     }
     Ok(())
 }
@@ -1063,7 +1178,7 @@ fn suspension_waiter_wakes_when_turn_suspends() -> TestResult {
         if elapsed >= WAIT / 2 {
             return Err(format!("waiter slept {elapsed:?} before waking").into());
         }
-        hub.respond_to_suspension(json!({}), Some("call-1"), Some("run-1"))?;
+        hub.respond_to_suspension(json!({}), Some("call-1"), Some(THREAD), Some("run-1"))?;
         recv(&rx)?;
         Ok(())
     })
@@ -1111,11 +1226,11 @@ fn gate_does_not_take_decision_delivered_to_other_thread() -> TestResult {
 fn awaiting_turn_ignores_resume_for_other_run() -> TestResult {
     let hub = Arc::new(ApprovalHub::default());
     hub.with_state(|state| state.register_suspension("call-1", THREAD, "run-1"))?;
-    hub.respond_to_suspension(json!({ "for": "run-1" }), Some("call-1"), Some("run-1"))?;
+    hub.respond_to_suspension(json!({ "for": "run-1" }), Some("call-1"), Some(THREAD), Some("run-1"))?;
     let rx = spawn_await(&hub, "call-1", "run-2");
     with_hub(&hub, || {
         expect_suspended(&hub, "call-1", "run-2")?;
-        hub.respond_to_suspension(json!({ "for": "run-2" }), Some("call-1"), Some("run-2"))?;
+        hub.respond_to_suspension(json!({ "for": "run-2" }), Some("call-1"), Some(THREAD), Some("run-2"))?;
         let resume = recv(&rx)?;
         if resume.run != "run-2" || resume.data != json!({ "for": "run-2" }) {
             return Err(format!("run-2 received {resume:?}").into());
@@ -1130,13 +1245,13 @@ fn delivered_resume_is_consumed_by_one_await() -> TestResult {
     let first = spawn_await(&hub, "call-1", "run-1");
     with_hub(&hub, || {
         expect_suspended(&hub, "call-1", "run-1")?;
-        hub.respond_to_suspension(json!({ "n": 1 }), Some("call-1"), Some("run-1"))?;
+        hub.respond_to_suspension(json!({ "n": 1 }), Some("call-1"), Some(THREAD), Some("run-1"))?;
         recv(&first)?;
         let second = spawn_await(&hub, "call-1", "run-1");
         if second.recv_timeout(Duration::from_millis(200)).is_ok() {
             return Err("a consumed resume answered a second await".into());
         }
-        hub.respond_to_suspension(json!({ "n": 2 }), Some("call-1"), Some("run-1"))?;
+        hub.respond_to_suspension(json!({ "n": 2 }), Some("call-1"), Some(THREAD), Some("run-1"))?;
         let resume = recv(&second)?;
         if resume.data != json!({ "n": 2 }) {
             return Err(format!("second await received {resume:?}").into());
@@ -1274,7 +1389,7 @@ fn suspension_resume_after_close_is_rejected() -> TestResult {
     hub.with_state(|state| state.register_suspension("call-1", THREAD, "run-1"))?;
     hub.close()?;
     if hub
-        .respond_to_suspension(json!({ "x": 1 }), Some("call-1"), Some("run-1"))?
+        .respond_to_suspension(json!({ "x": 1 }), Some("call-1"), Some(THREAD), Some("run-1"))?
         .is_some()
     {
         return Err("a closed hub delivered a resume".into());
@@ -1357,10 +1472,11 @@ async fn cancellation_discards_a_parked_approval() -> TestResult {
         if hub.with_state(|state| state.gate_count())? == 1 {
             break;
         }
-        if tokio::time::Instant::now() >= deadline {
-            return Err("approval gate did not park".into());
+        tokio::select! {
+            outcome = deciding.as_mut() => return Err(format!("decision ended before cancellation: {outcome:?}").into()),
+            _ = tokio::time::sleep_until(deadline) => return Err("approval gate did not park".into()),
+            _ = tokio::task::yield_now() => {}
         }
-        tokio::time::sleep(Duration::from_millis(1)).await;
     }
 
     cancel.store(true, std::sync::atomic::Ordering::Relaxed);

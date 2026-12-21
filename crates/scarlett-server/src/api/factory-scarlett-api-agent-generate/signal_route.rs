@@ -2,7 +2,6 @@ use super::*;
 use factory_agent_queue_input::{ActiveBehavior, IdleBehavior, QueuedInput};
 
 pub(super) enum Routing {
-    Queue,
     Wake,
     Deliver(String),
     Persist,

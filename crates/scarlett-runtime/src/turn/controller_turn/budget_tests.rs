@@ -3,7 +3,7 @@ use crate::turn::approval_park::{
     ApprovalHub, Field, GateScope, ParkWait, ParkingApprovalGate, Response,
 };
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -89,6 +89,21 @@ impl ThreadHistory for NoHistory {
 
 struct SavedRows {
     saves: usize,
+}
+
+struct PendingHistory(Mutex<VecDeque<Vec<(String, Value)>>>);
+
+impl ThreadHistory for PendingHistory {
+    fn stored_rows(&self) -> Result<Vec<Value>, FactoryError> {
+        Ok(Vec::new())
+    }
+
+    fn take_pending_user_messages(&self) -> Result<Vec<(String, Value)>, FactoryError> {
+        self.0
+            .lock()
+            .map(|mut batches| batches.pop_front().unwrap_or_default())
+            .map_err(|_| FactoryError::new("pending history poisoned"))
+    }
 }
 
 impl AsyncRowSink for SavedRows {
@@ -414,9 +429,34 @@ async fn drive<F>(
 where
     F: FnMut(Value) + Send,
 {
+    drive_with_history(
+        provider,
+        config,
+        gate,
+        tools,
+        sink,
+        cancel,
+        &NoHistory,
+        emit,
+    )
+    .await
+}
+
+async fn drive_with_history<F>(
+    provider: &FakeProvider,
+    config: &TurnConfig,
+    gate: &mut dyn AsyncApprovalGate,
+    tools: &mut dyn AsyncToolRunner,
+    sink: &mut dyn AsyncRowSink,
+    cancel: &CancelFlag,
+    history: &(dyn ThreadHistory + Sync),
+    emit: F,
+) -> Result<TurnCompletion, FactoryError>
+where
+    F: FnMut(Value) + Send,
+{
     let mut ids = SeqIds(Cell::new(0));
     let clock = FixedClock;
-    let history = NoHistory;
     let deps = AsyncTurnDeps {
         provider,
         ids: &mut ids,
@@ -424,11 +464,132 @@ where
         tools,
         approval: gate,
         cancel: Arc::clone(cancel),
-        history: &history,
+        history,
         sink,
     };
     let mut events = EventSink(emit);
     send_async_streaming(config, "hi", deps, &mut events).await
+}
+
+#[tokio::test]
+async fn pending_follow_up_restarts_after_stream_completion() -> Result<(), FactoryError> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let provider = FakeProvider {
+        steps: vec![
+            vec![text_chunk("initial answer")],
+            vec![text_chunk("follow-up answer")],
+            vec![text_chunk("final answer")],
+        ],
+        state: Mutex::new((0, Vec::new())),
+        cancel: Arc::clone(&cancel),
+    };
+    let history = PendingHistory(Mutex::new(VecDeque::from([
+        vec![("please continue".to_owned(), json!({"text":"please continue","requestContext":{"turn":1}}))],
+        vec![("one more thing".to_owned(), json!({"text":"one more thing","files":["notes.txt"]}))],
+    ])));
+    let mut sink = PersistedRows::default();
+    let mut events = Vec::new();
+    let completion = drive_with_history(
+        &provider,
+        &config("", 3, false),
+        &mut AutoApprove { decisions: 0 },
+        &mut EchoTools {
+            runs: 0,
+            cancel_after: None,
+            cancel: Arc::clone(&cancel),
+        },
+        &mut sink,
+        &cancel,
+        &history,
+        |event| events.push(event),
+    )
+    .await?;
+
+    let bodies = provider.bodies();
+    assert_eq!(provider.calls(), 3);
+    assert_eq!(end_reason(&events), Some("complete"));
+    assert_eq!(
+        messages_of(&bodies[1])[2],
+        json!({"role":"assistant","content":"initial answer"}),
+    );
+    assert_eq!(
+        messages_of(&bodies[1])[3],
+        json!({"role":"user","content":"please continue"}),
+    );
+    assert_eq!(
+        events.iter().find(|event| {
+            event["type"] == "message_start"
+                && event["message"]["role"] == "signal"
+                && event["message"]["content"]["metadata"]["signal"]["requestContext"]["turn"] == 1
+        }).is_some(),
+        true,
+        "follow-up event retains its supplied signal metadata",
+    );
+    assert_eq!(
+        messages_of(&bodies[2])[4],
+        json!({"role":"assistant","content":"follow-up answer"}),
+    );
+    assert_eq!(
+        messages_of(&bodies[2])[5],
+        json!({"role":"user","content":"one more thing"}),
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event["type"] == "message_start"
+                && event["message"]["role"] == "signal")
+            .count(),
+        3,
+    );
+    assert_eq!(sink.saves, 1);
+    for (message, metadata) in [
+        ("please continue", json!({"text":"please continue","requestContext":{"turn":1}})),
+        ("one more thing", json!({"text":"one more thing","files":["notes.txt"]})),
+    ] {
+        assert!(sink.rows.iter().any(|row| {
+            row["role"] == "signal"
+                && row["content"]["parts"][0]["text"] == message
+                && row["content"]["metadata"]["signal"]["requestContext"] == metadata["requestContext"]
+                && row["content"]["metadata"]["signal"]["files"] == metadata["files"]
+        }));
+    }
+    assert_eq!(completion.rows, sink.rows);
+    Ok(())
+}
+
+#[tokio::test]
+async fn empty_stream_never_reports_a_completed_coding_turn() {
+    for chunks in [vec![], vec![text_chunk("")], vec![json!({
+        "choices": [{"delta": {}, "finish_reason": "length"}]
+    })]] {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let provider = FakeProvider {
+            steps: vec![chunks],
+            state: Mutex::new((0, Vec::new())),
+            cancel: Arc::clone(&cancel),
+        };
+        let mut events = Vec::new();
+        let mut sink = SavedRows { saves: 0 };
+        let result = drive(
+            &provider,
+            &config("", 1, false),
+            &mut AutoApprove { decisions: 0 },
+            &mut EchoTools {
+                runs: 0,
+                cancel_after: None,
+                cancel: Arc::clone(&cancel),
+            },
+            &mut sink,
+            &cancel,
+            |event| events.push(event),
+        ).await;
+        assert_eq!(
+            result.err().map(|error| error.to_string()).as_deref(),
+            Some("provider ended without assistant text or tool calls")
+        );
+        assert_ne!(end_reason(&events), Some("complete"));
+        assert_eq!(sink.saves, 1);
+    }
 }
 
 fn tool_rounds(count: usize, args: &str) -> Vec<Vec<Value>> {

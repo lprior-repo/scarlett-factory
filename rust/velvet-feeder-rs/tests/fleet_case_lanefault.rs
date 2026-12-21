@@ -179,7 +179,7 @@ fn lane(key: &str, project_id: &str, project_name: &str, side: &str, root: &Path
         "key": key,
         "projectId": project_id,
         "projectName": project_name,
-        "projectPrefix": format!("{side}-"),
+        "projectPrefix": "vb-",
         "modelPrefix": "ai-deals/",
         "repoId": format!("repo-{side}"),
         "ownerId": format!("owner-{side}"),

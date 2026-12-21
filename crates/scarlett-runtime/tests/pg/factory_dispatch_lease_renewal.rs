@@ -10,6 +10,25 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const LEASE_MS: i64 = 60;
 
+#[tokio::test(start_paused = true)]
+async fn invalid_lease_never_starts_work() {
+    for duration in [i64::MIN, -1, 0] {
+        let outcome = with_lease(duration, |_| std::future::ready(Ok::<_, ()>(true)), async {
+            panic!("effect started without a valid lease");
+        })
+        .await;
+        assert!(matches!(
+            outcome,
+            Err::<(), _>(LeaseError::<(), ()>::Lease(LeaseFailure::Lost))
+        ));
+    }
+    let result = with_lease(i64::MAX, |_| std::future::ready(Ok::<_, ()>(true)), async {
+        Ok::<_, ()>(7)
+    })
+    .await;
+    assert!(matches!(result, Ok(7)));
+}
+
 async fn nap(ms: u64) {
     tokio::time::sleep(Duration::from_millis(ms)).await;
 }

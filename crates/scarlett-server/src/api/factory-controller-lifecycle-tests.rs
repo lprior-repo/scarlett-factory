@@ -55,6 +55,36 @@ async fn cold_workspace_restores_its_draft_not_another_sessions_thread()
 }
 
 #[tokio::test]
+async fn invalid_create_body_precedes_resource_authorization() -> Result<(), Box<dyn std::error::Error>> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    let body = json!({
+        "resourceId":"foreign-synthetic",
+        "threadId":[]
+    });
+    let response = handle(
+        &registry(),
+        &storage,
+        "code",
+        Some(&body),
+        false,
+        &json_headers(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+    let observed: Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(
+        observed,
+        json!({
+            "error":"Invalid request body",
+            "issues":[{"field":"threadId","message":"Invalid input: expected string, received array"}]
+        })
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn clear_thread_binding_and_stream_track_live_session() {
     let (_shutdown, receiver) = tokio::sync::watch::channel(false);
     let registry = Registry::new(receiver);

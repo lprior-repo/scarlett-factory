@@ -501,6 +501,7 @@ impl ArtifactStore {
     /// under `quarantine/` as preserved evidence and clears the live slot, so
     /// mutated bytes are never served again and the content address can be
     /// re-ingested. Missing entries propagate as `NotFound` without quarantine.
+    #[cfg(test)]
     fn get(&self, digest: &str) -> io::Result<Vec<u8>> {
         self.pin(digest)?.finish()
     }

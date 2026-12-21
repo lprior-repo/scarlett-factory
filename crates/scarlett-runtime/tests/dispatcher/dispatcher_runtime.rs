@@ -378,6 +378,10 @@ async fn cycle_lease_spans_the_lease_window() -> TestResult {
     assert_eq!(lease.now_ms, T0);
     assert_eq!(lease.lease_expires_at_ms, T0 + LEASE_MS);
     assert_eq!(LEASE_MS, LEASE);
+    assert_eq!(
+        dispatcher.cycle_lease(i64::MAX).lease_expires_at_ms,
+        i64::MAX
+    );
     Ok(())
 }
 

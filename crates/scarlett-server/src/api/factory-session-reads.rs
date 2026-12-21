@@ -210,7 +210,7 @@ pub(super) async fn reaches_resource_for_create_on(
 pub(super) async fn reaches_resource_on(
     connection: &mut PgConnection,
     resource: &str,
-    integrations: &[&str],
+    _integrations: &[&str],
 ) -> Result<bool, sqlx::Error> {
     if resource == LOCAL {
         return Ok(true);

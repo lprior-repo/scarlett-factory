@@ -1041,6 +1041,7 @@ mod tests {
         }
     }
 
+    #[test]
     fn automated_publication_accepts_only_the_candidate_namespace() {
         for target in [
             "refs/heads/scarlett/work-123",

@@ -97,6 +97,8 @@ pub mod workspace;
 pub mod workspace_line_tools;
 pub mod workspace_platform_options;
 
+pub(crate) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+
 fn is_ascii_identifier(text: &str) -> bool {
     let mut bytes = text.bytes();
     bytes
@@ -120,7 +122,22 @@ pub fn task_key_of(task_id: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(task_id.as_bytes()))
 }
 
-fn js_whitespace(character: char) -> bool {
-    matches!(character, '\u{9}'..='\u{d}' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
-        | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+pub fn js_whitespace(character: char) -> bool {
+    crate::decisions::js_compat::is_js_space(character)
+}
+
+pub(crate) fn is_safe_integer(number: f64) -> bool {
+    number.is_finite()
+        && number.fract() == 0.0
+        && number.abs() <= MAX_SAFE_INTEGER as f64
+}
+
+pub(crate) fn json_safe_integer(value: Option<&serde_json::Value>) -> Option<f64> {
+    let number = value?.as_number()?.as_f64()?;
+    is_safe_integer(number).then_some(number)
+}
+
+pub(crate) fn positive_json_safe_integer(value: Option<&serde_json::Value>) -> Option<u64> {
+    let number = json_safe_integer(value)?;
+    (number > 0.0).then_some(number as u64)
 }

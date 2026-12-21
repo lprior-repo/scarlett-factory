@@ -37,7 +37,7 @@ const ROUTES: &[Route] = &[
     },
     Route {
         path: "/web/channel-accounts",
-        methods: &["GET", "POST"],
+        methods: &["GET", "DELETE"],
     },
     Route {
         path: "/web/factory/projects/{id}/audit",

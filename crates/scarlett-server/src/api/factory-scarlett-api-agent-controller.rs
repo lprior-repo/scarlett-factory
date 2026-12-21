@@ -107,7 +107,7 @@ use super::factory_scarlett_api_agent_generate::RESERVED_QUEUE_THREAD_ERROR;
 pub(in crate::units) use turn::TurnReadinessError;
 pub(in crate::units) use turn::{
     FleetAdmission, FleetAdmissionFailure, FleetKickoff, FleetPreflightError,
-    FleetPrepareError, TurnStartError,
+    FleetPrepareError,
 };
 pub(super) use turn::{TurnDisposition, TurnMeter, TurnRuntime, submit_message};
 
@@ -494,6 +494,13 @@ pub(super) async fn handle(
         ] = segments.as_slice()
         && matches!(*kind, "category" | "tool")
     {
+        if !super::factory_request_gate::local_request(&request) {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                request.headers(),
+            );
+        }
         let query = request.uri().query().map(str::to_owned);
         let (parts, body) = request.into_parts();
         return permissions_write::handle(
@@ -701,6 +708,7 @@ pub(super) async fn handle(
             .ok()
             .map(|bytes| bytes.to_vec());
         let live_resource = registry.resource_for(session).await;
+        let live_thread = registry.thread_for(session).await;
         let integrations = storage.integrations;
         return steer::handle(
             &storage.pool,
@@ -710,6 +718,8 @@ pub(super) async fn handle(
                 session_id: session,
                 follow_up: *action == "follow-up",
                 live_resource: live_resource.as_deref(),
+                live_thread: live_thread.as_deref(),
+                storage_instance: super::factory_scarlett_api_agent_subscribe::storage_instance_id(&storage),
                 raw_body,
                 headers: &parts.headers,
             },

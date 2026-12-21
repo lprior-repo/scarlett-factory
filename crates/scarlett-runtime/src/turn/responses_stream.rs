@@ -2,7 +2,7 @@ use rig_core::http_client::framing::SseFramer;
 use serde_json::Value;
 
 use crate::turn::step_observer::StepObserver;
-use crate::turn::{FactoryError, anthropic_stream, turn_wire::WireKind};
+use crate::turn::{anthropic_stream, turn_wire::WireKind, FactoryError};
 use rig_core::wire::WireEvent;
 
 pub struct StreamReducer {
@@ -83,8 +83,7 @@ impl StreamReducer {
                 WireEvent::Corrupt(_) => return Err(FactoryError::new("invalid Anthropic stream")),
             };
             observer.event(&event);
-            if let Some((mut message, text)) = state.event(event, |_| {})? {
-                message["content"] = serde_json::json!([{"type":"text","text":text}]);
+            if let Some((message, _text)) = state.event(event, |_| {})? {
                 self.terminal = Some(message);
             }
             return Ok(());
@@ -165,6 +164,32 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
         Ok((body, observer.0.into_inner()))
     }
 
+    const RESPONSES_METADATA_SSE: &str = "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"one\"}\n\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"one\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":2,\"input_tokens_details\":{\"cached_tokens\":1}},\"output\":[]}}\n\n";
+    const ANTHROPIC_SSE: &str = "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"content\":[],\"stop_reason\":\"initial_reason\",\"stop_sequence\":\"initial_sequence\",\"usage\":{\"input_tokens\":7,\"output_tokens\":1,\"cache_read_input_tokens\":4}}}\n\n\
+data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n\
+data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ha\"}}\n\n\
+data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ha\"}}\n\n\
+data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\n\
+data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"reason\"}}\n\n\
+data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"ing\"}}\n\n\
+data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig\"}}\n\n\
+data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"lookup\",\"input\":{}}}\n\n\
+data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"q\\\":\"}}}\n\n\
+data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"x\\\"}\"}}\n\n\
+data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":5}}\n\n\
+data: {\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens_details\":{\"thinking_tokens\":2}}}\n\n\
+data: {\"type\":\"message_stop\"}\n\n";
+
+    fn reduce_anthropic(chunks: &[&[u8]]) -> Result<(Value, Vec<String>), FactoryError> {
+        let observer = Recorder(RefCell::new(Vec::new()));
+        let mut reducer = StreamReducer::for_provider(WireKind::Anthropic);
+        for chunk in chunks {
+            reducer.push(chunk, &observer)?;
+        }
+        let body = reducer.require_complete(&observer)?;
+        Ok((body, observer.0.into_inner()))
+    }
+
     #[test]
     fn chunking_does_not_change_events_or_body() -> Result<(), FactoryError> {
         let whole = reduce(&[SSE.as_bytes()])?;
@@ -179,6 +204,65 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
                 "response.output_text.delta",
                 "response.completed"
             ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn anthropic_blocks_metadata_and_usage_survive_deltas_and_chunking() -> Result<(), FactoryError>
+    {
+        let whole = reduce_anthropic(&[ANTHROPIC_SSE.as_bytes()])?;
+        let bytewise: Vec<&[u8]> = ANTHROPIC_SSE.as_bytes().chunks(1).collect();
+        let split = reduce_anthropic(&bytewise)?;
+
+        assert_eq!(whole, split);
+        assert_eq!(whole.0["stop_reason"], "tool_use");
+        assert_eq!(whole.0["stop_sequence"], "initial_sequence");
+        assert_eq!(whole.0["usage"]["cache_read_input_tokens"], 4);
+        assert_eq!(whole.0["usage"]["input_tokens"], 7);
+        assert_eq!(whole.0["usage"]["output_tokens"], 5);
+        assert_eq!(
+            whole.0["usage"]["output_tokens_details"]["thinking_tokens"],
+            2
+        );
+        assert_eq!(
+            whole.0["content"][0],
+            serde_json::json!({"type":"text","text":"haha"})
+        );
+        assert_eq!(whole.0["content"][1]["thinking"], "reasoning");
+        assert_eq!(whole.0["content"][1]["signature"], "sig");
+        assert_eq!(whole.0["content"][2]["input"], serde_json::json!({"q":"x"}));
+        assert_eq!(whole.1.last().map(String::as_str), Some("message_stop"));
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_anthropic_tool_input_fails_closed() -> Result<(), FactoryError> {
+        let malformed = b"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"content\":[],\"usage\":{}}}\n\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"lookup\",\"input\":{}}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n";
+        let observer = Recorder(RefCell::new(Vec::new()));
+        let mut reducer = StreamReducer::for_provider(WireKind::Anthropic);
+        reducer.push(malformed, &observer)?;
+        assert!(reducer.require_complete(&observer).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn responses_terminal_usage_metadata_survives_repeated_deltas_and_chunking(
+    ) -> Result<(), FactoryError> {
+        let whole = reduce(&[RESPONSES_METADATA_SSE.as_bytes()])?;
+        let bytewise: Vec<&[u8]> = RESPONSES_METADATA_SSE.as_bytes().chunks(1).collect();
+        let split = reduce(&bytewise)?;
+        assert_eq!(whole, split);
+        assert_eq!(whole.0["usage"]["input_tokens"], 3);
+        assert_eq!(whole.0["usage"]["output_tokens"], 2);
+        assert_eq!(whole.0["usage"]["input_tokens_details"]["cached_tokens"], 1);
+        assert_eq!(
+            whole
+                .1
+                .iter()
+                .filter(|kind| kind.as_str() == "response.output_text.delta")
+                .count(),
+            2
         );
         Ok(())
     }

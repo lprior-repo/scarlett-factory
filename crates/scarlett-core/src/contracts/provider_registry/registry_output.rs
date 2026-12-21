@@ -83,7 +83,11 @@ mod tests {
                 (0..12).map(|i| format!("model-number-{i}")).collect(),
             ),
         ];
-        let digest = Sha256::digest(generate_types_content(&models));
+        let content = generate_types_content(&models);
+        assert!(content.contains(
+            "| `mastra/${ProviderModelsMap['openrouter'][number]}`\n  | (string & {});"
+        ));
+        let digest = Sha256::digest(content);
         assert_eq!(
             format!("{digest:x}"),
             include_str!("../provider_registry_golden/provider-types.sha256").trim_end()

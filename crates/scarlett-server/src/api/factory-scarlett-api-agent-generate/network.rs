@@ -73,7 +73,36 @@ pub(in crate::units) async fn handle(
     run(storage, auth, parts, agent_id, input, None).await
 }
 
-pub(in crate::units) async fn resume(
+pub(in crate::units) async fn decide(
+    Extension(storage): Extension<ProjectReads>,
+    Path(agent): Path<String>,
+    request: Request,
+) -> Response {
+    use super::approval::{claim, ClaimError};
+    let Ok(auth) = resolve_request_auth(&request) else {
+        return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), request.headers());
+    };
+    let (parts, body) = request.into_parts();
+    let invalid = || native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid network approval"}), &parts.headers);
+    let Ok(bytes) = axum::body::to_bytes(body, 65536).await else { return invalid() };
+    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else { return invalid() };
+    let approved = match input["decision"].as_str() {
+        Some("approve") => true,
+        Some("decline") => false,
+        _ => return invalid(),
+    };
+    if ["runId","threadId","resourceId"].iter().any(|key| input[*key].as_str().is_none_or(str::is_empty)) {
+        return invalid();
+    }
+    match claim(&storage.pool, &auth.user_id, &agent, &input, approved).await {
+        Ok(state) => resume(storage, auth, parts, state).await,
+        Err(ClaimError::Database(error)) => super::approval::storage_error(error, &parts.headers),
+        Err(ClaimError::Conflict) => native_json(StatusCode::CONFLICT, json!({"error":"Approval no longer pending"}), &parts.headers),
+        Err(_) => native_json(StatusCode::NOT_FOUND, json!({"error":"No suspended run"}), &parts.headers),
+    }
+}
+
+async fn resume(
     storage: ProjectReads,
     auth: RequestAuth,
     parts: Parts,
@@ -400,7 +429,6 @@ impl Network {
             input: json!({"messages":prompt,"maxSteps":1}),
             run_id: format!("{}:routing:{iteration}", self.run_id),
             is_stream: false,
-            framing: stream::Framing::Sse,
             resume: None,
         };
         let (status, body) = invoke::response_json(super::execute(job, None).await)

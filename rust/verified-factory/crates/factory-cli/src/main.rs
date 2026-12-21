@@ -184,6 +184,23 @@ fn tree_evidence_matches(
     })
 }
 
+fn parse_max_iters(args: &[String]) -> Result<usize, String> {
+    let Some(value) = args
+        .windows(2)
+        .find(|window| window[0] == "--max-iters")
+        .map(|window| window[1].as_str())
+    else {
+        return Ok(5);
+    };
+    let max_iters = value.parse::<usize>().map_err(|_| {
+        format!("invalid --max-iters value `{value}`; provide a positive integer")
+    })?;
+    if max_iters == 0 {
+        return Err("--max-iters must be greater than zero; provide a positive integer".into());
+    }
+    Ok(max_iters)
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
@@ -192,11 +209,13 @@ async fn main() -> ExitCode {
     let review_only = args.iter().any(|a| a == "--review-only");
     let require_reviewer = strict || args.iter().any(|a| a == "--require-reviewer");
     let unanimous = args.iter().any(|a| a == "--unanimous");
-    let max_iters: usize = args
-        .windows(2)
-        .find(|w| w[0] == "--max-iters")
-        .and_then(|w| w[1].parse().ok())
-        .unwrap_or(5);
+    let max_iters = match parse_max_iters(&args) {
+        Ok(max_iters) => max_iters,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::FAILURE;
+        }
+    };
 
     let builder_llm = LlmClient::from_env().map(Arc::new);
     let reviewer_llm = LlmClient::reviewer_from_env().map(|(c, iso)| (Arc::new(c), iso));
@@ -603,6 +622,14 @@ async fn main() -> ExitCode {
 #[cfg(test)]
 mod gate_tests {
     use super::*;
+    #[test]
+    fn zero_iteration_limit_is_rejected_with_actionable_message() {
+        let args = vec!["factory-cli".into(), "--max-iters".into(), "0".into()];
+        let error = parse_max_iters(&args).unwrap_err();
+        assert!(error.contains("--max-iters must be greater than zero"));
+        assert!(error.contains("positive integer"));
+    }
+
 
     #[tokio::test]
     async fn stalled_gate_is_killed_and_large_output_is_bounded() {
