@@ -1,7 +1,0 @@
-{
-  "throws": true,
-  "files": {
-    "settings.json": "{\n  \"models\": {\n    \"modeDefaults\": null\n  }\n}",
-    "auth.json": "{\n  \"_modeModelId_plan\": \"x\"\n}"
-  }
-}

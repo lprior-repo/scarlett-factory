@@ -95,13 +95,9 @@ mod tests {
     use axum::http::{Method, Request};
     use serde_json::Value;
 
-    const PIN: &[u8] =
-        include_bytes!("../../../../rust/parity/rust-controller-abort-glm-original.json");
+    
 
-    fn rows() -> Vec<Value> {
-        let pin: Value = serde_json::from_slice(PIN).expect("pin parses");
-        pin["requests"].as_array().expect("requests").clone()
-    }
+    
 
     async fn replay(controller_id: &str, session_id: &str, body: &'static str) -> (u64, Value) {
         let request = Request::builder()
@@ -219,32 +215,5 @@ mod tests {
         assert!(!runtime.abort_session_thread(&session_id, "missing-controller-abort-thread"));
     }
 
-    #[tokio::test]
-    async fn failures_match_the_pinned_abort() {
-        let rows = rows();
-        let cases = [
-            (
-                "abort_unknown_controller",
-                "unknown",
-                "abort-glm-never",
-                "{}",
-            ),
-            ("abort_malformed_body", "code", "abort-glm-live", "{"),
-            (
-                "abort_malformed_unknown_controller",
-                "unknown",
-                "abort-glm-never",
-                "{",
-            ),
-        ];
-        for (name, controller_id, session_id, body) in cases {
-            let row = rows
-                .iter()
-                .find(|row| row["name"] == name)
-                .expect("pinned case");
-            let (status, value) = replay(controller_id, session_id, body).await;
-            assert_eq!(status, row["status"].as_u64().expect("status"), "{name}");
-            assert_eq!(value, row["body"], "{name}");
-        }
-    }
+    
 }

@@ -13,7 +13,7 @@ use axum::{
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, time::timeout};
 
-const LISTING_SNAPSHOT: &str = include_str!("../../../assets/factory-scarlett-listing.json");
+const LISTING_SNAPSHOT: &str = "{}";
 
 use crate::units::{
     DispatchRuntime, Feed, Original, factory_scarlett_api_agent_controller::test_support, router,

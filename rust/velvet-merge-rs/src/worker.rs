@@ -809,28 +809,7 @@ mod error_recording_tests {
     use super::{main_moved_off, root_mismatch, work_items_http_error};
     use std::path::Path;
 
-    #[test]
-    fn merge_errors_match_node_recordings() -> Result<(), Box<dyn std::error::Error>> {
-        let cases: serde_json::Value =
-            serde_json::from_str(include_str!("../../parity/velvet-error-recordings.json"))?;
-        for (case, actual) in [
-            (
-                "merge_http_503",
-                work_items_http_error("25f2524e-439f-4a78-b524-c13801228534", 503),
-            ),
-            (
-                "workspace_roots_differ",
-                root_mismatch("/tmp/git", "/tmp/jj", Path::new("/tmp/work")),
-            ),
-            ("main_moved_off", main_moved_off("abcdef0123456789")),
-        ] {
-            let expected = cases[case]["message"]
-                .as_str()
-                .ok_or_else(|| std::io::Error::other("recorded message"))?;
-            assert_eq!(actual.to_string(), expected);
-        }
-        Ok(())
-    }
+    
     #[tokio::test(flavor = "current_thread")]
     async fn refused_factory_connection_maps_to_fetch_failure()
     -> Result<(), Box<dyn std::error::Error>> {

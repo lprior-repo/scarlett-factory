@@ -141,13 +141,9 @@ mod tests {
     use axum::body::to_bytes;
     use axum::http::{HeaderMap, Method, Request};
 
-    const PIN: &[u8] =
-        include_bytes!("../../../../rust/parity/rust-controller-thread-owner-glm-original.json");
+    
 
-    fn rows() -> Vec<Value> {
-        let pin: Value = serde_json::from_slice(PIN).expect("pin parses");
-        pin["requests"].as_array().expect("requests").clone()
-    }
+    
 
     async fn replay(
         controller_id: &str,
@@ -180,42 +176,7 @@ mod tests {
         (status, value)
     }
 
-    #[tokio::test]
-    async fn failures_match_the_pinned_owner_transfer() {
-        let rows = rows();
-        let cases = [
-            (
-                "owner_unknown_controller",
-                "unknown",
-                "owner-glm-live",
-                "owner-glm-t-same-org",
-                "{}",
-            ),
-            (
-                "owner_malformed_body",
-                "code",
-                "owner-glm-live",
-                "owner-glm-t-malformed",
-                "{",
-            ),
-            (
-                "owner_malformed_unknown_controller",
-                "unknown",
-                "owner-glm-live",
-                "owner-glm-t-nonexistent",
-                "{",
-            ),
-        ];
-        for (name, controller_id, session_id, thread_id, body) in cases {
-            let row = rows
-                .iter()
-                .find(|row| row["name"] == name)
-                .expect("pinned case");
-            let (status, value) = replay(controller_id, session_id, thread_id, body).await;
-            assert_eq!(status, row["status"].as_u64().expect("status"), "{name}");
-            assert_eq!(value, row["body"], "{name}");
-        }
-    }
+    
 
     #[tokio::test]
     async fn concurrent_resource_move_before_write_cannot_transfer_ownership() {

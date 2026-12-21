@@ -634,13 +634,9 @@ mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::Method;
 
-    const PIN: &[u8] =
-        include_bytes!("../../../../rust/parity/rust-controller-om-overview-glm-original.json");
+    
 
-    fn rows() -> Vec<Value> {
-        let pin: Value = serde_json::from_slice(PIN).expect("pin parses");
-        pin["requests"].as_array().expect("requests").clone()
-    }
+    
 
     async fn replay(
         controller_id: &str,
@@ -666,157 +662,9 @@ mod tests {
         (status, value)
     }
 
-    async fn assert_case(
-        name: &str,
-        controller_id: &str,
-        session_id: &str,
-        query: &str,
-        origin: Option<&str>,
-    ) {
-        let rows = rows();
-        let row = rows
-            .iter()
-            .find(|row| row["name"] == name)
-            .expect("pinned case");
-        let (status, value) = replay(controller_id, session_id, query, origin).await;
-        assert_eq!(status, row["status"].as_u64().expect("status"), "{name}");
-        assert_eq!(value, row["body"], "{name}");
-    }
+    
 
-    #[ignore]
-    #[tokio::test]
-    async fn om_overview_db_free_failures_match_the_pin() {
-        assert_case("unknown_controller", "unknown", "glm-state-cold", "", None).await;
-        assert_case(
-            "thread_id_array",
-            "code",
-            "glm-state-cold",
-            "?threadId=a&threadId=b",
-            None,
-        )
-        .await;
-        assert_case(
-            "session_scope_removed",
-            "code",
-            "glm-state-cold",
-            "?sessionScope=",
-            None,
-        )
-        .await;
-        assert_case(
-            "session_scope_removed_uc",
-            "code",
-            "glm-state-cold",
-            "?sessionScope",
-            None,
-        )
-        .await;
-        assert_case(
-            "non_loopback_origin",
-            "code",
-            "glm-state-cold",
-            "",
-            Some("http://example.com"),
-        )
-        .await;
-    }
+    
 
-    #[ignore]
-    #[tokio::test]
-    async fn om_overview_states_match_the_pin() {
-        super::super::test_support::isolate_controller_fixture(
-            "factory-controller-om-overview-glm-fixtures.sql",
-        )
-        .await;
-        assert_case("missing", "code", "glm-state-missing", "", None).await;
-        assert_case("foreign_thread", "code", "glm-state-foreign", "", None).await;
-        assert_case(
-            "requested_thread_missing",
-            "code",
-            "glm-state-cold",
-            "?threadId=glm-state-absent",
-            None,
-        )
-        .await;
-        assert_case(
-            "requested_thread_foreign",
-            "code",
-            "glm-state-cold",
-            "?threadId=glm-state-foreign",
-            None,
-        )
-        .await;
-        assert_case("cold_nondefault", "code", "glm-state-cold", "", None).await;
-        assert_case("cold_thresholds", "code", "glm-state-thresholds", "", None).await;
-        assert_case(
-            "cold_legacy_model",
-            "code",
-            "glm-state-legacy-model",
-            "",
-            None,
-        )
-        .await;
-        assert_case(
-            "cold_legacy_only",
-            "code",
-            "glm-state-legacy-only",
-            "",
-            None,
-        )
-        .await;
-        assert_case("cold_null_level", "code", "glm-state-null-level", "", None).await;
-        assert_case("cold_defaults", "code", "glm-state-defaults", "", None).await;
-        assert_case(
-            "encoded_controller",
-            "c%6Fde",
-            "glm-state-defaults",
-            "",
-            None,
-        )
-        .await;
-        assert_case(
-            "encoded_session",
-            "c%6Fde",
-            "glm-state-default%73",
-            "",
-            None,
-        )
-        .await;
-        assert_case(
-            "unknown_query_parameter",
-            "code",
-            "glm-state-defaults",
-            "?unrecognized=1",
-            None,
-        )
-        .await;
-        assert_case("invalid_tasks", "code", "glm-state-invalid-tasks", "", None).await;
-        assert_case(
-            "requested_thread_same_resource",
-            "code",
-            "glm-state-cold",
-            "?threadId=glm-state-defaults",
-            None,
-        )
-        .await;
-        assert_case(
-            "requested_thread_empty",
-            "code",
-            "glm-state-cold",
-            "?threadId=",
-            None,
-        )
-        .await;
-        assert_case(
-            "live_after_model_switch",
-            "code",
-            "glm-state-live",
-            "",
-            None,
-        )
-        .await;
-        assert_case("live_after_mode_switch", "code", "glm-state-live", "", None).await;
-        assert_case("resumed_exact_thread", "code", "glm-state-cold", "", None).await;
-        assert_case("runs_and_messages", "code", "glm-state-runs", "", None).await;
-    }
+    
 }

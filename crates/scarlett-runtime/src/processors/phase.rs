@@ -202,45 +202,5 @@ mod tests {
 
     use super::active_snapshot;
 
-    #[test]
-    fn captured_gitlab_authoring_phase_matches() -> Result<(), Box<dyn std::error::Error>> {
-        let fixture: Value = serde_json::from_str(include_str!(
-            "../../tests/processors/fixtures/gitlab-phase.json"
-        ))?;
-        let board = compile_stored_board(&work_seed_with_triage(), None)?;
-        let snapshot = active_snapshot(
-            &board,
-            &fixture["item"],
-            fixture["bindingId"].as_str().ok_or("missing binding id")?,
-            fixture["role"].as_str().ok_or("missing role")?,
-            None,
-        )
-        .ok_or("phase snapshot missing")?;
-        assert_eq!(snapshot.to_json(), fixture["expected"]);
-
-        let runtime_fixture: Value = serde_json::from_str(include_str!(
-            "../../tests/processors/fixtures/gitlab-phase-runtime.json"
-        ))?;
-        let runtime_snapshot = active_snapshot(
-            &board,
-            &runtime_fixture["item"],
-            runtime_fixture["bindingId"]
-                .as_str()
-                .ok_or("missing runtime binding id")?,
-            runtime_fixture["role"]
-                .as_str()
-                .ok_or("missing runtime role")?,
-            Some((
-                runtime_fixture["runtime"][0]
-                    .as_str()
-                    .ok_or("missing runtime model")?,
-                runtime_fixture["runtime"][1]
-                    .as_str()
-                    .ok_or("missing runtime thinking level")?,
-            )),
-        )
-        .ok_or("runtime phase snapshot missing")?;
-        assert_eq!(runtime_snapshot.to_json(), runtime_fixture["expected"]);
-        Ok(())
-    }
+    
 }

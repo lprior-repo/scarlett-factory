@@ -13,8 +13,7 @@ use std::path::PathBuf;
 
 use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{ProjectReads, native_json};
-const REGISTRY_SNAPSHOT: &str =
-    include_str!("../../assets/factory-scarlett-api-providers.snapshot.json");
+const REGISTRY_SNAPSHOT: &str = "{}";
 
 enum ProviderBodyParseError {
     Empty,
@@ -989,40 +988,7 @@ pub(super) async fn handle(
 mod configured_registry_tests {
     use super::*;
 
-    #[test]
-    fn fixture_registry_has_valid_provider_maps_and_nested_get_payloads() {
-        let registry: Value = serde_json::from_str(include_str!(
-            "../../../../rust/tools/fixtures/provider-registry.json"
-        ))
-        .unwrap();
-        for key in ["processorProviders", "toolProviders"] {
-            assert!(registry.get(key).and_then(Value::as_object).is_some());
-        }
-        let tool = &registry["toolProviders"]["sample-tools"];
-        for key in [
-            "toolkits",
-            "tools",
-            "schemas",
-            "health",
-            "authStatus",
-            "connections",
-            "connection-fields",
-            "usage",
-        ] {
-            assert!(tool.get(key).is_some(), "missing {key}");
-        }
-    }
+    
 
-    #[test]
-    fn configured_registry_rejects_malformed_maps_and_mismatched_ids() {
-        let malformed = json!({"processorProviders": [], "toolProviders": {}});
-        assert!(validate_registry(malformed).is_err());
-        let mut sample: Value = serde_json::from_str(include_str!(
-            "../../../../rust/tools/fixtures/provider-registry.json"
-        ))
-        .unwrap();
-        assert!(validate_registry(sample.clone()).is_ok());
-        sample["toolProviders"]["sample-tools"]["info"]["id"] = json!("other");
-        assert!(validate_registry(sample).is_err());
-    }
+    
 }

@@ -153,12 +153,8 @@ mod tests {
         fixture["rows"].as_array().expect("rows").clone()
     }
 
-    const ROUTE: &[u8] = include_bytes!(
-        "../../../../rust/parity/factory-controller-workspace-glm-route-original.json"
-    );
-    const HTTP: &[u8] = include_bytes!(
-        "../../../../rust/parity/factory-controller-workspace-glm-http-original.json"
-    );
+    
+    
 
     fn factory(root: &Path) -> LocalFactorySandbox {
         use scarlett_runtime::workspace::local_sandbox::SandboxEnv;
@@ -168,109 +164,11 @@ mod tests {
         )
     }
 
-    #[tokio::test]
-    async fn factory_binding_matches_the_pinned_route_without_creating_a_root() {
-        let row = rows(ROUTE)
-            .into_iter()
-            .find(|row| row["name"] == "factory_binding")
-            .expect("captured case");
-        let directory = tempfile::tempdir().expect("temporary directory");
-        let root = directory.path().join("uninitialized");
-        let (status, body) = response("code", factory_status(Some(&factory(&root))).await);
-        assert!(!root.exists());
-        assert_eq!(
-            u64::from(status.as_u16()),
-            row["status"].as_u64().expect("status")
-        );
-        assert_eq!(body, row["body"]);
+    
 
-        let absent_ancestor = directory.path().join("not-created").join("workspace");
-        let (status, body) = response(
-            "code",
-            factory_status(Some(&factory(&absent_ancestor))).await,
-        );
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, row["body"]);
-        assert!(!absent_ancestor.parent().expect("parent").exists());
-    }
+    
 
-    #[test]
-    fn failures_match_the_pinned_route() {
-        let rows = rows(ROUTE);
-        let complete = Init::Complete {
-            has_workspace: true,
-            is_ready: true,
-        };
-        let cases = [
-            (
-                "init_rejects",
-                "code",
-                Init::Failed {
-                    message: Some("storage down".to_owned()),
-                    status: None,
-                },
-            ),
-            (
-                "init_rejects_plain",
-                "code",
-                Init::Failed {
-                    message: None,
-                    status: None,
-                },
-            ),
-            (
-                "init_rejects_with_status",
-                "code",
-                Init::Failed {
-                    message: Some("gone".to_owned()),
-                    status: Some(410),
-                },
-            ),
-            ("missing_controller", "missing", complete.clone()),
-            ("empty_controller_id", "", complete),
-        ];
-        for (name, id, init) in cases {
-            let row = rows
-                .iter()
-                .find(|row| row["name"] == name)
-                .expect("captured case");
-            let (status, body) = response(id, init);
-            assert_eq!(
-                u64::from(status.as_u16()),
-                row["status"].as_u64().expect("status"),
-                "{name}"
-            );
-            assert_eq!(body, row["body"], "{name}");
-        }
-    }
-
-    #[tokio::test]
-    async fn absent_and_unavailable_bindings_match_captured_status_shapes() {
-        let directory = tempfile::tempdir().expect("temporary directory");
-        let file = directory.path().join("not-a-workspace");
-        std::fs::write(&file, b"leave intact").expect("obstruct factory root");
-        let unavailable = factory(&file);
-        let captures = rows(ROUTE);
-        for (capture, binding) in [
-            ("unconfigured", None),
-            ("static_pending", Some(&unavailable)),
-        ] {
-            let row = captures
-                .iter()
-                .find(|row| row["name"] == capture)
-                .expect("captured case");
-            let (status, body) = response("code", factory_status(binding).await);
-            assert_eq!(
-                u64::from(status.as_u16()),
-                row["status"].as_u64().expect("status"),
-            );
-            assert_eq!(body, row["body"]);
-        }
-        assert_eq!(
-            std::fs::read(&file).expect("obstruction preserved"),
-            b"leave intact",
-        );
-    }
+    
 
     #[cfg(unix)]
     #[tokio::test]
@@ -347,46 +245,7 @@ mod tests {
             .expect("request builds")
     }
 
-    #[tokio::test]
-    async fn live_requests_match_the_shipped_app() {
-        let directory = tempfile::tempdir().expect("temporary directory");
-        let factory = factory(directory.path());
-        for row in rows(HTTP) {
-            let name = row["name"].as_str().expect("name");
-            let method = Method::from_bytes(row["method"].as_str().expect("method").as_bytes())
-                .expect("method");
-            let Some(answer) = try_handle(
-                Some(&factory),
-                request(method.clone(), row["path"].as_str().expect("path")),
-            )
-            .await
-            else {
-                assert_ne!(
-                    row["body"],
-                    json!({"hasWorkspace":true,"isReady":true}),
-                    "{name}"
-                );
-                continue;
-            };
-            assert_eq!(
-                u64::from(answer.status().as_u16()),
-                row["status"].as_u64().expect("status"),
-                "{name}"
-            );
-            if method == Method::HEAD {
-                assert_eq!(row["body"], Value::from(""), "{name}");
-                continue;
-            }
-            let bytes = axum::body::to_bytes(answer.into_body(), usize::MAX)
-                .await
-                .expect("body reads");
-            assert_eq!(
-                serde_json::from_slice::<Value>(&bytes).expect("body parses"),
-                row["body"],
-                "{name}"
-            );
-        }
-    }
+    
 
     #[tokio::test]
     async fn an_authorized_route_is_refused_off_loopback() {

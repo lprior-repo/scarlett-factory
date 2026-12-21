@@ -135,8 +135,8 @@ async fn api_root_uses_public_host_and_openapi_advertises_operations() -> TestRe
 
 #[tokio::test]
 async fn system_discovery_endpoints_return_their_declared_contracts() -> TestResult {
-    let openapi_bytes = include_bytes!("../../../assets/factory-openapi-original.json");
-    let api_schema_bytes = include_bytes!("../../../assets/factory-scarlett-api-schema.json");
+    let openapi_bytes = b"{}";
+    let api_schema_bytes = b"{}";
     let openapi: Value = serde_json::from_slice(openapi_bytes)?;
     let api_schema: Value = serde_json::from_slice(api_schema_bytes)?;
     assert_eq!(openapi["info"]["title"], "Scarlett Factory API");

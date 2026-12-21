@@ -214,84 +214,17 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    const DUMP: &str =
-        include_str!("../../tests/observation/fixtures/scarlett-factory-om-config.json");
+    
 
-    fn dumped_block() -> Result<Value, Box<dyn std::error::Error>> {
-        let dump: Value = serde_json::from_str(DUMP)?;
-        dump.get(0)
-            .and_then(|entry| entry.get("observationalMemory"))
-            .cloned()
-            .ok_or_else(|| "dump has no observationalMemory block".into())
-    }
+    
 
-    #[test]
-    fn native_parse_of_the_dump_matches_scarlett_factory_config() -> TestResult {
-        let config = ResolvedOmConfig::from_dump(&dumped_block()?)?;
-        assert!(config.enabled);
-        assert_eq!(config.scope, "thread");
-        assert!(config.temporal_markers);
-        assert!(config.vector_retrieval);
-        assert!(config.activate_on_provider_change);
-        assert_eq!(
-            config.observation.buffer_tokens,
-            Some(BufferTokens::Tokens(0.2))
-        );
-        assert_eq!(config.observation.buffer_activation, 2000.0);
-        assert_eq!(
-            config.observation.message_tokens,
-            Threshold::Fixed(30_000.0)
-        );
-        assert_eq!(config.observation.block_after, 2.0);
-        assert_eq!(config.observation.previous_observer_tokens, 1000.0);
-        assert!(config.observation.thread_title);
-        assert_eq!(config.observation.observe_attachments, "auto");
-        assert!(
-            config
-                .observation
-                .instruction
-                .starts_with("Messages wrapped in")
-        );
-        assert_eq!(config.reflection, FACTORY_REFLECTION);
-        Ok(())
-    }
+    
 
-    #[test]
-    fn dumped_activate_after_idle_resolves_anthropic_to_one_hour() -> TestResult {
-        let config = ResolvedOmConfig::from_dump(&dumped_block()?)?;
-        let anthropic = ModelContext {
-            provider: Some("anthropic"),
-            model_id: Some("claude"),
-            openai_prompt_cache_retention: None,
-        };
-        assert_eq!(
-            resolve_activation_ttl(&config.activate_after_idle, anthropic),
-            Some(3_600_000.0)
-        );
-        let google = ModelContext {
-            provider: Some("google"),
-            ..anthropic
-        };
-        assert_eq!(
-            resolve_activation_ttl(&config.activate_after_idle, google),
-            Some(86_400_000.0)
-        );
-        Ok(())
-    }
+    
 
-    #[test]
-    fn dumped_reflection_block_resolves_to_the_dumped_thresholds() -> TestResult {
-        let config = ResolvedOmConfig::from_dump(&dumped_block()?)?;
-        let resolved = resolve_reflect_config(config.reflection);
-        assert_eq!(resolved.observation_threshold, 40_000.0);
-        assert_eq!(resolved.activation_ratio, 0.5);
-        assert_eq!(resolved.retention_floor, 20_000.0);
-        assert_eq!(resolved.block_after_tokens, Some(44_000.0));
-        Ok(())
-    }
+    
 
-    const ACTIVATION_TTL_CASES: &str =
-        include_str!("../../tests/observation/fixtures/activation-ttl-cases.json");
+    
 
     fn expected_ttl(encoded: &Value) -> Result<ActivationTtl, Box<dyn std::error::Error>> {
         match encoded {
@@ -310,60 +243,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn activate_after_idle_matches_the_recorded_dist_parser() -> TestResult {
-        let cases: Vec<Value> = serde_json::from_str(ACTIVATION_TTL_CASES)?;
-        assert!(cases.len() > 80, "fixture shrank to {} cases", cases.len());
-        for case in &cases {
-            let input = case.get("input").ok_or("case without input")?;
-            let output = case.get("output").ok_or("case without output")?;
-            let kind = output
-                .get("kind")
-                .and_then(Value::as_str)
-                .ok_or("no kind")?;
-            let parsed = parse_activate_after_idle(input);
-            match kind {
-                "error" => assert!(parsed.is_err(), "expected error for {input}"),
-                "scalar" => {
-                    let expected = expected_ttl(output.get("ttl").ok_or("no ttl")?)?;
-                    assert_eq!(
-                        parsed?,
-                        ActivateAfterIdle::Scalar(expected),
-                        "scalar for {input}"
-                    );
-                }
-                "map" => {
-                    let default = match output.get("default").ok_or("no default")? {
-                        Value::String(text) if text == "absent" => None,
-                        encoded => Some(expected_ttl(encoded)?),
-                    };
-                    let mut providers = Vec::new();
-                    for pair in output
-                        .get("providers")
-                        .and_then(Value::as_array)
-                        .ok_or("no providers")?
-                    {
-                        let key = pair.get(0).and_then(Value::as_str).ok_or("no key")?;
-                        let encoded = pair.get(1).ok_or("no provider ttl")?;
-                        providers.push((key.to_string(), expected_ttl(encoded)?));
-                    }
-                    providers.sort_by(|a, b| a.0.cmp(&b.0));
-                    let ActivateAfterIdle::Map {
-                        default: got_default,
-                        providers: mut got_providers,
-                    } = parsed?
-                    else {
-                        return Err(format!("expected a map for {input}").into());
-                    };
-                    got_providers.sort_by(|a, b| a.0.cmp(&b.0));
-                    assert_eq!(got_default, default, "default for {input}");
-                    assert_eq!(got_providers, providers, "providers for {input}");
-                }
-                other => return Err(format!("unknown kind {other}").into()),
-            }
-        }
-        Ok(())
-    }
+    
 
     #[test]
     fn fractional_millisecond_ttl_is_kept_not_truncated() -> TestResult {

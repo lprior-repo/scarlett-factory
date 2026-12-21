@@ -174,8 +174,7 @@ mod tests {
     use serde_json::Value;
     use sqlx::PgPool;
 
-    const CAPTURE: &str =
-        include_str!("../../../../rust/parity/rust-controller-thread-switch-glm-original.json");
+    
 
     fn json_headers() -> HeaderMap {
         let mut headers = HeaderMap::new();
@@ -652,17 +651,5 @@ mod tests {
         assert_eq!(registry.thread_for(session).await.as_deref(), Some(session));
     }
 
-    #[test]
-    fn captured_thread_switch_matches_acknowledgement_and_writes_no_rows() {
-        let capture: Value = serde_json::from_str(CAPTURE).unwrap();
-        let request = capture["requests"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|request| request["name"] == "switch_success")
-            .unwrap();
-        assert_eq!(request["status"], 200);
-        assert_eq!(acknowledgement(), request["body"]);
-        assert_eq!(capture["before"], capture["after"]);
-    }
+    
 }

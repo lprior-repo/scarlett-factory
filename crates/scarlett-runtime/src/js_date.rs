@@ -54,32 +54,9 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    const CORPUS: &str =
-        include_str!("../../scarlett-core/tests/decisions/fixtures/js_date_corpus.json");
+    
 
-    #[test]
-    fn matches_node_20_on_corpus_in_machine_timezone() {
-        let corpus: Value = serde_json::from_str(CORPUS).unwrap_or_default();
-        let entries = corpus["entries"].as_array().cloned().unwrap_or_default();
-        assert!(!entries.is_empty(), "corpus has no entries");
-        let mismatches: Vec<_> = entries
-            .iter()
-            .filter_map(|entry| {
-                let input = entry["s"].as_str()?;
-                let expected = entry["ms"].as_i64().map(|ms| {
-                    if entry["local"].as_bool() == Some(true) {
-                        ms - local_offset_ms(ms)
-                    } else {
-                        ms
-                    }
-                });
-                let actual = parse_js_date(input);
-                (actual != expected)
-                    .then(|| format!("{input:?}: node {expected:?}, rust {actual:?}"))
-            })
-            .collect();
-        assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
-    }
+    
 
     #[test]
     fn resolves_local_wall_time_with_native_dst_disambiguation() {

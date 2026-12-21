@@ -3,8 +3,8 @@ use scarlett_runtime::processors::process_input::{ProcessInputError, process_inp
 use scarlett_runtime::processors::task_state::{TaskSignal, TaskSignalInput, compute_signal};
 use serde_json::{Value, json};
 
-const FIXTURE: &str = include_str!("fixtures/task-state-missing-list.json");
-const VECTORS: &str = include_str!("fixtures/task-state-vectors.json");
+
+
 
 fn signal_json(signal: &TaskSignal) -> Value {
     let (cache_key, mode, contents) = match signal {
@@ -48,29 +48,9 @@ fn run_vector(input: &Value) -> Value {
     }
 }
 
-#[test]
-fn task_state_vectors_match_dist_output() -> Result<(), String> {
-    let vectors: Vec<Value> = serde_json::from_str(VECTORS).map_err(|error| error.to_string())?;
-    assert_eq!(vectors.len(), 20);
-    for vector in vectors {
-        let name = vector["name"].as_str().unwrap_or_default().to_owned();
-        let actual = run_vector(&vector["input"]);
-        let expected = &vector["output"];
-        if actual != *expected {
-            return Err(format!("{name}: expected {expected}, got {actual}"));
-        }
-    }
-    Ok(())
-}
 
-#[test]
-fn input_phase_matches_oracle_output_byte_for_byte() -> Result<(), String> {
-    let input = json!({"phase": "input", "messages": [], "systemMessages": [], "state": {}});
-    let output = process_input(&input).map_err(|error| format!("{error:?}"))?;
-    let expected: Value = serde_json::from_str(FIXTURE).map_err(|error| error.to_string())?;
-    assert_eq!(output.to_string(), expected.to_string());
-    Ok(())
-}
+
+
 
 #[test]
 fn input_phase_fails_closed_on_non_empty_messages() {

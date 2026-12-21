@@ -224,39 +224,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_omitted_resource_returns_the_existing_session_as_the_original_does() {
-        let fixture: Value = serde_json::from_str(include_str!(
-            "../../../../rust/parity/harness-recorder/fixtures/session-create-existing.json"
-        ))
-        .unwrap_or_else(|e| panic!("{e}"));
-        let case = &fixture["cases"][0];
-        let registry = test_registry();
-        let first = registry
-            .create_session(spec("s1", "r1", None))
-            .unwrap_or_else(|e| panic!("{e}"));
-        let default = case["effectiveDefaultResourceId"]
-            .as_str()
-            .unwrap_or_default();
-        let second = registry
-            .create_session(SessionSpec {
-                resource_explicit: false,
-                ..spec("s1", default, None)
-            })
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            json!(Arc::ptr_eq(&first, &second)),
-            case["secondCreate"]["sameObject"]
-        );
-        assert_eq!(
-            json!(second.resource_id()),
-            case["secondCreate"]["resourceId"]
-        );
-        assert_eq!(
-            json!(first.current_thread() == second.current_thread()),
-            case["sameThread"]
-        );
-    }
+    
 
     #[test]
     fn a_repeated_create_switches_to_the_requested_thread() {

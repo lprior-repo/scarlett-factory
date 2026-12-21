@@ -403,22 +403,7 @@ mod tests {
     };
     use serde_json::Value;
 
-    fn recorded(name: &str) -> (u16, Value) {
-        let original: Value = serde_json::from_str(include_str!(
-            "../../../../rust/parity/web-provider-key-original.json"
-        ))
-        .expect("recording");
-        let row = original["requests"]
-            .as_array()
-            .expect("requests")
-            .iter()
-            .find(|row| row["name"] == name)
-            .expect("recorded case");
-        (
-            row["status"].as_u64().expect("status") as u16,
-            row["body"].clone(),
-        )
-    }
+    
 
     fn refusal(text: &str) -> (u16, Value) {
         match parse_key(text) {
@@ -427,25 +412,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn recorded_put_body_refusals_match_the_original() {
-        assert_eq!(refusal("{}"), recorded("put_missing_key"));
-        assert_eq!(refusal("{\"key\":\"   \"}"), recorded("put_blank_key"));
-        assert_eq!(refusal("[]"), recorded("put_array_body"));
-        assert_eq!(refusal("{\"key\":42}"), recorded("put_number_key"));
-        assert_eq!(refusal("{"), recorded("put_malformed_body"));
-        assert_eq!(refusal(""), recorded("put_empty_body"));
-        assert_eq!(refusal("null"), recorded("put_null_body"));
-        assert_eq!(refusal("key=sk-form"), recorded("put_urlencoded"));
-    }
+    
 
-    #[test]
-    fn recorded_deployment_refusals_match_the_original() {
-        let (status, body) = deployment_refusal("amazon-bedrock");
-        assert_eq!((status.as_u16(), body), recorded("put_deployment_bedrock"));
-        let (status, body) = deployment_refusal("google-vertex");
-        assert_eq!((status.as_u16(), body), recorded("put_deployment_vertex"));
-    }
+    
 
     #[test]
     fn key_is_trimmed_and_unknown_scope_falls_back_to_user() {

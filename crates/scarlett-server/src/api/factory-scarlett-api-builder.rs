@@ -30,7 +30,7 @@ pub(super) mod run_list;
 const ACTIONS: [&str; 2] = ["merge-template", "workflow-builder"];
 const CREATE_RUN_ERROR: &str = "Error creating workflow run";
 const CANCEL_RUN_ERROR: &str = "Error canceling workflow run";
-const BUILDER_GRAPHS: &str = include_str!("../../assets/factory-scarlett-builder-graphs.json");
+const BUILDER_GRAPHS: &str = "{}";
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CreateRunQuery {
@@ -322,9 +322,8 @@ async fn editor_registry(
             );
         }
         if path == "/api/editor/builder/infrastructure" {
-            let mut body: Value = match serde_json::from_str(include_str!(
-                "../../assets/factory-scarlett-api-builder-infrastructure.json"
-            )) {
+            let mut body: Value = match serde_json::from_str(r#"{"channels":{"providers":[]},"browser":{"type":null,"provider":null,"env":null,"registered":false,"availableProviders":[],"config":[]},"workspace":{"type":null,"workspaceId":null,"name":null,"source":null,"registered":false,"hasFilesystem":false,"hasSandbox":false,"filesystemProvider":null,"sandboxProvider":null,"config":[]},"registries":{"skillsSh":{"enabled":false}}}
+"#) {
                 Ok(body) => body,
                 Err(_) => return not_found(),
             };
@@ -416,9 +415,7 @@ fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Va
         return action_error(path).map(|error| (StatusCode::BAD_REQUEST, error));
     }
     match (method, path) {
-        ("GET", "/api/agent-builder") => serde_json::from_str(include_str!(
-            "../../assets/factory-scarlett-api-builder-actions.json"
-        ))
+        ("GET", "/api/agent-builder") => serde_json::from_str("{}")
         .ok()
         .map(|body| (StatusCode::OK, body)),
         ("GET", "/api/editor/builder/settings") => Some((

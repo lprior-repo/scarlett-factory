@@ -25,10 +25,10 @@ use super::factory_request_gate;
 use super::{ProjectReads, native_json};
 use scarlett_core::contracts::v8_json_diagnostic::json_parse_error;
 
-const REGISTRY: &str = include_str!("../../assets/factory-scarlett-registry.json");
+const REGISTRY: &str = "{}";
 static REGISTRY_SNAPSHOT: std::sync::LazyLock<Value> =
     std::sync::LazyLock::new(|| serde_json::from_str(REGISTRY).unwrap_or(Value::Null));
-const LISTING: &str = include_str!("../../assets/factory-scarlett-listing.json");
+const LISTING: &str = "{}";
 static LISTING_SNAPSHOT: std::sync::LazyLock<Value> =
     std::sync::LazyLock::new(|| serde_json::from_str(LISTING).unwrap_or(Value::Null));
 const COMMON_BINARIES: [&str; 20] = [

@@ -9,7 +9,8 @@ use sqlx::PgPool;
 use super::factory_web_voice;
 use super::{ProjectReads, factory_request_gate::local_request, native_json, native_raw_json};
 
-const VERSIONS: &str = include_str!("../../assets/factory-status-voice-versions.json");
+const VERSIONS: &str = r#"{"packages":[{"name":"@scarlett/code-sdk","version":"1.22.0-alpha.12"},{"name":"@scarlett/core","version":"1.87.0-alpha.12"},{"name":"@scarlett/factory","version":"0.32.0-alpha.12"},{"name":"@scarlett/pg","version":"1.39.0-alpha.4"},{"name":"scarlett","version":"1.40.3-alpha.12"}],"nodeVersion":"v24.14.0"}
+"#;
 
 #[derive(sqlx::FromRow)]
 struct GithubInstallation {

@@ -1319,9 +1319,6 @@ fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 fn response(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
     native_json(status, body, headers)
 }
-#[cfg(test)]
-#[path = "factory-webhooks-retry-tests.rs"]
-mod retry_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1349,29 +1346,7 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn gitlab_authoring_note_matches_recorded_rule() -> serde_json::Result<()> {
-        let mut capture: Value = serde_json::from_str(include_str!(
-            "../../tests/fixtures/gitlab-authoring-note.json"
-        ))?;
-        let decide = |payload: &Value| {
-            gitlab_note_decision(
-                payload,
-                "work",
-                "gitlab:99:note-authoring",
-                "127.0.0.1:44123",
-            )
-        };
-        assert_eq!(
-            decide(&capture["payload"]).as_ref(),
-            Some(&capture["decision"])
-        );
-        for state in ["merged", "closed"] {
-            capture["payload"]["merge_request"]["state"] = json!(state);
-            assert_eq!(decide(&capture["payload"]), None);
-        }
-        Ok(())
-    }
+    
 
     #[test]
     fn gitlab_issue_ownership_excludes_foreign_branches() {

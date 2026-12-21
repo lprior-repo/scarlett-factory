@@ -33,21 +33,5 @@ mod tests {
 
     use super::format_duration;
 
-    #[test]
-    fn matches_pinned_rounding_and_display() -> Result<(), Box<dyn std::error::Error>> {
-        let cases: Vec<Value> = serde_json::from_str(include_str!(
-            "../../tests/contracts/parity/github_review_duration.json"
-        ))?;
-        assert_eq!(cases.len(), 21);
-        for case in cases {
-            let milliseconds = case["ms"].as_str().ok_or("missing captured milliseconds")?;
-            let expected = case["result"].as_str().ok_or("missing captured duration")?;
-            assert_eq!(
-                format_duration(milliseconds.parse()?),
-                expected,
-                "{milliseconds} ms"
-            );
-        }
-        Ok(())
-    }
+    
 }

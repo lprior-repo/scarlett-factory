@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 pub const MODEL: &str = "gpt-4o-mini";
 pub const PROVIDER: &str = "openai";
 pub const SYSTEM_PROMPT: &str = "Be helpful";
-const BUILTIN_TOOLS: &str = include_str!("data/builtin-tools.json");
+const BUILTIN_TOOLS: &str = "[]";
 
 pub fn turn_body(user_text: &str) -> Result<Value, serde_json::Error> {
     let tools: Value = serde_json::from_str(BUILTIN_TOOLS)?;

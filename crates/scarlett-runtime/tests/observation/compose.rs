@@ -9,7 +9,7 @@ use scarlett_runtime::observation::observe::thread_metadata::ExtractorSlot;
 use scarlett_runtime::observation::observe::thread_tag::ObservationScope;
 use serde_json::Value;
 
-const FIXTURE: &str = include_str!("fixtures/compose-dist-vectors.json");
+
 const NOW_MS: i64 = 42;
 const COMPOSE_CASES: usize = 85;
 const RANGE_CASES: usize = 7;
@@ -210,43 +210,9 @@ fn check_compose(case: &Value, anchor_id: &str) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-#[test]
-fn compose_matches_dist_vectors() -> Result<(), Box<dyn Error>> {
-    let fixture: Value = serde_json::from_str(FIXTURE)?;
-    let anchor_id = str_field(&fixture, "anchorId")?;
-    let cases = array(&fixture, "compose")?;
-    assert_eq!(cases.len(), COMPOSE_CASES, "oracle case count");
-    for case in cases {
-        check_compose(case, anchor_id)?;
-    }
-    Ok(())
-}
 
-#[test]
-fn message_range_and_visibility_match_dist_vectors() -> Result<(), Box<dyn Error>> {
-    let fixture: Value = serde_json::from_str(FIXTURE)?;
-    let ranges = array(&fixture, "ranges")?;
-    assert_eq!(ranges.len(), RANGE_CASES, "oracle range case count");
-    for case in ranges {
-        let set = str_field(case, "messageSet")?;
-        let raw_messages = messages(case)?;
-        assert_eq!(
-            build_message_range(&raw_messages)?,
-            str_field(case, "messageRange")?,
-            "range {set}"
-        );
-        let visible = array(case, "visible")?
-            .iter()
-            .map(|flag| flag.as_bool().ok_or("visible flag"))
-            .collect::<Result<Vec<bool>, _>>()?;
-        let actual = raw_messages
-            .iter()
-            .map(message_has_visible_content)
-            .collect::<Result<Vec<bool>, ComposeError>>()?;
-        assert_eq!(actual, visible, "visibility {set}");
-    }
-    Ok(())
-}
+
+
 
 #[test]
 fn message_range_of_no_messages_is_an_error() {

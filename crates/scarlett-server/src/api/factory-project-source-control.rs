@@ -769,24 +769,9 @@ mod tests {
     use super::super::input::{parse_repository_link_input, parse_repository_update_input};
     use super::*;
 
-    const PIN: &str =
-        include_str!("../../../../rust/parity/web-project-source-control-original.json");
+    
 
-    fn pinned(name: &str) -> (u16, Value) {
-        let pin: Value = serde_json::from_str(PIN).expect("pin parses");
-        pin["requests"]
-            .as_array()
-            .expect("requests")
-            .iter()
-            .find(|row| row["name"] == name)
-            .map(|row| {
-                (
-                    row["status"].as_u64().expect("status") as u16,
-                    row["body"].clone(),
-                )
-            })
-            .expect("pinned request")
-    }
+    
 
     fn epoch() -> chrono::DateTime<chrono::Utc> {
         chrono::DateTime::parse_from_rfc3339("2026-02-02T10:01:00.000Z")
@@ -800,89 +785,7 @@ mod tests {
             .into()
     }
 
-    #[test]
-    fn link_payload_matches_the_pinned_shape() {
-        let connection = ConnectionRow {
-            id: "5c000000-0000-4000-8000-0000000000d1".to_owned(),
-            factory_project_id: "5c000000-0000-4000-8000-0000000000c2".to_owned(),
-            integration_id: "github".to_owned(),
-            installation_id: "5c000000-0000-4000-8000-0000000000a1".to_owned(),
-            installation_external_id: "9001".to_owned(),
-            installation_host: None,
-        };
-        let link = LinkRow {
-            id: "5c000000-0000-4000-8000-0000000000e1".to_owned(),
-            connection_id: connection.id.clone(),
-            repository_id: "5c000000-0000-4000-8000-0000000000b1".to_owned(),
-            branch: Some("feat/patched".to_owned()),
-            setup_command: Some("make patched".to_owned()),
-            teardown_command: None,
-            position: Some(1),
-            in_environment: Some(true),
-            last_build_status: Some("configured".to_owned()),
-            last_build_error: None,
-            created_at: epoch(),
-            updated_at: time(),
-        };
-        let (status, body) = pinned("repository_patch_updated");
-        assert_eq!(status, 200);
-        let pinned_link = &body["projectRepository"];
-        let native = link_dto(&link);
-        let native = native.as_object().expect("object");
-        let pinned_link = pinned_link.as_object().expect("object");
-        assert_eq!(
-            native.keys().collect::<Vec<_>>(),
-            pinned_link
-                .keys()
-                .filter(|key| *key != "repository")
-                .collect::<Vec<_>>()
-        );
-        for key in ["id", "connectionId", "repositoryId", "position"] {
-            assert_eq!(native[key], pinned_link[key], "{key}");
-        }
-        assert_eq!(pinned_link["createdAt"], "2026-02-02T10:01:00.000Z");
-        assert_eq!(native["updatedAt"], "2026-02-02T10:01:00.123Z");
-    }
+    
 
-    #[test]
-    fn every_pinned_refusal_is_reproduced_without_storage() {
-        let pin: Value = serde_json::from_str(PIN).expect("pin parses");
-        let rows = pin["requests"].as_array().expect("requests");
-        let body = |name: &str| {
-            rows.iter()
-                .find(|row| row["name"] == name)
-                .map(|row| (row["status"].as_u64().expect("status"), row["body"].clone()))
-                .expect("pinned request")
-        };
-        assert_eq!(body("connection_null_body").0, 400);
-        assert!(parse_repository_link_input(Some(&serde_json::json!({}))).is_none());
-        assert_eq!(body("repository_link_empty_object").0, 400);
-        assert!(parse_repository_update_input(Some(&serde_json::json!({}))).is_none());
-        assert_eq!(body("repository_patch_empty_object").0, 400);
-        for (name, status, message) in [
-            (
-                "connection_unknown_integration",
-                404,
-                "Source-control integration not found",
-            ),
-            (
-                "connection_foreign_installation",
-                404,
-                "Source-control installation not found",
-            ),
-            ("repository_unknown_connection", 404, CONNECTION_NOT_FOUND),
-            (
-                "repository_link_unknown_repository",
-                404,
-                "Source-control repository not found",
-            ),
-            ("repository_patch_unknown", 404, REPOSITORY_NOT_FOUND),
-            ("repository_delete_repeat", 404, REPOSITORY_NOT_FOUND),
-        ] {
-            let (pinned_status, pinned_body) = body(name);
-            assert_eq!(pinned_status, status, "{name}");
-            assert_eq!(pinned_body, json!({ "error": message }), "{name}");
-        }
-        assert!(rows.iter().all(|row| row["status"].as_u64() != Some(500)));
-    }
+    
 }

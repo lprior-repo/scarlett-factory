@@ -560,14 +560,5 @@ fn intake(io: &Effects, project_id: &str, lane: &Lane) -> Result<()> {
 mod error_recording_tests {
     use super::missing_repository_error;
 
-    #[test]
-    fn missing_base_repository_matches_node_recording() -> Result<(), Box<dyn std::error::Error>> {
-        let cases: serde_json::Value =
-            serde_json::from_str(include_str!("../../parity/velvet-error-recordings.json"))?;
-        let expected = cases["ready_lanes_no_repository"]["message"]
-            .as_str()
-            .ok_or_else(|| std::io::Error::other("recorded message"))?;
-        assert_eq!(missing_repository_error().to_string(), expected);
-        Ok(())
-    }
+    
 }

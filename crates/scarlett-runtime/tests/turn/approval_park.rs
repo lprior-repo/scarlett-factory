@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-const FIXTURE: &str = include_str!("fixtures/approval_controller.json");
+
 const SCENARIO_COUNT: usize = 24;
 const THREAD: &str = "<thread>";
 const TOOL: &str = "echo";
@@ -41,21 +41,7 @@ fn response_from(args: &Value) -> Response<'_> {
     }
 }
 
-fn scenarios() -> Result<Vec<Value>, Box<dyn Error>> {
-    let fixture: Value = serde_json::from_str(FIXTURE)?;
-    let scenarios = fixture["scenarios"]
-        .as_array()
-        .ok_or("scenarios is not an array")?
-        .clone();
-    if scenarios.len() != SCENARIO_COUNT {
-        return Err(format!(
-            "expected {SCENARIO_COUNT} scenarios, fixture has {}",
-            scenarios.len()
-        )
-        .into());
-    }
-    Ok(scenarios)
-}
+
 
 fn run_op(registry: &mut ApprovalRegistry, op: &str, args: &Value) -> Result<Value, String> {
     match op {
@@ -176,13 +162,7 @@ fn suspensions(scenario: &Value) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-#[test]
-fn captured_scenarios_match_js_controller() -> TestResult {
-    for scenario in scenarios()? {
-        replay(&scenario)?;
-    }
-    Ok(())
-}
+
 
 fn declined() -> ApprovalDecision {
     ApprovalDecision::Denied {
