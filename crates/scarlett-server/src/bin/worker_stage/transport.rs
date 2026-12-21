@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use tokio_util::bytes::Bytes;
-use http_body_util::{BodyExt, Empty};
+use http_body_util::{BodyExt, Full};
 use hyper::{Method, Request, Uri, header::HOST};
 use hyper_util::rt::TokioIo;
 use tokio::{net::TcpStream, task::JoinHandle, time::timeout};
@@ -22,11 +22,12 @@ use url::Url;
 
 const MAX_TLS_FILE_BYTES: u64 = 1_048_576;
 const MAX_ERROR_BODY_BYTES: usize = 4_096;
+const MAX_REQUEST_BODY_BYTES: usize = 4_096;
 const REQUEST_DEADLINE: Duration = Duration::from_secs(30);
 
 type ConnectionTask = hyper::client::conn::http1::Connection<
     TokioIo<TlsStream<TcpStream>>,
-    Empty<Bytes>,
+    Full<Bytes>,
 >;
 
 pub struct Client {
@@ -79,13 +80,17 @@ impl Client {
         })
     }
 
-    pub async fn get(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>> {
-        timeout(REQUEST_DEADLINE, self.get_inner(path, max_bytes))
+    pub async fn request(&self, method: Method, path: &str, body: Option<Vec<u8>>, max_bytes: usize) -> Result<Vec<u8>> {
+        if let Some(body) = body.as_ref() {
+            ensure!(body.len() <= MAX_REQUEST_BODY_BYTES, "gateway request body exceeds its size limit");
+            ensure!(method == Method::POST, "gateway request body requires POST");
+        }
+        timeout(REQUEST_DEADLINE, self.request_inner(method, path, body.map(Bytes::from), max_bytes))
             .await
             .context("gateway request exceeded its deadline")?
     }
 
-    async fn get_inner(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>> {
+    async fn request_inner(&self, method: Method, path: &str, body: Option<Bytes>, max_bytes: usize) -> Result<Vec<u8>> {
         let uri = checked_uri(path)?;
         let socket = TcpStream::connect((self.host.as_str(), self.port))
             .await
@@ -103,12 +108,17 @@ impl Client {
             .await
             .context("starting gateway HTTP/1 connection")?;
         let connection_task = ConnectionTaskGuard::spawn(connection);
-        let request = Request::builder()
-            .method(Method::GET)
+        let has_body = body.is_some();
+        let mut builder = Request::builder()
+            .method(method)
             .uri(uri)
             .header(HOST, self.authority.as_str())
-            .header(hyper::header::CONNECTION, "close")
-            .body(Empty::<Bytes>::new())
+            .header(hyper::header::CONNECTION, "close");
+        if has_body {
+            builder = builder.header(hyper::header::CONTENT_TYPE, "application/json");
+        }
+        let request = builder
+            .body(Full::new(body.unwrap_or_default()))
             .context("building gateway request")?;
         let response = sender.send_request(request)
             .await
@@ -118,9 +128,17 @@ impl Client {
             let _ = read_body_limited(response.into_body(), MAX_ERROR_BODY_BYTES).await;
             bail!("gateway returned HTTP {status}");
         }
-        let body = read_body_limited(response.into_body(), max_bytes).await?;
+        if has_body {
+            ensure!(status == hyper::StatusCode::OK, "gateway returned unexpected HTTP {status}");
+            let content_type = response.headers()
+                .get(hyper::header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .context("gateway response has no valid content type")?;
+            ensure!(content_type.split(';').next().is_some_and(|value| value.trim().eq_ignore_ascii_case("application/json")), "gateway response is not JSON");
+        }
+        let response_body = read_body_limited(response.into_body(), max_bytes).await?;
         connection_task.abort();
-        Ok(body)
+        Ok(response_body)
     }
 }
 

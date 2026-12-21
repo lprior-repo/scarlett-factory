@@ -18,6 +18,10 @@ use tempfile::TempDir;
 use tokio::time::sleep;
 use uuid::Uuid;
 
+#[path = "worker_gateway/renewal.rs"]
+mod renewal;
+use renewal::{assert_renewal_refused, curl_post_json, run_worker_renew};
+
 type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 
 const ARTIFACT: &[u8] = b"worker gateway immutable artifact bytes\n";
@@ -224,6 +228,7 @@ fn path(value: &Path) -> &str {
 
 struct CurlResponse {
     status: String,
+    content_type: String,
     body: Vec<u8>,
     success: bool,
 }
@@ -241,15 +246,21 @@ fn curl(base: &str, route: &str, ca: &Path, identity: Option<(&Path, &Path)>, he
     }
     let result = command
         .arg("--output").arg(output.path())
-        .arg("--write-out").arg("%{http_code}")
+        .arg("--write-out").arg("%{http_code}\\n%{content_type}")
         .arg(format!("{base}{route}"))
         .output()?;
+    let response_metadata = String::from_utf8_lossy(&result.stdout);
+    let (status, content_type) = response_metadata
+        .split_once('\n')
+        .ok_or_else(|| io::Error::other("curl omitted HTTP response metadata"))?;
     Ok(CurlResponse {
-        status: String::from_utf8_lossy(&result.stdout).trim().to_owned(),
+        status: status.trim().to_owned(),
+        content_type: content_type.trim().to_owned(),
         body: fs::read(output.path())?,
         success: result.status.success(),
     })
 }
+
 
 fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
@@ -339,7 +350,7 @@ async fn worker_gateway_requires_verified_identity_and_live_fenced_reservation()
                 model_tier: ModelTier::Auto,
                 resources: ResourceCharge::ZERO,
                 reserved_slots: 1,
-                lease_ms: 60_000,
+                lease_ms: 600_000,
             },
         )
         .await?
@@ -394,6 +405,40 @@ async fn worker_gateway_requires_verified_identity_and_live_fenced_reservation()
         })])?;
         let gateway = Gateway::start(&database_url, &manifest, &artifact_root, &files).await?;
         let identity = Some((files.worker_cert.as_path(), files.worker_key.as_path()));
+        let opt_out_request = serde_json::to_vec(&serde_json::json!({
+            "worker_id": worker_id,
+            "work_id": work_id,
+            "repo_id": repo_id,
+            "reservation_id": reservation_id,
+            "generation": reservation.fence.generation,
+            "provider_run_id": "provider-run-gateway",
+        }))?;
+        assert_http_refused(curl_post_json(
+            &gateway.url,
+            "/v1/lease/renew",
+            &files.ca,
+            identity,
+            &opt_out_request,
+        )?);
+        assert_renewal_refused(run_worker_renew(
+            &gateway,
+            &files,
+            &files.worker_cert,
+            &files.worker_key,
+            &worker_id,
+            &work_id,
+            &repo_id,
+            &reservation.fence.reservation_id,
+            reservation.fence.generation,
+            "provider-run-gateway",
+        )?);
+        let opt_out_expiry: i64 = sqlx::query_scalar(
+            "SELECT lease_expires_at_ms FROM public.scarlett_fleet_reservations WHERE reservation_id = $1",
+        )
+        .bind(&reservation_id)
+        .fetch_one(&database.pool)
+        .await?;
+        assert_eq!(opt_out_expiry, reservation.lease_expires_at_ms);
 
         let grant = curl(&gateway.url, "/v1/grant", &files.ca, identity, &[])?;
         assert_eq!(grant.status, "200");
@@ -432,6 +477,20 @@ async fn worker_gateway_requires_verified_identity_and_live_fenced_reservation()
         )?;
         assert!(staged.status.success(), "worker-stage failed: {}", String::from_utf8_lossy(&staged.stderr));
         assert_eq!(fs::read(&staged_path)?, ARTIFACT);
+
+        let renewal_context = renewal::exercise(
+            &database,
+            &database_url,
+            &manifest,
+            &artifact_root,
+            &files,
+            &worker_id,
+            &work_id,
+            &repo_id,
+            &reservation_id,
+            reservation.fence.generation,
+        )
+        .await?;
 
         let clobber_path = stage_root.path().join("existing.bin");
         fs::write(&clobber_path, b"keep existing bytes")?;
@@ -620,6 +679,26 @@ async fn worker_gateway_requires_verified_identity_and_live_fenced_reservation()
             .await?;
         assert_http_status(curl(&gateway.url, "/v1/grant", &files.ca, identity, &[])?, "503");
         assert_http_status(curl(&gateway.url, &format!("/v1/artifacts/{artifact_digest}"), &files.ca, identity, &[])?, "503");
+        let renewal_identity = Some((files.worker_cert.as_path(), files.worker_key.as_path()));
+        assert_http_status(curl_post_json(
+            &renewal_context.gateway.url,
+            "/v1/lease/renew",
+            &files.ca,
+            renewal_identity,
+            &renewal_context.valid_request,
+        )?, "503");
+        assert_renewal_refused(run_worker_renew(
+            &renewal_context.gateway,
+            &files,
+            &files.worker_cert,
+            &files.worker_key,
+            &worker_id,
+            &work_id,
+            &repo_id,
+            &reservation_id,
+            reservation.fence.generation,
+            "provider-run-gateway",
+        )?);
         Ok(())
     }
     .await;

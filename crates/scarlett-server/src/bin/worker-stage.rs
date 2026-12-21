@@ -166,20 +166,20 @@ async fn run() -> Result<()> {
         .context("creating authenticated gateway client")?;
     let initial = parse_grant(
         &client
-            .get("/v1/grant", MAX_GRANT_BYTES)
+            .request(hyper::Method::GET, "/v1/grant", None, MAX_GRANT_BYTES)
             .await
             .context("requesting initial worker grant")?,
     )?;
     identity.authorize(&initial, &digest)?;
     let artifact_path = format!("/v1/artifacts/{digest}");
     let bytes = client
-        .get(&artifact_path, MAX_ARTIFACT_BYTES)
+        .request(hyper::Method::GET, &artifact_path, None, MAX_ARTIFACT_BYTES)
         .await
         .context("requesting artifact")?;
     let staged = StagedArtifact::prepare(&output, &identity, &initial, &digest, &bytes)?;
     let current = parse_grant(
         &client
-            .get("/v1/grant", MAX_GRANT_BYTES)
+            .request(hyper::Method::GET, "/v1/grant", None, MAX_GRANT_BYTES)
             .await
             .context("rechecking worker grant before publishing")?,
     )?;

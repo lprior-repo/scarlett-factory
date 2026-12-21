@@ -4,10 +4,10 @@ use anyhow::Context;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use http_body_util::BodyExt;
 use axum::{
-    extract::{Extension, Path, State},
+    extract::{DefaultBodyLimit, Extension, Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -15,8 +15,16 @@ use sqlx::{PgPool, Row};
 
 const MAX_MANIFEST_BYTES: usize = 1_048_576;
 const MAX_MANIFEST_ENTRIES: usize = 4096;
+const MAX_RENEW_BODY_BYTES: usize = 4096;
 const MAX_ARTIFACTS_PER_ENTRY: usize = 4096;
 const MAX_ARTIFACT_BINDING_BYTES: usize = b"SCARLETT-CALLER-SCOPE-V1:".len() + 4 + (2 * 256) + 64;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Renewal {
+    provider_run_id: String,
+    not_after_ms: i64,
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,8 +38,31 @@ struct ManifestEntry {
     repo_id: String,
     artifacts: Vec<String>,
     artifact_binding: String,
+    #[serde(default)]
+    renewal: Option<Renewal>,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RenewalRequest {
+    worker_id: String,
+    work_id: String,
+    repo_id: String,
+    reservation_id: String,
+    generation: i64,
+    provider_run_id: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct RenewalResponse {
+    lease_expires_at_ms: i64,
+}
+
+struct RenewalAuthorization<'a> {
+    fence: scarlett_runtime::pg::fleet::ReservationFence,
+    provider_run_id: &'a str,
+    not_after_ms: i64,
+}
 #[derive(Clone, Debug, Serialize)]
 struct Grant {
     worker_id: String,
@@ -70,6 +101,10 @@ pub fn router(pool: PgPool, manifest: &[u8], artifact_root: PathBuf) -> anyhow::
     Ok(Router::new()
         .route("/v1/grant", get(grant))
         .route("/v1/artifacts/{digest}", get(artifact))
+        .route(
+            "/v1/lease/renew",
+            post(renew).layer(DefaultBodyLimit::max(MAX_RENEW_BODY_BYTES)),
+        )
         .with_state(GatewayState {
             pool,
             manifest: Arc::new(entries),
@@ -103,6 +138,23 @@ fn parse_manifest(bytes: &[u8]) -> anyhow::Result<Vec<ManifestEntry>> {
             STANDARD.decode(&entry.artifact_binding).is_ok_and(|binding| !binding.is_empty() && binding.len() <= MAX_ARTIFACT_BINDING_BYTES),
             "manifest artifact binding is not bounded standard base64"
         );
+        if let Some(renewal) = &entry.renewal {
+            anyhow::ensure!(
+                [
+                    entry.worker_id.as_str(),
+                    entry.reservation_id.as_str(),
+                    entry.owner_id.as_str(),
+                    entry.work_id.as_str(),
+                    entry.repo_id.as_str(),
+                    renewal.provider_run_id.as_str(),
+                ]
+                .iter()
+                .all(|value| valid_fleet_identity(value))
+                    && entry.generation > 0
+                    && renewal.not_after_ms > 0,
+                "manifest renewal configuration has an invalid field"
+            );
+        }
         anyhow::ensure!(
             entry.artifacts.len() <= MAX_ARTIFACTS_PER_ENTRY,
             "manifest entry has too many artifacts"
@@ -121,6 +173,14 @@ fn parse_manifest(bytes: &[u8]) -> anyhow::Result<Vec<ManifestEntry>> {
 
 fn valid_id(value: &str) -> bool {
     !value.is_empty() && value.len() <= 256 && value.bytes().all(|byte| !byte.is_ascii_control())
+}
+
+fn valid_fleet_identity(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 512
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
 }
 
 fn valid_digest(value: &str) -> bool {
@@ -194,6 +254,72 @@ async fn grant(
     }
 }
 
+fn authorize_renewal<'a>(
+    entry: &'a ManifestEntry,
+    request: &RenewalRequest,
+) -> Option<RenewalAuthorization<'a>> {
+    if request.worker_id != entry.worker_id
+        || request.work_id != entry.work_id
+        || request.repo_id != entry.repo_id
+        || request.reservation_id != entry.reservation_id
+        || request.generation != entry.generation
+    {
+        return None;
+    }
+    let renewal = entry.renewal.as_ref()?;
+    if request.provider_run_id != renewal.provider_run_id {
+        return None;
+    }
+    Some(RenewalAuthorization {
+        fence: scarlett_runtime::pg::fleet::ReservationFence {
+            reservation_id: entry.reservation_id.clone(),
+            generation: entry.generation,
+            owner_id: entry.owner_id.clone(),
+            work_id: entry.work_id.clone(),
+            repo_id: entry.repo_id.clone(),
+            worker_id: Some(entry.worker_id.clone()),
+        },
+        provider_run_id: &renewal.provider_run_id,
+        not_after_ms: renewal.not_after_ms,
+    })
+}
+
+async fn renew(
+    State(state): State<GatewayState>,
+    Extension(certificate): Extension<String>,
+    Json(request): Json<RenewalRequest>,
+) -> Response {
+    let Some(entry) = entry_for(&state.manifest, &certificate) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !valid_fleet_identity(&request.worker_id)
+        || !valid_fleet_identity(&request.work_id)
+        || !valid_fleet_identity(&request.repo_id)
+        || !valid_fleet_identity(&request.reservation_id)
+        || !valid_fleet_identity(&request.provider_run_id)
+        || request.generation < 1
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Some(authorization) = authorize_renewal(entry, &request) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match scarlett_runtime::pg::fleet::renew_worker_lease(
+        &state.pool,
+        "public",
+        &authorization.fence,
+        authorization.provider_run_id,
+        authorization.not_after_ms,
+    )
+    .await
+    {
+        Ok(Some(lease_expires_at_ms)) => {
+            Json(RenewalResponse { lease_expires_at_ms }).into_response()
+        }
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
 async fn artifact(
     State(state): State<GatewayState>,
     Extension(certificate): Extension<String>,
@@ -272,6 +398,26 @@ mod tests {
         })
     }
 
+    fn renewal_entry() -> ManifestEntry {
+        let mut value = valid_entry();
+        value["renewal"] = serde_json::json!({
+            "provider_run_id": "provider-run-1",
+            "not_after_ms": 1_900_000_000_000_i64
+        });
+        serde_json::from_value(value).expect("valid renewal entry")
+    }
+
+    fn renewal_request() -> RenewalRequest {
+        RenewalRequest {
+            worker_id: "worker-1".to_owned(),
+            work_id: "work-1".to_owned(),
+            repo_id: "repo-1".to_owned(),
+            reservation_id: "reservation-1".to_owned(),
+            generation: 3,
+            provider_run_id: "provider-run-1".to_owned(),
+        }
+    }
+
     fn test_binding(owner: &str, repo: &str) -> Vec<u8> {
         let key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
             .expect("test key");
@@ -300,6 +446,93 @@ mod tests {
         store
             .authorize_signed_binding(&test_binding(owner, repo))
             .expect("test artifact access")
+    }
+
+    #[test]
+    fn renewal_contract_accepts_opt_in_and_rejects_unknown_or_malformed_fields() {
+        let mut opted_in = valid_entry();
+        opted_in["renewal"] = serde_json::json!({
+            "provider_run_id": "provider-run-1",
+            "not_after_ms": 1_900_000_000_000_i64
+        });
+        let encoded = serde_json::to_vec(&vec![opted_in]).expect("serialize manifest");
+        assert_eq!(parse_manifest(&encoded).expect("valid renewal manifest").len(), 1);
+
+        let mut request = serde_json::json!({
+            "worker_id": "worker-1",
+            "work_id": "work-1",
+            "repo_id": "repo-1",
+            "reservation_id": "reservation-1",
+            "generation": 3,
+            "provider_run_id": "provider-run-1"
+        });
+        request["unexpected"] = true.into();
+        assert!(serde_json::from_value::<RenewalRequest>(request).is_err());
+
+        let request = serde_json::json!({
+            "worker_id": "worker-1",
+            "work_id": "work-1",
+            "repo_id": "repo-1",
+            "reservation_id": "reservation-1",
+            "generation": 3
+        });
+        assert!(serde_json::from_value::<RenewalRequest>(request).is_err());
+
+        let mut entry = valid_entry();
+        entry["renewal"] = serde_json::json!({
+            "provider_run_id": "provider run",
+            "not_after_ms": 1_900_000_000_000_i64
+        });
+        assert!(parse_manifest(&serde_json::to_vec(&vec![entry]).expect("serialize manifest")).is_err());
+
+        let mut entry = valid_entry();
+        entry["renewal"] = serde_json::json!({
+            "provider_run_id": "provider-run-1",
+            "not_after_ms": 0
+        });
+        assert!(parse_manifest(&serde_json::to_vec(&vec![entry]).expect("serialize manifest")).is_err());
+
+        let mut entry = valid_entry();
+        entry["renewal"] = serde_json::json!({
+            "provider_run_id": "provider-run-1",
+            "not_after_ms": 1_900_000_000_000_i64,
+            "unexpected": true
+        });
+        assert!(parse_manifest(&serde_json::to_vec(&vec![entry]).expect("serialize manifest")).is_err());
+    }
+
+    #[test]
+    fn renewal_requires_opt_in_and_exact_manifest_identity() {
+        let entry = renewal_entry();
+        let authorized = authorize_renewal(&entry, &renewal_request()).expect("renewal authorized");
+        assert_eq!(authorized.fence.reservation_id, "reservation-1");
+        assert_eq!(authorized.fence.owner_id, "owner-1");
+        assert_eq!(authorized.fence.worker_id.as_deref(), Some("worker-1"));
+        assert_eq!(authorized.provider_run_id, "provider-run-1");
+        assert_eq!(authorized.not_after_ms, 1_900_000_000_000);
+
+        let mut request = renewal_request();
+        request.worker_id = "other-worker".to_owned();
+        assert!(authorize_renewal(&entry, &request).is_none());
+        let mut request = renewal_request();
+        request.work_id = "other-work".to_owned();
+        assert!(authorize_renewal(&entry, &request).is_none());
+        let mut request = renewal_request();
+        request.repo_id = "other-repo".to_owned();
+        assert!(authorize_renewal(&entry, &request).is_none());
+        let mut request = renewal_request();
+        request.reservation_id = "other-reservation".to_owned();
+        assert!(authorize_renewal(&entry, &request).is_none());
+        let mut request = renewal_request();
+        request.generation += 1;
+        assert!(authorize_renewal(&entry, &request).is_none());
+        let mut request = renewal_request();
+        request.provider_run_id = "other-run".to_owned();
+        assert!(authorize_renewal(&entry, &request).is_none());
+
+        let mut entry_without_renewal = entry;
+        entry_without_renewal.renewal = None;
+        assert!(authorize_renewal(&entry_without_renewal, &renewal_request()).is_none());
     }
 
     #[test]
