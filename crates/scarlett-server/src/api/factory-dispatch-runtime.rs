@@ -332,7 +332,13 @@ fn metered_end(meter: &TurnMeter, failed: bool) -> RunEnd<'_> {
     }
 }
 
-fn defer_kickoff() -> PendingStartDisposition {
+fn defer_kickoff(record: &PendingStart, reason: &'static str) -> PendingStartDisposition {
+    tracing::warn!(
+        pending_start_id = %record.id,
+        attempts = record.attempts,
+        reason,
+        "Factory kickoff deferred"
+    );
     PendingStartDisposition::Defer {
         available_at_ms: SystemClock::now_ms().saturating_add(5_000),
     }
@@ -375,9 +381,9 @@ impl Effects {
             }
             Err(FinishError::Store(error)) => {
                 tracing::warn!(%error, kickoff = id, "Could not finish audited kickoff");
-                defer_kickoff()
+                defer_kickoff(attempt.record, "kickoff_finish_store")
             }
-            Err(FinishError::Contended) => defer_kickoff(),
+            Err(FinishError::Contended) => defer_kickoff(attempt.record, "kickoff_finish_contended"),
         }
     }
 
@@ -436,9 +442,11 @@ impl Effects {
             .await
         {
             Ok(()) => {}
-            Err(super::factory_scarlett_api_agent_controller::TurnReadinessError::ModelUnavailable)
-            | Err(super::factory_scarlett_api_agent_controller::TurnReadinessError::CredentialUnavailable) => {
-                return Ok(defer_kickoff());
+            Err(super::factory_scarlett_api_agent_controller::TurnReadinessError::ModelUnavailable) => {
+                return Ok(defer_kickoff(record, "model_unavailable"));
+            }
+            Err(super::factory_scarlett_api_agent_controller::TurnReadinessError::CredentialUnavailable) => {
+                return Ok(defer_kickoff(record, "credential_unavailable"));
             }
             Err(super::factory_scarlett_api_agent_controller::TurnReadinessError::MissingFleetRoute) => {
                 return Err(StartError::failed(
@@ -473,12 +481,16 @@ impl Effects {
                 super::factory_scarlett_api_agent_controller::FleetPreflightError::PressureDeferred {
                     available_at_ms,
                 },
-            )) => return Ok(PendingStartDisposition::Defer { available_at_ms }),
+            )) => {
+                tracing::warn!(pending_start_id = %record.id, reason = "fleet_pressure", "Factory kickoff deferred");
+                return Ok(PendingStartDisposition::Defer { available_at_ms });
+            }
             Err(error) => return Err(StartError::unknown(error.to_string())),
         };
         let opened = Arc::new(Notify::new());
         let (admission, kickoff) = match admission {
             FleetAdmission::Deferred { available_at_ms } => {
+                tracing::warn!(pending_start_id = %record.id, reason = "fleet_admission_deferred", "Factory kickoff deferred");
                 return Ok(PendingStartDisposition::Defer { available_at_ms });
             }
             FleetAdmission::Reserved { plan, turn } => {
@@ -516,7 +528,7 @@ impl Effects {
             }
             FleetAdmission::Unconfigured => {
                 if let Err(error) = attempt.open(pool, &run, now).await {
-                    return settlement_failure(error);
+                    return settlement_failure(attempt.record, error);
                 }
                 opened.notify_one();
                 self.changed(&record.factory_project_id);
@@ -568,11 +580,20 @@ impl Effects {
         };
         let (meter, result) = match turn_result {
             Ok(result) => result,
-            Err(FleetPrepareError::Kickoff(error)) => return settlement_failure(error),
-            Err(FleetPrepareError::Setup(error)) if error.retryable() => {
-                return Ok(defer_kickoff());
+            Err(FleetPrepareError::Kickoff(error)) => return settlement_failure(attempt.record, error),
+            Err(FleetPrepareError::Setup(super::factory_scarlett_api_agent_controller::TurnStartError::Storage(_))) => {
+                return Ok(defer_kickoff(attempt.record, "setup_storage_failure"));
+            }
+            Err(FleetPrepareError::Setup(super::factory_scarlett_api_agent_controller::TurnStartError::Conflict(_))) => {
+                return Ok(defer_kickoff(attempt.record, "setup_run_conflict"));
             }
             Err(FleetPrepareError::Setup(_)) => {
+                tracing::warn!(
+                    pending_start_id = %attempt.record.id,
+                    attempts = attempt.record.attempts,
+                    reason = "nonretryable_setup_failure",
+                    "Factory kickoff dispatch rejected"
+                );
                 return Err(StartError::failed(
                     FailureCode::RunConfigurationInvalid,
                     "controller turn configuration unavailable",
@@ -581,20 +602,22 @@ impl Effects {
             Err(FleetPrepareError::Provider(disposition)) => (TurnMeter::default(), disposition),
             Err(FleetPrepareError::Workspace(error)) => {
                 tracing::warn!(%error, kickoff = %run.kickoff_id, "Could not prepare fleet workspace");
-                return Ok(defer_kickoff());
+                return Ok(defer_kickoff(attempt.record, "workspace_prepare_failure"));
             }
             Err(FleetPrepareError::Ledger(error)) => {
                 tracing::warn!(%error, kickoff = %run.kickoff_id, "Fleet turn execution failed");
-                return Ok(defer_kickoff());
+                return Ok(defer_kickoff(attempt.record, "fleet_ledger_failure"));
             }
         };
         if let TurnDisposition::Deferred { available_at_ms } = &result {
+            tracing::warn!(pending_start_id = %attempt.record.id, reason = "turn_deferred", "Factory kickoff deferred");
             return Ok(PendingStartDisposition::Defer { available_at_ms: *available_at_ms });
         }
         let at = SystemClock::now_ms();
         let end = match result {
             TurnDisposition::Complete => metered_end(&meter, false),
             TurnDisposition::Deferred { available_at_ms } => {
+                tracing::warn!(pending_start_id = %attempt.record.id, reason = "turn_deferred", "Factory kickoff deferred");
                 return Ok(PendingStartDisposition::Defer { available_at_ms });
             }
             TurnDisposition::Failed(_) | TurnDisposition::Cancelled => {
@@ -606,24 +629,25 @@ impl Effects {
                 return match self.resume_kickoff(attempt).await {
                     Ok(Recovery::Settled) => Ok(PendingStartDisposition::Settled),
                     Ok(_) => Err(StartError::unknown("Unexpected kickoff reconciliation")),
-                    Err(error) => settlement_failure(error),
+                    Err(error) => settlement_failure(attempt.record, error),
                 };
             }
         };
         if let Err(error) = persist_kickoff_completion(attempt, pool, run, at, &end, &meter).await {
-            return settlement_failure(error);
+            return settlement_failure(attempt.record, error);
         }
         match self.resume_kickoff(attempt).await {
             Ok(Recovery::Complete(id)) => Ok(self.finish_kickoff(attempt, &id).await),
             Ok(Recovery::LegacyComplete) => Ok(PendingStartDisposition::Complete),
             Ok(Recovery::Settled) => Ok(PendingStartDisposition::Settled),
             Ok(Recovery::Start) => Err(StartError::unknown("Kickoff receipt not found")),
-            Err(error) => settlement_failure(error),
+            Err(error) => settlement_failure(attempt.record, error),
         }
     }
 }
 
 fn settlement_failure(
+    record: &PendingStart,
     error: kickoff_settlement::Error,
 ) -> Result<PendingStartDisposition, StartError> {
     match error {
@@ -633,7 +657,7 @@ fn settlement_failure(
         | kickoff_settlement::Error::Runs(_)
         | kickoff_settlement::Error::Audit(scarlett_runtime::events::EventError::Store(_)) => {
             tracing::warn!(%error, "Could not settle audited kickoff");
-            Ok(defer_kickoff())
+            Ok(defer_kickoff(record, "kickoff_settlement_failure"))
         }
         error => Err(storage_error(error)),
     }
@@ -649,6 +673,42 @@ impl PendingHandler for Effects {
         record: PendingStart,
         owner: &str,
     ) -> Result<PendingStartDisposition, StartError> {
+        let pending_start_id = record.id.clone();
+        let attempts = record.attempts;
+        let result = self.run_pending(record, owner).await;
+        if let Err(error) = &result {
+            match error {
+                StartError::Failed { code, .. } => tracing::warn!(
+                    pending_start_id = %pending_start_id,
+                    attempts,
+                    failure_code = ?code,
+                    reason = "handler_failed",
+                    "Factory pending-start dispatch failed"
+                ),
+                StartError::Unknown(_) => tracing::warn!(
+                    pending_start_id = %pending_start_id,
+                    attempts,
+                    reason = "handler_unknown_failure",
+                    "Factory pending-start dispatch failed"
+                ),
+                StartError::Stopped => tracing::debug!(
+                    pending_start_id = %pending_start_id,
+                    attempts,
+                    reason = "handler_stopped",
+                    "Factory pending-start dispatch stopped"
+                ),
+            }
+        }
+        result
+    }
+}
+
+impl Effects {
+    async fn run_pending(
+        &self,
+        record: PendingStart,
+        owner: &str,
+    ) -> Result<PendingStartDisposition, StartError> {
         let attempt = Attempt {
             record: &record,
             owner,
@@ -658,7 +718,7 @@ impl PendingHandler for Effects {
             Ok(Recovery::LegacyComplete) => return Ok(PendingStartDisposition::Complete),
             Ok(Recovery::Settled) => return Ok(PendingStartDisposition::Settled),
             Ok(Recovery::Start) => {}
-            Err(error) => return settlement_failure(error),
+            Err(error) => return settlement_failure(&record, error),
         }
         let message = record
             .message
