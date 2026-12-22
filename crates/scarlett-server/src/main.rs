@@ -576,16 +576,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     };
     eprintln!("public schema startup: {schema_outcome:?}");
-    let altered = fresh_schema::reconcile_scarlett_tables(&pool).await?;
+    let ddl = fresh_schema::startup_ddl_pool(&pool).await?;
+    let altered = fresh_schema::reconcile_scarlett_tables(&ddl).await?;
     eprintln!("reconciled {altered} existing scarlett table(s) to expected columns");
-    boot::initialize(&pool)
+    boot::initialize(&ddl)
         .await
         .map_err(std::io::Error::other)?;
     let mcp_configuration = units::mcp_metadata::discover();
     let fleet_config = scarlett_runtime::fleet_config::FleetConfig::load_from_env()?
         .map(Arc::new);
-    units::observability_store::ensure_schema(&pool).await?;
-    match scarlett_runtime::events::ensure_schema(&pool).await {
+    units::observability_store::ensure_schema(&ddl).await?;
+    match scarlett_runtime::events::ensure_schema(&ddl).await {
         Ok(installed) => eprintln!("scarlett outcome events: {installed:?}"),
         Err(error) => {
             return Err(
@@ -595,7 +596,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     validate_fleet_catalog(&pool, fleet_config.as_deref()).await?;
     if let Some(config) = fleet_config.as_ref() {
-        scarlett_runtime::pg::fleet::ensure_fleet_schema_in(&pool, "public", config.policy())
+        scarlett_runtime::pg::fleet::ensure_fleet_schema_in(&ddl, "public", config.policy())
             .await
             .map_err(|error| {
                 let detail = match error {
@@ -607,6 +608,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 std::io::Error::other(format!("Fleet startup failed: {detail}"))
             })?;
     }
+    ddl.close().await;
     drop(connection);
     let vector_store = match units::factory_scarlett_api_vector_pg::VectorPgConfig::from_env(
         launch_environment::var,
