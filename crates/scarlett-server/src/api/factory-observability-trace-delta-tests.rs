@@ -192,7 +192,7 @@ async fn mounted_trace_pages_and_delta_preserve_canonical_stored_tags() -> Resul
             json!({"fixture":"array-known-data"}),
         ),
     ];
-    for (trace_id, span_id, expected_tags, expected_metadata) in expected {
+    for &(trace_id, span_id, ref expected_tags, ref expected_metadata) in &expected {
         let (status, page) = get_json(
             &router,
             &format!("{TRACES}?resourceId=svg1n03-resource&traceId={trace_id}&perPage=20"),
@@ -205,27 +205,27 @@ async fn mounted_trace_pages_and_delta_preserve_canonical_stored_tags() -> Resul
         assert_eq!(spans[0]["traceId"], json!(trace_id));
         assert_eq!(spans[0]["spanId"], json!(span_id));
         assert_eq!(spans[0]["resourceId"], json!("svg1n03-resource"));
-        assert_eq!(&spans[0]["metadata"], &expected_metadata);
-        assert_eq!(&spans[0]["tags"], &expected_tags);
+        assert_eq!(&spans[0]["metadata"], expected_metadata);
+        assert_eq!(&spans[0]["tags"], expected_tags);
     }
 
     let delta = get_delta(&router, &format!("mode=delta&after={baseline}")).await?;
     let spans = delta["spans"].as_array().ok_or("delta spans missing")?;
     assert_eq!(spans.len(), expected.len());
-    for (trace_id, span_id, tags, metadata) in expected {
+    for &(trace_id, span_id, ref tags, ref metadata) in &expected {
         let span = spans
             .iter()
             .find(|span| span["spanId"] == json!(span_id))
             .ok_or("expected delta span missing")?;
         assert_eq!(span["traceId"], json!(trace_id));
-        assert_eq!(&span["tags"], &tags);
-        assert_eq!(&span["metadata"], &metadata);
+        assert_eq!(&span["tags"], tags);
+        assert_eq!(&span["metadata"], metadata);
         assert_eq!(span["resourceId"], json!("svg1n03-resource"));
     }
 
     let stored_tags: Vec<(String, Value)> = sqlx::query_as(
         r#"SELECT "spanId", "tags" FROM scarlett_ai_spans
-           WHERE "traceId" IN ('svg1n03-trace-a','svg1n03-trace-legacy')
+           WHERE "traceId" IN ('svg1n03-trace-a','svg1n03-trace-array')
            ORDER BY "spanId""#,
     )
     .fetch_all(&fx.pool)
