@@ -1,0 +1,363 @@
+use crate::contracts::factory_dispatch_errors::{FailureCode, is_terminal_failure};
+
+mod placement;
+pub use placement::{
+    HostCapacity, HostCandidate, HostLocalityHint, HostPlacement, PlacementError,
+    PlacementRequirements, MAX_HOST_CANDIDATES, select_host,
+};
+
+pub const LEASE_MS: i64 = 30_000;
+pub const POLL_MS: i64 = 1_000;
+pub const IDLE_RECHECK_MS: i64 = 3_600_000;
+pub const BATCH_SIZE: usize = 10;
+pub const DEFAULT_MAX_IN_FLIGHT: usize = 10;
+pub const MAX_INTERACTIVE_IN_FLIGHT: usize = 2;
+pub const BOOKKEEPING_MAX_IN_FLIGHT: usize = 4;
+pub const POSTPONE_MS: i64 = 10_000;
+
+pub fn max_in_flight(requested: Option<f64>) -> usize {
+    match requested {
+        Some(value) if value.is_finite() && value > 0.0 => value.floor() as usize,
+        _ => DEFAULT_MAX_IN_FLIGHT,
+    }
+}
+
+pub fn max_interactive_in_flight(requested: Option<f64>) -> usize {
+    match requested {
+        Some(value) if value.is_finite() && value >= 0.0 => value.floor() as usize,
+        _ => MAX_INTERACTIVE_IN_FLIGHT,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DispatchLimits {
+    pub max_in_flight: usize,
+    pub max_interactive_in_flight: usize,
+}
+
+impl Default for DispatchLimits {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+impl DispatchLimits {
+    pub const DEFAULT: Self = Self {
+        max_in_flight: DEFAULT_MAX_IN_FLIGHT,
+        max_interactive_in_flight: MAX_INTERACTIVE_IN_FLIGHT,
+    };
+
+    pub fn new(
+        requested_max_in_flight: Option<f64>,
+        requested_max_interactive_in_flight: Option<f64>,
+    ) -> Self {
+        Self {
+            max_in_flight: max_in_flight(requested_max_in_flight),
+            max_interactive_in_flight: max_interactive_in_flight(
+                requested_max_interactive_in_flight,
+            ),
+        }
+    }
+}
+
+pub fn is_run_bearing(decision_type: &str) -> bool {
+    matches!(
+        decision_type,
+        "invokeSkill" | "sendMessage" | "signalActivity"
+    )
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionProvenance {
+    pub github_actor: bool,
+    pub human: bool,
+    pub trusted: bool,
+    pub factory_authored: bool,
+    pub root_event: bool,
+}
+
+pub fn is_interactive(
+    decision_type: &str,
+    idle_behavior: Option<&str>,
+    provenance: &DecisionProvenance,
+) -> bool {
+    matches!(decision_type, "sendMessage" | "signalActivity")
+        && idle_behavior != Some("persist")
+        && provenance.root_event
+        && provenance.github_actor
+        && provenance.human
+        && provenance.trusted
+        && !provenance.factory_authored
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecisionLane {
+    Interactive,
+    Automated,
+    Bookkeeping,
+}
+
+pub fn decision_lane(
+    decision_type: &str,
+    idle_behavior: Option<&str>,
+    provenance: &DecisionProvenance,
+) -> DecisionLane {
+    if !is_run_bearing(decision_type) {
+        DecisionLane::Bookkeeping
+    } else if is_interactive(decision_type, idle_behavior, provenance) {
+        DecisionLane::Interactive
+    } else {
+        DecisionLane::Automated
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SlotsInUse {
+    pub run: usize,
+    pub interactive: usize,
+    pub bookkeeping: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClaimPlan {
+    pub pending_starts: Option<usize>,
+    pub interactive: Option<usize>,
+    pub interactive_reserve: usize,
+    pub automated: Option<usize>,
+    pub bookkeeping: Option<usize>,
+}
+
+pub fn plan_claims_with_limits(in_use: SlotsInUse, limits: DispatchLimits) -> ClaimPlan {
+    crate::contracts::factory_dispatch_cycle::Cycle::with_limits(in_use, limits).plan()
+}
+
+pub fn next_cycle_delay_ms(now_ms: i64, busy: bool, due_at_ms: &[i64]) -> i64 {
+    if busy {
+        return POLL_MS;
+    }
+    let until_due = due_at_ms
+        .iter()
+        .min()
+        .map_or(IDLE_RECHECK_MS, |due| due.saturating_sub(now_ms));
+    until_due.clamp(POLL_MS, IDLE_RECHECK_MS)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DispatchOutcome {
+    Completed,
+    Superseded,
+    Postponed,
+    Failed {
+        code: FailureCode,
+        rule_rejected_settled: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Settlement {
+    Completed,
+    Superseded,
+    Postponed,
+    Failed { terminal: bool },
+}
+
+pub fn settle(outcome: DispatchOutcome, attempts: i64) -> Settlement {
+    match outcome {
+        DispatchOutcome::Completed => Settlement::Completed,
+        DispatchOutcome::Superseded => Settlement::Superseded,
+        DispatchOutcome::Postponed => Settlement::Postponed,
+        DispatchOutcome::Failed {
+            code,
+            rule_rejected_settled,
+        } => Settlement::Failed {
+            terminal: failure_is_terminal(code, rule_rejected_settled, attempts),
+        },
+    }
+}
+
+pub fn failure_is_terminal(code: FailureCode, rule_rejected_settled: bool, attempts: i64) -> bool {
+    rule_rejected_settled || is_terminal_failure(attempts, code)
+}
+
+pub fn advances_delivery_generation(settlement: Settlement, execution_completed: bool) -> bool {
+    matches!(settlement, Settlement::Failed { .. }) && !execution_completed
+}
+
+pub fn postpone_until_ms(now_ms: i64, requested_ms: Option<i64>) -> i64 {
+    requested_ms.unwrap_or(now_ms.saturating_add(POSTPONE_MS))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn human_reply() -> DecisionProvenance {
+        DecisionProvenance {
+            github_actor: true,
+            human: true,
+            trusted: true,
+            factory_authored: false,
+            root_event: true,
+        }
+    }
+
+    #[test]
+    fn only_person_replies_are_interactive() {
+        assert_eq!(
+            decision_lane("sendMessage", None, &human_reply()),
+            DecisionLane::Interactive
+        );
+        let mut downstream = human_reply();
+        downstream.root_event = false;
+        assert_eq!(
+            decision_lane("sendMessage", None, &downstream),
+            DecisionLane::Automated
+        );
+        let mut bot = human_reply();
+        bot.human = false;
+        assert_eq!(
+            decision_lane("signalActivity", None, &bot),
+            DecisionLane::Automated
+        );
+        assert_eq!(
+            decision_lane("sendMessage", Some("persist"), &human_reply()),
+            DecisionLane::Automated
+        );
+        assert_eq!(
+            decision_lane("transition", None, &human_reply()),
+            DecisionLane::Bookkeeping
+        );
+    }
+
+    #[test]
+    fn claim_plan_reserves_interactive_slots_and_caps_batches() {
+        let idle = plan_claims_with_limits(SlotsInUse::default(), DispatchLimits::DEFAULT);
+        assert_eq!(idle.pending_starts, Some(BATCH_SIZE));
+        assert_eq!(idle.interactive, Some(BATCH_SIZE));
+        assert_eq!(idle.interactive_reserve, 2);
+        assert_eq!(idle.bookkeeping, Some(BOOKKEEPING_MAX_IN_FLIGHT));
+
+        let full_run = plan_claims_with_limits(
+            SlotsInUse {
+                run: DEFAULT_MAX_IN_FLIGHT,
+                interactive: 0,
+                bookkeeping: 0,
+            },
+            DispatchLimits::DEFAULT,
+        );
+        assert_eq!(full_run.pending_starts, None);
+        assert_eq!(full_run.automated, None);
+        assert_eq!(full_run.interactive, Some(2));
+
+        let reserve_busy = plan_claims_with_limits(
+            SlotsInUse {
+                run: 3,
+                interactive: 2,
+                bookkeeping: 4,
+            },
+            DispatchLimits::DEFAULT,
+        );
+        assert_eq!(reserve_busy.interactive_reserve, 0);
+        assert_eq!(reserve_busy.interactive, Some(7));
+        assert_eq!(reserve_busy.bookkeeping, None);
+    }
+
+    #[test]
+    fn first_claims_fill_the_interactive_reserve() {
+        let plan = plan_claims_with_limits(
+            SlotsInUse {
+                run: 0,
+                interactive: 1,
+                bookkeeping: 0,
+            },
+            DispatchLimits::DEFAULT,
+        );
+        assert_eq!(plan.interactive_reserve, 1);
+    }
+
+    #[test]
+    fn configured_max_in_flight_caps_run_slots() {
+        let plan = plan_claims_with_limits(
+            SlotsInUse {
+                run: 6,
+                interactive: 0,
+                bookkeeping: 0,
+            },
+            DispatchLimits {
+                max_in_flight: 8,
+                max_interactive_in_flight: 2,
+            },
+        );
+        assert_eq!(plan.pending_starts, Some(2));
+        assert_eq!(plan.automated, Some(2));
+        assert_eq!(plan.interactive, Some(4));
+    }
+
+    #[test]
+    fn max_in_flight_uses_default_for_absent_or_unusable_values() {
+        assert_eq!(max_in_flight(None), DEFAULT_MAX_IN_FLIGHT);
+        assert_eq!(max_in_flight(Some(f64::NAN)), DEFAULT_MAX_IN_FLIGHT);
+        assert_eq!(max_in_flight(Some(f64::INFINITY)), DEFAULT_MAX_IN_FLIGHT);
+        assert_eq!(max_in_flight(Some(0.0)), DEFAULT_MAX_IN_FLIGHT);
+        assert_eq!(max_in_flight(Some(-3.0)), DEFAULT_MAX_IN_FLIGHT);
+        assert_eq!(max_in_flight(Some(8.9)), 8);
+        assert_eq!(max_in_flight(Some(0.5)), 0);
+    }
+
+    #[test]
+    fn cycle_delay_is_poll_when_busy_else_next_due_clamped() {
+        assert_eq!(next_cycle_delay_ms(0, true, &[999_999_999]), POLL_MS);
+        assert_eq!(next_cycle_delay_ms(0, false, &[]), IDLE_RECHECK_MS);
+        assert_eq!(next_cycle_delay_ms(1_000, false, &[1_200, 5_000]), POLL_MS);
+        assert_eq!(next_cycle_delay_ms(0, false, &[9_000, 5_000]), 5_000);
+        assert_eq!(
+            next_cycle_delay_ms(0, false, &[10_000_000]),
+            IDLE_RECHECK_MS
+        );
+    }
+
+    #[test]
+    fn failed_settlement_is_terminal_by_rule_or_attempts() {
+        assert_eq!(
+            settle(
+                DispatchOutcome::Failed {
+                    code: FailureCode::RunFailed,
+                    rule_rejected_settled: false,
+                },
+                1
+            ),
+            Settlement::Failed { terminal: false }
+        );
+        assert_eq!(
+            settle(
+                DispatchOutcome::Failed {
+                    code: FailureCode::RunIncomplete,
+                    rule_rejected_settled: false,
+                },
+                2
+            ),
+            Settlement::Failed { terminal: true }
+        );
+        assert_eq!(
+            settle(
+                DispatchOutcome::Failed {
+                    code: FailureCode::Unknown,
+                    rule_rejected_settled: true,
+                },
+                1
+            ),
+            Settlement::Failed { terminal: true }
+        );
+        assert_eq!(settle(DispatchOutcome::Postponed, 9), Settlement::Postponed);
+    }
+
+    #[test]
+    fn generation_advances_only_for_unfinished_failures() {
+        let failed = Settlement::Failed { terminal: false };
+        assert!(advances_delivery_generation(failed, false));
+        assert!(!advances_delivery_generation(failed, true));
+        assert!(!advances_delivery_generation(Settlement::Completed, false));
+        assert_eq!(postpone_until_ms(5, None), 10_005);
+        assert_eq!(postpone_until_ms(5, Some(42)), 42);
+    }
+}
