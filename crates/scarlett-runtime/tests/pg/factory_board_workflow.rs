@@ -1,0 +1,151 @@
+use std::cell::Cell;
+use std::error::Error;
+
+use scarlett_core::contracts::factory_board_run::RunState;
+use scarlett_runtime::pg::{
+    factory_board_workflow::{FactoryBoardWorkflow, FactoryBoardWorkflowError},
+    workflow_owner_leases::claim_run_ownership,
+    workflow_schema::initialize_public_workflow_schema,
+    workflow_write_fence::RunWriteFence,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[path = "support/mod.rs"]
+mod support;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Fixture {
+    run_id: String,
+    initial_input: RunState,
+    unregistered_input: String,
+    registered_inputs: Vec<Registration>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Registration {
+    input_id: String,
+    next_state: RunState,
+}
+
+const NOW_MS: u64 = 1_800_000_000_000;
+
+fn normalize(mut value: Value, time_paths: &[&str]) -> Value {
+    for path in time_paths {
+        if let Some(time) = value.pointer_mut(path) {
+            assert!(time.is_u64(), "{path}");
+            *time = "<time>".into();
+        }
+    }
+    value
+}
+
+async fn capture(
+    workflow: &FactoryBoardWorkflow<'_>,
+    item: &str,
+    result: Value,
+    applied_at: Option<u64>,
+) -> Result<Value, Box<dyn Error>> {
+    let snapshot = workflow
+        .load(item)
+        .await?
+        .ok_or("board state did not persist")?;
+    if let Some(applied_at) = applied_at {
+        for phase in [&result["steps"]["phase"], &snapshot["context"]["phase"]] {
+            assert!(
+                phase["resumedAt"]
+                    .as_u64()
+                    .is_some_and(|time| time < applied_at),
+                "the suspended iteration resumed before applying input"
+            );
+            assert!(
+                phase["startedAt"]
+                    .as_u64()
+                    .is_some_and(|time| applied_at < time),
+                "the next iteration started after applying input"
+            );
+        }
+    }
+    Ok(json!({
+        "result": normalize(result, &["/steps/phase/startedAt", "/steps/phase/resumedAt", "/steps/phase/suspendedAt"]),
+        "snapshot": normalize(snapshot, &["/timestamp", "/context/phase/startedAt", "/context/phase/resumedAt", "/context/phase/suspendedAt"]),
+    }))
+}
+
+
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
+async fn board_input_does_not_apply_to_a_missing_run_or_while_another_driver_is_live()
+-> Result<(), Box<dyn Error>> {
+    let pool = support::pool().await?;
+    initialize_public_workflow_schema(&pool).await?;
+    let workflow = FactoryBoardWorkflow::new(&pool);
+    let item = "board-run-contended";
+    let _ = claim_run_ownership(
+        &pool,
+        "factory-board:board-run-contended",
+        "board-input-cleanup",
+        0,
+        true,
+        None,
+    )
+    .await;
+    let _ = workflow.delete(item, "board-input-cleanup").await;
+    let clock = || NOW_MS;
+    let invoked = std::cell::Cell::new(false);
+    let apply = async |_: &str, _: &str, _: &RunState, _: RunWriteFence<'_>| {
+        invoked.set(true);
+        Ok(None)
+    };
+    let missing = workflow
+        .resume(item, "missing", "fixture", clock, apply)
+        .await;
+    assert!(matches!(
+        missing,
+        Err(FactoryBoardWorkflowError::NotSuspended)
+    ));
+    let input = RunState::default();
+    workflow
+        .start_if_missing(item, "first", &input, clock)
+        .await?;
+    let duplicate = workflow
+        .start_if_missing(item, "duplicate", &input, clock)
+        .await;
+    assert!(matches!(
+        duplicate,
+        Err(FactoryBoardWorkflowError::AlreadyExists)
+    ));
+    assert!(
+        claim_run_ownership(
+            &pool,
+            "factory-board:board-run-contended",
+            "live",
+            60_000,
+            false,
+            None
+        )
+        .await?
+        .acquired
+    );
+    let refused = workflow
+        .resume(item, "other", "fixture", clock, apply)
+        .await;
+    assert!(matches!(refused, Err(FactoryBoardWorkflowError::Contended)));
+    assert!(matches!(
+        workflow.delete(item, "delete").await,
+        Err(FactoryBoardWorkflowError::Contended)
+    ));
+    assert!(!invoked.get());
+    let stored = workflow
+        .load(item)
+        .await?
+        .ok_or("contended run unexpectedly removed")?;
+    assert_eq!(
+        stored.pointer("/context/phase/metadata/iterationCount"),
+        Some(&json!(1))
+    );
+    Ok(())
+}
