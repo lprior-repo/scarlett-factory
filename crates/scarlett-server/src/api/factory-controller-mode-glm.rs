@@ -85,7 +85,7 @@ pub(super) async fn switch(
     }
     if !MODES.contains(&mode_id) {
         return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::BAD_REQUEST,
             json!({"error":format!("Mode not found: {mode_id}")}),
             headers,
         );
