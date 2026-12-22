@@ -1,4 +1,5 @@
-//! Starts the real server as a database role that shares its name with the events schema.
+//! Starts the real server as an ordinary database role: one that shares its name with the events
+//! schema, and one whose database is rolled back to an earlier backup.
 
 use std::error::Error;
 use std::fs::File;
@@ -214,6 +215,105 @@ async fn a_role_named_scarlett_keeps_reading_the_public_tables() -> TestResult {
         flow.close().await;
     }
     admin.close().await?;
+    db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_backup_rolls_back_the_servers_own_database_in_place() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let mut admin = PgConnection::connect(&db.url()).await?;
+    for statement in [
+        "CREATE ROLE operator LOGIN",
+        "CREATE DATABASE app OWNER operator",
+    ] {
+        sqlx::query(statement).execute(&mut admin).await?;
+    }
+    let url = |role: &str| {
+        format!(
+            "postgres://{role}@127.0.0.1:{}/app?sslmode=disable",
+            db.port()
+        )
+    };
+    let mut admin = PgConnection::connect(&url("factory")).await?;
+    sqlx::query("CREATE EXTENSION vector SCHEMA public")
+        .execute(&mut admin)
+        .await?;
+    admin.close().await?;
+    let home = tempfile::tempdir()?;
+    drop(Server::ready(home.path(), &url("operator")).await?);
+
+    let mut owner = PgConnection::connect(&url("operator")).await?;
+    let superuser: String = sqlx::query_scalar("SHOW is_superuser")
+        .fetch_one(&mut owner)
+        .await?;
+    assert_eq!(superuser, "off");
+    let identities: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.columns
+         WHERE table_schema = 'public' AND is_identity = 'YES'",
+    )
+    .fetch_one(&mut owner)
+    .await?;
+    assert!(identities > 1, "the server created no identity columns");
+    sqlx::raw_sql(
+        "INSERT INTO public.scarlett_datasets (id, name, version, \"createdAt\", \"updatedAt\")
+             VALUES ('kept', 'Kept dataset', 1, now(), now());
+         CREATE TABLE recall (id text PRIMARY KEY, embedding vector(3));
+         INSERT INTO recall VALUES ('a', '[1,2,3]')",
+    )
+    .execute(&mut owner)
+    .await?;
+    let public = tables(&mut owner, "public").await?;
+    owner.close().await?;
+
+    let run = |script: &str, arguments: &[&std::ffi::OsStr]| -> TestResult<String> {
+        let output = Command::new(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../scripts")
+                .join(script),
+        )
+        .env("DATABASE_URL", url("operator"))
+        .args(arguments)
+        .output()?;
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if output.status.success() { Ok(text) } else { Err(text.into()) }
+    };
+    let backups = home.path().join("backups");
+    run("backup-native.sh", &[backups.as_os_str()])?;
+    let dump = std::fs::read_dir(&backups)?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .find(|path| path.extension().is_some_and(|extension| extension == "dump"))
+        .ok_or("no dump was written")?;
+
+    let mut owner = PgConnection::connect(&url("operator")).await?;
+    sqlx::raw_sql(
+        "UPDATE scarlett_datasets SET name = 'Damaged dataset';
+         DELETE FROM recall; CREATE TABLE later (id bigserial, other bigint GENERATED ALWAYS AS IDENTITY)",
+    )
+    .execute(&mut owner)
+    .await?;
+    owner.close().await?;
+    run(
+        "restore-native.sh",
+        &["--replace-existing-data".as_ref(), dump.as_os_str()],
+    )?;
+
+    let mut owner = PgConnection::connect(&url("operator")).await?;
+    assert_eq!(tables(&mut owner, "public").await?, public);
+    assert_eq!(tables(&mut owner, "scarlett").await?, EVENT_TABLES);
+    let recalled: Vec<String> = sqlx::query_scalar("SELECT id FROM recall")
+        .fetch_all(&mut owner)
+        .await?;
+    assert_eq!(recalled, ["a"]);
+    owner.close().await?;
+    let server = Server::ready(home.path(), &url("operator")).await?;
+    let datasets = server.get("/api/datasets")?;
+    assert!(datasets.contains("Kept dataset"), "{datasets}");
+    drop(server);
     db.stop().await?;
     Ok(())
 }

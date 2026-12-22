@@ -112,11 +112,12 @@ BEGIN
             EXECUTE format('DROP SCHEMA %I CASCADE', space.nspname);
             CONTINUE;
         END IF;
+        -- Members of an extension stay. The sequence of an identity column goes with its table.
         FOR object IN SELECT d.classid, d.objid FROM pg_depend d
             WHERE d.refclassid = 'pg_namespace'::regclass AND d.refobjid = space.oid AND d.deptype = 'n'
               AND d.classid <> 'pg_extension'::regclass
               AND NOT EXISTS (SELECT 1 FROM pg_depend member WHERE member.classid = d.classid
-                              AND member.objid = d.objid AND member.deptype = 'e')
+                              AND member.objid = d.objid AND member.deptype IN ('e', 'i'))
             ORDER BY d.classid <> 'pg_class'::regclass, d.objid
         LOOP
             -- Dropping an earlier object can have dropped this one.
