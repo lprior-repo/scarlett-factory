@@ -296,11 +296,7 @@ pub(super) async fn dispatch(
                 );
             }
             Turns::Failed(message) => {
-                return native_json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({"error":message}),
-                    &headers,
-                );
+                return invalid_request(&headers, "messages", &message);
             }
         }
         return native_json(
