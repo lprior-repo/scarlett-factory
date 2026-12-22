@@ -687,6 +687,39 @@ pub(super) async fn move_card(
     .await
 }
 
+#[derive(Deserialize)]
+pub(super) struct ActiveThreads {
+    runs: Vec<ActiveThread>,
+    #[serde(default)]
+    truncated: bool,
+}
+
+#[derive(Deserialize)]
+struct ActiveThread {
+    #[serde(rename = "threadId")]
+    thread_id: String,
+}
+
+impl ActiveThreads {
+    /// A truncated list may leave the thread out, so it counts as possibly running.
+    pub(super) fn may_run(&self, thread_id: &str) -> bool {
+        self.truncated || self.runs.iter().any(|run| run.thread_id == thread_id)
+    }
+}
+
+pub(super) async fn active_threads() -> Result<ActiveThreads, ApiError> {
+    get("/api/agent-controller/code/active-runs").await
+}
+
+pub(super) async fn stop_session(session_id: &str) -> Result<(), ApiError> {
+    post_bare::<serde::de::IgnoredAny>(&format!(
+        "/api/agent-controller/code/sessions/{}/abort",
+        encode(session_id)
+    ))
+    .await
+    .map(|_| ())
+}
+
 pub(super) fn feed_path(id: &str) -> String {
     format!("{}/feed-events", project_path(id))
 }
