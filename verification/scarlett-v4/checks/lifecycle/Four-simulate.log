@@ -1,0 +1,30 @@
+TLC2 Version 2026.12.16.022133 (rev: 7c00e6c)
+Warning: Please run the Java VM, which executes TLC with a throughput optimized garbage collector, by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running Random Simulation with seed 4601127776990803375 with 8 workers on 8 cores with 1500MB heap and 64MB offheap memory [pid: 52173] (Linux 6.12.115+ amd64, Debian 21.0.13.1 64bit).
+Parsing file /workspace/Scarlett-v4-cleaned/ScarlettFactory.tla
+Parsing file /tmp/tlc-16113871283597862527/Naturals.tla (jar:file:/workspace/tla-tools/tla2tools.jar!/tla2sany/StandardModules/Naturals.tla)
+Parsing file /tmp/tlc-16113871283597862527/Sequences.tla (jar:file:/workspace/tla-tools/tla2tools.jar!/tla2sany/StandardModules/Sequences.tla)
+Parsing file /tmp/tlc-16113871283597862527/FiniteSets.tla (jar:file:/workspace/tla-tools/tla2tools.jar!/tla2sany/StandardModules/FiniteSets.tla)
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module ScarlettFactory
+Linting of module ScarlettFactory
+line 619, col 11 to line 619, col 18 of module ScarlettFactory
+
+The field name "Complete" in the record constructor is identical to the existing definition or declaration
+named Complete, located at line 2287, col 1 to line 2287, col 51 of module ScarlettFactory.
+The field in the record will not take the value of the Complete definition or declaration.
+In TLA+, field names in records are strings, regardless of any similarly named declarations or definitions.
+Therefore, DOMAIN [Complete |-> ...] = {"Complete"} holds true.
+
+
+
+Starting... (2026-12-20 04:13:00)
+Computed 1 initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-20 04:13:00.
+Progress: 2044958 states checked, 4000 traces generated (trace length: mean=158, var(x)=1812, sd=43)
+The number of states generated: 2044958
+Simulation using seed 4601127776990803375 and aril 0
+Finished in 24s at (2026-12-20 04:13:24)
