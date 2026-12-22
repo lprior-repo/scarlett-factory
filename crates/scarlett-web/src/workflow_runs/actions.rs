@@ -38,10 +38,10 @@ impl Action {
         if self.pending() || !self.available() {
             return None;
         }
-        match serde_json::from_str(input) {
+        match crate::parse_workflow_input(input) {
             Ok(input) => self.begin().map(|ticket| (ticket, input)),
             Err(error) => {
-                self.error = Some(format!("Invalid JSON input: {error}"));
+                self.error = Some(error);
                 None
             }
         }

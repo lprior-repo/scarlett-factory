@@ -544,3 +544,23 @@ button:disabled { opacity: .55; }
 .workflow-run-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem 1rem; }
 .workflow-run-meta dd { margin: 0; }
 .workflow-history pre { max-block-size: 24rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: .75rem; background: var(--panel); border: 1px solid var(--rule); border-radius: .4rem; }
+
+
+.schedules-page { min-width: 0; padding: clamp(1rem, 3vw, 2rem); max-width: 68rem; margin-inline: auto; }
+.schedules-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-block-end: 1.5rem; }
+.schedules-header h1 { margin: 0; }
+.schedule-form, .schedule-card, .schedule-triggers { border: 1px solid var(--rule); border-radius: .7rem; background: var(--panel); padding: 1rem; margin-block: 1rem; }
+.schedule-form { display: grid; gap: .65rem; max-width: 36rem; }
+.schedule-form h2, .schedule-card h3, .schedule-triggers h2 { margin: 0; }
+.schedule-form :is(input, select, textarea) { width: 100%; min-width: 0; min-height: 2.6rem; border: 1px solid var(--rule); border-radius: .4rem; background: var(--panel); color: var(--text); padding: .45rem .6rem; }
+.schedule-form textarea { resize: vertical; font-family: monospace; }
+.schedule-form p { margin: 0; }
+.schedule-form button, .schedule-card button, .schedule-triggers button { min-height: 2.4rem; width: fit-content; border: 1px solid var(--rule); border-radius: .4rem; background: var(--panel); color: var(--text); padding: .4rem .7rem; cursor: pointer; }
+.schedule-form button[type="submit"] { background: var(--primary); color: var(--panel); }
+.schedule-card { display: grid; gap: .5rem; }
+.schedule-card p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.schedule-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.schedule-card button:disabled, .schedule-form button:disabled { cursor: not-allowed; opacity: .6; }
+.schedule-triggers ol { display: grid; gap: .5rem; padding-inline-start: 1.4rem; }
+.schedule-triggers li { overflow-wrap: anywhere; }
+@media (max-width: 550px) { .schedules-header { align-items: flex-start; flex-wrap: wrap; } }
