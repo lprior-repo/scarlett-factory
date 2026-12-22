@@ -28,8 +28,8 @@ Environment=SCARLETT_VERIFIER_PUBLIC_KEY=%h/.config/scarlett/verifier/verifier.p
 Environment=SCARLETT_VERIFIER_POLICY=%h/.config/scarlett/verifier/policy.json
 UMask=0077
 ExecStart=%h/.local/lib/scarlett-native/current/scarlett-native
-ExecStartPost=/usr/bin/curl --disable --noproxy * --fail --silent --retry 120 --retry-connrefused --retry-delay 1 --retry-max-time 120 --max-time 4 --output /dev/null http://127.0.0.1:4112/ready
-TimeoutStartSec=130
+ExecStartPost=/usr/bin/curl --disable --noproxy * --fail --silent --retry 600 --retry-connrefused --retry-delay 1 --retry-max-time 600 --max-time 4 --output /dev/null http://127.0.0.1:4112/ready
+TimeoutStartSec=630
 Restart=on-failure
 RestartSec=30
 TimeoutStopSec=60

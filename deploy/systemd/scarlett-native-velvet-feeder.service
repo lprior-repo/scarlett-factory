@@ -1,7 +1,7 @@
 [Unit]
 Description=Scarlett native Velvet feeder worker
 After=network-online.target scarlett-native.service
-Requires=scarlett-native.service
+Wants=scarlett-native.service
 PartOf=scarlett-native.service
 # Retry for about an hour, then stop a service that never starts. Every start
 # counts, also a manual one or a restart that follows the server's.
