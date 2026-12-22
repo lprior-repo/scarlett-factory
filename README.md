@@ -255,7 +255,7 @@ cargo run --release --locked --manifest-path rust/deploy-native-rs/Cargo.toml --
 systemctl --user daemon-reload
 ```
 
-Rollback swaps `current` and `previous`. It requires two installed releases and an existing `native.env`.
+Rollback swaps `current` and `previous`. It requires two installed releases and an existing `native.env`. Releases from before the pause files ignore them, so a paused system starts working again. Keep the services stopped instead.
 
 Switching files leaves the database and environment unchanged. Confirm schema compatibility or restore the matching backup into a separate evaluation database before starting the server. Repeat the health, readiness and catalog checks before restarting any workers.
 
