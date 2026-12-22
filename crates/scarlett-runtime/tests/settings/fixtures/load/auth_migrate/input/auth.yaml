@@ -1,0 +1,3 @@
+{
+  "raw": "{\n  \"_modeModelId_plan\": \"p/one\",\n  \"_modeModelId_build\": \"ignored\",\n  \"_subagentModelId\": \"sa/default\",\n  \"_subagentModelId_explore\": \"sa/explore\",\n  \"_modelRanks\": {\n    \"p/one\": 3,\n    \"m\": 9\n  },\n  \"other\": \"keep\"\n}"
+}

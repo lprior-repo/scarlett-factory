@@ -1,0 +1,33 @@
+use axum::{Router, routing::any};
+
+use super::*;
+
+pub(super) fn router() -> Router<Original> {
+    Router::new()
+        .route("/api/tools", any(factory_scarlett_api_agents::list_tools))
+        .route(
+            "/api/tools/{tool_id}/execute",
+            any(factory_scarlett_api_agents::execute_tool),
+        )
+        .route(
+            "/api/tools/{tool_id}",
+            any(factory_scarlett_api_agents::get_tool),
+        )
+        .route("/api/workflows", any(factory_scarlett_api_workflows::handle))
+        .route(
+            "/api/workflows/{*path}",
+            any(factory_scarlett_api_workflows::handle),
+        )
+        .route(
+            "/api/workspaces",
+            any(factory_scarlett_api_workspaces::handle),
+        )
+        .route(
+            "/api/workspaces/{workspace_id}",
+            any(factory_scarlett_api_workspaces::handle),
+        )
+        .route(
+            "/api/workspaces/{workspace_id}/{*rest}",
+            any(factory_scarlett_api_workspaces::handle),
+        )
+}

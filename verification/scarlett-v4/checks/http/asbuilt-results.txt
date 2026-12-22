@@ -1,0 +1,178 @@
+1 12 ? Invariant HReadsPure is violated
+2 0 8 ok
+3 0 32 ok
+4 0 85 ok
+5 0 56 ok
+6 0 8 ok
+7 0 8 ok
+8 0 8 ok
+9 0 84 ok
+10 0 102 ok
+11 0 40 ok
+12 0 128 ok
+13 0 8 ok
+14 12 ? Invariant HReadsPure is violated
+15 12 ? Invariant HReadsPure is violated
+16 12 ? Invariant HReadsPure is violated
+17 12 ? Invariant HReadsPure is violated
+18 12 ? Invariant HReadsPure is violated
+19 12 ? Invariant HReadsPure is violated
+20 12 ? Invariant HReadsPure is violated
+21 0 8 ok
+22 0 8 ok
+23 0 8 ok
+24 0 8 ok
+25 0 8 ok
+26 0 8 ok
+27 12 ? Invariant HReadsPure is violated
+28 12 ? Invariant HReadsPure is violated
+29 12 ? Invariant HReadsPure is violated
+30 12 ? Invariant HReadsPure is violated
+31 12 ? Invariant HReadsPure is violated
+32 12 ? Invariant HReadsPure is violated
+33 0 8 ok
+34 0 20 ok
+35 0 20 ok
+36 0 8 ok
+37 12 ? Invariant HReadsPure is violated
+38 12 ? Invariant HReadsPure is violated
+39 0 8 ok
+40 0 8 ok
+41 0 8 ok
+42 0 20 ok
+43 0 20 ok
+44 0 20 ok
+45 0 44 ok
+46 0 8 ok
+47 0 18 ok
+48 0 8 ok
+49 0 34 ok
+50 0 8 ok
+51 0 8 ok
+52 0 8 ok
+53 0 8 ok
+54 0 8 ok
+55 0 8 ok
+56 0 8 ok
+57 0 8 ok
+58 0 8 ok
+59 0 8 ok
+60 0 8 ok
+61 0 8 ok
+62 0 8 ok
+63 0 36 ok
+64 0 8 ok
+65 0 8 ok
+66 0 8 ok
+67 0 8 ok
+68 0 8 ok
+69 0 8 ok
+70 0 8 ok
+71 0 8 ok
+72 0 8 ok
+73 0 8 ok
+74 0 14 ok
+75 0 8 ok
+76 0 8 ok
+77 0 8 ok
+78 0 8 ok
+79 0 8 ok
+80 0 8 ok
+81 0 8 ok
+82 0 8 ok
+83 0 8 ok
+84 0 8 ok
+85 0 8 ok
+86 0 8 ok
+87 0 8 ok
+88 0 8 ok
+89 0 52 ok
+90 0 8 ok
+91 0 8 ok
+92 0 8 ok
+93 0 8 ok
+94 0 18 ok
+95 12 ? Invariant HReadsPure is violated
+96 12 ? Invariant HReadsPure is violated
+97 12 ? Invariant HReadsPure is violated
+98 12 ? Invariant HReadsPure is violated
+99 12 ? Invariant HReadsPure is violated
+100 12 ? Invariant HReadsPure is violated
+101 12 ? Invariant HReadsPure is violated
+102 12 ? Invariant HReadsPure is violated
+103 12 ? Invariant HReadsPure is violated
+104 0 28 ok
+105 0 28 ok
+106 0 64 ok
+107 0 28 ok
+108 0 28 ok
+109 0 18 ok
+110 0 18 ok
+111 0 24 ok
+112 0 32 ok
+113 0 24 ok
+114 0 14 ok
+115 0 8 ok
+116 0 24 ok
+117 12 ? Invariant HReadsPure is violated
+118 12 ? Invariant HReadsPure is violated
+119 0 32 ok
+120 0 146 ok
+121 0 32 ok
+122 0 32 ok
+123 0 32 ok
+124 0 32 ok
+125 0 32 ok
+126 0 13 ok
+127 0 8 ok
+128 0 8 ok
+129 12 ? Invariant HReadsPure is violated
+130 12 ? Invariant HReadsPure is violated
+131 0 11 ok
+132 12 ? Invariant HReadsPure is violated
+133 12 ? Invariant HReadsPure is violated
+134 12 ? Invariant HRequestIdOnce is violated
+135 12 ? Invariant HRequestIdOnce is violated
+136 12 ? Invariant HRequestIdOnce is violated
+137 12 ? Invariant HRequestIdOnce is violated
+138 12 ? Invariant HRequestIdOnce is violated
+139 12 ? Invariant HReadsPure is violated
+140 12 ? Invariant HRequestIdOnce is violated
+141 12 ? Invariant HRequestIdOnce is violated
+142 12 ? Invariant HRequestIdOnce is violated
+143 12 ? Invariant HRequestIdOnce is violated
+144 12 ? Invariant HRequestIdOnce is violated
+145 12 ? Invariant HRequestIdOnce is violated
+146 12 ? Invariant HRequestIdOnce is violated
+147 12 ? Invariant HRequestIdOnce is violated
+148 12 ? Invariant HMutationsGated is violated
+149 12 ? Invariant HRequestIdOnce is violated
+150 12 ? Invariant HRequestIdOnce is violated
+151 12 ? Invariant HRequestIdOnce is violated
+152 12 ? Invariant HRequestIdOnce is violated
+153 12 ? Invariant HRequestIdOnce is violated
+154 12 ? Invariant HRequestIdOnce is violated
+155 0 8 ok
+156 0 24 ok
+157 0 8 ok
+158 0 18 ok
+159 0 106 ok
+160 0 106 ok
+161 0 8 ok
+162 0 8 ok
+163 0 14 ok
+164 0 8 ok
+165 0 8 ok
+166 12 ? Invariant HReadsPure is violated
+167 12 ? Invariant HReadsPure is violated
+168 0 8 ok
+169 12 ? Invariant HReadsPure is violated
+170 0 32 ok
+171 0 22 ok
+172 0 38 ok
+173 0 8 ok
+174 0 8 ok
+175 0 8 ok
+176 0 8 ok
+177 0 8 ok
+DONE
