@@ -281,14 +281,18 @@ async fn targeted_scoring_fallback_republish_uses_admitted_versions_and_rescores
     let (router, pool) = mounted_fixture(&db, true).await?;
     let router = router.layer(Extension(runtime.clone()));
     let first_version = publish_judge(&router).await?;
-    ok(
+    let dataset = ok(
         &router,
         Method::POST,
         "/api/datasets",
-        json!({"id":"fallback","name":"fallback","scorerIds":[NAME]}),
+        json!({"name":"fallback","scorerIds":[NAME]}),
     )
     .await?;
-    let dataset = "/api/datasets/fallback";
+    let dataset_id = dataset["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or("missing dataset id")?;
+    let dataset = format!("/api/datasets/{dataset_id}");
     let dataset_item = ok(
         &router,
         Method::POST,

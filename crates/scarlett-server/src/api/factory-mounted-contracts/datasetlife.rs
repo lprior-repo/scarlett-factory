@@ -28,7 +28,7 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
     assert_eq!(created["metadata"], json!({"origin":"route-test"}));
     assert_eq!(created["inputSchema"], json!({"type":"object"}));
 
-    let (status, fetched) = send(&router, Method::GET, path, None).await?;
+    let (status, fetched) = send(&router, Method::GET, &path, None).await?;
     assert_eq!(status, StatusCode::OK, "{fetched}");
     assert_eq!(fetched["id"], dataset_id);
     assert_eq!(fetched["name"], "Mounted Dataset");
@@ -37,7 +37,7 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
     let (status, patched) = send(
         &router,
         Method::PATCH,
-        path,
+        &path,
         Some(json!({
             "name":"Renamed Mounted Dataset",
             "metadata":{"origin":"patched-route-test","revision":2}
@@ -53,7 +53,7 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
         json!({"origin":"patched-route-test","revision":2})
     );
 
-    let (status, fetched_after_patch) = send(&router, Method::GET, path, None).await?;
+    let (status, fetched_after_patch) = send(&router, Method::GET, &path, None).await?;
     assert_eq!(status, StatusCode::OK, "{fetched_after_patch}");
     assert_eq!(fetched_after_patch["name"], "Renamed Mounted Dataset");
     assert_eq!(

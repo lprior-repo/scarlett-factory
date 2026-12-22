@@ -258,7 +258,7 @@ async fn generate_items_rejects_provider_output_shorter_than_requested_count() -
         "Structured output validation failed: - items: Too small: expected array to have >=2 items"
     );
     let count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM scarlett_dataset_items WHERE \"datasetId\"=$1 AND \"validTo\" IS NULL AND NOT \"isDeleted\"",
+        "SELECT count(*) FROM scarlett_dataset_items WHERE \"datasetId\"=$1",
     )
     .bind(&dataset_id)
     .fetch_one(&fx.pool)
