@@ -1,0 +1,710 @@
+# Scarlett operator guide
+
+This guide sets up one Scarlett server for one Linux user and one PostgreSQL database. It follows the order you do the work on a new machine.
+
+Scarlett is not production-ready. The implementation is incomplete. The [web route gaps](../rust/parity/web-route-native-gaps.md) and [native UI gaps](../rust/parity/ui-native-only-gaps.md) list what is missing. Read [Known limits](#15-known-limits) before you start a run. Several of them affect safety and money.
+
+Commands run from the repository root unless a step says otherwise. Paths that start with `~/` belong to the service user.
+
+## 1. Requirements
+
+Host:
+
+- Linux with a systemd user manager. `systemctl --user` must work for the service user.
+- Kernel 5.14 or later. The process limit in the sandbox counts per user namespace only from that version. Earlier kernels were not tested.
+- The memory and pids controllers must be delegated to the user manager. Otherwise `MemoryMax` and `TasksMax` do nothing. This project has not tested the units on a real systemd. Check that the user manager has both controllers:
+
+  ```bash
+  cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers
+  ```
+
+- Ubuntu 23.10 and later may block unprivileged user namespaces with AppArmor. The check in `scripts/require-tool.sh` names Ubuntu 24.04. When it is blocked, bubblewrap fails. The fix is a host-wide change:
+
+  ```bash
+  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+  ```
+
+  This lasts until the next reboot. Keeping it needs a file in `/etc/sysctl.d/`. The setting turns off an AppArmor protection for the whole machine. Decide that yourself.
+
+Packages:
+
+- bubblewrap 0.10.0 or newer, at `/usr/bin/bwrap`. The sandbox uses that exact path.
+- util-linux, which provides `/usr/bin/prlimit` and `/usr/bin/choom`. The sandbox uses those paths.
+- git, jq, curl and rustup.
+- PostgreSQL 16 server with the pgvector extension. Only PostgreSQL 16 was tested.
+- The PostgreSQL client tools `psql`, `pg_dump` and `pg_restore`. Their major version must not be newer than the server's. The backup and restore scripts refuse newer tools. Put the right version first on `PATH`, for example `PATH=/usr/lib/postgresql/16/bin:$PATH`.
+- Do not put PgBouncer between the server and PostgreSQL unless it passes the `options` startup parameter through. Without it the server cannot pin its schema search path.
+
+Toolchain:
+
+- Rust 1.97.1. `rust-toolchain.toml` selects it when rustup runs in the checkout.
+- The `wasm32-unknown-unknown` target: `rustup target add wasm32-unknown-unknown`.
+- Dioxus CLI 0.7.12 as `dx` on `PATH`, or its full path in `DX_BIN`. The installer runs `dx build`.
+- Node.js is not needed to run the server.
+
+Velvet workers also use `bd`, `gh`, `jj` and the repository's build tools. Check that the service user's `PATH` finds them.
+
+## 2. Release gate
+
+The release gate is the local check for this checkout. It does not use GitHub Actions. Run it from the repository root:
+
+```bash
+moon run scarlett:release-gate
+```
+
+Requirements:
+
+- moon 2.6.10 or newer. `.moon/workspace.yml` sets this.
+- bubblewrap, as in section 1.
+- PostgreSQL 16 server binaries (`initdb` and `pg_ctl`) on `PATH`.
+- The `wasm32-unknown-unknown` target.
+- Run as a normal user. `initdb` refuses to run as root. If you must run as root, set `PG_LAB_USER` to another user. The database tests then run as that user.
+- `DATABASE_URL` set to a disposable database. See the weakness below.
+
+The gate runs these tasks. Each one is a dependency of `release-gate`:
+
+| Task | What it runs |
+| --- | --- |
+| `release-test-crates` | `cargo test --locked` for `scarlett-core`, `scarlett-runtime`, `scarlett-server` and `scarlett-web`. |
+| `release-test-workers` | `cargo test --locked` for the velvet and deploy crates under `rust/`. |
+| `release-check-web-wasm` | `cargo check` of `scarlett-web` for `wasm32-unknown-unknown`. |
+| `release-test-database` | The 42 named PostgreSQL tests in `scripts/ci-database-tests.txt`, in a disposable cluster on a Unix socket. |
+| `release-test-postgres-safety` | `scripts/ci-postgres-safety.sh`, in a disposable cluster. |
+
+Known gaps in the gate:
+
+- `release-test-crates` is the largest task. It needs about 8 GB and can take hours on a 2-core machine. The last check did not run it to completion.
+- The gate does not run `cargo fmt --check` or clippy. `cargo fmt --check` fails today, with about 3,000 hunks.
+- Two scarlett-server tests return success when `DATABASE_URL` is unset. They then pass without running. `release-test-crates` does not set `DATABASE_URL`. Export it to a disposable database before you run the gate.
+
+## 3. Build and install
+
+1. Clone the repository to a path you keep, for example `~/src/scarlett-factory`. Check out the release you want.
+
+2. Create the environment file. It holds secrets, so keep it private.
+
+   ```bash
+   mkdir -p ~/.config/scarlett
+   cp --no-clobber deploy/native.env.example ~/.config/scarlett/native.env
+   chmod 600 ~/.config/scarlett/native.env
+   ```
+
+   Set `DATABASE_URL` to the database you created. Percent-encode special characters in the password.
+
+3. Set `FACTORY_CREDENTIAL_ENCRYPTION_KEY`. For a new database, generate a key with `openssl rand -base64 32`. For an existing database, use the key that encrypted its credentials. The server needs a 32-byte key, encoded in base64. Store a second copy of the key somewhere else. The database dump does not contain it, so a restored database cannot read its stored credentials without it.
+
+4. Stage a release. Staging does not change the active release or the units.
+
+   ```bash
+   cargo run --release --locked --manifest-path rust/deploy-native-rs/Cargo.toml --bin install-native-user-service -- --stage
+   ```
+
+   The command prints the release path, which is under `~/.local/lib/scarlett-native/`. Add `--with-fleet-control` to the same command to include `scarlett-fleet-control`. The spending commands in section 5 need it.
+
+5. Activate the release. Use the path from step 4.
+
+   ```bash
+   cargo run --release --locked --manifest-path rust/deploy-native-rs/Cargo.toml --bin install-native-user-service -- --activate /absolute/path/to/release.XXXXXXXX
+   systemctl --user daemon-reload
+   ```
+
+   Activation switches the `current` link and the three unit links. It does not start or restart anything. It creates the state directories under `~/.local/state/scarlett/`. It also creates the verifier key pair in `~/.config/scarlett/verifier/` once. The installer never prints the keys and never replaces an existing pair.
+
+Without arguments the installer stages and activates in one step. Use the two-step form above to review `native.env` before activation.
+
+## 4. Verifier setup
+
+Publishing needs a receipt signed by `scarlett-native-verifier.service`. The server writes a request to `~/.local/state/scarlett/verification/requests` and waits for the answer. Run these blocks in order, in one shell, as the service user. Each block depends on the ones before it.
+
+You need the project UUID and the repository link UUID from the factory's repository settings.
+
+1. Fill in your values. `required_tests` holds names exactly as `cargo test` prints them.
+
+   ```bash
+   umask 077
+   repository=https://github.com/example/project.git
+   branch=main
+   publish_branch=scarlett/work-1
+   project=00000000-0000-4000-8000-000000000001
+   link=00000000-0000-4000-8000-000000000002
+   package=my-crate
+   required_tests='["adds_pair"]'
+   ```
+
+2. Derive the paths. Repeat blocks 1 and 2 whenever you open a new shell.
+
+   ```bash
+   config=$HOME/.config/scarlett
+   state=$HOME/.local/state/scarlett
+   map=$config/repositories.json
+   mirror=$state/mirrors/$(basename "$repository" .git).git
+   ```
+
+3. Create the verifier's bare mirror. For a private repository, Git asks for your credentials here. The verifier never uses the network.
+
+   ```bash
+   mkdir -p "$state/mirrors" "$state/worktree"
+   git clone --mirror "$repository" "$mirror"
+   ```
+
+4. Write the server's repository map. This replaces an existing map. If you have one, add the entry by hand. For a private repository, also add `"token_env": "SCARLETT_GIT_<NAME>"` to the entry and set that variable in `native.env`. The variable name must start with `SCARLETT_GIT_`.
+
+   ```bash
+   jq -n --arg project "$project" --arg link "$link" --arg url "$repository" \
+     --arg branch "$publish_branch" --arg revision "$(git -C "$mirror" rev-parse "refs/heads/$branch")" \
+     '[{org_id: "local", factory_project_id: $project, project_repository_id: $link,
+        remote_url: $url, publish_branch: $branch, revision: $revision}]' > "$map"
+   ```
+
+5. Write the verifier's policy from that map. The policy approves nothing that it does not list. By default a candidate may change only the `*.rs` files under the package's `src/`.
+
+   ```bash
+   jq --arg url "$repository" --arg mirror "$mirror" --arg ref "refs/heads/$branch" \
+     --arg package "$package" --argjson tests "$required_tests" \
+     '{repositories: [.[] | select(.remote_url == $url)
+        | {org_id, factory_project_id, project_repository_id, repository: .remote_url,
+           mirror_path: $mirror, trusted_ref: $ref,
+           packages: [{name: $package, required_tests: $tests}]}]}' \
+     "$map" > "$config/verifier/policy.json"
+   ```
+
+6. Name the toolchain for both services. `rustup which` gives the real files. The shims in `~/.cargo/bin` do not work here. The server compares the toolchain value with the receipt, so both must come from the same `rustc`.
+
+   ```bash
+   cargo=$(rustup which cargo)
+   rustc=$(rustup which rustc)
+   printf 'SCARLETT_CARGO=%s\nSCARLETT_RUSTC=%s\n' "$cargo" "$rustc" > "$config/verifier/verifier.env"
+   {
+     printf 'SCARLETT_SANDBOX_WORKTREE=%s\n' "$state/worktree"
+     printf 'SCARLETT_LOCAL_REPOSITORY_MAP=%s\n' "$map"
+     printf 'SCARLETT_CARGO=%s\nSCARLETT_RUSTC=%s\n' "$cargo" "$rustc"
+     printf 'SCARLETT_VERIFIED_TOOLCHAIN="%s"\n' "$("$rustc" -Vv)"
+   } >> "$config/native.env"
+   ```
+
+   The quoted toolchain value spans several lines. After a toolchain update, run this block again. The last value of a repeated setting wins.
+
+7. Only for packages with crates.io dependencies: vendor them from the trusted revision, for both services.
+
+   ```bash
+   git clone "$mirror" "$state/vendor-source"
+   (cd "$state/vendor-source" && cargo vendor --locked --versioned-dirs "$state/vendor")
+   printf 'SCARLETT_CARGO_VENDOR=%s\n' "$state/vendor" | tee -a "$config/native.env" >> "$config/verifier/verifier.env"
+   ```
+
+8. Restart both services. A running server keeps its old settings until it restarts.
+
+   ```bash
+   systemctl --user daemon-reload
+   systemctl --user enable scarlett-native.service scarlett-native-verifier.service
+   systemctl --user restart scarlett-native.service scarlett-native-verifier.service
+   systemctl --user --no-pager status scarlett-native-verifier.service
+   ```
+
+   The log should say `Independent verifier is serving requests`. If the verifier unit is inactive with an unmet condition, `verifier.env` or `policy.json` is missing. Read decisions with `journalctl --user -u scarlett-native-verifier`.
+
+### Move to a newer base
+
+Do this before each new pinned revision. The verifier refuses a base that its mirror does not have on the trusted branch. You do not need to restart anything. Both files are read when they are used.
+
+```bash
+git -C "$mirror" fetch --prune origin
+jq --arg url "$repository" --arg revision "$(git -C "$mirror" rev-parse "refs/heads/$branch")" \
+  'map(if .remote_url == $url then .revision = $revision else . end)' "$map" > "$map.new"
+mv "$map.new" "$map"
+```
+
+Use a new `publish_branch` for each publication. If dependencies changed, vendor again.
+
+### Verifier settings and limits
+
+- `SCARLETT_VERIFICATION_WAIT_SECONDS` in `native.env`: how long a publish waits for the verifier. Whole seconds from 1 to 540. The default is 300. The wait also ends 30 seconds before the ten-minute turn limit. A package whose clean build and tests take longer cannot be published.
+- `SCARLETT_VERIFICATION_REQUESTS`, `SCARLETT_VERIFIED_RECEIPTS` and `SCARLETT_ARTIFACT_STORE`: if you change one in `native.env`, set the same value in `verifier.env`.
+- The server reads `policy.json` for each patch, so it needs no restart. The verifier reads the policy when it starts, so restart the verifier after a change.
+- A package without required tests is refused at start. To accept one anyway, set `"required_tests": []` and `"allow_no_required_tests": true` for it. Any passing test then counts, including one the candidate wrote.
+- Use one policy entry per repository URL.
+- To allow more paths, list path patterns under `editable` for a package. The list replaces the default. Patterns start at the repository root and are case-sensitive. `*` matches inside one name. `**` matches any number of directories.
+
+  ```json
+  {"repositories": [{
+    "org_id": "local",
+    "factory_project_id": "<project UUID>",
+    "project_repository_id": "<link UUID>",
+    "repository": "https://github.com/example/project.git",
+    "mirror_path": "/home/me/.local/state/scarlett/mirrors/project.git",
+    "trusted_ref": "refs/heads/main",
+    "packages": [
+      {"name": "app", "required_tests": ["starts_and_stops"],
+       "editable": ["crates/app/src/**/*.rs", "crates/core/src/**/*.rs"]},
+      {"name": "core", "required_tests": ["adds_pair"]}
+    ]
+  }]}
+  ```
+
+- Before you widen `editable`, check that nothing on the list changes how the build or the tests run. Leave out scripts, linker files, vendored crates, `tests/` and test data. Do not use `**` for a whole package or repository.
+
+Some paths stay closed whatever the policy says: file mode changes, links, submodules, executable files, `.cargo/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain*`, `.gitattributes`, the policy file, `build.rs` beside a manifest, and build-time packages. A refusal names the path and says whether the operator can allow it.
+
+The server's early check is best effort. The verifier decides. A patch that the server accepts can still be refused when the agent publishes.
+
+### What a receipt does not prove
+
+A receipt shows that the pinned tests passed for this tree. It is not proof against hostile code.
+
+- Library code runs in the same process that reports the results. Such code can print a complete, consistent false report and exit with success. The verifier catches added, repeated, missing or inconsistent result lines. It cannot catch a whole false report.
+- Build code and tests can read files on an editable path. The verifier does not check what they read. Keep such files out of `src/`.
+- Tests inside `src/` are matched by name only. A candidate can empty their body. Put required tests under `tests/`.
+
+Review the diff before you merge a published branch. Look for code that writes to standard output, exits the process or runs before `main`, and for changes to any file that a build script, macro or test includes.
+
+### Protect the signing key
+
+By default the server and the verifier run as the same OS user. Anything that runs as that user can read the signing key. Build and test jobs run in bubblewrap, which does not mount `/home`, so candidate code cannot read the key. The server's environment never names the key. The verifier's environment has no database URL or tokens.
+
+A separate account closes the gap. It needs root once. In outline: create a `scarlett-verify` account and a shared group; put the requests and receipts directories in a path both accounts can use; give the verifier its own scratch directory, policy, compiler image directory, toolchain and bare mirror; generate its key pair as that account; and copy only the public key to the server user's `verifier.pub`. Run `scarlett-verify serve` as that account. Then disable the server user's verifier unit. Git refuses a mirror owned by another user, so the mirror must belong to the verifier account. The verifier will log `could not persist rejection` because its view of the artifact store is read-only. The rejection still reaches the server.
+
+### Verifier upkeep
+
+- The verifier keeps a build cache in `~/.cache/scarlett/verifier-images`. Nothing removes old entries. Each verified tree can add up to 2 GB. When the cache grows too large, stop the verifier, delete that directory and start the verifier again. The next build is slower.
+- `Could not remove ...; delete it by hand` in the log names scratch space that a test left behind. The verifier keeps serving, but the space stays in use.
+
+## 5. Spending policy
+
+Every provider call that an agent makes is charged against a funding policy. The policy is a JSON file. Point to it in `native.env`. The path must be absolute, and the server reads the file when it builds the turn controller, so restart after you change it.
+
+```bash
+SCARLETT_FUNDING_POLICY=/absolute/path/to/funding-policy.json
+```
+
+The file has one list, `entries`. Each entry uses camelCase names:
+
+```json
+{"entries": [{
+  "logicalTurnId": "example-turn",
+  "providerFundingScope": "example-scope",
+  "provider": "openai",
+  "model": "example-model",
+  "credentialScope": "user",
+  "orgId": "local",
+  "projectId": "<factory project id>",
+  "workItemId": "<work item id>",
+  "limitMicrousd": 50000000,
+  "perCallMaxMicrousd": 5000000,
+  "retryPolicy": {"generationCap": 2, "reservationMicrousd": 5000000, "retryDelayMs": 5000},
+  "pricing": {
+    "inputMicrousdPerMillion": 3000000,
+    "outputMicrousdPerMillion": 15000000,
+    "cachedInputReadMicrousdPerMillion": 300000,
+    "cacheWriteMicrousdPerMillion": 3750000,
+    "reportedModels": ["model-name-the-provider-reports"]
+  }
+}]}
+```
+
+The numbers above are examples, not a price list.
+
+Rules the server checks:
+
+- Money is in micro-USD. One USD is 1,000,000 micro-USD.
+- `limitMicrousd` and `perCallMaxMicrousd` must be above zero. `perCallMaxMicrousd` must not exceed `limitMicrousd`.
+- `retryPolicy.reservationMicrousd` must be at least `perCallMaxMicrousd` and at most `limitMicrousd`. It is the budget for each attempt, including the first.
+- `credentialScope` must be `system`, `user` or `environment`.
+- `owner` and `endpoint` are optional.
+- Unknown keys are refused.
+
+### Prices
+
+`pricing` is optional. Without it, every call keeps its full reservation until an operator settles it. With it, the server computes each charge from the tokens the provider reports.
+
+- All four prices are required, in micro-USD per million tokens. The maximum is 10,000,000,000. Use 0 for a free class or a local model.
+- The cached input price applies to cached input tokens. If an OpenAI-compatible provider does not report cached input tokens, set the cached input price equal to the input price. Then all input is billed at that one price. This is an upper bound if cached input is really cheaper. At any other cached price, including 0, the calls stay unknown.
+- The cache-write price applies to cache writes. Set it to 0 only if the provider has no cache-write fee. A gateway that charges one without reporting the count is under-billed.
+- `reportedModels` lists other model names the provider may report for this entry, such as the dated snapshot behind an alias. Names that are not listed are not priced.
+
+A charge stays unknown, and the call stays held, in these cases:
+
+- The provider's reported total is not input plus output.
+- A counter that has a price was not reported.
+- An OpenAI-style response has no cached count and the cached price differs from the input price.
+
+Failures settle like this:
+
+- A 4xx response settles at 0. This includes 408 and 499, where a provider could in principle have done work.
+- A 5xx response, a transport error or an interrupted call keeps the full reservation until an operator settles it.
+
+### Settle calls by hand
+
+List the unsettled calls:
+
+```bash
+set -a; . <(grep '^DATABASE_URL=' ~/.config/scarlett/native.env); set +a
+~/.local/lib/scarlett-native/current/scarlett-fleet-control --schema public funding-unsettled
+```
+
+Settle one call at its exact charge. The `--confirm` text must match the ticket and the amount exactly:
+
+```bash
+~/.local/lib/scarlett-native/current/scarlett-fleet-control --schema public funding-settle \
+  --ticket ID --amount-microusd N --reason "provider invoice 2026-12" \
+  --confirm "SETTLE FUNDING TICKET ID AT N MICROUSD"
+```
+
+If a call really cost more than its reservation R, charge R and record the true cost T. Only an overrun is accepted this way:
+
+```bash
+~/.local/lib/scarlett-native/current/scarlett-fleet-control --schema public funding-settle \
+  --ticket ID --amount-microusd R --true-amount-microusd T --reason "provider invoice" \
+  --confirm "SETTLE FUNDING TICKET ID AT R MICROUSD OF TRUE COST T"
+```
+
+`funding-unsettled` keeps listing overruns. The work item's recorded spend is too low by T minus R until the overrun is settled.
+
+### Without a policy
+
+Without `SCARLETT_FUNDING_POLICY`, Fleet work-item dispatch is refused. Any other work-item run needs an unused manual-run consent for each attempt. This check applies to work-item dispatch only. This guide found no budget check for other turns.
+
+### Existing policies
+
+Existing policies have no `pricing`. Successful calls therefore settle only after an operator adds prices. Add `pricing` to each entry before you rely on the budget.
+
+## 6. Start
+
+Set the Velvet merge settings first, in section 14. Stop before enabling the Velvet workers if they are not set.
+
+If the service must run when you are logged out, enable lingering once:
+
+```bash
+sudo loginctl enable-linger "$USER"
+```
+
+Start the server:
+
+```bash
+systemctl --user enable --now scarlett-native.service
+```
+
+The verifier unit starts with the server when the verifier setup is done (section 4). The Velvet workers are optional. Enable them only after section 14:
+
+```bash
+systemctl --user enable --now scarlett-native-velvet-merge.service scarlett-native-velvet-feeder.service
+```
+
+The units stop together. The verifier and both Velvet workers are `PartOf` the server, so `systemctl --user stop scarlett-native.service` stops them too.
+
+The first start may run a database upgrade. Read section 12 before you start a database from an older release.
+
+Agent turns need two settings in `native.env`: `SCARLETT_TURN_PROVIDER_URL` and `SCARLETT_TURN_MODEL`. Without both, no turn runs. Add `SCARLETT_TURN_PROVIDER_KEY` only if the provider needs one. The sandbox worktree and temp settings are described in the example file.
+
+Systemd limits:
+
+- The server waits up to 600 seconds for `/ready` after it starts. systemd allows 630 seconds for the start.
+- The server restarts 30 seconds after a failure.
+- A service that fails to start 60 times within 3 hours stays stopped. Every start counts, including manual starts and deploys. When systemd refuses a start with `start-limit-hit`, fix the cause, run `systemctl --user reset-failed <unit>`, then start the unit again.
+
+## 7. Check
+
+```bash
+systemctl --user status scarlett-native scarlett-native-verifier scarlett-native-velvet-merge
+curl --fail http://127.0.0.1:4112/health
+curl --fail http://127.0.0.1:4112/ready
+curl --fail --silent --show-error http://127.0.0.1:4112/web/config/models | jq -e '.models | type == "array"'
+```
+
+`/ready` returns `"dispatch_paused": true` or `false`. The status code does not change when dispatch is paused.
+
+A ready server does not prove that a model answers. Check the model catalog separately, as the last command does.
+
+Run one merge pass by hand and check its exit status. Use the installed binary:
+
+```bash
+~/.local/lib/scarlett-native/current/scarlett-velvet-merge merge --once
+echo "exit $?"
+```
+
+## 8. Pause and resume
+
+Dispatch pause. Create the file to stop new factory runs. Remove it to resume.
+
+```bash
+touch /absolute/path/to/dispatch.pause      # pause
+rm /absolute/path/to/dispatch.pause         # resume
+```
+
+Set `SCARLETT_DISPATCH_PAUSE_FILE` to the same absolute path in `native.env`, then restart the server. The path must be absolute. A relative or empty value stops startup.
+
+While the file exists:
+
+- No new factory run starts. That includes manual starts, route-again filing and GitLab-triggered replies. They wait.
+- Running work continues. So do lease renewal, and settling or recovering runs that already executed.
+- If the path cannot be checked, work is held and the reason is logged.
+- After you remove the file, claims resume within about one second. Held GitLab notifications resume within about a minute.
+
+The dispatch pause does not cover schedules, scheduled agents, managed dataset runs, experiment scoring, or anything sent in a chat or through the API. Those can still call models while dispatch is paused.
+
+Merge worker pause. Set `SCARLETT_MERGE_PAUSE_FILE` in `fleet.env`. Create the file to pause, and remove it to resume. No restart is needed. A gate that is already running finishes, but its result is not pushed. If the path cannot be read, the worker stays paused.
+
+Fleet400 intake. This is a separate switch. It stops Fleet400 intake and is not the dispatch pause file:
+
+```bash
+~/.local/lib/scarlett-native/current/scarlett-fleet-control --schema public pause \
+  --reason "operator pause" --confirm "PAUSE FLEET400 GLOBAL"
+~/.local/lib/scarlett-native/current/scarlett-fleet-control --schema public resume \
+  --reason "operator resume" --confirm "RESUME FLEET400 GLOBAL"
+```
+
+Run it with `DATABASE_URL` set, as in section 5.
+
+## 9. Stop a run
+
+Use the card's **Stop run** button. It appears while the session has a live run. It calls `POST /api/agent-controller/code/sessions/{session}/abort`. You can call that route yourself.
+
+After you stop a run:
+
+- The run closes with no known outcome. It is not recorded as interrupted, because the provider may already have charged for it. Check the card's decision and the funding ticket.
+- A card can then be moved. A move into a resting or terminal stage cancels a start that is still queued.
+- A move while a run is open answers `409 work_item_run_active`. Stop the run or wait for it to finish.
+- Stop does nothing in the short window after a worker claims a start and before the turn registers. The move answers 409. Press Stop again.
+- If the server dies during a run, the card answers 409 until the restarted dispatcher reclaims the start and closes the run.
+- Restarting the server ends any run that waits for a tool approval. Send the message again.
+
+Only a card in a resting stage can be moved into a working stage by hand. A canceled or done card can be reopened to the resting stages its board declares. Moving or canceling a card does not change a linked outside issue. Close that issue yourself.
+
+API retries:
+
+- Send a new `runId` for each new agent `generate` or `stream` request. Repeating a used one returns 409 and never calls the model again. This holds even when the first attempt failed.
+- A workflow start works once per run. A finished run answers 409.
+- For a memory thread clone, send a `newThreadId` if you may retry. Without it, a retry and a deliberate second clone look the same.
+- The stored answer is not replayed. A client that lost a response cannot fetch it with the same `runId`.
+
+## 10. Logs
+
+The server writes its log to stderr. The journal keeps it.
+
+```bash
+journalctl --user -u scarlett-native -f
+journalctl --user -u scarlett-native-verifier
+journalctl --user -u scarlett-native-velvet-merge
+```
+
+Set the log filter with `SCARLETT_LOG` in `native.env`, then restart the server. Examples: `info`, or `dev=debug,scarlett_runtime=debug,info`. The server's own target is `dev`.
+
+- Unset, blank, invalid or non-UTF-8 means `info`. The last two also print one line about it.
+- Set the variable in the process environment, as the unit does through `native.env`. Setting it only in a `.env` file is not enough.
+- Dependencies that can log provider replies, headers, URLs or connection strings stay limited under every filter, `trace` included.
+- Naming one of those dependencies lifts its limit. `rig_core=warn` prints raw provider errors, which can contain keys or prompts. Do not share such a log.
+- The turn log keeps a fixed failure kind and the HTTP status for a failed provider call. It does not keep the provider's text.
+
+## 11. Backup and restore
+
+Backups cover the database only. They do not run on a schedule. This guide does not set one up.
+
+Back up:
+
+```bash
+mkdir -m 700 ~/scarlett-backups
+scripts/backup-native.sh ~/scarlett-backups
+```
+
+The script takes `DATABASE_URL` from `--env-file FILE`, then from the environment, then from `~/.config/scarlett/native.env`. The backup directory must belong to you and must be closed to other users. The script writes a `.dump` file and a `.dump.sha256` file. Keep them together. It reads every row back before it reports success.
+
+The backup does not contain:
+
+- `FACTORY_CREDENTIAL_ENCRYPTION_KEY`. Without that key the stored credentials cannot be read after a restore. Keep a copy of the key elsewhere.
+- `native.env`, `fleet.env`, `verifier.pk8`, `verifier.pub` and `policy.json`.
+- Files outside the database, such as those under `~/.local/state/scarlett/` and the sandbox directory under `~/.scarlettcode/`.
+
+Restore into an empty database:
+
+1. Stop the server: `systemctl --user stop scarlett-native.service`.
+2. Create the target database and, as a PostgreSQL administrator, install the extension in it: `CREATE EXTENSION vector;`. The restore script says so if it is missing.
+3. Run the restore. Use the client tools from section 1 on `PATH`:
+
+   ```bash
+   scripts/restore-native.sh [--env-file FILE] FILE.dump
+   ```
+
+   The restore refuses a target that is not empty and refuses while other sessions are connected. `--replace-existing-data` deletes everything in the target first, except installed extensions. That deletes data. Use it only when you mean to replace the target.
+
+The database owner can restore. No superuser is needed for that step.
+
+Test a restore into a scratch database before you rely on a backup.
+
+## 12. Upgrade from an old mastra_* database
+
+Use this section when the database still has `mastra_*` tables from an older release. The first start of the new release renames them and rewrites stored values. The steps below change data. Do each one in order.
+
+1. Stop the old server: `systemctl --user stop scarlett-native.service`.
+2. Back up: `scripts/backup-native.sh ~/scarlett-backups`. Keep the file until the upgrade is verified.
+3. Move the session checkouts. Earlier versions kept them in `~/.mastracode/web/sandboxes`. The new release reads `~/.scarlettcode/web/sandboxes`. Either move the directory:
+
+   ```bash
+   mkdir -p ~/.scarlettcode/web
+   mv ~/.mastracode/web/sandboxes ~/.scarlettcode/web/sandboxes
+   ```
+
+   or keep the old location and set `SCARLETTCODE_LOCAL_SANDBOX_ROOT=/home/<you>/.mastracode/web/sandboxes` in `native.env`. Uncommitted work in those checkouts is not lost. Without one of these steps it is not found.
+4. Stage and activate the new release (section 3). Keep the same `native.env`.
+5. Start the server (section 6).
+
+What the first start does:
+
+- It runs the schema upgrade in one transaction. If it refuses or fails, nothing changed, and the message says what to do.
+- It renames old keys and values inside stored rows. On the 2-core test machine it rewrote about 15,000 rows a second. Time grows with the rows rewritten. A database of 580,000 rows took 46 seconds. A database with 200,000 runs and 200,000 messages took 40 seconds.
+- The systemd start allows 630 seconds, with at most 600 seconds of readiness wait. At the test rate that is roughly nine million rows. Above that, the unit stops the start and rolls the upgrade back, and the next attempt fails the same way. For a larger database, run the first start by hand:
+
+  ```bash
+  systemctl --user stop scarlett-native.service
+  ```
+
+  Start the binary yourself from `~/.local/lib/scarlett-native/current` with the same environment as the unit. The unit's `Environment=` lines are in `deploy/systemd/scarlett-native.service`. Replace `%h` with your home directory and `%t` with `$XDG_RUNTIME_DIR`. Create `$XDG_RUNTIME_DIR/scarlett-native` with mode 0700, because the unit would create it. Load `native.env` too. Wait until `curl --fail http://127.0.0.1:4112/ready` succeeds. Then stop the process and start the unit again.
+
+Things to check after the upgrade:
+
+- Saved model choices that begin with `mastra/` belonged to the removed gateway. Choose another model for those threads, agents and projects.
+- The server does not rewrite model ids that begin with `mastracode/`. Choose another model for any that remain.
+- The server reads `.scarlettcode/database.json` in a checkout. It no longer reads `.mastracode/database.json`. Rename the file in any checkout that uses it.
+- A database role whose schema has rows in the wrong place stops the server. The message says `rows that belong in schema public are in schema scarlett`. Recover this way: take a backup, copy the rows of each named table into the public table of the same name, empty the copy in schema `scarlett`, then start again.
+- An unknown ledger row, or a database that a newer release wrote, makes the server exit with a message. Do not force it. Keep the backup.
+
+Do not start a server from before this upgrade on the upgraded database. That server does not know the upgrade ledger, so nothing stops it from starting.
+
+## 13. Rollback
+
+Rollback changes only the program files. It does not change the database.
+
+Use the rollback command only when no database upgrade has run, or after you restore the pre-upgrade backup. Rollback needs two installed releases and an existing `native.env`:
+
+```bash
+systemctl --user stop scarlett-native.service
+cargo run --release --locked --manifest-path rust/deploy-native-rs/Cargo.toml --bin install-native-user-service -- --rollback
+systemctl --user daemon-reload
+```
+
+Rollback swaps `current` and `previous`. It does not start anything.
+
+After an upgrade of the database, roll back in this order:
+
+1. Stop the server and its units.
+2. Restore the pre-upgrade backup into the database with `--replace-existing-data`. Changes made after the backup are lost.
+3. Run the rollback command above.
+4. Start the server.
+
+Before you roll back to a release without the verifier, stop the verifier. That release removes the verifier's unit link and keeps the keys. Publishing then fails with `Missing independent tree receipt`. Return to a release that has the verifier to publish again.
+
+## 14. Merge worker settings
+
+The merge worker reads `~/.config/scarlett/fleet.env`, not `native.env`. Keep these settings in that file.
+
+| Setting | What it does |
+| --- | --- |
+| `SCARLETT_FLEET_CONFIG` | Absolute path of the fleet configuration. The worker needs it. Without it the worker exits with status 78, and systemd does not restart it. |
+| `SCARLETT_VELVET_LEGACY_TARGET=1` | Merges the built-in `lprior-repo/velvet-ballistics` target when there is no fleet configuration. Leave it unset otherwise. |
+| `SCARLETT_MERGE_PAUSE_FILE` | Absolute path. While the file exists, the worker does not merge, push or comment. See section 8. |
+| `SCARLETT_VERIFIED_RECEIPTS` and `SCARLETT_VERIFIER_PUBLIC_KEY` | Absolute paths of the receipts directory and the raw 32-byte Ed25519 public key. Required when any target sets `requireSignedReceipt`. Keep both outside every lane's checkout and workspace. |
+
+Optional fields of a lane's `publication`:
+
+- `requireReviewerIdentity`, default `false`. The worker merges only when the card's metadata has a `reviewer` object that belongs to this approval. The object must name the card's own review session. When this is `false`, an approval without that identity merges with a warning. An approval from a session that worked on the card is refused in both cases.
+- `requireSignedReceipt`, default `false`. The worker merges only when the pull request head's tree has a valid receipt from `scarlett-verify` for the same repository and branch. An expired receipt still counts, because expiry limits publishing only. Keep receipts until the pull request merges.
+
+Update the server and the merge worker together before you use either field. An older binary rejects a fleet configuration that contains them.
+
+Behaviour to expect:
+
+- A head that could not be published, or whose `moon ci` could not run, is tried on three passes. After that the worker waits 15, 30, 60 and then 120 minutes between attempts, or until the base branch moves. A restart does not shorten the wait.
+- A gate that could not run is not judged. It never counts against the pull request. Its causes include a missing `moon`, a full disk, a killed gate, and a gate that ran longer than 4 hours.
+- A gate that ran and failed parks the head until the base branch moves.
+- A failed target does not stop the other targets. The log line starts with the failing target's repository. `merge --once` exits 1 when a target fails, 0 when the pass succeeds, and 78 for a configuration error.
+- The worker resets its own merge workspace, `.scarlett-merge/` beside the lane's checkout, on every use. Do not keep work there. It never resets the lane's checkout.
+
+Known limits of these settings:
+
+- Nothing in Scarlett writes the `reviewer` object yet. Setting `requireReviewerIdentity` to `true` defers every merge. The identity is a claim, not proof. Any client of the metadata PATCH can write it. `requireSignedReceipt` is the stronger control.
+- Whoever writes a verdict must replace or clear `reviewer` each time the verdict changes. The worker cannot tell two approvals of the same head apart.
+- If several cards follow one pull request head, they must agree. A different verdict on one of them defers the merge. A self-approval on one of them refuses it.
+- The key is read once at startup. Rotating it needs a restart.
+- The gate runs the pull request's code as the worker's user. That code could change the pause file, the state file, the receipts directory or the key before a restart. Use a separate account or sandbox for the worker.
+- Receipts are removed when the same tree is applied again, or when the same checkout applies a later patch. A pull request is then deferred until its tree is verified again.
+
+## 15. Known limits
+
+These limits affect safety or money. Read them before you start a run.
+
+Status and scope:
+
+- Scarlett is not production-ready. The route and UI gap ledgers list what is missing.
+- Use one dedicated machine. The README warning about local sandboxes applies: agent commands run as the server user, with its files and its network.
+- Only one server process should use a database. Model choices are cached per process. A second process does not see a change until it restarts.
+
+Money:
+
+- With no `pricing`, a successful call keeps its full reservation until an operator settles it.
+- A 4xx response settles at 0, including 408 and 499. The provider may have done work.
+- A 5xx response, a transport error and an interrupted call keep the full reservation until an operator settles them.
+- There is one cache-write price per entry. Anthropic's 5-minute and 1-hour cache writes are not told apart.
+- Service tiers and hosted-tool fees are not priced.
+- A reported total that is not input plus output makes the charge unknown.
+- A stopped run has no known outcome. The provider may have charged for it.
+- Without a funding policy, Fleet dispatch is refused. Other work-item runs need a consent for each attempt. This guide found no budget check for other turns.
+- A policy file that cannot be read or parsed makes the turn controller panic when it is built. Check the journal after a start.
+
+Sandbox:
+
+- Limits are checked when a job is created, not at server start.
+- The memory limit is per process, not per job. Total memory is capped only by the unit's `MemoryMax`, which is 80% for the server.
+- Disk use of a job's scratch and target directories is not limited.
+- Repository setup commands run on the host, through `workspace_sandbox/local_command.rs`. They have no limits.
+- When a job runs out of memory, the kernel kills a process inside it. Jobs share one out-of-memory counter. If one job is killed while another loses a process to an unrelated kill, both are reported as `resource_limit`.
+- A job can lower its own protection score back to 0. The protection shields the server from ordinary builds, not from hostile code.
+- The sandbox limits were measured on kernel 6.18. Earlier kernels were not tested.
+
+Verifier and publishing:
+
+- A receipt proves that the pinned tests passed for this tree. It is not proof against hostile code. Review the diff before you merge.
+- By default the verifier and the server run as one OS user, so the signing key is readable by anything that runs as that user. A separate account closes the gap.
+- The verifier's build cache has no eviction. Each tree can add up to 2 GB.
+- The early check on the server is best effort. The verifier decides.
+- Tests inside `src/` are matched by name only.
+
+Agents and dispatch:
+
+- The dispatch pause does not cover schedules, scheduled agents, dataset runs, or work sent in a chat or through the API.
+- Stop does nothing in the short window after a worker claims a start. Press Stop again.
+- A restart ends any run that waits for a tool approval.
+- If the server dies during a run, the card answers 409 until the dispatcher reclaims the start.
+- Stage messages already stuck in the queue from before the latest change are not cleaned up.
+
+Data and upgrades:
+
+- The upgrade rewrites rows in the database. Time grows with the number of rows rewritten. The systemd start allows 630 seconds.
+- The database dump does not contain the encryption key, the configuration files or the verifier keys.
+- Restoring with `--replace-existing-data` deletes data in the target. Changes after a backup are lost on rollback.
+- Model ids beginning with `mastra/` do not work after the upgrade. Choose another model.
+- A server from before the upgrade does not know the upgrade ledger and will start on the upgraded database. Do not run one.
+- A value in a row can keep an old name where the server cannot rewrite it. The server reads a few of these names as fallbacks.
+
+Merge worker:
+
+- See section 14 for `reviewer` identity, signed receipts and gate runs.
+- The legacy `velvet-ballistics` target has no saved state. Its failed pushes are retried on every pass with no limit.
+- A full disk is recognised by the text of the gate's output. A pull request whose tests print that text is retried, not parked. It is not merged because of it.
+- A `moon` shim that fails with an ordinary status, such as 1, looks like a real failure.
+- A timeout kills `moon` but not its children. They can run beside the next attempt.
+- A Git index lock left by a power loss is removed only when the target lock is held and no Git process of this user is working in the workspace. Other lock files must be removed by hand.
+
+Logs:
+
+- Provider error text is not kept for the operator. Only a fixed failure kind and the HTTP status are logged.
+- A filter that names a dependency lifts its limit. `rig_core=warn` prints raw provider errors.
+
+Release gate:
+
+- The gate does not run `cargo fmt --check` or clippy. `cargo fmt --check` fails today.
+- `release-test-crates` was not run to completion in the last check.
+- Two scarlett-server tests pass when `DATABASE_URL` is unset, so they pass without running.
+
+Systemd:
+
+- Each service has a start limit. A stopped service stays stopped until you reset it with `systemctl --user reset-failed <unit>`.
+- The memory and pids controllers must be delegated to the user manager, or the unit limits do nothing.
+- The unit limits have not been tested on a real systemd in this project.
