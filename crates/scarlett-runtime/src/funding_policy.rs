@@ -66,6 +66,8 @@ pub struct ModelPricing {
 pub enum ChargeError {
     #[error("the provider's {0} token count was not reported but has a price")]
     MissingCounter(&'static str),
+    #[error("the provider's total token count is not its input plus output, so some tokens are uncounted")]
+    InconsistentTotal,
     #[error("the computed charge exceeds the supported range")]
     Overflow,
 }
@@ -500,6 +502,12 @@ impl ModelPricing {
     /// The call's charge in micro-USD, rounded up once on the exact total. A
     /// counter is required only when its class has a non-zero price.
     pub fn charge_microusd(&self, tokens: &BillableTokens) -> Result<i64, ChargeError> {
+        // The split does not matter when both shares cost the same.
+        let same_input_price =
+            self.input_microusd_per_million == self.cached_input_read_microusd_per_million;
+        if tokens.cached_share_unknown && !same_input_price {
+            return Err(ChargeError::MissingCounter("cached input"));
+        }
         let mut total = 0_u128;
         for (name, count, price) in [
             ("uncached input", tokens.uncached_input, self.input_microusd_per_million),
@@ -512,6 +520,12 @@ impl ModelPricing {
             ("cache write", tokens.cache_write, self.cache_write_microusd_per_million),
         ] {
             if price == 0 {
+                continue;
+            }
+            if tokens.inconsistent_total {
+                return Err(ChargeError::InconsistentTotal);
+            }
+            if name == "cached input" && tokens.cached_share_unknown {
                 continue;
             }
             let count = count.ok_or(ChargeError::MissingCounter(name))?;
@@ -567,7 +581,31 @@ mod tests {
             output: Some(output),
             cached_input_read: Some(cached_read),
             cache_write: Some(cache_write),
+            ..BillableTokens::default()
         }
+    }
+
+    #[test]
+    fn an_unreported_cached_share_is_billable_only_at_one_input_price() {
+        let unsplit = BillableTokens {
+            cached_input_read: None,
+            cached_share_unknown: true,
+            ..tokens(10, 5, 0, 0)
+        };
+        let missing = Err(ChargeError::MissingCounter("cached input"));
+        assert_eq!(pricing(1_000_000, 0, 0, 0).charge_microusd(&unsplit), missing);
+        assert_eq!(pricing(1_000_000, 0, 100_000, 0).charge_microusd(&unsplit), missing);
+        assert_eq!(pricing(1_000_000, 1_000_000, 1_000_000, 0).charge_microusd(&unsplit), Ok(15));
+        assert_eq!(pricing(0, 0, 0, 0).charge_microusd(&unsplit), Ok(0));
+    }
+
+    #[test]
+    fn an_inconsistent_total_is_unknown_unless_everything_is_free() {
+        let odd = BillableTokens { inconsistent_total: true, ..tokens(10, 5, 0, 0) };
+        for prices in [pricing(1, 0, 0, 0), pricing(0, 1, 0, 0)] {
+            assert_eq!(prices.charge_microusd(&odd), Err(ChargeError::InconsistentTotal));
+        }
+        assert_eq!(pricing(0, 0, 0, 0).charge_microusd(&odd), Ok(0));
     }
 
     #[test]

@@ -26,12 +26,17 @@ pub struct CompletedUsage {
 /// classes. A counter the provider did not report stays `None`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BillableTokens {
-    /// Input neither read from nor written to a cache. Input whose cache
-    /// share was not reported is counted here.
+    /// Input neither read from nor written to a cache. If the provider counts
+    /// cached input inside its input and did not say how much was read from a
+    /// cache, this includes that share and `cached_share_unknown` is set.
     pub uncached_input: Option<u64>,
     pub cached_input_read: Option<u64>,
     pub cache_write: Option<u64>,
     pub output: Option<u64>,
+    pub cached_share_unknown: bool,
+    /// The reported total is not input plus output, so some billed tokens,
+    /// such as reasoning, may be missing from both.
+    pub inconsistent_total: bool,
 }
 
 /// Provider-reported usage observed before a stream ended. Missing counters
@@ -219,6 +224,7 @@ mod tests {
             cached_input_read: Some(5),
             cache_write: Some(7),
             output: Some(3),
+            ..BillableTokens::default()
         };
         // Anthropic reports 11 uncached tokens beside the 12 cached ones.
         let raw = serde_json::json!({"usage":{"input_tokens":11,"output_tokens":3}});
@@ -247,8 +253,17 @@ mod tests {
             let tokens = billable("openai.chat", usage, raw);
             assert_eq!(tokens.cached_input_read, None);
             assert_eq!(tokens.uncached_input, Some(10));
+            assert!(tokens.cached_share_unknown);
             assert_eq!(tokens.output, None, "an output derived from the total is not reported");
         }
+        // Reasoning counted outside the output: 10 + 2 is not 812.
+        usage.total_tokens = Some(812);
+        let raw = serde_json::json!({"usage":{"prompt_tokens":10,"completion_tokens":2,
+            "total_tokens":812,"completion_tokens_details":{"reasoning_tokens":800}}});
+        assert!(billable("openai.chat", usage, raw.clone()).inconsistent_total);
+        assert!(billable("openai.responses", usage, raw.clone()).inconsistent_total);
+        usage.total_tokens = Some(12);
+        assert!(!billable("openai.chat", usage, raw).inconsistent_total);
         usage.cached_input_tokens = Some(11);
         assert_eq!(
             billable("openai.responses", usage, Value::Null).uncached_input,
@@ -305,6 +320,8 @@ fn billable_tokens(response: &CompletionResponse) -> BillableTokens {
         _ => return BillableTokens::default(),
     };
     let cache_write = usage.cache_creation_input_tokens;
+    let output = reported_output(response);
+    let counted = usage.input_tokens.zip(output).map(|(input, output)| input.checked_add(output));
     BillableTokens {
         uncached_input: usage.input_tokens.and_then(|input| {
             input
@@ -313,7 +330,10 @@ fn billable_tokens(response: &CompletionResponse) -> BillableTokens {
         }),
         cached_input_read,
         cache_write,
-        output: reported_output(response),
+        output,
+        cached_share_unknown: cached_input_read.is_none()
+            && response.origin.api.as_str() != "anthropic.messages",
+        inconsistent_total: usage.total_tokens.is_some() && counted != Some(usage.total_tokens),
     }
 }
 

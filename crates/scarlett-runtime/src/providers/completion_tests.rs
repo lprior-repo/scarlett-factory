@@ -190,6 +190,7 @@ fn anthropic_replay_hands_off_directional_and_detail_counts_once() {
             cached_input_read: Some(5),
             cache_write: Some(7),
             output: Some(3),
+            ..BillableTokens::default()
         }
     );
     assert_eq!(
