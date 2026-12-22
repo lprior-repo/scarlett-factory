@@ -1,15 +1,25 @@
 use chrono::{DateTime, SecondsFormat, SubsecRound as _, Utc};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
-use sqlx::{PgConnection, types::Json};
+use sqlx::{Connection as _, PgConnection, PgPool, types::Json};
+
+use super::factory_metrics_storage::SplitWindow;
 
 #[path = "factory-work-item-split-reconcile.rs"]
 mod reconcile;
 pub(crate) use reconcile::Error;
-use reconcile::insert_card;
 pub(super) use reconcile::reconcile_legacy_card;
+use reconcile::{insert_card, lock_card};
 
 pub(super) const LEGACY_TABLE_SQL: &str = "SELECT to_regclass('work_items') IS NOT NULL";
+const LEGACY_CARD_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
+    WHERE w.org_id = $1 AND w.id::text = $2 AND ($3::text IS NULL OR w.factory_project_id = $3)";
+const LEGACY_PROJECT_CARDS_SQL: &str = "SELECT to_jsonb(w) FROM work_items w \
+    WHERE w.org_id = $1 AND w.factory_project_id::text = $2 AND w.id::text = ANY($3)";
+const DONE_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id::text = $1) \
+    OR EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id::text = $1)";
+const SOURCE_CONFLICT_SQL: &str = "SELECT EXISTS (SELECT 1 FROM factory_work_item_sources \
+    WHERE org_id = $1 AND factory_project_id = $2 AND provider = $3 AND external_id = $4)";
 
 const HASH_FIELDS: &[&str] = &[
     "id",
@@ -92,6 +102,202 @@ struct SplitCard {
     source: Option<SourceRow>,
 }
 
+pub(super) async fn copy_legacy_card_on(
+    connection: &mut PgConnection,
+    window: &SplitWindow,
+    org_id: &str,
+    project: Option<&str>,
+    card_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
+        .fetch_one(&mut *connection)
+        .await?;
+    if !exists {
+        return Ok(false);
+    }
+    let Some(row): Option<Value> = sqlx::query_scalar(LEGACY_CARD_SQL)
+        .bind(org_id)
+        .bind(card_id)
+        .bind(project)
+        .fetch_optional(&mut *connection)
+        .await?
+    else {
+        return Ok(false);
+    };
+    copy_legacy_row_on(connection, window, &row).await
+}
+
+pub(super) async fn copy_legacy_card(
+    pool: &PgPool,
+    window: &SplitWindow,
+    org_id: &str,
+    project: Option<&str>,
+    card_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
+        .fetch_one(&mut *connection)
+        .await?;
+    if !exists {
+        return Ok(false);
+    }
+    let Some(row): Option<Value> = sqlx::query_scalar(LEGACY_CARD_SQL)
+        .bind(org_id)
+        .bind(card_id)
+        .bind(project)
+        .fetch_optional(&mut *connection)
+        .await?
+    else {
+        return Ok(false);
+    };
+    if !window.pending() {
+        return Ok(false);
+    }
+    drop(connection);
+    copy_legacy_row(pool, window, &row).await
+}
+
+pub(super) async fn copy_legacy_card_owned(
+    connection: &mut PgConnection,
+    window: &SplitWindow,
+    org_id: &str,
+    card_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = connection.begin().await?;
+    match copy_legacy_card_on(&mut transaction, window, org_id, None, card_id).await {
+        Ok(copied) => {
+            transaction.commit().await?;
+            Ok(copied)
+        }
+        Err(failure) if unique_violation(&failure) => {
+            transaction.rollback().await?;
+            Ok(false)
+        }
+        Err(failure) => {
+            transaction.rollback().await?;
+            Err(failure)
+        }
+    }
+}
+
+pub(super) async fn copy_legacy_cards_owned(
+    pool: &PgPool,
+    window: &SplitWindow,
+    org_id: &str,
+    project: &str,
+    ids: &[&str],
+) -> Result<(), sqlx::Error> {
+    if !window.pending() || ids.is_empty() {
+        return Ok(());
+    }
+    let mut transaction = pool.begin().await?;
+    match copy_legacy_project_cards_on(&mut transaction, window, org_id, project, ids).await {
+        Ok(()) => {
+            transaction.commit().await?;
+            Ok(())
+        }
+        Err(failure) if unique_violation(&failure) => {
+            transaction.rollback().await?;
+            Ok(())
+        }
+        Err(failure) => {
+            transaction.rollback().await?;
+            Err(failure)
+        }
+    }
+}
+
+async fn copy_legacy_project_cards_on(
+    connection: &mut PgConnection,
+    window: &SplitWindow,
+    org_id: &str,
+    project: &str,
+    ids: &[&str],
+) -> Result<(), sqlx::Error> {
+    let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
+        .fetch_one(&mut *connection)
+        .await?;
+    if !exists {
+        return Ok(());
+    }
+    let rows: Vec<Value> = sqlx::query_scalar(LEGACY_PROJECT_CARDS_SQL)
+        .bind(org_id)
+        .bind(project)
+        .bind(ids)
+        .fetch_all(&mut *connection)
+        .await?;
+    for row in &rows {
+        copy_legacy_row_on(connection, window, row).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn copy_legacy_row(
+    pool: &PgPool,
+    window: &SplitWindow,
+    row: &Value,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    match copy_legacy_row_on(&mut transaction, window, row).await {
+        Ok(copied) => {
+            transaction.commit().await?;
+            Ok(copied)
+        }
+        Err(failure) if unique_violation(&failure) => {
+            transaction.rollback().await?;
+            Ok(false)
+        }
+        Err(failure) => {
+            transaction.rollback().await?;
+            Err(failure)
+        }
+    }
+}
+
+pub(super) async fn copy_legacy_row_on(
+    connection: &mut PgConnection,
+    window: &SplitWindow,
+    row: &Value,
+) -> Result<bool, sqlx::Error> {
+    if !window.pending() {
+        return Ok(false);
+    }
+    let Some(card_id) = text(row, "id") else {
+        return Ok(false);
+    };
+    let done: bool = sqlx::query_scalar(DONE_SQL)
+        .bind(card_id)
+        .fetch_one(&mut *connection)
+        .await?;
+    let card = if done {
+        None
+    } else {
+        let work_id: String = sqlx::query_scalar("SELECT gen_random_uuid()::text")
+            .fetch_one(&mut *connection)
+            .await?;
+        split_legacy_work_item(row, &work_id)
+    };
+    let source_conflict: bool = match card
+        .as_ref()
+        .and_then(|card| card.source.as_ref().map(|source| (card, source)))
+    {
+        Some((card, source)) => {
+            sqlx::query_scalar(SOURCE_CONFLICT_SQL)
+                .bind(&card.org_id)
+                .bind(&card.project)
+                .bind(&source.provider)
+                .bind(&source.external_id)
+                .fetch_one(&mut *connection)
+                .await?
+        }
+        None => false,
+    };
+    match card {
+        Some(card) if !source_conflict => write_card(connection, &card).await,
+        _ => Ok(false),
+    }
+}
+
 fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
     let id = text(row, "id")?.to_owned();
     let org_id = text(row, "org_id")?.to_owned();
@@ -133,6 +339,83 @@ fn split_legacy_work_item(row: &Value, work_id: &str) -> Option<SplitCard> {
     })
 }
 
+pub(super) fn legacy_read_wire(row: &Value) -> Option<Value> {
+    let id = text(row, "id")?;
+    let card = split_legacy_work_item(row, id)?;
+    let created_at = card.created_at.map(iso_millis);
+    let updated_at = card.updated_at.map(iso_millis);
+    let primary = card.source.as_ref();
+    let sources: Vec<Value> = primary
+        .map(|source| {
+            json!({
+                "id": id,
+                "workItemId": id,
+                "provider": source.provider,
+                "integrationId": source.integration_id,
+                "sourceType": source.source_type,
+                "workspaceId": source.workspace_id,
+                "externalId": source.external_id,
+                "sourceKey": source.source_key,
+                "key": source.key,
+                "url": source.url,
+                "state": source.state,
+                "labels": source.labels,
+                "author": source.author,
+                "metadata": source.metadata,
+                "revision": 1,
+                "syncedAt": null,
+                "createdAt": created_at,
+                "updatedAt": updated_at,
+            })
+        })
+        .into_iter()
+        .collect();
+    Some(json!({
+        "workItem": {
+            "sources": sources,
+            "id": id,
+            "orgId": card.org_id,
+            "factoryProjectId": card.project,
+            "provider": primary.map_or("factory", |source| source.provider.as_str()),
+            "externalId": primary.map_or(id, |source| source.external_id.as_str()),
+            "key": primary.and_then(|source| source.key.as_deref()),
+            "url": primary.and_then(|source| source.url.as_deref()),
+            "title": card.title,
+            "state": primary.and_then(|source| source.state.as_deref()),
+            "labels": primary.map_or_else(|| json!([]), |source| source.labels.clone()),
+            "author": primary.and_then(|source| source.author.as_deref()),
+            "parentWorkItemId": null,
+            "metadata": primary.and_then(|source| source.metadata.clone()),
+            "revision": 1,
+            "syncedAt": null,
+            "createdAt": created_at,
+            "updatedAt": updated_at,
+        },
+        "workItemId": id,
+        "parentBoardItemId": json_field(row, "parent_work_item_id"),
+        "id": id,
+        "orgId": card.org_id,
+        "factoryProjectId": card.project,
+        "board": json_field(row, "board"),
+        "externalSource": json_field(row, "external_source"),
+        "parentWorkItemId": json_field(row, "parent_work_item_id"),
+        "title": json_field(row, "title"),
+        "description": json_field(row, "description"),
+        "stages": json_field(row, "stages"),
+        "stageHistory": json_field(row, "stage_history"),
+        "sessions": json_field(row, "sessions"),
+        "metadata": card.metadata,
+        "triageType": json_field(row, "triage_type"),
+        "autonomyArmedAt": card.autonomy_armed_at.map(iso_millis),
+        "acceptedAt": card.accepted_at.map(iso_millis),
+        "revision": json_field(row, "revision"),
+        "createdBy": json_field(row, "created_by"),
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+        "changedAt": json_field(row, "changed_at"),
+    }))
+}
+
 fn iso_millis(time: DateTime<Utc>) -> Value {
     Value::String(time.to_rfc3339_opts(SecondsFormat::Millis, true))
 }
@@ -141,9 +424,9 @@ pub(super) fn source_row(source: Option<&Value>, metadata: &Value) -> Option<Opt
     let Some(source) = source.filter(|source| !source.is_null()) else {
         return Some(None);
     };
-    let (source_type, integration_id, raw_external_id) = source_identity(source)?;
-    let source_type = source_type.to_owned();
-    let integration_id = integration_id.to_owned();
+    let source_type = text(source, "type")?.to_owned();
+    let integration_id = text(source, "integrationId")?.to_owned();
+    let raw_external_id = text(source, "externalId")?;
     let workspace_id = optional_text(source, "workspaceId");
     let workspace_prefix = workspace_id
         .as_deref()
@@ -438,6 +721,19 @@ pub(super) async fn insert_split_card(
     Ok(true)
 }
 
+async fn write_card(connection: &mut PgConnection, card: &SplitCard) -> Result<bool, sqlx::Error> {
+    lock_card(connection, &card.id, &card.org_id, &card.project).await?;
+    let done: bool = sqlx::query_scalar(DONE_SQL)
+        .bind(&card.id)
+        .fetch_one(&mut *connection)
+        .await?;
+    if done {
+        return Ok(false);
+    }
+    insert_card(connection, card).await?;
+    Ok(true)
+}
+
 async fn insert_work_item(
     connection: &mut PgConnection,
     card: &SplitCard,
@@ -592,14 +888,6 @@ fn stable_json(value: &Value, output: &mut String) -> Result<(), serde_json::Err
     Ok(())
 }
 
-pub(super) fn source_identity(source: &Value) -> Option<(&str, &str, &str)> {
-    Some((
-        text(source, "type")?,
-        text(source, "integrationId")?,
-        text(source, "externalId")?,
-    ))
-}
-
 fn text<'a>(row: &'a Value, key: &str) -> Option<&'a str> {
     row.get(key).and_then(Value::as_str)
 }
@@ -616,6 +904,14 @@ fn timestamp_field(row: &Value, key: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(text(row, key)?)
         .ok()
         .map(|time| time.with_timezone(&Utc).trunc_subsecs(3))
+}
+
+pub(super) fn unique_violation(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .and_then(|database| database.code())
+        .as_deref()
+        == Some("23505")
 }
 
 #[cfg(test)]
