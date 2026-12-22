@@ -1,0 +1,118 @@
+- id: get_auth_github_connect
+  claimed: natural_key
+  actual: natural_key
+  key: "integration_id, org_id, external_id on source_control_installations"
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-auth.rs:304 - The INSERT hits ON CONFLICT (integration_id, org_id, external_id) and updates the existing installation row, so a repeat adds no second row."
+
+- id: post_web_config_custom_providers
+  claimed: natural_key
+  actual: natural_key
+  key: "org_id, provider_id (provider_id is a slug of name) on custom_providers"
+  evidence: "crates/scarlett-server/src/api/factory-custom-provider-save.rs:33 - A unique violation on the insert is mapped to NameTaken, so a repeat POST for the same name is refused instead of adding a second provider."
+  note: "Holds only for a create (no previousId); a POST with previousId takes the update path on the existing row (factory-custom-provider-save.rs:186-220)."
+
+- id: post_web_config_providers_provider_oauth_complete
+  claimed: request_id
+  actual: safe
+  key: "sessionId, which the server generates (factory-oauth-routes.rs:233) and deletes on success"
+  evidence: "crates/scarlett-server/src/api/factory-oauth-routes.rs:351-358 - A repeat after success finds no session and returns 404 session_not_found, so it causes no second effect and returns no stored result."
+  note: "The sessionId is server-generated, not a client request ID, so the claim of request_id is not supported; a repeat during an in-flight claim returns 409 oauth_in_progress (factory-oauth-routes.rs:376-384)."
+
+- id: post_web_factory_projects_id_boards
+  claimed: natural_key
+  actual: natural_key
+  key: "org_id, factory_project_id, board_key on factory_boards"
+  evidence: "crates/scarlett-server/src/api/factory-intake-registry.rs:370-377 - The insert uses ON CONFLICT (org_id, factory_project_id, board_key) DO NOTHING, and factory-board-create.rs:187-190 turns the false result into 409 board_exists."
+
+- id: post_web_factory_projects_id_runs_start
+  claimed: request_id
+  actual: none
+  key: "org_id, factory_project_id, kickoff_key on factory_pending_starts"
+  evidence: "crates/scarlett-server/src/api/factory-manual-run-start.rs:565-604 - A repeat with the same kickoffKey returns the existing run only while its binding is active, and otherwise deletes the pending start and prepares a new binding."
+  note: "Dedupe holds only while the earlier run is active (the activity check is at factory-manual-run-start.rs:565-598); after that run ends, the same kickoffKey starts a second run, which is the active-only case the brief excludes from request_id."
+
+- id: post_web_factory_projects_id_skills
+  claimed: natural_key
+  actual: natural_key
+  key: "org_id, factory_project_id, skill_name on factory_skill_overrides"
+  evidence: "crates/scarlett-server/src/api/factory-skill-write-routes.rs:116-122 - A name already used by an original skill returns 409 skill_exists, and a create passes Write::Create to the upsert, which only updates a row whose kind is not 'created' (crates/scarlett-runtime/src/adapters/skill_overrides_write.rs:18-24)."
+
+- id: post_web_factory_projects_id_source_control_connections
+  claimed: natural_key
+  actual: natural_key
+  key: "factory_project_id, integration_id, installation_id on factory_project_source_control_connections"
+  evidence: "crates/scarlett-server/src/api/factory-source-control-connection-create.rs:115-130 - The insert is ON CONFLICT (factory_project_id, integration_id, installation_id) DO NOTHING, and on conflict the handler selects and returns the existing row."
+
+- id: post_web_factory_projects_id_source_control_connections_connectionId_repositories
+  claimed: natural_key
+  actual: natural_key
+  key: "connection_id, repository_id on factory_project_repositories"
+  evidence: "crates/scarlett-server/src/api/factory-project-source-control.rs:636 - The link insert is ON CONFLICT (connection_id, repository_id) DO UPDATE, so a repeat updates the existing link row and creates no second one."
+  note: "When selectIntake is set, add_intake_source (factory-project-source-control.rs:77-86) runs again on each repeat; I did not verify that it dedupes."
+
+- id: post_web_factory_projects_id_work_items_workItemId_automation_runs
+  claimed: request_id
+  actual: request_id
+  key: "org_id, factory_project_id, identity = 'external-orchestrator:' + request_id on factory_rule_ingress"
+  evidence: "crates/scarlett-server/src/api/factory-automation-runs.rs:219 - The identity is built from the client request_id, and crates/scarlett-runtime/src/adapters/automation_ingress.rs:22-24 returns the prior result as Replayed for that identity before any second decision is written."
+
+- id: post_web_factory_projects_id_work_items_workItemId_transition
+  claimed: request_id
+  actual: request_id
+  key: "org_id, factory_project_id, identity = 'human:local:' + request_id on factory_rule_ingress"
+  evidence: "crates/scarlett-server/src/api/factory-work-item-transition.rs:117-121 - The handler builds the identity from the client requestId and returns the recorded outcome when a receipt exists, and crates/scarlett-server/src/api/factory-work-item-transition-store.rs:83-95 reads that receipt by the same identity."
+
+- id: post_web_github_pat
+  claimed: natural_key
+  actual: natural_key
+  key: "integration_id 'github', org_id, user_id '__github_org_settings__' on integration_settings"
+  evidence: "crates/scarlett-server/src/api/factory-github-pat.rs:195-198 - The insert is ON CONFLICT(integration_id,org_id,user_id) DO UPDATE, so a repeat replaces the stored org token in the same row."
+
+- id: post_web_github_projects_id_pr
+  claimed: natural_key
+  actual: natural_key
+  key: "identity_key = [org_id, user_id, link, session, repository slug, branch, base, HEAD oid] on scarlett_session_pull_receipts"
+  evidence: "crates/scarlett-server/src/api/factory-github-project-git.rs:315-336 - The receipt insert is ON CONFLICT DO NOTHING on this composite key, and a repeat reuses the stored url, so no second pull request is posted."
+  note: "The key includes the HEAD commit, so a new commit on the session branch creates a new receipt and a new PR attempt; this is by design."
+
+- id: post_web_github_projects_id_sessions
+  claimed: request_id
+  actual: natural_key
+  key: "session_id, when the client supplies sessionId (factory-source-control-sessions.rs:317)"
+  evidence: "crates/scarlett-server/src/api/factory-source-control-sessions.rs:317-329 - When sessionId is supplied, the handler looks up that session and returns it, or returns a conflict if the repository or branch differs."
+  note: "The key is optional: without sessionId the server generates a UUID in parse_create_body (factory-source-control-sessions.rs:253-330), so a repeat creates a second session; the claim of request_id is not supported."
+
+- id: post_web_github_webhook
+  claimed: request_id
+  actual: request_id
+  key: "org_id, factory_project_id, identity = installation_id + ':' + X-GitHub-Delivery on factory_rule_ingress"
+  evidence: "crates/scarlett-server/src/api/factory-webhooks.rs:367 - The identity is built from the GitHub delivery ID, and factory-webhooks.rs:71 uses ON CONFLICT (org_id, factory_project_id, identity) DO NOTHING, so record_evaluation returns None and no second effect is written (factory-webhooks.rs:478-500)."
+  note: "Only the linked-project path is deduped natively; unlinked deliveries return GithubIngress::Proxy (factory-webhooks.rs:170, 255) and were not followed into the legacy handler."
+
+- id: get_web_gitlab_projects
+  claimed: natural_key
+  actual: idempotent
+  key: "none (reconciliation is keyed by canonical source ids; the request carries no client key)"
+  evidence: "crates/scarlett-server/src/api/factory-gitlab-project-identity-store.rs:91 - reconcile rolls back and writes nothing when no legacy migrations are pending, so a repeat GET leaves the same state."
+  note: "This is a GET that performs a one-time legacy binding migration (factory-gitlab-projects.rs:42); it creates or binds no resource from a client identifier, so the natural_key claim is not supported."
+
+- id: post_web_gitlab_projects_registration
+  claimed: natural_key
+  actual: natural_key
+  key: "integration_id 'gitlab', org_id, external_id 'direct' on source_control_installations"
+  evidence: "crates/scarlett-server/src/api/factory-gitlab-installation-store.rs:49 - The insert is ON CONFLICT (integration_id, org_id, external_id) DO UPDATE, and the handler calls register_direct at factory-gitlab-registration.rs:67, so a repeat reuses the same installation row."
+  note: "The dedupe key is the org-level 'direct' installation, not sourceId; sourceId only selects which project is returned."
+
+- id: post_web_gitlab_webhook
+  claimed: request_id
+  actual: none
+  key: "intake path: org_id, factory_project_id, identity = 'gitlab:' + repository + ':' + delivery_id on factory_rule_ingress; notification path: dedupeKey only while the notification is pending"
+  evidence: "crates/scarlett-server/src/api/factory-webhooks.rs:1108 - The intake identity is built from the GitLab delivery ID, and factory-webhooks.rs:1188-1205 replays on a repeat, but factory-gitlab-delivery.rs:106 builds a notification whose dedupe only coalesces while it is pending, so a repeat after delivery adds a second notification."
+  note: "Intake-routed events are deduped by identity, but subscription notifications are not, so the request_id claim does not hold for the whole handler."
+
+- id: post_web_source_control_projects_id_sessions
+  claimed: request_id
+  actual: natural_key
+  key: "session_id, when the client supplies sessionId (factory-source-control-sessions.rs:317)"
+  evidence: "crates/scarlett-server/src/api/factory-source-control-sessions.rs:317-329 - When sessionId is supplied, the handler returns the existing session for that ID or a conflict, and factory-source-control-sessions.rs:340-342 maps a unique violation to the same lookup."
+  note: "Same handler as post_web_github_projects_id_sessions; the key is optional, and without sessionId a repeat creates a second session, so the claim of request_id is not supported."
