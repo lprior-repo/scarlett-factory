@@ -399,7 +399,7 @@ async fn mounted_transition_only_changes_cards_normalized_at_boot() -> Result<()
     .await?;
     let payload = response_json(response, StatusCode::NOT_FOUND).await?;
     assert_eq!(payload["error"], "Work item not found");
-    assert_eq!(crate::units::complete_legacy_split(&f.pool).await?, 1);
+    assert_eq!(crate::units::complete_legacy_split(&f.pool, &crate::units::SplitWindow::default()).await?, 1);
     let mut guard = f.pool.begin().await?;
     sqlx::query("LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *guard)
