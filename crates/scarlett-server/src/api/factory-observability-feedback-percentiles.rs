@@ -20,7 +20,7 @@ use super::observability_analytics::{
     MAX_PERCENTILES, bucket_expression, encode, interval_seconds, max_buckets, validate_percentiles,
 };
 
-static ADMISSION: Semaphore = Semaphore::const_new(2);
+static ADMISSION: &Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
 const FEEDBACK_MEASURE: &str = "(payload->>'value')::double precision";
 pub(super) const FEEDBACK_MEASURE_GATE: &str = "jsonb_typeof(payload->'value')='number' AND abs((payload->'value')::numeric) <= 1.7976931348623157e308";
 pub(super) const FEEDBACK_SOURCE_EQ_PROJECTION: &str =
@@ -32,39 +32,39 @@ pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
     local: bool,
-) -> Result<(StatusCode, String), AggregateError> {
+) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, String)>, AggregateError> {
     let Some(Value::Object(root)) = body else {
         let (status, payload) = root_issue(factory_js_text::json_type(body.as_ref()));
-        return Ok((status, encode(&payload)));
+        return Ok(super::observability_analytics::AdmissionReply::Complete((status, encode(&payload))));
     };
     let request = match validate_body(&root) {
         Ok(request) => request,
-        Err((status, payload)) => return Ok((status, encode(&payload))),
+        Err((status, payload)) => return Ok(super::observability_analytics::AdmissionReply::Complete((status, encode(&payload)))),
     };
     if !local {
-        return Ok((
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::NOT_IMPLEMENTED,
             encode(&json!({"error": DOMAIN_UNAVAILABLE})),
-        ));
+        )));
     }
     if request.percentiles.len() > MAX_PERCENTILES {
-        return Ok((
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::SERVICE_UNAVAILABLE,
             encode(
                 &json!({"error":"Feedback percentiles resource limit exceeded: too many percentiles"}),
             ),
-        ));
+        )));
     }
-    let Ok(_permit) = ADMISSION.try_acquire() else {
-        return Ok((
+    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
+        return Ok(super::observability_analytics::AdmissionReply::Busy((
             StatusCode::SERVICE_UNAVAILABLE,
             encode(&json!({"error":"Feedback percentiles is busy"})),
-        ));
+        )));
     };
-    let (status, payload) = tokio::time::timeout(QUERY_DEADLINE, percentiles(pool, &request))
+    let (status, payload) = tokio::time::timeout_at(deadline, percentiles(pool, &request))
         .await
         .map_err(|_| AggregateError::Deadline("feedback percentiles"))??;
-    Ok((status, encode(&payload)))
+    Ok(super::observability_analytics::AdmissionReply::Complete((status, encode(&payload))))
 }
 
 struct Validated {

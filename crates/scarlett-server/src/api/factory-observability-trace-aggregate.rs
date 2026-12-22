@@ -19,7 +19,7 @@ use validate::{Plan, validate_request};
 
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
-static ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+static ADMISSION: &tokio::sync::Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
 
 pub(super) async fn handle(
     pool: &PgPool,
@@ -44,13 +44,13 @@ pub(super) async fn handle(
             json!({"code":"TRACE_AGGREGATE_UNSUPPORTED","message":message}),
         ));
     }
-    let Ok(_permit) = ADMISSION.try_acquire() else {
+    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
         return Ok(Reply::Json(
             StatusCode::SERVICE_UNAVAILABLE,
             sql::resource_payload(),
         ));
     };
-    match tokio::time::timeout(QUERY_DEADLINE, run(pool, &plan)).await {
+    match tokio::time::timeout_at(deadline, run(pool, &plan)).await {
         Ok(Ok(response)) => Ok(Reply::Encoded(response)),
         Ok(Err(sql::DbFailure::Resource)) => Ok(Reply::Json(
             StatusCode::SERVICE_UNAVAILABLE,
