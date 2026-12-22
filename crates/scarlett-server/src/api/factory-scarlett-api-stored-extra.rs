@@ -251,7 +251,7 @@ mod spaces;
 
 #[path = "factory-stored-workflow-write.rs"]
 mod workflow_write;
-pub(super) use workflow_write::save_workflow_definition;
+pub(super) use workflow_write::{save_workflow_definition, save_workflow_definition_if_unchanged};
 
 pub(super) async fn delete_workflow_definition(
     pool: &PgPool,
