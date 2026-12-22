@@ -309,6 +309,8 @@ pub(super) async fn clone_thread(
     let start_date = filter["startDate"].as_str().and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok()).map(|date| date.with_timezone(&chrono::Utc));
     let end_date = filter["endDate"].as_str().and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok()).map(|date| date.with_timezone(&chrono::Utc));
     let message_limit = options["messageLimit"].as_f64().filter(|limit| *limit > 0.0).map(|limit| limit as i64);
+    // newThreadId is this route's request key: a repeat with it cannot make a second copy. Without
+    // it every call is a new clone, since cloning one thread twice on purpose looks the same.
     let new_id = json_string(body, "newThreadId").map_or_else(generated_thread_id, str::to_owned);
     let result = async {
         let mut transaction = pool.begin().await.map_err(|_| ())?;
