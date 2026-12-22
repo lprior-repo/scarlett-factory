@@ -943,5 +943,5 @@ mod run_tests;
 #[path = "factory-scarlett-api-builder-lifecycle-tests.rs"]
 mod lifecycle_tests;
 
-const BUILDER_GRAPHS: &str = include_str!("factory-mastra-builder-graphs.json");
+const BUILDER_GRAPHS: &str = include_str!("factory-scarlett-builder-graphs.json");
 
