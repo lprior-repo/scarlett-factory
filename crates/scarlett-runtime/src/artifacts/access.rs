@@ -268,6 +268,15 @@ impl super::ArtifactStore {
         digest: &str,
         access: &AuthorizedAccess,
     ) -> io::Result<super::ArtifactPin> {
+        self.pin_scoped_authorized(digest, access, false)
+    }
+
+    pub(crate) fn pin_scoped_authorized(
+        &self,
+        digest: &str,
+        access: &AuthorizedAccess,
+        exclusive: bool,
+    ) -> io::Result<super::ArtifactPin> {
         super::validate_digest(digest)?;
         let grant_path = self.grant_path(access.scope(), digest);
         let expected = encode_grant(access.scope(), digest);
@@ -293,7 +302,11 @@ impl super::ArtifactStore {
                 "artifact is not authorized for this logical scope",
             ));
         }
-        self.pin(digest)
+        if exclusive {
+            self.pin_with_lock(digest, true, true)
+        } else {
+            self.pin(digest)
+        }
     }
 
     fn publish_scope_grant(&self, scope: &ArtifactAccessScope, digest: &str) -> io::Result<()> {
