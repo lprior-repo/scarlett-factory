@@ -1333,6 +1333,7 @@ pub(crate) mod test_support {
         ProjectReads {
             split_window: crate::units::SplitWindow::default(),
             pool,
+            split_window: Default::default(),
             fleet_config: None,
             integrations: &[],
             session_repository_registered: false,
