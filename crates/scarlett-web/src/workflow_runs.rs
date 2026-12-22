@@ -1,3 +1,5 @@
+mod actions;
+mod definition;
 mod reads;
 
 use dioxus::prelude::*;
@@ -5,6 +7,7 @@ use dioxus::prelude::*;
 use crate::{ErrorNotice, Route};
 use reads::{PAGE_SIZE, RunDetail, RunPage, run_detail, run_page, workflows};
 
+pub(super) use definition::WorkflowDefinition;
 pub(super) use reads::WorkflowSegment;
 
 #[component]
@@ -23,7 +26,7 @@ pub(super) fn Workflows() -> Element {
                         for (workflow_id, workflow) in catalog {
                             li { key: "{workflow_id}",
                                 Link {
-                                    to: runs_route(workflow_id.clone(), 0),
+                                    to: Route::WorkflowDefinition { workflow_id: workflow_id.clone() },
                                     class: "factory-picker-item",
                                     "{workflow.name}"
                                 }
@@ -65,6 +68,7 @@ fn RunList(workflow_id: WorkflowSegment, page: u32) -> Element {
     rsx! {
         main { class: "workflow-history",
             Link { to: Route::Workflows {}, "All workflows" }
+            Link { to: Route::WorkflowDefinition { workflow_id: workflow_id.clone() }, "Workflow definition" }
             h1 { "Workflow runs" }
             p { "Workflow: {workflow_id.as_str()}" }
             match &*runs.read() {
@@ -136,13 +140,6 @@ pub(super) fn WorkflowRun(workflow_id: WorkflowSegment, run_id: WorkflowSegment)
 
 #[component]
 fn RunDetails(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element {
-    let run = use_resource({
-        let (workflow_id, run_id) = (workflow_id.clone(), run_id.clone());
-        move || {
-            let (workflow_id, run_id) = (workflow_id.clone(), run_id.clone());
-            async move { run_detail(&workflow_id, &run_id).await }
-        }
-    });
     rsx! {
         main { class: "workflow-history",
             nav { aria_label: "Workflow history",
@@ -156,12 +153,34 @@ fn RunDetails(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element 
                 dt { "Run ID" }
                 dd { "{run_id.as_str()}" }
             }
-            match &*run.read() {
-                None => rsx! { p { role: "status", "Loading workflow run…" } },
-                Some(Ok(None)) => rsx! { p { "Workflow run not found." } },
-                Some(Err(error)) => rsx! { ErrorNotice { message: format!("Could not load workflow run: {error}") } },
-                Some(Ok(Some(detail))) => recorded_detail(detail),
-            }
+            RunMonitor { workflow_id, run_id }
+        }
+    }
+}
+
+#[component]
+fn RunMonitor(workflow_id: WorkflowSegment, run_id: WorkflowSegment) -> Element {
+    let mut run = use_resource({
+        let (workflow_id, run_id) = (workflow_id.clone(), run_id.clone());
+        move || {
+            let (workflow_id, run_id) = (workflow_id.clone(), run_id.clone());
+            async move { run_detail(&workflow_id, &run_id).await }
+        }
+    });
+    use_future(move || async move {
+        actions::poll_active_runs(run).await;
+    });
+    let response = run.read();
+    let allowed =
+        matches!(&*response, Some(Ok(Some(detail))) if actions::active(detail.status.as_deref()));
+    rsx! {
+        button { r#type: "button", onclick: move |_| run.restart(), "Refresh run" }
+        actions::CancelRun { workflow_id, run_id, allowed, on_reload: move |_| run.restart() }
+        match &*response {
+            None => rsx! { p { role: "status", "Loading workflow run…" } },
+            Some(Ok(None)) => rsx! { p { "Workflow run not found." } },
+            Some(Err(error)) => rsx! { ErrorNotice { message: format!("Could not load workflow run: {error}") } },
+            Some(Ok(Some(detail))) => recorded_detail(detail),
         }
     }
 }
