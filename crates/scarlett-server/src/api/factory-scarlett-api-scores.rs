@@ -590,6 +590,19 @@ async fn list_entity(
             headers,
         );
     }
+    if !matches!(entity_type, "AGENT" | "WORKFLOW") {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "Invalid query parameters",
+                "issues": [{
+                    "field": "entityType",
+                    "message": r#"Invalid option: expected one of "AGENT"|"WORKFLOW""#
+                }]
+            }),
+            headers,
+        );
+    }
     match entity_error(pool, entity_type, entity_id).await {
         Ok(None) => {}
         Ok(Some((status, message))) => {

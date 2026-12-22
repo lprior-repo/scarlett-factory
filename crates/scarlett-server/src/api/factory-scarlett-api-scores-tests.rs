@@ -250,7 +250,7 @@ async fn local_post_persists_and_readback_all_selectors() -> Result<(), Box<dyn 
         &router,
         Method::POST,
         "/api/scores",
-        Some(score_body(SCORE_ID, run_id, 91.5, "entity-1", "EXTERNAL")),
+        Some(score_body(SCORE_ID, run_id, 91.5, "code-agent", "AGENT")),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -273,7 +273,7 @@ async fn local_post_persists_and_readback_all_selectors() -> Result<(), Box<dyn 
     for uri in [
         format!("/api/scores/run/{run_id}"),
         "/api/scores/scorer/scorer-1".to_string(),
-        "/api/scores/entity/EXTERNAL/entity-1".to_string(),
+        "/api/scores/entity/AGENT/code-agent".to_string(),
     ] {
         let (status, body) = send(&router, Method::GET, &uri, None).await?;
         assert_eq!(status, StatusCode::OK, "{uri} -> {body}");
@@ -884,6 +884,22 @@ async fn pagination_decodes_and_validates_before_entity_lookup() -> Result<(), B
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(issue_fields(&body).contains(&"page".to_string()), "{body}");
+
+    let (status, body) = send(
+        &router,
+        Method::GET,
+        "/api/scores/entity/BOGUS/code-agent",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["issues"],
+        json!([{
+            "field": "entityType",
+            "message": r#"Invalid option: expected one of "AGENT"|"WORKFLOW""#
+        }])
+    );
     Ok(())
 }
 
@@ -893,19 +909,19 @@ async fn encoded_entity_ids_round_trip_and_lists_overlay_trace_fields() -> Resul
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, _) = fixture(&db).await?;
 
-    // An entity id containing a slash survives the route when percent-encoded.
+    // Percent-encoded path components are decoded before entity lookup.
     let (status, body) = send(
         &router,
         Method::POST,
         "/api/scores",
-        Some(score_body("enc-1", "run-slash", 55.0, "a/b", "EXTERNAL")),
+        Some(score_body("enc-1", "run-slash", 55.0, "code-agent", "AGENT")),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = send(
         &router,
         Method::GET,
-        "/api/scores/entity/EXTERNAL/a%2Fb",
+        "/api/scores/entity/%41GENT/%63ode-agent",
         None,
     )
     .await?;
@@ -913,7 +929,7 @@ async fn encoded_entity_ids_round_trip_and_lists_overlay_trace_fields() -> Resul
     let scores = body["scores"].as_array().expect("scores");
     assert_eq!(scores.len(), 1, "{body}");
     assert_eq!(scores[0]["id"], json!("enc-1"), "{body}");
-    assert_eq!(scores[0]["entityId"], json!("a/b"), "{body}");
+    assert_eq!(scores[0]["entityId"], json!("code-agent"), "{body}");
 
     let mut initial = score_body("trace-row", "run-trace", 7.0, "entity-trace", "EXTERNAL");
     initial["score"]["traceId"] = json!("trace-span");
