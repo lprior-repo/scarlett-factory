@@ -11,7 +11,7 @@ use scarlett_runtime::{
     },
     pg::work_item_funding::{
         AttemptIdentity, FundingError, hold_dead_lease_tickets, mark_unknown, overruns, reconcile_ticket,
-        release_ended_attempts, reserve_initial_attempt, reserve_next_call, settle_call, unsettled_tickets,
+        fund_attempt_in, release_ended_attempts, reserve_initial_attempt, reserve_next_call, settle_call, unsettled_tickets,
     },
     providers::{RigChatProvider, funded_controller::FundedControllerProvider},
     turn::controller_chat::{AsyncChatProvider, AsyncChatReply, CancelFlag},
@@ -696,6 +696,103 @@ async fn grants_of_attempts_that_ended_before_the_upgrade_are_swept_once() -> Te
         assert_eq!(ledger(&pool).await?, (30, 0, 0));
         assert_eq!(release_ended_attempts(&pool, 10).await?, 0);
         assert_eq!(ledger(&pool).await?, (30, 0, 0));
+        Ok(())
+    })
+    .await
+}
+
+/// Claims the failed start again, as the dispatcher does for attempt `ordinal`.
+async fn claim_again(
+    pool: &PgPool,
+    stored: &AttemptIdentity,
+    ordinal: i64,
+) -> Result<AttemptIdentity, sqlx::Error> {
+    let claimed = AttemptIdentity {
+        lease_owner: format!("worker:{ordinal}:{}:00000000-0000-4000-8000-00000000abcd", stored.claim_generation + 1),
+        claim_generation: stored.claim_generation + 1,
+        ..stored.clone()
+    };
+    sqlx::query(
+        "UPDATE factory_pending_starts SET status = 'leased', attempts = $1, lease_owner = $2, \
+         claim_generation = $3, lease_expires_at = now() + interval '1 minute'",
+    )
+    .bind(i32::try_from(ordinal).unwrap_or(i32::MAX))
+    .bind(&claimed.lease_owner)
+    .bind(claimed.claim_generation)
+    .execute(pool)
+    .await?;
+    Ok(claimed)
+}
+
+async fn fund(
+    pool: &PgPool,
+    stored: &AttemptIdentity,
+    ordinal: i64,
+    cap: u32,
+    amount: i64,
+) -> Result<AttemptIdentity, FundingError> {
+    let mut tx = pool.begin().await?;
+    let funded = fund_attempt_in(&mut tx, stored, ordinal, cap, amount).await?;
+    tx.commit().await?;
+    Ok(funded)
+}
+
+async fn work_item(pool: &PgPool) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query_as("SELECT reserved_microusd, spent_microusd FROM factory_work_item_funding")
+        .fetch_one(pool)
+        .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
+async fn a_retry_gets_its_own_grant_and_ends_the_attempt_before_it() -> TestResult {
+    factory_schema::with_factory_pool("ownretry", |pool, _| async move {
+        schema_setup(&pool).await?;
+        sqlx::query("ALTER TABLE factory_pending_starts ADD COLUMN IF NOT EXISTS attempts integer")
+            .execute(&pool)
+            .await?;
+        let first = setup_leased(&pool).await?;
+        reserve_next_call(&pool, &first, 30, "gateway", "model", "s").await?;
+        // Claimed again: the same attempt keeps its grant, whatever it is offered.
+        let again = claim_again(&pool, &first, 1).await?;
+        assert_eq!(fund(&pool, &again, 1, 3, 100).await?, again);
+        assert_eq!(work_item(&pool).await?, (100, 0));
+
+        // The rest of the limit does not cover a second full grant beside the unknown call.
+        let retry = claim_again(&pool, &again, 2).await?;
+        assert!(matches!(
+            fund(&pool, &retry, 2, 3, 100).await,
+            Err(FundingError::InsufficientFunds { available_microusd: 70, .. })
+        ));
+        assert!(matches!(
+            fund(&pool, &retry, 2, 1, 70).await,
+            Err(FundingError::GenerationCapReached { cap: 1 })
+        ));
+        assert_eq!(work_item(&pool).await?, (100, 0), "a refusal changes nothing");
+
+        let second = fund(&pool, &retry, 2, 3, 70).await?;
+        assert_eq!((second.work_item_generation, second.attempt_ordinal), (2, 2));
+        assert_eq!(work_item(&pool).await?, (100, 0));
+        // Only one attempt can spend: neither the old lease nor the old attempt under the new one.
+        for stale in [&first, &again, &retry] {
+            assert!(matches!(
+                reserve_next_call(&pool, stale, 1, "gateway", "model", "s").await,
+                Err(FundingError::LeaseConflict)
+            ));
+        }
+        assert!(matches!(fund(&pool, &retry, 2, 3, 70).await, Err(FundingError::LeaseConflict)));
+
+        // The second attempt died before any provider call, so the third is no new generation.
+        let third = claim_again(&pool, &second, 3).await?;
+        let third = fund(&pool, &third, 3, 2, 70).await?;
+        assert_eq!((third.work_item_generation, third.attempt_ordinal), (2, 3));
+        assert_eq!(work_item(&pool).await?, (100, 0));
+        let live: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM factory_work_item_funding_reservations WHERE status = 'reserved'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(live, 1);
         Ok(())
     })
     .await

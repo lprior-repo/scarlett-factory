@@ -39,6 +39,15 @@ sync --file-system -- "$directory"
 
 printf 'Backup written and verified: %s\n' "$directory/$name"
 cat <<'NOTE'
-The dump does not contain FACTORY_CREDENTIAL_ENCRYPTION_KEY. Without that key the stored
-credentials cannot be read after a restore. Keep a copy of the key somewhere else.
+The dump holds the database only. To restore on another machine, also keep copies of these,
+somewhere else and closed to other users. The names are settings in native.env and in the
+service unit; the paths are the unit's defaults.
+  FACTORY_CREDENTIAL_ENCRYPTION_KEY  the key itself; stored credentials cannot be read without it
+  SCARLETT_ARTIFACT_STORE            ~/.local/state/scarlett/artifacts
+  SCARLETT_VERIFICATION_REQUESTS     ~/.local/state/scarlett/verification/requests
+  SCARLETT_VERIFIED_RECEIPTS         ~/.local/state/scarlett/verification/receipts
+  SCARLETT_VERIFIER_PUBLIC_KEY       ~/.config/scarlett/verifier/verifier.pub
+  SCARLETT_VERIFIER_POLICY           ~/.config/scarlett/verifier/policy.json
+Also keep the rest of ~/.config/scarlett (native.env, the funding policy, the repository map) and
+the verifier's private signing key. Stop the server before copying, so that files and dump agree.
 NOTE

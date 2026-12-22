@@ -1586,6 +1586,15 @@ async fn provider_error_text_never_reaches_the_log() -> Result<(), Box<dyn std::
         assert!(output.contains(r#"kind="ProviderResponseError""#), "{filter:?}: {output}");
         assert!(!output.contains(LEAK), "{filter:?}: {output}");
     }
+    // No reply at all: the log says why the provider could not be reached.
+    let unused = tokio::net::TcpListener::bind("127.0.0.1:0").await?.local_addr()?;
+    sqlx::query("UPDATE custom_providers SET url = $1 WHERE name = 'rejected'")
+        .bind(format!("http://{unused}/rejected"))
+        .execute(&storage.pool)
+        .await?;
+    let output = logged(None, "rejected").await?;
+    assert!(output.contains(r#"kind="HttpError" transport="connection refused""#), "{output}");
+    assert!(!output.contains(&unused.to_string()), "{output}");
     // The dependency does log the stream error once its target is named, so the
     // checks above are not passing for want of an event.
     let output = logged(Some("info,rig_core=warn"), "streamed").await?;
@@ -1609,4 +1618,44 @@ fn failure_kind_repeats_only_its_own_words() {
     );
     assert_eq!(failure_kind("sk-secret: status sk-secret"), ("other", None));
     assert_eq!(failure_kind("status \u{e9}\u{e9}"), ("other", None));
+    assert_eq!(failure_kind("JsonError: sk-secret"), ("JsonError", None));
+    assert_eq!(
+        failure_kind("database error: SQLSTATE 55P03"),
+        ("database error", None)
+    );
+}
+
+#[test]
+fn a_failure_label_names_the_cause_without_repeating_foreign_text() {
+    use super::{answered_status, failure_label};
+
+    let store = scarlett_runtime::turn::FactoryError::database(&sqlx::Error::PoolTimedOut);
+    assert_eq!(failure_label(&store.0).kind, "database pool timed out");
+    assert_eq!(failure_label("database error: SQLSTATE 55P03").sqlstate, Some("55P03"));
+    for forged in ["database error: SQLSTATE sk-se", "ProviderError: database error: SQLSTATE 55P03"] {
+        assert_eq!(failure_label(forged).sqlstate, None, "{forged}");
+    }
+    let refused = failure_label("HttpError: Http client error: no route [connection refused]");
+    assert_eq!((refused.kind, refused.transport), ("HttpError", Some("connection refused")));
+    assert_eq!(failure_label("ProviderError: x [connection refused]").transport, None);
+
+    assert_eq!(answered_status("ProviderResponseError: status 503 Unavailable: x"), Some(503));
+    assert_eq!(answered_status("ProviderResponseError: my status 503 text"), None);
+}
+
+/// The kind and SQLSTATE of a real PostgreSQL error, whose message quotes the row.
+#[tokio::test]
+async fn a_database_failure_keeps_its_sqlstate_and_drops_the_stored_value()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_database, storage) = turn_sink_storage().await?;
+    let error = sqlx::query("SELECT 'sk-secret'::int")
+        .execute(&storage.pool)
+        .await
+        .err()
+        .ok_or("the cast succeeded")?;
+    assert!(error.to_string().contains("sk-secret"));
+    let text = scarlett_runtime::turn::FactoryError::database(&error).0;
+    assert_eq!(text, "database error: SQLSTATE 22P02");
+    assert_eq!(super::failure_label(&text).sqlstate, Some("22P02"));
+    Ok(())
 }

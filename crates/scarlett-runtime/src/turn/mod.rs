@@ -37,7 +37,7 @@ pub mod responses_terminal;
 pub mod responses_tool_loop;
 pub mod responses_tool_projection;
 pub mod responses_wire;
-pub(crate) mod retry;
+pub mod retry;
 pub mod rig_boundary;
 pub mod rig_http;
 pub mod role_config;
@@ -67,6 +67,27 @@ pub struct FactoryError(pub String);
 impl FactoryError {
     pub fn new(message: impl Into<String>) -> Self {
         Self(message.into())
+    }
+
+    /// The kind of a database failure and its SQLSTATE. PostgreSQL's own text
+    /// can quote stored values, so it is left out.
+    pub fn database(error: &sqlx::Error) -> Self {
+        let code = match error {
+            sqlx::Error::Database(database) => database.code().filter(|code| {
+                code.len() == 5
+                    && code.bytes().all(|byte| byte.is_ascii_digit() || byte.is_ascii_uppercase())
+            }),
+            _ => None,
+        };
+        Self(match (code, error) {
+            (Some(code), _) => format!("database error: SQLSTATE {code}"),
+            (None, sqlx::Error::Io(_) | sqlx::Error::Tls(_)) => {
+                "database connection failed".to_owned()
+            }
+            (None, sqlx::Error::PoolTimedOut) => "database pool timed out".to_owned(),
+            (None, sqlx::Error::PoolClosed) => "database pool is closed".to_owned(),
+            (None, _) => "database error".to_owned(),
+        })
     }
 }
 

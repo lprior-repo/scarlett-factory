@@ -127,7 +127,10 @@ impl AsyncChatProvider for FundedControllerProvider {
                 self.authorization.provider_funding_scope(),
             )
             .await
-            .map_err(|error| FactoryError::new(error.to_string()))?;
+            .map_err(|error| match error {
+                FundingError::Database(error) => FactoryError::database(&error),
+                error => FactoryError::new(error.to_string()),
+            })?;
 
             let (reply, usage) = match self.inner.stream_with_usage(body, cancel).await {
                 Ok(result) => result,

@@ -112,7 +112,9 @@ pub(super) async fn retry(
         return Ok(Err(Refusal::NotApplicable));
     }
 
-    let manual_retry = !funding_policy_configured && current.requires_work_item_funding();
+    let manual_retry = !funding_policy_configured
+        && current.requires_work_item_funding()
+        && !current.is_gitlab_comment();
     let manual_gate = if manual_retry {
         let Some(card_id) = current.work_item_id.as_deref() else {
             return Ok(Err(Refusal::NotApplicable));

@@ -140,9 +140,12 @@ async fn receive(
         signal["deliveryReason"] = json!(reason);
     }
     // While paused, a notification that would wake the agent stays pending;
-    // the dispatch schedule delivers it in full after the pause.
+    // the dispatch schedule delivers it in full after the pause. Without a
+    // coalesce key it keeps its own row: another event of its kind must not
+    // replace what nobody has read yet.
     let held = !summary && storage.dispatch_pause.refresh().await;
     if held {
+        signal["coalesceKey"] = Value::Null;
         signal["deliverAt"] = json!(chrono::Utc::now().to_rfc3339());
         signal["deliveryReason"] = json!(reason);
     }

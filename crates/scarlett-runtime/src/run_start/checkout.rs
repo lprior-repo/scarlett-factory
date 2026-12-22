@@ -968,11 +968,14 @@ async fn mark_protected_effect_published_pg(
     Ok(())
 }
 
+/// Checks out the mapped repository at `pinned_parent`, the parent this start
+/// is already bound to, or at the map's own revision when it has none yet.
 pub async fn provision(
     pool: &PgPool,
     binding: &RunBinding,
     roots: &AllowedRoots,
     publication_lease: Option<PublicationLease>,
+    pinned_parent: Option<String>,
 ) -> Result<Option<Checkout>, String> {
     let scope = sqlx::query_as::<_, (String, String, Value)>(
         "SELECT b.org_id, b.factory_project_id, COALESCE(t.metadata, '{}'::jsonb) \
@@ -1055,7 +1058,11 @@ pub async fn provision(
         .map_err(|error| format!("configured worktree root is unavailable: {error}"))?;
     let repository_id = repository_id.map(str::to_owned);
     tokio::task::spawn_blocking(move || {
-        let mapping = load_mapping(map_path, &org_id, &project_id, repository_id.as_deref())?;
+        let mut mapping =
+            load_mapping(map_path, &org_id, &project_id, repository_id.as_deref())?;
+        if let Some(parent) = pinned_parent {
+            mapping.revision = parent;
+        }
         let artifact_store = match mapping.publish_branch.as_ref() {
             Some(_) => {
                 let path = std::env::var_os("SCARLETT_ARTIFACT_STORE")

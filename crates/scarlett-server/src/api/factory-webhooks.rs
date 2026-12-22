@@ -1262,14 +1262,21 @@ mod tests {
         assert!(!owns_gitlab_branch(Some(&key), "gitlab.example", "100"));
     }
 
-    #[tokio::test]
-    async fn paused_webhook_queues_the_message_instead_of_waking_the_session()
-    -> Result<(), Box<dyn std::error::Error>> {
+    const PROJECT: &str = "c4000000-0000-4000-8000-000000000001";
+    const ITEM: &str = "c4000000-0000-4000-8000-000000000002";
+
+    /// A live session on a card, whose merge request got a comment while dispatch was paused.
+    struct HeldComment {
+        _db: replay_db_rs::ReplayDb,
+        _pause: tempfile::TempDir,
+        pause_file: std::path::PathBuf,
+        storage: super::ProjectReads,
+    }
+
+    async fn held_comment() -> Result<HeldComment, Box<dyn std::error::Error>> {
         use super::{GitlabMessage, authoring};
         use scarlett_runtime::session_runtime::SessionSpec;
 
-        const PROJECT: &str = "c4000000-0000-4000-8000-000000000001";
-        const ITEM: &str = "c4000000-0000-4000-8000-000000000002";
         const SESSION: &str = "c4000000-0000-4000-8000-000000000003";
         const IDENTITY: &str = "gitlab:octo/repo:delivery";
         let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
@@ -1343,7 +1350,8 @@ mod tests {
         let pause_dir = tempfile::tempdir()?;
         let pause_file = pause_dir.path().join("pause");
         std::fs::write(&pause_file, b"")?;
-        storage.dispatch_pause = scarlett_runtime::dispatcher::pause::DispatchPause::at(pause_file);
+        storage.dispatch_pause =
+            scarlett_runtime::dispatcher::pause::DispatchPause::at(pause_file.clone());
         let message = GitlabMessage {
             org: "local",
             project: PROJECT,
@@ -1360,15 +1368,116 @@ mod tests {
         };
         let ignored = message.send(pool.begin().await?, &storage, board, None).await?;
         assert!(!ignored);
+        Ok(HeldComment { _db: db, _pause: pause_dir, pause_file, storage })
+    }
+
+    #[tokio::test]
+    async fn paused_webhook_queues_the_message_instead_of_waking_the_session()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let held = held_comment().await?;
+        let pool = &held.storage.pool;
         let queued: (String, i32) =
             sqlx::query_as("SELECT status, attempts FROM factory_deferred_decisions")
-                .fetch_one(&pool)
+                .fetch_one(pool)
                 .await?;
         assert_eq!(queued, ("pending".to_owned(), 0));
         let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_messages")
-            .fetch_one(&pool)
+            .fetch_one(pool)
             .await?;
         assert_eq!(messages, 0, "the paused message reached the session");
+        Ok(())
+    }
+
+    /// Ends the pause and runs the held comment as the authoring lane does.
+    async fn resume(
+        held: &HeldComment,
+    ) -> Result<
+        Result<(), scarlett_core::contracts::factory_dispatch_settle::AttemptError>,
+        Box<dyn std::error::Error>,
+    > {
+        use scarlett_runtime::pg::factory_dispatch_leases::{LeaseClaim, claim_gitlab_authoring};
+
+        std::fs::remove_file(&held.pause_file)?;
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let claim = LeaseClaim {
+            owner_id: "authoring",
+            now_ms,
+            lease_expires_at_ms: now_ms + 60_000,
+            limit: 1,
+        };
+        let row = claim_gitlab_authoring(&held.storage.pool, claim, "local")
+            .await?
+            .pop()
+            .ok_or("the held comment was not claimable")?;
+        Ok(super::authoring::retry(&held.storage, &row).await)
+    }
+
+    #[tokio::test]
+    async fn a_held_comment_is_delivered_although_the_card_changed_meanwhile()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let held = held_comment().await?;
+        // What a push to the merge request does to its card.
+        sqlx::query("UPDATE factory_board_items SET revision = revision + 1")
+            .execute(&held.storage.pool)
+            .await?;
+        assert_eq!(resume(&held).await?, Ok(()));
+        let delivered: Vec<(String, String)> = sqlx::query_as(
+            "SELECT status, summary FROM scarlett_notifications WHERE kind = 'rule-message'",
+        )
+        .fetch_all(&held.storage.pool)
+        .await?;
+        assert_eq!(delivered, [("delivered".to_owned(), "address the comment".to_owned())]);
+        Ok(())
+    }
+
+    /// The card was canceled during the pause, so no session may take the comment. It must fail
+    /// where a person sees it, and the person can send it again once the work has restarted.
+    #[tokio::test]
+    async fn a_held_comment_without_a_run_fails_visibly_and_can_be_retried()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use scarlett_core::contracts::factory_dispatch_settle::AttemptError;
+
+        let held = held_comment().await?;
+        let pool = &held.storage.pool;
+        sqlx::raw_sql(
+            "UPDATE factory_run_bindings SET status = 'revoked', revoked_at = now();
+             UPDATE factory_board_items SET revision = revision + 1",
+        )
+        .execute(pool)
+        .await?;
+        let logged = crate::logging::capture::Capture::default();
+        let outcome = {
+            let (subscriber, _) = crate::logging::subscriber(None, logged.clone());
+            let _logging = tracing::subscriber::set_default(subscriber);
+            resume(&held).await?
+        };
+        let Err(AttemptError::Failed { rule_rejected_settled: true, message, .. }) = &outcome else {
+            return Err(format!("the comment was dropped: {outcome:?}").into());
+        };
+        assert!(message.contains("comment"), "{message}");
+        assert!(logged.text().contains("comment"), "{}", logged.text());
+
+        let id: String = sqlx::query_scalar(
+            "UPDATE factory_deferred_decisions SET status = 'failed',
+                 failure_code = 'session_unavailable', lease_owner = NULL, lease_expires_at = NULL
+             RETURNING id::text",
+        )
+        .fetch_one(pool)
+        .await?;
+        let retried = crate::units::factory_decision_retry::retry(
+            &mut *pool.acquire().await?,
+            "local",
+            "local",
+            PROJECT,
+            &id,
+            false,
+        )
+        .await?;
+        assert!(retried.is_ok(), "a person cannot retry the comment");
+        let status: String = sqlx::query_scalar("SELECT status FROM factory_deferred_decisions")
+            .fetch_one(pool)
+            .await?;
+        assert_eq!(status, "retry");
         Ok(())
     }
 }

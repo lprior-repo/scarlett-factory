@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 
-use crate::pg::controller_turn_budget::{TurnBudget, reserve_turn_request};
-use crate::pg::controller_turn_messages::save_turn_messages_with_updates;
+use crate::pg::controller_turn_budget::{TurnBudget, TurnBudgetError, reserve_turn_request};
+use crate::pg::controller_turn_messages::{TurnStoreError, save_turn_messages_with_updates};
+use crate::pg::memory_threads::MemoryThreadError;
 use crate::turn::FactoryError;
 use crate::turn::controller_turn::{AsyncRowSink, RequestBudget, TurnFuture};
 use crate::turn_pg::rows::parse_turn_rows;
@@ -54,7 +55,12 @@ impl AsyncRowSink for PgTurnRowSink {
                 &mut self.persisted_ids,
             )
             .await
-            .map_err(translation)
+            .map_err(|error| match error {
+                TurnStoreError::Thread(MemoryThreadError::Database(error)) => {
+                    FactoryError::database(&error)
+                }
+                error => translation(error),
+            })
         })
     }
 
@@ -82,7 +88,10 @@ impl AsyncRowSink for PgTurnRowSink {
                 fence,
             )
             .await
-            .map_err(translation)?;
+            .map_err(|error| match error {
+                TurnBudgetError::Database(error) => FactoryError::database(&error),
+                error => translation(error),
+            })?;
             remaining
                 .map(|budget| {
                     Ok(RequestBudget {
