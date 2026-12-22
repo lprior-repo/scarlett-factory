@@ -72,6 +72,12 @@ pub enum StartupSchemaError {
          database, then merge each pair and empty the copy you do not need. Nothing was changed"
     )]
     BothTablesPopulated { tables: String },
+    #[error(
+        "rows that belong in schema public are in schema scarlett: {tables}. An earlier server \
+         wrote them there because the database role is named scarlett. Back up the database, \
+         copy the rows into the public tables, then empty the copies. Nothing was changed"
+    )]
+    ShadowTablesPopulated { tables: String },
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -199,6 +205,8 @@ async fn initialize(
     sqlx::raw_sql(include_str!("../../../../migrations/scarlett-message-content-decoder.sql"))
         .execute(&mut *transaction)
         .await?;
+    // Last, because the steps above may only now have created the public copy of a table.
+    shadow::check(&mut transaction).await?;
     ledger::record(&mut transaction, &applied).await?;
     transaction.commit().await?;
     if renamed > 0 {
@@ -368,6 +376,8 @@ async fn apply(
 mod ledger;
 #[path = "factory-fresh-schema/rename.rs"]
 mod rename;
+#[path = "factory-fresh-schema/shadow.rs"]
+mod shadow;
 #[path = "factory-fresh-schema/sources.rs"]
 mod sources;
 

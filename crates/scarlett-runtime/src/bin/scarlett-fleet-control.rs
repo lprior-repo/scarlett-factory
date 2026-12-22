@@ -312,7 +312,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn Error + Send + Sync>> {
     validate_schema(&schema)?;
     let pool = PgPoolOptions::new()
         .max_connections(2)
-        .connect(&database_url)
+        .connect_with(scarlett_runtime::pg::native_database::connect_options(&database_url)?)
         .await?;
     let actor = format!("uid:{}", rustix::process::geteuid().as_raw());
     let state = match operation {

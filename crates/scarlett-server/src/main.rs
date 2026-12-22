@@ -565,7 +565,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let interactive = capacity("SCARLETT_INTERACTIVE_SLOTS", 2, 1)?;
     let pool = PgPoolOptions::new()
         .max_connections(capacity("SCARLETT_DB_CONNECTIONS", 4, 4)?)
-        .connect(&database_url)
+        .connect_with(scarlett_runtime::pg::native_database::connect_options(&database_url)?)
         .await?;
     let mut connection = pool.acquire().await?;
     let schema_outcome = match fresh_schema::ensure_public_schema(&mut connection).await {
