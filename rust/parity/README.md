@@ -1,44 +1,20 @@
 # Rust Anything parity runs
 
-The legacy reroute replay uses the committed original JSON and schema fixtures directly. Its live Node-based fixture regeneration has been retired; this replay still checks the Rust implementation against the preserved original receipts, but no longer refreshes or verifies them against a live Factory reference.
+This section describes historical Rust Anything experiments. Treat a recorded receipt as archived evidence, not as a current test result or a runnable gate.
 
-The approval capture driver has also been retired. `bash rust/parity/replay-controller-approval.sh` runs the retained Rust decision replay against `factory-controller-approval-original.json`. It covers the recorded pending, unknown, suspension and not-pending decisions. It does not recreate the former live session, stream, tool-call and restart differential, and it cannot refresh the original receipt.
+The historical reroute comparison used committed JSON and schema fixtures, without refreshing them against a live Factory reference.
 
-The controller-mode capture driver has also been retired. `bash rust/parity/replay-controller-mode.sh` runs a disposable-database Rust replay against `factory-controller-mode-original.json`; the full suite reuses its prebuilt app test binary through `UNITS_TEST`. The replay checks every recorded HTTP status and body text, state before and after the successful and rejected switches, the streamed mode event and the persisted thread row. It uses the request inputs established by the retired capture driver. It no longer refreshes the receipt or compares against a live Factory reference.
+The receipts `factory-controller-approval-original.json` and `factory-controller-mode-original.json` are available in Git history before [the tracked JSON removal](https://github.com/lprior-repo/scarlett-factory/pull/469), not in the current checkout. Their standalone replay scripts are also no longer present. The approval receipt records pending, unknown, suspension, and not-pending decisions; the mode receipt records HTTP responses, mode state, a stream event, and a persisted thread row. Neither receipt demonstrates current runtime parity or full-suite coverage.
 
-The controller thread-rename capture driver has also been retired. `bash rust/parity/replay-controller-thread-rename.sh` runs the retained receipt replay through the Rust controller front door. It checks all 29 recorded requests, including status, content type and raw body, all seven captured stream events, and all six captured thread-row snapshots. The request inputs are taken from the retired capture driver; the replay does not refresh the fixture or compare against a newly running Factory.
+The historical thread-rename and thread-delete replay scripts are no longer present. The documented rename scope was 29 requests, seven stream events, and six thread-row snapshots. The documented delete scope was 16 of 17 captured HTTP requests and excluded the active-message POST. Its empty-thread request did not cover the combination with foreign Origin or a removed `sessionScope` query. These are historical coverage limits, not current gate results.
 
-The controller thread-delete capture driver has also been retired. `bash rust/parity/replay-controller-thread-delete.sh` runs the retained receipts through the Rust controller front door with disposable PostgreSQL. It checks 16 of the 17 recorded HTTP request receipts, both captured three-frame stream prefixes, and the captured before/after thread, message, state and vector snapshots. It also checks active-thread deletion and re-delete behavior. The captured active-message POST remains in the fixture but is not replayed because the former live differential excluded that request. The captured empty-thread request has no Origin or query; separate receipts cover foreign Origin and removed `sessionScope` only for nonempty thread IDs, so the combined empty-path cases have no original evidence. The replay no longer refreshes receipts or compares against a live Factory.
+## Archived run instructions
 
-Use a disposable copy of Scarlett with installed dependencies, no `.env*` files, and no credentials. Rust Anything runs the real app. Run the server, recorder, and disposable PostgreSQL (with `pgvector` installed) together in a network namespace with only loopback and a clean environment. Keep the repository and database on the writable scratch mount and use an empty `HOME`; do not mount the real service's database, sandbox, GitHub/JJ state, or sockets into the lab.
+The examples and coverage summaries below describe historical runs. Do not use the archived commands as instructions for current `main`. Several referenced runners and the legacy root Node manifest are no longer present. The old Node requirement applied to the retired original app, not the current native runtime.
 
-On Linux, the full suite, standalone replay scripts, Factory oracle runners,
-and worker and UI smoke runners automatically use
-[Target Reaper scratch](https://github.com/lprior-repo/target-reaper/blob/main/docs/automation.md#linux-capped-scratch-for-heavy-jobs).
-Run the commands below directly; no wrapper prefix is needed. Install the
-launcher at `~/.local/bin/target-reaper-scratch`, or point
-`TARGET_REAPER_SCRATCH_LAUNCHER` at its installed path. If it cannot run, the
-job does not fall back to uncapped storage.
+For current native checks, see [Verified Factory reviews in the root README](../../README.md#verified-factory-reviews). Those native smoke checks do not refresh archived receipts or replace a fresh original-app replay.
 
-Temporary logs, recordings, database data and build intermediates disappear
-on exit. The suite keeps `summary.tsv`; worker recordings, webhook evidence,
-and the UI gap report are kept at the printed evidence paths. Explicit output
-paths are still honored. If a replay needs a disposable database or a built
-candidate, prepare those inputs as documented below; the launcher does not
-substitute them. If you prepare your own Bubblewrap lab, launch it through
-`target-reaper-scratch run --` and pass the scratch `TMPDIR` and
-`TARGET_REAPER_RUN_ROOT` through the lab's clean environment.
-
-## Install and discover
-
-```sh
-npm i -g rust-anything
-rust-anything setup
-rust-anything doctor
-rust-anything analyze . --whole-app --json
-```
-
-The verified tool version was 5.1.1. Use Node 22.19 or newer to run Scarlett. On OMP, expose the setup-installed skill directory through `~/.agents/skills/rust-anything`; link the **directory**, not just `SKILL.md`, so the bundled whole-app and TypeScript guides resolve.
+Historical captures used Rust Anything 5.1.1 in a disposable, loopback-only environment with synthetic inputs and isolated PostgreSQL. That records the prior test setup, not a current installation or release result.
 
 `rust-anything go -- npm run build` was tried on the copy. The build's generated dependency installation failed with `ERESOLVE` between `@scarlett/mcp` and `@scarlett/core`. A smaller `go` run profiled `merge --once` against 1,024 synthetic terminal cards instead. That found no hot approval predicate; the first port was selected as a small parity unit, not as a speed optimization.
 
