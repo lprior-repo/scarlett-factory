@@ -1,0 +1,190 @@
+format_version: '4.0'
+from_commit: f84e253306344290bd6ded8bdc91952cbe202a9a
+to_commit: 42db5275b5b7662dad856f82d5b56b9e70ce7832
+method: git diff -M30% rename detection, then file-name matching for two rewritten files. Use HTTP-coverage-42db5275.csv for
+  line-level relocation.
+packages:
+  app: crates/scarlett-server/src
+  factory-board-engine: crates/scarlett-core/src/board_engine
+  factory-board-workflow: crates/scarlett-core/src/board_workflow
+  factory-boards: crates/scarlett-runtime/src/boards
+  factory-decisions: crates/scarlett-core/src/decisions
+  factory-dispatcher: crates/scarlett-runtime/src/dispatcher
+  factory-feed: crates/scarlett-runtime/src/feed
+  factory-github: crates/scarlett-runtime/src/github
+  factory-gitlab: crates/scarlett-runtime/src/gitlab
+  factory-integration-core: crates/scarlett-runtime/src/integration_core
+  factory-jira: retired in 1f953cc9
+  factory-linear: crates/scarlett-runtime/src/linear
+  factory-live-sessions: crates/scarlett-runtime/src/live_sessions
+  factory-mcp: crates/scarlett-runtime/src/mcp
+  factory-metrics: crates/scarlett-runtime/src/metrics
+  factory-processors: crates/scarlett-runtime/src/processors
+  factory-reconcile: crates/scarlett-runtime/src/reconcile
+  factory-reconcile-attach: crates/scarlett-runtime/src/reconcile_attach
+  factory-rig: crates/scarlett-runtime/src/providers
+  factory-run-start: crates/scarlett-runtime/src/run_start
+  factory-sandbox: crates/scarlett-runtime/src/sandbox
+  factory-slack: crates/scarlett-runtime/src/slack
+  factory-stream: crates/scarlett-runtime/src/stream
+  factory-turn: crates/scarlett-runtime/src/turn
+  factory-turn-pg: crates/scarlett-runtime/src/turn_pg
+  legacy-agent: crates/scarlett-runtime/src/agents
+  legacy-auth: crates/scarlett-runtime/src/auth
+  legacy-contracts: crates/scarlett-core/src/contracts
+  legacy-embed: crates/scarlett-runtime/src/embed
+  legacy-harness: crates/scarlett-runtime/src/harness
+  legacy-memory: crates/scarlett-runtime/src/memory
+  legacy-om: crates/scarlett-runtime/src/observation
+  legacy-pg: crates/scarlett-runtime/src/pg
+  legacy-sandbox: crates/scarlett-runtime/src/workspace_sandbox
+  legacy-sessions: crates/scarlett-runtime/src/sessions
+  legacy-settings-core: crates/scarlett-runtime/src/settings
+  legacy-workspace: crates/scarlett-runtime/src/workspace
+  scarlett-events-rs: crates/scarlett-runtime/src/events
+  scarlett-flow-rs: crates/scarlett-runtime/src/flow
+  scarlett-health-rs: crates/scarlett-runtime/src/health
+  web: crates/scarlett-web/src
+files:
+  rust/app/Cargo.toml: crates/scarlett-server/Cargo.toml
+  rust/app/src/main.rs: crates/scarlett-server/src/main.rs
+  rust/factory-dispatcher/src/serve.rs: crates/scarlett-runtime/src/dispatcher/serve.rs
+  rust/factory-rig/src/lib.rs: crates/scarlett-runtime/src/providers/mod.rs
+  rust/factory-sandbox/src/supervisor.rs: crates/scarlett-runtime/src/sandbox/supervisor.rs
+  rust/factory-turn/src/controller_turn.rs: crates/scarlett-runtime/src/turn/controller_turn.rs
+  rust/factory-turn/src/sandbox_tool_runner.rs: crates/scarlett-runtime/src/turn/sandbox_tool_runner.rs
+  rust/factory-turn/src/turn_loop.rs: crates/scarlett-runtime/src/turn/turn_loop.rs
+  rust/legacy-contracts/Cargo.toml: crates/scarlett-core/Cargo.toml
+  rust/legacy-pg/src/factory_dispatch_leases.rs: crates/scarlett-runtime/src/pg/factory_dispatch_leases.rs
+  rust/parity/factory-agent-skills.rs: crates/scarlett-server/src/api/factory-agent-skills.rs
+  rust/parity/factory-api-root.rs: crates/scarlett-server/src/api/factory-api-root.rs
+  rust/parity/factory-attention-bulk.rs: crates/scarlett-server/src/api/factory-attention-bulk.rs
+  rust/parity/factory-attention-list.rs: crates/scarlett-server/src/api/factory-attention-list.rs
+  rust/parity/factory-attention-receipts.rs: crates/scarlett-server/src/api/factory-attention-receipts.rs
+  rust/parity/factory-automation-ingress.rs: crates/scarlett-runtime/src/adapters/automation_ingress.rs
+  rust/parity/factory-automation-runs.rs: crates/scarlett-server/src/api/factory-automation-runs.rs
+  rust/parity/factory-board-create.rs: crates/scarlett-server/src/api/factory-board-create.rs
+  rust/parity/factory-board-delete.rs: crates/scarlett-server/src/api/factory-board-delete.rs
+  rust/parity/factory-board-replace.rs: crates/scarlett-server/src/api/factory-board-replace.rs
+  rust/parity/factory-board-routes.rs: crates/scarlett-server/src/api/factory-board-routes.rs
+  rust/parity/factory-browser/routes.rs: crates/scarlett-server/src/api/factory-browser/routes.rs
+  rust/parity/factory-builtin-mcp.rs: crates/scarlett-server/src/api/factory-builtin-mcp.rs
+  rust/parity/factory-catalog-routes.rs: crates/scarlett-server/src/api/factory-catalog-routes.rs
+  rust/parity/factory-controller-turn.rs: crates/scarlett-server/src/api/factory-controller-turn.rs
+  rust/parity/factory-custom-provider-check-route.rs: crates/scarlett-server/src/api/factory-custom-provider-check-route.rs
+  rust/parity/factory-custom-providers.rs: crates/scarlett-server/src/api/factory-custom-providers.rs
+  rust/parity/factory-decision-actions.rs: crates/scarlett-server/src/api/factory-decision-actions.rs
+  rust/parity/factory-dispatch-runtime.rs: crates/scarlett-server/src/api/factory-dispatch-runtime.rs
+  rust/parity/factory-environment-patch-route.rs: crates/scarlett-server/src/api/factory-environment-patch-route.rs
+  rust/parity/factory-feed-events.rs: crates/scarlett-server/src/api/factory-feed-events.rs
+  rust/parity/factory-github-pat.rs: crates/scarlett-server/src/api/factory-github-pat.rs
+  rust/parity/factory-github-project-git.rs: crates/scarlett-server/src/api/factory-github-project-git.rs
+  rust/parity/factory-github-project-reads.rs: crates/scarlett-server/src/api/factory-github-project-reads.rs
+  rust/parity/factory-github-repos.rs: crates/scarlett-server/src/api/factory-github-repos.rs
+  rust/parity/factory-github-subscriptions-read.rs: crates/scarlett-server/src/api/factory-github-subscriptions-read.rs
+  rust/parity/factory-gitlab-issue-read.rs: crates/scarlett-server/src/api/factory-gitlab-issue-read.rs
+  rust/parity/factory-gitlab-mr-read.rs: crates/scarlett-server/src/api/factory-gitlab-mr-read.rs
+  rust/parity/factory-gitlab-projects.rs: crates/scarlett-server/src/api/factory-gitlab-projects.rs
+  rust/parity/factory-gitlab-registration.rs: crates/scarlett-server/src/api/factory-gitlab-registration.rs
+  rust/parity/factory-gitlab-subscriptions-read.rs: crates/scarlett-server/src/api/factory-gitlab-subscriptions-read.rs
+  rust/parity/factory-gitlab.rs: crates/scarlett-server/src/api/factory-gitlab.rs
+  rust/parity/factory-health.rs: crates/scarlett-server/src/api/factory-health.rs
+  rust/parity/factory-intake-catalog.rs: crates/scarlett-server/src/api/factory-intake-catalog.rs
+  rust/parity/factory-intake-dry-run.rs: crates/scarlett-server/src/api/factory-intake-dry-run.rs
+  rust/parity/factory-intake-history-routes.rs: crates/scarlett-server/src/api/factory-intake-history-routes.rs
+  rust/parity/factory-intake-mutation-route.rs: crates/scarlett-server/src/api/factory-intake-mutation-route.rs
+  rust/parity/factory-intake-order-routes.rs: crates/scarlett-server/src/api/factory-intake-order-routes.rs
+  rust/parity/factory-intake-reads.rs: crates/scarlett-server/src/api/factory-intake-reads.rs
+  rust/parity/factory-intake-route-again.rs: crates/scarlett-server/src/api/factory-intake-route-again.rs
+  rust/parity/factory-intake-route-edit.rs: crates/scarlett-server/src/api/factory-intake-route-edit.rs
+  rust/parity/factory-intake-route-reorder.rs: crates/scarlett-server/src/api/factory-intake-route-reorder.rs
+  rust/parity/factory-intake-test.rs: crates/scarlett-server/src/api/factory-intake-test.rs
+  rust/parity/factory-js-text.rs: crates/scarlett-core/src/domain/js_text.rs
+  rust/parity/factory-manual-run-preflight.rs: crates/scarlett-server/src/api/factory-manual-run-preflight.rs
+  rust/parity/factory-legacy-api-auth.rs: crates/scarlett-server/src/api/factory-legacy-api-auth.rs
+  rust/parity/factory-legacy-api-mcp.rs: crates/scarlett-server/src/api/factory-legacy-api-mcp.rs
+  rust/parity/factory-legacy-api-workflows.rs: crates/scarlett-server/src/api/factory-legacy-api-workflows.rs
+  rust/parity/factory-model-preferences.rs: crates/scarlett-server/src/api/factory-model-preferences.rs
+  rust/parity/factory-models-route.rs: crates/scarlett-server/src/api/factory-models-route.rs
+  rust/parity/factory-oauth-routes.rs: crates/scarlett-server/src/api/factory-oauth-routes.rs
+  rust/parity/factory-om-observe-attachments.rs: crates/scarlett-server/src/api/factory-om-observe-attachments.rs
+  rust/parity/factory-parked-approval.rs: crates/scarlett-server/src/api/factory-parked-approval.rs
+  rust/parity/factory-platform-connect.rs: crates/scarlett-server/src/api/factory-platform-connect.rs
+  rust/parity/factory-project-create.rs: crates/scarlett-server/src/api/factory-project-create.rs
+  rust/parity/factory-project-delete.rs: crates/scarlett-server/src/api/factory-project-delete.rs
+  rust/parity/factory-project-source-control-routes.rs: crates/scarlett-server/src/api/factory-project-source-control-routes.rs
+  rust/parity/factory-project-source-control.rs: crates/scarlett-server/src/api/factory-project-source-control.rs
+  rust/parity/factory-provider-listing.rs: crates/scarlett-server/src/api/factory-provider-listing.rs
+  rust/parity/factory-route-registry.generated.rs: crates/scarlett-server/src/api/factory-route-registry.generated.rs
+  rust/parity/factory-route-registry.rs: crates/scarlett-server/src/api/factory-route-registry.rs
+  rust/parity/factory-router.rs: crates/scarlett-server/src/api/factory-router.rs
+  rust/parity/factory-run-start-session.rs: crates/scarlett-runtime/src/adapters/run_start_session.rs
+  rust/parity/factory-sandbox-env-routes.rs: crates/scarlett-server/src/api/factory-sandbox-env-routes.rs
+  rust/parity/factory-session-mutations.rs: crates/scarlett-server/src/api/factory-session-mutations.rs
+  rust/parity/factory-session-reads-project.rs: crates/scarlett-server/src/api/factory-session-reads-project.rs
+  rust/parity/factory-session-repository.rs: crates/scarlett-server/src/api/factory-session-repository.rs
+  rust/parity/factory-session-sandbox-start.rs: crates/scarlett-server/src/api/factory-session-sandbox-start.rs
+  rust/parity/factory-session-title.rs: crates/scarlett-server/src/api/factory-session-title.rs
+  rust/parity/factory-skill-catalog.rs: crates/scarlett-server/src/api/factory-skill-catalog.rs
+  rust/parity/factory-skill-write-routes.rs: crates/scarlett-server/src/api/factory-skill-write-routes.rs
+  rust/parity/factory-source-control-connection-create.rs: crates/scarlett-server/src/api/factory-source-control-connection-create.rs
+  rust/parity/factory-source-control-sessions.rs: crates/scarlett-server/src/api/factory-source-control-sessions.rs
+  rust/parity/factory-status-voice.rs: crates/scarlett-server/src/api/factory-status-voice.rs
+  rust/parity/factory-telemetry-activity.rs: crates/scarlett-server/src/api/factory-telemetry-activity.rs
+  rust/parity/factory-turn-checkout.rs: crates/scarlett-runtime/src/run_start/checkout.rs
+  rust/parity/factory-turn-repository.rs: crates/scarlett-server/src/api/factory-turn-repository.rs
+  rust/parity/factory-verification.rs: crates/scarlett-server/src/api/factory-verification.rs
+  rust/parity/factory-web-legacy-gateway.rs: crates/scarlett-server/src/api/factory-web-legacy-gateway.rs
+  rust/parity/factory-web-provider-key.rs: crates/scarlett-server/src/api/factory-web-provider-key.rs
+  rust/parity/factory-web-voice.rs: crates/scarlett-server/src/api/factory-web-voice.rs
+  rust/parity/factory-webhooks.rs: crates/scarlett-server/src/api/factory-webhooks.rs
+  rust/parity/factory-work-item-create-route.rs: crates/scarlett-server/src/api/factory-work-item-create-route.rs
+  rust/parity/factory-work-item-delete.rs: crates/scarlett-server/src/api/factory-work-item-delete.rs
+  rust/parity/factory-work-item-patch-route.rs: crates/scarlett-server/src/api/factory-work-item-patch-route.rs
+  rust/parity/factory-work-item-transition.rs: crates/scarlett-server/src/api/factory-work-item-transition.rs
+  rust/parity/factory-work-item-working-pr.rs: crates/scarlett-server/src/api/factory-work-item-working-pr.rs
+  rust/parity/factory-workspace-fs.rs: crates/scarlett-server/src/api/factory-workspace-fs.rs
+  rust/web/Cargo.toml: crates/scarlett-web/Cargo.toml
+  rust/web/proofs/flow-count/Cargo.toml: crates/scarlett-web/proofs/flow-count/Cargo.toml
+removed_files:
+  rust/parity/factory-platform-jira-status.rs: deleted in 1f953cc9 with GET /web/jira/status
+manifests:
+  rust/factory-board-engine/Cargo.toml: merged into crates/scarlett-core/src/board_engine
+  rust/factory-board-workflow/Cargo.toml: merged into crates/scarlett-core/src/board_workflow
+  rust/factory-boards/Cargo.toml: merged into crates/scarlett-runtime/src/boards
+  rust/factory-decisions/Cargo.toml: merged into crates/scarlett-core/src/decisions
+  rust/factory-dispatcher/Cargo.toml: merged into crates/scarlett-runtime/src/dispatcher
+  rust/factory-feed/Cargo.toml: merged into crates/scarlett-runtime/src/feed
+  rust/factory-github/Cargo.toml: merged into crates/scarlett-runtime/src/github
+  rust/factory-gitlab/Cargo.toml: merged into crates/scarlett-runtime/src/gitlab
+  rust/factory-integration-core/Cargo.toml: merged into crates/scarlett-runtime/src/integration_core
+  rust/factory-jira/Cargo.toml: retired in 1f953cc9 (Jira integration removed)
+  rust/factory-linear/Cargo.toml: merged into crates/scarlett-runtime/src/linear
+  rust/factory-live-sessions/Cargo.toml: merged into crates/scarlett-runtime/src/live_sessions
+  rust/factory-mcp/Cargo.toml: merged into crates/scarlett-runtime/src/mcp
+  rust/factory-metrics/Cargo.toml: merged into crates/scarlett-runtime/src/metrics
+  rust/factory-processors/Cargo.toml: merged into crates/scarlett-runtime/src/processors
+  rust/factory-reconcile-attach/Cargo.toml: merged into crates/scarlett-runtime/src/reconcile_attach
+  rust/factory-reconcile/Cargo.toml: merged into crates/scarlett-runtime/src/reconcile
+  rust/factory-rig/Cargo.toml: merged into crates/scarlett-runtime/src/providers
+  rust/factory-run-start/Cargo.toml: merged into crates/scarlett-runtime/src/run_start
+  rust/factory-sandbox/Cargo.toml: merged into crates/scarlett-runtime/src/sandbox
+  rust/factory-slack/Cargo.toml: merged into crates/scarlett-runtime/src/slack
+  rust/factory-stream/Cargo.toml: merged into crates/scarlett-runtime/src/stream
+  rust/factory-turn-pg/Cargo.toml: merged into crates/scarlett-runtime/src/turn_pg
+  rust/factory-turn/Cargo.toml: merged into crates/scarlett-runtime/src/turn
+  rust/legacy-agent/Cargo.toml: merged into crates/scarlett-runtime/src/agents
+  rust/legacy-auth/Cargo.toml: merged into crates/scarlett-runtime/src/auth
+  rust/legacy-embed/Cargo.toml: merged into crates/scarlett-runtime/src/embed
+  rust/legacy-harness/Cargo.toml: merged into crates/scarlett-runtime/src/harness
+  rust/legacy-memory/Cargo.toml: merged into crates/scarlett-runtime/src/memory
+  rust/legacy-om/Cargo.toml: merged into crates/scarlett-runtime/src/observation
+  rust/legacy-pg/Cargo.toml: merged into crates/scarlett-runtime/src/pg
+  rust/legacy-sandbox/Cargo.toml: merged into crates/scarlett-runtime/src/workspace_sandbox
+  rust/legacy-sessions/Cargo.toml: merged into crates/scarlett-runtime/src/sessions
+  rust/legacy-settings-core/Cargo.toml: merged into crates/scarlett-runtime/src/settings
+  rust/legacy-workspace/Cargo.toml: merged into crates/scarlett-runtime/src/workspace
+  rust/parity/Cargo.toml: merged into crates/scarlett-server (parity sources)
+  rust/scarlett-events-rs/Cargo.toml: merged into crates/scarlett-runtime/src/events
+  rust/scarlett-flow-rs/Cargo.toml: merged into crates/scarlett-runtime/src/flow
+  rust/scarlett-health-rs/Cargo.toml: merged into crates/scarlett-runtime/src/health

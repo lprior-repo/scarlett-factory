@@ -1,0 +1,218 @@
+use serde_json::Value;
+
+use crate::linear::error::LinearError;
+use crate::linear::transport::{HttpBody, HttpRequest, HttpResponse, LinearHttp};
+
+pub const AUTHORIZE_URL: &str = "https://linear.app/oauth/authorize";
+pub const TOKEN_URL: &str = "https://api.linear.app/oauth/token";
+pub const REQUESTED_SCOPE: &str = "read,comments:create";
+pub const TOKEN_REFRESH_SKEW_MS: i64 = 60_000;
+
+pub struct OAuthApp<'a> {
+    pub http: &'a dyn LinearHttp,
+    pub client_id: &'a str,
+    pub client_secret: &'a str,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Connection {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    pub expires_at_ms: Option<i64>,
+    pub scope: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TokenSet {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    pub expires_at_ms: Option<i64>,
+    pub scope: Option<String>,
+}
+
+pub trait ConnectionStore {
+    fn load(&self, org_id: &str) -> Result<Option<Connection>, LinearError>;
+    fn update(
+        &self,
+        org_id: &str,
+        apply: &dyn Fn(Connection) -> Connection,
+    ) -> Result<(), LinearError>;
+}
+
+pub fn can_post_comments(scope: Option<&str>) -> bool {
+    let Some(scope) = scope else {
+        return false;
+    };
+    scope
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|s| !s.is_empty())
+        .any(|s| matches!(s, "comments:create" | "write" | "admin"))
+}
+
+pub fn build_authorize_url(client_id: &str, redirect_uri: &str, state: &str) -> String {
+    let pairs = [
+        ("client_id", client_id),
+        ("redirect_uri", redirect_uri),
+        ("response_type", "code"),
+        ("scope", REQUESTED_SCOPE),
+        ("state", state),
+        ("prompt", "consent"),
+    ];
+    let query = pairs
+        .iter()
+        .map(|(k, v)| format!("{}={}", form_encode(k), form_encode(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    format!("{AUTHORIZE_URL}?{query}")
+}
+
+fn form_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => {
+                out.push(char::from(byte));
+            }
+            b' ' => out.push('+'),
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+impl OAuthApp<'_> {
+    pub fn exchange_code(
+        &self,
+        code: &str,
+        redirect_uri: &str,
+        now_ms: i64,
+    ) -> Result<TokenSet, LinearError> {
+        self.request_tokens(
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", code),
+                ("redirect_uri", redirect_uri),
+            ],
+            "token exchange",
+            now_ms,
+        )
+    }
+
+    pub fn refresh(&self, refresh_token: &str, now_ms: i64) -> Result<TokenSet, LinearError> {
+        self.request_tokens(
+            &[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh_token),
+            ],
+            "token refresh",
+            now_ms,
+        )
+    }
+
+    fn request_tokens(
+        &self,
+        params: &[(&str, &str)],
+        label: &'static str,
+        now_ms: i64,
+    ) -> Result<TokenSet, LinearError> {
+        let form = token_form(params, self.client_id, self.client_secret);
+        let request = HttpRequest {
+            url: TOKEN_URL,
+            headers: vec![(
+                "content-type",
+                "application/x-www-form-urlencoded".to_owned(),
+            )],
+            body: HttpBody::Form(form),
+        };
+        let response = self.http.post(&request)?;
+        normalize_token_response(&response, label, now_ms)
+    }
+}
+
+pub fn token_form(
+    params: &[(&str, &str)],
+    client_id: &str,
+    client_secret: &str,
+) -> Vec<(String, String)> {
+    let mut form: Vec<(String, String)> = params
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    form.push(("client_id".to_owned(), client_id.to_owned()));
+    form.push(("client_secret".to_owned(), client_secret.to_owned()));
+    form
+}
+
+pub fn normalize_token_response(
+    response: &HttpResponse,
+    label: &'static str,
+    now_ms: i64,
+) -> Result<TokenSet, LinearError> {
+    if !(200..300).contains(&response.status) {
+        return Err(LinearError::TokenRequest {
+            label,
+            status: response.status,
+        });
+    }
+    let body: Value =
+        serde_json::from_str(&response.body).map_err(|e| LinearError::Transport(e.to_string()))?;
+    let access_token = body["access_token"]
+        .as_str()
+        .filter(|t| !t.is_empty())
+        .ok_or(LinearError::TokenNoAccessToken { label })?;
+    Ok(TokenSet {
+        access_token: access_token.to_owned(),
+        refresh_token: body["refresh_token"].as_str().map(str::to_owned),
+        expires_at_ms: body["expires_in"]
+            .as_f64()
+            .map(|secs| now_ms + (secs * 1000.0) as i64),
+        scope: body["scope"].as_str().map(str::to_owned),
+    })
+}
+
+pub fn apply_tokens(connection: Connection, tokens: &TokenSet) -> Connection {
+    Connection {
+        access_token: tokens.access_token.clone(),
+        refresh_token: tokens.refresh_token.clone(),
+        expires_at_ms: tokens.expires_at_ms,
+        scope: tokens.scope.clone().or(connection.scope),
+    }
+}
+
+pub fn fresh_access_token(
+    app: &OAuthApp<'_>,
+    store: &dyn ConnectionStore,
+    org_id: &str,
+    connection: &Connection,
+    now_ms: i64,
+) -> Result<String, LinearError> {
+    if !is_expiring(connection.expires_at_ms, now_ms) {
+        return Ok(connection.access_token.clone());
+    }
+    if usable(connection.refresh_token.as_deref()).is_none() {
+        return Err(LinearError::ReauthRequired);
+    }
+    let latest = store.load(org_id)?.ok_or(LinearError::ReauthRequired)?;
+    if !is_expiring(latest.expires_at_ms, now_ms) {
+        return Ok(latest.access_token);
+    }
+    let refresh_token =
+        usable(latest.refresh_token.as_deref()).ok_or(LinearError::ReauthRequired)?;
+    let tokens = match app.refresh(refresh_token, now_ms) {
+        Ok(tokens) => tokens,
+        Err(LinearError::TokenRequest {
+            status: 400 | 401, ..
+        }) => return Err(LinearError::ReauthRequired),
+        Err(error) => return Err(error),
+    };
+    store.update(org_id, &|row| apply_tokens(row, &tokens))?;
+    Ok(tokens.access_token)
+}
+
+pub(crate) fn usable(token: Option<&str>) -> Option<&str> {
+    token.filter(|t| !t.is_empty())
+}
+
+pub(crate) fn is_expiring(expires_at_ms: Option<i64>, now_ms: i64) -> bool {
+    expires_at_ms.is_some_and(|expires| expires - TOKEN_REFRESH_SKEW_MS <= now_ms)
+}

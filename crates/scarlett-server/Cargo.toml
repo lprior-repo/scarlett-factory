@@ -1,0 +1,70 @@
+[package]
+name = "scarlett-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+default-run = "dev"
+
+[[bin]]
+name = "dev"
+path = "src/main.rs"
+
+[dependencies]
+aes-gcm = "0.10.3"
+anyhow = "1"
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+blake3 = "1"
+chrono = "0.4"
+chrono-tz = "=0.10.4"
+flate2 = "1"
+form_urlencoded = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+globset = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1", default-features = false, features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["server-graceful", "service", "tokio"] }
+iana-time-zone = "0.1"
+icu_collator = "=2.4.0"
+icu_locale = "=2.4.0"
+ignore = "0.4"
+indexmap = "2"
+multer = "3"
+regex = "1"
+rig-core = { version = "=0.47.1", default-features = false }
+rig-reqwest = "=0.47.1"
+ring = "0.17"
+rustix = { version = "1", features = ["fs", "process"] }
+ryu-js = "=1.0.4"
+saphyr = "=0.0.6"
+saphyr-parser = "=0.0.6"
+scarlett-core = { path = "../scarlett-core" }
+scarlett-runtime = { path = "../scarlett-runtime" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value", "float_roundtrip"] }
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "postgres", "runtime-tokio"] }
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = "0.29"
+tokio-util = { version = "0.7", features = ["io"] }
+tower = { version = "0.5", default-features = false }
+tracing = { version = "0.1", features = ["attributes"] }
+url = "2.5.9"
+uuid = { version = "1", features = ["v4"] }
+
+[build-dependencies]
+saphyr = "=0.0.6"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+
+[dev-dependencies]
+toml = "1"
+replay-db-rs = { path = "../replay-db-rs" }
+tokio = { version = "1", features = ["test-util"] }
+
+[lints]
+workspace = true
