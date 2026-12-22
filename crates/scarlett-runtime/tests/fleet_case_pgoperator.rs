@@ -319,3 +319,101 @@ async fn control_cli_requires_explicit_operator_intent_and_persists_pause_resume
     cleanup?;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn control_cli_lists_and_settles_funding_tickets() -> TestResult {
+    const START: &str = "00000000-0000-4000-8000-000000000001";
+    const TICKET: &str = "00000000-0000-4000-8000-000000000002";
+    let (pool, schema) = factory_schema::fresh_factory_pool("fundcli").await?;
+    let url = factory_schema::disposable_test_url()?;
+    let result: TestResult = async {
+        let mut tx = pool.begin().await?;
+        scarlett_runtime::pg::work_item_funding::ensure_schema_in(&mut tx).await?;
+        tx.commit().await?;
+        sqlx::raw_sql(&format!(
+            "INSERT INTO factory_work_item_funding VALUES ('org', 'project', 'item', 100, 100, 0);
+             INSERT INTO factory_work_item_funding_reservations (pending_start_id, org_id, factory_project_id,
+                 work_item_id, work_item_generation, attempt_ordinal, lease_owner, claim_generation,
+                 granted_microusd, remaining_microusd)
+             VALUES ('{START}', 'org', 'project', 'item', 1, 1, 'owner', 1, 100, 40);
+             INSERT INTO factory_work_item_funding_tickets (ticket_id, pending_start_id, org_id,
+                 factory_project_id, work_item_id, work_item_generation, attempt_ordinal, lease_owner,
+                 claim_generation, call_number, provider, model, scope, reserved_microusd, status, unknown_reason)
+             VALUES ('{TICKET}', '{START}', 'org', 'project', 'item', 1, 1, 'owner', 1, 1, 'gateway',
+                 'model', 'scope', 60, 'unknown', 'no usage');"
+        ))
+        .execute(&pool)
+        .await?;
+
+        let base = ["--schema", schema.as_str(), "--database-url", url.as_str()];
+        let list = || fleet_control(&[&base[..], &["funding-unsettled"]].concat());
+        let settle = |amount: &str, confirm: &str| {
+            let command = ["funding-settle", "--ticket", TICKET, "--amount-microusd", amount,
+                "--reason", "provider invoice", "--confirm", confirm];
+            fleet_control(&[&base[..], &command].concat())
+        };
+        let confirm = |amount: &str| format!("SETTLE FUNDING TICKET {TICKET} AT {amount} MICROUSD");
+
+        let listed = output_text(&list()?);
+        assert!(listed.contains(&format!("ticket={TICKET} status=unknown reservedMicrousd=60")), "{listed}");
+        assert!(listed.contains("reason=\"no usage\""), "{listed}");
+        assert!(listed.contains("Unsettled provider calls: 1"), "{listed}");
+
+        assert!(!settle("25", &confirm("24"))?.status.success(), "confirmation binds the amount");
+        assert!(!settle("61", &confirm("61"))?.status.success(), "above the reservation");
+        assert!(!settle("-1", &confirm("-1"))?.status.success(), "negative");
+        let overrun = ["funding-settle", "--ticket", TICKET, "--amount-microusd", "60",
+            "--true-amount-microusd", "61", "--reason", "invoice", "--confirm", &confirm("60")];
+        let refused = fleet_control(&[&base[..], &overrun].concat())?;
+        assert!(!refused.status.success(), "confirmation binds the true cost");
+        let first = settle("25", &confirm("25"))?;
+        assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
+        assert!(output_text(&first).contains("settled: chargedMicrousd=25 releasedMicrousd=35 actor=uid:"));
+        let repeated = settle("25", &confirm("25"))?;
+        assert!(repeated.status.success());
+        assert!(output_text(&repeated).contains("was already settled"));
+        assert!(!settle("26", &confirm("26"))?.status.success(), "a different amount is refused");
+        assert!(output_text(&list()?).contains("Unsettled provider calls: 0"));
+
+        let ledger: (i64, i64) = sqlx::query_as(
+            "SELECT reserved_microusd, spent_microusd FROM factory_work_item_funding",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(ledger, (75, 25));
+        let audit: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT actual_microusd, reason FROM factory_work_item_funding_reconciliations \
+             WHERE actor LIKE 'uid:%'",
+        )
+        .fetch_all(&pool)
+        .await?;
+        assert_eq!(audit, [(25, "provider invoice".to_owned())]);
+
+        let second = "00000000-0000-4000-8000-000000000003";
+        sqlx::raw_sql(&format!(
+            "INSERT INTO factory_work_item_funding_tickets (ticket_id, pending_start_id, org_id,
+                 factory_project_id, work_item_id, work_item_generation, attempt_ordinal, lease_owner,
+                 claim_generation, call_number, provider, model, scope, reserved_microusd, status)
+             VALUES ('{second}', '{START}', 'org', 'project', 'item', 1, 1, 'owner', 1, 2, 'gateway',
+                 'model', 'scope', 20, 'unknown');
+             UPDATE factory_work_item_funding_reservations SET remaining_microusd = remaining_microusd - 20;"
+        ))
+        .execute(&pool)
+        .await?;
+        let confirm = format!("SETTLE FUNDING TICKET {second} AT 20 MICROUSD OF TRUE COST 33");
+        let overrun = ["funding-settle", "--ticket", second, "--amount-microusd", "20",
+            "--true-amount-microusd", "33", "--reason", "invoice", "--confirm", &confirm];
+        let settled = fleet_control(&[&base[..], &overrun].concat())?;
+        assert!(settled.status.success(), "{}", String::from_utf8_lossy(&settled.stderr));
+        let listed = output_text(&list()?);
+        assert!(listed.contains(&format!("overrun ticket={second} chargedMicrousd=20 trueMicrousd=33")), "{listed}");
+        Ok(())
+    }
+    .await;
+
+    let cleanup = factory_schema::drop_factory_schema(pool, &schema).await;
+    result?;
+    cleanup?;
+    Ok(())
+}

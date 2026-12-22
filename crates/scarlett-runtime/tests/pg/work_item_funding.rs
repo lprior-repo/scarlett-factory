@@ -12,10 +12,10 @@ use tokio::sync::Barrier;
 #[path = "support/factory_schema.rs"]
 mod factory_schema;
 
-type TestResult = Result<(), Box<dyn Error>>;
-const ORG: &str = "org-funding";
-const PROJECT: &str = "project-funding";
-const ITEM: &str = "item-funding";
+pub(super) type TestResult = Result<(), Box<dyn Error>>;
+pub(super) const ORG: &str = "org-funding";
+pub(super) const PROJECT: &str = "project-funding";
+pub(super) const ITEM: &str = "item-funding";
 
 fn uuid(n: u64) -> String {
     format!("00000000-0000-4000-8000-{n:012x}")
@@ -63,7 +63,7 @@ fn identity(pending_start_id: &str, generation: i64, ordinal: i64) -> AttemptIde
     }
 }
 
-async fn setup(pool: &PgPool, n: u64, limit: i64) -> Result<AttemptIdentity, Box<dyn Error>> {
+pub(super) async fn setup(pool: &PgPool, n: u64, limit: i64) -> Result<AttemptIdentity, Box<dyn Error>> {
     let pending_id = uuid(n);
     let binding_id = uuid(n + 1000);
     create_binding(pool, &pending_id, &binding_id).await?;
@@ -71,7 +71,7 @@ async fn setup(pool: &PgPool, n: u64, limit: i64) -> Result<AttemptIdentity, Box
     Ok(identity(&pending_id, 1, 1))
 }
 
-async fn schema_setup(pool: &PgPool) -> TestResult {
+pub(super) async fn schema_setup(pool: &PgPool) -> TestResult {
     sqlx::raw_sql(
         "CREATE TABLE factory_run_bindings (id uuid PRIMARY KEY, org_id text NOT NULL, \
          factory_project_id text NOT NULL, work_item_id text NOT NULL, role text NOT NULL, \

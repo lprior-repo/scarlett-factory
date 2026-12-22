@@ -4,6 +4,8 @@ use serde_json::Value;
 use sqlx::{PgExecutor, PgPool, Postgres, Row, Transaction, postgres::PgRow};
 use uuid::Uuid;
 
+use super::work_item_funding::end_attempts_in;
+
 #[derive(Clone, Copy, Debug)]
 pub struct LeaseIdentity<'a> {
     pub id: &'a str,
@@ -686,16 +688,21 @@ pub async fn complete_pending_start(
           AND lease_expires_at > clock_timestamp()
         RETURNING {PENDING_START_COLUMNS}"
     );
-    sqlx::query(&sql)
+    let mut tx = pool.begin().await?;
+    let row = sqlx::query(&sql)
         .bind(identity.id)
         .bind(identity.org_id)
         .bind(identity.factory_project_id)
         .bind(identity.owner_id)
         .bind(generation)
         .bind(now_ms as f64)
-        .fetch_optional(pool)
-        .await?
-        .as_ref()
+        .fetch_optional(&mut *tx)
+        .await?;
+    if row.is_some() {
+        end_attempts_in(&mut tx, identity.id).await?;
+    }
+    tx.commit().await?;
+    row.as_ref()
         .map(pending_start_from_row)
         .transpose()
 }
@@ -791,7 +798,11 @@ pub async fn update_pending_claim(
     .bind(last_error)
     .execute(&mut **tx)
     .await?;
-    Ok(result.rows_affected() == 1)
+    let updated = result.rows_affected() == 1;
+    if updated && matches!(status, "sent" | "failed") {
+        end_attempts_in(tx, lease.id).await?;
+    }
+    Ok(updated)
 }
 
 pub async fn fail_pending_start(
@@ -814,7 +825,8 @@ pub async fn fail_pending_start(
           AND lease_expires_at > clock_timestamp()
         RETURNING {PENDING_START_COLUMNS}"
     );
-    sqlx::query(&sql)
+    let mut tx = pool.begin().await?;
+    let row = sqlx::query(&sql)
         .bind(identity.id)
         .bind(identity.org_id)
         .bind(identity.factory_project_id)
@@ -825,9 +837,13 @@ pub async fn fail_pending_start(
         .bind(failure.now_ms as f64)
         .bind(failure.failure_code)
         .bind(failure.last_error)
-        .fetch_optional(pool)
-        .await?
-        .as_ref()
+        .fetch_optional(&mut *tx)
+        .await?;
+    if failure.terminal && row.is_some() {
+        end_attempts_in(&mut tx, identity.id).await?;
+    }
+    tx.commit().await?;
+    row.as_ref()
         .map(pending_start_from_row)
         .transpose()
 }

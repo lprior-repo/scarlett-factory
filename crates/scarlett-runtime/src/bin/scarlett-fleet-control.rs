@@ -8,10 +8,12 @@ use scarlett_runtime::pg::fleet::{
     intake_pause, policy, reconcile, set_intake_paused, set_policy, ObservedWorker,
     ReconcileRequest,
 };
+use scarlett_runtime::pg::work_item_funding::{overruns, reconcile_ticket, unsettled_tickets};
 use sqlx::postgres::PgPoolOptions;
 
 const SCOPE: &str = "fleet400-global";
 const REASON_MAX_BYTES: usize = 1024;
+const UNSETTLED_LIST_LIMIT: u16 = 1000;
 const CENSUS_MAX_BYTES: usize = 1_048_576;
 
 #[derive(Parser)]
@@ -37,6 +39,31 @@ enum Command {
     SetPolicy(SetPolicyArgs),
     #[command(about = "Ingest a bounded provider census from stdin")]
     Reconcile(ReconcileArgs),
+    #[command(about = "List provider calls whose charge is not settled, and settled ones that overran")]
+    FundingUnsettled,
+    #[command(about = "Settle one provider call at an exact charge")]
+    FundingSettle(FundingSettleArgs),
+}
+
+#[derive(clap::Args)]
+struct FundingSettleArgs {
+    #[arg(long, help = "Ticket id from funding-unsettled")]
+    ticket: String,
+    #[arg(long, value_parser = clap::value_parser!(i64).range(0..), help = "Exact charge in micro-USD")]
+    amount_microusd: i64,
+    #[arg(
+        long,
+        value_parser = clap::value_parser!(i64).range(0..),
+        help = "Real cost above the reservation; requires the whole reservation as --amount-microusd"
+    )]
+    true_amount_microusd: Option<i64>,
+    #[arg(long, help = "Audited operator reason")]
+    reason: String,
+    #[arg(
+        long,
+        help = "Exact confirmation: SETTLE FUNDING TICKET <ticket> AT <amount> MICROUSD, then OF TRUE COST <amount> if one is given"
+    )]
+    confirm: String,
 }
 
 #[derive(clap::Args, Clone, Debug)]
@@ -170,6 +197,28 @@ enum Operation {
     Status,
     SetPolicy(SetPolicyArgs),
     Reconcile(ReconcileArgs, CensusInput),
+    FundingUnsettled,
+    FundingSettle(FundingSettleArgs),
+}
+
+fn validate_funding_settle(args: &FundingSettleArgs) -> Result<(), &'static str> {
+    if args.reason.trim().is_empty()
+        || args.reason.len() > REASON_MAX_BYTES
+        || args.reason.chars().any(char::is_control)
+    {
+        return Err("reason must be non-empty, control-free and at most 1024 bytes");
+    }
+    let mut confirmation = format!(
+        "SETTLE FUNDING TICKET {} AT {} MICROUSD",
+        args.ticket, args.amount_microusd
+    );
+    if let Some(cost) = args.true_amount_microusd {
+        confirmation.push_str(&format!(" OF TRUE COST {cost}"));
+    }
+    if args.confirm != confirmation {
+        return Err("confirmation must match the ticket and amounts");
+    }
+    Ok(())
 }
 
 fn validate_reconcile_args(args: &ReconcileArgs) -> Result<(), &'static str> {
@@ -306,12 +355,29 @@ async fn run(cli: Cli) -> Result<(), Box<dyn Error + Send + Sync>> {
             }
             Operation::Reconcile(args, census)
         }
+        Command::FundingUnsettled => Operation::FundingUnsettled,
+        Command::FundingSettle(args) => {
+            validate_funding_settle(&args)?;
+            Operation::FundingSettle(args)
+        }
     };
     let schema = cli.schema.ok_or("--schema is required")?;
     let database_url = cli.database_url.ok_or("--database-url or DATABASE_URL is required")?;
     validate_schema(&schema)?;
+    let search_path = schema.clone();
     let pool = PgPoolOptions::new()
         .max_connections(2)
+        // The funding ledger resolves its tables through the search path.
+        .after_connect(move |connection, _| {
+            let search_path = search_path.clone();
+            Box::pin(async move {
+                sqlx::query("SELECT set_config('search_path', quote_ident($1), false)")
+                    .bind(search_path)
+                    .execute(connection)
+                    .await?;
+                Ok(())
+            })
+        })
         .connect(&database_url)
         .await?;
     let actor = format!("uid:{}", rustix::process::geteuid().as_raw());
@@ -381,6 +447,74 @@ async fn run(cli: Cli) -> Result<(), Box<dyn Error + Send + Sync>> {
                 result.workers_seen,
                 result.accepted,
                 result.stale
+            );
+            pool.close().await;
+            return Ok(());
+        }
+        Operation::FundingUnsettled => {
+            let tickets = unsettled_tickets(&pool, UNSETTLED_LIST_LIMIT).await?;
+            for ticket in &tickets {
+                println!(
+                    "ticket={} status={} reservedMicrousd={} workItem={:?} project={:?} org={:?} call={} provider={:?} model={:?} leaseLive={} createdAt={} reason={:?}",
+                    ticket.ticket_id,
+                    ticket.status,
+                    ticket.reserved_microusd,
+                    ticket.work_item_id,
+                    ticket.factory_project_id,
+                    ticket.org_id,
+                    ticket.call_number,
+                    ticket.provider,
+                    ticket.model,
+                    ticket.lease_live,
+                    ticket.created_at.to_rfc3339(),
+                    ticket.unknown_reason.as_deref().unwrap_or("none")
+                );
+            }
+            let overruns = overruns(&pool, UNSETTLED_LIST_LIMIT).await?;
+            for overrun in &overruns {
+                println!(
+                    "overrun ticket={} chargedMicrousd={} trueMicrousd={} workItem={:?} project={:?} org={:?} actor={:?} settledAt={} reason={:?}",
+                    overrun.ticket_id,
+                    overrun.charged_microusd,
+                    overrun.true_microusd,
+                    overrun.work_item_id,
+                    overrun.factory_project_id,
+                    overrun.org_id,
+                    overrun.actor,
+                    overrun.created_at.to_rfc3339(),
+                    overrun.reason
+                );
+            }
+            println!("Settled calls that cost more than was charged: {}", overruns.len());
+            println!(
+                "Unsettled provider calls: {}{}",
+                tickets.len(),
+                if tickets.len() == usize::from(UNSETTLED_LIST_LIMIT) {
+                    " (limit reached; settle these to see more)"
+                } else {
+                    ""
+                }
+            );
+            pool.close().await;
+            return Ok(());
+        }
+        Operation::FundingSettle(args) => {
+            let result = reconcile_ticket(
+                &pool,
+                &args.ticket,
+                args.amount_microusd,
+                args.true_amount_microusd,
+                &actor,
+                &args.reason,
+            )
+            .await?;
+            println!(
+                "Funding ticket {} {}: chargedMicrousd={} releasedMicrousd={} actor={}",
+                args.ticket,
+                if result.already_settled { "was already settled" } else { "settled" },
+                result.settlement.actual_microusd,
+                result.settlement.refunded_microusd,
+                actor
             );
             pool.close().await;
             return Ok(());

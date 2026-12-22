@@ -14,6 +14,11 @@ pub enum ProviderUsageOutcome {
     Completed(CompletedUsage),
     Partial(PartialUsage),
     Missing,
+    /// The provider answered with this non-success HTTP status, so it produced
+    /// no completion.
+    HttpFailure(u16),
+    /// The call was cancelled before a request was sent.
+    NotSent,
 }
 
 #[derive(Clone, Default)]
@@ -46,6 +51,14 @@ impl UsageHandle {
 
     pub(super) fn missing(&self) {
         self.set_terminal(ProviderUsageOutcome::Missing);
+    }
+
+    pub(super) fn http_failure(&self, status: u16) {
+        self.set_terminal(ProviderUsageOutcome::HttpFailure(status));
+    }
+
+    pub(super) fn not_sent(&self) {
+        self.set_terminal(ProviderUsageOutcome::NotSent);
     }
 
     fn set_terminal(&self, terminal: ProviderUsageOutcome) {

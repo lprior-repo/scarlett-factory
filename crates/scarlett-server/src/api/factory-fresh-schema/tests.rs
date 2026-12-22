@@ -95,6 +95,7 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
         "factory_verification_rejections".to_owned(),
         "factory_work_item_attempt_archive".to_owned(),
         "factory_work_item_funding".to_owned(),
+        "factory_work_item_funding_reconciliations".to_owned(),
         "factory_work_item_funding_reservations".to_owned(),
         "factory_work_item_funding_tickets".to_owned(),
         "gitlab_notification_deliveries".to_owned(),
