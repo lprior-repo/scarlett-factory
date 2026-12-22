@@ -108,6 +108,10 @@ done < "$stage/SHA256SUMS"
 for relative in "${historical_paths[@]}"; do
   [[ -n ${expected[$relative]+x} ]] || fail "historical path is not listed in the checksum manifest: $relative"
 done
+for relative in http/classification.yaml http/controls.yaml http/corrections.yaml http/families.yaml http/ops_table.yaml; do
+  [[ -n ${tracked[$relative]+x} ]] || fail "migrated HTTP source is not a tracked bundle file: $relative"
+  [[ -n ${expected[$relative]+x} ]] || fail "migrated HTTP source is not listed in the checksum manifest: $relative"
+done
 
 while IFS= read -r -d '' path; do
   [[ -f "$path" && ! -L "$path" ]] || fail 'staged bundle contains a non-regular file'

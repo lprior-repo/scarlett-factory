@@ -42,7 +42,7 @@ for c in LIFECYCLE_CFGS:
 for f in glob.glob(f"{T}/controls/*"):
     cp(f, f"controls/{os.path.basename(f)}")
 cp(f"{E}/model/ScarlettHTTP.tla", "ScarlettHTTP.tla")
-cp(f"{E}/model/families.json", "http/families.json")
+cp(f"{E}/families.yaml", "http/families.yaml")
 cp(f"{E}/model/mkcfg.sh", "http/mkcfg.sh")
 open(f"{B}/http/run_family.sh", "w").write("""#!/bin/bash
 # run_family.sh FAMILY MODE FAULT OUTDIR -- run from the bundle root; set TLA2TOOLS to the TLC jar.
@@ -58,18 +58,18 @@ echo "$F $rc ${st:-?} ${err:-ok}" >> $O/results.txt
 open(f"{B}/http/run_mode.sh", "w").write("""#!/bin/bash
 # run_mode.sh MODE [OUTDIR] -- MODE is contract or asbuilt. Run from the bundle root.
 O=${2:-out/$1}; rm -rf $O; mkdir -p $O
-N=$(python3 -c "import json;print(len(json.load(open('http/families.json'))['families']))")
+N=$(python3 -c "import yaml;print(len(yaml.safe_load(open('http/families.yaml'))['families']))")
 for f in $(seq 1 $N); do http/run_family.sh $f $1 none $O; done
 echo DONE >> $O/results.txt
 """)
 open(f"{B}/http/run_controls.py", "w").write(CONTROL_RUNNER)
 for f in ("run_family.sh", "run_mode.sh", "run_controls.py", "mkcfg.sh"):
     os.chmod(f"{B}/http/{f}", 0o755)
-cp(f"{E}/model_ctl/controls.json", "http/controls.json")
+cp(f"{E}/controls.yaml", "http/controls.yaml")
 open(f"{B}/http/example-family-23-contract.cfg", "w").write(
     subprocess.run([f"{E}/model/mkcfg.sh", "23", "contract", "none"], capture_output=True, text=True).stdout)
-cp(f"{E}/merged.json", "http/classification.json")
-cp(f"{E}/ops_table.json", "http/ops_table.json")
+cp(f"{E}/classification.yaml", "http/classification.yaml")
+cp(f"{E}/ops_table.yaml", "http/ops_table.yaml")
 cp(f"{E}/Endpoint-contract.yaml", "Endpoint-contract.yaml")
 for f in ("Implementation-status.yaml", "Implementation-status.schema.yaml", "Path-map.yaml",
           "HTTP-coverage-42db5275.csv", "validate_v4.py"):
@@ -167,7 +167,7 @@ def results(mode):
 
 
 con, asb = results("contract"), results("asbuilt")
-FAM = json.load(open(f"{E}/model/families.json"))["families"]
+FAM = yaml.safe_load(open(f"{E}/families.yaml"))["families"]
 assert len(con) == len(FAM) == len(asb)
 assert all(r["exit"] == 0 and r["status"] == "ok" for r in con), "contract mode failed"
 for mode in ("contract", "asbuilt"):
@@ -201,7 +201,7 @@ assert all(c["detected"] and c["first_reported"] == c["expected"] for c in ctl)
 for c in ctl:
     cp(f"{E}/model_ctl/ctl/{c['fault']}/f{c['family']}.log", f"checks/http/controls/{c['fault']}.log")
 conf = collections.Counter(c["classification_confidence"] for c in contract_rows)
-table = json.load(open(f"{E}/ops_table.json"))
+table = yaml.safe_load(open(f"{E}/ops_table.yaml"))
 
 audit = []
 for f in sorted(glob.glob(f"{E}/audit/out/audit-*.yaml")):
@@ -221,7 +221,7 @@ http = {"families": len(FAM), "nodes": len(table["nodes"]), "contract_passed": s
 # ------------------------------------------------------------------ 4. digests and records
 tlc_version = re.search(r"TLC2 Version [^\n]+", open(f"{LC}/ScarlettFactory.log").read()).group(0)
 for f in ["ScarlettFactory.tla", "ScarlettHTTP.tla"] + [f"{c}.cfg" for c in LIFECYCLE_CFGS] + \
-         [c["configuration"] for c in controls] + ["controls/contradictory-catalog.diff", "http/families.json",
+         [c["configuration"] for c in controls] + ["controls/contradictory-catalog.diff", "http/families.yaml",
                                                     "http/mkcfg.sh", "Scarlett-Factory-Spec.yaml"]:
     pass
 simulation_note = (f"Bounded random simulation only: TLC ran {bounded['traces']:,} traces of {bounded['steps']} steps "
@@ -324,7 +324,7 @@ assert not errs, [e.message for e in errs[:5]]
 
 # ------------------------------------------------------------------ 6. run records, master document
 for f in ["ScarlettFactory.tla", "ScarlettHTTP.tla", "Requirements.yaml", "Scarlett-Factory-Spec.yaml",
-          "Endpoint-contract.yaml", "http/families.json"] + [f"{c}.cfg" for c in LIFECYCLE_CFGS]:
+          "Endpoint-contract.yaml", "http/families.yaml"] + [f"{c}.cfg" for c in LIFECYCLE_CFGS]:
     files[f] = sha_file(f"{B}/{f}")
 records["files"] = files
 print(subprocess.run(["python3", "./tools/build_master.py"], capture_output=True, text=True, check=True).stdout)
@@ -340,7 +340,7 @@ assert oa.returncode == 0
 cp(f"{E}/ddl/ddl-operations.yaml", "checks/http/ddl-operations.yaml")
 for f in ("wire.csv", "repeat.csv"):
     cp(f"{V3}/checks/{f}", f"checks/historical/{f}")
-cp(f"{E}/corrections.json", "http/corrections.json")
+cp(f"{E}/corrections.yaml", "http/corrections.yaml")
 for f in sorted(glob.glob(f"{E}/idem/out/*.yaml")):
     cp(f, f"checks/http/duplicate-handling/{os.path.basename(f)}")
 for f in sorted(glob.glob(f"{E}/ddl/out/*.yaml")):
