@@ -4,14 +4,11 @@ use super::*;
 async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
-    let path = "/api/datasets/mounted-dataset-life";
-
     let (status, created) = send(
         &router,
         Method::POST,
         "/api/datasets",
         Some(json!({
-            "id":"mounted-dataset-life",
             "name":"Mounted Dataset",
             "description":"created through the mounted route",
             "metadata":{"origin":"route-test"},
@@ -21,7 +18,11 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{created}");
-    assert_eq!(created["id"], "mounted-dataset-life");
+    let dataset_id = created["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .expect("created dataset response has a nonempty id");
+    let path = format!("/api/datasets/{dataset_id}");
     assert_eq!(created["name"], "Mounted Dataset");
     assert_eq!(created["description"], "created through the mounted route");
     assert_eq!(created["metadata"], json!({"origin":"route-test"}));
@@ -29,7 +30,7 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
 
     let (status, fetched) = send(&router, Method::GET, path, None).await?;
     assert_eq!(status, StatusCode::OK, "{fetched}");
-    assert_eq!(fetched["id"], "mounted-dataset-life");
+    assert_eq!(fetched["id"], dataset_id);
     assert_eq!(fetched["name"], "Mounted Dataset");
     assert_eq!(fetched["metadata"], json!({"origin":"route-test"}));
 
@@ -44,7 +45,7 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{patched}");
-    assert_eq!(patched["id"], "mounted-dataset-life");
+    assert_eq!(patched["id"], dataset_id);
     assert_eq!(patched["name"], "Renamed Mounted Dataset");
     assert_eq!(patched["description"], "created through the mounted route");
     assert_eq!(
@@ -66,16 +67,20 @@ async fn mounted_dataset_create_get_and_patch_preserve_dataset_fields() -> TestR
 async fn mounted_dataset_item_and_version_lists_reflect_written_item() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
-    let dataset_path = "/api/datasets/mounted-dataset-listing";
-
     let (status, dataset) = send(
         &router,
         Method::POST,
         "/api/datasets",
-        Some(json!({"id":"mounted-dataset-listing","name":"Listing Dataset"})),
+        Some(json!({"name":"Listing Dataset"})),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{dataset}");
+    let dataset_id = dataset["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .expect("created dataset response has a nonempty id");
+    let dataset_path = format!("/api/datasets/{dataset_id}");
+
     let (status, item) = send(
         &router,
         Method::POST,
@@ -88,7 +93,7 @@ async fn mounted_dataset_item_and_version_lists_reflect_written_item() -> TestRe
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{item}");
-    assert_eq!(item["datasetId"], "mounted-dataset-listing");
+    assert_eq!(item["datasetId"], dataset_id);
     assert_eq!(item["datasetVersion"], 1);
     assert_eq!(item["externalId"], "mounted-item-1");
     assert_eq!(item["input"], json!({"prompt":"mounted prompt"}));
@@ -128,10 +133,7 @@ async fn mounted_dataset_item_and_version_lists_reflect_written_item() -> TestRe
     assert_eq!(versions["pagination"]["total"], 1);
     assert_eq!(versions["pagination"]["hasMore"], false);
     assert_eq!(versions["versions"].as_array().map(Vec::len), Some(1));
-    assert_eq!(
-        versions["versions"][0]["datasetId"],
-        "mounted-dataset-listing"
-    );
+    assert_eq!(versions["versions"][0]["datasetId"], dataset_id);
     assert_eq!(versions["versions"][0]["version"], 1);
     Ok(())
 }
