@@ -136,6 +136,20 @@ pub(super) async fn put<T: DeserializeOwned>(
     .await
 }
 
+pub(super) async fn patch<T: DeserializeOwned>(
+    url: &str,
+    data: &impl Serialize,
+) -> Result<T, ApiError> {
+    decode(
+        Request::patch(url)
+            .header("accept", "application/json")
+            .json(data)?
+            .send()
+            .await?,
+    )
+    .await
+}
+
 pub(super) async fn delete<T: DeserializeOwned>(url: &str) -> Result<T, ApiError> {
     decode(
         Request::delete(url)
