@@ -13,9 +13,8 @@
 //!
 //! Pinned response contract for `GET /api/observability/{logs|metrics|scores|
 //! feedback}?mode=delta`: exactly three top-level keys — the resource response
-//! key carrying delivered payloads (feedback applies the same timestamp and
-//! review-status normalization as its collection route), `delta` ({limit,
-//! hasMore}), and `deltaCursor` ("{xact}:{cursor}"). The kind comes from the resource
+//! key carrying the delivered payloads verbatim, `delta` ({limit, hasMore}),
+//! and `deltaCursor` ("{xact}:{cursor}"). The kind comes from the resource
 //! segment, never a query parameter.
 //! Numbered page responses pin the continuation contract too: their
 //! `deltaCursor` carries the list snapshot's own horizon as "{xmin}:0", so a
