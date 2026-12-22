@@ -27,7 +27,12 @@ macro_rules! card_query {
                    AND s.workspace_id IS NULL AND s.url IS NULL))
            AND NOT EXISTS (SELECT 1 FROM factory_run_bindings rb WHERE rb.org_id = b.org_id
                AND rb.factory_project_id = b.factory_project_id AND rb.work_item_id = b.id::text
-               AND rb.status = 'active' AND ($5::text IS NULL OR rb.id::text <> $5))
+               AND rb.status = 'active' AND ($5::text IS NULL OR rb.id::text <> $5)
+               AND ($5::text IS NOT NULL OR $6
+                   OR EXISTS (SELECT 1 FROM factory_open_runs r WHERE r.binding_id = rb.id::text
+                       AND r.closed_at IS NULL)
+                   OR EXISTS (SELECT 1 FROM factory_pending_starts p WHERE p.binding_id = rb.id::text
+                       AND p.status IN ('pending', 'retry', 'leased'))))
            AND NOT EXISTS (SELECT 1 FROM factory_work_item_subscriptions s WHERE s.org_id = b.org_id
                AND s.work_item_id = b.id::text)
            AND NOT coalesce(b.metadata ? 'phaseGoal', false)", $($lock)?)
@@ -232,6 +237,7 @@ async fn commit_once(
             .bind(request.card)
             .bind(request.board)
             .bind(binding_id)
+            .bind(request.runner.is_some())
             .fetch_optional(&mut *tx)
             .await?;
     let Some((title, stages, snapshot_revision)) = snapshot else {
@@ -272,6 +278,7 @@ async fn commit_once(
     .bind(request.card)
     .bind(request.board)
     .bind(binding_id)
+    .bind(request.runner.is_some())
     .fetch_optional(&mut *tx)
     .await?;
     let Some(Card {
@@ -711,6 +718,7 @@ mod tests {
     const BOARD: &str = "72000000-0000-4000-8000-000000000001";
     const WORK: &str = "72000000-0000-4000-8000-000000000002";
     const CARD: &str = "72000000-0000-4000-8000-000000000003";
+    const BINDING: &str = "72000000-0000-4000-8000-000000000004";
 
     async fn seed(
         pool: &PgPool,
@@ -784,6 +792,141 @@ mod tests {
                 .fetch_one(&lab.pool)
                 .await?;
         assert_eq!(receipts, 0);
+        lab.finish().await
+    }
+
+    async fn bind_run(pool: &PgPool, closed: bool, start: &str) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
+                 thread_id, resource_id, session_id, branch, status, created_at)
+             VALUES ($1::uuid, 'local', $2, $3, 'work', 'thread', $2, 'thread', 'branch', 'active', now())",
+        )
+        .bind(BINDING)
+        .bind(PROJECT)
+        .bind(CARD)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_open_runs (kickoff_id, binding_id, role, started_by, org_id,
+                 factory_project_id, work_item_id, session_id, thread_id, branch, closed_at, created_at)
+             VALUES ('kickoff', $1, 'work', 'local', 'local', $2, $3, 'thread', 'thread', 'branch',
+                 CASE WHEN $4 THEN 1::bigint END, now())",
+        )
+        .bind(BINDING)
+        .bind(PROJECT)
+        .bind(CARD)
+        .bind(closed)
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id,
+                 kickoff_key, message, status, attempts, available_at, created_at, updated_at)
+             VALUES (gen_random_uuid(), 'local', $1, $2, 'kickoff', 'start', $3, 1, now(), now(), now())",
+        )
+        .bind(PROJECT)
+        .bind(BINDING)
+        .bind(start)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn card_with_an_open_run_cannot_be_moved_by_hand() -> Result<(), Box<dyn Error>> {
+        let Some(lab) = Lab::open("transition_open_run").await? else {
+            return Ok(());
+        };
+        seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
+        bind_run(&lab.pool, false, "sent").await?;
+        assert_outside(lab, &request("barrier-open-run", 1, 3), |_| {
+            Some(Allowance::Allowed)
+        })
+        .await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn card_with_a_queued_start_cannot_be_moved_by_hand() -> Result<(), Box<dyn Error>> {
+        let Some(lab) = Lab::open("transition_queued_start").await? else {
+            return Ok(());
+        };
+        seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
+        bind_run(&lab.pool, true, "leased").await?;
+        assert_outside(lab, &request("barrier-queued-start", 1, 3), |_| {
+            Some(Allowance::Allowed)
+        })
+        .await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn card_with_a_finished_run_moves_by_hand_and_keeps_its_binding()
+    -> Result<(), Box<dyn Error>> {
+        let Some(lab) = Lab::open("transition_finished_run").await? else {
+            return Ok(());
+        };
+        seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
+        bind_run(&lab.pool, true, "sent").await?;
+        assert!(matches!(
+            commit(&lab.pool, &request("finished-run", 1, 3), |_| Some(Allowance::Allowed)).await?,
+            Outcome::Evaluated { result, changed: true, .. } if result["status"] == "accepted"
+        ));
+        let (stages, binding): (Value, String) = sqlx::query_as(
+            "SELECT b.stages, r.status FROM factory_board_items b
+             JOIN factory_run_bindings r ON r.work_item_id = b.id::text WHERE b.id = $1::uuid",
+        )
+        .bind(CARD)
+        .fetch_one(&lab.pool)
+        .await?;
+        assert_eq!(stages, json!(["held"]));
+        assert_eq!(binding, "active");
+        lab.finish().await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn bound_card_cannot_be_moved_by_hand_into_a_stage_that_starts_a_run()
+    -> Result<(), Box<dyn Error>> {
+        let Some(lab) = Lab::open("transition_bound_runner").await? else {
+            return Ok(());
+        };
+        seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
+        bind_run(&lab.pool, true, "sent").await?;
+        let runner = json!({"skill": "factory-plan", "context": "work"});
+        let request = Move {
+            runner: Some(&runner),
+            ..request("bound-runner", 1, 3)
+        };
+        assert_outside(lab, &request, |_| Some(Allowance::Allowed)).await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn agent_move_is_still_refused_while_another_seat_is_bound() -> Result<(), Box<dyn Error>> {
+        let Some(lab) = Lab::open("transition_other_seat").await? else {
+            return Ok(());
+        };
+        seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
+        bind_run(&lab.pool, true, "sent").await?;
+        let reporting: String = sqlx::query_scalar(
+            "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
+                 thread_id, resource_id, session_id, branch, status, created_at)
+             VALUES (gen_random_uuid(), 'local', $1, $2, 'review', 'other', $1, 'other', 'branch',
+                 'active', now()) RETURNING id::text",
+        )
+        .bind(PROJECT)
+        .bind(CARD)
+        .fetch_one(&lab.pool)
+        .await?;
+        let request = Move {
+            cause: "phase_outcome",
+            ..request("other-seat", 1, 3)
+        };
+        assert!(matches!(
+            commit_with_binding(&lab.pool, &request, Some(&reporting), |_| Some(Allowance::Allowed)).await?,
+            Outcome::OutsideContract
+        ));
         lab.finish().await
     }
 
