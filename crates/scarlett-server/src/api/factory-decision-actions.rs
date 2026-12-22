@@ -72,6 +72,8 @@ pub(super) enum Refusal {
     AlreadyStarted,
     SpendingPolicyRequired,
     NeedsMigration,
+    ManualRetryUnarmed,
+    KickoffPending,
 }
 
 type Settlement = Result<(Decision, Vec<u8>), Refusal>;
@@ -127,9 +129,17 @@ pub(super) async fn handle(
             StatusCode::CONFLICT,
             json!({"error":"decision_already_started","message":"This decision already has a run; retry it from the current failure instead."}),
         ),
+        Ok(Err(Refusal::KickoffPending)) => (
+            StatusCode::CONFLICT,
+            json!({"error":"decision_kickoff_pending","message":"This work item already has a pending run kickoff."}),
+        ),
         Ok(Err(Refusal::SpendingPolicyRequired)) => (
             StatusCode::CONFLICT,
             json!({"error":"spending_policy_required","message":"Configure a spending policy before retrying this work-item run."}),
+        ),
+        Ok(Err(Refusal::ManualRetryUnarmed)) => (
+            StatusCode::CONFLICT,
+            json!({"error":"manual_run_not_armed","message":"Arm this work item before retrying its run."}),
         ),
         Ok(Err(Refusal::NeedsMigration)) => {
             return native_json(
@@ -253,7 +263,7 @@ async fn settle(
         }
         Action::Retry => {
             match factory_decision_retry::retry(
-                &mut tx, org, &path.id, &path.decision_id, funding_policy_configured,
+                &mut tx, org, actor, &path.id, &path.decision_id, funding_policy_configured,
             ).await?
             {
                 Ok(decision) => decision,
