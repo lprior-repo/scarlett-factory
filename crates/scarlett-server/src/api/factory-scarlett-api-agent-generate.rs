@@ -235,7 +235,9 @@ pub(super) async fn dispatch(
         Some(_) => "generate",
         None => action,
     };
-    if !matches!(action, "generate" | "stream" | "signals") || request.method() != Method::POST {
+    if !matches!(action, "generate" | "stream" | "signals" | "stream/ui")
+        || request.method() != Method::POST
+    {
         return plain_not_found(&headers);
     }
     let (parts, body) = request.into_parts();
@@ -257,7 +259,7 @@ pub(super) async fn dispatch(
         Ok(bytes) => bytes,
         Err(_) => return invalid_body(),
     };
-    if bytes.is_empty() && resume.is_none() {
+    if bytes.is_empty() && resume.is_none() && action != "stream/ui" {
         return super::factory_scarlett_api_agents::root_not_expected("undefined", &headers);
     }
     let decoded = super::factory_scarlett_api_workflows::run_detail::decode_segment(agent_id);
@@ -275,6 +277,38 @@ pub(super) async fn dispatch(
             return invalid_request(&headers, "body", &message);
         }
     };
+    if action == "stream/ui" {
+        if !input.as_object().is_some_and(|body| body.contains_key("messages")) {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Argument \"messages\" is required"}),
+                &headers,
+            );
+        }
+        match request::parse_turns(&input) {
+            Turns::Native(_) => {}
+            Turns::Invalid => return invalid_request(&headers, "messages", "Invalid input"),
+            Turns::EmptyMessages => {
+                return native_json(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error":"Argument \"messages\" is required"}),
+                    &headers,
+                );
+            }
+            Turns::Failed(message) => {
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":message}),
+                    &headers,
+                );
+            }
+        }
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"This endpoint is deprecated. Please use the @legacy/ai-sdk package for uiMessage transformations"}),
+            &headers,
+        );
+    }
     let until_idle =
         path.ends_with("/stream") && input.get("untilIdle").is_some_and(|v| v != false);
     let (input, pending) = match queue::decode(&storage, agent_id, action, input, &headers) {
@@ -1067,7 +1101,7 @@ fn parse_path(path: &str) -> Option<(&str, &str)> {
     if agent_id.contains('/') {
         return None;
     }
-    (!action.contains('/')).then_some((agent_id, action))
+    (!action.contains('/') || action == "stream/ui").then_some((agent_id, action))
 }
 
 fn plain_not_found(headers: &HeaderMap) -> Response {

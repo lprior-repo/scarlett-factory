@@ -24,7 +24,8 @@ pub(super) fn is_registered(method: &Method, path: &str) -> bool {
         || (method == Method::DELETE && path == "/web/channel-accounts")
         || (method == Method::PATCH && path == "/web/channel-accounts/default-factory")
         || (method == Method::POST && (path == "/web/verification/review"
-            || path_matches("/api/agents/:agentId/network/approval", path)))
+            || path_matches("/api/agents/:agentId/network/approval", path)
+            || path_matches("/api/agents/:agentId/stream/ui", path)))
         || registered_in(ROUTES, &[], false, method, path)
 }
 
