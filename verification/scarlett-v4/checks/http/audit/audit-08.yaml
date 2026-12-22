@@ -1,0 +1,127 @@
+- id: post_api_observability_metrics_timeseries
+  verdict: agree
+  field_issues: []
+  note: "Fetch runs inside a BEGIN READ ONLY transaction that is rolled back, and aggregation is validated; the SCARLETT_LOCAL_OBSERVABILITY gate sits in the store module, not the handler."
+
+- id: get_api_stored_agents_storedAgentId_dependents
+  verdict: agree
+  field_issues: []
+  note: "Read-only SELECTs; the access predicate and the constant hiddenCount 0 match the handler."
+
+- id: post_api_datasets_datasetId_compare
+  verdict: disagree
+  field_issues:
+  - field: preconditions
+    claimed: "Body names two to ten experiments"
+    actual: "Only a minimum of two distinct experiment IDs is enforced; no upper bound of ten appears in the compare handler lines read."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-datasets-analysis.rs:46-52 and 59-65 (minimum-two checks only)"
+  note: "The handler issues only SELECTs and makes no state change, so mutates, kind and effects agree."
+
+- id: post_api_memory_messages_delete
+  verdict: agree
+  field_issues: []
+  note: "The agentId requirement is enforced by the router before this handler, and the delete runs in a transaction that removes the matched message rows."
+
+- id: post_api_datasets_datasetId_generate_items
+  verdict: agree
+  field_issues: []
+  note: "Validation, dataset lookup and one model call are present with no store writes; I did not trace the provider-key precondition."
+
+- id: get_api_datasets_datasetId_experiments_experimentId_results
+  verdict: disagree
+  field_issues:
+  - field: preconditions
+    claimed: "page and perPage are non-negative numbers"
+    actual: "The handler parses any i64, clamps perPage to at least 1, and does not reject a negative page, which yields a negative offset."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:582-598 (parse then max(1) and saturating_mul for offset)"
+  note: "The experiment-belongs-to-dataset precondition is enforced in the SQL WHERE clause, and the operation is read-only."
+
+- id: put_web_intake_bindings
+  verdict: agree
+  field_issues: []
+  note: "Binding set deletes other subscriptions for the source and upserts the new one, clearing it writes a DELETE, and the audit event is written."
+
+- id: post_api_mcp_serverId_events_eventName_stream
+  verdict: agree
+  field_issues: []
+  note: "The events stream route is answered by the legacy registry with 404 'Event not found' and opens no stream; the 'Event not found' text comes only from the hosted registry, so the legacy server-id precondition is required."
+
+- id: post_api_agents_agentId_tools_toolId_execute
+  verdict: unsure
+  field_issues: []
+  note: "mutates true is supported by the delete-workflow path, but the generic dispatch_tool branches were not traced, so the listed effects including external_http and the store_create/update/delete set cannot be confirmed."
+
+- id: post_web_github_webhook
+  verdict: unsure
+  field_issues:
+  - field: idempotency
+    claimed: request_id
+    actual: "The GitHub delivery ID appears as a dedupe key only in the dispatch draft path, while the ingress record_linked transaction writes evaluations without a delivery-ID check."
+    evidence: "crates/scarlett-runtime/src/github/dispatch.rs:272-275 and crates/scarlett-server/src/api/factory-webhooks.rs:427-449"
+  - field: effects
+    claimed: "store_create, store_update, enqueue"
+    actual: "The Proxy branch forwards the full request to another service, which is not in the listed effects."
+    evidence: "crates/scarlett-server/src/api/factory-webhooks.rs:649-650 (route_to_ingress)"
+  note: "The 10 MiB body limit and the HMAC-verified path are present, but 'push' events are acknowledged with 202 without recording, which the postconditions do not reflect."
+
+- id: get_api_observability_traces_traceId_spanId_scores
+  verdict: agree
+  field_issues: []
+  note: "The list query runs in a READ ONLY REPEATABLE READ transaction with only SELECT and COUNT statements."
+
+- id: get_api_observability_feedback_feedbackId
+  verdict: agree
+  field_issues: []
+  note: "The read path opens a transaction, runs the fetch, and rolls it back, so nothing persists."
+
+- id: get_api_stored_mcp_clients_storedMCPClientId
+  verdict: agree
+  field_issues: []
+  note: "The resolver is a single SELECT joining client and version rows, with no writes on the GET path."
+
+- id: post_api_agents_agentId_listen
+  verdict: disagree
+  field_issues:
+  - field: mutates
+    claimed: false
+    actual: "A successful listen consumes a rate-limit token from in-process memory that outlives the request, so it changes in-memory state even though no stored state changes."
+    evidence: "crates/scarlett-server/src/api/factory-web-voice.rs:609-610 (rate_limited with take) and crates/scarlett-server/src/api/factory-web-voice-agent.rs:51-70"
+  note: "Durable state is unchanged, and the model call and transcription effect are present as listed."
+
+- id: post_api_auth_refresh
+  verdict: agree
+  field_issues: []
+  note: "The unconfigured auth handler returns 404 'Session refresh not configured' for this path after parsing the JSON body; the public gate is not re-derived."
+
+- id: get_web_config_providers_legacy_credits
+  verdict: agree
+  field_issues: []
+  note: "The handler is a GET that returns the sign-in-required error once credential storage is ready, and no balance is returned."
+
+- id: post_api_agent_controller_controllerId_sessions_sessionId_follow_up
+  verdict: agree
+  field_issues: []
+  note: "The follow-up path only resolves the session with SELECTs and returns ok true; nothing is queued despite the operation label, so no state changes."
+
+- id: get_api_memory_threads_threadId_working_memory
+  verdict: agree
+  field_issues: []
+  note: "The working-memory read is a single SELECT, and the resourceId requirement for non-thread scope is enforced."
+
+- id: post_api_schedules_scheduleId_run
+  verdict: disagree
+  field_issues:
+  - field: postconditions
+    claimed: "A manual trigger row is recorded and queued"
+    actual: "Only the native-schedule branch enqueues; the agent-type branch inserts a trigger row marked failed with a legacy error and does not queue anything."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-schedules-run.rs:56-115 (is_native enqueue vs is_agent record_trigger) and crates/scarlett-server/src/api/factory-legacy-api-schedules-run.rs:259-282"
+  - field: effects
+    claimed: "store_create, enqueue"
+    actual: "The enqueue effect applies only to native schedules; agent-type schedules record a failed row with no enqueue."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-schedules-run.rs:259-282"
+  note: "nextFireAt is not updated in this file, so that postcondition agrees."
+
+- id: delete_api_datasets_datasetId_experiments_experimentId
+  verdict: agree
+  field_issues: []
+  note: "The delete runs in one transaction that locks the row, refuses when run jobs exist, discards scoring jobs, deletes results, then deletes the experiment; the cascade is explicit deletes rather than a foreign-key cascade."

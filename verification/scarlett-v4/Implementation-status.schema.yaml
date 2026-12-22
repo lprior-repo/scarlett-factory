@@ -1,0 +1,178 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Scarlett Factory implementation status
+type: object
+additionalProperties: false
+required: [format_version, product, contract_baseline, implementation_baseline, implementation_tree,
+  assessed_on, scope, method, status_vocabulary, coverage_vocabulary, runs_under_vocabulary, summary,
+  repository, http_inventory, milestones, requirements, contract_rules, effect_kinds, acceptance_cases,
+  seams, implementation_obligations, next_work]
+$defs:
+  sha: {type: string, pattern: "^[0-9a-f]{40}$"}
+  status: {enum: [done, partial, not_started]}
+  evidence:
+    type: object
+    additionalProperties: false
+    required: [kind]
+    properties:
+      kind: {enum: [test, code, commit]}
+      file: {type: string}
+      name: {type: string, pattern: "^[a-z_][a-z0-9_]*$"}
+      ref: {type: string}
+      note: {type: string}
+    allOf:
+      - if: {properties: {kind: {const: test}}}
+        then: {required: [file, name]}
+        else: {required: [ref]}
+  test:
+    type: object
+    additionalProperties: false
+    required: [file, name]
+    properties:
+      file: {type: string}
+      name: {type: string, pattern: "^[a-z_][a-z0-9_]*$"}
+properties:
+  format_version: {const: "4.0"}
+  product: {const: Scarlett Factory}
+  contract_baseline: {const: 42db5275b5b7662dad856f82d5b56b9e70ce7832}
+  implementation_baseline: {$ref: "#/$defs/sha"}
+  implementation_tree: {$ref: "#/$defs/sha"}
+  assessed_on: {type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$"}
+  scope: {type: string, minLength: 1}
+  method:
+    type: object
+    additionalProperties: false
+    required: [reviewed_by, built, tests_executed, model_rerun, citations_checked]
+    properties:
+      reviewed_by: {type: string}
+      built: {type: boolean}
+      tests_executed: {type: boolean}
+      model_rerun: {type: boolean}
+      citations_checked: {type: string, minLength: 1}
+  status_vocabulary: {type: object, required: [done, partial, not_started], additionalProperties: false, properties: {done: {type: string}, partial: {type: string}, not_started: {type: string}}}
+  coverage_vocabulary: {type: object, required: [covered, partial, missing], additionalProperties: false, properties: {covered: {type: string}, partial: {type: string}, missing: {type: string}}}
+  runs_under_vocabulary:
+    type: object
+    required: [cargo_test, cargo_test_pg, acceptance_example, example_binary]
+    additionalProperties: false
+    properties:
+      cargo_test: {type: string}
+      cargo_test_pg: {type: string}
+      acceptance_example: {type: string}
+      example_binary: {type: string}
+  summary:
+    type: object
+    additionalProperties: false
+    required: [milestones, acceptance_cases, estimate, headline_risks]
+    properties:
+      milestones:
+        type: object
+        additionalProperties: false
+        required: [done, partial, not_started]
+        properties: {done: {type: integer}, partial: {type: integer}, not_started: {type: integer}}
+      acceptance_cases:
+        type: object
+        additionalProperties: false
+        required: [covered, partial, missing]
+        properties: {covered: {type: integer}, partial: {type: integer}, missing: {type: integer}}
+      estimate: {type: string}
+      headline_risks: {type: array, items: {type: string, pattern: "^IMP-\\d{3}$"}, uniqueItems: true}
+  repository: {type: object}
+  http_inventory:
+    type: object
+    required: [previous_contract_declarations, implementation_declarations, removed, relocation_file]
+  milestones:
+    type: object
+    additionalProperties: false
+    required: [M0, M1, M2, M3, M4, M5, M6, M7, M8]
+    patternProperties:
+      "^M[0-8]$":
+        type: object
+        additionalProperties: false
+        required: [status, estimate_percent, evidence, remaining]
+        properties:
+          status: {$ref: "#/$defs/status"}
+          estimate_percent: {type: integer, minimum: 0, maximum: 100}
+          evidence: {type: array, items: {$ref: "#/$defs/evidence"}}
+          remaining: {type: array, items: {type: string}}
+  requirements:
+    type: object
+    additionalProperties: false
+    required: [LLM-001, SCH-001, CAS-001, VER-001, PUB-001, BUD-001, CACHE-001, TURN-001, FORM-001, SELF-001, API-001]
+    patternProperties:
+      "^[A-Z]+-\\d{3}$":
+        type: object
+        additionalProperties: false
+        required: [status, implemented, remaining]
+        properties:
+          status: {$ref: "#/$defs/status"}
+          implemented: {type: string}
+          remaining: {type: string}
+  contract_rules:
+    type: array
+    minItems: 6
+    maxItems: 6
+    items:
+      type: object
+      additionalProperties: false
+      required: [rule, status, note]
+      properties: {rule: {type: string}, status: {$ref: "#/$defs/status"}, note: {type: string}}
+  effect_kinds:
+    type: array
+    minItems: 5
+    maxItems: 5
+    items:
+      type: object
+      additionalProperties: false
+      required: [effect, status, ref]
+      properties: {effect: {type: string}, status: {$ref: "#/$defs/status"}, ref: {type: string}}
+  acceptance_cases:
+    type: object
+    additionalProperties: false
+    required: [A01, A02, A03, A04, A05, A06, A07, A08, A09, A10, A11, A12, A13, A14, A15, A16, A17, A18, A19, A20]
+    patternProperties:
+      "^A(0[1-9]|1[0-9]|20)$":
+        type: object
+        additionalProperties: false
+        required: [coverage, runs_under, tests, gap]
+        properties:
+          coverage: {enum: [covered, partial, missing]}
+          runs_under:
+            type: array
+            uniqueItems: true
+            items: {enum: [cargo_test, cargo_test_pg, acceptance_example, example_binary]}
+          tests: {type: array, items: {$ref: "#/$defs/test"}}
+          gap: {type: string, minLength: 1}
+  seams:
+    type: array
+    minItems: 7
+    maxItems: 7
+    items:
+      type: object
+      additionalProperties: false
+      required: [seam, status, remaining]
+      properties: {seam: {type: string}, status: {$ref: "#/$defs/status"}, remaining: {type: string}}
+  implementation_obligations:
+    type: object
+    additionalProperties: false
+    patternProperties:
+      "^IMP-\\d{3}$":
+        type: object
+        additionalProperties: false
+        required: [title, severity, relates_to, finding, evidence, exit]
+        properties:
+          title: {type: string}
+          severity: {enum: [high, medium, low]}
+          relates_to: {type: array, minItems: 1, items: {type: string}}
+          finding: {type: string}
+          evidence: {type: array, items: {$ref: "#/$defs/evidence"}}
+          exit: {type: string}
+  next_work:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [order, item, why]
+      properties:
+        order: {type: integer, minimum: 1}
+        item: {type: string, pattern: "^IMP-\\d{3}$"}
+        why: {type: string}
