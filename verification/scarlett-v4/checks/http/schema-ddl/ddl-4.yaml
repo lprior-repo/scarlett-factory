@@ -1,0 +1,23 @@
+- ddl_function: crates/scarlett-server/src/api/factory-mounted-contracts/storedworkflows.rs:189 workflow_bundle_rolls_back_dependencies_when_root_write_fails
+  runs: every_call
+  reached_from_startup: false
+  operations: []
+  note: "Only DDL in this file is an ALTER TABLE at storedworkflows.rs:195, inside a #[tokio::test] fn. The module is mounted under #[cfg(test)] (crates/scarlett-server/src/api/factory-units.rs:29-31 and factory-mounted-contracts.rs:201-202). Test-only, so not a request-path finding."
+
+- ddl_function: crates/scarlett-runtime/src/pg/thread_state.rs:24 initialize_thread_state_in
+  runs: every_call
+  reached_from_startup: false
+  operations: []
+  note: "Runs CREATE SCHEMA and CREATE TABLE IF NOT EXISTS (thread_state.rs:40-48) with no once-guard. Only caller found under crates/ is crates/scarlett-runtime/tests/pg/thread_state.rs:20. No production caller. ThreadStateStore::new (thread_state.rs:60) and get_state/set_state/delete_state execute no DDL."
+
+- ddl_function: crates/scarlett-runtime/src/pg/agent_turn_admission/schema.rs:102 install_statements (entry point ensure_admission_schema at schema.rs:87)
+  runs: every_call
+  reached_from_startup: false
+  operations: []
+  note: "install_statements executes the STATEMENTS array (schema.rs:9-85, run in loop at schema.rs:135-143) and is reached only through ensure_admission_schema (schema.rs:96). ensure_admission_schema has no once-guard. Its only non-test references under crates/ are the re-export at crates/scarlett-runtime/src/pg/agent_turn_admission.rs:28 and tests under crates/scarlett-runtime/tests/pg/agent_turn_admission/. No production handler or startup caller found, so no operations are reachable."
+
+- ddl_function: crates/scarlett-server/src/api/factory-observability-changes-status.rs:527 install_tx
+  runs: every_call
+  reached_from_startup: true
+  operations: []
+  note: "Startup chain: crates/scarlett-server/src/main.rs:474 (in fn main, main.rs:359) -> factory-observability-store.rs:38-42 ensure_schema -> factory-observability-store.rs:45-62 install -> factory-observability-trace-changes.rs:6-7 and factory-observability-signal-changes.rs:6-7 -> factory-observability-changes-status.rs:654-660 install -> install_tx at changes-status.rs:527, which runs DDL via sqlx::raw_sql at changes-status.rs:618 (legacy upgrade) and :624 (migration). No once-per-process flag. install() (changes-status.rs:654) probes first via already_ready (634-652) and returns early if the feed is already Ready, so the probe runs on every call. The only production caller is startup, and ensure_schema returns early unless SCARLETT_LOCAL_OBSERVABILITY is 1 or true (factory-observability-store.rs:31-36, 38-40). The HTTP handler factory-verification.rs:305 calls observability_store::record_review (factory-observability-store.rs:67-), which only INSERTs into legacy_ai_spans and does not reach install. No handler path to this DDL was found, so operations is empty. trace_upgrade (changes-status.rs:169) builds upgrade DDL text but does not execute it."
