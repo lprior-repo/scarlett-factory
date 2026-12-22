@@ -34,8 +34,15 @@ type TrialResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 const CONTENT: &[u8] = b"identical artifact from concurrent action workers";
 const TEST_SIGNER_SEED: [u8; 32] = [7; 32];
 
-#[tokio::main]
-async fn main() -> TrialResult<()> {
+fn main() -> TrialResult<()> {
+    tokio::runtime::Builder::new_multi_thread()
+        .max_blocking_threads(2)
+        .enable_all()
+        .build()?
+        .block_on(run_trial_main())
+}
+
+async fn run_trial_main() -> TrialResult<()> {
     let admin_options = disposable_database_options()?;
     let mut admin = PgConnection::connect_with(&admin_options).await?;
     let database = format!(
@@ -251,6 +258,29 @@ async fn run_trial(pool: &PgPool, expected_schema: &str) -> TrialResult<()> {
         ClaimResult::Published { artifact_digest } if artifact_digest == digest
     ));
     assert_eq!(ledger.subscriber_count(&inputs).await?, 1);
+    let [first_content, second_content, third_content] =
+        distinct_contents_in_same_artifact_shard()?;
+    let first_independent_inputs = inputs
+        .clone()
+        .generator(ActionIdentity::immutable("trial-independent-publication-one"));
+    let second_independent_inputs = inputs
+        .clone()
+        .generator(ActionIdentity::immutable("trial-independent-publication-two"));
+    let third_independent_inputs = inputs
+        .clone()
+        .generator(ActionIdentity::immutable("trial-independent-publication-three"));
+    race_distinct_action_publications(
+        pool,
+        &store,
+        &access,
+        [
+            &first_independent_inputs,
+            &second_independent_inputs,
+            &third_independent_inputs,
+        ],
+        [&first_content, &second_content, &third_content],
+    )
+    .await?;
     Ok(())
 }
 
@@ -415,6 +445,109 @@ async fn assert_typed_stale_generation(
     }
 }
 
+
+async fn race_distinct_action_publications(
+    pool: &PgPool,
+    store: &Arc<ArtifactStore>,
+    access: &AuthorizedAccess,
+    inputs: [&ActionInputs; 3],
+    contents: [&[u8]; 3],
+) -> TrialResult<()> {
+    let ledger = ActionFlightLedger::new(pool.clone());
+    let first_lease = claim_independent_lease(&ledger, inputs[0], "trial-independent-worker-one")
+        .await?;
+    let second_lease = claim_independent_lease(&ledger, inputs[1], "trial-independent-worker-two")
+        .await?;
+    let third_lease = claim_independent_lease(&ledger, inputs[2], "trial-independent-worker-three")
+        .await?;
+    let leases = [first_lease, second_lease, third_lease];
+    let [first_key, second_key, third_key] = inputs.map(|action_inputs| {
+        action_inputs
+            .digest()
+            .ok_or_else(|| io::Error::other("independent inputs unexpectedly have no digest"))
+    });
+    let keys = [first_key?, second_key?, third_key?];
+    for index in 0..3 {
+        assert_eq!(leases[index].action_key(), keys[index]);
+        assert_eq!(leases[index].generation(), 1);
+    }
+    assert_ne!(keys[0], keys[1]);
+    assert_ne!(keys[0], keys[2]);
+    assert_ne!(keys[1], keys[2]);
+
+    let digests = [
+        store.put_scoped(access, contents[0])?,
+        store.put_scoped(access, contents[1])?,
+        store.put_scoped(access, contents[2])?,
+    ];
+    assert_ne!(digests[0], digests[1]);
+    assert_ne!(digests[0], digests[2]);
+    assert_ne!(digests[1], digests[2]);
+    assert_eq!(&digests[0][..2], &digests[1][..2]);
+    assert_eq!(&digests[0][..2], &digests[2][..2]);
+    let barrier = Arc::new(Barrier::new(3));
+    let first_barrier = Arc::clone(&barrier);
+    let second_barrier = Arc::clone(&barrier);
+    let third_barrier = Arc::clone(&barrier);
+    let first_publish = async {
+        first_barrier.wait().await;
+        ledger.publish(&leases[0], &digests[0], store, access).await
+    };
+    let second_publish = async {
+        second_barrier.wait().await;
+        ledger.publish(&leases[1], &digests[1], store, access).await
+    };
+    let third_publish = async {
+        third_barrier.wait().await;
+        ledger.publish(&leases[2], &digests[2], store, access).await
+    };
+    let (first, second, third) = tokio::time::timeout(
+        Duration::from_secs(10),
+        async { tokio::join!(first_publish, second_publish, third_publish) },
+    )
+    .await
+    .map_err(|_| io::Error::other("timed out racing independent action publications"))?;
+    let accepted = [first?, second?, third?];
+    assert!(accepted[0], "first independent action publication was rejected");
+    assert!(accepted[1], "second independent action publication was rejected");
+    assert!(accepted[2], "third independent action publication was rejected");
+    for index in 0..3 {
+        assert_eq!(
+            ledger.lookup(inputs[index], store, access).await?.as_ref(),
+            Some(&digests[index])
+        );
+        assert!(matches!(
+            ledger
+                .claim(
+                    inputs[index],
+                    "trial-after-independent-publication",
+                    Duration::from_secs(1)
+                )
+                .await?,
+            ClaimResult::Published { artifact_digest } if artifact_digest == digests[index]
+        ));
+        assert_eq!(
+            store.get_scoped(&digests[index], access)?.as_slice(),
+            contents[index]
+        );
+    }
+    Ok(())
+}
+
+async fn claim_independent_lease(
+    ledger: &ActionFlightLedger,
+    inputs: &ActionInputs,
+    owner: &str,
+) -> TrialResult<ActionLease> {
+    match ledger.claim(inputs, owner, Duration::from_secs(30)).await? {
+        ClaimResult::Acquired(lease) => Ok(lease),
+        other => Err(io::Error::other(format!(
+            "expected independent lease for {owner}, got {other:?}"
+        ))
+        .into()),
+    }
+}
+
 async fn race_identical_publication(
     pool: &PgPool,
     store: &Arc<ArtifactStore>,
@@ -490,6 +623,32 @@ fn pinned_trial_inputs() -> TrialResult<ActionInputs> {
             "trial-payload-blake3",
             ActionIdentity::immutable(payload_identity),
         )?)
+}
+
+fn distinct_contents_in_same_artifact_shard() -> TrialResult<[Vec<u8>; 3]> {
+    let mut seen = [[usize::MAX; 3]; 256];
+    let mut counts = [0usize; 256];
+    for candidate in 0usize..=512 {
+        let content = format!("independent action artifact candidate {candidate}");
+        let shard = usize::from(blake3::hash(content.as_bytes()).as_bytes()[0]);
+        if counts[shard] == 2 {
+            let first = format!("independent action artifact candidate {}", seen[shard][0]);
+            let second = format!("independent action artifact candidate {}", seen[shard][1]);
+            if blake3::hash(first.as_bytes()) == blake3::hash(second.as_bytes())
+                || blake3::hash(first.as_bytes()) == blake3::hash(content.as_bytes())
+                || blake3::hash(second.as_bytes()) == blake3::hash(content.as_bytes())
+            {
+                return Err(io::Error::other(
+                    "distinct shard vectors unexpectedly have identical digests",
+                )
+                .into());
+            }
+            return Ok([first.into_bytes(), second.into_bytes(), content.into_bytes()]);
+        }
+        seen[shard][counts[shard]] = candidate;
+        counts[shard] += 1;
+    }
+    Err(io::Error::other("bounded artifact shard search failed").into())
 }
 
 async fn race_identical_publish(
