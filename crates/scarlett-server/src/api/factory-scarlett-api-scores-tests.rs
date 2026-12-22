@@ -884,6 +884,32 @@ async fn pagination_decodes_and_validates_before_entity_lookup() -> Result<(), B
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(issue_fields(&body).contains(&"page".to_string()), "{body}");
+
+    let (status, body) = send(
+        &router,
+        Method::GET,
+        "/api/scores/entity/BOGUS/code-agent",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["issues"],
+        json!([{
+            "field": "entityType",
+            "message": "Invalid option: expected one of AGENT|WORKFLOW|TRAJECTORY|STEP|SCORER|PROCESSOR|EXTERNAL|CUSTOM|agent_run|scorer_run|classifier_evaluation|scorer_step|generic|model_generation|model_step|model_inference|model_chunk|mcp_tool_call|mcp_server_request|processor_run|tool_call|client_tool_call|provider_tool_call|workflow_run|workflow_step|workflow_conditional|workflow_conditional_eval|workflow_parallel|workflow_loop|workflow_sleep|workflow_wait_event|memory_operation|workspace_action|rag_ingestion|rag_embedding|rag_vector_operation|rag_action|graph_action|mapping|skill_resolution|skill_action"
+        }])
+    );
+
+    let (status, body) = send(
+        &router,
+        Method::GET,
+        "/api/scores/entity/CUSTOM/custom-id",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["pagination"]["total"], json!(0), "{body}");
     Ok(())
 }
 
