@@ -25,14 +25,17 @@ async fn mounted_saved_workflow_start_executes_persisted_mapping_and_journals_re
     assert_eq!(status, StatusCode::OK);
     assert_eq!(saved["id"], "mounted-dynamic-run-workflow");
 
-    for action in ["create-run", "start"] {
+    for (action, body) in [
+        ("create-run", json!({})),
+        ("start", json!({"inputData":{"name":"Ada"}})),
+    ] {
         let (status, reply) = send(
             &router,
             Method::POST,
             &format!(
                 "/api/workflows/mounted-dynamic-run-workflow/{action}?runId=mounted-dynamic-run-1"
             ),
-            Some(json!({"inputData":{"name":"Ada"}})),
+            Some(body),
         )
         .await?;
         assert_eq!(status, StatusCode::OK, "{reply}");
