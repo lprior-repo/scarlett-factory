@@ -348,6 +348,183 @@ async fn seed_boot_source(rows: i32) -> Result<(ReplayDb, PgPool), Box<dyn std::
     Ok((db, pool))
 }
 
+async fn source_rows(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT to_jsonb(s)::text FROM public.scarlett_workflow_snapshot s \
+         WHERE workflow_name IN ('native-agent-stream', 'native-agent-generate-approval') \
+         ORDER BY workflow_name, run_id",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires local initdb and pg_ctl for a private replay database"]
+async fn boot_preserves_live_agent_namespaces_and_imports_legacy_once()
+-> Result<(), Box<dyn std::error::Error>> {
+    use serde_json::json;
+
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let pool = PgPool::connect(&db.url()).await?;
+    initialize_public_workflow_schema(&pool).await?;
+    sqlx::query(
+        "CREATE TABLE public.scarlett_workflow_v1_retired (\
+         source_schema text NOT NULL, workflow_name text NOT NULL, run_id text NOT NULL, \
+         source_row jsonb, snapshot_text text, displaced_native jsonb, imported boolean NOT NULL DEFAULT false, \
+         source_retired boolean NOT NULL DEFAULT false, retired_at timestamptz NOT NULL DEFAULT clock_timestamp(), \
+         PRIMARY KEY (source_schema, workflow_name, run_id))",
+    )
+    .execute(&pool)
+    .await?;
+
+    let approval_input = json!({
+        "model": "provider/exact-profile-v7",
+        "runId": "approval-suspended",
+        "messages": [{"role": "user", "content": "preserve this input"}],
+        "memory": {"resource": "resource-approval", "thread": {"id": "thread-approval"}},
+        "activeTools": [{"name": "approve-release"}],
+        "versions": {"protocol": "2026-12"},
+        "requireToolApproval": true
+    });
+    let fixtures = [
+        (
+            "native-agent-stream",
+            "stream-running",
+            "resource-stream",
+            json!({"agentId":"agent-stream","owner":"owner-stream","status":"running","threadId":"thread-stream","count":3,"bytes":81}),
+        ),
+        (
+            "native-agent-stream",
+            "stream-success",
+            "resource-stream",
+            json!({"agentId":"agent-stream","owner":"owner-stream","status":"success","threadId":"thread-stream","count":4,"bytes":117}),
+        ),
+        (
+            "native-agent-generate-approval",
+            "approval-resuming",
+            "resource-approval",
+            json!({
+                "owner":"owner-approval","agentId":"agent-approval","runId":"approval-resuming",
+                "input":{ "model":"provider/exact-profile-v7", "runId":"approval-resuming", "messages":[{"role":"user","content":"preserve this input"}], "memory":{"resource":"resource-approval","thread":{"id":"thread-approval"}}, "activeTools":[{"name":"approve-release"}], "versions":{"protocol":"2026-12"}, "requireToolApproval":true },
+                "stream":true,"round":2,"wire":{"model":"provider/exact-profile-v7"},
+                "response":{"id":"response-resuming"},"calls":[{"toolCallId":"call-resuming","toolName":"approve-release","args":{"release":"v7"},"requiresApproval":true,"approved":null}],
+                "text":"","positions":[0],"protected":["approve-release"],"status":"resuming","claim":"claim-resuming"
+            }),
+        ),
+        (
+            "native-agent-generate-approval",
+            "approval-suspended",
+            "resource-approval",
+            json!({
+                "owner":"owner-approval","agentId":"agent-approval","runId":"approval-suspended",
+                "input":approval_input,
+                "stream":true,"round":3,"wire":{"model":"provider/exact-profile-v7","profile":"exact-profile-v7"},
+                "response":{"id":"response-suspended"},"calls":[{"toolCallId":"call-suspended","toolName":"approve-release","args":{"release":"v7"},"requiresApproval":true,"approved":null}],
+                "text":"approval pending","positions":[0],"protected":["approve-release"],"status":"suspended","claim":null
+            }),
+        ),
+        (
+            "native-agent-stream",
+            "stream-reappeared",
+            "resource-stream",
+            json!({"agentId":"agent-stream","owner":"owner-stream","status":"running","threadId":"thread-stream","count":8,"bytes":241}),
+        ),
+    ];
+    for (workflow_name, run_id, resource_id, snapshot) in fixtures {
+        sqlx::query(
+            "INSERT INTO public.scarlett_workflow_snapshot \
+             (workflow_name, run_id, \"resourceId\", snapshot, \"createdAt\", \"updatedAt\") \
+             VALUES ($1, $2, $3, $4, now(), now())",
+        )
+        .bind(workflow_name)
+        .bind(run_id)
+        .bind(resource_id)
+        .bind(snapshot)
+        .execute(&pool)
+        .await?;
+    }
+    let legacy_snapshot = json!({
+        "status":"success",
+        "profile":{"name":"legacy-profile-exact","options":{"temperature":0.2}},
+        "value":{"result":"legacy result"}
+    });
+    sqlx::query(
+        "INSERT INTO public.scarlett_workflow_snapshot \
+         (workflow_name, run_id, snapshot, \"createdAt\", \"updatedAt\") \
+         VALUES ('agentic-loop', 'legacy-terminal', $1, now(), now()), \
+                ('native-agent-stream-custom', 'legacy-looking-name', $1, now(), now())",
+    )
+    .bind(&legacy_snapshot)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO public.scarlett_workflow_v1_retired \
+         (source_schema, workflow_name, run_id, source_row, snapshot_text, imported, source_retired) \
+         VALUES ('public', 'native-agent-stream', 'stream-reappeared', '{}'::jsonb, '{}', true, true)",
+    )
+    .execute(&pool)
+    .await?;
+
+    let before = source_rows(&pool).await?;
+    assert_eq!(before.len(), 5);
+    assert_eq!(complete(&pool).await?, 2);
+    assert!(source_is_empty(&pool).await?, "remaining source rows are live agent snapshots");
+    assert_eq!(source_rows(&pool).await?, before);
+    let (legacy_source, legacy_native, archived): (bool, bool, i64) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot \
+                        WHERE workflow_name = 'agentic-loop' AND run_id = 'legacy-terminal'), \
+                EXISTS (SELECT 1 FROM public.scarlett_workflow_runs \
+                        WHERE workflow_name = 'agentic-loop' AND run_id = 'legacy-terminal' AND status = 'success'), \
+                (SELECT count(*) FROM public.scarlett_workflow_v1_retired \
+                 WHERE source_schema = 'public' AND imported AND source_retired \
+                   AND (workflow_name, run_id) IN (('agentic-loop', 'legacy-terminal'), \
+                                                   ('native-agent-stream-custom', 'legacy-looking-name')))",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!((legacy_source, legacy_native, archived), (false, true, 2));
+    let custom_imported: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_runs \
+         WHERE workflow_name = 'native-agent-stream-custom' \
+           AND run_id = 'legacy-looking-name' AND status = 'success')",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert!(custom_imported, "an unregistered native-looking name is legacy history");
+    let archived_snapshot: String = sqlx::query_scalar(
+        "SELECT snapshot_text FROM public.scarlett_workflow_v1_retired \
+         WHERE source_schema = 'public' AND workflow_name = 'agentic-loop' AND run_id = 'legacy-terminal'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&archived_snapshot)?, legacy_snapshot);
+    pool.close().await;
+
+    let pool = PgPool::connect(&db.url()).await?;
+    assert_eq!(complete(&pool).await?, 0);
+    assert_eq!(source_rows(&pool).await?, before);
+    assert!(source_is_empty(&pool).await?);
+    let archived_again: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.scarlett_workflow_v1_retired \
+         WHERE source_schema = 'public' AND imported AND source_retired \
+           AND (workflow_name, run_id) IN (('agentic-loop', 'legacy-terminal'), \
+                                           ('native-agent-stream-custom', 'legacy-looking-name'))",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(archived_again, 2);
+    let reappeared: String = sqlx::query_scalar(
+        "SELECT snapshot->>'status' FROM public.scarlett_workflow_snapshot \
+         WHERE workflow_name = 'native-agent-stream' AND run_id = 'stream-reappeared'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(reappeared, "running");
+    pool.close().await;
+    db.stop().await?;
+    Ok(())
+}
+
 async fn boot_source_and_native_counts(pool: &PgPool) -> Result<(i64, i64), sqlx::Error> {
     sqlx::query_as(
         "SELECT (SELECT count(*) FROM public.scarlett_workflow_snapshot),
