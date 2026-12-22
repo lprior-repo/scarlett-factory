@@ -831,6 +831,63 @@ impl WorkCard {
         .await
     }
 
+    async fn start(&self, binding: &str, kickoff: &str) -> Result<String, sqlx::Error> {
+        sqlx::query_scalar(
+            "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id,
+                 kickoff_key, message, status, attempts, available_at, created_at, updated_at)
+             VALUES (gen_random_uuid(), 'local', $1, $2, $3, 'start', 'pending', 0, now(), now(), now())
+             RETURNING id::text",
+        )
+        .bind(&self.f.project)
+        .bind(binding)
+        .bind(kickoff)
+        .fetch_one(&self.f.pool)
+        .await
+    }
+
+    async fn set_start(&self, id: &str, status: &str) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE factory_pending_starts SET status = $2, lease_owner = NULL, lease_expires_at = NULL
+             WHERE id = $1::uuid",
+        )
+        .bind(id)
+        .bind(status)
+        .execute(&self.f.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn start_status(&self, id: &str) -> Result<String, sqlx::Error> {
+        sqlx::query_scalar("SELECT status FROM factory_pending_starts WHERE id = $1::uuid")
+            .bind(id)
+            .fetch_one(&self.f.pool)
+            .await
+    }
+
+    async fn decision(&self, status: &str) -> Result<String, sqlx::Error> {
+        sqlx::query_scalar(
+            "INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id,
+                 work_item_id, idempotency_key, causal_chain, decision, status, attempts,
+                 delivery_generation, failure_occurrence, available_at, created_at, updated_at)
+             VALUES (gen_random_uuid(), 'local', $1, 'evaluation', $2, gen_random_uuid()::text,
+                 '[]'::jsonb,
+                 '{\"type\":\"invokeSkill\",\"role\":\"work\",\"skillName\":\"factory-plan\"}'::jsonb,
+                 $3, 0, 0, 0, now(), now(), now()) RETURNING id::text",
+        )
+        .bind(&self.f.project)
+        .bind(&self.id)
+        .bind(status)
+        .fetch_one(&self.f.pool)
+        .await
+    }
+
+    async fn decision_status(&self, id: &str) -> Result<String, sqlx::Error> {
+        sqlx::query_scalar("SELECT status FROM factory_deferred_decisions WHERE id = $1::uuid")
+            .bind(id)
+            .fetch_one(&self.f.pool)
+            .await
+    }
+
     async fn assert_blocked(&self, stage: &str, code: &str) -> Result<(), Box<dyn Error>> {
         let before = self.row().await?;
         let id = uuid::Uuid::new_v4();
@@ -905,9 +962,27 @@ async fn a_working_phase_without_usable_exits_still_lets_a_person_take_the_card(
     Ok(())
 }
 
+async fn wait_for_blocked(pool: &sqlx::PgPool) -> Result<(), Box<dyn Error>> {
+    timeout(DELIVERY_LIMIT, async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                     AND wait_event_type = 'Lock' AND state = 'active')",
+            )
+            .fetch_one(pool)
+            .await?;
+            if waiting {
+                return Ok::<_, sqlx::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    Ok(())
+}
+
 #[tokio::test]
-async fn a_card_with_an_open_run_or_queued_start_answers_409_until_it_ends()
--> Result<(), Box<dyn Error>> {
+async fn an_open_run_or_a_claimed_start_answers_409_until_it_ends() -> Result<(), Box<dyn Error>> {
     let card = WorkCard::planning().await?;
     let binding = card.bind().await?;
     sqlx::query(
@@ -920,63 +995,155 @@ async fn a_card_with_an_open_run_or_queued_start_answers_409_until_it_ends()
     .bind(&card.id)
     .execute(&card.f.pool)
     .await?;
-    for stage in ["intake", "canceled", "done"] {
-        card.assert_blocked(stage, "work_item_run_active").await?;
+    let start = card.start(&binding, "kickoff").await?;
+    for status in ["leased", "retry"] {
+        card.set_start(&start, status).await?;
+        for stage in ["intake", "canceled", "done"] {
+            card.assert_blocked(stage, "work_item_run_active").await?;
+            assert_eq!(card.start_status(&start).await?, status);
+        }
     }
     sqlx::query("UPDATE factory_open_runs SET closed_at = 1")
         .execute(&card.f.pool)
         .await?;
-    sqlx::query(
-        "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id,
-             kickoff_key, message, status, attempts, available_at, created_at, updated_at)
-         VALUES (gen_random_uuid(), 'local', $1, $2, 'kickoff', 'start', 'pending', 0, now(), now(), now())",
-    )
-    .bind(&card.f.project)
-    .bind(&binding)
-    .execute(&card.f.pool)
-    .await?;
-    for status in ["pending", "retry", "leased"] {
-        sqlx::query("UPDATE factory_pending_starts SET status = $1")
-            .bind(status)
-            .execute(&card.f.pool)
-            .await?;
-        card.assert_blocked("canceled", "work_item_run_active").await?;
-    }
-    sqlx::query("UPDATE factory_pending_starts SET status = 'sent'")
-        .execute(&card.f.pool)
-        .await?;
+    card.set_start(&start, "leased").await?;
+    card.assert_blocked("canceled", "work_item_run_active").await?;
+    card.set_start(&start, "sent").await?;
     card.move_to("canceled", uuid::Uuid::new_v4(), StatusCode::OK)
         .await?;
+    let queue = request(
+        &card.f.router,
+        Method::GET,
+        &format!("/web/factory/projects/{}/run-queue", card.f.project),
+        None,
+    )
+    .await?;
+    let queue = response_json(queue, StatusCode::OK).await?;
+    assert_eq!(queue["queuedCount"], 0, "{queue}");
+    assert_eq!(queue["queued"], json!([]), "{queue}");
     Ok(())
 }
 
 #[tokio::test]
-async fn a_start_that_has_no_session_yet_blocks_the_move() -> Result<(), Box<dyn Error>> {
+async fn moving_a_card_out_cancels_its_queued_start() -> Result<(), Box<dyn Error>> {
     let card = WorkCard::planning().await?;
-    sqlx::query(
-        "INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id,
-             work_item_id, idempotency_key, causal_chain, decision, status, attempts,
-             delivery_generation, failure_occurrence, available_at, created_at, updated_at)
-         VALUES (gen_random_uuid(), 'local', $1, 'evaluation', $2, 'queued-start', '[]'::jsonb,
-             '{\"type\":\"invokeSkill\",\"role\":\"work\",\"skillName\":\"factory-plan\"}'::jsonb,
-             'pending', 0, 0, 0, now(), now(), now())",
-    )
-    .bind(&card.f.project)
-    .bind(&card.id)
-    .execute(&card.f.pool)
-    .await?;
-    for status in ["pending", "retry", "leased"] {
-        sqlx::query("UPDATE factory_deferred_decisions SET status = $1")
-            .bind(status)
-            .execute(&card.f.pool)
+    let binding = card.bind().await?;
+    let mut revision = 1;
+    for (stage, status) in [("canceled", "pending"), ("intake", "retry")] {
+        card.place("planning").await?;
+        let decision = card.decision(status).await?;
+        let start = card.start(&binding, &format!("decision:{decision}:0")).await?;
+        card.set_start(&start, status).await?;
+        let moved = card
+            .move_from(stage, revision, uuid::Uuid::new_v4(), StatusCode::OK)
             .await?;
-        card.assert_blocked("intake", "work_item_run_active").await?;
+        revision += 1;
+        assert_eq!(moved["result"]["stage"], stage);
+        assert_eq!(card.start_status(&start).await?, "failed");
+        assert_eq!(card.decision_status(&decision).await?, "superseded");
+        let audited: (Value, Value) = sqlx::query_as(
+            "SELECT metadata->'starts', metadata->'decisions' FROM audit_events
+             WHERE action = 'factory.run.dismissed' AND metadata->>'transitionId' = $1",
+        )
+        .bind(moved["result"]["transitionId"].as_str())
+        .fetch_one(&card.f.pool)
+        .await?;
+        assert_eq!(audited, (json!([start]), json!([decision])));
     }
-    sqlx::query("UPDATE factory_deferred_decisions SET status = 'proposed'")
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_without_a_session_is_canceled_unless_a_worker_holds_it()
+-> Result<(), Box<dyn Error>> {
+    let card = WorkCard::planning().await?;
+    let held = card.decision("leased").await?;
+    card.assert_blocked("intake", "work_item_run_active").await?;
+    assert_eq!(card.decision_status(&held).await?, "leased");
+    sqlx::query("UPDATE factory_deferred_decisions SET status = 'retry'")
         .execute(&card.f.pool)
         .await?;
     card.move_to("intake", uuid::Uuid::new_v4(), StatusCode::OK)
         .await?;
+    assert_eq!(card.decision_status(&held).await?, "superseded");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_move_leaves_the_queued_start_alone() -> Result<(), Box<dyn Error>> {
+    let card = WorkCard::planning().await?;
+    let decision = card.decision("pending").await?;
+    card.move_from("canceled", 9, uuid::Uuid::new_v4(), StatusCode::CONFLICT)
+        .await?;
+    assert_eq!(card.decision_status(&decision).await?, "pending");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_claim_and_a_move_never_both_win() -> Result<(), Box<dyn Error>> {
+    use scarlett_runtime::pg::factory_dispatch_leases::{LeaseClaim, claim_pending_starts_for_org};
+    let claim = || {
+        let now = chrono::Utc::now().timestamp_millis();
+        LeaseClaim {
+            owner_id: "factory:test",
+            now_ms: now,
+            lease_expires_at_ms: now + 60_000,
+            limit: 1,
+        }
+    };
+    let card = WorkCard::planning().await?;
+    let binding = card.bind().await?;
+    let start = card.start(&binding, "kickoff").await?;
+    let before = card.row().await?;
+    let mut worker = card.f.pool.begin().await?;
+    let claimed = claim_pending_starts_for_org(&mut *worker, claim(), "local").await?;
+    assert_eq!(claimed.len(), 1);
+    let (body, committed) = tokio::join!(
+        card.move_to("canceled", uuid::Uuid::new_v4(), StatusCode::CONFLICT),
+        async {
+            wait_for_blocked(&card.f.pool).await?;
+            worker.commit().await?;
+            Ok::<_, Box<dyn Error>>(())
+        }
+    );
+    committed?;
+    assert_eq!(body?["error"], "work_item_run_active");
+    assert_eq!(card.row().await?, before);
+    assert_eq!(card.start_status(&start).await?, "leased");
+
+    card.set_start(&start, "pending").await?;
+    card.move_to("canceled", uuid::Uuid::new_v4(), StatusCode::OK)
+        .await?;
+    let claimed = claim_pending_starts_for_org(&card.f.pool, claim(), "local").await?;
+    assert!(claimed.is_empty());
+    assert_eq!(card.start_status(&start).await?, "failed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_approval_that_commits_while_the_move_waits_wins() -> Result<(), Box<dyn Error>> {
+    let card = WorkCard::planning().await?;
+    let decision = card.decision("proposed").await?;
+    let before = card.row().await?;
+    let mut approval = card.f.pool.begin().await?;
+    sqlx::query("UPDATE factory_deferred_decisions SET status = 'pending', approved_at = now()")
+        .execute(&mut *approval)
+        .await?;
+    sqlx::query("SELECT id FROM factory_board_items WHERE id = $1::uuid FOR UPDATE")
+        .bind(&card.id)
+        .fetch_one(&mut *approval)
+        .await?;
+    let id = uuid::Uuid::new_v4();
+    let (body, committed) = tokio::join!(card.move_to("canceled", id, StatusCode::CONFLICT), async {
+        wait_for_blocked(&card.f.pool).await?;
+        approval.commit().await?;
+        Ok::<_, Box<dyn Error>>(())
+    });
+    committed?;
+    assert_eq!(body?["error"], "work_item_run_active");
+    assert_eq!(card.row().await?, before);
+    assert_eq!(card.f.effects(id).await?, (0, 0, 0));
+    assert_eq!(card.decision_status(&decision).await?, "pending");
     Ok(())
 }
 
@@ -1006,8 +1173,18 @@ async fn a_card_from_an_outside_issue_can_be_taken_out_of_a_working_phase()
     .bind(&card.id)
     .execute(&card.f.pool)
     .await?;
-    card.move_to("canceled", uuid::Uuid::new_v4(), StatusCode::OK)
+    card.move_to("intake", uuid::Uuid::new_v4(), StatusCode::OK)
         .await?;
+    sqlx::query("UPDATE factory_projects SET default_model_id = 'fixture/model' WHERE id = $1::uuid")
+        .bind(&card.f.project)
+        .execute(&card.f.pool)
+        .await?;
+    let resting = card.row().await?;
+    let refused = card
+        .move_from("planning", 2, uuid::Uuid::new_v4(), StatusCode::CONFLICT)
+        .await?;
+    assert_eq!(refused["error"], "work_item_move_unavailable");
+    assert_eq!(card.row().await?, resting);
     Ok(())
 }
 

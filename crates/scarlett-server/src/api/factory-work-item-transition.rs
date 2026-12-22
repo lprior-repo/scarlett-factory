@@ -249,7 +249,7 @@ pub(super) async fn handle(
     {
         Ok(Outcome::Blocked(Blocked::RunActive)) => conflict(
             "work_item_run_active",
-            "An agent run is open or queued for this work item. Stop the run or wait for it to finish, then move the work item.",
+            "An agent run is open or starting for this work item. Choose Stop run on the work item, or wait for the run to finish, then move the work item.",
             headers,
         ),
         Ok(Outcome::Blocked(Blocked::WorkingStage)) => conflict(
