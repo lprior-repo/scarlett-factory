@@ -197,7 +197,10 @@ fn recorded_detail(detail: &RunDetail) -> Element {
 }
 
 fn known(value: &Option<String>) -> &str {
-    value.as_deref().map_or("Not recorded", |value| value)
+    value
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .unwrap_or("Not recorded")
 }
 
 #[cfg(test)]
@@ -240,5 +243,12 @@ mod tests {
                 format!("/workflows/{workflow}/runs?page=2")
             );
         }
+    }
+
+    #[test]
+    fn empty_workflow_status_is_displayed_as_not_recorded() {
+        assert_eq!(known(&Some(String::new())), "Not recorded");
+        assert_eq!(known(&None), "Not recorded");
+        assert_eq!(known(&Some("failed".into())), "failed");
     }
 }
