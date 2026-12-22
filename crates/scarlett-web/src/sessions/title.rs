@@ -57,7 +57,7 @@ pub(super) fn SessionTitle(id: String) -> Element {
         .or_else(|| session.title.clone())
         .unwrap_or_default();
     let heading = super::or_label(Some(&title), "Session transcript");
-    let save = EventHandler::new(move |manual: Option<String>| {
+    let save = EventHandler::new(move |title: String| {
         if *busy.peek() {
             return;
         }
@@ -65,10 +65,7 @@ pub(super) fn SessionTitle(id: String) -> Element {
         error.set(None);
         let url = format!("{path}/title");
         spawn(async move {
-            let result = match manual {
-                Some(title) => api::put::<Saved>(&url, &json!({ "title": title })).await,
-                None => api::post_bare::<Saved>(&url).await,
-            };
+            let result = api::put::<Saved>(&url, &json!({ "title": title })).await;
             match result {
                 Ok(response) => {
                     saved.set(Some(response.title));
@@ -89,7 +86,7 @@ pub(super) fn SessionTitle(id: String) -> Element {
                         onsubmit: move |event| {
                             event.prevent_default();
                             if let Some(value) = draft().filter(|value| !value.trim().is_empty()) {
-                                save.call(Some(value));
+                                save.call(value);
                             }
                         },
                         label { "Session title"
@@ -109,7 +106,6 @@ pub(super) fn SessionTitle(id: String) -> Element {
                         error.set(None);
                         draft.set(Some(title.clone()));
                     }, "Rename session" }
-                    button { disabled: busy(), onclick: move |_| save.call(None), "Generate title" }
                 }
                 if busy() { span { role: "status", "Updating title…" } }
             }

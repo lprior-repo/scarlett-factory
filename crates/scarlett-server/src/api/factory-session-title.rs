@@ -39,9 +39,9 @@ const RENAME_THREAD: &str = r#"UPDATE scarlett_threads SET title = $2,
            OR (CASE WHEN jsonb_typeof(metadata::jsonb) = 'object' THEN metadata::jsonb
                     ELSE '{}'::jsonb END)->'titlePinned' IS DISTINCT FROM 'true'::jsonb)"#;
 
-const RENAME_SESSION: &str = "UPDATE source_control_sessions SET title = $2, \\
-    updated_at = date_trunc('milliseconds', clock_timestamp()) \\
-    WHERE session_id = $1 AND title IS DISTINCT FROM $2";
+const RENAME_SESSION: &str = r#"UPDATE source_control_sessions SET title = $2,
+    updated_at = date_trunc('milliseconds', clock_timestamp())
+    WHERE session_id = $1 AND title IS DISTINCT FROM $2"#;
 
 fn session_of<'a>(session_id: &'a str, row: &'a Ownership) -> Session<'a> {
     Session {

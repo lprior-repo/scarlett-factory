@@ -272,24 +272,24 @@ async fn mounted_session_title_put_normalizes_and_updates_persisted_session_and_
     assert_eq!(status, StatusCode::OK, "{title}");
     assert_eq!(title["title"], "New title");
     sqlx::query(
-        "UPDATE source_control_sessions SET updated_at = '2001-01-01 00:00:00+00' \\
-         WHERE session_id = $1",
+        r#"UPDATE source_control_sessions SET updated_at = '2001-01-01 00:00:00+00'
+         WHERE session_id = $1"#,
     )
     .bind(SESSION_TITLE)
     .execute(&fx.pool)
     .await?;
     sqlx::query(
-        "UPDATE scarlett_threads SET \"updatedAt\" = '2001-01-01 00:00:00', \\
-         \"updatedAtZ\" = '2001-01-01 00:00:00+00' WHERE id = $1",
+        r#"UPDATE scarlett_threads SET "updatedAt" = '2001-01-01 00:00:00',
+         "updatedAtZ" = '2001-01-01 00:00:00+00' WHERE id = $1"#,
     )
     .bind(SESSION_TITLE)
     .execute(&fx.pool)
     .await?;
     let persisted_before_replay: (Option<String>, String, String, String, String, serde_json::Value) = sqlx::query_as(
-        "SELECT s.title, t.title, s.updated_at::text, t.\"updatedAt\"::text, \\
-                t.\"updatedAtZ\"::text, t.metadata::jsonb \\
-         FROM source_control_sessions s JOIN scarlett_threads t ON t.id = s.session_id \\
-         WHERE s.session_id = $1",
+        r#"SELECT s.title, t.title, s.updated_at::text, t."updatedAt"::text,
+                t."updatedAtZ"::text, t.metadata::jsonb
+         FROM source_control_sessions s JOIN scarlett_threads t ON t.id = s.session_id
+         WHERE s.session_id = $1"#,
     )
     .bind(SESSION_TITLE)
     .fetch_one(&fx.pool)
@@ -307,10 +307,10 @@ async fn mounted_session_title_put_normalizes_and_updates_persisted_session_and_
     assert_eq!(replay_status, StatusCode::OK, "{replay}");
     assert_eq!(replay["title"], "New title");
     let persisted_after_replay: (Option<String>, String, String, String, String, serde_json::Value) = sqlx::query_as(
-        "SELECT s.title, t.title, s.updated_at::text, t.\"updatedAt\"::text, \\
-                t.\"updatedAtZ\"::text, t.metadata::jsonb \\
-         FROM source_control_sessions s JOIN scarlett_threads t ON t.id = s.session_id \\
-         WHERE s.session_id = $1",
+        r#"SELECT s.title, t.title, s.updated_at::text, t."updatedAt"::text,
+                t."updatedAtZ"::text, t.metadata::jsonb
+         FROM source_control_sessions s JOIN scarlett_threads t ON t.id = s.session_id
+         WHERE s.session_id = $1"#,
     )
     .bind(SESSION_TITLE)
     .fetch_one(&fx.pool)
@@ -333,21 +333,21 @@ async fn mounted_session_title_failure_rolls_back_thread_title_and_pin() -> Test
     seed_sessions(&fx.pool).await?;
     let router = integration_router(&fx, INTEGRATIONS);
     sqlx::raw_sql(
-        "CREATE OR REPLACE FUNCTION op550_reject_session_title_update() RETURNS trigger \\
-         LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'session title update rejected'; END $$; \\
-         CREATE TRIGGER op550_reject_session_title_update \\
-         BEFORE UPDATE OF title ON source_control_sessions \\
-         FOR EACH ROW EXECUTE FUNCTION op550_reject_session_title_update()",
+        r#"CREATE OR REPLACE FUNCTION op550_reject_session_title_update() RETURNS trigger
+         LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'session title update rejected'; END $$;
+         CREATE TRIGGER op550_reject_session_title_update
+         BEFORE UPDATE OF title ON source_control_sessions
+         FOR EACH ROW EXECUTE FUNCTION op550_reject_session_title_update()"#,
     )
     .execute(&fx.pool)
     .await?;
 
     let before_failure: (Option<String>, String, String, String, String, serde_json::Value) =
         sqlx::query_as(
-            "SELECT s.title, t.title, s.updated_at::text, t.\"updatedAt\"::text, \\
-                    t.\"updatedAtZ\"::text, t.metadata::jsonb \\
-             FROM source_control_sessions s JOIN scarlett_threads t ON t.id = s.session_id \\
-             WHERE s.session_id = $1",
+            r#"SELECT s.title, t.title, s.updated_at::text, t."updatedAt"::text,
+                    t."updatedAtZ"::text, t.metadata::jsonb
+             FROM source_control_sessions s JOIN scarlett_threads t ON t.id = s.session_id
+             WHERE s.session_id = $1"#,
         )
         .bind(SESSION_TITLE)
         .fetch_one(&fx.pool)
@@ -363,17 +363,17 @@ async fn mounted_session_title_failure_rolls_back_thread_title_and_pin() -> Test
     assert_eq!(failure["message"], "session title update rejected");
 
     sqlx::raw_sql(
-        "DROP TRIGGER op550_reject_session_title_update ON source_control_sessions; \\
-         DROP FUNCTION op550_reject_session_title_update()",
+        r#"DROP TRIGGER op550_reject_session_title_update ON source_control_sessions;
+         DROP FUNCTION op550_reject_session_title_update()"#,
     )
     .execute(&fx.pool)
     .await?;
     let after_failure: (Option<String>, String, String, String, String, serde_json::Value) =
         sqlx::query_as(
-            "SELECT s.title, t.title, s.updated_at::text, t.\"updatedAt\"::text, \\
-                    t.\"updatedAtZ\"::text, t.metadata::jsonb \\
-             FROM source_control_sessions s JOIN scarlett_threads t ON t.id = s.session_id \\
-             WHERE s.session_id = $1",
+            r#"SELECT s.title, t.title, s.updated_at::text, t."updatedAt"::text,
+                    t."updatedAtZ"::text, t.metadata::jsonb
+             FROM source_control_sessions s JOIN scarlett_threads t ON t.id = s.session_id
+             WHERE s.session_id = $1"#,
         )
         .bind(SESSION_TITLE)
         .fetch_one(&fx.pool)
