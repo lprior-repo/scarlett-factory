@@ -376,6 +376,13 @@ pub(super) fn is_processor_workflow(workflow_id: &str) -> bool {
     PROCESSORS.iter().any(|(id, _)| *id == workflow_id)
 }
 
+pub(super) fn processor_step_ids(workflow_id: &str) -> Option<&'static [&'static str]> {
+    PROCESSORS
+        .iter()
+        .find(|(id, _)| *id == workflow_id)
+        .map(|(_, steps)| *steps)
+}
+
 fn js_truthy(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null | Value::Bool(false)) => false,
@@ -761,7 +768,7 @@ pub(super) async fn handle(
             if request.method() == Method::POST
                 && let [
                     _,
-                    route @ ("stream" | "resume" | "observe" | "restart" | "time-travel"),
+                    route @ ("stream" | "resume" | "observe" | "restart" | "time-travel" | "time-travel-stream"),
                 ] = segments.as_slice()
             {
                 let run_id = match params.run_id.as_deref() {
@@ -898,8 +905,13 @@ pub(super) async fn handle(
 #[path = "factory-scarlett-api-workflows-cancel-tests.rs"]
 mod cancel_tests;
 #[cfg(test)]
+<<<<<<< HEAD
+#[path = "factory-scarlett-api-workflow-timetravel-tests.rs"]
+mod timetravel_tests;
+=======
 #[path = "factory-scarlett-api-workflows-bulk-restart-tests.rs"]
 mod bulk_restart_tests;
+>>>>>>> origin/main
 #[cfg(test)]
 #[path = "factory-scarlett-api-workflows-start-tests.rs"]
 mod start_tests;

@@ -562,7 +562,7 @@ pub(super) async fn handle_replay(
         Err(_) => return invalid_body("root", "Invalid input", headers),
     };
     let body = match route {
-        "time-travel" => match time_travel_body(&bytes, is_json, headers) {
+        "time-travel" | "time-travel-stream" => match time_travel_body(&bytes, is_json, headers) {
             Ok(body) => Some(body),
             Err(response) => return response,
         },
@@ -574,6 +574,22 @@ pub(super) async fn handle_replay(
         }
         _ => None,
     };
+    // Completed-run time travel settles its own snapshot compare-and-replace, so it bypasses
+    // the replay transaction pipeline entirely (no admission claim, no checkpoint settlement).
+    if route == "time-travel" || route == "time-travel-stream" {
+        let now = Utc::now().timestamp_millis();
+        let body_value = body.as_ref().unwrap_or(&Value::Null);
+        return factory_scarlett_api_workflow_resume::completed_time_travel(
+            run.pool,
+            route,
+            run.workflow_id,
+            run.run_id,
+            body_value,
+            now,
+            headers,
+        )
+        .await;
+    }
     match replay_execution(run, route, body.as_ref(), headers).await {
         Ok(response) => response,
         Err(cause) => checkpoint_failure(cause, "Error executing workflow run", headers),
