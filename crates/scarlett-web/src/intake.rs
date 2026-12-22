@@ -200,18 +200,6 @@ fn in_order(routes: &[IntakeRoute]) -> Vec<&IntakeRoute> {
     ordered
 }
 
-fn rule_problem(name: &str, on: &[&str]) -> Option<&'static str> {
-    if name.is_empty() {
-        return Some("Name the rule.");
-    }
-    if name.chars().count() > NAME_MAX {
-        return Some("Keep the rule name to 120 characters or fewer.");
-    }
-    if on.is_empty() {
-        return Some("Choose at least one event.");
-    }
-    None
-}
 
 fn target_label(target: &Target) -> String {
     let phase = target
@@ -233,396 +221,13 @@ fn route_url(project: &str, id: &str) -> String {
     format!("{}/{}", routes_url(project), encode(id))
 }
 
-struct RuleFields {
-    name: String,
-    enabled: bool,
-    on: Vec<&'static str>,
-    target_board: String,
-    phase: Option<String>,
-    move_to_board: Option<String>,
-    join_closed_issue: bool,
-    when: Option<serde_json::Value>,
-    replace_when: bool,
-    clear_when: bool,
-}
+#[path = "intake/conditions.rs"]
+mod conditions;
+#[path = "intake/rule_editor.rs"]
+mod rule_editor;
+use conditions::{condition_group_editable, condition_group_operator, condition_drafts, conditions_match};
+use rule_editor::RuleForm;
 
-impl RuleFields {
-    fn read(
-        event: &Event<FormData>,
-        events: &[&'static str],
-        initial_target: &Target,
-    ) -> Result<Self, String> {
-        let on = events
-            .iter()
-            .copied()
-            .filter(|ev| event.get_first(ev).is_some())
-            .collect();
-        let name = form_text(event, "name")
-            .map(|value| value.trim().to_owned())
-            .unwrap_or_default();
-        let enabled = event.get_first("enabled").is_some();
-        let target_board_selection = form_text(event, "target-board");
-        let target_board = target_board_selection.clone()
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| initial_target.board_key.clone());
-        let phase_was_selected = event.get_first("target-phase").is_some();
-        let phase_selection = form_text(event, "target-phase").filter(|value| !value.is_empty());
-        let phase = phase_selection.as_deref().and_then(|value| value.split_once("::"));
-        let phase = match phase {
-            Some((phase_board, phase_key)) if phase_board == target_board => Some(phase_key.to_owned()),
-            Some(_) => return Err("Choose a phase on the selected target board.".to_owned()),
-            None if phase_selection.is_some() => return Err("Choose a valid target phase.".to_owned()),
-            None if !phase_was_selected && target_board == initial_target.board_key => initial_target.phase_key.clone(),
-            None => None,
-        };
-        let move_to_selection = form_text(event, "target-move-board");
-        let move_to_board = move_to_selection.as_deref().filter(|value| !value.is_empty());
-        let replace_when = event.get_first("replace-conditions").is_some()
-            || event.get_first("conditions-enabled").is_some();
-        let clear_when = event.get_first("clear-conditions").is_some();
-        let when = if replace_when && !clear_when { read_when(event)? } else { None };
-        let join_closed_issue = if event.get_first("target-join-closed").is_some() {
-            true
-        } else if event.get_first("target-join-closed-present").is_some() {
-            false
-        } else {
-            initial_target.join_closed_issue
-        };
-        let target_board_changed = target_board != initial_target.board_key;
-        let phase = if target_board_changed && !phase_was_selected {
-            None
-        } else {
-            phase
-        };
-        let move_to_board = if event.get_first("target-move-board").is_some() {
-            move_to_board.map(str::to_owned)
-        } else {
-            initial_target.move_to_board_key.clone()
-        };
-        let fields = Self {
-            name,
-            enabled,
-            on,
-            target_board,
-            phase,
-            move_to_board,
-            join_closed_issue,
-            when,
-            replace_when,
-            clear_when,
-        };
-        if let Some(problem) = fields.problem() {
-            Err(problem.to_owned())
-        } else {
-            Ok(fields)
-        }
-    }
-
-    fn problem(&self) -> Option<&'static str> {
-        rule_problem(&self.name, &self.on)
-    }
-
-    fn target_changed(&self, saved: &Target) -> bool {
-        self.target_board != saved.board_key
-            || self.phase.as_deref() != saved.phase_key.as_deref()
-            || self.move_to_board.as_deref() != saved.move_to_board_key.as_deref()
-            || self.join_closed_issue != saved.join_closed_issue
-    }
-
-    fn target<'a>(
-        &'a self,
-        join_closed_issue: bool,
-        extra: &'a serde_json::Map<String, serde_json::Value>,
-    ) -> NewTarget<'a> {
-        NewTarget {
-            board_key: &self.target_board,
-            phase_key: self.phase.as_deref(),
-            move_to_board_key: self.move_to_board.as_deref(),
-            join_closed_issue,
-            extra,
-        }
-    }
-}
-
-const CONDITION_FIELDS: &[&str] = &[
-    "item.labels", "item.title", "item.author", "item.key", "item.state", "item.assignees",
-    "item.trusted", "pullRequest.trusted", "pullRequest.fromFactory", "source.kind",
-    "source.integration", "source.provider", "source.repository", "item.pullRequest",
-    "item.hasPullRequest", "item.hasIssue", "author.trusted", "card.phase", "event.type",
-    "event.reason", "event.labels.added", "event.labels.removed", "event.assignees.added",
-    "event.assignees.removed", "pullRequest.closesIssue", "closedIssue.phase",
-    "closedIssue.hasPullRequest",
-];
-const CONDITION_OPERATORS: &[&str] = &[
-    "equals", "not_equals", "contains", "not_contains", "in", "not_in", "exists", "not_exists",
-    "greater_than", "less_than", "greater_than_or_equal", "less_than_or_equal",
-];
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ConditionDraft {
-    field: String,
-    operator: String,
-    value_type: &'static str,
-    value: String,
-}
-
-fn empty_condition_draft() -> ConditionDraft {
-    ConditionDraft {
-        field: CONDITION_FIELDS[0].to_owned(),
-        operator: CONDITION_OPERATORS[0].to_owned(),
-        value_type: "string",
-        value: String::new(),
-    }
-}
-
-fn condition_value(row: &ConditionDraft) -> Option<serde_json::Value> {
-    if matches!(row.operator.as_str(), "exists" | "not_exists") {
-        return None;
-    }
-    let parse = |value: &str| -> Option<serde_json::Value> {
-        match row.value_type {
-            "number" => value
-                .parse::<f64>()
-                .ok()
-                .and_then(serde_json::Number::from_f64)
-                .map(serde_json::Value::Number),
-            "boolean" => match value {
-                "true" => Some(serde_json::Value::Bool(true)),
-                "false" => Some(serde_json::Value::Bool(false)),
-                _ => None,
-            },
-            "mixed" => serde_json::from_str(value).ok().filter(|value: &serde_json::Value| {
-                value.is_boolean() || value.is_number() || value.is_string()
-            }),
-            _ => Some(serde_json::Value::String(value.to_owned())),
-        }
-    };
-    if matches!(row.operator.as_str(), "in" | "not_in") {
-        let values = if row.value.is_empty() {
-            Vec::new()
-        } else if row.value_type == "mixed" {
-            row.value
-                .lines()
-                .map(serde_json::from_str)
-                .collect::<Result<Vec<serde_json::Value>, _>>()
-                .ok()?
-        } else {
-            row.value.lines().map(parse).collect::<Option<Vec<_>>>()?
-        };
-        Some(serde_json::Value::Array(values))
-    } else if matches!(row.operator.as_str(), "greater_than" | "less_than" | "greater_than_or_equal" | "less_than_or_equal") {
-        row.value.parse::<f64>().ok().and_then(serde_json::Number::from_f64).map(serde_json::Value::Number)
-    } else {
-        parse(&row.value)
-    }
-}
-
-fn conditions_match(rows: &[ConditionDraft], operator: &str, when: Option<&serde_json::Value>) -> bool {
-    let Some(when) = when else { return rows.is_empty() };
-    when.get("operator").and_then(serde_json::Value::as_str) == Some(operator)
-        && when.get("conditions").and_then(serde_json::Value::as_array).is_some_and(|saved| {
-            saved.len() == rows.len() && rows.iter().zip(saved).all(|(row, condition)| {
-                condition.get("field").and_then(serde_json::Value::as_str) == Some(row.field.as_str())
-                    && condition.get("operator").and_then(serde_json::Value::as_str) == Some(row.operator.as_str())
-                    && if matches!(row.operator.as_str(), "exists" | "not_exists") {
-                        condition.get("value").is_none()
-                    } else {
-                        condition.get("value") == condition_value(row).as_ref()
-                    }
-            })
-        })
-}
-
-fn condition_drafts(when: Option<&serde_json::Value>) -> Vec<ConditionDraft> {
-    if !condition_group_editable(when) { return Vec::new(); }
-    when.and_then(|when| {
-        let conditions = when.get("conditions")?.as_array()?;
-        conditions.iter().all(|condition| condition.get("field").and_then(serde_json::Value::as_str).is_some()).then_some(conditions)
-    }).map(|conditions| {
-        conditions.iter().map(|condition| {
-            let value = condition.get("value");
-            let operator = condition.get("operator").and_then(serde_json::Value::as_str).unwrap_or("");
-            let value_type = match value {
-                Some(serde_json::Value::Bool(_)) => "boolean",
-                Some(serde_json::Value::Number(_)) => "number",
-                Some(serde_json::Value::Array(values)) if values.first().is_some_and(serde_json::Value::is_boolean)
-                    && values.iter().all(serde_json::Value::is_boolean) => "boolean",
-                Some(serde_json::Value::Array(values)) if values.first().is_some_and(serde_json::Value::is_number)
-                    && values.iter().all(serde_json::Value::is_number) => "number",
-                Some(serde_json::Value::Array(values)) if values.iter().all(serde_json::Value::is_string)
-                    && values.iter().all(|item| item.as_str().is_some_and(|text| !text.contains(['\\n', '\\r']))) => "string",
-                Some(serde_json::Value::Array(_)) => "mixed",
-                _ => "string",
-            };
-            let value = if matches!(operator, "exists" | "not_exists") {
-                String::new()
-            } else { match value {
-                Some(serde_json::Value::Array(values)) => {
-                    let lines = values.iter().map(|value| if value_type == "mixed" {
-                        value.to_string()
-                    } else {
-                        match value {
-                            serde_json::Value::String(text) => text.clone(),
-                            _ => value.to_string(),
-                        }
-                    }).collect::<Vec<_>>();
-                    if lines.is_empty() { String::new() } else { lines.join("\n") + "\n" }
-                },
-                Some(serde_json::Value::String(text)) => text.clone(),
-                Some(value) => value.to_string(),
-            } };
-            ConditionDraft {
-                field: condition.get("field").and_then(serde_json::Value::as_str).unwrap_or(CONDITION_FIELDS[0]).to_owned(),
-                operator: condition.get("operator").and_then(serde_json::Value::as_str).filter(|operator| CONDITION_OPERATORS.contains(operator)).unwrap_or(CONDITION_OPERATORS[0]).to_owned(),
-                value_type,
-                value,
-            }
-        }).collect()
-    }).unwrap_or_default()
-}
-
-fn condition_row_editable(condition: &serde_json::Value) -> bool {
-    let Some(condition) = condition.as_object() else { return false };
-    if condition.keys().any(|key| !matches!(key.as_str(), "field" | "operator" | "value")) {
-        return false;
-    }
-    if !condition.get("field").and_then(serde_json::Value::as_str)
-        .is_some_and(|field| CONDITION_FIELDS.contains(&field))
-    {
-        return false;
-    }
-    let Some(operator) = condition.get("operator").and_then(serde_json::Value::as_str)
-        .filter(|operator| CONDITION_OPERATORS.contains(operator)) else { return false };
-    let value = condition.get("value");
-    if matches!(operator, "exists" | "not_exists") {
-        return value.is_none();
-    }
-    if matches!(operator, "in" | "not_in") {
-        return value.is_some_and(|value| value.as_array().is_some_and(|values| {
-            values.len() <= 100 && values.iter().all(|item| {
-                item.is_boolean() || item.is_number()
-                    || item.as_str().is_some_and(|text| text.encode_utf16().count() <= 500)
-            })
-        }));
-    }
-    if matches!(operator, "greater_than" | "less_than" | "greater_than_or_equal" | "less_than_or_equal") {
-        return value.is_some_and(|value| value.as_f64().is_some());
-    }
-    let scalar = |item: &serde_json::Value| {
-        item.as_bool().is_some() || item.as_f64().is_some()
-            || item.as_str().is_some_and(|text| text.encode_utf16().count() <= 500)
-    };
-    value.is_some_and(scalar)
-}
-
-fn condition_group_editable(when: Option<&serde_json::Value>) -> bool {
-    let Some(when) = when else { return true };
-    let Some(object) = when.as_object() else { return false };
-    if object.keys().any(|key| key != "operator" && key != "conditions")
-        || !matches!(object.get("operator").and_then(serde_json::Value::as_str), Some("AND" | "OR"))
-    {
-        return false;
-    }
-    let Some(conditions) = object.get("conditions").and_then(serde_json::Value::as_array) else { return false };
-    !conditions.is_empty() && conditions.len() <= 20 && conditions.iter().all(condition_row_editable)
-}
-
-fn condition_patch(fields: &RuleFields, edited: bool) -> Option<&serde_json::Value> {
-    if fields.clear_when {
-        Some(&serde_json::Value::Null)
-    } else if fields.replace_when && edited {
-        fields.when.as_ref().or(Some(&serde_json::Value::Null))
-    } else {
-        None
-    }
-}
-
-fn condition_group_operator(when: Option<&serde_json::Value>) -> &'static str {
-    when.and_then(|when| when.get("operator")).and_then(serde_json::Value::as_str)
-        .filter(|operator| matches!(*operator, "AND" | "OR")).unwrap_or("AND")
-}
-
-fn read_when(event: &Event<FormData>) -> Result<Option<serde_json::Value>, String> {
-    if event.get_first("conditions-enabled").is_none()
-        && event.get_first("replace-conditions").is_none()
-    {
-        return Ok(None);
-    }
-    let count = form_text(event, "condition-count")
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(0);
-    if count == 0 || count > 20 {
-        return Err("Add between 1 and 20 conditions.".to_owned());
-    }
-    let mut conditions = Vec::with_capacity(count);
-    let mut total_value_units = 0usize;
-    for index in 0..count {
-        let field = form_text(event, &format!("condition-{index}-field")).unwrap_or_default();
-        let operator = form_text(event, &format!("condition-{index}-operator")).unwrap_or_default();
-        let field_allowed = CONDITION_FIELDS.contains(&field.as_str());
-        let operator_allowed = CONDITION_OPERATORS.contains(&operator.as_str());
-        if !field_allowed || !operator_allowed {
-            return Err("Choose a supported condition field and operator.".to_owned());
-        }
-        let mut condition = serde_json::Map::new();
-        condition.insert("field".into(), field.into());
-        condition.insert("operator".into(), operator.clone().into());
-        if !matches!(operator.as_str(), "exists" | "not_exists") {
-            let raw = form_text(event, &format!("condition-{index}-value")).unwrap_or_default();
-            total_value_units = total_value_units.saturating_add(raw.encode_utf16().count());
-            if total_value_units > 10_000 {
-                return Err("Condition values exceed the 10,000-character limit.".to_owned());
-            }
-            let value_type = form_text(event, &format!("condition-{index}-value-type"))
-                .unwrap_or_else(|| "string".to_owned());
-            let parse_value = |value: &str| -> Result<serde_json::Value, String> {
-                match value_type.as_str() {
-                    "string" if value.encode_utf16().count() <= 500 => Ok(serde_json::Value::String(value.to_owned())),
-                    "string" => Err("Condition values must be 500 characters or fewer.".to_owned()),
-                    "number" => serde_json::Number::from_f64(value.parse::<f64>().map_err(|_| "Enter a number for this condition.".to_owned())?)
-                        .map(serde_json::Value::Number).ok_or_else(|| "Enter a finite number for this condition.".to_owned()),
-                    "boolean" => match value {
-                        "true" => Ok(serde_json::Value::Bool(true)),
-                        "false" => Ok(serde_json::Value::Bool(false)),
-                        _ => Err("Choose true or false for this condition.".to_owned()),
-                    },
-                    "mixed" => {
-                        let item: serde_json::Value = serde_json::from_str(value)
-                            .map_err(|_| "Enter each mixed list value as a JSON scalar.".to_owned())?;
-                        if item.is_boolean() || item.is_number() || item.as_str().is_some_and(|text| text.encode_utf16().count() <= 500) {
-                            Ok(item)
-                        } else {
-                            Err("Enter each mixed list value as a JSON scalar.".to_owned())
-                        }
-                    }
-                    _ => Err("Choose a supported condition value type.".to_owned()),
-                }
-            };
-            let value = match operator.as_str() {
-                "in" | "not_in" => {
-                    let values = if raw.is_empty() { Vec::new() } else { raw.lines().collect::<Vec<_>>() };
-                    if values.len() > 100 { return Err("Condition lists may contain at most 100 values.".to_owned()); }
-                    if value_type == "mixed" && values.iter().any(|line| line.trim().is_empty()) {
-                        return Err("Enter each mixed list value as a JSON scalar.".to_owned());
-                    }
-                    serde_json::Value::Array(values.into_iter().map(parse_value).collect::<Result<Vec<_>, _>>()?)
-                },
-                "greater_than" | "less_than" | "greater_than_or_equal" | "less_than_or_equal" => {
-                    serde_json::Number::from_f64(raw.parse::<f64>().map_err(|_| "Enter a number for this condition.".to_owned())?)
-                        .map(serde_json::Value::Number).ok_or_else(|| "Enter a finite number for this condition.".to_owned())?
-                }
-                _ => parse_value(&raw)?,
-            };
-            condition.insert("value".into(), value);
-        }
-        conditions.push(serde_json::Value::Object(condition));
-    }
-    let operator = form_text(event, "conditions-operator").unwrap_or_else(|| "AND".to_owned());
-    if !matches!(operator.as_str(), "AND" | "OR") {
-        return Err("Choose AND or OR for the condition group.".to_owned());
-    }
-    Ok(Some(serde_json::json!({"operator": operator, "conditions": conditions})))
-}
 
 #[derive(Deserialize)]
 struct Failure {
@@ -1125,8 +730,6 @@ fn RouteRow(
     }
 }
 
-#[component]
-fn RouteEditor(
     project_id: String,
     route: IntakeRoute,
     retest: Option<retest::Subject>,
@@ -1163,7 +766,7 @@ fn RouteEditor(
     let saved_phase_selection = saved_target.phase_key.as_deref()
         .map(|phase| format!("{}::{phase}", saved_target.board_key)).unwrap_or_default();
     let mut edited_target_phase = use_signal(|| saved_phase_selection.clone());
-        let mut edited_target_move = use_signal(|| saved_target.move_to_board_key.clone().unwrap_or_default());
+    let mut edited_target_move = use_signal(|| saved_target.move_to_board_key.clone().unwrap_or_default());
     let mut edited_target_join_closed = use_signal(|| saved_target.join_closed_issue);
     let condition_editable = condition_group_editable(route.when.as_ref());
     let catalog = use_context::<crate::FactoryShellData>().read().as_ref()
@@ -1316,16 +919,11 @@ fn RouteEditor(
                 error.set(None);
                 let (project, id) = (save_project.clone(), route_id.clone());
                 spawn(async move {
-                    let target_changed = fields.target_changed(&saved_target);
-                    let patch = RoutePatch {
-                        name: (fields.name != route.name).then_some(fields.name.as_str()),
-                        enabled: (fields.enabled != route.enabled).then_some(fields.enabled),
-                        when: if clear_conditions { Some(&serde_json::Value::Null) } else { condition_patch(&fields, conditions_edited) },
-                        target: target_changed
-                            .then(|| fields.target(fields.join_closed_issue, &route.target.extra)),
-                        on: (fields.on != saved_events).then_some(fields.on.as_slice()),
-                        expected_revision: revision,
-                    };
+                    let fields = RuleFields { join_closed_issue: saved_target.join_closed_issue, ..fields };
+                    let patch = route_patch(
+                        &fields, &route.name, route.enabled, &route.target, &saved_events,
+                        conditions_edited, revision,
+                    );
                     let outcome = update_route(&project, &id, &patch).await;
                     busy.set(false);
                     match outcome {
@@ -1345,7 +943,7 @@ fn RouteEditor(
             },
             label { r#for: "edit-name-{route.id}", "Name" }
             input { id: "edit-name-{route.id}", name: "name", value: "{name}", disabled: busy(),
-                maxlength: NAME_MAX, required: true,
+                required: true,
                 oninput: move |event| edited_name.set(event.value()) }
             label { input { r#type: "checkbox", name: "enabled", checked: enabled_value, disabled: busy(),
                 onchange: move |event| enabled.set(event.checked()) }
@@ -1414,7 +1012,7 @@ fn RouteEditor(
                     onchange: move |event| edited_target_join_closed.set(event.checked()) }
                     "Join pull requests to their closed issue" }
             } else {
-                label { input { r#type: "checkbox", name: "target-join-closed", disabled: busy(),
+                label { input { r#type: "checkbox", name: "target-join-closed", disabled: true,
                     onchange: move |event| edited_target_join_closed.set(event.checked()) }
                     "Join pull requests to their closed issue" }
             }
@@ -1549,154 +1147,6 @@ fn RouteEditor(
     }
 }
 
-#[cfg(test)]
-mod intake_rule_tests {
-    use super::*;
-
-    #[test]
-    fn name_only_patch_omits_saved_target_and_conditions() {
-        let target: Target = serde_json::from_value(serde_json::json!({
-            "boardKey": "work", "phaseKey": "planning", "moveToBoardKey": "archive",
-            "joinClosedIssue": true, "futureTargetOption": {"enabled": true}
-        })).unwrap();
-        let when = serde_json::json!({
-            "operator": "AND",
-            "conditions": [{"field": "item.labels", "operator": "contains", "value": "security"}],
-            "futureConditionSetting": "preserve"
-        });
-        let form_data: FormData = serde_json::from_value(serde_json::json!({
-            "value": "", "valid": true, "values": [
-                {"key": "name", "text": "renamed", "file": null},
-                {"key": "work_item.opened", "text": "on", "file": null}
-            ]
-        })).unwrap();
-        let name_only_event = Event::new(std::rc::Rc::new(form_data), false);
-        let name_only_form_fields = RuleFields::read(&name_only_event, &STATUS_EVENTS, &target).unwrap();
-        assert!(!name_only_form_fields.target_changed(&target));
-        assert_eq!(name_only_form_fields.phase, target.phase_key);
-        assert_eq!(name_only_form_fields.move_to_board, target.move_to_board_key);
-        assert_eq!(name_only_form_fields.join_closed_issue, target.join_closed_issue);
-        let name_patch = RoutePatch {
-            name: Some("renamed"), enabled: None, when: condition_patch(&name_only_form_fields, false),
-            target: None, on: None, expected_revision: 9,
-        };
-        let serialized_name_patch = serde_json::to_value(&name_patch).unwrap();
-        assert_eq!(serialized_name_patch, serde_json::json!({"name": "renamed", "expectedRevision": 9}));
-        let mut persisted_name_edit = serde_json::json!({
-            "name": "original", "target": serde_json::to_value(&target).unwrap(), "when": when.clone()
-        });
-        let serde_json::Value::Object(name_patch_fields) = serialized_name_patch else { panic!("patch is an object"); };
-        for (key, value) in name_patch_fields {
-            persisted_name_edit.as_object_mut().unwrap().insert(key, value);
-        }
-        assert_eq!(persisted_name_edit["target"], serde_json::to_value(&target).unwrap());
-        assert_eq!(persisted_name_edit["when"], when);
-    }
-
-    #[test]
-    fn condition_roundtrip_edits_operator_values_and_keeps_future_fields_on_name_only_patch() {
-        let saved = serde_json::json!({
-            "operator": "OR",
-            "conditions": [{"field":"item.labels","operator":"in","value":["security","triage"]}],
-            "futureGroupOption": true
-        });
-        let drafts = condition_drafts(Some(&saved));
-        assert_eq!(drafts.len(), 1);
-        assert_eq!(drafts[0].value, "security\ntriage\n");
-        assert_eq!(condition_value(&drafts[0]), Some(serde_json::json!(["security", "triage"])));
-        let modified = ConditionDraft { value: "urgent".to_owned(), ..drafts[0].clone() };
-        assert!(!conditions_match(&[modified.clone()], "OR", Some(&saved)));
-        let edited = serde_json::json!({"operator":"OR","conditions":[{
-            "field": modified.field, "operator": "equals", "value": modified.value
-        }]});
-        assert!(condition_group_editable(Some(&edited)));
-        assert_eq!(edited["conditions"][0]["value"], "urgent");
-        assert!(condition_group_editable(Some(&serde_json::json!({
-            "operator":"OR","conditions":[{"field":"item.labels","operator":"in","value":["security"]}]
-        }))));
-    }
-
-    #[test]
-    fn edited_conditions_replace_and_preserve_supported_user_values() {
-        let fields = RuleFields {
-            name: "rule".to_owned(),
-            enabled: true,
-            on: vec!["work_item.opened"],
-            target_board: "work".to_owned(),
-            phase: None,
-            move_to_board: None,
-            join_closed_issue: false,
-            when: Some(serde_json::json!({"operator": "OR", "conditions": []})),
-            replace_when: true,
-            clear_when: false,
-        };
-        let replacement = condition_patch(&fields, true).cloned().unwrap();
-        assert_eq!(replacement, serde_json::json!({"operator": "OR", "conditions": []}));
-        assert!(!condition_group_editable(Some(&serde_json::json!({
-            "operator": "OR",
-            "conditions": [{"field": "item.labels", "operator": "contains", "value": "x"}],
-            "futureConditionSetting": "preserve"
-        }))));
-        let target: Target = serde_json::from_value(serde_json::json!({
-            "boardKey": "work", "phaseKey": "planning", "moveToBoardKey": "archive",
-            "joinClosedIssue": true, "futureTargetOption": "keep"
-        })).unwrap();
-        let unchanged_fields = RuleFields {
-            name: "renamed".to_owned(), enabled: true, on: vec!["work_item.opened"],
-            target_board: target.board_key.clone(), phase: target.phase_key.clone(),
-            move_to_board: target.move_to_board_key.clone(), join_closed_issue: target.join_closed_issue,
-            when: None, replace_when: false, clear_when: false,
-        };
-        let patch = RoutePatch {
-            name: Some(&unchanged_fields.name), enabled: None, when: condition_patch(&unchanged_fields, false),
-            target: unchanged_fields.target_changed(&target).then(|| unchanged_fields.target(unchanged_fields.join_closed_issue, &target.extra)),
-            on: None, expected_revision: 10,
-        };
-        assert_eq!(serde_json::to_value(patch).unwrap(), serde_json::json!({"name": "renamed", "expectedRevision": 10}));
-    }
-
-    #[test]
-    fn deleting_conditions_sets_explicit_null_patch() {
-        let fields = RuleFields {
-            name: "renamed".to_owned(),
-            enabled: true,
-            on: vec!["work_item.opened"],
-            target_board: "work".to_owned(),
-            phase: None,
-            move_to_board: None,
-            join_closed_issue: false,
-            when: None,
-            replace_when: true,
-            clear_when: true,
-        };
-        assert_eq!(condition_patch(&fields, true), Some(&serde_json::Value::Null));
-    }
-
-    #[test]
-    fn changed_target_preserves_unedited_future_target_options() {
-        let fields = RuleFields {
-            name: "renamed".to_owned(),
-            enabled: true,
-            on: vec!["work_item.opened"],
-            target_board: "work".to_owned(),
-            phase: Some("planning".to_owned()),
-            move_to_board: Some("archive".to_owned()),
-            join_closed_issue: true,
-            when: None,
-            replace_when: false,
-            clear_when: false,
-        };
-        let extra = serde_json::from_value(serde_json::json!({"futureTargetOption": "keep"})).unwrap();
-        let serialized = serde_json::to_value(fields.target(true, &extra)).unwrap();
-        assert_eq!(serialized["phaseKey"], "planning");
-        assert_eq!(serialized["moveToBoardKey"], "archive");
-        assert_eq!(serialized["joinClosedIssue"], true);
-        assert_eq!(serialized["futureTargetOption"], "keep");
-    }
-}
-
-#[component]
-fn RuleForm(
     project_id: String,
     board_key: String,
     notice: Signal<Option<String>>,
@@ -1768,7 +1218,7 @@ fn RuleForm(
                 });
             },
             label { r#for: "draft-name", "Name" }
-            input { id: "draft-name", name: "name", maxlength: NAME_MAX, required: true }
+            input { id: "draft-name", name: "name", required: true }
             label { r#for: "draft-target-board", "Target board" }
             select { id: "draft-target-board", name: "target-board", required: true,
                 value: "{draft_board}", disabled: busy(),
@@ -1812,8 +1262,6 @@ fn RuleForm(
                     }
                 }
             }
-            label { input { r#type: "checkbox", name: "target-join-closed", disabled: busy() }
-                "Join pull requests to their closed issue" }
             label { input { r#type: "checkbox", name: "enabled", checked: true } "Enabled" }
             label { input { r#type: "checkbox", name: "conditions-enabled", checked: draft_conditions_enabled(), disabled: busy(),
                 onchange: move |event| draft_conditions_enabled.set(event.checked()) }
@@ -1860,7 +1308,6 @@ fn RuleForm(
                     button { r#type: "button", disabled: busy() || draft_condition_rows.read().len() >= 20,
                     onclick: move |_| draft_condition_rows.with_mut(|rows| { if rows.len() < 20 { rows.push(empty_condition_draft()); } }),
                     "Add condition" }
-            }
                 }
             }
             fieldset {
