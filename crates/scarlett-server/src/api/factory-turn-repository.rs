@@ -6,13 +6,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::factory_run_outcome::AttemptIdentity;
+use scarlett_runtime::artifacts::rejection::{
+    CargoVerificationCommand, RejectionCode, RejectionContext, VerificationRejection,
+};
 use scarlett_runtime::funding_policy::FundingAuthorization;
 use scarlett_runtime::pg::factory_attempt_archive::{
     AttemptRetirement, MovedParentBoundary, RetirementOutcome, retire_moved_parent_attempt,
 };
 use scarlett_runtime::pg::work_item_funding::AttemptIdentity as FundingAttemptIdentity;
 use scarlett_runtime::turn::FactoryError;
-use scarlett_runtime::turn::sandbox_tool_runner::RUN_CARGO_TEST;
+use scarlett_runtime::turn::sandbox_tool_runner::{RUN_CARGO_CHECK, RUN_CARGO_TEST};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -29,6 +32,7 @@ pub(super) struct Repository {
     pool: PgPool,
     run: String,
     checked_tree: Option<CheckedTree>,
+    build_rejection: Option<RejectionCode>,
     published: bool,
     cancel: Arc<AtomicBool>,
     read_only: bool,
@@ -81,6 +85,7 @@ impl Repository {
             pool,
             run: run.into(),
             checked_tree: None,
+            build_rejection: None,
             published: false,
             cancel,
             read_only,
@@ -253,6 +258,13 @@ impl Repository {
         args: &Value,
         result: &Result<Value, FactoryError>,
     ) {
+        if matches!(name, RUN_CARGO_TEST | RUN_CARGO_CHECK) {
+            self.build_rejection = result
+                .as_ref()
+                .ok()
+                .and_then(|output| self.build_evidence_for_publish(name, args, output).err())
+                .filter(|code| *code != RejectionCode::VerificationFailed);
+        }
         self.checked_tree = next_checked_tree(
             self.checked_tree.take(),
             self.checkout.applied_tree(),
@@ -260,6 +272,27 @@ impl Repository {
             args,
             result,
         );
+        if name == RUN_CARGO_TEST && self.build_rejection.is_some()
+            && self.checked_tree.as_ref().is_some_and(|tree| tree.publish_evidence().is_some())
+        {
+            self.checked_tree = None;
+        }
+    }
+
+    fn build_evidence_for_publish(
+        &self,
+        name: &str,
+        args: &Value,
+        output: &Value,
+    ) -> Result<u64, RejectionCode> {
+        let command = evidence_command(name, args, output)?;
+        if !matches!(command, CargoVerificationCommand::UnfilteredTest) {
+            return command.count("");
+        }
+        let stdout = output["stdout"].as_str().ok_or(RejectionCode::VerificationFailed)?;
+        let package = args["package"].as_str().ok_or(RejectionCode::VerificationFailed)?;
+        let required = self.checkout.required_verification_tests(package)?;
+        command.count_with_required(stdout, &required)
     }
 
     pub(super) async fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
@@ -308,6 +341,7 @@ impl Repository {
                 .apply_patch(argument("patch")?)
                 .map_err(FactoryError::new)?;
             self.checked_tree = None;
+            self.build_rejection = None;
             return Ok(
                 json!({"status":"applied","tree":tree,"artifact_id":self.checkout.artifact_id(),"repository":self.checkout.remote_url(),"branch":self.checkout.publish_branch()}),
             );
@@ -322,6 +356,29 @@ impl Repository {
             .as_ref()
             .and_then(CheckedTree::publish_evidence)
         else {
+            if let (Some(code), Some(tree)) = (self.build_rejection, self.checkout.applied_tree()) {
+                let rejection = VerificationRejection::new(code);
+                if let Some(lease) = self.checkout.publication_lease() {
+                    rejection
+                        .record_pg(
+                            &lease.pool,
+                            RejectionContext {
+                                task_id: &lease.task_id,
+                                generation: lease.generation,
+                                worker_id: &lease.worker_id,
+                                tree,
+                            },
+                        )
+                        .await
+                        .map_err(|_| FactoryError::new(format!(
+                            "{}: {}; could not persist verification rejection",
+                            rejection.code(), rejection.message()
+                        )))?;
+                }
+                return Err(FactoryError::new(format!(
+                    "{}: {}", rejection.code(), rejection.message()
+                )));
+            }
             let message = self
                 .checked_tree
                 .as_ref()
@@ -492,15 +549,30 @@ fn checked_tree(
 
 // Tool output is an additional signal. An independent operator receipt is mandatory.
 fn test_count(name: &str, args: &Value, result: &Value) -> Option<u64> {
-    if name != RUN_CARGO_TEST
-        || !args["filter"].is_null()
-        || !args["directory"].is_null()
-        || result["status"] != "succeeded"
-        || result["exit_code"] != 0
-    {
-        return None;
-    }
-    scarlett_core::verification::passed_tests(result["stdout"].as_str()?)
+    build_evidence(name, args, result).ok()
+}
+
+fn build_evidence(name: &str, args: &Value, result: &Value) -> Result<u64, RejectionCode> {
+    let command = evidence_command(name, args, result)?;
+    command.count(result["stdout"].as_str().ok_or(RejectionCode::VerificationFailed)?)
+}
+
+fn evidence_command(
+    name: &str,
+    args: &Value,
+    result: &Value,
+) -> Result<CargoVerificationCommand, RejectionCode> {
+    let command = match name {
+        RUN_CARGO_CHECK => CargoVerificationCommand::Check,
+        RUN_CARGO_TEST if !args["filter"].is_null() || !args["directory"].is_null() => {
+            CargoVerificationCommand::FilteredTest
+        }
+        RUN_CARGO_TEST if result["status"] == "succeeded" && result["exit_code"] == 0 => {
+            CargoVerificationCommand::UnfilteredTest
+        }
+        _ => return Err(RejectionCode::VerificationFailed),
+    };
+    Ok(command)
 }
 
 #[test]
@@ -508,18 +580,24 @@ fn publication_requires_real_test_counts() {
     let ok = json!({"status":"succeeded","exit_code":0,"stdout":"test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"});
     assert_eq!(test_count(RUN_CARGO_TEST, &json!({}), &ok), Some(1));
     assert_eq!(test_count("run_cargo_check", &json!({}), &ok), None);
+    assert_eq!(build_evidence(RUN_CARGO_CHECK, &json!({}), &ok), Err(RejectionCode::CompileOnly));
+    assert_eq!(
+        build_evidence(RUN_CARGO_TEST, &json!({"filter":"x"}), &ok),
+        Err(RejectionCode::TestsFiltered)
+    );
     assert_eq!(
         test_count("run_cargo_test", &json!({"filter":"x"}), &ok),
         None
     );
-    for n in [
-        "0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
-        "1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s",
-        "1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s",
+    for (summary, code) in [
+        ("0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s", RejectionCode::TestsEmpty),
+        ("1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s", RejectionCode::TestsIgnored),
+        ("1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s", RejectionCode::TestsFiltered),
     ] {
         let mut result = ok.clone();
-        result["stdout"] = json!(format!("test result: ok. {n}"));
-        assert_eq!(test_count("run_cargo_test", &json!({}), &result), None);
+        result["stdout"] = json!(format!("test result: ok. {summary}"));
+        assert_eq!(test_count(RUN_CARGO_TEST, &json!({}), &result), None);
+        assert_eq!(build_evidence(RUN_CARGO_TEST, &json!({}), &result), Err(code));
     }
 }
 

@@ -15,6 +15,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use scarlett_core::lease::LeasePool;
+use scarlett_runtime::artifacts::rejection::{RejectionCode, VerificationRejection};
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 
@@ -36,6 +37,31 @@ const ROLES: [&str; EXPECTED_REVIEWERS] = [
     "ToolchainBuildValidator",
 ];
 const INCONSISTENT: &str = "Incomplete or inconsistent review certificate";
+
+#[derive(Debug, PartialEq, Eq)]
+enum ReviewFailure {
+    Unavailable,
+    Timeout,
+    Malformed(&'static str),
+}
+
+impl ReviewFailure {
+    fn rejection(&self) -> VerificationRejection {
+        VerificationRejection::new(match self {
+            Self::Unavailable => RejectionCode::ReviewUnavailable,
+            Self::Timeout => RejectionCode::ReviewTimeout,
+            Self::Malformed(_) => RejectionCode::ReviewMalformed,
+        })
+    }
+
+    fn message(&self) -> &'static str {
+        match self {
+            Self::Unavailable => "Could not start the verification CLI",
+            Self::Timeout => "Review timed out",
+            Self::Malformed(message) => message,
+        }
+    }
+}
 
 struct Runner {
     binary: PathBuf,
@@ -60,7 +86,7 @@ impl Runner {
         })
     }
 
-    async fn run(&self) -> Result<Value, &'static str> {
+    async fn run(&self) -> Result<Value, ReviewFailure> {
         let mut command = tokio::process::Command::new(&self.binary);
         command
             .current_dir(&self.workspace)
@@ -76,31 +102,28 @@ impl Runner {
         let collected = tokio::time::timeout(self.review_timeout, async {
             let mut child = command
                 .spawn()
-                .map_err(|_| "Could not start the verification CLI")?;
+                .map_err(|_| ReviewFailure::Unavailable)?;
             let stdout = child
                 .stdout
                 .take()
-                .ok_or("Could not start the verification CLI")?;
+                .ok_or(ReviewFailure::Unavailable)?;
             let mut buffer = Vec::new();
             stdout
                 .take(MAX_CERTIFICATE_BYTES as u64 + 1)
                 .read_to_end(&mut buffer)
                 .await
-                .map_err(|_| "Could not read the verification CLI output")?;
+                .map_err(|_| ReviewFailure::Malformed("Could not read the verification CLI output"))?;
             let exit = child
                 .wait()
                 .await
-                .map_err(|_| "Could not read the verification CLI status")?
+                .map_err(|_| ReviewFailure::Malformed("Could not read the verification CLI status"))?
                 .code();
-            Ok::<_, &'static str>((buffer, exit))
+            Ok::<_, ReviewFailure>((buffer, exit))
         })
         .await
-        .map_err(|_| "Review timed out")?;
+        .map_err(|_| ReviewFailure::Timeout)?;
         let (buffer, exit) = collected?;
-        if buffer.len() > MAX_CERTIFICATE_BYTES {
-            return Err("Review output exceeds the bound");
-        }
-        certificate(&buffer, exit)
+        certificate(&buffer, exit).map_err(ReviewFailure::Malformed)
     }
 }
 
@@ -251,14 +274,14 @@ impl Board {
         })
     }
 
-    async fn review(&self) -> (StatusCode, Value) {
+    async fn review(&self) -> (StatusCode, Value, Option<ReviewFailure>) {
         let Some(runner) = &self.runner else {
-            return (StatusCode::SERVICE_UNAVAILABLE, self.snapshot());
+            return (StatusCode::SERVICE_UNAVAILABLE, self.snapshot(), Some(ReviewFailure::Unavailable));
         };
         {
             let mut state = self.lock();
             if state.lease.acquire(0).is_err() {
-                return (StatusCode::CONFLICT, self.describe(&state));
+                return (StatusCode::CONFLICT, self.describe(&state), None);
             }
             state.certificate = None;
             state.error = None;
@@ -272,18 +295,29 @@ impl Board {
                 state.lease.force_revoke();
             }
         }
-        let status = match result {
+        let (status, failure) = match result {
             Ok(value) => {
                 state.certificate = Some(value);
-                StatusCode::OK
+                (StatusCode::OK, None)
             }
             Err(error) => {
-                state.error = Some(error);
-                StatusCode::BAD_GATEWAY
+                state.error = Some(error.message());
+                (StatusCode::BAD_GATEWAY, Some(error))
             }
         };
-        // Another request may acquire the lease as soon as this lock is released.
-        (status, self.describe(&state))
+        (status, self.describe(&state), failure)
+    }
+
+    async fn review_and_record(&self, pool: &sqlx::PgPool) -> (StatusCode, Value) {
+        let (status, snapshot, failure) = self.review().await;
+        if let Some(failure) = failure {
+            let rejection = failure.rejection();
+            let write = rejection.record_review_incomplete(pool);
+            if !matches!(tokio::time::timeout(Duration::from_secs(2), write).await, Ok(Ok(()))) {
+                tracing::error!(code = rejection.code(), "Could not persist incomplete verification review");
+            }
+        }
+        (status, snapshot)
     }
 }
 
@@ -300,7 +334,7 @@ async fn review(
     let job = board.clone();
     let (status, snapshot) = tokio::spawn(async move {
         let started = chrono::Utc::now();
-        let result = job.review().await;
+        let result = job.review_and_record(&storage.pool).await;
         if result.0 == StatusCode::OK && super::observability_store::enabled() {
             let write = super::observability_store::record_review(
                 &storage.pool,
@@ -572,7 +606,7 @@ mod tests {
         // A coherent approved certificate with an invalid exit status is not a verdict.
         let (_dir, runner) = script_runner(&certificate_script(true, 2), Duration::from_secs(5));
         assert_eq!(
-            runner.run().await.unwrap_err(),
+            runner.run().await.unwrap_err().message(),
             "Incomplete or inconsistent review certificate"
         );
         // The CLI's real rejected certificate parses and serves verbatim.
@@ -580,7 +614,7 @@ mod tests {
         assert_eq!(runner.run().await.unwrap()["approved"], false);
         // Garbage stdout cannot become a certificate.
         let (_dir, runner) = script_runner("echo '{oops'", Duration::from_secs(5));
-        assert_eq!(runner.run().await.unwrap_err(), "Invalid review output");
+        assert_eq!(runner.run().await.unwrap_err().message(), "Invalid review output");
         // A missing binary is a CLI failure, not a verdict.
         let dir = tempfile::tempdir().unwrap();
         let runner = Runner {
@@ -589,7 +623,7 @@ mod tests {
             review_timeout: Duration::from_secs(5),
         };
         assert_eq!(
-            runner.run().await.unwrap_err(),
+            runner.run().await.unwrap_err().message(),
             "Could not start the verification CLI"
         );
     }
@@ -606,14 +640,14 @@ mod tests {
             Duration::from_secs(20),
         );
         assert_eq!(
-            runner.run().await.unwrap_err(),
+            runner.run().await.unwrap_err().message(),
             "Review output exceeds the bound"
         );
         // A hung CLI hits the deadline and is killed; the error is a timeout,
         // not a certificate.
         let (_dir, runner) = script_runner("sleep 30", Duration::from_millis(300));
         let started = std::time::Instant::now();
-        assert_eq!(runner.run().await.unwrap_err(), "Review timed out");
+        assert_eq!(runner.run().await.unwrap_err().message(), "Review timed out");
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
@@ -654,6 +688,59 @@ mod tests {
         assert_eq!(snapshot["running"], false);
         assert_eq!(snapshot["certificate"], Value::Null);
         assert!(snapshot["error"].is_string());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "requires disposable PostgreSQL"]
+    async fn board_records_typed_incomplete_without_certificate() -> Result<(), Box<dyn std::error::Error>> {
+        use sqlx::postgres::PgConnectOptions;
+        let options: PgConnectOptions = std::env::var("SCARLETT_PG_TEST_URL")?.parse()?;
+        assert_eq!(std::env::var("SCARLETT_PARITY_DISPOSABLE_DB")?.as_str(), "yes");
+        assert_eq!(options.get_host(), "127.0.0.1");
+        assert_ne!(options.get_port(), 5432);
+        let pool = sqlx::PgPool::connect_with(options).await?;
+        sqlx::raw_sql(include_str!("../../../../migrations/verification-rejections.sql"))
+            .execute(&pool)
+            .await?;
+        let (workspace, timeout) = script_runner("exec sleep 30", Duration::from_millis(100));
+        let unavailable = Runner {
+            binary: workspace.path().join("missing"),
+            workspace: workspace.path().to_owned(),
+            review_timeout: Duration::from_secs(2),
+        };
+        let (_malformed, malformed) = script_runner("printf '{invalid'", Duration::from_secs(2));
+        let after: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(&pool).await?;
+        for (runner, expected_status) in [
+            (None, StatusCode::SERVICE_UNAVAILABLE),
+            (Some(unavailable), StatusCode::BAD_GATEWAY),
+            (Some(timeout), StatusCode::BAD_GATEWAY),
+            (Some(malformed), StatusCode::BAD_GATEWAY),
+        ] {
+            let board = Board { runner, review: Mutex::default() };
+            let (status, response) = board.review_and_record(&pool).await;
+            assert_eq!(status, expected_status);
+            assert_eq!(response["certificate"], Value::Null);
+            assert_eq!(response["running"], false);
+        }
+        let records: Vec<(String, String)> = sqlx::query_as(
+            "SELECT category, code FROM factory_verification_rejections
+             WHERE created_at >= $1 ORDER BY created_at",
+        )
+        .bind(after)
+        .fetch_all(&pool)
+        .await?;
+        assert_eq!(
+            records.iter().map(|(category, code)| (category.as_str(), code.as_str())).collect::<Vec<_>>(),
+            [
+                ("verification", "review_incomplete_unavailable"),
+                ("verification", "review_incomplete_unavailable"),
+                ("verification", "review_incomplete_timeout"),
+                ("verification", "review_incomplete_malformed"),
+            ]
+        );
+        Ok(())
     }
 
     #[test]

@@ -5,19 +5,30 @@
 /// harnesses still sum. The caller must independently check exit status and
 /// bind the tested tree.
 pub fn passed_tests(stdout: &str) -> Option<u64> {
+    test_evidence(stdout).ok()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TestEvidenceError {
+    Filtered,
+    Empty,
+    Ignored,
+    Invalid,
+}
+
+pub fn test_evidence(stdout: &str) -> Result<u64, TestEvidenceError> {
+    use TestEvidenceError::{Empty, Filtered, Ignored, Invalid};
     let mut count = 0u64;
     for line in stdout.lines().map(str::trim) {
         if line.starts_with("test ") && line.ends_with(" ... ignored")
             || line.contains(" ... ignored,")
         {
-            return None;
+            return Err(Ignored);
         }
         let Some(summary) = line.strip_prefix("test result: ") else {
             continue;
         };
-        let Some(rest) = summary.strip_prefix("ok. ") else {
-            return None;
-        };
+        let rest = summary.strip_prefix("ok. ").ok_or(Invalid)?;
         let rest = rest.strip_suffix(';').unwrap_or(rest);
         let mut passed = None;
         let mut failed = None;
@@ -39,20 +50,24 @@ pub fn passed_tests(stdout: &str) -> Option<u64> {
             } else if let Some(value) = field.strip_suffix(" filtered out") {
                 (&mut filtered, value)
             } else {
-                return None;
+                return Err(Invalid);
             };
-            let value = raw.parse::<u64>().ok()?;
+            let value = raw.parse::<u64>().map_err(|_| Invalid)?;
             if slot.is_some() {
-                return None;
+                return Err(Invalid);
             }
             *slot = Some(value);
         }
         match (passed, failed, ignored, filtered) {
-            (Some(passed), Some(0), Some(0), Some(0)) => count = count.checked_add(passed)?,
-            _ => return None,
+            (Some(passed), Some(0), Some(0), Some(0)) => {
+                count = count.checked_add(passed).ok_or(Invalid)?;
+            }
+            (Some(_), Some(0), Some(0), Some(_)) => return Err(Filtered),
+            (Some(_), Some(0), Some(_), Some(_)) => return Err(Ignored),
+            _ => return Err(Invalid),
         }
     }
-    (count > 0).then_some(count)
+    (count > 0).then_some(count).ok_or(Empty)
 }
 
 #[cfg(test)]
