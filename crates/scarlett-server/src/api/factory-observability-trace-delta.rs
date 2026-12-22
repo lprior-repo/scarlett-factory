@@ -332,7 +332,7 @@ async fn poll(
         let item = row
             .shift_remove("item")
             .ok_or_else(|| "invalid delta payload".to_owned())?;
-        spans.push(super::span(item, light));
+        spans.push(super::span(item, light, true));
     }
     Ok((
         StatusCode::OK,
