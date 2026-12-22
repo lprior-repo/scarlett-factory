@@ -646,3 +646,170 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
     server.db.stop().await?;
     Ok(())
 }
+
+/// Runs a script against a database whose owner is an ordinary role.
+struct Scripts {
+    url: String,
+    path: std::ffi::OsString,
+}
+
+impl Scripts {
+    fn run(&self, name: &str, arguments: &[&std::ffi::OsStr]) -> std::io::Result<Output> {
+        std::process::Command::new(script(name))
+            .env("DATABASE_URL", &self.url)
+            .env("PATH", &self.path)
+            .args(arguments)
+            .output()
+    }
+}
+
+#[tokio::test]
+async fn an_ordinary_owner_restores_a_database_with_pgvector() -> TestResult {
+    let mut server = Server::start().await?;
+    run(&mut server.admin, "CREATE ROLE operator LOGIN").await?;
+    let path = std::env::var_os("PATH").ok_or("PATH")?;
+    for name in ["source", "target", "bare"] {
+        run(&mut server.admin, &format!("CREATE DATABASE {name} OWNER operator")).await?;
+        // Only an administrator may create it: pgvector 0.6 is not a trusted extension.
+        if name != "bare" {
+            let mut admin = server.connect(name).await?;
+            run(&mut admin, "CREATE EXTENSION vector").await?;
+            admin.close().await?;
+        }
+    }
+    let on = |name: &str| Scripts {
+        url: server.url("operator", name),
+        path: path.clone(),
+    };
+    let mut source = PgConnection::connect(&on("source").url).await?;
+    let superuser: String = sqlx::query_scalar("SHOW is_superuser").fetch_one(&mut source).await?;
+    assert_eq!(superuser, "off");
+    ensure_public_schema(&mut source).await?;
+    run(
+        &mut source,
+        "CREATE TABLE recall (id text PRIMARY KEY, embedding vector(3));
+         INSERT INTO recall VALUES ('a', '[1,2,3]')",
+    )
+    .await?;
+    let wanted = without_parentheses(catalog(&mut source).await?);
+    source.close().await?;
+
+    let directory = tempfile::tempdir()?;
+    let backup = on("source").run("backup-native.sh", &[directory.path().as_os_str()])?;
+    assert!(backup.status.success(), "{}", output_text(&backup));
+    let dump = std::fs::read_dir(directory.path())?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .find(|path| path.extension().is_some_and(|extension| extension == "dump"))
+        .ok_or("no dump was written")?;
+    let replace = std::ffi::OsStr::new("--replace-existing-data");
+
+    let extension = "SELECT oid::bigint FROM pg_extension WHERE extname = 'vector'";
+    let mut admin = server.connect("target").await?;
+    let installed: i64 = sqlx::query_scalar(extension).fetch_one(&mut admin).await?;
+    admin.close().await?;
+    for round in 0..2 {
+        // The first target holds only the extension, the second also a changed copy.
+        let arguments = if round == 0 {
+            vec![dump.as_os_str()]
+        } else {
+            vec![replace, dump.as_os_str()]
+        };
+        let restored = on("target").run("restore-native.sh", &arguments)?;
+        assert!(restored.status.success(), "{}", output_text(&restored));
+        let mut target = PgConnection::connect(&on("target").url).await?;
+        assert_eq!(without_parentheses(catalog(&mut target).await?), wanted);
+        let nearest: String =
+            sqlx::query_scalar("SELECT id FROM recall ORDER BY embedding <-> '[1,2,3]' LIMIT 1")
+                .fetch_one(&mut target)
+                .await?;
+        assert_eq!(nearest, "a");
+        let kept: i64 = sqlx::query_scalar(extension).fetch_one(&mut target).await?;
+        assert_eq!(kept, installed, "the extension was recreated");
+        ensure_public_schema(&mut target).await?;
+        run(
+            &mut target,
+            "CREATE SCHEMA extra; CREATE TABLE extra.t (id text); CREATE TYPE mood AS ENUM ('up');
+             CREATE DOMAIN short AS text; CREATE VIEW recalled AS SELECT id FROM recall;
+             CREATE FUNCTION one(vector) RETURNS mood LANGUAGE sql AS $$ SELECT 'up'::mood $$",
+        )
+        .await?;
+        target.close().await?;
+        let occupied = on("target").run("restore-native.sh", &[dump.as_os_str()])?;
+        assert!(output_text(&occupied).contains("is not empty"), "{}", output_text(&occupied));
+    }
+
+    let missing = on("bare").run("restore-native.sh", &[dump.as_os_str()])?;
+    assert!(!missing.status.success());
+    assert!(
+        output_text(&missing).contains("CREATE EXTENSION \"vector\""),
+        "{}",
+        output_text(&missing)
+    );
+    server.db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn newer_tools_are_refused_and_cdpath_is_ignored() -> TestResult {
+    let mut server = Server::start().await?;
+    server.database("versions").await?.close().await?;
+    let directory = tempfile::tempdir()?;
+    let tools = directory.path().join("tools");
+    std::fs::create_dir(&tools)?;
+    let system = std::env::var_os("PATH").ok_or("PATH")?;
+    let mut paths = vec![tools.clone()];
+    paths.extend(std::env::split_paths(&system));
+    let scripts = Scripts {
+        url: server.url("factory", "versions"),
+        path: std::env::join_paths(paths)?,
+    };
+    let backups = directory.path().join("backups");
+    for tool in ["pg_dump", "pg_restore"] {
+        let shim = tools.join(tool);
+        std::fs::write(&shim, format!("#!/bin/sh\necho '{tool} (PostgreSQL) 99.1 (Test)'\n"))?;
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700))?;
+        let refused = scripts.run("backup-native.sh", &[backups.as_os_str()])?;
+        let text = output_text(&refused);
+        assert!(!refused.status.success(), "{text}");
+        assert!(text.contains(&format!("{tool} is version 99")), "{text}");
+        assert!(!text.contains("verified"), "{text}");
+        std::fs::remove_file(&shim)?;
+    }
+    let left = std::fs::read_dir(&backups).map_or(0, Iterator::count);
+    assert_eq!(left, 0, "a refused backup left files behind");
+
+    // The flush must be asked for the files, and then for the directory entries.
+    let synced = directory.path().join("synced");
+    let shim = tools.join("sync");
+    std::fs::write(
+        &shim,
+        format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >>'{}'\nexec /usr/bin/sync \"$@\"\n", synced.display()),
+    )?;
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700))?;
+    let run = |name: &str, argument: &std::ffi::OsStr| {
+        std::process::Command::new(script(name))
+            .current_dir(directory.path())
+            .env("CDPATH", directory.path())
+            .env("DATABASE_URL", &scripts.url)
+            .env("PATH", &scripts.path)
+            .arg(argument)
+            .output()
+    };
+    let backup = run("backup-native.sh", "backups".as_ref())?;
+    assert!(backup.status.success(), "{}", output_text(&backup));
+    let synced = std::fs::read_to_string(synced)?;
+    assert!(synced.contains(".dump.sha256") && synced.lines().count() == 2, "{synced}");
+    let dump = std::fs::read_dir(&backups)?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .find(|name| name.ends_with(".dump"))
+        .ok_or("no dump was written")?;
+    let restored = run("restore-native.sh", format!("backups/{dump}").as_ref())?;
+    assert!(restored.status.success(), "{}", output_text(&restored));
+
+    std::fs::write(tools.join("pg_restore"), "#!/bin/sh\necho 'pg_restore (PostgreSQL) 99.1'\n")?;
+    std::fs::set_permissions(tools.join("pg_restore"), std::fs::Permissions::from_mode(0o700))?;
+    let refused = run("restore-native.sh", format!("backups/{dump}").as_ref())?;
+    assert!(output_text(&refused).contains("pg_restore is version 99"), "{}", output_text(&refused));
+    server.db.stop().await?;
+    Ok(())
+}

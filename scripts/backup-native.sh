@@ -15,6 +15,7 @@ if [[ "${1-}" == --env-file ]]; then
 fi
 [[ $# -eq 1 && -n "$1" && "$1" != -* ]] || die "$usage"
 load_database_url "$env_file"
+refuse_newer_tools pg_dump pg_restore
 
 mkdir -p -- "$1"
 directory=$(cd -- "$1" && pwd)
@@ -30,7 +31,11 @@ pg_restore --list "$work/$name" >/dev/null
 pg_restore --file=/dev/null "$work/$name"
 (cd -- "$work" && sha256sum -- "$name" >"$name.sha256")
 [[ ! -e "$directory/$name" && ! -e "$directory/$name.sha256" ]] || die "$directory/$name exists"
+# Data first, so that a crash cannot leave the final name on an incomplete file. Then the whole
+# file system, because the new directory entries must last too.
+sync -- "$work/$name" "$work/$name.sha256"
 mv -- "$work/$name.sha256" "$work/$name" "$directory/"
+sync --file-system -- "$directory"
 
 printf 'Backup written and verified: %s\n' "$directory/$name"
 cat <<'NOTE'

@@ -1,6 +1,9 @@
 # Sourced by backup-native.sh and restore-native.sh. Finds DATABASE_URL and moves its password
 # out of the URL into PGPASSWORD, so that it never appears in process arguments or output.
 
+# With it set, cd can print a directory or enter one that the operator did not name.
+unset CDPATH
+
 die() {
   printf '%s: %s\n' "${0##*/}" "$1" >&2
   exit 1
@@ -55,4 +58,25 @@ load_database_url() {
   fi
   database_url=$scheme://$authority$tail
   unset DATABASE_URL
+}
+
+sql() {
+  psql --no-psqlrc --no-password --quiet --no-align --tuples-only --set=ON_ERROR_STOP=1 \
+    --dbname="$database_url" "$@"
+}
+
+# pg_restore writes settings that only its own version of the server is sure to know: version 17
+# sets transaction_timeout, and an older server rejects the whole dump.
+refuse_newer_tools() {
+  local server tool version
+  server=$(sql --command="SELECT current_setting('server_version_num')::int / 10000")
+  for tool in "$@"; do
+    version=$("$tool" --version)
+    [[ "$version" =~ \)\ ([0-9]+) ]] || die "cannot read the version of $tool: $version"
+    version=${BASH_REMATCH[1]}
+    ((version <= server)) ||
+      die "$tool is version $version but the database server is version $server, which could not
+read the restored dump. Put the version $server tools first in PATH, for example
+PATH=/usr/lib/postgresql/$server/bin:\$PATH"
+  done
 }
