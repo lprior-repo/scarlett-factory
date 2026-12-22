@@ -45,7 +45,11 @@ pub(super) fn invoke_agent<'a>(
                 ));
             }
         };
-        body["runId"] = json!(format!("{workflow_id}:{run_id}:{step_id}"));
+        // An agent run id is used once, and a loop, foreach or rerun repeats the same step.
+        body["runId"] = json!(format!(
+            "{workflow_id}:{run_id}:{step_id}:{}",
+            uuid::Uuid::new_v4()
+        ));
         body["requestContext"] = request_context.clone();
         if agent_id == "code-agent" {
             let resource = request_context

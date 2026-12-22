@@ -337,7 +337,7 @@ async fn mounted_generate_scores_only_the_completed_run_and_reads_the_durable_ro
     assert_eq!(owner, "local");
 
     let (status, _) = send(&on, Method::POST, GENERATE, Some(post)).await?;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::CONFLICT, "a used run id does not run again");
     assert_eq!(
         model.judge_calls(),
         1,

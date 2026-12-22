@@ -14,6 +14,7 @@ use scarlett_core::contracts::v8_json_diagnostic::json_parse_error;
 use super::browser;
 use super::factory_scarlett_api_agents::BuilderStore;
 use super::factory_scarlett_api_stored_agents::tool_policy::ToolPolicy;
+use super::factory_agent_lifecycle_runtime::Journal;
 use super::factory_request_auth::resolve_request_auth;
 use super::{ProjectReads, native_json, native_raw_json};
 
@@ -624,6 +625,11 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
     if input.get("memory").is_some() && !matches!(provider, AgentProvider::Native(_)) {
         return unavailable(&headers);
     }
+    if resume.is_none()
+        && let Some(response) = Journal::refuse_used(&storage.pool, &run_id, &headers).await
+    {
+        return response;
+    }
     let (thread_guard, queued_signal) = match scheduled {
         Some(work) => match work.start(&headers, &run_id).await {
             Ok((guard, signal)) => (guard, Some(signal)),
@@ -771,6 +777,21 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             Some(Ok(http)) => http,
             Some(Err(error)) => return provider_transport_error(&error, &headers),
         };
+        // Claim the run id for good before the run saves its turn or calls the model.
+        let mut journal = match Journal::open(
+            resume.is_some(),
+            &storage.pool,
+            agent_id,
+            &run_id,
+            &auth.user_id,
+            thread_guard.scope(),
+            &headers,
+        )
+        .await
+        {
+            Ok(journal) => journal,
+            Err(response) => return response,
+        };
         if is_stream {
             let memory = match stored {
                 Some((run, call)) => {
@@ -806,23 +827,15 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             } else {
                 match http.send_stream(&wire).await {
                     Ok(response) if (200..300).contains(&response.status) => Some(response),
-                    Ok(response) => return provider_status_error(response.status, &headers),
-                    Err(error) => return provider_transport_error(&error, &headers),
+                    Ok(response) => {
+                        journal.settle("failed").await;
+                        return provider_status_error(response.status, &headers);
+                    }
+                    Err(error) => {
+                        journal.settle("failed").await;
+                        return provider_transport_error(&error, &headers);
+                    }
                 }
-            };
-            let journal = match super::factory_agent_lifecycle_runtime::Journal::open(
-                resume.is_some(),
-                &storage.pool,
-                agent_id,
-                &run_id,
-                &auth.user_id,
-                thread_guard.scope(),
-                &headers,
-            )
-            .await
-            {
-                Ok(journal) => journal,
-                Err(response) => return response,
             };
             return stream::relay(stream::RelayInput {
                 provider,
@@ -873,6 +886,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             match response_text::send(&http, &wire, &headers).await {
                 Ok(response) => response,
                 Err(response) => {
+                    journal.settle("failed").await;
                     thread_guard.finish("failed");
                     return response;
                 }
@@ -891,6 +905,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
         {
             Ok(reply) => reply,
             Err(error) => {
+                journal.settle("failed").await;
                 thread_guard.finish("failed");
                 return error;
             }
@@ -978,9 +993,13 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             .as_ref()
             .is_ok_and(|body| body["finishReason"] == "suspended")
         {
+            journal.settle("suspended").await;
             thread_guard.finish("suspended");
             return native_json(StatusCode::OK, result.unwrap_or_default(), &headers);
         }
+        journal
+            .settle(if result.is_ok() { "success" } else { "failed" })
+            .await;
         thread_guard.finish(if result.is_ok() {
             "completed"
         } else {

@@ -137,11 +137,7 @@ impl Journal {
                 closed: false,
                 truncated: false,
             }),
-            Ok(_) => Err(native_json(
-                StatusCode::CONFLICT,
-                json!({"error":"Agent run already exists"}),
-                headers,
-            )),
+            Ok(_) => Err(already_exists(headers)),
             Err(error) => {
                 tracing::error!(%error,"Could not start agent stream journal");
                 Err(native_json(
@@ -150,6 +146,43 @@ impl Journal {
                     headers,
                 ))
             }
+        }
+    }
+
+    /// Answers a request whose run id was used before, whatever it asked for then. The check runs
+    /// before anything is written for the request; `open` settles a race between two of them.
+    pub(super) async fn refuse_used(
+        pool: &PgPool,
+        run_id: &str,
+        headers: &HeaderMap,
+    ) -> Option<Response> {
+        let used = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot \
+             WHERE workflow_name=$1 AND run_id=$2)",
+        )
+        .bind(WORKFLOW)
+        .bind(run_id)
+        .fetch_one(pool)
+        .await;
+        match used {
+            Ok(false) => None,
+            Ok(true) => Some(already_exists(headers)),
+            Err(error) => {
+                tracing::error!(%error, "Could not check the agent run id");
+                Some(native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Error starting agent run"}),
+                    headers,
+                ))
+            }
+        }
+    }
+
+    /// Records how a run without events ended. Its answer is already known, so a failed write is
+    /// only logged: the run id stays used either way.
+    pub(super) async fn settle(&mut self, status: &str) {
+        if let Err(error) = self.append(&mut String::new(), status).await {
+            tracing::warn!(%error, "Could not record the end of an agent run");
         }
     }
 
@@ -379,6 +412,14 @@ impl Journal {
     }
 }
 
+
+fn already_exists(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::CONFLICT,
+        json!({"error":"Agent run already exists"}),
+        headers,
+    )
+}
 
 async fn close_run(
     pool: &PgPool,
