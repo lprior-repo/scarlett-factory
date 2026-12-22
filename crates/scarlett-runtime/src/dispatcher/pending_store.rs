@@ -79,6 +79,8 @@ impl PgPendingStartStore {
                 terminal: is_terminal_failure(record.attempts, code),
                 retry_at_ms: retry_at_ms(now_ms, record.attempts),
                 run_attempt: record.attempts,
+                failure_code: code.as_str(),
+                last_error: code.metadata().label,
             },
         )
         .await
@@ -215,6 +217,8 @@ impl PendingStartStore for PgPendingStartStore {
             PendingStartFailure {
                 terminal: failure.terminal,
                 available_at_ms: failure.available_at_ms,
+                failure_code: FailureCode::RunFailed.as_str(),
+                last_error: "Agent run ended in error",
                 now_ms: SystemClock::now_ms(),
             },
         )

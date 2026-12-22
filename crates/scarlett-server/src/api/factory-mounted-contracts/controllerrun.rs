@@ -239,6 +239,36 @@ async fn controller_stream_serves_a_real_session_snapshot_and_rejects_missing_se
     assert_eq!(event["displayState"]["isRunning"], false);
     assert_eq!(event["displayState"]["currentMessage"], Value::Null);
     drop(chunks);
+
+    let mut previous = None;
+    for _ in 0..2 {
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(format!("/api/agent-controller/code/sessions/{session_id}/stream?approvalInstance=true"))
+            .header(header::HOST, "localhost")
+            .body(Body::empty())?;
+        let response = timeout(Duration::from_secs(5), router.clone().oneshot(request)).await??;
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut chunks = response.into_body().into_data_stream();
+        let wire = timeout(Duration::from_secs(5), async {
+            let mut wire = String::new();
+            while !wire.contains("event: approval-instance\n") || !wire.ends_with("\n\n") {
+                let chunk = chunks.next().await.ok_or("missing approval instance")??;
+                wire.push_str(std::str::from_utf8(&chunk)?);
+            }
+            Ok::<_, Box<dyn std::error::Error>>(wire)
+        }).await??;
+        let (snapshot, instance) = wire.split_once("event: approval-instance\ndata: ")
+            .ok_or("missing approval instance frame")?;
+        assert!(snapshot.contains("\"type\":\"display_state_changed\""));
+        let id: String = serde_json::from_str(instance.trim())?;
+        uuid::Uuid::parse_str(&id)?;
+        if let Some(previous) = &previous {
+            assert_eq!(&id, previous);
+        } else {
+            previous = Some(id);
+        }
+    }
     Ok(())
 }
 

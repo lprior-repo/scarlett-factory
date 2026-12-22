@@ -1,5 +1,5 @@
 use super::sql::Param;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 const GENERIC_ISSUE_MESSAGE: &str = "The value does not match the trace-query request contract";
 pub(super) const COMPLEXITY_MESSAGE: &str = "Predicates are limited to 100 nodes and 12 levels";
@@ -104,6 +104,7 @@ fn field_rule(field: &str) -> Option<(&'static str, FieldKind, &'static [&'stati
         .map(|rule| (rule.0, rule.1, rule.2))
 }
 
+#[derive(Debug)]
 pub(in crate::units) struct Issue {
     pub code: String,
     pub path: Vec<String>,
@@ -357,8 +358,17 @@ fn normalize_literal(value: &Value, kind: FieldKind) -> Option<PlannedValue> {
 
 pub(in crate::units) fn shape_failures(
     node: &Value,
-    mut path: &mut Vec<String>,
+    path: &mut Vec<String>,
     issues: &mut Vec<Issue>,
+) -> bool {
+    shape_failures_in_context(node, path, issues, false)
+}
+
+fn shape_failures_in_context(
+    node: &Value,
+    path: &mut Vec<String>,
+    issues: &mut Vec<Issue>,
+    inside_relation: bool,
 ) -> bool {
     let obj = match node.as_object() {
         Some(obj) => obj,
@@ -367,6 +377,35 @@ pub(in crate::units) fn shape_failures(
             return true;
         }
     };
+    let relation = ["spans", "scores", "feedback"]
+        .into_iter()
+        .find(|collection| obj.contains_key(*collection));
+    if let Some(collection) = relation {
+        if inside_relation {
+            issues.push(Issue::new("invalid_request", path, NESTED_RELATED_MESSAGE));
+            return true;
+        }
+        let clause = obj.get(collection).and_then(Value::as_object);
+        let quantifier = clause.and_then(|clause| {
+            ["some", "none"]
+                .into_iter()
+                .find(|quantifier| clause.contains_key(*quantifier))
+        });
+        if obj.len() != 1 || clause.is_none_or(|clause| clause.len() != 1) || quantifier.is_none() {
+            issues.push(Issue::generic(path));
+            return true;
+        }
+        let Some(quantifier) = quantifier else {
+            issues.push(Issue::generic(path));
+            return true;
+        };
+        path.push(collection.to_owned());
+        path.push(quantifier.to_owned());
+        let failed = shape_failures_in_context(&obj[collection][quantifier], path, issues, true);
+        path.pop();
+        path.pop();
+        return failed;
+    }
     let op = match obj.get("op").and_then(Value::as_str) {
         Some(op) => op.to_owned(),
         None => {
@@ -410,7 +449,8 @@ pub(in crate::units) fn shape_failures(
                     for (index, arg) in args.iter().enumerate() {
                         path.push("args".to_owned());
                         path.push(index.to_string());
-                        let failed = shape_failures(arg, &mut path, issues);
+                        let failed =
+                            shape_failures_in_context(arg, path, issues, inside_relation);
                         path.pop();
                         path.pop();
                         if failed {
@@ -438,7 +478,7 @@ pub(in crate::units) fn shape_failures(
                 }
             };
             path.push("arg".to_owned());
-            let failed = shape_failures(arg, &mut path, issues);
+            let failed = shape_failures_in_context(arg, path, issues, inside_relation);
             path.pop();
             failed
         }
@@ -501,17 +541,29 @@ pub(in crate::units) fn shape_failures(
                 fail(issues);
                 return true;
             }
-            if !operand_ok(obj.get("value")) {
+            let value_is_path = obj
+                .get("value")
+                .and_then(Value::as_object)
+                .is_some_and(|value| value.len() == 1 && path_ok(value.get("path")));
+            if !value_is_path {
                 fail(issues);
                 return true;
             }
             let set = obj.get("set").and_then(Value::as_array);
             match set {
-                Some(set) if !set.is_empty() && set.len() <= 100 => set.iter().all(|item| {
-                    item.as_object().is_some_and(|element| {
-                        element.len() == 1 && element.contains_key("literal")
-                    })
-                }),
+                Some(set) if !set.is_empty() && set.len() <= 100 => {
+                    let valid = set.iter().all(|item| {
+                        item.as_object().is_some_and(|element| {
+                            element.len() == 1 && element.contains_key("literal")
+                        })
+                    });
+                    if valid {
+                        false
+                    } else {
+                        fail(issues);
+                        true
+                    }
+                }
                 _ => {
                     fail(issues);
                     true
@@ -523,7 +575,16 @@ pub(in crate::units) fn shape_failures(
                 fail(issues);
                 return true;
             }
-            operand_ok(obj.get("left")) && operand_ok(obj.get("right"))
+            let left_is_path = obj
+                .get("left")
+                .and_then(Value::as_object)
+                .is_some_and(|operand| operand.len() == 1 && path_ok(operand.get("path")));
+            if left_is_path && literal_ok(obj.get("right")) {
+                false
+            } else {
+                fail(issues);
+                true
+            }
         }
         _ => {
             fail(issues);
@@ -605,20 +666,32 @@ pub(in crate::units) fn plan_predicate(
     depth: usize,
     planner: &mut Planner,
 ) -> Option<Planned> {
+    plan_predicate_in_context(node, path, depth, planner, false)
+}
+
+fn plan_predicate_in_context(
+    node: &Value,
+    path: &[String],
+    depth: usize,
+    planner: &mut Planner,
+    inside_relation: bool,
+) -> Option<Planned> {
     planner.nodes += 1;
     if depth > 12 || planner.nodes > 100 {
         planner.add_complexity(path);
         return None;
     }
     let obj = node.as_object()?;
-    let op = obj.get("op").and_then(Value::as_str)?;
     for collection in ["spans", "scores", "feedback"] {
         if obj.contains_key(collection) {
             planner.related_clauses += 1;
             if planner.related_clauses > 8 {
                 planner.add_complexity(path);
             }
-            planner.add_issue("invalid_request", path, NESTED_RELATED_MESSAGE);
+            if inside_relation {
+                planner.add_issue("invalid_request", path, NESTED_RELATED_MESSAGE);
+                return None;
+            }
             let clause = obj.get(collection).and_then(Value::as_object)?;
             let quantifier = if clause.contains_key("some") {
                 "some"
@@ -628,8 +701,13 @@ pub(in crate::units) fn plan_predicate(
             let mut nested_path = path.to_vec();
             nested_path.push(collection.to_owned());
             nested_path.push(quantifier.to_owned());
-            let predicate =
-                plan_predicate(clause.get(quantifier)?, &nested_path, depth + 1, planner)?;
+            let predicate = plan_predicate_in_context(
+                clause.get(quantifier)?,
+                &nested_path,
+                depth + 1,
+                planner,
+                true,
+            )?;
             return Some(Planned::Relation {
                 collection: collection.to_owned(),
                 quantifier: quantifier.to_owned(),
@@ -637,6 +715,7 @@ pub(in crate::units) fn plan_predicate(
             });
         }
     }
+    let op = obj.get("op").and_then(Value::as_str)?;
     let child_path = |part: &str| -> Vec<String> {
         let mut path = path.to_vec();
         path.push(part.to_owned());
@@ -650,7 +729,9 @@ pub(in crate::units) fn plan_predicate(
                 let mut arg_path = path.to_vec();
                 arg_path.push("args".to_owned());
                 arg_path.push(index.to_string());
-                if let Some(planned) = plan_predicate(arg, &arg_path, depth + 1, planner) {
+                if let Some(planned) =
+                    plan_predicate_in_context(arg, &arg_path, depth + 1, planner, inside_relation)
+                {
                     planned_args.push(planned);
                 }
             }
@@ -661,7 +742,13 @@ pub(in crate::units) fn plan_predicate(
         }
         "not" => {
             let arg_path = child_path("arg");
-            let arg = plan_predicate(obj.get("arg")?, &arg_path, depth + 1, planner)?;
+            let arg = plan_predicate_in_context(
+                obj.get("arg")?,
+                &arg_path,
+                depth + 1,
+                planner,
+                inside_relation,
+            )?;
             Some(Planned::Not(Box::new(arg)))
         }
         "hasAllTokens" => {
@@ -830,5 +917,122 @@ pub(in crate::units) fn plan_predicate(
                 value,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{plan_predicate, shape_failures, Issue, Planner};
+    use serde_json::{json, Value};
+
+    fn shape_is_valid(node: &Value) -> (bool, Vec<Issue>) {
+        let mut path = vec!["where".to_owned()];
+        let mut issues = Vec::new();
+        let failed = shape_failures(node, &mut path, &mut issues);
+        (failed, issues)
+    }
+
+    #[test]
+    fn membership_shape_reports_invalid_sets_and_accepts_valid_sets() {
+        let valid = json!({
+            "op": "notIn",
+            "value": {"path": "model"},
+            "set": [{"literal": "a"}, {"literal": "b"}]
+        });
+        let (failed, issues) = shape_is_valid(&valid);
+        assert!(!failed, "{issues:?}");
+        assert!(issues.is_empty(), "{issues:?}");
+        let mut planner = Planner::new();
+        assert!(
+            plan_predicate(&valid, &["where".to_owned()], 1, &mut planner).is_some(),
+            "{:?}",
+            planner.issues
+        );
+        assert!(planner.issues.is_empty(), "{:?}", planner.issues);
+
+        for set in [json!([]), json!([{"literal": "a"}, "b"]), json!([{}])] {
+            let invalid = json!({
+                "op": "in",
+                "value": {"path": "model"},
+                "set": set
+            });
+            let (failed, issues) = shape_is_valid(&invalid);
+            assert!(failed, "invalid set passed shape validation: {invalid}");
+            assert_eq!(issues.len(), 1, "{issues:?}");
+        }
+        let invalid_value = json!({
+            "op": "in",
+            "value": {"literal": "a"},
+            "set": [{"literal": "a"}]
+        });
+        let (failed, issues) = shape_is_valid(&invalid_value);
+        assert!(failed, "literal membership value passed shape validation");
+        assert_eq!(issues.len(), 1, "{issues:?}");
+    }
+
+    #[test]
+    fn comparison_shape_reports_invalid_operands_and_accepts_valid_operands() {
+        let valid = json!({
+            "op": "gt",
+            "left": {"path": "durationMs"},
+            "right": {"literal": 10}
+        });
+        let (failed, issues) = shape_is_valid(&valid);
+        assert!(!failed, "{issues:?}");
+        assert!(issues.is_empty(), "{issues:?}");
+
+        let invalid = json!({
+            "op": "gt",
+            "left": {"literal": 10},
+            "right": {"path": "durationMs"}
+        });
+        let (failed, issues) = shape_is_valid(&invalid);
+        assert!(failed, "invalid comparison passed shape validation");
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        let wrong_right = json!({
+            "op": "gt",
+            "left": {"path": "durationMs"},
+            "right": {"path": "durationMs"}
+        });
+        let (failed, issues) = shape_is_valid(&wrong_right);
+        assert!(
+            failed,
+            "path comparison right operand passed shape validation"
+        );
+        assert_eq!(issues.len(), 1, "{issues:?}");
+    }
+
+    #[test]
+    fn relation_shape_accepts_first_level_and_rejects_nested_relations() {
+        let valid = json!({
+            "spans": {"some": {
+                "op": "eq",
+                "left": {"path": "name"},
+                "right": {"literal": "child"}
+            }}
+        });
+        let (failed, issues) = shape_is_valid(&valid);
+        assert!(!failed, "{issues:?}");
+        assert!(issues.is_empty(), "{issues:?}");
+
+        let mut planner = Planner::new();
+        let planned = plan_predicate(&valid, &["where".to_owned()], 1, &mut planner);
+        assert!(planned.is_some(), "{:?}", planner.issues);
+        assert!(planner.issues.is_empty(), "{:?}", planner.issues);
+
+        let nested = json!({
+            "spans": {"some": {
+                "scores": {"none": {"op": "exists", "path": "scorerId"}}
+            }}
+        });
+        let (failed, issues) = shape_is_valid(&nested);
+        assert!(failed, "nested relation passed shape validation");
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].path, vec!["where", "spans", "some"]);
+
+        let mut planner = Planner::new();
+        assert!(plan_predicate(&nested, &["where".to_owned()], 1, &mut planner).is_none());
+        assert_eq!(planner.issues.len(), 1, "{:?}", planner.issues);
+        assert_eq!(planner.issues[0].message, super::NESTED_RELATED_MESSAGE);
     }
 }

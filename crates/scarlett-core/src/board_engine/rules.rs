@@ -2,42 +2,28 @@ use serde_json::{Map, Value};
 
 use crate::board_engine::board::RuleEvaluator;
 
-pub fn current_field(field: &str) -> &str {
+pub(crate) fn current_field(field: &str) -> &str {
     match field {
         "author.trusted" => "item.trusted",
         other => other,
     }
 }
 
-pub(crate) fn js_trim(text: &str) -> &str {
-    text.trim_matches(|c: char| {
-        matches!(
-            c,
-            '\u{9}'..='\u{d}'
-                | ' '
-                | '\u{a0}'
-                | '\u{1680}'
-                | '\u{2000}'..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-                | '\u{feff}'
-        )
-    })
+pub(crate) use crate::domain::js_text::js_trim;
+
+pub(crate) fn same_value(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::String(left), Value::String(right)) => {
+            js_trim(left).to_lowercase() == js_trim(right).to_lowercase()
+        }
+        (Value::Number(left), Value::Number(right)) => left.as_f64() == right.as_f64(),
+        (Value::Array(_) | Value::Object(_), _) | (_, Value::Array(_) | Value::Object(_)) => false,
+        _ => left == right,
+    }
 }
 
 fn same(left: &Value, right: Option<&Value>) -> bool {
-    match (left, right) {
-        (Value::String(left), Some(Value::String(right))) => {
-            js_trim(left).to_lowercase() == js_trim(right).to_lowercase()
-        }
-        (Value::Number(left), Some(Value::Number(right))) => left.as_f64() == right.as_f64(),
-        (Value::Bool(left), Some(Value::Bool(right))) => left == right,
-        (Value::Null, Some(Value::Null)) => true,
-        _ => false,
-    }
+    right.is_some_and(|right| same_value(left, right))
 }
 
 fn matches(actual: &Value, expected: Option<&Value>) -> bool {
@@ -64,7 +50,7 @@ fn compare(actual: &Value, expected: Option<&Value>, test: fn(f64, f64) -> bool)
     }
 }
 
-fn present(actual: Option<&Value>) -> Option<&Value> {
+pub(crate) fn present(actual: Option<&Value>) -> Option<&Value> {
     actual.filter(|value| match value {
         Value::Null => false,
         Value::Array(entries) => !entries.is_empty(),
@@ -73,24 +59,30 @@ fn present(actual: Option<&Value>) -> Option<&Value> {
 }
 
 pub fn evaluate_condition(condition: &Value, facts: &Map<String, Value>) -> bool {
-    let field = condition
-        .get("field")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let actual = facts.get(current_field(field));
+    evaluate_condition_parts(
+        condition.get("field").and_then(Value::as_str),
+        condition.get("operator").and_then(Value::as_str),
+        condition.get("value"),
+        facts,
+    )
+}
+
+pub(crate) fn evaluate_condition_parts(
+    field: Option<&str>,
+    operator: Option<&str>,
+    expected: Option<&Value>,
+    facts: &Map<String, Value>,
+) -> bool {
+    let actual = field.and_then(|field| facts.get(current_field(field)));
     let present_value = present(actual);
-    let expected = condition.get("value");
-    let Some(operator) = condition.get("operator").and_then(Value::as_str) else {
-        return false;
-    };
     match operator {
-        "exists" => present_value.is_some(),
-        "not_exists" => present_value.is_none(),
-        "equals" => present_value.is_some_and(|actual| matches(actual, expected)),
-        "not_equals" => present_value.is_none_or(|actual| !matches(actual, expected)),
-        "contains" => present_value.is_some_and(|actual| contains(actual, expected)),
-        "not_contains" => present_value.is_none_or(|actual| !contains(actual, expected)),
-        "in" => present_value.is_some_and(|actual| {
+        Some("exists") => present_value.is_some(),
+        Some("not_exists") => present_value.is_none(),
+        Some("equals") => present_value.is_some_and(|actual| matches(actual, expected)),
+        Some("not_equals") => present_value.is_none_or(|actual| !matches(actual, expected)),
+        Some("contains") => present_value.is_some_and(|actual| contains(actual, expected)),
+        Some("not_contains") => present_value.is_none_or(|actual| !contains(actual, expected)),
+        Some("in") => present_value.is_some_and(|actual| {
             expected
                 .and_then(Value::as_array)
                 .is_some_and(|candidates| {
@@ -99,17 +91,21 @@ pub fn evaluate_condition(condition: &Value, facts: &Map<String, Value>) -> bool
                         .any(|candidate| matches(actual, Some(candidate)))
                 })
         }),
-        "not_in" => present_value.is_none_or(|actual| {
+        Some("not_in") => present_value.is_none_or(|actual| {
             expected.and_then(Value::as_array).is_none_or(|candidates| {
                 !candidates
                     .iter()
                     .any(|candidate| matches(actual, Some(candidate)))
             })
         }),
-        "greater_than" => actual_number(actual, expected, |left, right| left > right),
-        "less_than" => actual_number(actual, expected, |left, right| left < right),
-        "greater_than_or_equal" => actual_number(actual, expected, |left, right| left >= right),
-        "less_than_or_equal" => actual_number(actual, expected, |left, right| left <= right),
+        Some("greater_than") => actual_number(actual, expected, |left, right| left > right),
+        Some("less_than") => actual_number(actual, expected, |left, right| left < right),
+        Some("greater_than_or_equal") => {
+            actual_number(actual, expected, |left, right| left >= right)
+        }
+        Some("less_than_or_equal") => {
+            actual_number(actual, expected, |left, right| left <= right)
+        }
         _ => false,
     }
 }
@@ -122,6 +118,43 @@ fn actual_number(
     actual.is_some_and(|actual| compare(actual, expected, test))
 }
 
+pub(crate) fn actual_of<'a>(facts: &'a Map<String, Value>, field: &str) -> &'a Value {
+    facts
+        .get(current_field(field))
+        .unwrap_or(&Value::Null)
+}
+
+pub(crate) fn aggregate_rule_matches(
+    operator_is_and: bool,
+    results: impl IntoIterator<Item = bool>,
+) -> bool {
+    if operator_is_and {
+        results.into_iter().all(|matched| matched)
+    } else {
+        results.into_iter().any(|matched| matched)
+    }
+}
+
+pub(crate) fn aggregate_rule_results<F>(
+    operator_is_and: bool,
+    results: impl IntoIterator<Item = (bool, Vec<F>)>,
+) -> (bool, Vec<F>) {
+    let mut matched = operator_is_and;
+    let mut failed = Vec::new();
+    for (result_matched, result_failed) in results {
+        if operator_is_and {
+            matched &= result_matched;
+        } else {
+            matched |= result_matched;
+        }
+        failed.extend(result_failed);
+    }
+    if matched {
+        failed.clear();
+    }
+    (matched, failed)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Explanation {
     pub matched: bool,
@@ -129,25 +162,30 @@ pub struct Explanation {
 }
 
 pub fn explain_rule_group(group: Option<&Value>, facts: &Map<String, Value>) -> Explanation {
-    let group = match group {
-        None | Some(Value::Null) => {
-            return Explanation {
-                matched: true,
-                failed: Vec::new(),
-            };
-        }
-        Some(group) => group,
+    explain_rule_group_with_absent_conditions(group, facts, false)
+}
+
+pub(crate) fn explain_rule_group_with_absent_conditions(
+    group: Option<&Value>,
+    facts: &Map<String, Value>,
+    absent_conditions_are_empty: bool,
+) -> Explanation {
+    let Some(group) = group.filter(|group| !group.is_null()) else {
+        return Explanation { matched: true, failed: Vec::new() };
     };
     let Some(members) = group.get("conditions").and_then(Value::as_array) else {
-        return Explanation {
-            matched: false,
-            failed: Vec::new(),
-        };
+        let matched = absent_conditions_are_empty
+            && group.get("operator").and_then(Value::as_str) == Some("AND");
+        return Explanation { matched, failed: Vec::new() };
     };
     let mut results = Vec::with_capacity(members.len());
     for member in members {
         results.push(if member.get("conditions").is_some() {
-            explain_rule_group(Some(member), facts)
+            explain_rule_group_with_absent_conditions(
+                Some(member),
+                facts,
+                absent_conditions_are_empty,
+            )
         } else if evaluate_condition(member, facts) {
             Explanation {
                 matched: true,
@@ -159,55 +197,68 @@ pub fn explain_rule_group(group: Option<&Value>, facts: &Map<String, Value>) -> 
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let mut failed = member.as_object().cloned().unwrap_or_default();
-            failed.insert(
-                "actual".to_owned(),
-                facts
-                    .get(current_field(field))
-                    .cloned()
-                    .unwrap_or(Value::Null),
-            );
+            failed.insert("actual".to_owned(), actual_of(facts, field).clone());
             Explanation {
                 matched: false,
                 failed: vec![Value::Object(failed)],
             }
         });
     }
-    let matched = if group.get("operator").and_then(Value::as_str) == Some("AND") {
-        results.iter().all(|result| result.matched)
-    } else {
-        results.iter().any(|result| result.matched)
-    };
-    let failed = if matched {
-        Vec::new()
-    } else {
-        results
-            .into_iter()
-            .flat_map(|result| result.failed)
-            .collect()
-    };
+    let (matched, failed) = aggregate_rule_results(
+        group.get("operator").and_then(Value::as_str) == Some("AND"),
+        results.into_iter().map(|result| (result.matched, result.failed)),
+    );
     Explanation { matched, failed }
 }
 
 pub fn evaluate_rule_group(group: Option<&Value>, facts: &Map<String, Value>) -> bool {
-    let group = match group {
-        None | Some(Value::Null) => return true,
-        Some(group) => group,
+    evaluate_rule_group_with_absent_conditions(group, facts, false)
+}
+
+pub(crate) fn evaluate_rule_group_with_absent_conditions(
+    group: Option<&Value>,
+    facts: &Map<String, Value>,
+    absent_conditions_are_empty: bool,
+) -> bool {
+    let Some(group) = group.filter(|group| !group.is_null()) else {
+        return true;
     };
     let Some(members) = group.get("conditions").and_then(Value::as_array) else {
-        return false;
+        return absent_conditions_are_empty
+            && group.get("operator").and_then(Value::as_str) == Some("AND");
     };
-    let member_matches = |member: &Value| {
-        if member.get("conditions").is_some() {
-            evaluate_rule_group(Some(member), facts)
-        } else {
-            evaluate_condition(member, facts)
-        }
-    };
-    if group.get("operator").and_then(Value::as_str) == Some("AND") {
-        members.iter().all(member_matches)
-    } else {
-        members.iter().any(member_matches)
-    }
+    let operator_is_and = group.get("operator").and_then(Value::as_str) == Some("AND");
+    aggregate_rule_matches(
+        operator_is_and,
+        members.iter().map(|member| {
+            if member.get("conditions").is_some() {
+                evaluate_rule_group_with_absent_conditions(
+                    Some(member),
+                    facts,
+                    absent_conditions_are_empty,
+                )
+            } else {
+                evaluate_condition(member, facts)
+            }
+        }),
+    )
+}
+
+pub fn tests_field(group: Option<&Value>, field: &str) -> bool {
+    group.is_some_and(|group| {
+        group
+            .get("conditions")
+            .and_then(Value::as_array)
+            .is_some_and(|members| {
+                members.iter().any(|member| {
+                    if member.get("conditions").is_some() {
+                        tests_field(Some(member), field)
+                    } else {
+                        member.get("field").and_then(Value::as_str) == Some(field)
+                    }
+                })
+            })
+    })
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -405,7 +456,12 @@ mod tests {
             Some(&json!({ "operator": "AND" })),
             &card
         ));
+        assert!(!evaluate_rule_group(
+            Some(&json!({ "operator": "AND", "conditions": null })),
+            &card
+        ));
         assert!(!evaluate_rule_group(Some(&json!(5)), &card));
+        assert!(!explain_rule_group(Some(&json!({ "operator": "AND" })), &card).matched);
     }
 
     #[test]

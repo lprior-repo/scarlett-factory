@@ -217,7 +217,7 @@ async fn github_oauth_connect_and_callback_are_local_redirects_without_credentia
         headers
             .get(axum::http::header::LOCATION)
             .and_then(|v| v.to_str().ok()),
-        Some("/?github=connected")
+        Some("/?github=error")
     );
 
     let (status, headers, body) = raw(&router, Method::GET, "/auth/github/callback", None).await?;
@@ -227,7 +227,7 @@ async fn github_oauth_connect_and_callback_are_local_redirects_without_credentia
         headers
             .get(axum::http::header::LOCATION)
             .and_then(|v| v.to_str().ok()),
-        Some("/?github=connected")
+        Some("/?github=error")
     );
 
     let request = axum::http::Request::builder()

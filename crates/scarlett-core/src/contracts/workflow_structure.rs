@@ -167,10 +167,90 @@ fn visit_leaf<'a>(
 }
 
 fn is_js_falsy(value: &Value) -> bool {
-    value.is_null()
-        || value == &Value::Bool(false)
-        || value.as_str() == Some("")
-        || value.as_f64().is_some_and(|number| number == 0.0)
+    !crate::domain::js_text::js_truthy(value)
+}
+
+#[cfg(test)]
+mod truthiness_tests {
+    use super::validate_workflow_structure;
+    use serde_json::{Map, Value, json};
+
+    use crate::contracts::workflow_write_inputs::{journal_entries, WorkflowWriteState};
+
+    fn has_diagnostic(graph: Value, code: &str) -> bool {
+        let graph = graph.as_array().expect("test graph array");
+        validate_workflow_structure("wf", graph)
+            .iter()
+            .any(|issue| issue.get("code").and_then(Value::as_str) == Some(code))
+    }
+
+    #[test]
+    fn object_and_array_predicates_are_truthy_but_zero_and_empty_string_are_falsy() {
+        let empty = Map::new();
+        for falsy in [Value::Null, json!(false), json!(0), json!("")] {
+            let entries = journal_entries(
+                &empty,
+                WorkflowWriteState {
+                    state: None,
+                    state_base: Some(&falsy),
+                    state_patch: None,
+                },
+                false,
+                &empty,
+            );
+            assert!(entries.is_empty());
+        }
+        let absent = journal_entries(
+            &empty,
+            WorkflowWriteState {
+                state: None,
+                state_base: None,
+                state_patch: None,
+            },
+            true,
+            &empty,
+        );
+        assert_eq!(absent.len(), 1);
+        assert_eq!(absent[0].kind, "state");
+        for truthy in [json!(1), json!("x"), json!([]), json!({})] {
+            let entries = journal_entries(
+                &empty,
+                WorkflowWriteState {
+                    state: None,
+                    state_base: Some(&truthy),
+                    state_patch: None,
+                },
+                false,
+                &empty,
+            );
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].kind, "state-base");
+        }
+        for predicate in [json!({"x": 1}), json!([])] {
+            assert!(!has_diagnostic(
+                json!([{"type":"loop","id":"l","predicate":predicate.clone()}]),
+                "invalid-loop"
+            ));
+        }
+        assert!(!has_diagnostic(
+            json!([{"type":"conditional","steps":[{"type":"agent","id":"s","agentId":"a"}],"predicates":{"x":1}}]),
+            "invalid-conditional"
+        ));
+        assert!(!has_diagnostic(
+            json!([{"type":"conditional","steps":[{"type":"agent","id":"s","agentId":"a"}],"predicates":["always"]}]),
+            "invalid-conditional"
+        ));
+        for predicate in [json!(0), json!(""), Value::Null, json!(false)] {
+            assert!(has_diagnostic(
+                json!([{"type":"conditional","steps":[{"type":"agent","id":"s","agentId":"a"}],"predicates":predicate.clone()}]),
+                "invalid-conditional"
+            ));
+            assert!(has_diagnostic(
+                json!([{"type":"loop","id":"l","predicate":predicate.clone()}]),
+                "invalid-loop"
+            ));
+        }
+    }
 }
 
 fn issue(code: &str, path: &str, message: &str) -> Value {

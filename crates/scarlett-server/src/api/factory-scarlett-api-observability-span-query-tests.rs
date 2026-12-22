@@ -9,6 +9,8 @@ use tower::ServiceExt;
 
 #[path = "factory-scarlett-api-observability-span-query/cursor_tests.rs"]
 mod cursor_tests;
+#[path = "factory-scarlett-api-observability-span-query/related_scope_tests.rs"]
+mod related_scope_tests;
 
 const FULL_SCHEMA: &str = r#"
     CREATE OR REPLACE FUNCTION public.trigger_set_timestamps() RETURNS trigger

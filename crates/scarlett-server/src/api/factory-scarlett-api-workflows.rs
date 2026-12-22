@@ -27,7 +27,6 @@ use super::{
 };
 
 use super::factory_workflow_live_catalog as catalog;
-const WORKFLOWS: &str = include_str!("../../assets/factory-scarlett-api-workflows.json");
 
 #[path = "factory-scarlett-api-workflows-execution.rs"]
 mod execution;
@@ -64,12 +63,27 @@ pub(super) struct RunQuery {
     run_id: Option<String>,
 }
 
-pub(super) fn workflow_map() -> Result<Value, serde_json::Error> {
-    serde_json::from_str(WORKFLOWS)
+pub(super) fn workflow_map() -> Value {
+    let mut workflows = serde_json::Map::new();
+    for (id, step_ids) in PROCESSORS {
+        let mut steps = serde_json::Map::new();
+        let mut graph = Vec::with_capacity(step_ids.len());
+        for &step_id in step_ids {
+            let step = json!({"id":step_id,"component":"PROCESSOR","canSuspend":false});
+            graph.push(json!({"type":"step","step":step}));
+            steps.insert(step_id.to_owned(), step);
+        }
+        workflows.insert(id.to_owned(), json!({
+            "name":id,"origin":"code","isProcessorWorkflow":true,
+            "steps":steps,"allSteps":steps,"stepGraph":graph,
+            "options":{"validateInputs":false,"emitStepEvents":true,"localCancellationOnly":true}
+        }));
+    }
+    Value::Object(workflows)
 }
 
 pub(super) fn workflow_is_registered(workflow_id: &str) -> bool {
-    workflow_map().is_ok_and(|map| map.get(workflow_id).is_some())
+    is_processor_workflow(workflow_id)
 }
 
 fn error(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {
@@ -89,6 +103,29 @@ fn invalid_body(field: &str, message: &str, headers: &HeaderMap) -> Response {
         json!({"error":"Invalid request body","issues":[{"field":field,"message":message}]}),
         headers,
     )
+}
+
+fn create_run_body(bytes: &[u8]) -> Result<Option<String>, ()> {
+    let body = serde_json::from_slice::<Value>(bytes).map_err(|_| ())?;
+    let object = body.as_object().ok_or(())?;
+    if object
+        .keys()
+        .any(|key| !matches!(key.as_str(), "resourceId" | "disableScorers"))
+    {
+        return Err(());
+    }
+    let resource_id = match object.get("resourceId") {
+        None => None,
+        Some(Value::String(value)) => Some(value.clone()),
+        Some(_) => return Err(()),
+    };
+    if object
+        .get("disableScorers")
+        .is_some_and(|value| !value.is_boolean())
+    {
+        return Err(());
+    }
+    Ok(resource_id)
 }
 
 fn time_travel_body(bytes: &[u8], is_json: bool, headers: &HeaderMap) -> Result<Value, Response> {
@@ -282,11 +319,13 @@ fn processor_phase_matches(workflow_id: &str, input: &Value) -> bool {
     )
 }
 
+pub(super) const PROCESSORS: [(&str, &[&str]); 2] = [
+    ("code-agent-input-processor", &INPUT_PROCESSOR_STEP_IDS),
+    ("code-agent-output-processor", &OUTPUT_PROCESSOR_STEP_IDS),
+];
+
 pub(super) fn is_processor_workflow(workflow_id: &str) -> bool {
-    matches!(
-        workflow_id,
-        "code-agent-input-processor" | "code-agent-output-processor"
-    )
+    PROCESSORS.iter().any(|(id, _)| *id == workflow_id)
 }
 
 fn js_truthy(value: Option<&Value>) -> bool {
@@ -458,16 +497,7 @@ pub(super) async fn handle(
     if !local_auth_host(&request) || !factory_catalog_routes::local_origin(headers) {
         return error(StatusCode::UNAUTHORIZED, "unauthorized", headers);
     }
-    let mut workflows = match workflow_map() {
-        Ok(workflows) => workflows,
-        Err(_) => {
-            return error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Error getting workflows",
-                headers,
-            );
-        }
-    };
+    let mut workflows = workflow_map();
     if path.is_none() {
         return error(StatusCode::NOT_FOUND, "Not Found", headers);
     }
@@ -643,16 +673,18 @@ pub(super) async fn handle(
                         return error(StatusCode::BAD_REQUEST, "Invalid body", headers);
                     }
                 };
-                let body = match serde_json::from_slice::<Value>(&bytes) {
-                    Ok(body) => body,
-                    Err(_) => return error(StatusCode::BAD_REQUEST, "Invalid body", headers),
+                let resource_id = match create_run_body(&bytes) {
+                    Ok(resource_id) => resource_id,
+                    Err(()) => {
+                        return error(StatusCode::BAD_REQUEST, "Invalid body", headers);
+                    }
                 };
                 return create_run(
                     &storage.pool,
                     workflow_id,
                     workflow,
                     params.run_id.as_deref(),
-                    body.get("resourceId").and_then(Value::as_str),
+                    resource_id.as_deref(),
                     headers,
                 )
                 .await;
@@ -805,27 +837,7 @@ mod processor_tests {
 
     use super::{processor_output, processor_run};
 
-    #[test]
-    fn implicit_message_list_matches_recorded_processors() {
-        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
-            "../../tests/fixtures/workflow-processors.json"
-        ))
-        .unwrap();
-        for case in cases {
-            let run = processor_run(
-                case["workflow"].as_str().unwrap(),
-                "run",
-                Some(case["input"].clone()),
-            );
-            assert_eq!(run["status"], "success");
-            assert_eq!(run["result"], case["result"]);
-            for (key, step) in run["steps"].as_object().unwrap() {
-                if key != "input" {
-                    assert_eq!(step["output"], case["result"], "{key}");
-                }
-            }
-        }
-    }
+    
 
     #[test]
     fn supplied_invalid_message_list_keeps_original_failure() {

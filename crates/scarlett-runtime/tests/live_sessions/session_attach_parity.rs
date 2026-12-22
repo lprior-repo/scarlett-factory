@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::error::Error;
-use std::path::PathBuf;
 
 use scarlett_runtime::live_sessions::session_attach::{
     Adjust, Attach, AttachError, AttachRequest, ThreadRow, check_session_resource, plan_existing,
@@ -19,13 +18,13 @@ struct Live {
 }
 
 fn load() -> Result<Value, Box<dyn Error>> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/live_sessions/parity")
-        .join("session_attach.json");
-    Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/live_sessions/parity/session_attach.yaml");
+    Ok(crate::fixture_yaml::read(path)?)
 }
 
-fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+fn str_field
+<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value
         .get(key)
         .and_then(Value::as_str)

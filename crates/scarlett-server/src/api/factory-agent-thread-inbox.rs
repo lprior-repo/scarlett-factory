@@ -1,6 +1,7 @@
 use super::*;
 
 const FOLLOW_UP_LIMIT: usize = 8;
+const IDLE_STEER_LIMIT: usize = 8;
 
 pub(in crate::units) struct FollowUp {
     pub(in crate::units) signal: Value,
@@ -9,9 +10,9 @@ pub(in crate::units) struct FollowUp {
 
 #[derive(Default)]
 pub(super) struct Inbox {
-    pending: Vec<FollowUp>,
-    admitted: usize,
-    closed: bool,
+    pub(super) pending: Vec<FollowUp>,
+    pub(super) admitted: usize,
+    pub(super) closed: bool,
 }
 
 pub(in crate::units) fn active_thread_run(
@@ -25,6 +26,36 @@ pub(in crate::units) fn active_thread_run(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     Some(channels.get(&key)?.active_run.as_ref()?.run_id.clone())
+}
+
+pub(in crate::units) fn queue_controller_signal(
+    instance: usize,
+    agent: &str,
+    resource: &str,
+    thread: &str,
+    follow_up: FollowUp,
+) -> Result<Option<String>, ThreadRunError> {
+    let key = ThreadKey::new(instance, agent, Some(resource), thread);
+    let mut channels = hub()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let channel = channels.entry(key).or_insert_with(ThreadChannel::new);
+    if let Some(active) = channel.active_run.as_mut() {
+        if active.inbox.closed || *active.cancel.borrow() {
+            return Err(ThreadRunError::NoActiveRun);
+        }
+        if active.inbox.admitted >= FOLLOW_UP_LIMIT {
+            return Err(ThreadRunError::QueueFull);
+        }
+        active.inbox.admitted += 1;
+        active.inbox.pending.push(follow_up);
+        return Ok(Some(active.run_id.clone()));
+    }
+    if channel.idle_pending.len() >= IDLE_STEER_LIMIT {
+        return Err(ThreadRunError::QueueFull);
+    }
+    channel.idle_pending.push_back(follow_up);
+    Ok(None)
 }
 
 pub(in crate::units) fn deliver_active_signal(

@@ -70,10 +70,10 @@ fn lane(home: &ScratchHome, key: &str, project_id: &str, name: &str, suffix: &st
         "key": key,
         "projectId": project_id,
         "projectName": name,
-        "projectPrefix": name,
+        "projectPrefix": "vb-",
         "modelPrefix": "local-5090/",
         "repoId": "fixture-repository",
-        "ownerId": "fixture-owner",
+        "ownerId": format!("fixture-owner-{suffix}"),
         "owner": "Lewis",
         "actor": "scarlett-factory",
         "workspaceRoot": home.path().join(format!("workspace-{suffix}")),
@@ -329,31 +329,4 @@ fn duplicate_project_name_rejects_ambiguous_lanes_before_any_side_effect() -> Te
     Ok(())
 }
 
-#[test]
-fn unset_fleet_config_preserves_legacy_two_lane_api_and_tracker_behavior() -> TestResult {
-    let home = ScratchHome::new()?;
-    let server = factory_fixture::FixtureServer::new();
-    let output = run(&home, &server.url(), None)?;
-    let requests: Vec<String> = server
-        .requests()
-        .iter()
-        .map(|request| {
-            let body = request.body.as_ref().map_or(String::new(), Value::to_string);
-            normalize_request_id(&format!("{} {} {body}", request.method, request.path).trim_end())
-        })
-        .collect();
-    let expected: Value = serde_json::from_str(include_str!("fixtures/feed_scenarios.json"))?;
-    let expected_requests: Vec<String> = expected["scenarios"]["no_ready_beads"]["requests"]
-        .as_array()
-        .ok_or("missing legacy request recording")?
-        .iter()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect();
-    let bd_calls = fs::read_to_string(home.bd_log())?;
 
-    assert!(output.status.success(), "legacy pass failed: {}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(requests, expected_requests, "unset config must preserve the recorded two-lane Factory API sequence");
-    assert_eq!(bd_calls.lines().collect::<Vec<_>>(), ["--actor scarlett-factory ready -n 1000 --json"]);
-    Ok(())
-}

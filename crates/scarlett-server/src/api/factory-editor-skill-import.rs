@@ -1,5 +1,5 @@
 use super::*;
-use crate::units::factory_scarlett_api_workspaces::{skill_bundle, skills_base};
+use crate::units::factory_scarlett_api_workspaces::{skill_bundle, skills_registry_github};
 
 pub(in crate::units) async fn import_registry_skill(
     pool: &PgPool,
@@ -14,7 +14,16 @@ pub(in crate::units) async fn import_registry_skill(
     ) else {
         return invalid_body(headers);
     };
-    let bundle = match skill_bundle::download(skills_base(&request), owner, repo, skill).await {
+    let (api, raw) = skills_registry_github(&request);
+    let bundle = match skill_bundle::download_github(
+        api,
+        raw,
+        owner,
+        repo,
+        skill,
+    )
+    .await
+    {
         Ok(bundle) => bundle,
         Err((status, message)) => return err(status, &message, headers),
     };
@@ -22,11 +31,14 @@ pub(in crate::units) async fn import_registry_skill(
     let mut files = Vec::new();
     let mut markdown = String::new();
     for (path, bytes) in bundle.files {
-        let content = String::from_utf8_lossy(&bytes);
+        let content = match String::from_utf8(bytes) {
+            Ok(content) => content,
+            Err(_) => return err(StatusCode::BAD_REQUEST, "Registry skill contains a non-text file", headers),
+        };
         let segments = path.split('/').collect::<Vec<_>>();
         add_skill_file_node(&mut files, &segments, &content);
         if path == "SKILL.md" {
-            markdown = content.into_owned();
+            markdown = content.clone();
         }
     }
     let (frontmatter, instructions) = parse_skill_frontmatter(&markdown);

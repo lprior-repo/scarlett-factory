@@ -98,6 +98,18 @@ mod tests {
     }
 
     #[test]
+    fn timezone_overflow_matches_v8_date_parse_fixtures() {
+        assert_eq!(
+            parse_js_date("Fri May 17 2024 13:27:00 UTC+1789569:00", |_| None),
+            Some(-431_528_684_000)
+        );
+        assert_eq!(
+            parse_js_date("Fri May 17 2024 13:27:00 UTC+9999999:30", |_| None),
+            Some(75_692_588_000)
+        );
+    }
+
+    #[test]
     fn prints_the_extreme_years_as_js_does() {
         let max = parse_js_date("+275760-09-13T00:00:00Z", |wall| Some(wall));
         assert_eq!(

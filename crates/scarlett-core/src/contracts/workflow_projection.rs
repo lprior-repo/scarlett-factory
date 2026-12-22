@@ -7,6 +7,7 @@ use crate::contracts::workflow_journal::{
     WorkflowJournalError, WorkflowRunEntry, materialize_state,
 };
 use crate::contracts::workflow_steps::{WorkflowStepsError, latest_step_results};
+use crate::contracts::js_json::array_index;
 
 pub const STEP_RESULT_SUMMARY_FIELDS: [&str; 6] = [
     "status",
@@ -150,14 +151,4 @@ pub(crate) fn js_property_order(properties: Map<String, Value>) -> Map<String, V
         },
     );
     indices.into_values().chain(ordinary).collect()
-}
-
-pub(crate) fn array_index(key: &str) -> Option<u32> {
-    match key.as_bytes() {
-        [b'0'] => Some(0),
-        [b'1'..=b'9', rest @ ..] if rest.iter().all(u8::is_ascii_digit) => {
-            key.parse().ok().filter(|index| *index != u32::MAX)
-        }
-        _ => None,
-    }
 }

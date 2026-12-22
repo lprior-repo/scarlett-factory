@@ -160,7 +160,7 @@ struct FundedStream {
     pool: PgPool,
     ticket: Option<CallTicket>,
     ended: bool,
-    finalizing: Option<TurnFuture<'static, ()>>,
+    finalizing: Option<TurnFuture<'static, bool>>,
     pending_error: Option<FactoryError>,
     settle_observer: Option<Arc<dyn Fn(&str, &CompletedUsage) + Send + Sync>>,
 }
@@ -186,7 +186,7 @@ impl FundedStream {
     }
 
     fn finalize(&mut self, settlement: Option<(CompletedUsage, i64)>) {
-        let Some(ticket) = self.ticket.take() else {
+        let Some(ticket) = self.ticket.as_ref().cloned() else {
             return;
         };
         let pool = self.pool.clone();
@@ -210,11 +210,12 @@ impl FundedStream {
                         if let Some(observer) = observer {
                             observer(&ticket.ticket_id, &usage);
                         }
+                        true
                     }
-                    Err(_) => mark_unknown_best_effort(&pool, &ticket).await,
+                    Err(_) => mark_unknown(&pool, &ticket.ticket_id).await.is_ok(),
                 }
             } else {
-                mark_unknown_best_effort(&pool, &ticket).await;
+                mark_unknown(&pool, &ticket.ticket_id).await.is_ok()
             }
         }));
     }
@@ -228,10 +229,14 @@ impl Stream for FundedStream {
         cx: &mut Context<'_>,
     ) -> Poll<Option<Self::Item>> {
         if let Some(finalizing) = &mut self.finalizing {
-            if finalizing.as_mut().poll(cx).is_pending() {
-                return Poll::Pending;
-            }
+            let recovered = match finalizing.as_mut().poll(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(recovered) => recovered,
+            };
             self.finalizing = None;
+            if recovered {
+                self.ticket = None;
+            }
             if let Some(error) = self.pending_error.take() {
                 return Poll::Ready(Some(Err(error)));
             }
@@ -246,12 +251,19 @@ impl Stream for FundedStream {
                 self.ended = true;
                 self.pending_error = Some(error);
                 self.finalize(None);
-                if let Some(finalizing) = &mut self.finalizing
-                    && finalizing.as_mut().poll(cx).is_pending()
+                let recovered = match self
+                    .finalizing
+                    .as_mut()
+                    .map(|future| future.as_mut().poll(cx))
                 {
-                    return Poll::Pending;
-                }
+                    Some(Poll::Pending) => return Poll::Pending,
+                    Some(Poll::Ready(recovered)) => recovered,
+                    None => false,
+                };
                 self.finalizing = None;
+                if recovered {
+                    self.ticket = None;
+                }
                 self.pending_error
                     .take()
                     .map_or(Poll::Ready(None), |error| Poll::Ready(Some(Err(error))))
@@ -263,12 +275,19 @@ impl Stream for FundedStream {
                     .as_ref()
                     .and_then(|ticket| terminal_charge(self.usage.take_terminal(), ticket));
                 self.finalize(settlement);
-                if let Some(finalizing) = &mut self.finalizing
-                    && finalizing.as_mut().poll(cx).is_pending()
+                let recovered = match self
+                    .finalizing
+                    .as_mut()
+                    .map(|future| future.as_mut().poll(cx))
                 {
-                    return Poll::Pending;
-                }
+                    Some(Poll::Pending) => return Poll::Pending,
+                    Some(Poll::Ready(recovered)) => recovered,
+                    None => false,
+                };
                 self.finalizing = None;
+                if recovered {
+                    self.ticket = None;
+                }
                 Poll::Ready(None)
             }
             Poll::Pending => Poll::Pending,
@@ -345,6 +364,59 @@ fn decimal_microusd(value: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn cancellation_recovery_stays_armed_until_finalization_completes() {
+        let pool = PgPool::connect_lazy("postgres://postgres:postgres@localhost/funding_test")
+            .expect("lazy pool configuration is valid");
+        let ticket = CallTicket {
+            ticket_id: "ticket".to_owned(),
+            identity: AttemptIdentity {
+                pending_start_id: "00000000-0000-4000-8000-000000000001".to_owned(),
+                org_id: "org".to_owned(),
+                factory_project_id: "project".to_owned(),
+                work_item_id: "item".to_owned(),
+                work_item_generation: 1,
+                attempt_ordinal: 1,
+                parent: None,
+                lease_owner: "owner".to_owned(),
+                claim_generation: 1,
+            },
+            call_number: 1,
+            provider: "provider".to_owned(),
+            model: "model".to_owned(),
+            scope: "scope".to_owned(),
+            reserved_microusd: 100,
+            actual_microusd: None,
+            status: crate::pg::work_item_funding::CallStatus::Held,
+        };
+        let mut stream = FundedStream::new(
+            Box::pin(futures::stream::empty()),
+            UsageHandle::default(),
+            pool,
+            ticket,
+            None,
+        );
+        stream.finalizing = Some(Box::pin(std::future::pending()));
+        let waker = futures::task::noop_waker();
+        let mut cx = Context::from_waker(&waker);
+        assert!(std::pin::Pin::new(&mut stream).poll_next(&mut cx).is_pending());
+        assert!(stream.ticket.is_some());
+
+        stream.finalizing = Some(Box::pin(async { false }));
+        assert!(matches!(
+            std::pin::Pin::new(&mut stream).poll_next(&mut cx),
+            Poll::Ready(None)
+        ));
+        assert!(stream.ticket.is_some());
+
+        stream.finalizing = Some(Box::pin(async { true }));
+        assert!(matches!(
+            std::pin::Pin::new(&mut stream).poll_next(&mut cx),
+            Poll::Ready(None)
+        ));
+        assert!(stream.ticket.is_none());
+    }
 
     #[test]
     fn charge_ignores_catalog_estimate_and_requires_exact_attribution_and_ticket_bound() {

@@ -1,15 +1,10 @@
 use super::*;
 
 async fn configured_fixture(directory: &tempfile::TempDir) -> ProviderRegistryConfig {
-    let fixture_path = std::path::PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../rust/tools/fixtures/provider-registry.json"
-    ));
-    let mut fixture: Value = serde_json::from_slice(
-        &tokio::fs::read(fixture_path)
-            .await
-            .expect("read provider registry fixture"),
-    )
+    let mut fixture: Value = serde_json::from_str(include_str!(concat!(
+        env!("OUT_DIR"),
+        "/provider-registry-test-fixture.json"
+    )))
     .expect("parse provider registry fixture");
     fixture["processorProviders"]["sample-processor"]["enabled"] = json!(true);
     fixture["toolProviders"]["sample-tools"]["enabled"] = json!(true);

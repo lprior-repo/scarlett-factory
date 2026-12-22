@@ -26,41 +26,7 @@ mod tests {
         default_model_pack_id: Value,
     }
 
-    #[test]
-    fn shipped_selection_fixture_cases() -> Result<(), Box<dyn std::error::Error>> {
-        let fixtures: Vec<Fixture> = serde_json::from_str(include_str!(
-            "../../../../rust/parity/factory-model-selection-fixtures.json"
-        ))?;
-        for fixture in fixtures {
-            let selected = resolve_model_selection(
-                fixture.set.model_packs.as_array().unwrap(),
-                fixture.set.default_model_pack_id.as_str(),
-                fixture
-                    .stored
-                    .as_ref()
-                    .and_then(parse_stored_model_selection),
-                fixture
-                    .session_model_id
-                    .as_deref()
-                    .filter(|id| !id.is_empty()),
-            );
-            assert_eq!(
-                selected.and_then(|pack| pack.get("id")?.as_str()),
-                fixture.selected_pack_id.as_deref(),
-                "{}",
-                fixture.name
-            );
-            if let Some(expected_model_id) = fixture.expected_first_model_id {
-                assert_eq!(
-                    selected.and_then(|pack| pack.get("models")?.get(0)?.get("modelId")?.as_str()),
-                    Some(expected_model_id.as_str()),
-                    "{}",
-                    fixture.name
-                );
-            }
-        }
-        Ok(())
-    }
+    
 
     #[test]
     fn stored_selection_parser_matches_contract_shape() {

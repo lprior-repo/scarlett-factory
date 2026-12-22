@@ -116,7 +116,7 @@ pub async fn summary(
         return Err(FleetError::InvalidState);
     }
     let queue_totals = sqlx::query(&format!(
-        "SELECT COUNT(*) FILTER (WHERE work_state='parked')::bigint AS parked, MIN(first_seen_ms) AS oldest FROM {waiting_table} WHERE expires_at_ms >= $1"
+        "SELECT COUNT(*) FILTER (WHERE work_state='parked')::bigint AS parked, MIN(first_seen_ms) AS oldest FROM {waiting_table} WHERE expires_at_ms > $1"
     ))
     .bind(now_ms)
     .fetch_one(&mut *tx)
@@ -132,7 +132,7 @@ pub async fn summary(
         })
         .transpose()?;
     let waiting_rows = sqlx::query(&format!(
-        "SELECT work_id, owner_id, repo_id, role, model_tier, resource_builds, resource_gpu_slots, resource_memory_bytes::text AS resource_memory_bytes, resource_disk_bytes::text AS resource_disk_bytes, first_seen_ms, work_state FROM {waiting_table} WHERE expires_at_ms >= $1 AND work_state IN ('ready','parked') ORDER BY CASE WHEN $2::text IS NOT NULL AND role > $2 THEN 0 ELSE 1 END, role, first_seen_ms, CASE WHEN $3::text IS NOT NULL AND repo_id > $3 THEN 0 ELSE 1 END, repo_id, work_id LIMIT $4"
+        "SELECT work_id, owner_id, repo_id, role, model_tier, resource_builds, resource_gpu_slots, resource_memory_bytes::text AS resource_memory_bytes, resource_disk_bytes::text AS resource_disk_bytes, first_seen_ms, work_state FROM {waiting_table} WHERE expires_at_ms > $1 AND work_state IN ('ready','parked') ORDER BY CASE WHEN $2::text IS NOT NULL AND role > $2 THEN 0 ELSE 1 END, role, first_seen_ms, CASE WHEN $3::text IS NOT NULL AND repo_id > $3 THEN 0 ELSE 1 END, repo_id, work_id LIMIT $4"
     ))
     .bind(now_ms)
     .bind(&role_cursor)

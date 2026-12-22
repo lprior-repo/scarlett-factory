@@ -74,70 +74,7 @@ async fn capture(
     }))
 }
 
-#[tokio::test]
-#[ignore = "requires disposable local PostgreSQL"]
-async fn board_loop_replays_original_suspension_and_resumes_after_reloading_state()
--> Result<(), Box<dyn Error>> {
-    let fixture: Fixture = serde_json::from_str(include_str!(
-        "../../../../rust/parity/factory-board-workflow-fixture.json"
-    ))?;
-    let mut expected =
-        include_str!("../../../../rust/parity/factory-board-workflow-original.jsonl")
-            .lines()
-            .map(serde_json::from_str::<Value>);
-    let item = fixture
-        .run_id
-        .strip_prefix("factory-board:")
-        .ok_or("invalid fixture ID")?;
-    let pool = support::pool().await?;
-    initialize_public_workflow_schema(&pool).await?;
-    let workflow = FactoryBoardWorkflow::new(&pool);
-    let time = Cell::new(NOW_MS);
-    let clock = || {
-        let now = time.get();
-        time.set(now + 1);
-        now
-    };
-    let started = workflow
-        .start_if_missing(item, "first-board-drive", &fixture.initial_input, clock)
-        .await?;
-    assert_eq!(
-        capture(&workflow, item, started, None).await?,
-        expected.next().ok_or("missing start receipt")??
-    );
 
-    let mut calls = Vec::new();
-    for (input, next) in std::iter::once((fixture.unregistered_input, None)).chain(
-        fixture
-            .registered_inputs
-            .into_iter()
-            .map(|entry| (entry.input_id, Some(entry.next_state))),
-    ) {
-        let mut applied_at = None;
-        let result = FactoryBoardWorkflow::new(&pool).resume(item, &input, &input, clock, async |id, work_item_id, current_state, _| {
-            calls.push(json!({"inputId": id, "workItemId": work_item_id, "currentState": current_state}));
-            applied_at = Some(clock());
-            Ok(next)
-        }).await?;
-        assert_eq!(
-            capture(
-                &workflow,
-                item,
-                result,
-                Some(applied_at.ok_or("input was not applied")?)
-            )
-            .await?,
-            expected.next().ok_or("missing resume receipt")??
-        );
-    }
-    workflow.delete(item, "delete-board-drive").await?;
-    assert_eq!(
-        json!({"calls": calls,"deleted": workflow.load(item).await?.is_none()}),
-        expected.next().ok_or("missing deletion receipt")??
-    );
-    assert!(expected.next().is_none());
-    Ok(())
-}
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL"]

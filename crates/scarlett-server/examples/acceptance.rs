@@ -35,6 +35,8 @@ const TOOLS: [&str; 4] = [
     "factory_publish",
 ];
 
+const INTERRUPT: &str = "interrupt-before-publish";
+
 const CASES: [&str; 8] = [
     "publish",
     "reject-unsigned",
@@ -299,12 +301,22 @@ const REFUSAL_PHASES: [&str; 5] = [
     "execution_ms",
     "closeout_ms",
 ];
+const INTERRUPT_PHASES: [&str; 6] = [
+    "setup_ms",
+    "model_ms",
+    "provider_ms",
+    "intake_ms",
+    "execution_ms",
+    "closeout_ms",
+];
 
 fn phase_names(mode: &str) -> &'static [&'static str] {
     if mode == "publish" {
         &PUBLISH_PHASES
     } else if mode == "reject-inference" {
         &REFUSAL_PHASES
+    } else if mode == INTERRUPT {
+        &INTERRUPT_PHASES
     } else {
         &REJECT_PHASES
     }
@@ -377,6 +389,17 @@ fn evidence(lab: &Path, mode: &str, execution: &str) -> Result<Value> {
         record["model"].as_str().is_some_and(|s| !s.is_empty()),
         "missing model"
     );
+    if mode == INTERRUPT {
+        ensure!(
+            record["terminal"] == "failed"
+                && record["receipt_verified"] == true
+                && record["replayed"] == true
+                && record["conflict_rejected"] == true
+                && record["branch_created"] == false
+                && record["receive_pack"] == false,
+            "incomplete interrupted worker recovery"
+        );
+    }
     for key in ["base", "tree", "commit"] {
         if key == "commit" && mode != "publish" {
             continue;
@@ -396,7 +419,7 @@ fn evidence(lab: &Path, mode: &str, execution: &str) -> Result<Value> {
                 && record["test"] == "adds_pair",
             "incomplete publication"
         );
-    } else {
+    } else if mode != INTERRUPT {
         ensure!(
             record["branch_created"] == false
                 && record["receive_pack"] == false
@@ -433,6 +456,7 @@ fn run(report: &mut Value) -> Result<()> {
     let selected = args.next();
     let modes = match selected.as_ref() {
         None => &CASES[..],
+        Some(case) if case == INTERRUPT => &[INTERRUPT][..],
         Some(case) => {
             let index = CASES
                 .iter()

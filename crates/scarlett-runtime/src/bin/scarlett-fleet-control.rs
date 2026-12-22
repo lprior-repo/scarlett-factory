@@ -432,17 +432,9 @@ fn validate(args: &ControlArgs, confirmation: &str) -> Result<(), &'static str> 
 }
 
 fn validate_schema(schema: &str) -> Result<(), &'static str> {
-    let mut characters = schema.chars();
-    let Some(first) = characters.next() else {
-        return Err("schema must be a PostgreSQL identifier");
-    };
-    if !(first.is_ascii_alphabetic() || first == '_')
-        || !characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
-        || schema.len() > 63
-    {
-        return Err("schema must be a PostgreSQL identifier");
-    }
-    Ok(())
+    scarlett_runtime::fleet_schema::is_valid_schema_identifier(schema)
+        .then_some(())
+        .ok_or("schema must be a PostgreSQL identifier")
 }
 
 #[cfg(test)]

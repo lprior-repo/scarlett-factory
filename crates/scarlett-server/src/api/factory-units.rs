@@ -2,7 +2,7 @@
 
 use rig_reqwest::reqwest;
 use scarlett_core::domain::{
-    disabled_integrations as factory_disabled_integrations, hono_query as factory_hono_query,
+    hono_query as factory_hono_query,
     intake_board_compile as factory_intake_board_compile,
     intake_board_migrations as factory_intake_board_migrations,
     intake_order_compare as factory_intake_order_compare,
@@ -115,6 +115,8 @@ mod factory_decision_list;
 mod factory_decision_query;
 #[path = "factory-decision-retry.rs"]
 mod factory_decision_retry;
+#[path = "factory-manual-run-consent.rs"]
+mod factory_manual_run_consent;
 
 #[path = "factory-dispatch-runtime.rs"]
 mod factory_dispatch_runtime;
@@ -420,6 +422,8 @@ pub(crate) mod factory_model_credential_readiness;
 mod factory_model_credential_reads;
 #[path = "factory-model-credential-write.rs"]
 mod factory_model_credential_write;
+#[path = "factory-model-chat-route.rs"]
+mod factory_model_chat_route;
 #[path = "factory-model-pack-input.rs"]
 mod factory_model_pack_input;
 #[path = "factory-model-preferences.rs"]
@@ -444,6 +448,8 @@ mod factory_oauth_device_openai;
 mod factory_oauth_device_xai;
 #[path = "factory-oauth-random.rs"]
 mod factory_oauth_random;
+#[path = "factory-gitlab-oauth.rs"]
+mod factory_gitlab_oauth;
 #[cfg(test)]
 #[path = "factory-oauth-refresh.rs"]
 mod factory_oauth_refresh;
@@ -562,11 +568,13 @@ use scarlett_runtime::run_start::checkout as factory_turn_checkout;
 mod factory_turn_repository;
 #[path = "factory-web-provider-key.rs"]
 mod factory_web_provider_key;
+#[path = "factory-web-jira-routes.rs"]
+mod factory_web_jira_routes;
 #[path = "factory-web-voice.rs"]
 pub(crate) mod factory_web_voice;
 #[path = "factory-webhooks.rs"]
 mod factory_webhooks;
-pub(crate) use factory_webhooks::run_notifications;
+pub(crate) use factory_webhooks::{run_github_backlog, run_notifications};
 #[path = "factory-work-item-card-update.rs"]
 mod factory_work_item_card_update;
 #[path = "factory-work-item-create-route.rs"]
@@ -718,6 +726,7 @@ pub(crate) use factory_dispatch_runtime::Runtime as DispatchRuntime;
 pub(crate) use factory_intake_registry::preload as preload_boards;
 pub(crate) use factory_integration_readiness::IntegrationReadiness;
 pub(crate) use factory_sandbox_env_input::SecretKey as SandboxEnvKey;
+pub(crate) use factory_gitlab_oauth::load_access_token as load_gitlab_oauth_access_token;
 
 #[path = "factory-builtin-mcp.rs"]
 pub(crate) mod builtin_mcp;

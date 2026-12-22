@@ -340,10 +340,23 @@ async fn rejected_generation_still_advances_after_a_reclaim_by_the_same_worker()
     fixture.seed_binding().await?;
     let now = SystemClock::now_ms();
     let expired = fixture.claim(now).await?;
-    let reclaim_at = now + LEASE_MS + 1;
+    // Eligibility uses PostgreSQL's clock, not the claimant's timestamp.
+    sqlx::query(
+        "UPDATE factory_deferred_decisions SET lease_expires_at = clock_timestamp()
+         WHERE id = $1::uuid AND status = 'leased' AND lease_owner = $2",
+    )
+    .bind(ID)
+    .bind(&expired.lease_owner)
+    .execute(fixture.pool())
+    .await?;
+    let reclaim_at = SystemClock::now_ms();
     let reclaimed = fixture.claim(reclaim_at).await?;
     assert_ne!(expired.lease_owner, reclaimed.lease_owner);
-    next(fixture.dispatch(&expired, reclaim_at).await?);
+    let stale = fixture.dispatch(&expired, reclaim_at).await.unwrap_err();
+    assert!(
+        stale.to_string().contains(&format!("missed the live lease for decision {ID}")),
+        "unexpected stale dispatch failure: {stale}"
+    );
     assert_eq!(fixture.state().await?, ("leased".into(), 0, 2));
     assert!(fixture.children().await?.is_empty());
 

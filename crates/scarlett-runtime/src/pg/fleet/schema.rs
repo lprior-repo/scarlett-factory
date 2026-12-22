@@ -10,7 +10,6 @@ const OBSERVATIONS: &str = "scarlett_fleet_observations";
 const OBSERVATION_RUNS: &str = "scarlett_fleet_observation_runs";
 const HEARTBEATS: &str = "scarlett_fleet_worker_heartbeats";
 const WAITING: &str = "scarlett_fleet_waiting";
-const CURSORS: &str = "scarlett_fleet_cursors";
 const EVENTS: &str = "fleet_metric_events";
 const ROLLUPS: &str = "scarlett_fleet_metric_rollups";
 
@@ -56,7 +55,6 @@ pub async fn ensure_fleet_schema_in(
     let observation_runs = fleet_table(schema, OBSERVATION_RUNS)?;
     let heartbeats = fleet_table(schema, HEARTBEATS)?;
     let waiting = fleet_table(schema, WAITING)?;
-    let cursors = fleet_table(schema, CURSORS)?;
     let events = fleet_table(schema, EVENTS)?;
     let rollups = fleet_table(schema, ROLLUPS)?;
     let mut tx = pool.begin().await?;
@@ -107,9 +105,6 @@ pub async fn ensure_fleet_schema_in(
         .execute(&mut *tx)
         .await?;
     sqlx::query(&format!("CREATE INDEX IF NOT EXISTS scarlett_fleet_waiting_order_idx ON {waiting}(first_seen_ms,role,repo_id,work_id)"))
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(&format!("CREATE TABLE IF NOT EXISTS {cursors} (cursor_key TEXT PRIMARY KEY, cursor_value TEXT NOT NULL, updated_at_ms BIGINT NOT NULL)"))
         .execute(&mut *tx)
         .await?;
     sqlx::query(&format!("CREATE TABLE IF NOT EXISTS {events} (event_id TEXT PRIMARY KEY, reservation_id TEXT NOT NULL, generation BIGINT NOT NULL, kind TEXT NOT NULL, occurred_at_ms BIGINT NOT NULL, model_tier TEXT NOT NULL, owner_id TEXT NOT NULL, worker_id TEXT, outcome TEXT)"))
@@ -167,4 +162,3 @@ pub(crate) fn observations_table(schema: &str) -> Result<String, FleetError> { f
 pub(crate) fn observation_runs_table(schema: &str) -> Result<String, FleetError> { fleet_table(schema, OBSERVATION_RUNS) }
 pub(crate) fn heartbeat_table(schema: &str) -> Result<String, FleetError> { fleet_table(schema, HEARTBEATS) }
 pub(crate) fn waiting_table(schema: &str) -> Result<String, FleetError> { fleet_table(schema, WAITING) }
-pub(crate) fn cursors_table(schema: &str) -> Result<String, FleetError> { fleet_table(schema, CURSORS) }

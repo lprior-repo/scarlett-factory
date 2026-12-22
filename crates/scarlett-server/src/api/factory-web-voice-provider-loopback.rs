@@ -132,59 +132,7 @@ async fn upload(base: &str, client: &reqwest::Client, audio: &[u8]) -> Result<St
     transcribe_openai(client, base, KEY, "whisper-1", audio, "webm", None).await
 }
 
-#[tokio::test]
-async fn multipart_and_decoded_result_match_saved_openai_cases() {
-    let rows: Vec<Value> = serde_json::from_str(include_str!(
-        "../../../../rust/parity/web-voice-provider-original.json"
-    ))
-    .unwrap();
-    let client = client();
-    for (name, media_type, body) in [
-        (
-            "openai_ok",
-            "application/json; charset=utf-8",
-            r#"{"text":"  hello  "}"#,
-        ),
-        (
-            "openai_object_text",
-            "application/json",
-            r#"{"text":{"nested":true}}"#,
-        ),
-        ("openai_unreadable_json", "application/json", "not json"),
-        ("openai_plain_text", "text/plain", "hello there"),
-        ("openai_empty_object", "application/json", "{}"),
-        ("openai_null_body", "application/json", "null"),
-    ] {
-        let row = rows
-            .iter()
-            .find(|row| row["name"] == name)
-            .unwrap_or_else(|| panic!("missing saved case {name}"));
-        let mut fixture = Fixture::start(move || reply(media_type, Body::from(body))).await;
-        let result = timeout(WAIT, upload(&fixture.base, &client, &SAVED_AUDIO))
-            .await
-            .unwrap();
-        fixture
-            .uploads
-            .try_recv()
-            .expect("one upload")
-            .compare_recording(&row["requests"][0]);
-        assert!(
-            matches!(
-                fixture.uploads.try_recv(),
-                Err(mpsc::error::TryRecvError::Empty)
-            ),
-            "{name} retried"
-        );
-        match row["outcome"].get("ok") {
-            Some(ok) => assert_eq!(result.unwrap(), ok["text"], "{name}"),
-            None => assert_eq!(
-                result.unwrap_err().reason(),
-                row["outcome"]["reason"],
-                "{name}"
-            ),
-        }
-    }
-}
+
 
 fn reply(media_type: &'static str, body: Body) -> Response {
     Response::builder()

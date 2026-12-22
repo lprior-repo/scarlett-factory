@@ -27,13 +27,21 @@ async fn mounted_stored_mcp_version_get_returns_updated_persisted_version_only_f
         .await?;
         assert_eq!(status, StatusCode::OK, "{created}");
         assert_eq!(created["id"], id);
+        assert!(created.get("resolvedVersionId").is_none());
         if id == first_id {
-            initial_version_id = Some(
-                created["resolvedVersionId"]
-                    .as_str()
-                    .ok_or("initial create did not expose its persisted version id")?
-                    .to_owned(),
-            );
+            let (status, listed) = send(
+                &router,
+                Method::GET,
+                &format!("/api/stored/mcp-clients/{first_id}/versions"),
+                None,
+            )
+            .await?;
+            assert_eq!(status, StatusCode::OK, "{listed}");
+            initial_version_id = listed["versions"]
+                .as_array()
+                .and_then(|versions| versions.iter().find(|version| version["versionNumber"] == 1))
+                .and_then(|version| version["id"].as_str())
+                .map(str::to_owned);
         }
     }
     let initial_version_id = initial_version_id.ok_or("owner MCP client was not created")?;
@@ -51,9 +59,20 @@ async fn mounted_stored_mcp_version_get_returns_updated_persisted_version_only_f
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{updated}");
-    let version_id = updated["resolvedVersionId"]
-        .as_str()
-        .ok_or("PATCH did not expose its persisted version id")?
+    assert!(updated.get("resolvedVersionId").is_none());
+    let (status, listed) = send(
+        &router,
+        Method::GET,
+        &format!("/api/stored/mcp-clients/{first_id}/versions"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let version_id = listed["versions"]
+        .as_array()
+        .and_then(|versions| versions.iter().find(|version| version["versionNumber"] == 2))
+        .and_then(|version| version["id"].as_str())
+        .ok_or("PATCH did not persist a version 2")?
         .to_owned();
 
     let initial_detail_path = format!("{base}/versions/{initial_version_id}");

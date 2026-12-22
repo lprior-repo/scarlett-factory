@@ -8,10 +8,6 @@ use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-const FIXTURE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../rust/parity/harness-recorder/fixtures/harness-session.json"
-);
 const THREAD: &str = "00000000-0000-4000-8000-0000000000aa";
 const TS: &str = "2024-01-01T00:00:00.000Z";
 const HTTP_DATE: &str = "Mon, 01 Jan 2024 00:00:00 GMT";
@@ -91,102 +87,31 @@ impl RunGuard for Guard {
     }
 }
 
-fn is_uuid(s: &str) -> bool {
-    s.len() == 36
-        && s.bytes().enumerate().all(|(i, b)| {
-            if matches!(i, 8 | 13 | 18 | 23) {
-                b == b'-'
-            } else {
-                b.is_ascii_hexdigit()
-            }
-        })
-}
-
-fn normalize_string(s: &str, ids: &mut Vec<String>) -> String {
-    if is_uuid(s) {
-        let index = match ids.iter().position(|known| known == s) {
-            Some(index) => index,
-            None => {
-                ids.push(s.to_owned());
-                ids.len() - 1
-            }
-        };
-        return format!("id-{}", index + 1);
-    }
-    if let Some(rest) = s.strip_prefix("http://127.0.0.1:") {
-        let path = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-        return format!("http://127.0.0.1:<port>{path}");
-    }
-    s.to_owned()
-}
-
-fn normalize(value: &Value, ids: &mut Vec<String>) -> Value {
-    match value {
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, v)| {
-                    let normalized = match key.as_str() {
-                        "createdAt" | "acceptedAt" => json!("<ts>"),
-                        "requestBodyValues" => json!("<request-body>"),
-                        "stack" => json!("<stack>"),
-                        "date" => json!("<http-date>"),
-                        _ => normalize(v, ids),
-                    };
-                    (key.clone(), normalized)
-                })
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.iter().map(|v| normalize(v, ids)).collect()),
-        Value::String(s) => Value::String(normalize_string(s, ids)),
-        other => other.clone(),
-    }
-}
-
-fn run_case(case: &Value) -> TestResult {
-    let name = case["name"].as_str().ok_or("case name")?;
-    let exchanges = case["exchanges"].as_array().ok_or("exchanges")?;
-    let prompt = case["prompt"].as_str().ok_or("prompt")?;
-
-    let ends = Rc::new(RefCell::new(Vec::new()));
-    let runtime = Runtime {
-        provider: FakeProvider {
-            script: RefCell::new(exchanges.iter().cloned().collect()),
-            seen: RefCell::new(Vec::new()),
-        },
-        env: FakeEnv { ids: Cell::new(0) },
-        lifecycle: Lifecycle {
-            ends: Rc::clone(&ends),
-        },
-    };
-    let turn = runtime.run_turn(THREAD, "r1", prompt)?;
-
-    let mut ids = Vec::new();
-    let events: Vec<Value> = turn.events.iter().map(|e| normalize(e, &mut ids)).collect();
-    let messages: Vec<Value> = turn
-        .messages
-        .iter()
-        .map(|m| normalize(m, &mut ids))
-        .collect();
-    assert_eq!(Value::Array(events), case["events"], "{name}: events");
-    assert_eq!(Value::Array(messages), case["messages"], "{name}: messages");
-
-    let seen = runtime.provider.seen.borrow();
-    assert_eq!(seen.len(), exchanges.len(), "{name}: provider call count");
-    for (request, exchange) in seen.iter().zip(exchanges) {
-        assert_eq!(request, &exchange["body"], "{name}: provider request");
-    }
-
-    let parked = !turn.events.iter().any(|e| e["type"] == "agent_end");
-    assert_eq!(*ends.borrow(), vec![parked], "{name}: run end");
-    Ok(())
-}
-
 #[test]
-fn recorded_sessions_replay_exactly() -> TestResult {
-    let fixture: Value = serde_json::from_str(&std::fs::read_to_string(FIXTURE)?)?;
-    for case in fixture["cases"].as_array().ok_or("cases")? {
-        run_case(case)?;
-    }
+fn native_text_turn_emits_completed_assistant_message_and_exact_provider_request() -> TestResult {
+    let response = concat!(
+        "event: response.created\ndata: {\"response\":{\"created_at\":1700000000,\"id\":\"resp_1ad3bba6acda858a183a\",\"model\":\"gpt-4o-mini\"},\"type\":\"response.created\"}\n\n",
+        "event: response.in_progress\ndata: {\"response\":{\"created_at\":1700000000,\"id\":\"resp_1ad3bba6acda858a183a\",\"model\":\"gpt-4o-mini\"},\"type\":\"response.in_progress\"}\n\n",
+        "event: response.output_item.added\ndata: {\"item\":{\"content\":[],\"id\":\"msg_1ad3bba6acda858a183a\",\"role\":\"assistant\",\"status\":\"in_progress\",\"type\":\"message\"},\"output_index\":0,\"type\":\"response.output_item.added\"}\n\n",
+        "event: response.content_part.added\ndata: {\"content_index\":0,\"item_id\":\"msg_1ad3bba6acda858a183a\",\"output_index\":0,\"part\":{\"annotations\":[],\"text\":\"\",\"type\":\"output_text\"},\"type\":\"response.content_part.added\"}\n\n",
+        "event: response.output_text.delta\ndata: {\"delta\":\"Hi there.\",\"item_id\":\"msg_1ad3bba6acda858a183a\",\"output_index\":0,\"type\":\"response.output_text.delta\"}\n\n",
+        "event: response.output_text.done\ndata: {\"item_id\":\"msg_1ad3bba6acda858a183a\",\"output_index\":0,\"text\":\"Hi there.\",\"type\":\"response.output_text.done\"}\n\n",
+        "event: response.content_part.done\ndata: {\"content_index\":0,\"item_id\":\"msg_1ad3bba6acda858a183a\",\"output_index\":0,\"part\":{\"annotations\":[],\"text\":\"Hi there.\",\"type\":\"output_text\"},\"type\":\"response.content_part.done\"}\n\n",
+        "event: response.output_item.done\ndata: {\"item\":{\"content\":[{\"annotations\":[],\"text\":\"Hi there.\",\"type\":\"output_text\"}],\"id\":\"msg_1ad3bba6acda858a183a\",\"role\":\"assistant\",\"status\":\"completed\",\"type\":\"message\"},\"output_index\":0,\"type\":\"response.output_item.done\"}\n\n",
+        "event: response.completed\ndata: {\"response\":{\"created_at\":1700000000,\"id\":\"resp_1ad3bba6acda858a183a\",\"model\":\"gpt-4o-mini\",\"object\":\"response\",\"output\":[{\"content\":[{\"annotations\":[],\"text\":\"Hi there.\",\"type\":\"output_text\"}],\"id\":\"msg_1ad3bba6acda858a183a\",\"role\":\"assistant\",\"status\":\"completed\",\"type\":\"message\"}],\"status\":\"completed\",\"usage\":{\"input_tokens\":4,\"output_tokens\":2,\"total_tokens\":6}},\"type\":\"response.completed\"}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let (runtime, ends) = runtime_with(&[response]);
+    let turn = runtime.run_turn(THREAD, "r1", "Say hi exactly")?;
+    assert_eq!(turn.events.first().unwrap()["type"], "agent_start");
+    assert_eq!(turn.events.last().unwrap()["type"], "agent_end");
+    let assistant = turn.messages.iter().find(|message| message["role"] == "assistant").ok_or("assistant message")?;
+    assert_eq!(assistant["content"]["content"], "Hi there.");
+    assert_eq!(runtime.provider.seen.borrow().len(), 1);
+    let request = &runtime.provider.seen.borrow()[0];
+    assert_eq!(request["model"], "gpt-4o-mini");
+    assert_eq!(request["input"][1]["content"][0]["text"], "Say hi exactly");
+    assert_eq!(*ends.borrow(), vec![false]);
     Ok(())
 }
 

@@ -56,6 +56,9 @@ async fn seed_result(
 #[tokio::test]
 async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state() -> TestResult {
     let fx = fixture().await?;
+    crate::units::factory_scarlett_api_datasets::ensure_schema(&fx.pool)
+        .await
+        .map_err(|error| -> Box<dyn std::error::Error> { error })?;
     let router = router_for(&fx).await?;
     seed_dataset(&fx.pool, "dataset-experiments").await?;
     seed_dataset(&fx.pool, "other-dataset-experiments").await?;
@@ -143,6 +146,18 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
             .iter()
             .all(|entry| { entry["datasetId"] == json!("dataset-experiments") })
     );
+    let (status, empty_dataset_page) = send(
+        &router,
+        Method::GET,
+        "/api/datasets/dataset-experiments/experiments?page=0&perPage=0",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty_dataset_page["pagination"]["perPage"], json!(0));
+    assert_eq!(empty_dataset_page["pagination"]["total"], json!(2));
+    assert_eq!(empty_dataset_page["pagination"]["hasMore"], json!(true));
+    assert_eq!(empty_dataset_page["experiments"], json!([]));
 
     let (status, all_experiments) = send(
         &router,
@@ -169,6 +184,18 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
             "exp-delete"
         ]
     );
+    let (status, empty_global_page) = send(
+        &router,
+        Method::GET,
+        "/api/experiments?page=0&perPage=0",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty_global_page["pagination"]["perPage"], json!(0));
+    assert_eq!(empty_global_page["pagination"]["total"], json!(4));
+    assert_eq!(empty_global_page["pagination"]["hasMore"], json!(true));
+    assert_eq!(empty_global_page["experiments"], json!([]));
     let unattached = all_rows
         .iter()
         .find(|entry| entry["id"] == json!("exp-unattached"))
@@ -217,7 +244,8 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
     assert_eq!(detail["name"], json!("Delete target"));
     assert_eq!(detail["description"], json!("description for exp-delete"));
     assert_eq!(detail["metadata"], json!({"source":"mounted-route-test"}));
-    assert_eq!(detail["projectId"], json!("project-a"));
+    assert!(detail.get("projectId").is_none());
+    assert!(detail.get("organizationId").is_none());
 
     let (status, review_summary) = send(
         &router,

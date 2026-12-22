@@ -10,7 +10,7 @@ use serde_json::Value;
 
 #[test]
 fn repository_directory_names_match_original() -> TestResult {
-    let fixture = fixture("workdir.json")?;
+    let fixture = fixture("workdir.yaml")?;
     for case in array(&fixture["repoDirCases"])? {
         let input = str_of(case, "input")?;
         assert_eq!(
@@ -24,7 +24,7 @@ fn repository_directory_names_match_original() -> TestResult {
 
 #[test]
 fn sanitize_segment_matches_original() -> TestResult {
-    let fixture = fixture("workdir.json")?;
+    let fixture = fixture("workdir.yaml")?;
     for case in array(&fixture["sanitizeCases"])? {
         let input = str_of(case, "input")?;
         assert_eq!(
@@ -38,7 +38,7 @@ fn sanitize_segment_matches_original() -> TestResult {
 
 #[test]
 fn repo_dir_under_matches_original() -> TestResult {
-    let fixture = fixture("workdir.json")?;
+    let fixture = fixture("workdir.yaml")?;
     for case in array(&fixture["repoDirUnder"])? {
         let parent = str_of(case, "parent")?;
         let repo = str_of(case, "repo")?;
@@ -53,7 +53,7 @@ fn repo_dir_under_matches_original() -> TestResult {
 
 #[test]
 fn contained_workdirs_match_original_paths_and_refusals() -> TestResult {
-    let fixture = fixture("workdir.json")?;
+    let fixture = fixture("workdir.yaml")?;
     for case in array(&fixture["containedCases"])? {
         let root = str_of(case, "root")?;
         let segments = strings(&case["segments"])?;
@@ -76,7 +76,7 @@ fn contained_workdirs_match_original_paths_and_refusals() -> TestResult {
 
 #[test]
 fn derived_workdirs_match_original_per_provider() -> TestResult {
-    let fixture = fixture("workdir.json")?;
+    let fixture = fixture("workdir.yaml")?;
     for case in array(&fixture["deriveCases"])? {
         let sandbox = &case["sandbox"];
         let provider = str_of(sandbox, "provider")?;

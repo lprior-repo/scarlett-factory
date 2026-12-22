@@ -123,6 +123,8 @@ async fn shutdown_aborts_a_blocked_handler_and_releases_its_owned_slot() {
                 available_at_ms: now,
                 lease_owner: Some("owner-a:1:1:00000000-0000-4000-8000-000000000001".to_owned()),
                 lease_expires_at_ms: Some(now + super::LEASE_MS),
+                failure_code: None,
+                last_error: None,
                 created_at_ms: now,
                 updated_at_ms: now,
             }],
@@ -272,6 +274,8 @@ async fn stopped_handler_releases_its_owned_slot() {
                     "worker:pool:1:1:00000000-0000-4000-8000-000000000001".to_owned(),
                 ),
                 lease_expires_at_ms: Some(now + super::LEASE_MS),
+                failure_code: None,
+                last_error: None,
                 created_at_ms: now,
                 updated_at_ms: now,
             }],
@@ -354,7 +358,13 @@ async fn pending_queue_heartbeat_extends_stored_expiry_and_blocks_reclaim_until_
         Some(original.claim_generation)
     );
     assert_eq!(u64::try_from(stored_generation)?, original.claim_generation);
-    assert_eq!(initial_expiry, now + LEASE_MS);
+    let database_now_ms = sqlx::query_scalar::<_, i64>(
+        "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint",
+    )
+    .fetch_one(&pool)
+    .await?;
+    assert!(initial_expiry >= database_now_ms);
+    assert!(initial_expiry <= database_now_ms + LEASE_MS);
 
     let dispatcher = Dispatcher::new(WORKER, pool.clone());
     let ledger = dispatcher.ledger();
@@ -391,9 +401,17 @@ async fn pending_queue_heartbeat_extends_stored_expiry_and_blocks_reclaim_until_
     .await
     .map_err(|_| "pending handler never extended the persisted lease expiry")??;
 
+    let database_now_ms = sqlx::query_scalar::<_, i64>(
+        "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint",
+    )
+    .fetch_one(&pool)
+    .await?;
+    if database_now_ms >= initial_expiry {
+        return Err("the pending lease expired before its heartbeat renewal".into());
+    }
     assert!(
-        claim("owner-b", initial_expiry).await?.is_empty(),
-        "another worker must not reclaim at the original expiry"
+        claim("owner-b", database_now_ms).await?.is_empty(),
+        "another worker must not reclaim while the database-clock lease is live"
     );
     assert!(!handler.dropped.load(Ordering::SeqCst));
     assert_eq!(
@@ -410,11 +428,40 @@ async fn pending_queue_heartbeat_extends_stored_expiry_and_blocks_reclaim_until_
     assert_eq!(owner, first_owner);
     assert_eq!(renewed_generation, stored_generation);
     assert!(renewed_expiry > initial_expiry);
+    let database_now_ms = sqlx::query_scalar::<_, i64>(
+        "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint",
+    )
+    .fetch_one(&pool)
+    .await?;
+    if database_now_ms >= renewed_expiry {
+        return Err("the renewed pending lease expired before reclaim verification".into());
+    }
     assert!(
-        claim("owner-b", renewed_expiry - 1).await?.is_empty(),
-        "the row must remain unavailable right up to the renewed expiry"
+        claim("owner-b", database_now_ms).await?.is_empty(),
+        "another worker must not reclaim while the renewed database-clock lease is live"
     );
-    let reclaimed = claim(WORKER, renewed_expiry).await?;
+    timeout(Duration::from_millis(LEASE_MS.unsigned_abs() * 2), async {
+        loop {
+            let expired = sqlx::query_scalar::<_, bool>(
+                "SELECT lease_expires_at <= clock_timestamp()
+                 FROM factory_pending_starts WHERE id = $1::uuid",
+            )
+            .bind(ID)
+            .fetch_one(&pool)
+            .await?;
+            if expired {
+                break Ok::<_, sqlx::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await??;
+    let database_now_ms = sqlx::query_scalar::<_, i64>(
+        "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint",
+    )
+    .fetch_one(&pool)
+    .await?;
+    let reclaimed = claim(WORKER, database_now_ms + 2).await?;
     let [row] = reclaimed.as_slice() else {
         return Err(
             "the same logical owner should reclaim the pending start at its renewed expiry".into(),
@@ -460,6 +507,7 @@ async fn pending_start_fixture(url: &str, id: &str) -> Result<PgPool, sqlx::Erro
             binding_id text NOT NULL, kickoff_key text NOT NULL, message text,
             status text NOT NULL, attempts integer NOT NULL, claim_generation bigint NOT NULL DEFAULT 0,
             available_at timestamptz NOT NULL, lease_owner text, lease_expires_at timestamptz,
+            failure_code text, last_error text,
             created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL
         )",
     )
@@ -997,20 +1045,57 @@ async fn ready_batch_does_not_starve_pending_lease_renewal()
         !handler.blocked_dropped.load(Ordering::SeqCst),
         "the leased handler must remain owned while the ready backlog is processed"
     );
-    let progress = timeout(Duration::from_secs(30), async {
+    let sent_at_renewal = timeout(Duration::from_millis(LEASE_MS as u64), async {
         loop {
             tokio::select! {
-                report = &mut serve => return Err(format!("serve exited before the ready batch completed: {report:?}").into()),
-                _ = tokio::time::sleep(Duration::from_millis(20)) => {}
+                report = &mut serve => {
+                    return Err(
+                        format!("serve exited before the blocked lease renewed: {report:?}")
+                            .into(),
+                    );
+                }
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            }
+            let (owner, expiry, renewed_generation) =
+                stored_pending_lease(&pool, BLOCKED_ID).await?;
+            if owner != original_owner || renewed_generation != generation {
+                return Err("the blocked task's lease was reclaimed instead of renewed".into());
             }
             let sent = sent_pending_start_count(&pool, &ready_ids).await?;
-            let (owner, expiry, renewed_generation) = stored_pending_lease(&pool, BLOCKED_ID).await?;
-            if usize::try_from(sent)? == READY_COUNT && owner == original_owner &&
-                renewed_generation == generation && expiry > original_expiry {
+            if usize::try_from(sent)? == READY_COUNT {
+                return Err("the ready batch drained before the blocked lease renewed".into());
+            }
+            if expiry > original_expiry {
                 break Ok::<i64, Box<dyn std::error::Error + Send + Sync>>(sent);
             }
         }
-    }).await??;
+    })
+    .await??;
+    assert!(sent_at_renewal < i64::try_from(READY_COUNT)?);
+
+    let progress = timeout(Duration::from_millis(LEASE_MS.unsigned_abs() * 2), async {
+        loop {
+            tokio::select! {
+                report = &mut serve => {
+                    return Err(
+                        format!("serve exited before the ready batch completed: {report:?}")
+                            .into(),
+                    );
+                }
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            }
+            let (owner, expiry, renewed_generation) =
+                stored_pending_lease(&pool, BLOCKED_ID).await?;
+            if owner != original_owner || renewed_generation != generation {
+                return Err("the blocked task's lease was reclaimed instead of renewed".into());
+            }
+            let sent = sent_pending_start_count(&pool, &ready_ids).await?;
+            if usize::try_from(sent)? == READY_COUNT && expiry > original_expiry {
+                break Ok::<i64, Box<dyn std::error::Error + Send + Sync>>(sent);
+            }
+        }
+    })
+    .await??;
 
     shutdown_tx.send(true)?;
     let report = timeout(Duration::from_secs(2), &mut serve).await?;

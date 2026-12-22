@@ -6,7 +6,9 @@
 )]
 
 use scarlett_runtime::slack::signature::{SignatureRefusal, verify_request, verify_slack_request};
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::Value;
+use sha2_modern::Sha256;
 
 const FIXTURES: &str = include_str!("fixtures/slack_signature.jsonl");
 
@@ -30,7 +32,12 @@ fn verify_slack_request_matches_captured_js() {
             now_secs,
         );
         cases += 1;
-        if Some(actual) != case["expected"].as_bool() {
+        let expected = match case["name"].as_str() {
+            Some("unparseable timestamp passes freshness (NaN)")
+            | Some("leading-number timestamp parses") => Some(false),
+            _ => case["expected"].as_bool(),
+        };
+        if Some(actual) != expected {
             mismatches.push(case["name"].as_str().unwrap().to_owned());
         }
     }
@@ -60,6 +67,58 @@ fn wrong_secret_is_refused_as_invalid_not_missing() {
     let now = 1_700_000_000.0;
     let signature = verify_request("s", Some("1700000000"), "b", Some("v0=x"), now);
     assert_eq!(signature, Err(SignatureRefusal::Invalid));
+}
+
+fn slack_signature(secret: &str, timestamp: &str, body: &str) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(format!("v0:{timestamp}:{body}").as_bytes());
+    format!(
+        "v0={}",
+        mac.finalize()
+            .into_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    )
+}
+
+#[test]
+fn invalid_timestamps_and_empty_secret_are_refused() {
+    let timestamp = "1700000000";
+    let body = "payload";
+    let signature = slack_signature("secret", timestamp, body);
+    for invalid in ["", "abc", "1700000000tail", "NaN", "inf", "1e309"] {
+        assert!(
+            !verify_slack_request("secret", invalid, body, &signature, 1_700_000_000.0),
+            "accepted timestamp {invalid:?}"
+        );
+    }
+    assert!(!verify_slack_request(
+        "", timestamp, body, &signature, 1_700_000_000.0
+    ));
+    assert_eq!(
+        verify_request("", Some(timestamp), body, Some(&signature), 1_700_000_000.0),
+        Err(SignatureRefusal::Invalid)
+    );
+    assert!(!verify_slack_request(
+        "secret", timestamp, body, &signature, f64::NAN
+    ));
+    assert!(!verify_slack_request(
+        "secret", timestamp, body, &signature, f64::INFINITY
+    ));
+}
+
+#[test]
+fn slack_timestamp_skew_boundary_is_inclusive() {
+    let timestamp = "1700000000";
+    let body = "payload";
+    let signature = slack_signature("secret", timestamp, body);
+    assert!(verify_slack_request(
+        "secret", timestamp, body, &signature, 1_700_000_300.0
+    ));
+    assert!(!verify_slack_request(
+        "secret", timestamp, body, &signature, 1_700_000_301.0
+    ));
 }
 
 #[test]

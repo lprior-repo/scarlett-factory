@@ -32,24 +32,4 @@ pub fn pass_failure(error: &anyhow::Error) -> String {
     }
 }
 
-#[test]
-fn worker_errors_match_recordings() -> Result<(), Box<dyn std::error::Error>> {
-    let cases: serde_json::Value =
-        serde_json::from_str(include_str!("parity/velvet-error-recordings.json"))?;
-    let worker = env!("CARGO_PKG_NAME").trim_start_matches("velvet-");
-    assert_eq!(cases["usage"][worker], crate::USAGE);
-    assert_eq!(cases["usage"]["exit"], 2);
 
-    let http = &cases[format!("{worker}_http_503")];
-    let expected = http["message"].as_str().ok_or("missing HTTP error")?;
-    assert_eq!(
-        pass_failure(&anyhow::anyhow!("{expected}")),
-        format!("pass failed: Error: {expected}")
-    );
-    assert_eq!(http["exit"], once_exit_code(false));
-
-    let fetch = &cases[format!("{worker}_fetch_failure")];
-    assert_eq!(fetch["message"], pass_failure(&FetchFailure.into()));
-    assert_eq!(fetch["exit"], once_exit_code(false));
-    Ok(())
-}

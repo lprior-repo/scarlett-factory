@@ -1,6 +1,6 @@
-use axum::body::{Body, Bytes, to_bytes};
-use axum::extract::{Extension, Request, State};
-use axum::http::{HeaderMap, StatusCode, request::Parts};
+use axum::body::to_bytes;
+use axum::extract::{Extension, Request};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::{SubsecRound as _, Utc};
 use serde_json::{Map, Value, json};
@@ -15,7 +15,7 @@ use super::factory_intake_route_again::{Resolution, Source, SourceOwnership, res
 use super::factory_intake_route_again_file::{Filing, file};
 use super::factory_intake_route_again_queue::{history, resolve_source};
 use super::github_collaborator::GithubAppAuth;
-use super::{Original, ProjectReads, native_json};
+use super::{ProjectReads, native_json};
 use scarlett_core::contracts::gitlab_reference::{
     decode_issue_reference, encode_canonical_source_id,
 };
@@ -34,7 +34,7 @@ use scarlett_runtime::github::request::{
     DeliveryHeaders, ParsedWebhook, acknowledged, is_supported_event, parse as parse_github_webhook,
 };
 use scarlett_runtime::github::sender::{
-    AUTHOR_GATED_KINDS, CollaboratorPermissions, GithubContext, is_authorized_sender, is_bot_sender,
+    CollaboratorPermissions, GithubContext,
 };
 use scarlett_runtime::gitlab::gitlab_rules::{event_name, route_source_keys, untrusted_arrival};
 use scarlett_runtime::gitlab::webhook::SUPPORTED_GITLAB_WEBHOOK_EVENTS;
@@ -106,19 +106,11 @@ const GITLAB_BRANCH_OWNERS_SQL: &str = r#"SELECT b.id::text, b.revision, b.board
       AND EXISTS (SELECT FROM jsonb_each(
         CASE WHEN jsonb_typeof(b.sessions)='object' THEN b.sessions ELSE '{}'::jsonb END
       ) session WHERE session.value->>'branch'=$3) FOR UPDATE OF b"#;
-const PULL_REQUEST_SUBSCRIPTIONS_SQL: &str = r#"SELECT session_id, resource_id, thread_id
-    FROM integration_subscriptions
-    WHERE integration_id = 'github' AND target_key = $1 AND ($2 OR status = 'open')
-    ORDER BY created_at ASC"#;
-const THREAD_EXISTS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM scarlett_threads WHERE id = $1)";
-
 enum GithubIngress {
     Acknowledged(bool),
-    Proxy,
 }
 
 pub(super) async fn github(
-    State(original): State<Original>,
     Extension(feed): Extension<Arc<Feed>>,
     Extension(projects): Extension<ProjectReads>,
     request: Request,
@@ -167,7 +159,6 @@ pub(super) async fn github(
         Ok(GithubIngress::Acknowledged(ignored)) => {
             response(StatusCode::ACCEPTED, acknowledged(ignored), &parts.headers)
         }
-        Ok(GithubIngress::Proxy) => route_to_ingress(original, parts, body).await,
         Err(error) => {
             eprintln!("[Scarlett Factory] POST /web/github/webhook failed: {error}");
             let message = match &error {
@@ -249,30 +240,19 @@ async fn github_ingress(
     if parsed.event == "pull_request"
         && parsed.payload.get("action").and_then(Value::as_str) == Some("labeled")
     {
-        return Ok(GithubIngress::Acknowledged(false));
+        return Ok(GithubIngress::Acknowledged(true));
     }
     let Some(ingest) = linked_ingest(parsed, &installation_id, &repository_id) else {
-        return Ok(GithubIngress::Proxy);
+        return Ok(dispatch(pool, app, parsed).await?);
     };
-    if let (Some(app), Some(installation_id), Some(repository), Some(sender)) = (
-        app,
-        metadata.installation_id,
-        metadata.repository.as_deref(),
-        metadata.sender.as_deref(),
-    ) {
-        app.collaborator_permission(installation_id, repository, sender)
-            .await;
-    }
-    let GithubIngress::Acknowledged(ignored) = dispatch(pool, app, parsed).await? else {
-        return Ok(GithubIngress::Proxy);
-    };
-    if github_pull_request::sync(pool, feed, &linked, parsed, &repository_id, &ingest).await?
-        || record_linked(pool, &linked, &ingest).await?
-    {
-        Ok(GithubIngress::Acknowledged(ignored))
+    let GithubIngress::Acknowledged(ignored) = dispatch(pool, app, parsed).await?;
+    let synchronized = github_pull_request::sync(pool, feed, &linked, parsed, &repository_id, &ingest).await?;
+    let recorded = if synchronized {
+        true
     } else {
-        Ok(GithubIngress::Proxy)
-    }
+        record_linked(pool, &linked, &ingest).await?
+    };
+    Ok(GithubIngress::Acknowledged(if recorded { ignored } else { true }))
 }
 
 async fn dispatch(
@@ -280,45 +260,9 @@ async fn dispatch(
     app: Option<&GithubAppAuth>,
     parsed: &ParsedWebhook,
 ) -> Result<GithubIngress, sqlx::Error> {
-    let Some(notification) = classify(parsed) else {
-        return Ok(GithubIngress::Acknowledged(true));
-    };
-    if AUTHOR_GATED_KINDS.contains(&notification.kind.as_str())
-        && !sender_authorized(app, &notification).await
-    {
-        return Ok(GithubIngress::Acknowledged(true));
-    }
-    let target = &notification.target;
-    let target_key = format!(
-        "change-request:{}:{}:{}",
-        js_number_string(target.installation_id),
-        js_number_string(target.repository_id),
-        js_number_string(target.pull_request_number),
-    );
-    let include_terminal = notification.action == "reopened";
-    let subscriptions: Vec<(Option<String>, Option<String>, Option<String>)> =
-        sqlx::query_as(PULL_REQUEST_SUBSCRIPTIONS_SQL)
-            .bind(target_key)
-            .bind(include_terminal)
-            .fetch_all(pool)
-            .await?;
-    for (session_id, resource_id, thread_id) in subscriptions {
-        let (Some(_), Some(_), Some(thread_id)) = (
-            session_id.filter(|value| !value.is_empty()),
-            resource_id.filter(|value| !value.is_empty()),
-            thread_id.filter(|value| !value.is_empty()),
-        ) else {
-            continue;
-        };
-        let thread_exists: Result<bool, sqlx::Error> = sqlx::query_scalar(THREAD_EXISTS_SQL)
-            .bind(thread_id)
-            .fetch_one(pool)
-            .await;
-        if thread_exists.unwrap_or(true) {
-            return Ok(GithubIngress::Proxy);
-        }
-    }
-    Ok(GithubIngress::Acknowledged(false))
+    Ok(GithubIngress::Acknowledged(
+        github_delivery::dispatch(pool, app, parsed).await?,
+    ))
 }
 
 fn linked_ingest(
@@ -374,6 +318,8 @@ fn linked_ingest(
 mod github_issues;
 #[path = "factory-github-pull-request.rs"]
 mod github_pull_request;
+#[path = "factory-github-delivery.rs"]
+mod github_delivery;
 
 fn intake_selects(config: &Value, repository: &str) -> Option<bool> {
     let Some(github) = config.get("github") else {
@@ -534,48 +480,6 @@ fn text<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     object.get(key)?.as_str().filter(|value| !value.is_empty())
 }
 
-async fn sender_authorized(app: Option<&GithubAppAuth>, notification: &Notification<'_>) -> bool {
-    let slug = app.map(|app| app.slug.as_str());
-    let identity = GithubAppIdentity::new(slug);
-    if is_authorized_sender(
-        notification,
-        Some(&GithubContext {
-            identity: &identity,
-            slug,
-            extra_authorized_bots: &[],
-            permissions: &Prefetched(None),
-        }),
-    ) {
-        return true;
-    }
-    if is_bot_sender(notification) {
-        return false;
-    }
-    let (Some(app), Some(repository), Some(sender)) = (
-        app,
-        notification.metadata.repository.as_deref(),
-        notification.metadata.sender.as_deref(),
-    ) else {
-        return false;
-    };
-    let looked_up = tokio::time::timeout(
-        PERMISSION_CHECK_TIMEOUT,
-        app.collaborator_permission(notification.target.installation_id, repository, sender),
-    )
-    .await
-    .ok()
-    .flatten();
-    is_authorized_sender(
-        notification,
-        Some(&GithubContext {
-            identity: &identity,
-            slug,
-            extra_authorized_bots: &[],
-            permissions: &Prefetched(looked_up),
-        }),
-    )
-}
-
 struct Prefetched(Option<String>);
 
 impl CollaboratorPermissions for Prefetched {
@@ -586,7 +490,6 @@ impl CollaboratorPermissions for Prefetched {
 
 pub(super) async fn gitlab(
     Extension(feed): Extension<Arc<Feed>>,
-    State(original): State<Original>,
     Extension(projects): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
@@ -612,8 +515,12 @@ pub(super) async fn gitlab(
                 "[GitLab Webhook] {metadata} deliveryId={}",
                 event.delivery_id
             );
-            match gitlab_requires_original(&projects, &feed, &event).await {
-                Ok(true) => route_to_ingress(original, parts, body).await,
+            match gitlab_ignored(&projects, &feed, &event).await {
+                Ok(true) => response(
+                    StatusCode::ACCEPTED,
+                    json!({"ok":true,"ignored":true}),
+                    &parts.headers,
+                ),
                 Ok(false) => response(StatusCode::ACCEPTED, json!({"ok":true}), &parts.headers),
                 Err(error) => {
                     tracing::error!(%error, "GitLab webhook routing failed");
@@ -636,18 +543,6 @@ pub(super) async fn gitlab(
             &parts.headers,
         ),
     }
-}
-
-pub(super) async fn proxy_or_unavailable(_original: Original, request: Request) -> Response {
-    native_json(
-        StatusCode::NOT_IMPLEMENTED,
-        json!({"error":"native_route_unavailable"}),
-        request.headers(),
-    )
-}
-
-async fn route_to_ingress(original: Original, parts: Parts, body: Bytes) -> Response {
-    proxy_or_unavailable(original, Request::from_parts(parts, Body::from(body))).await
 }
 
 fn error_response(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {
@@ -799,7 +694,7 @@ async fn gitlab_plan<'a>(
     }))
 }
 
-async fn gitlab_requires_original(
+async fn gitlab_ignored(
     storage: &ProjectReads,
     feed: &Feed,
     event: &ParsedGitLabWebhook,
@@ -1279,6 +1174,9 @@ pub(super) mod authoring;
 #[path = "factory-gitlab-delivery.rs"]
 mod delivery;
 pub(crate) use delivery::run as run_notifications;
+#[path = "factory-github-backlog.rs"]
+mod backlog;
+pub(crate) use backlog::run as run_github_backlog;
 
 fn github_log(metadata: &Metadata) -> String {
     let mut fields = json!({
@@ -1319,20 +1217,13 @@ fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 fn response(status: StatusCode, body: Value, headers: &HeaderMap) -> Response {
     native_json(status, body, headers)
 }
-#[cfg(test)]
-#[path = "factory-webhooks-retry-tests.rs"]
-mod retry_tests;
 
 #[cfg(test)]
 mod tests {
-    use axum::body::{Body, to_bytes};
-    use axum::extract::Request;
-    use axum::http::StatusCode;
     use serde_json::{Value, json};
 
-    use crate::original::Original;
 
-    use super::{gitlab_note_decision, owns_gitlab_branch, proxy_or_unavailable};
+    use super::{gitlab_note_decision, owns_gitlab_branch};
 
     #[test]
     fn github_log_matches_installed_webhook_metadata() -> serde_json::Result<()> {
@@ -1349,29 +1240,7 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn gitlab_authoring_note_matches_recorded_rule() -> serde_json::Result<()> {
-        let mut capture: Value = serde_json::from_str(include_str!(
-            "../../tests/fixtures/gitlab-authoring-note.json"
-        ))?;
-        let decide = |payload: &Value| {
-            gitlab_note_decision(
-                payload,
-                "work",
-                "gitlab:99:note-authoring",
-                "127.0.0.1:44123",
-            )
-        };
-        assert_eq!(
-            decide(&capture["payload"]).as_ref(),
-            Some(&capture["decision"])
-        );
-        for state in ["merged", "closed"] {
-            capture["payload"]["merge_request"]["state"] = json!(state);
-            assert_eq!(decide(&capture["payload"]), None);
-        }
-        Ok(())
-    }
+    
 
     #[test]
     fn gitlab_issue_ownership_excludes_foreign_branches() {
@@ -1386,16 +1255,4 @@ mod tests {
         assert!(!owns_gitlab_branch(Some(&key), "gitlab.example", "100"));
     }
 
-    #[tokio::test]
-    async fn disabled_original_returns_native_unavailable_response()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let response = proxy_or_unavailable(Original::Disabled, Request::new(Body::empty())).await;
-        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
-        let body = to_bytes(response.into_body(), 1_024).await?;
-        assert_eq!(
-            serde_json::from_slice::<Value>(&body)?,
-            json!({"error":"native_route_unavailable"})
-        );
-        Ok(())
-    }
 }

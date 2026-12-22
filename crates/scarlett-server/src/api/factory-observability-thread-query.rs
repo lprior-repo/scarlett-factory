@@ -11,7 +11,7 @@ const MAX_LEGACY: u64 = 1000;
 const MAX_CURSOR: usize = 8192;
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 const STATEMENT_TIMEOUT_SQL: &str = "SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::int, 0), 4000), 4000)::text, true) FROM pg_settings WHERE name = 'statement_timeout'";
-static ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+static ADMISSION: &tokio::sync::Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
 
 #[cfg(test)]
 #[path = "factory-observability-thread-query-tests.rs"]
@@ -95,20 +95,20 @@ pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
     local: bool,
-) -> Result<(StatusCode, Value), String> {
+) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, String> {
     if !local {
-        return Ok((
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::NOT_IMPLEMENTED,
             json!({"error": super::factory_scarlett_api_observability::DOMAIN_UNAVAILABLE}),
-        ));
+        )));
     }
     let Some(Value::Object(root)) = body.as_ref() else {
-        return Ok(validation_error(
+        return Ok(super::observability_analytics::AdmissionReply::Complete(validation_error(
             "The thread query is invalid",
             vec![
                 json!({"code":"invalid_request","path":[],"message":if body.is_none() {"Invalid input: expected object, received undefined"} else {"Invalid input: expected object"}}),
             ],
-        ));
+        )));
     };
     if root.contains_key("timeRange") {
         query_rows(pool, root).await
@@ -120,14 +120,14 @@ pub(super) async fn handle(
 async fn query_rows(
     pool: &PgPool,
     root: &Map<String, Value>,
-) -> Result<(StatusCode, Value), String> {
+) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, String> {
     let plan = match parse_rows(root) {
         Ok(plan) => plan,
-        Err(issues) => return Ok(query_error("The thread query is invalid", issues)),
+        Err(issues) => return Ok(super::observability_analytics::AdmissionReply::Complete(query_error("The thread query is invalid", issues))),
     };
     let (rows, _permit) = match execute_thread_page(pool, || build_rows_sql(&plan)).await? {
         ThreadPage::Rows(rows, permit) => (rows, permit),
-        ThreadPage::Rejected(response) => return Ok(response),
+        ThreadPage::Rejected(response, busy) => return Ok(if busy { super::observability_analytics::AdmissionReply::Busy(response) } else { super::observability_analytics::AdmissionReply::Complete(response) }),
     };
     let has_more = rows.len() > plan.page.limit as usize;
     let mut page_rows = rows
@@ -160,23 +160,23 @@ async fn query_rows(
     } else {
         None
     };
-    Ok((
+    Ok(super::observability_analytics::AdmissionReply::Complete((
         StatusCode::OK,
         json!({"threads":page_rows,"page":{"next":next}}),
-    ))
+    )))
 }
 
 async fn query_legacy(
     pool: &PgPool,
     root: &Map<String, Value>,
-) -> Result<(StatusCode, Value), String> {
+) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, String> {
     let plan = match parse_legacy(root) {
         Ok(plan) => plan,
-        Err(issues) => return Ok(query_error("The trace query is invalid", issues)),
+        Err(issues) => return Ok(super::observability_analytics::AdmissionReply::Complete(query_error("The trace query is invalid", issues))),
     };
     let (rows, _permit) = match execute_thread_page(pool, || build_legacy_sql(&plan)).await? {
         ThreadPage::Rows(rows, permit) => (rows, permit),
-        ThreadPage::Rejected(response) => return Ok(response),
+        ThreadPage::Rejected(response, busy) => return Ok(if busy { super::observability_analytics::AdmissionReply::Busy(response) } else { super::observability_analytics::AdmissionReply::Complete(response) }),
     };
     let has_more = rows.len() > plan.page.limit as usize;
     let page_rows = rows
@@ -191,35 +191,35 @@ async fn query_legacy(
     } else {
         None
     };
-    Ok((
+    Ok(super::observability_analytics::AdmissionReply::Complete((
         StatusCode::OK,
         json!({"threads":page_rows,"page":{"next":next}}),
-    ))
+    )))
 }
 
 enum ThreadPage {
     Rows(Vec<Value>, tokio::sync::SemaphorePermit<'static>),
-    Rejected((StatusCode, Value)),
+    Rejected((StatusCode, Value), bool),
 }
 
 async fn execute_thread_page(
     pool: &PgPool,
     build: impl FnOnce() -> (String, Vec<Value>),
 ) -> Result<ThreadPage, String> {
-    let Ok(_permit) = ADMISSION.try_acquire() else {
+    let Ok((permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
         return Ok(ThreadPage::Rejected((
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"code":"TRACE_QUERY_RESOURCE_LIMIT","message":"The query exceeded its resource limits"}),
-        )));
+        ), true));
     };
     let (sql, binds) = build();
-    match tokio::time::timeout(QUERY_DEADLINE, fetch_page(pool, &sql, &binds)).await {
+    match tokio::time::timeout_at(deadline, fetch_page(pool, &sql, &binds)).await {
         Err(_) => Ok(ThreadPage::Rejected((
             StatusCode::GATEWAY_TIMEOUT,
             json!({"code":"TRACE_QUERY_EXECUTION_TIMEOUT","message":"The query exceeded the database execution timeout"}),
-        ))),
+        ), false)),
         Ok(Err(error)) => Err(error),
-        Ok(Ok(rows)) => Ok(ThreadPage::Rows(rows, _permit)),
+        Ok(Ok(rows)) => Ok(ThreadPage::Rows(rows, permit)),
     }
 }
 

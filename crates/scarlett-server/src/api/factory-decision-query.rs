@@ -25,6 +25,8 @@ pub(super) struct Cursor {
 pub(super) struct DecisionQuery<'a> {
     pub(super) statuses: Vec<&'a str>,
     pub(super) before: Option<Cursor>,
+    pub(super) decision_id: Option<&'a str>,
+    pub(super) automation_request_id: Option<&'a str>,
     pub(super) limit: u32,
 }
 
@@ -60,9 +62,16 @@ impl<'a> DecisionQuery<'a> {
             "" => None,
             value => Some(decode_cursor(value)?),
         };
+        let uuid_param = |key| match pairs.iter().find(|(name, _)| name == key) {
+            None => Some(None),
+            Some((_, value)) if is_uuid(value) => Some(Some(value.as_ref())),
+            _ => None,
+        };
         Some(Self {
             statuses,
             before,
+            decision_id: uuid_param("decisionId")?,
+            automation_request_id: uuid_param("automationRequestId")?,
             limit: bounded_limit(first("limit")),
         })
     }
@@ -295,7 +304,18 @@ fn parse_text_date(value: &str) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    use super::date_millis;
+    use super::{DecisionQuery, date_millis};
+    use std::borrow::Cow;
+
+    #[test]
+    fn decision_id_filter_requires_uuid_and_is_retained_for_exact_query() {
+        let pairs = vec![(Cow::Borrowed("decisionId"), Cow::Borrowed("550e8400-e29b-41d4-a716-446655440000"))];
+        let query = DecisionQuery::parse(&pairs).expect("valid UUID filter should parse");
+        assert_eq!(query.decision_id, Some("550e8400-e29b-41d4-a716-446655440000"));
+
+        let invalid = vec![(Cow::Borrowed("decisionId"), Cow::Borrowed("not-a-uuid"))];
+        assert!(DecisionQuery::parse(&invalid).is_none());
+    }
 
     #[test]
     fn legacy_comma_dates_use_unambiguous_year_month_day_and_roll_over() {

@@ -94,7 +94,7 @@ pub async fn reserve(
         .bind(first_seen).bind(now).bind(now.checked_add(request.lease_ms).ok_or(FleetError::InvalidLease)?)
         .execute(&mut *tx).await?;
     if pause {
-        let pos = queue::position(&mut tx, &waiting, request.work_id, first_seen).await?;
+        let pos = queue::position(&mut tx, &waiting, request.work_id, now).await?;
         tx.commit().await?;
         return Ok(ReserveOutcome::Waiting(pos));
     }
@@ -123,7 +123,7 @@ pub async fn reserve(
             sqlx::query(&format!("DELETE FROM {waiting} WHERE work_id=$1")).bind(request.work_id).execute(&mut *tx).await?;
             ReserveOutcome::Rejected(reason)
         }
-        None => ReserveOutcome::Waiting(queue::position(&mut tx, &waiting, request.work_id, first_seen).await?),
+        None => ReserveOutcome::Waiting(queue::position(&mut tx, &waiting, request.work_id, now).await?),
     };
     if let ReserveOutcome::Granted(reservation) = &outcome {
         let event = FleetMetricEvent {
@@ -183,11 +183,13 @@ pub async fn renew(pool: &PgPool, schema_name: &str, fence: &ReservationFence, l
 }
 
 pub async fn release(pool: &PgPool,schema_name:&str,fence:&ReservationFence,outcome:TerminalOutcome)->Result<Option<FleetReceipt>,FleetError>{
-    validate_fence(fence)?; let reservations=schema::reservations_table(schema_name)?; let mut tx=pool.begin().await?; lock_fleet_state(&mut tx,schema_name).await?; let now=db_now(&mut tx).await?;
+    validate_fence(fence)?;     let reservations = schema::reservations_table(schema_name)?; let heartbeats = schema::heartbeat_table(schema_name)?; let mut tx = pool.begin().await?; lock_fleet_state(&mut tx,schema_name).await?; let now=db_now(&mut tx).await?;
     let row=fenced_row(&mut tx,&reservations,fence).await?; let Some(row)=row else { tx.commit().await?; return Ok(None); };
     let status:String=row.try_get("status")?; if !matches!(status.as_str(),"reserved"|"running") { tx.commit().await?; return Ok(None); }
     sqlx::query(&format!("UPDATE {reservations} SET status=$4,outcome=$5,ended_at_ms=$6,updated_at_ms=$6 WHERE reservation_id=$1 AND generation=$2 AND owner_id=$3"))
         .bind(&fence.reservation_id).bind(fence.generation).bind(&fence.owner_id).bind(terminal_state(outcome)).bind(outcome_name(outcome)).bind(now).execute(&mut *tx).await?;
+    sqlx::query(&format!("DELETE FROM {heartbeats} WHERE reservation_id=$1 AND generation=$2"))
+        .bind(&fence.reservation_id).bind(fence.generation).execute(&mut *tx).await?;
     let receipt=FleetReceipt{fence:fence.clone(),state:state_from_terminal(outcome),outcome,provider:row.try_get("provider")?,model:row.try_get("model")?,effort:row.try_get("effort")?};
     let kind = match outcome { TerminalOutcome::Succeeded | TerminalOutcome::Failed => FleetMetricKind::WorkerSettled, TerminalOutcome::Cancelled => FleetMetricKind::WorkerCancelled, TerminalOutcome::Expired => FleetMetricKind::LeaseExpired };
     let metric_outcome = match outcome { TerminalOutcome::Succeeded => Some(crate::fleet_metrics::FleetMetricOutcome::Succeeded), TerminalOutcome::Failed => Some(crate::fleet_metrics::FleetMetricOutcome::Failed), TerminalOutcome::Cancelled => Some(crate::fleet_metrics::FleetMetricOutcome::Cancelled), TerminalOutcome::Expired => Some(crate::fleet_metrics::FleetMetricOutcome::Expired) };
@@ -206,10 +208,7 @@ pub async fn recover_stale(pool:&PgPool, schema_name:&str, limit:u16)->Result<u6
 pub async fn recover_expired(pool:&PgPool,schema_name:&str,limit:u16)->Result<u64,FleetError>{
     if limit==0||limit>MAX_RECOVERY_BATCH{return Err(FleetError::InvalidRequest)}; let reservations=schema::reservations_table(schema_name)?;
     let mut tx=pool.begin().await?; lock_fleet_state(&mut tx,schema_name).await?; let now=db_now(&mut tx).await?;
-    let state=schema::state_table(schema_name)?;
-    let observation_runs=schema::observation_runs_table(schema_name)?;
-    let observations=schema::observations_table(schema_name)?;
-    let expired=sqlx::query(&format!("WITH eligible AS (SELECT r.reservation_id,r.generation,r.owner_id,r.model_tier,r.worker_id,r.provider_run_id FROM {reservations} r WHERE r.lease_expires_at_ms<=$1 AND (r.status='reserved' OR (r.status='running' AND r.worker_id IS NOT NULL AND r.provider_run_id IS NOT NULL AND EXISTS (SELECT 1 FROM {state} s JOIN {observation_runs} o ON o.observation_id=s.observation_id AND o.observed_at_ms=s.observed_at_ms AND o.complete=TRUE WHERE s.singleton_id=TRUE AND s.observation_complete=TRUE AND s.observed_at_ms<=$1 AND s.observed_at_ms >= $1-30000 AND s.observed_at_ms >= r.lease_expires_at_ms AND NOT EXISTS (SELECT 1 FROM {observations} w WHERE w.observation_id=s.observation_id AND w.observed_at_ms=s.observed_at_ms AND w.complete=FALSE) AND NOT EXISTS (SELECT 1 FROM {observations} w WHERE w.observation_id=s.observation_id AND w.observed_at_ms=s.observed_at_ms AND w.complete=TRUE AND (w.worker_id=r.worker_id OR w.provider_run_id=r.provider_run_id))))) ORDER BY r.lease_expires_at_ms,r.reservation_id LIMIT $2 FOR UPDATE OF r SKIP LOCKED) UPDATE {reservations} r SET status='expired',outcome='expired',ended_at_ms=$1,updated_at_ms=$1 FROM eligible WHERE r.reservation_id=eligible.reservation_id AND r.generation=eligible.generation AND r.status IN ('reserved','running') AND r.lease_expires_at_ms<=$1 RETURNING r.reservation_id,r.generation,r.owner_id,r.model_tier,r.worker_id"))
+    let expired=sqlx::query(&format!("WITH eligible AS (SELECT r.reservation_id,r.generation,r.owner_id,r.model_tier,r.worker_id,r.provider_run_id FROM {reservations} r WHERE r.lease_expires_at_ms<=$1 AND r.status='reserved' ORDER BY r.lease_expires_at_ms,r.reservation_id LIMIT $2 FOR UPDATE OF r SKIP LOCKED) UPDATE {reservations} r SET status='expired',outcome='expired',ended_at_ms=$1,updated_at_ms=$1 FROM eligible WHERE r.reservation_id=eligible.reservation_id AND r.generation=eligible.generation AND r.status IN ('reserved','running') AND r.lease_expires_at_ms<=$1 RETURNING r.reservation_id,r.generation,r.owner_id,r.model_tier,r.worker_id"))
         .bind(now).bind(i64::from(limit)).fetch_all(&mut *tx).await?;
     for row in &expired { let id:String=row.try_get("reservation_id")?; let generation:i64=row.try_get("generation")?; let owner:String=row.try_get("owner_id")?; let tier=parse_model_tier(&row.try_get::<String,_>("model_tier")?)?; let worker:Option<String>=row.try_get("worker_id")?; let fence=ReservationFence{reservation_id:id.clone(),generation,owner_id:owner.clone(),work_id:String::new(),repo_id:String::new(),worker_id:worker.clone()}; record_event_in_tx(&mut tx,schema_name,&FleetMetricEvent{event_id:metric_event_id(&fence,"terminal"),reservation_id:id,generation,kind:FleetMetricKind::LeaseExpired,occurred_at_ms:now,model_tier:tier,owner_id:owner,worker_id:worker,outcome:Some(crate::fleet_metrics::FleetMetricOutcome::Expired)}).await?; let heartbeats=schema::heartbeat_table(schema_name)?; sqlx::query(&format!("DELETE FROM {heartbeats} WHERE reservation_id=$1 AND generation=$2")).bind(&fence.reservation_id).bind(fence.generation).execute(&mut *tx).await?; }
     let count=u64::try_from(expired.len()).map_err(|_|FleetError::AccountingOverflow)?; tx.commit().await?; Ok(count)
@@ -229,7 +228,7 @@ pub async fn reconcile(pool:&PgPool,schema_name:&str,request:ReconcileRequest<'_
     let watermark:i64=sqlx::query_scalar(&format!("SELECT observed_at_ms FROM {state} WHERE singleton_id=TRUE")).fetch_one(&mut *tx).await?;
     let db_now=db_now(&mut tx).await?;
     if request.observed_at_ms>db_now {return Err(FleetError::InvalidRequest)}
-    if request.observed_at_ms<=watermark {tx.commit().await?;return Ok(ReconcileResult{accepted:false,workers_seen:u16::try_from(request.workers.len()).map_err(|_|FleetError::InvalidRequest)?,ledger_workers_retired:0,stale:true})}
+    if request.observed_at_ms<=watermark {tx.commit().await?;return Ok(ReconcileResult{accepted:false,workers_seen:u16::try_from(request.workers.len()).map_err(|_|FleetError::InvalidRequest)?,stale:true})}
     sqlx::query(&format!("INSERT INTO {observation_runs}(observation_id,observed_at_ms,complete) VALUES($1,$2,$3) ON CONFLICT(observation_id) DO NOTHING"))
         .bind(request.observation_id).bind(request.observed_at_ms).bind(request.complete).execute(&mut *tx).await?;
     let run=sqlx::query(&format!("SELECT observed_at_ms,complete FROM {observation_runs} WHERE observation_id=$1 FOR UPDATE"))
@@ -254,9 +253,8 @@ pub async fn reconcile(pool:&PgPool,schema_name:&str,request:ReconcileRequest<'_
         .execute(&mut *tx).await?;
     sqlx::query(&format!("DELETE FROM {observation_runs} WHERE observation_id IN (SELECT observation_id FROM {observation_runs} ORDER BY observed_at_ms DESC,observation_id OFFSET 400)"))
         .execute(&mut *tx).await?;
-    let retired=0;
     sqlx::query(&format!("UPDATE {state} SET observed_at_ms=$1,observation_id=$2,observation_complete=$3 WHERE singleton_id=TRUE")).bind(request.observed_at_ms).bind(request.observation_id).bind(request.complete).execute(&mut *tx).await?;
-    tx.commit().await?; Ok(ReconcileResult{accepted:true,workers_seen:u16::try_from(request.workers.len()).map_err(|_|FleetError::InvalidRequest)?,ledger_workers_retired:u16::try_from(retired).map_err(|_|FleetError::AccountingOverflow)?,stale:false})
+    tx.commit().await?; Ok(ReconcileResult{accepted:true,workers_seen:u16::try_from(request.workers.len()).map_err(|_|FleetError::InvalidRequest)?,stale:false})
 }
 
 fn validate_reserve_request(request:&ReserveRequest<'_>)->Result<(),FleetError>{

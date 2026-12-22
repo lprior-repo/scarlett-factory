@@ -36,7 +36,7 @@ use sqlx::{
 };
 use uuid::Uuid;
 
-#[path = "trial_safety.rs"]
+#[path = "support/trial_safety.rs"]
 mod trial_safety;
 
 const DDL: &str = "
@@ -56,6 +56,7 @@ CREATE TABLE factory_pending_starts (
     binding_id text NOT NULL, kickoff_key text NOT NULL, message text, status text NOT NULL,
     attempts integer NOT NULL, claim_generation bigint NOT NULL DEFAULT 0,
     available_at timestamptz NOT NULL, lease_owner text, lease_expires_at timestamptz,
+    failure_code text, last_error text,
     created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL
 );";
 

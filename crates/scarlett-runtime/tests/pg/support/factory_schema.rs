@@ -51,6 +51,8 @@ CREATE TABLE factory_pending_starts (
     available_at timestamp with time zone NOT NULL,
     lease_owner text,
     lease_expires_at timestamp with time zone,
+    failure_code text,
+    last_error text,
     work_item_generation bigint,
     observed_parent text,
     attempt_ordinal bigint,
@@ -119,7 +121,10 @@ async fn fresh_factory_pool_with_ddl(
     label: &str,
     ddl: &str,
 ) -> Result<(PgPool, String), Box<dyn Error>> {
-    let url = disposable_test_url()?;
+    fresh_factory_pool_with_schema(factory_schema_name(label)?, ddl).await
+}
+
+fn factory_schema_name(label: &str) -> Result<String, Box<dyn Error>> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let label: String = label
         .chars()
@@ -127,11 +132,18 @@ async fn fresh_factory_pool_with_ddl(
         .take(5)
         .collect();
     let label = if label.is_empty() { "test" } else { &label };
-    let schema = format!(
+    Ok(format!(
         "d_{label}_{}_{now}_{}",
         std::process::id(),
         NEXT_SCHEMA.fetch_add(1, Ordering::Relaxed)
-    );
+    ))
+}
+
+async fn fresh_factory_pool_with_schema(
+    schema: String,
+    ddl: &str,
+) -> Result<(PgPool, String), Box<dyn Error>> {
+    let url = disposable_test_url()?;
     let admin = PgPool::connect(&url).await?;
     sqlx::query(&format!("CREATE SCHEMA {schema}"))
         .execute(&admin)
@@ -262,19 +274,26 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
     async fn setup_failure_drops_isolated_schema() {
-        let result = super::fresh_factory_pool_with_ddl("setup-failure", "THIS IS NOT SQL").await;
+        let schema = super::factory_schema_name("setup-failure")
+            .expect("unique setup schema name");
+        let result = super::fresh_factory_pool_with_schema(
+            schema.clone(),
+            "THIS IS NOT SQL",
+        )
+        .await;
         assert!(result.is_err());
 
         let url = super::disposable_test_url().expect("gate already passed for setup");
         let admin = PgPool::connect(&url).await.expect("admin connection");
-        let leaked: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_namespace WHERE nspname LIKE 'd_setup_%'",
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)",
         )
+        .bind(schema)
         .fetch_one(&admin)
         .await
         .expect("schema existence query");
         admin.close().await;
-        assert_eq!(leaked, 0, "failed setup should not leave isolated schemas");
+        assert!(!exists, "failed setup should not leave its isolated schema");
     }
 
     #[tokio::test]

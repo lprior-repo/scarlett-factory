@@ -254,19 +254,9 @@ async fn route(request: Request, rest: &str) -> Response {
         ),
         ("GET", "skills-sh/search") => skills_sh_search(request).await,
         ("GET", "skills-sh/popular") => skills_sh_popular(request).await,
-        ("GET", "skills-sh/preview") => skills_sh_preview(request, false).await,
+        ("GET", "skills-sh/preview") => skills_sh_preview(request).await,
         _ => error(StatusCode::NOT_FOUND, "Not found", &request),
     }
-}
-
-fn required_path(request: &Request) -> Result<String, Response> {
-    let Some(path) = query(request, "path") else {
-        return Err(invalid_query(vec![missing_query_issue("path")], request));
-    };
-    if path.is_empty() {
-        return Err(error(StatusCode::BAD_REQUEST, "Path is required", request));
-    }
-    Ok(path)
 }
 
 fn string_fields_issues(value: &Value, fields: &[&str]) -> Vec<Value> {
@@ -385,22 +375,30 @@ async fn search_registered(
     let query = search.to_owned();
     let outcomes = registrations::read(storage, auth, id, move |checkout| {
         if let Some(reason) = unsupported {
-            return Err(reason);
+            return Ok(Err(reason));
         }
-        let hits = checkout.search_keywords(&query, top_k, min_score);
-        Ok(hits.into_iter().map(|hit| {
+        let hits = checkout.search_workspace_keywords(&query, top_k, min_score)?;
+        Ok(Ok(hits.into_iter().map(|hit| {
             let mut result = json!({"id": hit.id, "content": hit.content, "score": hit.score, "scoreDetails": {"bm25": hit.score}});
             if let Some((start, end)) = hit.line_range {
                 result["lineRange"] = json!({"start": start, "end": end});
             }
             result
-        }).collect::<Vec<_>>())
+        }).collect::<Vec<_>>()))
     }).await;
     let results = match outcomes {
-        Ok(Some(Ok(results))) => results,
-        Ok(Some(Err(reason))) => {
+        Ok(Some(Ok(Err(reason)))) => {
             return error_parts(parts, StatusCode::INTERNAL_SERVER_ERROR, reason);
         }
+        Ok(Some(Ok(Ok(results)))) => results,
+        Ok(Some(Err(scarlett_runtime::session_runtime::workspace_fs::FsError::Limit))) => {
+            return error_parts(
+                parts,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Workspace search resource limit exceeded",
+            );
+        }
+        Ok(Some(Err(cause))) => return filesystem::failure(cause, "", &parts.headers),
         Ok(None) => Vec::new(),
         Err(cause) => return registrations::unavailable(&parts.headers, cause),
     };
@@ -469,6 +467,33 @@ pub(super) fn skills_base(request: &Request) -> &str {
         .map_or(SKILLS_SH_API_URL, |base| &base.0)
 }
 
+#[derive(Clone)]
+pub(super) struct SkillsRegistryGitHub {
+    pub api: String,
+    pub raw: String,
+}
+
+pub(super) fn skills_github_api(extensions: &axum::http::Extensions) -> &str {
+    extensions
+        .get::<SkillsRegistryGitHub>()
+        .map_or(GITHUB_API_URL, |base| base.api.as_str())
+}
+
+pub(super) fn skills_github_raw(extensions: &axum::http::Extensions) -> &str {
+    extensions
+        .get::<SkillsRegistryGitHub>()
+        .map_or(GITHUB_RAW_URL, |base| base.raw.as_str())
+}
+
+pub(super) fn skills_registry_github(request: &Request) -> (&str, &str) {
+    request
+        .extensions()
+        .get::<SkillsRegistryGitHub>()
+        .map_or((GITHUB_API_URL, GITHUB_RAW_URL), |base| {
+            (base.api.as_str(), base.raw.as_str())
+        })
+}
+
 pub(super) async fn skills_sh_search(request: Request) -> Response {
     let Some(search) = query(&request, "q") else {
         return invalid_query(vec![missing_query_issue("q")], &request);
@@ -480,13 +505,14 @@ pub(super) async fn skills_sh_search(request: Request) -> Response {
         }
     }
     let url = format!(
-        "{}/api/skills?query={}&pageSize={}",
+        "{}/api/search?q={}&limit={}",
         skills_base(&request),
         encode_uri_component(&search),
         js_number_string(number_param(&request, "limit", 10.0))
     );
     skills_sh_get(&url, request, |data| {
-        Ok(search_body(&search, skill_list(data)?, data))
+        let skills = skill_list(data)?;
+        search_body(&search, skills, data)
     })
     .await
 }
@@ -505,25 +531,52 @@ pub(super) async fn skills_sh_popular(request: Request) -> Response {
     }
     let limit = number_param(&request, "limit", 10.0);
     let offset = number_param(&request, "offset", 0.0);
-    // An offset between page boundaries is served from the page that contains it.
-    let page = if offset > 0.0 {
-        (offset / limit).floor() + 1.0
-    } else {
-        1.0
-    };
-    let url = format!(
-        "{}/api/skills/top?pageSize={}&page={}",
-        skills_base(&request),
-        js_number_string(limit),
-        js_number_string(page)
-    );
-    skills_sh_get(&url, request, |data| {
-        Ok(popular_body(skill_list(data)?, data, limit, offset))
-    })
-    .await
+    match popular_window(skills_base(&request), limit, offset).await {
+        Ok(text) => native_raw_json(StatusCode::OK, text, request.headers()),
+        Err(failure) => upstream_error(failure, &request),
+    }
 }
 
-pub(super) async fn skills_sh_preview(request: Request, editor: bool) -> Response {
+async fn popular_window(base: &str, limit: f64, offset: f64) -> Result<String, UpstreamError> {
+    const PAGE_SIZE: f64 = 200.0;
+    let start = offset.max(0.0).floor();
+    let page = (start / PAGE_SIZE).floor();
+    let skip = (start % PAGE_SIZE) as usize;
+    let take = limit as usize;
+    let data = popular_page(base, page).await?;
+    let count = response_count(&data, "total").map_err(invalid_registry_response)?;
+    let JsValue::Number(total) = count else {
+        return Err(invalid_registry_response("Invalid total".to_owned()));
+    };
+    let mut skills: Vec<_> = skill_list(&data)
+        .map_err(invalid_registry_response)?
+        .into_iter()
+        .skip(skip)
+        .take(take)
+        .collect();
+    if skip + take > PAGE_SIZE as usize && (page + 1.0) * PAGE_SIZE < total {
+        let next = popular_page(base, page + 1.0).await?;
+        let remaining = take - skills.len();
+        skills.extend(
+            skill_list(&next)
+                .map_err(invalid_registry_response)?
+                .into_iter()
+                .take(remaining),
+        );
+    }
+    Ok(popular_body(skills, JsValue::Number(total), limit, offset))
+}
+
+async fn popular_page(base: &str, page: f64) -> Result<JsValue, UpstreamError> {
+    let url = format!("{base}/api/skills/all-time/{}", js_number_string(page));
+    fetch_skills_sh(&url).await
+}
+
+fn invalid_registry_response(message: String) -> UpstreamError {
+    UpstreamError::Failed(js_units(&message))
+}
+
+pub(super) async fn skills_sh_preview(request: Request) -> Response {
     let (Some(owner), Some(repo), Some(skill_name)) = (
         query(&request, "owner"),
         query(&request, "repo"),
@@ -536,62 +589,39 @@ pub(super) async fn skills_sh_preview(request: Request, editor: bool) -> Respons
             .collect::<Vec<_>>();
         return invalid_query(issues, &request);
     };
-    let url = format!(
-        "{}/api/skills/{}/{}/{}/content",
-        skills_base(&request),
-        encode_uri_component(&owner),
-        encode_uri_component(&repo),
-        encode_uri_component(&skill_name)
-    );
-    let data = match fetch_skills_sh(&url).await {
-        Ok(data) => data,
-        Err(UpstreamError::Status(status)) if !editor || status == StatusCode::NOT_FOUND => {
-            return error(
-                StatusCode::NOT_FOUND,
-                format!("Could not find skill \"{skill_name}\" for {owner}/{repo}"),
-                &request,
-            );
-        }
-        Err(failure) => return upstream_error(failure, &request),
-    };
-    let content = match first_truthy(&data, &["instructions", "raw"]) {
-        Ok(Some(content)) => content,
-        Ok(None) => {
-            return error(
-                StatusCode::NOT_FOUND,
-                format!("No content available for skill \"{skill_name}\""),
-                &request,
-            );
-        }
-        Err(message) => return error(StatusCode::INTERNAL_SERVER_ERROR, message, &request),
-    };
-    let mut body = IndexMap::new();
-    body.insert(js_units("content"), content);
-    native_raw_json(
-        StatusCode::OK,
-        json_stringify(&JsValue::Object(body)),
-        request.headers(),
-    )
+    let (api, raw) = skills_registry_github(&request);
+    match skill_bundle::preview_github(api, raw, &owner, &repo, &skill_name).await {
+        Ok(content) => native_json(StatusCode::OK, json!({"content":content}), request.headers()),
+        Err((status, message)) => error(status, message, &request),
+    }
 }
 
-const SKILLS_SH_API_URL: &str = "https://skills-api-production.up.railway.app";
+const SKILLS_SH_API_URL: &str = "https://skills.sh";
+const GITHUB_API_URL: &str = "https://api.github.com";
+const GITHUB_RAW_URL: &str = "https://raw.githubusercontent.com";
 const SKILLS_SH_TIMEOUT: Duration = Duration::from_secs(10);
-static SKILLS_SH_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+static SKILLS_SH_CLIENT: LazyLock<Result<reqwest::Client, ()>> = LazyLock::new(|| {
     reqwest::Client::builder()
+        .user_agent("scarlett-factory/1.0")
         .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+        .map_err(|_| ())
 });
 
 pub(super) enum UpstreamError {
     Status(StatusCode),
+    Timeout,
     Failed(Vec<u16>),
 }
 
 pub(super) async fn registry_bytes(url: &str, timeout: Duration) -> Result<Vec<u8>, UpstreamError> {
     const MAX_RESPONSE: usize = 8 * 1024 * 1024;
     tokio::time::timeout(timeout, async {
-        let mut response = SKILLS_SH_CLIENT
+        let client = SKILLS_SH_CLIENT
+            .as_ref()
+            .map_err(|_| UpstreamError::Failed(js_units("HTTP client initialization failed")))?;
+        let mut response = client
             .get(url)
             .send()
             .await
@@ -615,7 +645,7 @@ pub(super) async fn registry_bytes(url: &str, timeout: Duration) -> Result<Vec<u
         Ok(bytes)
     })
     .await
-    .map_err(|_| UpstreamError::Failed(js_units("This operation was aborted")))?
+    .map_err(|_| UpstreamError::Timeout)?
 }
 
 async fn fetch_skills_sh(url: &str) -> Result<JsValue, UpstreamError> {
@@ -625,6 +655,11 @@ async fn fetch_skills_sh(url: &str) -> Result<JsValue, UpstreamError> {
 
 fn upstream_error(failure: UpstreamError, request: &Request) -> Response {
     match failure {
+        UpstreamError::Timeout => error(
+            StatusCode::BAD_GATEWAY,
+            "Skills API request timed out",
+            request,
+        ),
         UpstreamError::Status(status) => error(
             StatusCode::BAD_GATEWAY,
             format!(
@@ -635,7 +670,7 @@ fn upstream_error(failure: UpstreamError, request: &Request) -> Response {
             request,
         ),
         UpstreamError::Failed(message) => native_raw_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::BAD_GATEWAY,
             format!(r#"{{"error":{}}}"#, json_string_literal(&message)),
             request.headers(),
         ),
@@ -653,7 +688,7 @@ async fn skills_sh_get(
     };
     match body(&data) {
         Ok(text) => native_raw_json(StatusCode::OK, text, request.headers()),
-        Err(message) => error(StatusCode::INTERNAL_SERVER_ERROR, message, &request),
+        Err(message) => error(StatusCode::BAD_GATEWAY, message, &request),
     }
 }
 
@@ -675,29 +710,31 @@ pub(super) fn encode_uri_component(value: &str) -> String {
     out
 }
 
-fn copy_present(into: &mut IndexMap<Vec<u16>, JsValue>, source: &JsValue, pairs: &[(&str, &str)]) {
-    for (key, field) in pairs {
-        if let Some(value) = source.get(field) {
-            into.insert(js_units(key), value.clone());
-        }
-    }
-}
 
 fn skill_entry(entry: &JsValue) -> Result<JsValue, String> {
     if matches!(entry, JsValue::Null) {
         return Err("Cannot read properties of null (reading 'skillId')".to_owned());
     }
     let mut skill = IndexMap::new();
-    copy_present(
-        &mut skill,
-        entry,
-        &[
-            ("id", "skillId"),
-            ("name", "name"),
-            ("installs", "installs"),
-            ("topSource", "source"),
-        ],
-    );
+    for (output, input) in [
+        ("id", "skillId"),
+        ("name", "name"),
+        ("installs", "installs"),
+        ("topSource", "source"),
+    ] {
+        let Some(value) = entry.get(input) else {
+            return Err(format!("Skills API skill is missing {input}"));
+        };
+        let valid = match input {
+            "skillId" | "name" | "source" => matches!(value, JsValue::String(_)),
+            "installs" => matches!(value, JsValue::Number(number) if number.is_finite() && *number >= 0.0),
+            _ => true,
+        };
+        if !valid {
+            return Err(format!("Skills API skill has invalid {input}"));
+        }
+        skill.insert(js_units(output), value.clone());
+    }
     Ok(JsValue::Object(skill))
 }
 
@@ -705,7 +742,8 @@ fn skill_list(data: &JsValue) -> Result<Vec<JsValue>, String> {
     if matches!(data, JsValue::Null) {
         return Err("Cannot read properties of null (reading 'skills')".to_owned());
     }
-    match data.get("skills") {
+    let entries = data.get("skills");
+    match entries {
         Some(JsValue::Array(entries)) => entries.iter().map(skill_entry).collect(),
         Some(JsValue::Null) => Err("Cannot read properties of null (reading 'map')".to_owned()),
         None => Err("Cannot read properties of undefined (reading 'map')".to_owned()),
@@ -713,43 +751,33 @@ fn skill_list(data: &JsValue) -> Result<Vec<JsValue>, String> {
     }
 }
 
-fn search_body(search: &str, skills: Vec<JsValue>, data: &JsValue) -> String {
+fn response_count(data: &JsValue, field: &str) -> Result<JsValue, String> {
+    let Some(value) = data.get(field) else {
+        return Err(format!("Skills API response is missing {field}"));
+    };
+    if !matches!(value, JsValue::Number(number) if number.is_finite() && *number >= 0.0) {
+        return Err(format!("Skills API response has invalid {field}"));
+    }
+    Ok(value.clone())
+}
+
+fn search_body(search: &str, skills: Vec<JsValue>, data: &JsValue) -> Result<String, String> {
+    let count = response_count(data, "count")?;
     let mut body = IndexMap::new();
     body.insert(js_units("query"), JsValue::String(js_units(search)));
     body.insert(js_units("searchType"), JsValue::String(js_units("query")));
     body.insert(js_units("skills"), JsValue::Array(skills));
-    copy_present(&mut body, data, &[("count", "total")]);
-    json_stringify(&JsValue::Object(body))
+    body.insert(js_units("count"), count);
+    Ok(json_stringify(&JsValue::Object(body)))
 }
 
-fn popular_body(skills: Vec<JsValue>, data: &JsValue, limit: f64, offset: f64) -> String {
+fn popular_body(skills: Vec<JsValue>, count: JsValue, limit: f64, offset: f64) -> String {
     let mut body = IndexMap::new();
     body.insert(js_units("skills"), JsValue::Array(skills));
-    copy_present(&mut body, data, &[("count", "total")]);
+    body.insert(js_units("count"), count);
     body.insert(js_units("limit"), JsValue::Number(limit));
     body.insert(js_units("offset"), JsValue::Number(offset));
     json_stringify(&JsValue::Object(body))
-}
-
-fn first_truthy(data: &JsValue, keys: &[&str]) -> Result<Option<JsValue>, String> {
-    if matches!(data, JsValue::Null) {
-        return Err("Cannot read properties of null (reading 'instructions')".to_owned());
-    }
-    Ok(keys
-        .iter()
-        .filter_map(|key| data.get(key))
-        .find(|value| is_truthy(value))
-        .cloned())
-}
-
-fn is_truthy(value: &JsValue) -> bool {
-    match value {
-        JsValue::Null => false,
-        JsValue::Bool(flag) => *flag,
-        JsValue::Number(number) => *number != 0.0,
-        JsValue::String(units) => !units.is_empty(),
-        JsValue::Array(_) | JsValue::Object(_) => true,
-    }
 }
 
 #[cfg(test)]
@@ -758,10 +786,10 @@ mod tests {
 
     #[test]
     fn popular_body_writes_limit_and_offset_as_js_numbers() {
-        let text = popular_body(Vec::new(), &JsValue::Object(IndexMap::new()), 1e20, 0.0);
+        let text = popular_body(Vec::new(), JsValue::Number(0.0), 1e20, 0.0);
         assert_eq!(
             text,
-            r#"{"skills":[],"limit":100000000000000000000,"offset":0}"#
+            r#"{"skills":[],"count":0,"limit":100000000000000000000,"offset":0}"#
         );
     }
 }

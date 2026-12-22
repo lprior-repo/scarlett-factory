@@ -1,7 +1,7 @@
 use super::*;
 use axum::{Extension, extract::State, http::Method, response::Response};
 use serde_json::{Value, json};
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Row, types::Json};
 use std::collections::{HashMap, HashSet};
 
 #[path = "factory-scarlett-api-datasets-analysis.rs"]
@@ -141,6 +141,22 @@ fn query_value(query: &str, key: &str) -> Option<String> {
         .map(|(_, value)| value.into_owned())
 }
 
+fn query_values(query: &str, key: &str) -> Vec<String> {
+    form_urlencoded::parse(query.as_bytes())
+        .filter(|(name, _)| name == key)
+        .map(|(_, value)| value.into_owned())
+        .collect()
+}
+
+fn reject_unknown_fields(value: &Value, allowed: &[&str], headers: &HeaderMap) -> Option<Response> {
+    let unknown = value.as_object()?.keys().find(|key| !allowed.contains(&key.as_str()))?;
+    Some(native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error":"Invalid request body","issues":[{"field":unknown,"message":"Unrecognized key"}]}),
+        headers,
+    ))
+}
+
 async fn dataset_exists(pool: &PgPool, dataset_id: &str) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM scarlett_datasets WHERE id=$1)")
         .bind(dataset_id)
@@ -171,21 +187,70 @@ fn validate_pagination(query: &str, headers: &HeaderMap) -> Option<Response> {
 }
 
 async fn list_datasets(pool: &PgPool, headers: &HeaderMap, query: &str) -> Response {
-    let page = query_value(query, "page")
-        .and_then(|value| value.parse::<i64>().ok())
-        .map_or(0, |value| value)
-        .max(0);
-    let per_page = query_value(query, "perPage")
-        .and_then(|value| value.parse::<i64>().ok())
-        .map_or(10, |value| value)
-        .max(1);
+    if let Some(response) = validate_pagination(query, headers) {
+        return response;
+    }
+    let page = match query_value(query, "page").map(|value| value.parse::<i64>()) {
+        None => 0,
+        Some(Ok(page)) if (0..=9_007_199_254_740_991).contains(&page) => page,
+        _ => return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"page","message":"Invalid input: expected nonnegative safe integer"}]}), headers),
+    };
+    let per_page = match query_value(query, "perPage").map(|value| value.parse::<i64>()) {
+        None => 10,
+        Some(Ok(per_page)) if (0..=9_007_199_254_740_991).contains(&per_page) => per_page.min(100),
+        _ => return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"perPage","message":"Invalid input: expected nonnegative safe integer"}]}), headers),
+    };
+    let empty_page = per_page == 0;
     let offset = page.saturating_mul(per_page);
-    let result = sqlx::query_as::<_, (Value, i64)>("SELECT COALESCE(jsonb_agg((jsonb_strip_nulls(to_jsonb(d)-'createdAtZ'-'updatedAtZ') || jsonb_build_object('organizationId',d.\"organizationId\",'projectId',d.\"projectId\",'candidateKey',d.\"candidateKey\",'candidateId',d.\"candidateId\")) ORDER BY d.\"createdAt\" DESC), '[]'::jsonb), (SELECT count(*) FROM scarlett_datasets) FROM (SELECT * FROM scarlett_datasets ORDER BY \"createdAt\" DESC LIMIT $1 OFFSET $2) d")
-        .bind(per_page).bind(offset).fetch_one(pool).await;
+    let target_type = query_value(query, "targetType");
+    if target_type.as_deref().is_some_and(|value| !["agent", "workflow", "scorer", "processor"].contains(&value)) {
+        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"targetType","message":"Invalid option"}]}), headers);
+    }
+    let target_ids = query_values(query, "targetIds");
+    let dataset_id_values = query_values(query, "datasetIds");
+    if dataset_id_values.len() > 100 {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":[{"field":"datasetIds","message":"Too big: expected array to have <=100 items"}]}),
+            headers,
+        );
+    }
+    let dataset_ids_present = !dataset_id_values.is_empty();
+    let dataset_ids = dataset_id_values;
+    let order_field = query_value(query, "field").or_else(|| query_value(query, "orderBy[field]"));
+    let order_direction = query_value(query, "direction").or_else(|| query_value(query, "orderBy[direction]"));
+    if order_field.is_some() != order_direction.is_some() {
+        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"orderBy","message":"Invalid input"}]}), headers);
+    }
+    let sort_column = match order_field.as_deref() {
+        None | Some("createdAt") => "createdAt",
+        Some("name") => "name",
+        Some("updatedAt") => "updatedAt",
+        _ => return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.field","message":"Invalid option"}]}), headers),
+    };
+    let direction = match order_direction.as_deref() {
+        None | Some("DESC") => "DESC",
+        Some("ASC") => "ASC",
+        _ => return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.direction","message":"Invalid option"}]}), headers),
+    };
+    let order = format!("d.\"{sort_column}\" {direction},d.id");
+    let sql = format!(
+        "WITH filtered AS (SELECT * FROM scarlett_datasets d WHERE ($1::text IS NULL OR d.\"targetType\"=$1) AND (cardinality($2::text[])=0 OR jsonb_exists_any(d.\"targetIds\",$2)) AND (NOT $3::boolean OR d.id=ANY($4))) SELECT COALESCE((SELECT jsonb_agg((SELECT jsonb_object_agg(field.key,field.value) FROM jsonb_each(to_jsonb(d)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) AS field(key,value) WHERE field.value <> 'null'::jsonb) ORDER BY {order}) FROM (SELECT * FROM filtered d ORDER BY {order} LIMIT CASE WHEN $7::boolean THEN NULL ELSE $5 END OFFSET CASE WHEN $7::boolean THEN 0 ELSE $6 END) d),'[]'::jsonb),(SELECT count(*) FROM filtered)"
+    );
+    let result = sqlx::query_as::<_, (Value, i64)>(&sql)
+        .bind(target_type)
+        .bind(&target_ids)
+        .bind(dataset_ids_present)
+        .bind(&dataset_ids)
+        .bind(per_page)
+        .bind(offset)
+        .bind(dataset_ids_present)
+        .fetch_one(pool)
+        .await;
     match result {
         Ok((datasets, total)) => native_json(
             StatusCode::OK,
-            json!({"datasets":datasets,"pagination":{"total":total,"page":page,"perPage":per_page,"hasMore":offset.saturating_add(per_page)<total}}),
+            json!({"datasets":datasets,"pagination":{"total":total,"page":if dataset_ids_present { 0 } else { page },"perPage":if dataset_ids_present || empty_page { Value::Bool(false) } else { json!(per_page) },"hasMore":if dataset_ids_present { false } else if empty_page { total>0 } else { offset.saturating_add(per_page)<total}}}),
             headers,
         ),
         Err(_) => native_json(
@@ -198,7 +263,7 @@ async fn list_datasets(pool: &PgPool, headers: &HeaderMap, query: &str) -> Respo
 
 async fn dataset(pool: &PgPool, headers: &HeaderMap, id: &str) -> Response {
     match sqlx::query_scalar::<_, Value>(
-        "SELECT jsonb_strip_nulls(to_jsonb(d)-'createdAtZ'-'updatedAtZ') || jsonb_build_object('organizationId',d.\"organizationId\",'projectId',d.\"projectId\",'candidateKey',d.\"candidateKey\",'candidateId',d.\"candidateId\") FROM scarlett_datasets d WHERE id=$1",
+        "SELECT (SELECT jsonb_object_agg(field.key,field.value) FROM jsonb_each(to_jsonb(d)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) AS field(key,value) WHERE field.value <> 'null'::jsonb) FROM scarlett_datasets d WHERE id=$1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -477,6 +542,13 @@ async fn create_dataset(pool: &PgPool, request: Request) -> Response {
         Ok(parsed) => parsed,
         Err(response) => return response,
     };
+    if let Some(response) = reject_unknown_fields(
+        &value,
+        &["name", "description", "metadata", "inputSchema", "groundTruthSchema", "requestContextSchema", "targetType", "targetIds", "scorerIds"],
+        &headers,
+    ) {
+        return response;
+    }
     let Some(name) = value.get("name").and_then(Value::as_str) else {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -484,8 +556,8 @@ async fn create_dataset(pool: &PgPool, request: Request) -> Response {
             &headers,
         );
     };
-    let result = sqlx::query("INSERT INTO scarlett_datasets(id,name,description,metadata,\"inputSchema\",\"groundTruthSchema\",\"requestContextSchema\",\"targetType\",\"targetIds\",\"scorerIds\",version,\"createdAt\",\"updatedAt\") VALUES(COALESCE($1,gen_random_uuid()::text),$2,$3,$4::jsonb,$5::jsonb,$6::jsonb,$7::jsonb,$8,$9::jsonb,$10::jsonb,0,now(),now()) RETURNING jsonb_strip_nulls(to_jsonb(scarlett_datasets)-'createdAtZ'-'updatedAtZ') || jsonb_build_object('organizationId',\"organizationId\",'projectId',\"projectId\",'candidateKey',\"candidateKey\",'candidateId',\"candidateId\")")
-        .bind(value.get("id").and_then(Value::as_str)).bind(name).bind(value.get("description").and_then(Value::as_str)).bind(json_field(&value,"metadata")).bind(json_field(&value,"inputSchema")).bind(json_field(&value,"groundTruthSchema")).bind(json_field(&value,"requestContextSchema")).bind(value.get("targetType").and_then(Value::as_str)).bind(json_field(&value,"targetIds")).bind(json_field(&value,"scorerIds")).fetch_one(pool).await;
+    let result = sqlx::query("INSERT INTO scarlett_datasets(id,name,description,metadata,\"inputSchema\",\"groundTruthSchema\",\"requestContextSchema\",\"targetType\",\"targetIds\",\"scorerIds\",version,\"createdAt\",\"updatedAt\") VALUES(gen_random_uuid()::text,$1,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6::jsonb,$7,$8::jsonb,$9::jsonb,0,now(),now()) RETURNING (SELECT jsonb_object_agg(field.key,field.value) FROM jsonb_each(to_jsonb(scarlett_datasets)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) AS field(key,value) WHERE field.value <> 'null'::jsonb)")
+        .bind(name).bind(value.get("description").and_then(Value::as_str)).bind(json_field(&value,"metadata")).bind(json_field(&value,"inputSchema")).bind(json_field(&value,"groundTruthSchema")).bind(json_field(&value,"requestContextSchema")).bind(value.get("targetType").and_then(Value::as_str)).bind(json_field(&value,"targetIds")).bind(json_field(&value,"scorerIds")).fetch_one(pool).await;
     match result {
         Ok(row) => native_json(StatusCode::OK, row.get::<Value, _>(0), &headers),
         Err(_) => native_json(
@@ -496,13 +568,94 @@ async fn create_dataset(pool: &PgPool, request: Request) -> Response {
     }
 }
 
+fn dataset_patch_issue(value: &Value) -> Option<Value> {
+    if !value.is_object() {
+        return Some(json!({
+            "field":"body",
+            "message":format!("Invalid input: expected object, received {}", json_type_name(Some(value)))
+        }));
+    }
+    for (field, expected, nullable) in [
+        ("name", "string", false),
+        ("description", "string", false),
+        ("metadata", "object", false),
+        ("inputSchema", "object", true),
+        ("groundTruthSchema", "object", true),
+        ("requestContextSchema", "object", true),
+        ("tags", "array of strings", false),
+        ("targetType", "string", false),
+        ("targetIds", "array of strings", false),
+        ("scorerIds", "array of strings", true),
+    ] {
+        let Some(item) = value.get(field) else { continue };
+        if nullable && item.is_null() {
+            continue;
+        }
+        let valid = match expected {
+            "string" => item.is_string(),
+            "object" => item.is_object(),
+            "array of strings" => item.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
+            _ => false,
+        };
+        if !valid {
+            return Some(json!({
+                "field":field,
+                "message":format!("Invalid input: expected {expected}, received {}", json_type_name(Some(item)))
+            }));
+        }
+    }
+    None
+}
+
 async fn update_dataset(pool: &PgPool, request: Request, id: &str) -> Response {
     let (headers, value) = match parse_body(request).await {
         Ok(parsed) => parsed,
         Err(response) => return response,
     };
-    match sqlx::query("UPDATE scarlett_datasets SET name=COALESCE($2,name), description=COALESCE($3,description), metadata=COALESCE($4::jsonb,metadata), \"updatedAt\"=now() WHERE id=$1 RETURNING jsonb_strip_nulls(to_jsonb(scarlett_datasets)-'createdAtZ'-'updatedAtZ') || jsonb_build_object('organizationId',\"organizationId\",'projectId',\"projectId\",'candidateKey',\"candidateKey\",'candidateId',\"candidateId\")").bind(id).bind(value.get("name").and_then(Value::as_str)).bind(value.get("description").and_then(Value::as_str)).bind(json_field(&value,"metadata")).fetch_optional(pool).await {
-        Ok(Some(row)) => native_json(StatusCode::OK, row.get::<Value,_>(0), &headers),
+    if let Some(response) = reject_unknown_fields(
+        &value,
+        &["name", "description", "metadata", "inputSchema", "groundTruthSchema", "requestContextSchema", "tags", "targetType", "targetIds", "scorerIds"],
+        &headers,
+    ) {
+        return response;
+    }
+    if let Some(issue) = dataset_patch_issue(&value) {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":[issue]}),
+            &headers,
+        );
+    }
+    match sqlx::query(
+        r#"UPDATE scarlett_datasets SET
+            name=CASE WHEN $2 ? 'name' THEN COALESCE($2->>'name',name) ELSE name END,
+            description=CASE WHEN $2 ? 'description' THEN COALESCE($2->>'description',description) ELSE description END,
+            metadata=CASE WHEN $2 ? 'metadata' THEN $2->'metadata' ELSE metadata END,
+            "inputSchema"=CASE WHEN $2 ? 'inputSchema' THEN NULLIF($2->'inputSchema','null'::jsonb) ELSE "inputSchema" END,
+            "groundTruthSchema"=CASE WHEN $2 ? 'groundTruthSchema' THEN NULLIF($2->'groundTruthSchema','null'::jsonb) ELSE "groundTruthSchema" END,
+            "requestContextSchema"=CASE WHEN $2 ? 'requestContextSchema' THEN NULLIF($2->'requestContextSchema','null'::jsonb) ELSE "requestContextSchema" END,
+            tags=CASE WHEN $2 ? 'tags' THEN $2->'tags' ELSE tags END,
+            "targetType"=CASE WHEN $2 ? 'targetType' THEN COALESCE($2->>'targetType',"targetType") ELSE "targetType" END,
+            "targetIds"=CASE WHEN $2 ? 'targetIds' THEN $2->'targetIds' ELSE "targetIds" END,
+            "scorerIds"=CASE WHEN $2 ? 'scorerIds' THEN NULLIF($2->'scorerIds','null'::jsonb) ELSE "scorerIds" END,
+            "updatedAt"=now()
+           WHERE id=$1
+           RETURNING (SELECT jsonb_object_agg(field.key,field.value) FROM jsonb_each(to_jsonb(scarlett_datasets)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) AS field(key,value) WHERE field.value <> 'null'::jsonb)"#,
+    )
+    .bind(id)
+    .bind(Json(value))
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(Some(row)) => {
+            let mut value = row.get::<Value, _>(0);
+            if let Some(object) = value.as_object_mut() {
+                for field in ["organizationId", "projectId", "candidateKey", "candidateId"] {
+                    object.remove(field);
+                }
+            }
+            native_json(StatusCode::OK, value, &headers)
+        }
         Ok(None) => native_json(StatusCode::NOT_FOUND, json!({"error":format!("Dataset not found: {id}")}), &headers),
         Err(_) => native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error updating dataset"}), &headers),
     }
@@ -546,10 +699,12 @@ async fn delete_dataset(
         }
     };
     if !in_scope {
-        if scoped {
-            return native_json(StatusCode::OK, json!({"success":true}), headers);
-        }
-        return dataset_not_found(headers);
+        transaction.rollback().await.ok();
+        return if scoped {
+            native_json(StatusCode::OK, json!({"success":true}), headers)
+        } else {
+            dataset_not_found(headers)
+        };
     }
     if sqlx::query(
         "SELECT id FROM scarlett_experiments WHERE \"datasetId\"=$1 ORDER BY id FOR UPDATE",
@@ -741,12 +896,12 @@ async fn delete_item(
         }
     }
     match record_deletions(transaction, dataset_id, &[item_id]).await {
-        Ok(true) => native_json(StatusCode::OK, json!({"success":true}), headers),
-        Ok(false) => native_json(
+        Ok(0) => native_json(
             StatusCode::NOT_FOUND,
             json!({"error":format!("Item not found: {item_id}")}),
             headers,
         ),
+        Ok(_) => native_json(StatusCode::OK, json!({"success":true}), headers),
         Err(_) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":"Error deleting dataset item"}),
@@ -759,7 +914,7 @@ async fn record_deletions(
     mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
     dataset_id: &str,
     item_ids: &[&str],
-) -> Result<bool, sqlx::Error> {
+) -> Result<u64, sqlx::Error> {
     let version: i32 = sqlx::query_scalar(
         r#"UPDATE scarlett_datasets SET version=version+1,"updatedAt"=now() WHERE id=$1 RETURNING version"#,
     ).bind(dataset_id).fetch_one(&mut *tx).await?;
@@ -786,7 +941,7 @@ async fn record_deletions(
     .await?;
     if inserted.rows_affected() == 0 {
         tx.rollback().await?;
-        return Ok(false);
+        return Ok(0);
     }
     sqlx::query(
         r#"INSERT INTO scarlett_dataset_versions(id,"datasetId",version,"createdAt","createdAtZ")
@@ -797,7 +952,7 @@ async fn record_deletions(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(true)
+    Ok(inserted.rows_affected())
 }
 
 async fn update_item(pool: &PgPool, request: Request, dataset_id: &str, item_id: &str) -> Response {
@@ -872,7 +1027,7 @@ async fn update_item(pool: &PgPool, request: Request, dataset_id: &str, item_id:
         }
         Ok(ItemUpdate::Purged) => {
             return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
+                StatusCode::CONFLICT,
                 json!({"error":format!("Purged dataset item cannot be updated: {item_id}")}),
                 &headers,
             );
@@ -995,11 +1150,11 @@ async fn purge_item(
             );
         }
     }
-    if sqlx::query("UPDATE scarlett_dataset_items SET input='null'::jsonb,\"groundTruth\"=NULL,\"expectedTrajectory\"=NULL,\"toolMocks\"=NULL,\"unmockedToolPolicy\"=NULL,\"scorerIds\"=NULL,\"requestContext\"=NULL,metadata=jsonb_build_object('__purged',true,'purgedAt',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')),source=NULL WHERE id=$1 AND \"datasetId\"=$2")
+    if sqlx::query("UPDATE scarlett_dataset_items SET input='null'::jsonb,\"groundTruth\"=NULL,\"expectedTrajectory\"=NULL,\"toolMocks\"=NULL,\"unmockedToolPolicy\"=NULL,\"scorerIds\"=NULL,\"requestContext\"=NULL,metadata=CASE WHEN metadata->>'__purged'='true' THEN metadata ELSE jsonb_build_object('__purged',true,'purgedAt',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) END,source=NULL WHERE id=$1 AND \"datasetId\"=$2")
         .bind(item_id).bind(dataset_id).execute(&mut *transaction).await.is_err()
-        || sqlx::query("UPDATE scarlett_experiment_results SET input='null'::jsonb,output=NULL,\"groundTruth\"=NULL,error=NULL,\"toolMockReport\"=NULL,tags=NULL,comment=NULL,metadata=jsonb_build_object('__purged',true,'purgedAt',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) WHERE \"itemId\"=$1 AND \"experimentId\" IN (SELECT id FROM scarlett_experiments WHERE \"datasetId\"=$2)")
+        || sqlx::query("UPDATE scarlett_experiment_results SET input='null'::jsonb,output=NULL,\"groundTruth\"=NULL,error=NULL,\"toolMockReport\"=NULL,tags=NULL,comment=NULL,metadata=CASE WHEN metadata->>'__purged'='true' THEN metadata ELSE jsonb_build_object('__purged',true,'purgedAt',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) END WHERE \"itemId\"=$1 AND \"experimentId\" IN (SELECT id FROM scarlett_experiments WHERE \"datasetId\"=$2)")
         .bind(item_id).bind(dataset_id).execute(&mut *transaction).await.is_err()
-        || sqlx::query(r#"UPDATE scarlett_dataset_run_jobs SET input='null'::jsonb,"groundTruth"=NULL,metadata=jsonb_build_object('__purged',true),"requestContext"=NULL WHERE "datasetId"=$2 AND "itemId"=$1"#)
+        || sqlx::query(r#"UPDATE scarlett_dataset_run_jobs SET input='null'::jsonb,"groundTruth"=NULL,metadata=CASE WHEN metadata->>'__purged'='true' THEN metadata ELSE jsonb_build_object('__purged',true,'purgedAt',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) END,"requestContext"=NULL WHERE "datasetId"=$2 AND "itemId"=$1"#)
             .bind(item_id).bind(dataset_id).execute(&mut *transaction).await.is_err()
         || targeted_scoring::discard(&mut transaction, Some(dataset_id), None, Some(item_id)).await.is_err()
         || transaction.commit().await.is_err() {
@@ -1069,6 +1224,30 @@ async fn item_history(
 ) -> Response {
     if !matches!(dataset_exists(pool, dataset_id).await, Ok(true)) {
         return dataset_not_found(headers);
+    }
+    let item_exists = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM scarlett_dataset_items WHERE id=$1 AND \"datasetId\"=$2)",
+    )
+    .bind(item_id)
+    .bind(dataset_id)
+    .fetch_one(pool)
+    .await;
+    match item_exists {
+        Ok(true) => {}
+        Ok(false) => {
+            return native_json(
+                StatusCode::NOT_FOUND,
+                json!({"error":format!("Item not found: {item_id}")}),
+                headers,
+            );
+        }
+        Err(_) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error listing item history"}),
+                headers,
+            );
+        }
     }
     match sqlx::query_scalar::<_, Value>("SELECT COALESCE(jsonb_agg((CASE WHEN i.metadata->>'__purged'='true' THEN jsonb_strip_nulls(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',i.\"externalId\",'organizationId',i.\"organizationId\",'projectId',i.\"projectId\",'input',i.input,'groundTruth',i.\"groundTruth\",'expectedTrajectory',i.\"expectedTrajectory\",'toolMocks',i.\"toolMocks\",'unmockedToolPolicy',i.\"unmockedToolPolicy\",'scorerIds',i.\"scorerIds\",'requestContext',i.\"requestContext\",'source',i.source,'validTo',i.\"validTo\",'isDeleted',i.\"isDeleted\") ELSE jsonb_strip_nulls(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',i.\"externalId\",'organizationId',i.\"organizationId\",'projectId',i.\"projectId\",'validTo',i.\"validTo\",'isDeleted',i.\"isDeleted\") END) ORDER BY i.\"datasetVersion\" DESC),'[]'::jsonb) FROM scarlett_dataset_items i WHERE i.id=$1 AND i.\"datasetId\"=$2").bind(item_id).bind(dataset_id).fetch_one(pool).await {
         Ok(history) => native_json(StatusCode::OK, json!({"history":history}), headers),
@@ -1170,19 +1349,19 @@ async fn batch_delete_items(pool: &PgPool, request: Request, dataset_id: &str) -
             );
         }
     }
-    if record_deletions(transaction, dataset_id, &item_ids)
-        .await
-        .is_err()
-    {
-        return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"Error bulk deleting items"}),
-            &headers,
-        );
-    }
+    let deleted_count = match record_deletions(transaction, dataset_id, &item_ids).await {
+        Ok(deleted_count) => deleted_count,
+        Err(_) => {
+            return native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error":"Error bulk deleting items"}),
+                &headers,
+            );
+        }
+    };
     native_json(
         StatusCode::OK,
-        json!({"success":true,"deletedCount":ids.len()}),
+        json!({"success":true,"deletedCount":deleted_count}),
         &headers,
     )
 }

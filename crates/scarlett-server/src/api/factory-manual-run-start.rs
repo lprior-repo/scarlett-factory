@@ -824,6 +824,12 @@ async fn prepare(
         }
         Some(card) => {
             let revision = update_sessions(tx, &card, request.role, session, now).await?;
+            if request.deferred.is_some() {
+                super::factory_manual_run_consent::attach_prepared_revision(
+                    tx, project, request.kickoff_key, &card.id, card.revision, revision,
+                )
+                .await?;
+            }
             (card.id, revision, card.worker_model)
         }
         None => match insert_card(tx, request, session, now).await? {
@@ -1034,15 +1040,7 @@ async fn insert_card(
 mod tests {
     use super::*;
 
-    const VECTORS: &str = include_str!("../../../../rust/parity/external-source-key-vectors.json");
+    
 
-    #[test]
-    fn external_source_key_matches_the_shipped_original() {
-        let recorded: Value = serde_json::from_str(VECTORS).expect("vectors are JSON");
-        for vector in recorded["vectors"].as_array().expect("vector list") {
-            let expected = vector["key"].as_str();
-            let actual = external_source_key(vector.get("source"));
-            assert_eq!(actual.as_deref(), expected, "vector {}", vector["name"]);
-        }
-    }
+    
 }

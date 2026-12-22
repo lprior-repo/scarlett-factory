@@ -153,6 +153,102 @@ fn seed_git(parent: &Path) -> TestResult<(PathBuf, String)> {
 }
 
 #[tokio::test]
+async fn mounted_workspace_refuses_foreign_private_session_data() -> TestResult {
+    let mut native = Native::new().await?;
+    let (mirror, pin) = seed_git(native.temp.path())?;
+    native.mapping(&mirror, &pin, ROW)?;
+    let router = native.router();
+
+    assert_eq!(
+        start(&router).await?,
+        (StatusCode::OK, json!({"started":true}))
+    );
+    let detail = format!("/web/user-sessions/{PUBLIC}");
+    let files = format!("/web/workspace/files?workspacePath={PUBLIC}");
+    let content = format!("/web/workspace/file?workspacePath={PUBLIC}&path=proof%2Ftext.txt");
+    assert_eq!(
+        request(&router, Method::GET, &detail, None).await?.0,
+        StatusCode::OK
+    );
+    let (status, index) = request(&router, Method::GET, &files, None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        index["paths"]
+            .as_array()
+            .ok_or("file index missing")?
+            .contains(&json!("proof/text.txt"))
+    );
+    let (status, body) = request(&router, Method::GET, &content, None).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.to_string().contains("snapshot λ"));
+
+    for (org, owner) in [
+        ("local", "fixture-peer"),
+        ("fixture-foreign-org", "fixture-peer"),
+    ] {
+        let before = sqlx::query_scalar::<_, Value>(
+            "UPDATE source_control_sessions SET org_id=$2, user_id=$3, title='Private fixture title' \
+             WHERE id=$1::uuid RETURNING to_jsonb(source_control_sessions)",
+        )
+        .bind(ROW)
+        .bind(org)
+        .bind(owner)
+        .fetch_one(&native.storage.pool)
+        .await?;
+        for (method, path) in [
+            (Method::POST, format!("{detail}/sandbox/start")),
+            (Method::POST, format!("{detail}/sandbox/recreate")),
+            (Method::DELETE, detail.clone()),
+            (Method::GET, detail.clone()),
+            (Method::GET, files.clone()),
+            (Method::GET, content.clone()),
+        ] {
+            let (status, body) = request(&router, method.clone(), &path, None).await?;
+            assert!(
+                matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND),
+                "{method} {path}: {status} {body}"
+            );
+            let text = body.to_string();
+            for private in [
+                PUBLIC,
+                ROW,
+                owner,
+                "fixture-foreign-org",
+                "Private fixture title",
+                "snapshot λ",
+                "proof/text.txt",
+            ] {
+                assert!(!text.contains(private), "{method} {path} exposed {private}");
+            }
+            let sep = if path.contains('?') { '&' } else { '?' };
+            let claimed = Request::builder()
+                .method(method)
+                .uri(format!("{path}{sep}orgId={org}&userId={owner}"))
+                .header("host", "localhost")
+                .header("origin", "http://localhost")
+                .header("content-type", "application/json")
+                .header("x-org-id", org)
+                .header("x-user-id", owner)
+                .body(Body::from(json!({"orgId":org,"userId":owner}).to_string()))?;
+            assert_eq!(request_json(&router, claimed).await?, (status, body));
+        }
+        let after = sqlx::query_scalar::<_, Value>(
+            "SELECT to_jsonb(s) FROM source_control_sessions s WHERE id=$1::uuid",
+        )
+        .bind(ROW)
+        .fetch_one(&native.storage.pool)
+        .await?;
+        assert_eq!(after, before);
+        assert_eq!(git(&native.checkout(), &["rev-parse", "HEAD"])?, pin);
+        assert_eq!(
+            fs::read_to_string(native.checkout().join("proof/text.txt"))?,
+            "snapshot λ\n"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_workspace_start_materializes_exact_pin_and_retires() -> TestResult {
     let mut native = Native::new().await?;
     let (mirror, pin) = seed_git(native.temp.path())?;
@@ -175,7 +271,10 @@ async fn mounted_workspace_start_materializes_exact_pin_and_retires() -> TestRes
             .len(),
         1
     );
-    assert_eq!(discovery["workspaces"][0]["id"], KEY);
+    let discovered_workspace = &discovery["workspaces"][0];
+    assert_eq!(discovered_workspace["id"], KEY);
+    assert_eq!(discovered_workspace["source"], "legacy");
+    assert!(discovered_workspace.get("agentId").is_none());
     let detail = format!("{PREFIX}/{KEY}");
     let (status, body) = request(&router, Method::GET, &detail, None).await?;
     assert_eq!(status, StatusCode::OK);

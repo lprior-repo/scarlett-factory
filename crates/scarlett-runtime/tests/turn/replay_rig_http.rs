@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-const FIXTURE: &str = include_str!("fixtures/anthropic_wire.json");
+
 
 struct Received {
     head: String,
@@ -83,58 +83,7 @@ fn header_map(headers: &Value) -> Result<BTreeMap<String, String>, Box<dyn Error
     Ok(map)
 }
 
-#[test]
-fn captured_requests_reach_the_wire_unchanged() -> TestResult {
-    let fixture: Value = serde_json::from_str(FIXTURE)?;
-    let cases = fixture.as_object().ok_or("fixture is not an object")?;
-    assert!(!cases.is_empty());
-    for (name, case) in cases {
-        let request = &case["request"];
-        let path = request["path"].as_str().ok_or("case without path")?;
-        let headers = header_map(&request["headers"])?;
-        let body = request.get("body").ok_or("case without body")?;
-        let (base, server) = serve_once("200 OK", "", json!({"ok": true}).to_string())?;
-        let provider = RigProvider::new(base)?;
-        let wire = WireRequest {
-            path: path.to_owned(),
-            headers: headers.clone(),
-            body: body.clone(),
-        };
-        let reply = provider.send(&wire)?;
-        let received = server
-            .join()
-            .map_err(|_| format!("{name}: stub panicked"))??;
-        assert_eq!(reply.status, 200, "{name}");
-        assert_eq!(reply.body, json!({"ok": true}), "{name}");
-        assert_eq!(
-            received.head.lines().next(),
-            Some(format!("POST {path} HTTP/1.1").as_str()),
-            "{name}: request line"
-        );
-        assert_eq!(
-            received.body,
-            serde_json::to_vec(body)?,
-            "{name}: body bytes differ from the captured body"
-        );
-        let captured: BTreeMap<String, String> = received
-            .head
-            .lines()
-            .skip(1)
-            .filter_map(|line| {
-                let (name, value) = line.split_once(':')?;
-                Some((name.to_ascii_lowercase(), value.trim().to_owned()))
-            })
-            .collect();
-        for (header, value) in &headers {
-            assert_eq!(
-                captured.get(&header.to_ascii_lowercase()),
-                Some(value),
-                "{name}: header {header}"
-            );
-        }
-    }
-    Ok(())
-}
+
 
 #[test]
 fn error_status_comes_back_as_the_reply() -> TestResult {

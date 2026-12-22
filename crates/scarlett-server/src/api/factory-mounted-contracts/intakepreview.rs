@@ -171,7 +171,6 @@ async fn intake_dry_run_test_history_skipped_and_route_again_use_local_state_onl
     )
     .execute(&fx.pool)
     .await?;
-
     let initial_decisions: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM factory_intake_decisions WHERE org_id = 'local' AND factory_project_id = $1",
     )
@@ -435,16 +434,35 @@ async fn intake_dry_run_test_history_skipped_and_route_again_use_local_state_onl
     assert_eq!(groups[0]["count"], 2);
     assert_eq!(groups[0]["latest"]["title"], "Latest skipped intake");
 
-    let (again_status, again) = send(
-        &router,
-        Method::POST,
-        &format!(
-            "/web/factory/projects/{PROJECT}/intake/not-routed/{ROUTE_AGAIN_DECISION}/route-again"
-        ),
-        None,
-    )
+    let route_again_path = format!(
+        "/web/factory/projects/{PROJECT}/intake/not-routed/{ROUTE_AGAIN_DECISION}/route-again"
+    );
+    let rejected_path = format!(
+        "/web/factory/projects/{PROJECT}/intake/not-routed/c0100000-0000-4000-8000-000000000099/route-again"
+    );
+    let (rejected_status, rejected) = send(&router, Method::POST, &rejected_path, None)
     .await?;
-    assert_eq!(again_status, StatusCode::ACCEPTED, "{again}");
+    assert_eq!(rejected_status, StatusCode::NOT_FOUND, "{rejected}");
+    assert_eq!(rejected["error"], "intake_decision_not_found");
+    let rejected_writes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_deferred_decisions
+         WHERE org_id = 'local' AND factory_project_id = $1
+           AND decision->>'sourceKey' = 'mounted:route-again:issue:2'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(rejected_writes, 0);
+    let (first_attempt, second_attempt) = tokio::join!(
+        send(&router, Method::POST, &route_again_path, None),
+        send(&router, Method::POST, &route_again_path, None),
+    );
+    let (first_status, first_body) = first_attempt?;
+    let (second_status, second_body) = second_attempt?;
+    assert_eq!(first_status, StatusCode::ACCEPTED, "{first_body}");
+    assert_eq!(second_status, StatusCode::ACCEPTED, "{second_body}");
+    assert_eq!(first_body, second_body);
+    let again = first_body;
     assert_eq!(again["status"], "queued");
     assert_eq!(again["boardKey"], "work");
     assert_eq!(again["phaseKey"], "intake");
@@ -462,6 +480,79 @@ async fn intake_dry_run_test_history_skipped_and_route_again_use_local_state_onl
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(queued, 1);
+    let enqueue_decision: (String, String, String) = sqlx::query_as(
+        "SELECT idempotency_key, decision->>'idempotencyKey', status
+         FROM factory_deferred_decisions WHERE org_id = 'local'
+           AND factory_project_id = $1 AND decision->>'sourceKey' = 'mounted:route-again:issue:2'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(enqueue_decision.0, enqueue_decision.1);
+    assert_eq!(enqueue_decision.2, "pending");
+
+    let (pending_again_status, pending_again) = send(
+        &router,
+        Method::POST,
+        &format!(
+            "/web/factory/projects/{PROJECT}/intake/not-routed/{ROUTE_AGAIN_DECISION}/route-again"
+        ),
+        None,
+    )
+    .await?;
+    assert_eq!(pending_again_status, StatusCode::ACCEPTED, "{pending_again}");
+    assert_eq!(pending_again, again);
+    let reconstructed_router = router_for(&fx)
+        .await?
+        .layer(axum::Extension(crate::units::RouteAgainWake::default()));
+    let (reconstructed_pending_status, reconstructed_pending) =
+        send(&reconstructed_router, Method::POST, &route_again_path, None).await?;
+    assert_eq!(reconstructed_pending_status, StatusCode::ACCEPTED, "{reconstructed_pending}");
+    assert_eq!(reconstructed_pending, again);
+    let concurrent_attempts: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_deferred_decisions
+         WHERE org_id = 'local' AND factory_project_id = $1
+           AND decision->>'sourceKey' = 'mounted:route-again:issue:2'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(concurrent_attempts, 1);
+    let (ingress_count, evaluation_count, routed_again_audits): (i64, i64, i64) = sqlx::query_as(
+        "SELECT
+            (SELECT count(*) FROM factory_rule_ingress WHERE org_id = 'local'
+              AND factory_project_id = $1 AND identity LIKE 'intake-route-again:%'),
+            (SELECT count(*) FROM factory_rule_evaluations e
+              JOIN factory_rule_ingress i ON i.id::text = e.ingress_id
+              WHERE i.org_id = 'local' AND i.factory_project_id = $1
+                AND i.identity LIKE 'intake-route-again:%'),
+            (SELECT count(*) FROM audit_events WHERE org_id = 'local'
+              AND factory_project_id = $1 AND action = 'factory.intake.routed_again'
+              AND targets @> $2::jsonb)",
+    )
+    .bind(PROJECT)
+    .bind(json!([{"type":"intake_decision","id":ROUTE_AGAIN_DECISION,"name":"Mounted route again issue"}]))
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(ingress_count, 1);
+    assert_eq!(evaluation_count, 1);
+    assert_eq!(routed_again_audits, 1);
+    let queued_source: String = sqlx::query_scalar(
+        "SELECT source_key FROM factory_deferred_decisions WHERE org_id = 'local'
+           AND factory_project_id = $1 AND decision->>'sourceKey' = 'mounted:route-again:issue:2'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    let pre_worker_decision_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_intake_decisions WHERE org_id = 'local'
+           AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(queued_source, "mounted:route-again:issue:2");
+    assert_eq!(pre_worker_decision_count, initial_decisions);
 
     let after_decisions: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM factory_intake_decisions WHERE org_id = 'local' AND factory_project_id = $1",
@@ -501,5 +592,129 @@ async fn intake_dry_run_test_history_skipped_and_route_again_use_local_state_onl
             "metadata":{"labels":[],"author":"local-fixture"}
         })
     );
+
+    let mut restarted_scan = crate::units::factory_intake_route_again_worker::RouteScan::default();
+    let feed = crate::units::Feed::default();
+    let recovered = crate::units::factory_intake_route_again_worker::step(
+        &fx.pool,
+        &feed,
+        &mut restarted_scan,
+    )
+    .await?;
+    assert_eq!(recovered, 1);
+    let resolved: (String, bool) = sqlx::query_as(
+        "SELECT outcome, resolved_at IS NOT NULL FROM factory_intake_decisions
+         WHERE org_id = 'local' AND factory_project_id = $1 AND id = $2::uuid",
+    )
+    .bind(PROJECT)
+    .bind(ROUTE_AGAIN_DECISION)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(resolved, ("not_routed".to_owned(), true));
+    let settled_decisions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_intake_decisions WHERE org_id = 'local'
+           AND factory_project_id = $1",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(settled_decisions, initial_decisions + 1);
+
+    let stable_attempt: (String, String, String, Value) = sqlx::query_as(
+        "SELECT idempotency_key, status, decision->>'idempotencyKey', decision
+         FROM factory_deferred_decisions
+         WHERE org_id = 'local' AND factory_project_id = $1
+           AND decision->>'sourceKey' = 'mounted:route-again:issue:2'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(stable_attempt.1, "succeeded");
+    assert_eq!(stable_attempt.0, stable_attempt.2);
+    assert_eq!(stable_attempt.3["sourceKey"], "mounted:route-again:issue:2");
+
+    let (post_restart_status, post_restart) =
+        send(&router, Method::POST, &route_again_path, None).await?;
+    assert_eq!(post_restart_status, StatusCode::CONFLICT, "{post_restart}");
+    assert_eq!(post_restart["error"], "intake_decision_resolved");
+    let (repeated_restart_status, repeated_restart) =
+        send(&reconstructed_router, Method::POST, &route_again_path, None).await?;
+    assert_eq!(repeated_restart_status, StatusCode::CONFLICT, "{repeated_restart}");
+    assert_eq!(repeated_restart["error"], "intake_decision_resolved");
+    let (resolved_original, placed_history): (i64, i64) = sqlx::query_as(
+        "SELECT
+           (SELECT count(*) FROM factory_intake_decisions WHERE org_id = 'local'
+              AND factory_project_id = $1 AND id = $2::uuid
+              AND outcome = 'not_routed' AND resolved_at IS NOT NULL),
+           (SELECT count(*) FROM factory_intake_decisions WHERE org_id = 'local'
+              AND factory_project_id = $1 AND source_key = 'mounted:route-again:issue:2'
+              AND outcome = 'placed')",
+    )
+    .bind(PROJECT)
+    .bind(ROUTE_AGAIN_DECISION)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(resolved_original, 1);
+    assert_eq!(placed_history, 1);
+
+    let sources: Vec<(String, String)> = sqlx::query_as(
+        "SELECT source_key, work_item_id::text FROM factory_work_item_sources
+         WHERE org_id = 'local' AND factory_project_id = $1
+           AND source_key = 'github:issue:mounted:route-again:issue:2'",
+    )
+    .bind(PROJECT)
+    .fetch_all(&fx.pool)
+    .await?;
+    assert_eq!(sources.len(), 1);
+    let (source_key, work_item_id) = &sources[0];
+    assert_eq!(source_key, "github:issue:mounted:route-again:issue:2");
+    let cards: Vec<(String, String, String, Value)> = sqlx::query_as(
+        "SELECT id::text, work_item_id, board, stages FROM factory_board_items
+         WHERE org_id = 'local' AND factory_project_id = $1 AND work_item_id = $2",
+    )
+    .bind(PROJECT)
+    .bind(work_item_id)
+    .fetch_all(&fx.pool)
+    .await?;
+    assert_eq!(cards.len(), 1);
+    let (card_id, card_work_item, board, stages) = &cards[0];
+    assert_eq!(card_work_item, work_item_id);
+    assert_eq!(board, "work");
+    assert_eq!(stages, &json!(["intake"]));
+
+    let replayed = crate::units::factory_intake_route_again_worker::step(
+        &fx.pool,
+        &feed,
+        &mut crate::units::factory_intake_route_again_worker::RouteScan::default(),
+    )
+    .await?;
+    assert_eq!(replayed, 0);
+    let source_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_work_item_sources WHERE org_id = 'local'
+           AND factory_project_id = $1 AND source_key = $2",
+    )
+    .bind(PROJECT)
+    .bind(source_key)
+    .fetch_one(&fx.pool)
+    .await?;
+    let card_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM factory_board_items WHERE org_id = 'local'
+           AND factory_project_id = $1 AND work_item_id = $2",
+    )
+    .bind(PROJECT)
+    .bind(work_item_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(source_count, 1);
+    assert_eq!(card_count, 1);
+    let stable_card: (String, String, String, Value) = sqlx::query_as(
+        "SELECT id::text, work_item_id, board, stages FROM factory_board_items
+         WHERE org_id = 'local' AND factory_project_id = $1 AND id = $2::uuid",
+    )
+    .bind(PROJECT)
+    .bind(card_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(stable_card, cards[0]);
     Ok(())
 }

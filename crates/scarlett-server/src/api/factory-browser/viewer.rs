@@ -107,33 +107,30 @@ async fn send(ws: &mut WebSocket, data: impl Into<Utf8Bytes>) -> Result<(), ()> 
 async fn status(ws: &mut WebSocket, status: &str) -> Result<(), ()> {
     send(ws, json!({"status":status}).to_string()).await
 }
-async fn wait_session(
-    ws: &mut WebSocket,
-    rt: &Runtime,
-    key: &BrowserScope,
-) -> Option<Arc<BrowserSession>> {
-    let mut changes = rt.changes.subscribe();
-    if let Some(session) = rt.lookup(key).await {
-        return Some(session);
-    }
-    status(ws, "browser_closed").await.ok()?;
-    loop {
-        tokio::select! {
-            result=changes.changed()=>{result.ok()?;if let Some(session)=rt.lookup(key).await{return Some(session);}}
-            input=ws.recv()=>if !matches!(input,Some(Ok(message)) if !matches!(message,Message::Close(_))){return None;}
-        }
-    }
-}
 pub(super) async fn serve(mut ws: WebSocket, rt: Arc<Runtime>, key: BrowserScope) {
     if status(&mut ws, "connected").await.is_err() {
         return;
     }
-    let Some(session) = wait_session(&mut ws, &rt, &key).await else {
-        return;
-    };
     if status(&mut ws, "browser_starting").await.is_err() {
         return;
     }
+    let opening = rt.open(&key);
+    tokio::pin!(opening);
+    let session = loop {
+        tokio::select! {
+            result = &mut opening => match result {
+                Ok(session) => break session,
+                Err(_) => {
+                    let _ = status(&mut ws, "browser_closed").await;
+                    return;
+                }
+            },
+            input = ws.recv() => match input {
+                None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return,
+                _ => {}
+            }
+        }
+    };
     let _ = relay(&mut ws, &session).await;
     let _ = status(&mut ws, "browser_closed").await;
 }

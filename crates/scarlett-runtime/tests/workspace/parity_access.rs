@@ -70,7 +70,7 @@ fn strings(value: &Value) -> Result<Vec<String>, Box<dyn std::error::Error>> {
 
 #[test]
 fn group_ids_match_original_splitting() -> TestResult {
-    for case in array(&fixture("group_ids.json")?)? {
+    for case in array(&fixture("group_ids.yaml")?)? {
         let input = strings(&case["input"])?;
         let expected: Vec<Vec<String>> = array(&case["expected"])?
             .iter()
@@ -93,7 +93,7 @@ fn grouped_access_replays_original_provider_calls() -> TestResult {
         &ids,
     );
 
-    for step in array(&fixture("group_access.json")?)? {
+    for step in array(&fixture("group_access.yaml")?)? {
         let requested = str_of(step, "requested")?;
         let at = step["at"].as_i64().ok_or("missing at")?;
         calls.borrow_mut().clear();

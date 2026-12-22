@@ -14,9 +14,10 @@ use rkyv::{Archive, Deserialize, Serialize};
 use super::{
     ArtifactStore, MAX_ARTIFACT_BYTES, invalid_data, invalid_input, publish_immutable,
     read_bounded, validate_digest,
+    access::{ArtifactAccessScope, AuthorizedAccess},
 };
 
-const CACHE_VERSION: u8 = 1;
+const CACHE_VERSION: u8 = 2;
 const MAX_INPUT_FIELDS: usize = 128;
 const MAX_INPUT_FIELD_BYTES: usize = 4096;
 const MAX_INPUTS_BYTES: usize = 64 * 1024;
@@ -170,6 +171,7 @@ impl CachedEvidence {
 #[derive(Archive, Deserialize, Serialize)]
 struct CacheIndex {
     version: u8,
+    scope_key: [u8; 32],
     input_key: String,
     inputs: VerificationInputs,
     evidence_digest: String,
@@ -192,6 +194,30 @@ impl VerificationCache {
         })
     }
 
+    /// Opens a cache and immutably pins its evidence store to the trusted supervisor authority.
+    pub fn open_with_trusted_caller_authority(
+        root: &Path,
+        trusted_public_key: &[u8],
+    ) -> io::Result<Self> {
+        fs::create_dir_all(root.join("entries"))?;
+        let artifacts = ArtifactStore::initialize_with_trusted_caller_authority(
+            &root.join("evidence"), trusted_public_key,
+        )?;
+        Ok(Self {
+            root: fs::canonicalize(root)?,
+            artifacts,
+        })
+    }
+
+    /// Validates a signed caller binding using the cache evidence store's pinned authority.
+    pub fn authorize_signed_binding(
+        root: &Path,
+        binding: &[u8],
+    ) -> io::Result<AuthorizedAccess> {
+        let artifacts = ArtifactStore::open(&root.join("evidence"))?;
+        artifacts.authorize_signed_binding(binding)
+    }
+
     /// Looks up prior evidence for exactly these immutable inputs.
     ///
     /// A cache hit only returns the previously recorded evidence; consumers
@@ -199,10 +225,15 @@ impl VerificationCache {
     /// publication contract. A changed tree, compiler, policy, or extra input
     /// necessarily selects a different entry. Corrupt indexes fail closed and
     /// are quarantined so independent verification can repopulate the cache.
-    pub fn get(&self, inputs: &VerificationInputs) -> io::Result<Option<CachedEvidence>> {
+    pub fn get(
+        &self,
+        inputs: &VerificationInputs,
+        access: &AuthorizedAccess,
+    ) -> io::Result<Option<CachedEvidence>> {
         let input_key = inputs.key()?;
-        let path = self.entry_path(&input_key);
-        let _reader = match self.lock_shard(&input_key, false) {
+        let cache_key = scoped_cache_key(access.scope(), &input_key);
+        let path = self.entry_path(&cache_key);
+        let _reader = match self.lock_shard(&cache_key, false) {
             Ok(reader) => reader,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
@@ -212,28 +243,28 @@ impl VerificationCache {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                 drop(_reader);
-                self.quarantine_if_corrupt_index(inputs, &input_key)?;
+                self.quarantine_if_corrupt_index(inputs, access.scope(), &cache_key)?;
                 return Err(error);
             }
             Err(error) => return Err(error),
         };
-        if let Err(error) = validate_cache_index(&index, inputs, &input_key) {
+        if let Err(error) = validate_cache_index(&index, inputs, access.scope(), &input_key) {
             drop(_reader);
-            self.quarantine_if_corrupt_index(inputs, &input_key)?;
+            self.quarantine_if_corrupt_index(inputs, access.scope(), &cache_key)?;
             return Err(error);
         }
-        let bytes = match self.artifacts.pin(&index.evidence_digest) {
+        let bytes = match self.artifacts.pin_scoped(&index.evidence_digest, access) {
             Ok(pin) => match pin.finish() {
                 Ok(bytes) => bytes,
                 Err(error) => {
                     drop(_reader);
-                    self.invalidate_entry(&input_key, &index.evidence_digest)?;
+                    self.invalidate_entry(&cache_key, &index.evidence_digest)?;
                     return Err(error);
                 }
             },
             Err(error) => {
                 drop(_reader);
-                self.invalidate_entry(&input_key, &index.evidence_digest)?;
+                self.invalidate_entry(&cache_key, &index.evidence_digest)?;
                 return Err(error);
             }
         };
@@ -254,6 +285,7 @@ impl VerificationCache {
         &self,
         inputs: &VerificationInputs,
         evidence: &[u8],
+        access: &AuthorizedAccess,
     ) -> io::Result<CachedEvidence> {
         if evidence.len() > MAX_ARTIFACT_BYTES {
             return Err(invalid_input(
@@ -261,31 +293,33 @@ impl VerificationCache {
             ));
         }
         let input_key = inputs.key()?;
-        let evidence_digest = self.artifacts.put(evidence)?;
+        let evidence_digest = self.artifacts.put_scoped(access, evidence)?;
+        let cache_key = scoped_cache_key(access.scope(), &input_key);
         let index = CacheIndex {
             version: CACHE_VERSION,
+            scope_key: access.scope().key(),
             input_key: input_key.clone(),
             inputs: inputs.clone(),
             evidence_digest: evidence_digest.clone(),
         };
         let encoded = encode_cache_index(&index)?;
-        let path = self.entry_path(&input_key);
+        let path = self.entry_path(&cache_key);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let _writer = self.lock_shard(&input_key, true)?;
+        let _writer = self.lock_shard(&cache_key, true)?;
         if !publish_immutable(&path, &encoded)? {
             let existing = match read_cache_index(&path) {
-                Ok(existing) => match validate_cache_index(&existing, inputs, &input_key) {
+                Ok(existing) => match validate_cache_index(&existing, inputs, access.scope(), &input_key) {
                     Ok(()) => Some(existing),
                     Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-                        self.quarantine_entry_index(&input_key)?;
+                        self.quarantine_entry_index(&cache_key)?;
                         None
                     }
                     Err(error) => return Err(error),
                 },
                 Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-                    self.quarantine_entry_index(&input_key)?;
+                    self.quarantine_entry_index(&cache_key)?;
                     None
                 }
                 Err(error) => return Err(error),
@@ -302,11 +336,11 @@ impl VerificationCache {
                 ));
             }
         }
-        let pin = match self.artifacts.pin(&evidence_digest) {
+        let pin = match self.artifacts.pin_scoped(&evidence_digest, access) {
             Ok(pin) => pin,
             Err(error) => {
                 drop(_writer);
-                self.invalidate_entry(&input_key, &evidence_digest)?;
+                self.invalidate_entry(&cache_key, &evidence_digest)?;
                 return Err(error);
             }
         };
@@ -314,7 +348,7 @@ impl VerificationCache {
             Ok(bytes) => bytes,
             Err(error) => {
                 drop(_writer);
-                self.invalidate_entry(&input_key, &evidence_digest)?;
+                self.invalidate_entry(&cache_key, &evidence_digest)?;
                 return Err(error);
             }
         };
@@ -376,11 +410,12 @@ impl VerificationCache {
     fn quarantine_if_corrupt_index(
         &self,
         inputs: &VerificationInputs,
+        scope: &ArtifactAccessScope,
         key: &str,
     ) -> io::Result<()> {
         let _writer = self.lock_shard(key, true)?;
         match read_cache_index(&self.entry_path(key)) {
-            Ok(index) => match validate_cache_index(&index, inputs, key) {
+            Ok(index) => match validate_cache_index(&index, inputs, scope, &inputs.key()?) {
                 Ok(()) => Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                     self.quarantine_entry_index(key)
@@ -445,9 +480,10 @@ fn read_cache_index(path: &Path) -> io::Result<CacheIndex> {
 fn validate_cache_index(
     index: &CacheIndex,
     inputs: &VerificationInputs,
+    scope: &ArtifactAccessScope,
     input_key: &str,
 ) -> io::Result<()> {
-    if index.version != CACHE_VERSION {
+    if index.version != CACHE_VERSION || index.scope_key != scope.key() {
         return Err(invalid_data("unsupported verification cache index version"));
     }
     let indexed_key = index
@@ -463,6 +499,14 @@ fn validate_cache_index(
         .map_err(|_| invalid_data("verification cache index contains an invalid evidence digest"))
 }
 
+fn scoped_cache_key(scope: &ArtifactAccessScope, input_key: &str) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"scarlett-verification-cache-scope\0");
+    hasher.update(&scope.key());
+    hasher.update(input_key.as_bytes());
+    hasher.finalize().to_hex().to_string()
+}
+
 fn validate_field(field: &str) -> io::Result<()> {
     if field.is_empty() || field.len() > MAX_INPUT_FIELD_BYTES {
         return Err(invalid_input(
@@ -475,12 +519,26 @@ fn validate_field(field: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{VerificationCache, VerificationInputs};
+    use crate::artifacts::access::{ArtifactAccessScope, AuthorizedAccess};
+    use ring::signature::KeyPair;
     use std::io;
+    fn test_access(cache: &VerificationCache, tenant: &str, resource: &str) -> io::Result<AuthorizedAccess> {
+        let scope = ArtifactAccessScope::new(tenant, resource)?;
+        let signature = test_signing_key()?.sign(&super::super::access::signed_scope_payload(&scope));
+        let binding = super::super::access::encode_signed_binding(&scope, signature.as_ref())?;
+        cache.artifacts.authorize_signed_binding(&binding)
+    }
 
+    fn test_signing_key() -> io::Result<ring::signature::Ed25519KeyPair> {
+        ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
+            .map_err(|_| io::Error::other("invalid test signing seed"))
+    }
     #[test]
     fn cache_reuses_only_exact_immutable_inputs() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
-        let cache = VerificationCache::open(directory.path())?;
+        let signing_key = test_signing_key()?;
+        let cache = VerificationCache::open_with_trusted_caller_authority(directory.path(), signing_key.public_key().as_ref())?;
+        let access = test_access(&cache, "tenant-a", "repository-1")?;
         let approved_patch = b"approved patch v1";
         let approved_artifact = blake3::hash(approved_patch).to_hex().to_string();
         let original = VerificationInputs::new(
@@ -494,10 +552,10 @@ mod tests {
                 ("required_tests".to_owned(), "test_a,test_b".to_owned()),
             ],
         )?;
-        assert!(cache.get(&original)?.is_none());
+        assert!(cache.get(&original, &access)?.is_none());
 
-        let recorded = cache.record_after_verification(&original, b"accepted evidence")?;
-        let reused = cache.get(&original)?.ok_or_else(|| {
+        let recorded = cache.record_after_verification(&original, b"accepted evidence", &access)?;
+        let reused = cache.get(&original, &access)?.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
                 "recorded verification evidence was not reused",
@@ -571,28 +629,77 @@ mod tests {
                 ("required_tests".to_owned(), "test_a,test_c".to_owned()),
             ],
         )?;
-        assert!(cache.get(&changed_tree)?.is_none());
-        assert!(cache.get(&changed_toolchain)?.is_none());
-        assert!(cache.get(&changed_policy)?.is_none());
-        assert!(cache.get(&changed_dependency)?.is_none());
-        assert!(cache.get(&changed_approved_bytes)?.is_none());
-        assert!(cache.get(&changed_test_manifest)?.is_none());
+        assert!(cache.get(&changed_tree, &access)?.is_none());
+        assert!(cache.get(&changed_toolchain, &access)?.is_none());
+        assert!(cache.get(&changed_policy, &access)?.is_none());
+        assert!(cache.get(&changed_dependency, &access)?.is_none());
+        assert!(cache.get(&changed_approved_bytes, &access)?.is_none());
+        assert!(cache.get(&changed_test_manifest, &access)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn cache_entries_and_artifact_reads_are_isolated_by_tenant() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let signing_key = test_signing_key()?;
+        let cache = VerificationCache::open_with_trusted_caller_authority(directory.path(), signing_key.public_key().as_ref())?;
+        let owner = test_access(&cache, "tenant-a", "repository-1")?;
+        let other_tenant = test_access(&cache, "tenant-b", "repository-1")?;
+        let same_tenant_other_resource = test_access(&cache, "tenant-a", "repository-2")?;
+        let inputs = VerificationInputs::new("tree", "compiler", "policy", [])?;
+        let stored = cache.record_after_verification(&inputs, b"tenant-a private evidence", &owner)?;
+
+        assert_eq!(
+            cache.get(&inputs, &owner)?.map(|entry| entry.bytes),
+            Some(b"tenant-a private evidence".to_vec())
+        );
+        assert!(cache.get(&inputs, &other_tenant)?.is_none());
+        assert!(cache.get(&inputs, &same_tenant_other_resource)?.is_none());
+
+        let owner_key = super::scoped_cache_key(owner.scope(), stored.input_key());
+        let other_key = super::scoped_cache_key(other_tenant.scope(), stored.input_key());
+        let owner_index = cache.entry_path(&owner_key);
+        let other_index = cache.entry_path(&other_key);
+        std::fs::create_dir_all(other_index.parent().ok_or_else(|| {
+            io::Error::other("cross-tenant cache index has no parent")
+        })?)?;
+        std::fs::copy(&owner_index, &other_index)?;
+        let error = cache.get(&inputs, &other_tenant)
+            .err()
+            .ok_or_else(|| io::Error::other("cache served a copied cross-tenant index"))?;
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(!other_index.exists());
+
+        let authority = test_signing_key()?;
+        let evidence_store = super::ArtifactStore::open_with_trusted_caller_authority(
+            &directory.path().join("evidence"), authority.public_key().as_ref(),
+        )?;
+        for unauthorized in [&other_tenant, &same_tenant_other_resource] {
+            let error = evidence_store
+                .get_scoped(stored.artifact_digest(), unauthorized)
+                .err()
+                .ok_or_else(|| io::Error::other("cross-scope artifact read succeeded"))?;
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        }
         Ok(())
     }
 
     #[test]
     fn quarantines_corrupt_index_and_recovers_after_independent_verification() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
-        let cache = VerificationCache::open(directory.path())?;
+        let signing_key = test_signing_key()?;
+        let cache = VerificationCache::open_with_trusted_caller_authority(directory.path(), signing_key.public_key().as_ref())?;
+        let access = test_access(&cache, "tenant-a", "repository-1")?;
         let inputs = VerificationInputs::new("tree", "compiler", "policy", [])?;
-        let pinned = cache.record_after_verification(&inputs, b"original accepted evidence")?;
-        let index_path = cache.entry_path(pinned.input_key());
-        let quarantine_path = cache.quarantine_entry_path(pinned.input_key());
+        let pinned = cache.record_after_verification(&inputs, b"original accepted evidence", &access)?;
+        let cache_key = super::scoped_cache_key(access.scope(), pinned.input_key());
+        let index_path = cache.entry_path(&cache_key);
+        let quarantine_path = cache.quarantine_entry_path(&cache_key);
         let corrupt_index = b"corrupted cache index";
         std::fs::write(&index_path, corrupt_index)?;
 
         let error = cache
-            .get(&inputs)
+            .get(&inputs, &access)
             .err()
             .ok_or_else(|| io::Error::other("cache served evidence from a corrupt index"))?;
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
@@ -600,20 +707,20 @@ mod tests {
         assert_eq!(std::fs::read(&quarantine_path)?, corrupt_index);
         assert_eq!(pinned.bytes(), b"original accepted evidence");
         assert_eq!(
-            cache.artifacts.get(pinned.artifact_digest())?,
+            cache.artifacts.get_scoped(pinned.artifact_digest(), &access)?,
             b"original accepted evidence"
         );
-        assert!(cache.get(&inputs)?.is_none());
+        assert!(cache.get(&inputs, &access)?.is_none());
 
         let recovered =
-            cache.record_after_verification(&inputs, b"new independently accepted evidence")?;
+            cache.record_after_verification(&inputs, b"new independently accepted evidence", &access)?;
         assert_ne!(recovered.artifact_digest(), pinned.artifact_digest());
         assert_eq!(
-            cache.get(&inputs)?.map(|evidence| evidence.bytes),
+            cache.get(&inputs, &access)?.map(|evidence| evidence.bytes),
             Some(b"new independently accepted evidence".to_vec())
         );
         assert_eq!(
-            cache.artifacts.get(pinned.artifact_digest())?,
+            cache.artifacts.get_scoped(pinned.artifact_digest(), &access)?,
             b"original accepted evidence"
         );
         assert_eq!(std::fs::read(&quarantine_path)?, corrupt_index);
@@ -623,33 +730,39 @@ mod tests {
     #[test]
     fn intact_pinned_evidence_remains_cached_without_copying_a_repair() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
-        let cache = VerificationCache::open(directory.path())?;
+        let signing_key = test_signing_key()?;
+        let cache = VerificationCache::open_with_trusted_caller_authority(directory.path(), signing_key.public_key().as_ref())?;
+        let access = test_access(&cache, "tenant-a", "repository-1")?;
         let inputs = VerificationInputs::new("tree", "compiler", "policy", [])?;
-        let accepted = cache.record_after_verification(&inputs, b"independently verified bytes")?;
+        let accepted = cache.record_after_verification(&inputs, b"independently verified bytes", &access)?;
         assert_eq!(
-            cache.get(&inputs)?.map(|entry| entry.bytes),
+            cache.get(&inputs, &access)?.map(|entry| entry.bytes),
             Some(b"independently verified bytes".to_vec())
         );
-        assert!(cache.entry_path(accepted.input_key()).exists());
+        let cache_key = super::scoped_cache_key(access.scope(), accepted.input_key());
+        assert!(cache.entry_path(&cache_key).exists());
         Ok(())
     }
 
     #[test]
     fn quarantines_dependent_cache_entry_when_pinned_evidence_changes() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
-        let cache = VerificationCache::open(directory.path())?;
+        let signing_key = test_signing_key()?;
+        let cache = VerificationCache::open_with_trusted_caller_authority(directory.path(), signing_key.public_key().as_ref())?;
+        let access = test_access(&cache, "tenant-a", "repository-1")?;
         let inputs = VerificationInputs::new("tree", "compiler", "policy", [])?;
-        let recorded = cache.record_after_verification(&inputs, b"verified evidence")?;
+        let recorded = cache.record_after_verification(&inputs, b"verified evidence", &access)?;
         let object_path = cache.artifacts.object_path(recorded.artifact_digest());
         std::fs::remove_file(&object_path)?;
         std::fs::write(&object_path, b"untrusted replacement")?;
 
-        let error = cache.get(&inputs).err().ok_or_else(|| {
+        let error = cache.get(&inputs, &access).err().ok_or_else(|| {
             io::Error::other("cache returned evidence from a replaced artifact")
         })?;
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        assert!(!cache.entry_path(recorded.input_key()).exists());
-        assert!(cache.quarantine_entry_path(recorded.input_key()).exists());
+        let cache_key = super::scoped_cache_key(access.scope(), recorded.input_key());
+        assert!(!cache.entry_path(&cache_key).exists());
+        assert!(cache.quarantine_entry_path(&cache_key).exists());
         let quarantine_path = cache
             .artifacts
             .root
@@ -657,14 +770,16 @@ mod tests {
             .join(&recorded.artifact_digest()[..2])
             .join(recorded.artifact_digest());
         assert_eq!(std::fs::read(quarantine_path)?, b"untrusted replacement");
-        assert!(cache.get(&inputs)?.is_none());
+        assert!(cache.get(&inputs, &access)?.is_none());
         Ok(())
     }
 
     #[test]
     fn rejects_cached_evidence_with_mismatched_candidate_provenance() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
-        let cache = VerificationCache::open(directory.path())?;
+        let signing_key = test_signing_key()?;
+        let cache = VerificationCache::open_with_trusted_caller_authority(directory.path(), signing_key.public_key().as_ref())?;
+        let access = test_access(&cache, "tenant-a", "repository-1")?;
         let expected = VerificationInputs::new(
             "tree-a",
             "rustc -Vv: rustc 1.80.0",
@@ -689,14 +804,15 @@ mod tests {
                 ("required_tests".to_owned(), "test_a,test_b".to_owned()),
             ],
         )?;
-        let recorded = cache.record_after_verification(&expected, b"evidence for patch v1")?;
-        let entry_path = cache.entry_path(recorded.input_key());
+        let recorded = cache.record_after_verification(&expected, b"evidence for patch v1", &access)?;
+        let cache_key = super::scoped_cache_key(access.scope(), recorded.input_key());
+        let entry_path = cache.entry_path(&cache_key);
         let mut index = super::read_cache_index(&entry_path)?;
         let valid_index = super::encode_cache_index(&index)?;
         index.inputs = other_candidate.clone();
         std::fs::write(&entry_path, super::encode_cache_index(&index)?)?;
 
-        let error = cache.get(&expected).err().ok_or_else(|| {
+        let error = cache.get(&expected, &access).err().ok_or_else(|| {
             io::Error::other("cache accepted evidence with a different candidate provenance")
         })?;
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
@@ -704,13 +820,13 @@ mod tests {
         index.inputs = expected.clone();
         index.input_key = other_candidate.key()?;
         std::fs::write(&entry_path, super::encode_cache_index(&index)?)?;
-        let error = cache.get(&expected).err().ok_or_else(|| {
+        let error = cache.get(&expected, &access).err().ok_or_else(|| {
             io::Error::other("cache accepted an index key from a different candidate")
         })?;
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
 
         std::fs::write(&entry_path, valid_index)?;
-        assert!(cache.get(&expected)?.is_some());
+        assert!(cache.get(&expected, &access)?.is_some());
         Ok(())
     }
 

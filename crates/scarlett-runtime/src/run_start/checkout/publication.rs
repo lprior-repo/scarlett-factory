@@ -7,7 +7,7 @@ use tokio::process::Command as AsyncCommand;
 
 use crate::pg::factory_attempt_archive::MovedParentBoundary;
 use ring::signature::{ED25519, UnparsedPublicKey};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy)]
 pub(super) struct ReceiptBinding<'a> {
@@ -102,9 +102,11 @@ impl TryFrom<RawReceipt> for Receipt {
     }
 }
 
+
 fn required<T>(value: Option<T>) -> Result<T, ReceiptRejection> {
     value.ok_or(ReceiptRejection::MissingBinding)
 }
+
 
 fn required_text(value: Option<String>) -> Result<String, ReceiptRejection> {
     value
@@ -280,6 +282,9 @@ pub enum PublishError {
     InactiveBinding,
     NotVerified,
     InvalidRequest(String),
+    ProtectedIntegrationRequiresReleaseOwner,
+    EffectRecordUnavailable,
+    EffectIdentityConflict,
     GitStart(String),
     PushFailed,
     OutputLimitExceeded,
@@ -320,6 +325,9 @@ impl PublishError {
             Self::InactiveBinding => "No active writable repository binding".to_owned(),
             Self::NotVerified => "publish requires an applied and verified patch".to_owned(),
             Self::InvalidRequest(error) => error.clone(),
+            Self::ProtectedIntegrationRequiresReleaseOwner => "Protected integration requires explicit authorization from a separate trusted release owner; automated workers may publish candidate branches only".to_owned(),
+            Self::EffectRecordUnavailable => "Protected publication identity could not be durably recorded".to_owned(),
+            Self::EffectIdentityConflict => "Protected publication identity conflicts with its durable record".to_owned(),
             Self::GitStart(error) => format!("Git failed to start: {error}"),
             Self::PushFailed => "Git push failed; publication state could not be confirmed".to_owned(),
             Self::OutputLimitExceeded => "Git command output exceeded the publication limit".to_owned(),
@@ -518,6 +526,223 @@ where
     String::from_utf8(bytes).map_err(|_| PublishError::PushFailed)
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ProtectedAuthorization {
+    pub policy: String,
+    pub repository: String,
+    pub target: String,
+    pub candidate_branch: String,
+    pub task_id: String,
+    pub generation: u64,
+    pub expected_head: String,
+    pub candidate_base: String,
+    pub tree: String,
+    pub author_id: String,
+    pub approver_id: String,
+    pub message: String,
+    pub expires: i64,
+}
+
+pub(super) fn protected_target(branch: &str) -> Option<&str> {
+    let target = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+    if target.starts_with("refs/") || target.contains([':', '\\', ' ']) {
+        return None;
+    }
+    let protected = matches!(target, "main" | "master" | "develop" | "trunk")
+        || target.strip_prefix("release/").is_some_and(|name| {
+            !name.is_empty()
+                && name.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.')
+                })
+                && !name.starts_with('/')
+                && !name.ends_with('/')
+                && !name.contains("..")
+                && !name.contains("//")
+        });
+    protected.then_some(target)
+}
+
+pub(super) fn verify_protected_authorization(
+    bytes: &[u8],
+    signature: &[u8],
+    public_key: &[u8],
+    authorization: &ProtectedAuthorization,
+    candidate_author: &str,
+    task_id: &str,
+    generation: u64,
+    release_owner_id: &str,
+    repository: &str,
+    target: &str,
+    tree: &str,
+    candidate_branch: &str,
+    message: &str,
+    expected_head: &str,
+    candidate_base: &str,
+    now: i64,
+) -> bool {
+    UnparsedPublicKey::new(&ED25519, public_key)
+        .verify(bytes, signature)
+        .is_ok()
+        && authorization.policy == "scarlett-release-v1"
+        && authorization.author_id == candidate_author
+        && authorization.task_id == task_id
+        && authorization.generation == generation
+        && authorization.approver_id == release_owner_id
+        && authorization.repository == repository
+        && authorization.target == target.strip_prefix("refs/heads/").unwrap_or(target)
+        && protected_target(&format!("refs/heads/{}", authorization.target)) == Some(authorization.target.as_str())
+        && authorization.candidate_branch == candidate_branch
+        && is_candidate_target(&format!("refs/heads/{}", authorization.candidate_branch))
+        && authorization.message == message
+        && authorization.expected_head == expected_head
+        && super::validate_revision(&authorization.expected_head).is_ok()
+        && authorization.candidate_base == candidate_base
+        && authorization.candidate_base == authorization.expected_head
+        && super::validate_revision(&authorization.candidate_base).is_ok()
+        && super::validate_revision(&authorization.tree).is_ok()
+        && authorization.tree == tree
+        && !authorization.author_id.trim().is_empty()
+        && !authorization.approver_id.trim().is_empty()
+        && authorization.approver_id.trim() == authorization.approver_id
+        && authorization.approver_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'@'))
+        && authorization.author_id != authorization.approver_id
+        && !authorization.message.trim().is_empty()
+        && authorization.expires > now
+        && authorization.expires <= now.saturating_add(3600)
+}
+
+pub(super) async fn deliver_protected_effect<F, Fut>(
+    probe: Command,
+    push: Command,
+    ambiguity_probe: Command,
+    remote: &str,
+    target: &str,
+    expected_head: &str,
+    commit: &str,
+    already_published: bool,
+    active: F,
+) -> Result<(), PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let mut active = active;
+    if probe_effect_target(
+        probe,
+        remote,
+        target,
+        expected_head,
+        commit,
+        &mut active,
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    if already_published {
+        return Err(PublishError::EffectIdentityConflict);
+    }
+    push_verified(
+        push,
+        ambiguity_probe,
+        remote,
+        commit,
+        target,
+        expected_head,
+        Some(expected_head),
+        Some(commit),
+        active,
+    )
+    .await
+}
+
+pub(super) async fn probe_effect_target<F, Fut>(
+    mut command: Command,
+    remote: &str,
+    target: &str,
+    expected_head: &str,
+    candidate_commit: &str,
+    active: &mut F,
+) -> Result<bool, PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    let refs = run_bounded(
+        {
+            command.arg("ls-remote").arg(remote).arg(target);
+            command
+        },
+        &[],
+        active,
+    )
+    .await
+    .map_err(|error| match error {
+        PublishError::InactiveBinding | PublishError::Interrupted => error,
+        _ => PublishError::RemoteProbeFailed,
+    })?;
+    let mut observed = None;
+    for line in refs.lines() {
+        let (oid, reference) = line.split_once('\t').ok_or(PublishError::RemoteProbeFailed)?;
+        if reference == target {
+            super::validate_revision(oid).map_err(|_| PublishError::RemoteProbeFailed)?;
+            if observed.replace(oid).is_some() {
+                return Err(PublishError::RemoteProbeFailed);
+            }
+        }
+    }
+    match observed {
+        Some(oid) if oid == candidate_commit => Ok(true),
+        Some(oid) if oid == expected_head => Ok(false),
+        Some(oid) => Err(PublishError::MovedParentAtDelivery {
+            observed_parent: oid.to_owned(),
+        }),
+        None => Err(PublishError::RemoteProbeFailed),
+    }
+}
+
+pub(super) fn check_protected_parent(
+    refs: &str,
+    target: &str,
+    expected_parent: &str,
+) -> Result<(), PublishError> {
+    let mut target_oid = None;
+    for line in refs.lines() {
+        let Some((oid, name)) = line.split_once('\t') else {
+            return Err(PublishError::RemoteProbeFailed);
+        };
+        if name == target {
+            super::validate_revision(oid).map_err(|_| PublishError::RemoteProbeFailed)?;
+            if target_oid.replace(oid).is_some() {
+                return Err(PublishError::RemoteProbeFailed);
+            }
+        }
+    }
+    if target_oid == Some(expected_parent) {
+        Ok(())
+    } else if let Some(observed_parent) = target_oid {
+        Err(PublishError::MovedParentAtSeal { observed_parent: observed_parent.to_owned() })
+    } else {
+        Err(PublishError::RemoteProbeFailed)
+    }
+}
+
+pub(super) fn is_candidate_target(target: &str) -> bool {
+    target
+        .strip_prefix("refs/heads/scarlett/")
+        .is_some_and(|name| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.'))
+                && !name.starts_with('/')
+                && !name.ends_with('/')
+                && !name.contains("..")
+                && !name.contains("//")
+        })
+}
+
 pub(super) async fn push_verified<F, Fut>(
     command: Command,
     probe: Command,
@@ -525,22 +750,49 @@ pub(super) async fn push_verified<F, Fut>(
     commit: &str,
     target: &str,
     pinned_parent: &str,
+    protected_expected_head: Option<&str>,
+    protected_candidate_commit: Option<&str>,
     mut active: F,
 ) -> Result<(), PublishError>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = bool>,
 {
+    if !is_candidate_target(target)
+        && !matches!(
+            (
+                target.strip_prefix("refs/heads/"),
+                protected_target(target),
+                protected_expected_head,
+            ),
+            (Some(branch), Some(protected), Some(_)) if branch == protected
+        )
+    {
+        return Err(PublishError::ProtectedIntegrationRequiresReleaseOwner);
+    }
     let mut command = AsyncCommand::from(command);
     command
         .arg("push")
         .arg("--porcelain")
-        .arg(format!("--force-with-lease={target}:"))
+        .arg(format!(
+            "--force-with-lease={target}:{}",
+            protected_expected_head.unwrap_or("")
+        ))
         .arg(remote)
         .arg(format!("{commit}:{target}"));
     let mut probe = AsyncCommand::from(probe);
     probe.kill_on_drop(true);
-    publish_push(&mut command, &mut probe, remote, target, pinned_parent, &mut active).await
+    publish_push(
+        &mut command,
+        &mut probe,
+        remote,
+        target,
+        protected_expected_head.unwrap_or(pinned_parent),
+        protected_expected_head.is_some(),
+        protected_candidate_commit,
+        &mut active,
+    )
+    .await
 }
 
 async fn publish_push<F, Fut>(
@@ -549,6 +801,8 @@ async fn publish_push<F, Fut>(
     remote: &str,
     target: &str,
     pinned_parent: &str,
+    protected: bool,
+    protected_candidate_commit: Option<&str>,
     active: &mut F,
 ) -> Result<(), PublishError>
 where
@@ -577,7 +831,26 @@ where
                 }
                 Ok(_) => {
                     process_group.stop();
-                    return match observe_target(probe, remote, target, pinned_parent, active).await {
+                    let observed = if protected {
+                        observe_protected_target(
+                            probe,
+                            remote,
+                            target,
+                            pinned_parent,
+                            protected_candidate_commit,
+                            active,
+                        ).await
+                    } else {
+                        observe_target(probe, remote, target, pinned_parent, active).await
+                    };
+                    if let (true, Some(candidate), Ok(observed)) =
+                        (protected, protected_candidate_commit, &observed)
+                    {
+                        if observed == candidate {
+                            return Ok(());
+                        }
+                    }
+                    return match observed {
                         Ok(_) => Err(PublishError::PushFailed),
                         Err(PublishError::InactiveBinding | PublishError::Interrupted) => {
                             Err(PublishError::Interrupted)
@@ -600,6 +873,60 @@ where
     let _ = child.kill().await;
     let _ = child.wait().await;
     Err(PublishError::Interrupted)
+}
+
+async fn observe_protected_target<F, Fut>(
+    fetch: &mut AsyncCommand,
+    remote: &str,
+    target: &str,
+    expected_head: &str,
+    candidate_commit: Option<&str>,
+    active: &mut F,
+) -> Result<String, PublishError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    if !active().await {
+        return Err(PublishError::InactiveBinding);
+    }
+    fetch.args(["ls-remote", "--symref", remote, "HEAD", target]);
+    let refs = run_async_bounded(fetch, active)
+        .await
+        .map_err(|error| match error {
+            PublishError::InactiveBinding | PublishError::Interrupted => error,
+            _ => PublishError::RemoteProbeFailed,
+        })?;
+    if let Some(candidate_commit) = candidate_commit {
+        let mut observed = None;
+        for line in refs.lines() {
+            let (oid, name) = line.split_once('\t').ok_or(PublishError::RemoteProbeFailed)?;
+            if name == target {
+                super::validate_revision(oid).map_err(|_| PublishError::RemoteProbeFailed)?;
+                if observed.replace(oid).is_some() {
+                    return Err(PublishError::RemoteProbeFailed);
+                }
+            } else if name == "HEAD" {
+                if let Some(reference) = oid.strip_prefix("ref: ") {
+                    if !reference.starts_with("refs/heads/") {
+                        return Err(PublishError::RemoteProbeFailed);
+                    }
+                } else {
+                    super::validate_revision(oid).map_err(|_| PublishError::RemoteProbeFailed)?;
+                }
+            }
+        }
+        return match observed {
+            Some(oid) if oid == candidate_commit => Ok(candidate_commit.to_owned()),
+            Some(oid) if oid == expected_head => Ok(expected_head.to_owned()),
+            Some(oid) => Err(PublishError::MovedParentAtDelivery {
+                observed_parent: oid.to_owned(),
+            }),
+            None => Err(PublishError::RemoteProbeFailed),
+        };
+    }
+    check_protected_parent(&refs, target, expected_head)?;
+    Ok(expected_head.to_owned())
 }
 
 async fn observe_target<F, Fut>(
@@ -677,6 +1004,322 @@ mod tests {
             check_remote_parent("", "refs/heads/change", pinned, MovedParentBoundary::Seal),
             Err(PublishError::RemoteProbeFailed)
         );
+    }
+
+    #[test]
+    fn candidate_push_requires_the_repository_candidate_namespace() {
+        for branch in ["main", "master", "develop", "trunk", "release/1.0", "release/stable/1"] {
+            assert!(protected_target(branch).is_some(), "{branch}");
+        }
+        for branch in ["feature/main", "release/", "release/../main", "release//stable"] {
+            assert!(protected_target(branch).is_none(), "{branch}");
+        }
+
+        for target in [
+            "refs/heads/scarlett/task-42",
+            "refs/heads/scarlett/review/change-1",
+        ] {
+            assert!(is_candidate_target(target), "{target}");
+        }
+        for target in [
+            "refs/heads/main",
+            "refs/heads/release/stable",
+            "refs/heads/scarlett",
+            "refs/heads/scarlett/",
+        ] {
+            assert!(!is_candidate_target(target), "{target}");
+        }
+    }
+
+    #[test]
+    fn protected_target_requires_full_head_reference_and_valid_branch_name() {
+        for target in [
+            "main",
+            "refs/heads/main",
+            "release/stable",
+            "refs/heads/release/stable",
+        ] {
+            assert!(protected_target(target).is_some(), "{target}");
+        }
+        for target in [
+            "refs/tags/main",
+            "refs/heads/release/",
+            "refs/heads/release/../main",
+            "refs/heads/scarlett/feature",
+        ] {
+            assert!(protected_target(target).is_none(), "{target}");
+        }
+    }
+
+    #[test]
+    fn automated_publication_accepts_only_the_candidate_namespace() {
+        for target in [
+            "refs/heads/scarlett/work-123",
+            "refs/heads/scarlett/review/change-1",
+        ] {
+            assert!(is_candidate_target(target), "{target}");
+        }
+        for target in [
+            "refs/heads/main",
+            "refs/heads/master",
+            "refs/heads/release/stable",
+            "refs/heads/scarlett",
+            "refs/tags/scarlett/work-123",
+            "refs/heads/scarlett/",
+        ] {
+            assert!(!is_candidate_target(target), "{target}");
+        }
+    }
+
+    #[test]
+    fn trusted_release_authorization_binds_distinct_people_and_expiry() {
+        let now = 1_000;
+        let authorization = ProtectedAuthorization {
+            policy: "scarlett-release-v1".into(),
+            repository: "https://example.test/repo.git".into(),
+            target: "main".into(),
+            candidate_branch: "scarlett/task-1".into(),
+            task_id: "task-1".into(),
+            generation: 7,
+            expected_head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+            candidate_base: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+            tree: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+            author_id: "worker".into(),
+            approver_id: "owner".into(),
+            message: "release".into(),
+            expires: 1_300,
+        };
+        let encoded = serde_json::to_vec(&authorization).expect("authorization encoding");
+        let key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[9; 32])
+            .expect("fixed Ed25519 seed is valid");
+        let signature = key.sign(&encoded);
+        assert!(verify_protected_authorization(
+            &encoded,
+            signature.as_ref(),
+            key.public_key().as_ref(),
+            &authorization,
+            "worker",
+            "task-1",
+            7,
+            "owner",
+            "https://example.test/repo.git",
+            "main",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "scarlett/task-1",
+            "release",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            now,
+        ));
+        assert!(!verify_protected_authorization(
+            &encoded,
+            signature.as_ref(),
+            key.public_key().as_ref(),
+            &authorization,
+            "worker",
+            "task-1",
+            7,
+            "owner",
+            "https://example.test/repo.git",
+            "main",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "scarlett/task-1",
+            "release",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            1_301,
+        ));
+        let mut same_person = authorization.clone();
+        same_person.approver_id = same_person.author_id.clone();
+        let same_person_bytes =
+            serde_json::to_vec(&same_person).expect("same-person authorization encoding");
+        let same_person_signature = key.sign(&same_person_bytes);
+        assert!(!verify_protected_authorization(
+            &same_person_bytes,
+            same_person_signature.as_ref(),
+            key.public_key().as_ref(),
+            &same_person,
+            "worker",
+            "task-1",
+            7,
+            "owner",
+            "https://example.test/repo.git",
+            "main",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "scarlett/task-1",
+            "release",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            now,
+        ));
+        for (task_id, generation, release_owner_id) in [
+            ("other-task", 7, "owner"),
+            ("task-1", 8, "owner"),
+            ("task-1", 7, "other-owner"),
+        ] {
+            assert!(!verify_protected_authorization(
+                &encoded,
+                signature.as_ref(),
+                key.public_key().as_ref(),
+                &authorization,
+                "worker",
+                task_id,
+                generation,
+                release_owner_id,
+                "https://example.test/repo.git",
+                "main",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "scarlett/task-1",
+                "release",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                now,
+            ));
+        }
+        for (repository, target, tree, branch, message, head) in [
+            (
+                "https://example.test/other.git",
+                "main",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "scarlett/task-1",
+                "release",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            ),
+            (
+                "https://example.test/repo.git",
+                "release/stable",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "scarlett/task-1",
+                "release",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            ),
+            (
+                "https://example.test/repo.git",
+                "main",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "scarlett/task-2",
+                "release",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            ),
+            (
+                "https://example.test/repo.git",
+                "main",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "scarlett/task-1",
+                "different message",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            ),
+            (
+                "https://example.test/repo.git",
+                "main",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "scarlett/task-1",
+                "release",
+                "cccccccccccccccccccccccccccccccccccccccc",
+            ),
+            (
+                "https://example.test/repo.git",
+                "main",
+                "cccccccccccccccccccccccccccccccccccccccc",
+                "scarlett/task-1",
+                "release",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            ),
+        ] {
+            assert!(!verify_protected_authorization(
+                &encoded,
+                signature.as_ref(),
+                key.public_key().as_ref(),
+                &authorization,
+                "worker",
+                "task-1",
+                7,
+                "owner",
+                repository,
+                target,
+                tree,
+                branch,
+                message,
+                head,
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                now,
+            ));
+        }
+    }
+
+    #[test]
+    fn protected_parent_requires_exact_authorized_head() {
+        let target = "refs/heads/main";
+        let parent = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        assert_eq!(
+            check_protected_parent(&format!("{parent}\t{target}\n"), target, parent),
+            Ok(())
+        );
+        assert_eq!(
+            check_protected_parent(
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\trefs/heads/main\n",
+                target,
+                parent,
+            ),
+            Err(PublishError::MovedParentAtSeal {
+                observed_parent: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
+            })
+        );
+        assert_eq!(
+            check_protected_parent("", target, parent),
+            Err(PublishError::RemoteProbeFailed)
+        );
+    }
+
+    #[test]
+    fn automated_publication_rejects_protected_push_before_starting_git() {
+        let expected_head = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        for (target, protected_expected_head) in [
+            ("refs/heads/main", None),
+            ("refs/heads/not-protected", Some(expected_head)),
+            ("refs/tags/main", Some(expected_head)),
+            ("main", Some(expected_head)),
+            ("refs/heads/release/../main", Some(expected_head)),
+        ] {
+            let result = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime")
+                .block_on(push_verified(
+                    Command::new("/definitely/not/a/git/executable"),
+                    Command::new("/definitely/not/a/git/executable"),
+                    "https://example.test/repo.git",
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    target,
+                    expected_head,
+                    protected_expected_head,
+                    None,
+                    || std::future::ready(true),
+                ));
+            assert_eq!(
+                result,
+                Err(PublishError::ProtectedIntegrationRequiresReleaseOwner),
+                "{target}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_protected_probe_without_candidate_cannot_confirm_publication() {
+        let expected_head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let result = push_verified(
+            Command::new("/bin/false"),
+            Command::new("/bin/false"),
+            "origin",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "refs/heads/main",
+            expected_head,
+            Some(expected_head),
+            None,
+            || std::future::ready(true),
+        )
+        .await;
+        assert_eq!(result, Err(PublishError::RemoteProbeFailed));
     }
 
     #[tokio::test]
@@ -1197,14 +1840,21 @@ mod tests {
         let mut command = AsyncCommand::new("/nonexistent");
         let mut probe = AsyncCommand::new("/nonexistent");
         command.kill_on_drop(true);
-        let result = publish_push(&mut command, &mut probe, "origin", "refs/heads/x", "a".repeat(40).as_str(), &mut never).await;
+        let parent = "a".repeat(40);
+        let result = publish_push(
+            &mut command, &mut probe, "origin", "refs/heads/x", &parent,
+                false, None, &mut never,
+        ).await;
         assert_eq!(result, Err(PublishError::InactiveBinding));
 
         let first = Cell::new(true);
         let mut command = AsyncCommand::new("/usr/bin/sleep");
         command.arg("5").kill_on_drop(true);
         let mut probe = AsyncCommand::new("/nonexistent");
-        let result = publish_push(&mut command, &mut probe, "origin", "refs/heads/x", "a".repeat(40).as_str(), &mut || std::future::ready(first.replace(false))).await;
+        let result = publish_push(
+            &mut command, &mut probe, "origin", "refs/heads/x", &parent,
+                false, None, &mut || std::future::ready(first.replace(false)),
+        ).await;
         assert_eq!(result, Err(PublishError::Interrupted));
     }
 
@@ -1276,6 +1926,8 @@ mod tests {
                 &commit,
                 target,
                 &revision,
+                None,
+                None,
                 || async { true },
             )
             .await
@@ -1415,6 +2067,328 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn published_effect_replay_probes_exact_commit_without_starting_a_push()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let lab = tempfile::tempdir()?;
+        let seed = lab.path().join("seed");
+        fs::create_dir(&seed)?;
+        seed_race_repo(&seed)?;
+        let expected_head = git_output(&seed, &["rev-parse", "HEAD"])?;
+        let candidate = candidate_commit(&seed, "protected-effect", "@1700000002 +0000")?;
+        let bare = lab.path().join("trusted-fixture.git");
+        git_output(
+            lab.path(),
+            &[
+                "clone", "--bare", "--no-local",
+                seed.to_str().ok_or("seed path is not UTF-8")?,
+                bare.to_str().ok_or("bare path is not UTF-8")?,
+            ],
+        )?;
+        let target = "refs/heads/main";
+        git_output(&bare, &["update-ref", target, &candidate])?;
+        let remote = bare.to_str().ok_or("bare path is not UTF-8")?;
+        let mut probe = Command::new("git");
+        probe
+            .current_dir(&seed)
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null");
+        let never_push = Command::new("/definitely/not/a/git/executable");
+        let never_probe_after_push = Command::new("/definitely/not/a/git/executable");
+        let result = deliver_protected_effect(
+            probe,
+            never_push,
+            never_probe_after_push,
+            &remote,
+            target,
+            &expected_head,
+            &candidate,
+            true,
+            || std::future::ready(true),
+        ).await;
+        assert_eq!(result, Ok(()));
+        assert_eq!(git_output(&bare, &["rev-parse", target])?, candidate);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn published_effect_replay_conflicts_when_target_no_longer_matches()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let lab = tempfile::tempdir()?;
+        let seed = lab.path().join("seed");
+        fs::create_dir(&seed)?;
+        seed_race_repo(&seed)?;
+        let expected_head = git_output(&seed, &["rev-parse", "HEAD"])?;
+        let candidate = candidate_commit(&seed, "removed-effect", "@1700000004 +0000")?;
+        let bare = lab.path().join("trusted-fixture.git");
+        git_output(
+            lab.path(),
+            &[
+                "clone", "--bare", "--no-local",
+                seed.to_str().ok_or("seed path is not UTF-8")?,
+                bare.to_str().ok_or("bare path is not UTF-8")?,
+            ],
+        )?;
+        let target = "refs/heads/main";
+        git_output(&bare, &["update-ref", target, &expected_head])?;
+        let remote = bare.to_str().ok_or("bare path is not UTF-8")?;
+        let mut probe = Command::new("git");
+        probe
+            .current_dir(&seed)
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null");
+        let result = deliver_protected_effect(
+            probe,
+            Command::new("/definitely/not/a/git/executable"),
+            Command::new("/definitely/not/a/git/executable"),
+            remote,
+            target,
+            &expected_head,
+            &candidate,
+            true,
+            || std::future::ready(true),
+        ).await;
+        assert_eq!(result, Err(PublishError::EffectIdentityConflict));
+        assert_eq!(git_output(&bare, &["rev-parse", target])?, expected_head);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn protected_push_does_not_reconcile_without_observed_expected_candidate()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let lab = tempfile::tempdir()?;
+        let seed = lab.path().join("seed");
+        fs::create_dir(&seed)?;
+        seed_race_repo(&seed)?;
+        let expected_head = git_output(&seed, &["rev-parse", "HEAD"])?;
+        let candidate = candidate_commit(&seed, "unpublished", "@1700000005 +0000")?;
+        let bare = lab.path().join("trusted-fixture.git");
+        git_output(
+            lab.path(),
+            &[
+                "clone", "--bare", "--no-local",
+                seed.to_str().ok_or("seed path is not UTF-8")?,
+                bare.to_str().ok_or("bare path is not UTF-8")?,
+            ],
+        )?;
+        let target = "refs/heads/main";
+        git_output(&bare, &["update-ref", target, &expected_head])?;
+        let remote = bare.to_str().ok_or("bare path is not UTF-8")?;
+        for expected_candidate in [Some(candidate.as_str()), None] {
+            let mut probe = Command::new("git");
+            probe
+                .current_dir(&seed)
+                .env("GIT_ALLOW_PROTOCOL", "file")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null");
+            let result = push_verified(
+                Command::new("/bin/false"),
+                probe,
+                remote,
+                &candidate,
+                target,
+                &expected_head,
+                Some(&expected_head),
+                expected_candidate,
+                || std::future::ready(true),
+            )
+            .await;
+            assert_eq!(result, Err(PublishError::PushFailed));
+        }
+        assert_eq!(git_output(&bare, &["rev-parse", target])?, expected_head);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn protected_push_succeeds_when_git_confirms_push()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let lab = tempfile::tempdir()?;
+        let seed = lab.path().join("seed");
+        fs::create_dir(&seed)?;
+        seed_race_repo(&seed)?;
+        let expected_head = git_output(&seed, &["rev-parse", "HEAD"])?;
+        let candidate = candidate_commit(&seed, "confirmed-protected-push", "@1700000007 +0000")?;
+        let bare = lab.path().join("trusted-fixture.git");
+        git_output(
+            lab.path(),
+            &[
+                "clone", "--bare", "--no-local",
+                seed.to_str().ok_or("seed path is not UTF-8")?,
+                bare.to_str().ok_or("bare path is not UTF-8")?,
+            ],
+        )?;
+        let target = "refs/heads/main";
+        git_output(&bare, &["update-ref", target, &expected_head])?;
+        let remote = bare.to_str().ok_or("bare path is not UTF-8")?;
+        let git = || {
+            let mut command = Command::new("git");
+            command
+                .current_dir(&seed)
+                .env("GIT_ALLOW_PROTOCOL", "file")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null");
+            command
+        };
+        push_verified(
+            git(),
+            git(),
+            remote,
+            &candidate,
+            target,
+            &expected_head,
+            Some(&expected_head),
+            Some(&candidate),
+            || std::future::ready(true),
+        )
+        .await?;
+        assert_eq!(git_output(&bare, &["rev-parse", target])?, candidate);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn protected_push_without_candidate_evidence_rejects_already_published_candidate()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let lab = tempfile::tempdir()?;
+        let seed = lab.path().join("seed");
+        fs::create_dir(&seed)?;
+        seed_race_repo(&seed)?;
+        let expected_head = git_output(&seed, &["rev-parse", "HEAD"])?;
+        let candidate = candidate_commit(&seed, "already-remote", "@1700000006 +0000")?;
+        let bare = lab.path().join("trusted-fixture.git");
+        git_output(
+            lab.path(),
+            &[
+                "clone", "--bare", "--no-local",
+                seed.to_str().ok_or("seed path is not UTF-8")?,
+                bare.to_str().ok_or("bare path is not UTF-8")?,
+            ],
+        )?;
+        let target = "refs/heads/main";
+        git_output(&bare, &["update-ref", target, &expected_head])?;
+        let remote = bare.to_str().ok_or("bare path is not UTF-8")?;
+        let push_wrapper = lab.path().join("publish-then-fail");
+        fs::write(
+            &push_wrapper,
+            "#!/bin/sh\n/usr/bin/git --git-dir \"$SCARLETT_TEST_BARE_REPO\" update-ref \"$SCARLETT_TEST_TARGET\" \"$SCARLETT_TEST_CANDIDATE\" || exit $?\nexit 1\n",
+        )?;
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&push_wrapper, fs::Permissions::from_mode(0o755))?;
+        let mut push = Command::new(&push_wrapper);
+        push.env("SCARLETT_TEST_BARE_REPO", &bare);
+        push.env("SCARLETT_TEST_TARGET", target);
+        push.env("SCARLETT_TEST_CANDIDATE", &candidate);
+        let mut probe = Command::new("git");
+        probe
+            .current_dir(&seed)
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null");
+        let result = push_verified(
+            push,
+            probe,
+            remote,
+            &candidate,
+            target,
+            &expected_head,
+            Some(&expected_head),
+            None,
+            || std::future::ready(true),
+        )
+        .await;
+        assert_eq!(
+            result,
+            Err(PublishError::MovedParentAtSeal {
+                observed_parent: candidate.clone(),
+            })
+        );
+        assert_eq!(git_output(&bare, &["rev-parse", target])?, candidate);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ambiguous_prepared_delivery_reconciles_when_exact_commit_is_remote_head()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let lab = tempfile::tempdir()?;
+        let seed = lab.path().join("seed");
+        fs::create_dir(&seed)?;
+        seed_race_repo(&seed)?;
+        let expected_head = git_output(&seed, &["rev-parse", "HEAD"])?;
+        let candidate = candidate_commit(&seed, "prepared-effect", "@1700000003 +0000")?;
+        let bare = lab.path().join("trusted-fixture.git");
+        git_output(
+            lab.path(),
+            &[
+                "clone", "--bare", "--no-local",
+                seed.to_str().ok_or("seed path is not UTF-8")?,
+                bare.to_str().ok_or("bare path is not UTF-8")?,
+            ],
+        )?;
+        let target = "refs/heads/main";
+        git_output(&bare, &["symbolic-ref", "HEAD", target])?;
+        git_output(&bare, &["update-ref", target, &expected_head])?;
+        let remote = bare.to_str().ok_or("bare path is not UTF-8")?;
+        let push_wrapper = lab.path().join("push-then-fail");
+        let wrapper_marker = lab.path().join("push-completed");
+        fs::write(
+            &push_wrapper,
+            "#!/bin/sh\n/usr/bin/git \"$@\" || exit $?\nprintf pushed > \"$SCARLETT_TEST_PUSH_MARKER\"\nexit 1\n",
+        )?;
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&push_wrapper, fs::Permissions::from_mode(0o755))?;
+        let probe = || {
+            let mut command = Command::new("/usr/bin/git");
+            command.current_dir(&seed).env_clear();
+            command.env("GIT_CONFIG_NOSYSTEM", "1");
+            command.env("GIT_CONFIG_GLOBAL", "/dev/null");
+            command.env("GIT_TERMINAL_PROMPT", "0");
+            command.env("GIT_ALLOW_PROTOCOL", "file");
+            command.args(["-c", "core.hooksPath=/dev/null"]);
+            command
+        };
+        let mut active = || async { true };
+        assert!(!probe_effect_target(
+            probe(),
+            &remote,
+            target,
+            &expected_head,
+            &candidate,
+            &mut active,
+        ).await?);
+        let mut push = Command::new(&push_wrapper);
+        push.current_dir(&seed);
+        push.env_clear();
+        push.env("GIT_CONFIG_NOSYSTEM", "1");
+        push.env("GIT_CONFIG_GLOBAL", "/dev/null");
+        push.env("GIT_TERMINAL_PROMPT", "0");
+        push.env("GIT_ALLOW_PROTOCOL", "file");
+        push.env("SCARLETT_TEST_PUSH_MARKER", &wrapper_marker);
+        let result = push_verified(
+            push,
+            probe(),
+            &remote,
+            &candidate,
+            target,
+            &expected_head,
+            Some(&expected_head),
+            Some(&candidate),
+            || async { true },
+        ).await;
+        assert_eq!(result, Ok(()));
+        assert!(wrapper_marker.is_file(), "wrapper must push before returning its deliberate failure");
+        assert_eq!(git_output(&bare, &["rev-parse", target])?, candidate);
+        assert!(probe_effect_target(
+            probe(),
+            &remote,
+            target,
+            &expected_head,
+            &candidate,
+            &mut active,
+        ).await?);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn loopback_race_elects_one_winner_and_blocks_the_stale_candidate_until_new_evidence()
     -> Result<(), Box<dyn std::error::Error>> {
         let lab = tempfile::tempdir()?;
@@ -1468,6 +2442,8 @@ mod tests {
                 commit,
                 target,
                 parent,
+                None,
+                None,
                 || async { true },
             )
             .await

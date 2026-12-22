@@ -11,13 +11,13 @@ use sqlx::{PgPool, Row};
 use super::factory_hono_query;
 use super::factory_scarlett_api_agents;
 use super::factory_scarlett_api_stored_agents::get_resolved;
-use super::factory_scarlett_api_workflows::workflow_map;
+use super::factory_scarlett_api_workflows::workflow_is_registered;
 use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{Original, ProjectReads, hono_decode_component, native_json};
 
 #[path = "factory-scarlett-api-scores-save.rs"]
 mod score_save;
-const SCORERS: &str = include_str!("../../assets/factory-scarlett-api-scores-registry.json");
+const SCORERS: &str = include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-api-scores-registry.json"));
 const DEFAULT_PAGE: i64 = 0;
 const DEFAULT_PER_PAGE: i64 = 10;
 const MAX_PER_PAGE: i64 = 100;
@@ -31,6 +31,7 @@ const ENTITY_TYPES: &[&str] = &[
     "SCORER",
     "PROCESSOR",
     "EXTERNAL",
+    "CUSTOM",
     "agent_run",
     "scorer_run",
     "classifier_evaluation",
@@ -590,6 +591,19 @@ async fn list_entity(
             headers,
         );
     }
+    if !ENTITY_TYPES.contains(&entity_type) {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "Invalid query parameters",
+                "issues": [{
+                    "field": "entityType",
+                    "message": format!("Invalid option: expected one of {}", ENTITY_TYPES.join("|"))
+                }]
+            }),
+            headers,
+        );
+    }
     match entity_error(pool, entity_type, entity_id).await {
         Ok(None) => {}
         Ok(Some((status, message))) => {
@@ -640,8 +654,7 @@ async fn entity_error(
             }
         }
         "WORKFLOW" => {
-            let workflows = workflow_map().map_err(|error| error.to_string())?;
-            if workflows.get(entity_id).is_some() {
+            if workflow_is_registered(entity_id) {
                 Ok(None)
             } else {
                 Ok(Some((

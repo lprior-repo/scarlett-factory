@@ -1,7 +1,13 @@
+#[path = "../fixture_yaml.rs"]
+mod fixture_yaml;
+
 use scarlett_core::contracts::factory_dispatch_policy::is_run_bearing;
 use serde_json::Value;
 
-const FIXTURE: &str = include_str!("fixtures/dispatcher_replay.jsonl");
+const FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/dispatcher/fixtures/dispatcher_replay.yaml"
+);
 const RUN_CLAIM_LIMIT: i64 = 10;
 const BOOKKEEPING_CLAIM_LIMIT: i64 = 4;
 
@@ -14,11 +20,7 @@ fn s(value: &Value) -> &str {
 }
 
 fn captured() -> Vec<Value> {
-    FIXTURE
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect()
+    fixture_yaml::read(FIXTURE).expect("dispatcher replay fixture must be valid YAML")
 }
 
 fn scenario<'a>(rows: &'a [Value], name: &str) -> &'a Value {

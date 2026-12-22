@@ -126,8 +126,14 @@ pub fn apply_state_columns_write(
     }
     StoredStateColumns {
         state_seq: last_seq,
-        state_patch_count: before.state_patch_count + write.patch_count,
-        state_patch_bytes: before.state_patch_bytes + write.patch_bytes,
+        state_patch_count: before
+            .state_patch_count
+            .checked_add(write.patch_count)
+            .unwrap_or(u64::MAX),
+        state_patch_bytes: before
+            .state_patch_bytes
+            .checked_add(write.patch_bytes)
+            .unwrap_or(u64::MAX),
         state_bytes: before.state_bytes,
     }
 }

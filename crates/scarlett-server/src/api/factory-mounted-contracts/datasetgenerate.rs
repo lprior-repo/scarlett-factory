@@ -20,6 +20,30 @@ async fn dataset_generate_items_is_mounted_and_validates_dataset_and_model_input
     assert_eq!(missing["issues"][0]["field"], "modelId");
     assert_eq!(missing["issues"][1]["field"], "prompt");
 
+    for (body, field, message) in [
+        (
+            json!({"modelId":"unused/model","prompt":"refund edge cases","count":0}),
+            "count",
+            "Too small: expected number to be >=1",
+        ),
+        (
+            json!({"modelId":"unused/model","prompt":"refund edge cases","agentContext":{"description":7}}),
+            "agentContext.description",
+            "Invalid input: expected string, received number",
+        ),
+    ] {
+        let (status, rejected) = send(
+            &router,
+            Method::POST,
+            &format!("/api/datasets/{DATASET_ID}/generate-items"),
+            Some(body),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+        assert_eq!(rejected["issues"][0]["field"], field);
+        assert_eq!(rejected["issues"][0]["message"], message);
+    }
+
     let (status, unknown) = send(
         &router,
         Method::POST,
@@ -35,7 +59,6 @@ async fn dataset_generate_items_is_mounted_and_validates_dataset_and_model_input
         Method::POST,
         "/api/datasets",
         Some(json!({
-            "id": DATASET_ID,
             "name": "Refund edge cases",
             "description": "Dataset generation route fixture",
             "inputSchema": {"type":"object", "properties":{"request":{"type":"string"}}}
@@ -43,12 +66,14 @@ async fn dataset_generate_items_is_mounted_and_validates_dataset_and_model_input
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{created}");
-    assert_eq!(created["id"], DATASET_ID);
+    let dataset_id = created["id"]
+        .as_str()
+        .ok_or("dataset creation response has no id")?;
 
     let (status, rejected_model) = send(
         &router,
         Method::POST,
-        &format!("/api/datasets/{DATASET_ID}/generate-items"),
+        &format!("/api/datasets/{dataset_id}/generate-items"),
         Some(json!({
             "modelId":"invalid-model-id",
             "prompt":"refund edge cases",

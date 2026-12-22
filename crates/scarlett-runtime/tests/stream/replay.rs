@@ -48,7 +48,9 @@ fn every_captured_event_round_trips_through_sse() -> TestResult {
         let frame = encode_frame(&payload);
         let mut decoder = SseDecoder::new();
         let decoded = decoder.push(frame.as_bytes());
+        let decoded = decoded.into_iter().collect::<Result<Vec<_>, _>>()?;
         ensure_eq("frames", &decoded, &vec![payload.clone()])?;
+        ensure_eq("EOF", &decoder.finish(), &Vec::new())?;
         decode(&record["event"])?;
     }
     Ok(())

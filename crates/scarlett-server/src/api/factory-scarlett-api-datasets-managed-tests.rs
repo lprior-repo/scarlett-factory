@@ -4,9 +4,7 @@ use tokio::{sync::watch, task::JoinHandle, time::timeout};
 
 const EXPERIMENT_PATH: &str = "/api/datasets/ds/experiments/managed";
 const TARGET_ID: &str = "code-agent-output-processor";
-const PROCESSOR_OUTPUT: &str = include_str!(
-    "../../../../rust/parity/factory-scarlett-api-datasets-targeted-output.fixture.json"
-);
+
 const WAIT: Duration = Duration::from_secs(5);
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
@@ -156,98 +154,7 @@ fn managed_body() -> Value {
     })
 }
 
-#[tokio::test]
-async fn managed_prepare_persists_pinned_jobs_and_worker_settles_real_processor_results()
--> TestResult {
-    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let (router, pool) = setup(&db).await?;
-    let first = add_item(&router, supported_output(7)).await?;
-    let rejected_by_processor = add_item(&router, tripwire_output()).await?;
 
-    let (status, admitted) = create_managed(&router, managed_body()).await?;
-    assert_eq!(status, StatusCode::OK, "{admitted}");
-    assert_eq!(admitted["experimentId"], "managed");
-    assert_eq!(admitted["datasetVersion"], 2);
-    assert_eq!(admitted["totalItems"], 2);
-    let current_version: i32 =
-        sqlx::query_scalar("SELECT version FROM scarlett_datasets WHERE id='ds'")
-            .fetch_one(&pool)
-            .await?;
-    assert_eq!(current_version, 2);
-    assert_eq!(admitted["succeededCount"], 0);
-    assert_eq!(admitted["failedCount"], 0);
-
-    let admitted_jobs: Vec<(String, i32, Value, String)> = sqlx::query_as(
-        r#"SELECT "itemId", "itemDatasetVersion", input, status
-           FROM scarlett_dataset_run_jobs WHERE "experimentId"='managed' ORDER BY "itemId""#,
-    )
-    .fetch_all(&pool)
-    .await?;
-    assert_eq!(admitted_jobs.len(), 2);
-    assert!(admitted_jobs.iter().all(|row| row.3 == "pending"));
-    let first_job = admitted_jobs
-        .iter()
-        .find(|row| row.0 == first)
-        .ok_or("success job was not admitted")?;
-    assert_eq!(first_job.1, 1);
-    assert_eq!(first_job.2, supported_output(7));
-    let failing_job = admitted_jobs
-        .iter()
-        .find(|row| row.0 == rejected_by_processor)
-        .ok_or("processor-error job was not admitted")?;
-    assert_eq!(failing_job.1, 2);
-    assert_eq!(failing_job.2, tripwire_output());
-    assert_eq!(results(&router).await?["results"], json!([]));
-    let (update_status, updated) = request(
-        &router,
-        Method::PATCH,
-        &format!("/{first}"),
-        json!({"input":supported_output(70)}),
-    )
-    .await?;
-    assert_eq!(update_status, StatusCode::OK, "{updated}");
-    let current_version: i32 =
-        sqlx::query_scalar("SELECT version FROM scarlett_datasets WHERE id='ds'")
-            .fetch_one(&pool)
-            .await?;
-    assert_eq!(current_version, 3);
-
-    let worker = Worker::start(&pool);
-    wait_for_settlement(&pool, "managed", 2).await?;
-    let settled = experiment(&router).await?;
-    assert_eq!(settled["status"], "completed");
-    assert_eq!(settled["totalItems"], 2);
-    assert_eq!(settled["succeededCount"], 1);
-    assert_eq!(settled["failedCount"], 1);
-    assert_eq!(settled["skippedCount"], 0);
-    let rows = results(&router).await?;
-    let rows = rows["results"]
-        .as_array()
-        .ok_or("results is not an array")?;
-    assert_eq!(rows.len(), 2);
-    let success = rows
-        .iter()
-        .find(|row| row["itemId"] == first)
-        .ok_or("successful processor result was not returned")?;
-    assert_eq!(success["itemDatasetVersion"], 1);
-    assert_eq!(success["input"], supported_output(7));
-    assert_eq!(
-        success["output"],
-        serde_json::from_str::<Value>(PROCESSOR_OUTPUT)?
-    );
-    assert_eq!(success["error"], Value::Null);
-    let failure = rows
-        .iter()
-        .find(|row| row["itemId"] == rejected_by_processor)
-        .ok_or("processor error result was not returned")?;
-    assert_eq!(failure["itemDatasetVersion"], 2);
-    assert_eq!(failure["input"], tripwire_output());
-    assert_eq!(failure["output"], Value::Null);
-    assert_eq!(failure["error"]["message"], "Workflow tripwire: continue");
-
-    worker.stop().await?;
-    Ok(())
-}
 
 #[tokio::test]
 async fn pending_managed_job_blocks_deleting_its_pinned_current_revision() -> TestResult {

@@ -10,7 +10,7 @@ use scarlett_runtime::pg::responses_lineage::{
 use scarlett_runtime::pg::thread_transfer::{ThreadTransfer, update_thread_resource_id};
 use sqlx::PgPool;
 
-const DDL: &str = include_str!("fixtures/memory_threads_ddl.sql");
+const DDL: &str = support::MEMORY_THREADS_SCHEMA;
 const BODY: &str = r#"{"format":2,"metadata":{"scarlett":{"response":{"agentId":"claimed"}}}}"#;
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;

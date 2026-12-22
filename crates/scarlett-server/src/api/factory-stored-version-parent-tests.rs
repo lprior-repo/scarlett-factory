@@ -254,11 +254,11 @@ async fn workspace_patch_with_unchanged_values_does_not_create_a_version() -> Te
         &router,
         Method::PATCH,
         "/api/stored/workspaces/unchanged-workspace",
-        Some(json!({"metadata":null})),
+        Some(json!({"metadata":{"team":null}})),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{cleared}");
-    assert_eq!(cleared["metadata"], Value::Null);
+    assert_eq!(cleared["metadata"], json!({"team":null}));
     let after_clear_version = cleared["resolvedVersionId"].clone();
     assert_eq!(after_clear_version, version_id);
     let after_clear_updated_at: String = sqlx::query_scalar(
@@ -270,7 +270,7 @@ async fn workspace_patch_with_unchanged_values_does_not_create_a_version() -> Te
         &router,
         Method::PATCH,
         "/api/stored/workspaces/unchanged-workspace",
-        Some(json!({"metadata":null})),
+        Some(json!({"metadata":{"team":null}})),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{cleared_retry}");

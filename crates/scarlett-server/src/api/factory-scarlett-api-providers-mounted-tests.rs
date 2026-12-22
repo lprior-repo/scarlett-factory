@@ -132,15 +132,10 @@ async fn connection_timestamps(
 
 #[tokio::test]
 async fn mounted_provider_registry_lists_only_enabled_providers() {
-    let fixture_path = std::path::PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../rust/tools/fixtures/provider-registry.json"
-    ));
-    let mut fixture: Value = serde_json::from_str(
-        &tokio::fs::read_to_string(fixture_path)
-            .await
-            .expect("read provider fixture"),
-    )
+    let mut fixture: Value = serde_json::from_str(include_str!(concat!(
+        env!("OUT_DIR"),
+        "/provider-registry-test-fixture.json"
+    )))
     .expect("parse provider fixture");
 
     fixture["toolProviders"]["sample-tools"]["enabled"] = json!(true);
@@ -199,15 +194,10 @@ async fn mounted_provider_registry_lists_only_enabled_providers() {
 
 #[tokio::test]
 async fn mounted_configured_provider_status_and_updates_require_native_authorization_adapter() {
-    let fixture_path = std::path::PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../rust/tools/fixtures/provider-registry.json"
-    ));
-    let mut fixture: Value = serde_json::from_slice(
-        &tokio::fs::read(fixture_path)
-            .await
-            .expect("read provider fixture"),
-    )
+    let mut fixture: Value = serde_json::from_str(include_str!(concat!(
+        env!("OUT_DIR"),
+        "/provider-registry-test-fixture.json"
+    )))
     .expect("parse provider fixture");
     fixture["toolProviders"]["sample-tools"]["enabled"] = json!(true);
     fixture["toolProviders"]["sample-tools"]["toolkits"]["data"] = json!([
@@ -448,8 +438,8 @@ async fn mounted_configured_provider_status_and_updates_require_native_authoriza
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"ok":true,"label":null}));
     let null_cleared_label: Option<String> = sqlx::query_scalar(
-        "SELECT label FROM scarlett_tool_provider_connections \\
-         WHERE \"authorId\" = 'local' AND \"providerId\" = 'sample-tools' \\
+        "SELECT label FROM scarlett_tool_provider_connections \
+         WHERE \"authorId\" = 'local' AND \"providerId\" = 'sample-tools' \
            AND \"connectionId\" = 'status-local'",
     )
     .fetch_one(&storage.pool)

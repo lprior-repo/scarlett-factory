@@ -9,6 +9,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::get;
+#[path = "../../scarlett-runtime/tests/fixture_yaml.rs"]
+mod fixture_yaml;
+
 use scarlett_runtime::provider_registry_sync::{
     Outcome, StoredRefresh, SyncError, Targets, Upstreams, auto_refresh_enabled, read_refresh_time,
     run_auto_refresh, sync_once,
@@ -79,10 +82,14 @@ async fn serve(models: Served, netlify: Served) -> Result<Upstreams, Box<dyn Err
     })
 }
 
-fn fixture_upstreams_body() -> Result<(Vec<u8>, Vec<u8>), std::io::Error> {
+fn fixture_upstreams_body() -> Result<(Vec<u8>, Vec<u8>), Box<dyn Error>> {
     Ok((
-        std::fs::read(fixtures().join("models-dev-api.json"))?,
-        std::fs::read(fixtures().join("netlify-providers.json"))?,
+        serde_json::to_vec::<serde_json::Value>(
+            &fixture_yaml::read(fixtures().join("models-dev-api.yaml"))?,
+        )?,
+        serde_json::to_vec::<serde_json::Value>(
+            &fixture_yaml::read(fixtures().join("netlify-providers.yaml"))?,
+        )?,
     ))
 }
 
@@ -95,20 +102,21 @@ fn targets(root: &Path) -> Targets {
         refresh_time: root.join("global/gateway-refresh-time"),
     }
 }
-
-fn expected_in(set: &str, name: &str) -> Result<Vec<u8>, std::io::Error> {
-    std::fs::read(fixtures().join(set).join(name))
-}
-
 fn assert_registry_files(targets: &Targets, set: &str) -> TestResult {
     let digest = std::fs::read_to_string(fixtures().join(set).join("provider-types.sha256"))?;
     for (scope, json, types) in [
         ("global", &targets.global_json, &targets.global_types),
         ("dist", &targets.dist_json, &targets.dist_types),
     ] {
+        let actual: serde_json::Value = serde_json::from_slice(&std::fs::read(json)?)?;
+        let expected: serde_json::Value = fixture_yaml::read(
+            fixtures()
+                .join(set)
+                .join(format!("{scope}-provider-registry.yaml")),
+        )?;
         assert_eq!(
-            std::fs::read(json)?,
-            expected_in(set, &format!("{scope}-provider-registry.json"))?,
+            serde_json::to_string(&actual)?,
+            serde_json::to_string(&expected)?,
             "{set}/{scope} registry"
         );
         assert_eq!(
@@ -124,7 +132,15 @@ fn assert_registry_files(targets: &Targets, set: &str) -> TestResult {
 fn assert_capabilities_match(dir: &Path, set: &str) -> TestResult {
     let recorded = fixtures().join(set).join("capabilities");
     let mut recorded_names: Vec<String> = std::fs::read_dir(&recorded)?
-        .map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned()))
+        .map(|entry| {
+            entry.map(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .trim_end_matches(".yaml")
+                    .to_owned()
+                    + ".json"
+            })
+        })
         .collect::<Result<_, _>>()?;
     let mut actual_names: Vec<String> = std::fs::read_dir(dir)?
         .map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned()))
@@ -133,9 +149,13 @@ fn assert_capabilities_match(dir: &Path, set: &str) -> TestResult {
     actual_names.sort();
     assert_eq!(actual_names, recorded_names);
     for name in &recorded_names {
+        let actual: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join(name))?)?;
+        let expected: serde_json::Value = fixture_yaml::read(
+            recorded.join(Path::new(name).with_extension("yaml")),
+        )?;
         assert_eq!(
-            std::fs::read(dir.join(name))?,
-            std::fs::read(recorded.join(name))?,
+            serde_json::to_string(&actual)?,
+            serde_json::to_string(&expected)?,
             "capability {name}"
         );
     }
@@ -143,7 +163,7 @@ fn assert_capabilities_match(dir: &Path, set: &str) -> TestResult {
 }
 
 #[tokio::test]
-async fn sync_writes_the_recorded_original_files_byte_for_byte() -> TestResult {
+async fn sync_writes_the_recorded_original_values() -> TestResult {
     let (models_body, netlify_body) = fixture_upstreams_body()?;
     let upstreams = serve(Served::ok(models_body), Served::ok(netlify_body)).await?;
     let dir = tempfile::tempdir()?;
@@ -242,8 +262,9 @@ async fn stalled_gateway_exhausts_its_budget_without_replacing_the_registry() ->
 #[tokio::test]
 async fn failing_gateway_is_retried_then_the_next_gateway_is_requested() -> TestResult {
     const TOLERANCE_MS: i64 = 250;
-    let recorded: serde_json::Value =
-        serde_json::from_slice(&expected_in("expected", "gateway-request-timing.json")?)?;
+    let recorded: serde_json::Value = fixture_yaml::read(
+        fixtures().join("expected/gateway-request-timing.yaml"),
+    )?;
     let recorded = recorded["requests"].as_array().ok_or("requests array")?;
     let (_, netlify_body) = fixture_upstreams_body()?;
     let log = Arc::new(Mutex::new(Vec::new()));

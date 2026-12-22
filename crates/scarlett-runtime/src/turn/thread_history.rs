@@ -7,6 +7,13 @@ pub trait ThreadHistory {
     fn prompt_messages(&self) -> Result<Vec<Value>, FactoryError> {
         chat_history(&self.stored_rows()?)
     }
+    fn take_pending_user_messages(&self) -> Result<Vec<(String, Value)>, FactoryError> {
+        Ok(Vec::new())
+    }
+    fn finish_with_pending_user_messages(&self) -> Result<Option<Vec<(String, Value)>>, FactoryError> {
+        let messages = self.take_pending_user_messages()?;
+        Ok((!messages.is_empty()).then_some(messages))
+    }
 }
 
 const DEFAULT_DENIAL: &str = "Tool call was not approved by the user";

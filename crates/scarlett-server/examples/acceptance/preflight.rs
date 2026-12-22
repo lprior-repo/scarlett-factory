@@ -401,9 +401,68 @@ mod tests {
             Ok(_) => panic!("preflight findings must fail"),
         };
         assert!(!reexecuted);
-        assert!(error.to_string().contains("host compiler and namespace preflight failed"));
+        assert!(
+            error
+                .to_string()
+                .contains("host compiler and namespace preflight failed")
+        );
         assert_eq!(report["preflight"]["missing"][0], "/usr/bin/gcc");
-        assert_eq!(report["preflight"]["unresolved"][0], "user namespaces unavailable");
+        assert_eq!(
+            report["preflight"]["unresolved"][0],
+            "user namespaces unavailable"
+        );
+    }
+
+    #[test]
+    fn namespace_failure_fails_closed_without_reexec() {
+        let mut report = json!({});
+        let mut reexecuted = false;
+        let error = match start_with(
+            &mut report,
+            Preflight {
+                missing: vec![],
+                unresolved: vec!["user namespaces unavailable".into()],
+            },
+            false,
+            false,
+            || {
+                reexecuted = true;
+                Ok(ExitCode::SUCCESS)
+            },
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("namespace failures must fail closed"),
+        };
+        assert!(!reexecuted);
+        assert!(error.to_string().contains("user namespaces unavailable"));
+        assert_eq!(report["preflight"]["missing"], json!([]));
+        assert_eq!(
+            report["preflight"]["unresolved"][0],
+            "user namespaces unavailable"
+        );
+    }
+
+    #[test]
+    fn direct_compiler_continues_without_reexecution() {
+        let mut report = json!({});
+        let mut reexecuted = false;
+        let result = start_with(
+            &mut report,
+            Preflight {
+                missing: vec![],
+                unresolved: vec![],
+            },
+            false,
+            false,
+            || {
+                reexecuted = true;
+                Ok(ExitCode::SUCCESS)
+            },
+        )
+        .unwrap();
+        assert!(matches!(result, Start::Continue));
+        assert!(!reexecuted);
+        assert_eq!(report, json!({}));
     }
 
     #[test]

@@ -16,9 +16,17 @@ include!("factory-route-registry.generated.rs");
 
 pub(super) fn is_registered(method: &Method, path: &str) -> bool {
     (method == Method::GET
-        && (matches!(path, "/ready" | "/web/verification")
+        && (matches!(path, "/ready" | "/web/verification" | "/web/jira/status"
+            | "/web/jira/projects" | "/web/slack/status" | "/connect/slack"
+            | "/connect/slack/oidc/start" | "/connect/slack/oidc/callback")
+            || path_matches("/web/jira/issues/:identifier", path)
             || path_matches("/web/factory/projects/:id/source-control-catalog", path)))
-        || (method == Method::POST && path == "/web/verification/review")
+        || (method == Method::DELETE && path == "/web/channel-accounts")
+        || (method == Method::PATCH && path == "/web/channel-accounts/default-factory")
+        || (method == Method::POST && (path == "/web/verification/review"
+            || path_matches("/web/user-sessions/:id/title", path)
+            || path_matches("/api/agents/:agentId/network/approval", path)
+            || path_matches("/api/agents/:agentId/stream/ui", path)))
         || registered_in(ROUTES, &[], false, method, path)
 }
 
@@ -117,7 +125,8 @@ fn openapi_json(request_headers: &HeaderMap) -> Response {
     let mut response = (
         StatusCode::OK,
         [(axum::http::header::CONTENT_TYPE, "application/json")],
-        include_bytes!("../../assets/factory-openapi-original.json").as_slice(),
+        include_bytes!(concat!(env!("OUT_DIR"), "/factory-openapi.json")).as_slice(),
+
     )
         .into_response();
     super::factory_health::add_cors(request_headers, response.headers_mut());
@@ -160,7 +169,7 @@ pub(super) fn should_serve_spa_fallback(
         && !is_api
         && !is_docs
         && !(path.contains('.') && !path.ends_with(".html"))
-        && !(web_path && explicitly_accepts_json(request_headers))
+        && !(web_path && (!explicitly_accepts_html(request_headers) || explicitly_accepts_json(request_headers)))
         && !mcp_path(path)
         && !is_registered
 }

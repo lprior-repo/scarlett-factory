@@ -3,7 +3,7 @@ pub mod fetch;
 pub mod write;
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use scarlett_core::contracts::provider_registry::{Registry, merge, models_dev, netlify};
 
@@ -127,11 +127,7 @@ pub async fn save_refresh_time(path: &Path, millis: i64) -> std::io::Result<()> 
 }
 
 fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-        })
+    crate::runtime_time::unix_epoch_millis()
 }
 
 pub fn auto_refresh_enabled(

@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::Path;
 
 use scarlett_runtime::settings::model::{Settings, SettingsError};
@@ -7,6 +6,9 @@ use scarlett_runtime::settings::pack_activation::{
     list_valid_mode_pack_ids, resolve_mode_pack_arg, resolve_pack_selection,
 };
 use serde_json::{Map, Value};
+
+#[path = "../fixture_yaml.rs"]
+mod fixture_yaml;
 
 fn settings_for(fixtures: &Value, name: &str) -> Settings {
     Settings {
@@ -69,12 +71,12 @@ fn eval(fn_name: &str, settings: &Settings, args: &[Value]) -> Result<Value, Set
 #[test]
 fn pack_activation_matches_js_oracle() -> Result<(), String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/settings/fixtures/pack_activation/vectors.json");
-    let fixtures: Value = serde_json::from_str(
-        &fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?,
-    )
-    .map_err(|e| e.to_string())?;
+        .join("tests/settings/fixtures/pack_activation/vectors.yaml");
+    let fixtures: Value = fixture_yaml::read(&path).map_err(|e| e.to_string())?;
     let cases = fixtures["cases"].as_array().ok_or("cases missing")?;
+    if cases.is_empty() {
+        return Err("no pack activation cases".to_owned());
+    }
 
     let mut failures = Vec::new();
     for (index, case) in cases.iter().enumerate() {

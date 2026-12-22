@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::error::Error;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use scarlett_runtime::live_sessions::org_seed::{OrgState, OrgUpdates, SessionOrgStore};
@@ -76,13 +75,13 @@ struct Observed {
 }
 
 fn load() -> Result<Value, Box<dyn Error>> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/live_sessions/parity")
-        .join("session_sandbox_start.json");
-    Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/live_sessions/parity/session_sandbox_start.yaml");
+    Ok(crate::fixture_yaml::read(path)?)
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {
+fn text
+<'a>(value: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {
     value
         .get(key)
         .and_then(Value::as_str)

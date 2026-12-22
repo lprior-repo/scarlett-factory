@@ -131,7 +131,7 @@ fn invalid() -> (i64, String) {
 }
 
 impl Operation {
-    fn describe(&self) -> Value {
+    fn definition(&self) -> Value {
         let properties: Map<_, _> = self
             .required
             .iter()
@@ -147,11 +147,17 @@ impl Operation {
                 )
             })
             .collect();
-        json!({"name":self.name,"description":self.description,"inputSchema":{"type":"object","properties":properties,"required":self.required,"additionalProperties":false},"annotations":{"readOnlyHint":!self.write,"destructiveHint":self.name=="cancel_workflow_run"}})
+        json!({"name":self.name,"description":self.description,"inputSchema":{"type":"object","properties":properties,"required":self.required,"additionalProperties":false}})
+    }
+
+    fn describe(&self) -> Value {
+        let mut info = self.definition();
+        info["annotations"] = json!({"readOnlyHint":!self.write,"destructiveHint":self.name=="cancel_workflow_run"});
+        info
     }
 
     fn registry_info(&self) -> Value {
-        let mut info = self.describe();
+        let mut info = self.definition();
         info["id"] = json!(self.name);
         info
     }

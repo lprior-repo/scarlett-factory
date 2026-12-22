@@ -60,6 +60,8 @@ enum WriteError {
     ActiveVersion,
     #[error("agent already exists")]
     DuplicateAgent,
+    #[error("stored version configuration is invalid")]
+    InvalidSnapshot,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
@@ -101,6 +103,10 @@ impl Target {
             WriteError::DuplicateAgent => (
                 StatusCode::CONFLICT,
                 format!("Agent with id {id} already exists"),
+            ),
+            WriteError::InvalidSnapshot => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Stored version configuration is invalid".into(),
             ),
             WriteError::Database(_) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -252,8 +258,20 @@ impl<'a> AgentWrite<'a> {
             .filter(|field| latest.get(**field) != config.get(**field))
             .map(|field| json!(field))
             .collect();
+        let mut config = parsed_version(config);
+        if let Some(record) = config.as_object_mut() {
+            if record.get("description").is_some_and(Value::is_null) {
+                record.remove("description");
+            }
+        }
+        if config
+            .as_object()
+            .is_none_or(|config| !super::snapshot_config_issues(config).is_empty())
+        {
+            return Err(WriteError::InvalidSnapshot);
+        }
         self.insert_snapshot(
-            &parsed_version(config),
+            &config,
             Some(&format!("Restored from version {number}")),
             Value::Array(changed),
         )
@@ -306,6 +324,13 @@ pub(super) async fn create_from_body(pool: &PgPool, body: &Value, headers: &Head
     let Some(name) = body.get("name").and_then(Value::as_str) else {
         return super::invalid_body(headers);
     };
+    let Some(object) = body.as_object() else {
+        return super::invalid_body(headers);
+    };
+    let issues = super::snapshot_config_issues(object);
+    if !issues.is_empty() {
+        return super::invalid_issues(issues, headers);
+    }
     let id = body.get("id").and_then(Value::as_str).map_or_else(
         || {
             name.to_lowercase()

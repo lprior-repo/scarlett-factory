@@ -1,4 +1,5 @@
 use super::{BRANCH, ChildGuard, Lab, REMOTE, calls, git, intake, output, proposal, setup};
+use scarlett_runtime::artifacts::access::{ArtifactAccessScope, encode_signed_binding, signed_scope_payload};
 use anyhow::{Context, Result, ensure};
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde_json::{Map, Value, json};
@@ -73,10 +74,33 @@ pub(super) fn verify(
     );
     fs::write(lab.file("approved.patch"), approved)?;
     fs::create_dir(lab.file("evidence"))?;
+    let repository_binding = lab.read_json("repositories.json")?;
+    let tenant = repository_binding[0]["org_id"]
+        .as_str()
+        .context("trusted repository tenant missing")?;
+    let project = repository_binding[0]["factory_project_id"]
+        .as_str()
+        .context("trusted repository project missing")?;
+    let repository = repository_binding[0]["project_repository_id"]
+        .as_str()
+        .context("trusted repository link missing")?;
+    let resource = format!("project:{project}:repository:{repository}");
+    let scope = ArtifactAccessScope::new(tenant, &resource)?;
+    let signing_key_bytes = fs::read(lab.file("verifier-keys/caller.pk8"))?;
+    let signing_key = ring::signature::Ed25519KeyPair::from_pkcs8(&signing_key_bytes)
+        .map_err(|_| anyhow::anyhow!("trusted supervisor binding signer is invalid"))?;
+    let binding_signature = signing_key.sign(&signed_scope_payload(&scope));
+    let binding = encode_signed_binding(&scope, binding_signature.as_ref())?;
+    let _store = scarlett_runtime::artifacts::ArtifactStore::initialize_with_trusted_caller_authority(
+        &lab.file("artifacts"), &fs::read(lab.file("caller.pub"))?,
+    )?;
+    fs::write(lab.file("caller-binding"), &binding)?;
     let mut verify = lab.bin_cmd("scarlett-verify");
     verify
         .env("SCARLETT_COMPILER_IMAGE_DIR", lab.file("verifier-images"))
         .env("SCARLETT_ARTIFACT_STORE", lab.file("artifacts"))
+        .env("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY", lab.file("caller.pub"))
+        .env("SCARLETT_VERIFIER_PUBLIC_KEY", lab.file("verifier.pub"))
         .arg("verify")
         .arg("--checkout")
         .arg(&check)
@@ -91,8 +115,11 @@ pub(super) fn verify(
             setup::REQUIRED_TESTS[0],
             "--cache",
         ])
-        .arg(lab.file("evidence"))
-        .stdin(fs::File::open(lab.file("approved.patch"))?)
+        .arg(lab.file("evidence"));
+    let mut supervisor_input = binding;
+    supervisor_input.extend_from_slice(&fs::read(lab.file("approved.patch"))?);
+    verify
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(fs::File::create(lab.file("verifier.log"))?);
     if lab.mode == "reject-unsigned" {
@@ -120,7 +147,15 @@ pub(super) fn verify(
             .arg("--branch")
             .arg(BRANCH);
     }
-    let result = verify.output()?;
+    let mut verifier = verify.spawn()?;
+    use std::io::Write;
+    let mut stdin = verifier.stdin.take().context("verifier input pipe unavailable")?;
+    let result = std::thread::scope(|scope| {
+        let writer = scope.spawn(move || stdin.write_all(&supervisor_input));
+        let output = verifier.wait_with_output()?;
+        writer.join().map_err(|_| anyhow::anyhow!("supervisor input writer panicked"))??;
+        Ok::<_, anyhow::Error>(output)
+    })?;
     ensure!(result.status.success(), "independent verification failed: {}", result.status);
     let raw = String::from_utf8(result.stdout)?;
     ensure!(
@@ -192,6 +227,25 @@ fn remote(lab: &Lab) -> Result<ChildGuard> {
             .stdout(log.try_clone()?)
             .stderr(log),
     )
+}
+
+fn verify_interrupted_receipt(lab: &Lab, tree: &str) -> Result<()> {
+    let signed = fs::read(lab.file(&format!("receipts/{tree}.json")))?;
+    let signature = fs::read(lab.file(&format!("receipts/{tree}.sig")))?;
+    let receipt: Value = serde_json::from_slice(&signed)?;
+    let evidence = lab.read_json("evidence.json")?;
+    ensure!(
+        receipt == evidence,
+        "interrupted receipt differs from verified evidence"
+    );
+    ensure!(
+        signature.len() == 64,
+        "interrupted receipt signature has invalid length"
+    );
+    UnparsedPublicKey::new(&ED25519, fs::read(lab.file("verifier.pub"))?)
+        .verify(&signed, &signature)
+        .map_err(|_| anyhow::anyhow!("interrupted receipt signature mismatch"))?;
+    Ok(())
 }
 
 pub(super) fn apply_signed_rejection(lab: &Lab, tree: &str, lease: &Value) -> Result<()> {
@@ -273,10 +327,22 @@ pub(super) fn exercise(lab: &Lab) -> Result<()> {
         }
         _ => anyhow::bail!("tool provider does not match the requested execution mode"),
     };
-    let peer = lab.app(4219, &url, &executor, &instructions)?;
-    let app = lab.app(4218, &url, &executor, &instructions)?;
+    let mut peer = lab.app(4219, &url, &executor, &instructions)?;
+    let mut app = lab.app(4218, &url, &executor, &instructions)?;
     phases.mark("provider_ms");
     let intake = intake::start(lab, &project, &item, &pin).context("request and binding")?;
+    setup::write_funding_policy(
+        lab,
+        &intake.logical_turn_id,
+        &project,
+        &item,
+        &executor,
+        &url,
+    )?;
+    drop(app);
+    drop(peer);
+    peer = lab.app(4219, &url, &executor, &instructions)?;
+    app = lab.app(4218, &url, &executor, &instructions)?;
     let mut streams = [
         lab.stream(4218, &intake.session)?,
         lab.stream(4219, &intake.session)?,
@@ -311,7 +377,44 @@ pub(super) fn exercise(lab: &Lab) -> Result<()> {
     phases.mark("execution_ms");
     drop(streams);
     let mut result = json!({"mode":lab.mode,"execution":lab.execution,"tool_provider":tool_provider,"model":model,"base":pin,"tree":tree});
-    if lab.mode == "publish" {
+    if lab.mode == super::INTERRUPT {
+        // Kill both workers while the owner is parked, without approving publication.
+        drop(app);
+        drop(peer);
+        let _replacement = lab.app(4218, &url, &executor, &instructions)?;
+        let generation = lease["generation"].as_u64().context("missing lease generation")?;
+        let recovered = format!(
+            "SELECT count(*) FROM factory_pending_starts WHERE status='failed' \
+             AND claim_generation > {generation} AND lease_owner IS NULL"
+        );
+        let deadline = Instant::now() + std::time::Duration::from_secs(75);
+        while lab.sql(&recovered)? != "1" {
+            ensure!(Instant::now() < deadline, "replacement did not fence the interrupted run");
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        intake::replay(lab, &intake).context("replay after interruption")?;
+        ensure!(
+            lab.sql("SELECT count(*) FROM factory_open_runs")? == "1"
+                && lab.sql(
+                    "SELECT count(*) FROM factory_open_runs \
+                     WHERE closed_at IS NOT NULL AND end_reason IS NULL"
+                )? == "1",
+            "interrupted run was duplicated or given a fabricated outcome"
+        );
+        verify_interrupted_receipt(lab, &tree)?;
+        absent(lab)?;
+        ensure!(
+            !fs::read_to_string(lab.file("requests"))?.contains("git-receive-pack"),
+            "interrupted worker attempted publication"
+        );
+        result["terminal"] = json!("failed");
+        result["receipt_verified"] = json!(true);
+        result["replayed"] = json!(true);
+        result["conflict_rejected"] = json!(true);
+        result["branch_created"] = json!(false);
+        result["receive_pack"] = json!(false);
+        phases.mark("closeout_ms");
+    } else if lab.mode == "publish" {
         lab.wait_sql(
             "SELECT end_reason FROM factory_open_runs WHERE closed_at IS NOT NULL",
             "complete",

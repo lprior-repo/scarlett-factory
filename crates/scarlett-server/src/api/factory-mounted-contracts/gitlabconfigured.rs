@@ -11,6 +11,27 @@ const INSTALLATION: &str = "71000000-0000-4000-8000-000000000004";
 const REPOSITORY: &str = "71000000-0000-4000-8000-000000000005";
 const ISSUE_SUBSCRIPTION: &str = "71000000-0000-4000-8000-000000000006";
 
+#[tokio::test]
+async fn gitlab_oauth_rejects_denied_malformed_and_unknown_callbacks() -> TestResult {
+    let fx = fixture().await?;
+    let router = integration_router(&fx, &["gitlab"]);
+    for (query, expected) in [
+        ("error=access_denied", "gitlab_oauth_denied"),
+        ("state=bad&code=test", "invalid_gitlab_oauth_callback"),
+        (
+            "state=00000000-0000-4000-8000-000000000001&code=test",
+            "invalid_or_expired_gitlab_oauth_state",
+        ),
+    ] {
+        let path = format!("/auth/gitlab/callback?{query}");
+        let (status, headers, body) = raw(&router, Method::GET, &path, None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}");
+        assert!(!headers.contains_key(header::LOCATION));
+        assert_eq!(serde_json::from_slice::<Value>(&body)?["error"], expected);
+    }
+    Ok(())
+}
+
 struct GitLabServer {
     base_url: String,
     task: tokio::task::JoinHandle<()>,

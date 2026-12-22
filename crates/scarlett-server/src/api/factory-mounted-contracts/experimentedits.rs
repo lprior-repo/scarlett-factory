@@ -1,5 +1,12 @@
 use super::*;
 
+async fn ensure_dataset_schema(pool: &sqlx::PgPool) -> TestResult {
+    crate::units::factory_scarlett_api_datasets::ensure_schema(pool)
+        .await
+        .map_err(|error| -> Box<dyn std::error::Error> { error })?;
+    Ok(())
+}
+
 async fn seed_dataset(pool: &sqlx::PgPool, id: &str) -> TestResult {
     sqlx::query(
         r#"INSERT INTO scarlett_datasets (id,name,version,"createdAt","updatedAt")
@@ -48,6 +55,7 @@ async fn seed_experiment(
 #[tokio::test]
 async fn mounted_experiment_patch_updates_the_owned_experiment() -> TestResult {
     let fx = fixture().await?;
+    ensure_dataset_schema(&fx.pool).await?;
     let router = router_for(&fx).await?;
     seed_dataset(&fx.pool, "mounted-experiment-patch").await?;
     seed_experiment(
@@ -99,6 +107,7 @@ async fn mounted_experiment_patch_updates_the_owned_experiment() -> TestResult {
 #[tokio::test]
 async fn mounted_experiment_results_submit_and_review_round_trip() -> TestResult {
     let fx = fixture().await?;
+    ensure_dataset_schema(&fx.pool).await?;
     let router = router_for(&fx).await?;
     seed_dataset(&fx.pool, "mounted-experiment-results").await?;
     seed_item(&fx.pool, "mounted-experiment-results", "item-result").await?;
@@ -177,12 +186,114 @@ async fn mounted_experiment_results_submit_and_review_round_trip() -> TestResult
     assert_eq!(persisted.1, Some(json!(["mounted", "quality"])));
     assert_eq!(persisted.2.as_deref(), Some("Check the grounded answer"));
     assert_eq!(persisted.3, Some(json!({"answer":"Paris"})));
+
+    let (status, absent) = send(
+        &router,
+        Method::PATCH,
+        &format!("{results_path}/missing-result"),
+        Some(json!({"status":"reviewed"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{absent}");
+    assert_eq!(absent["error"], "Experiment result not found: missing-result");
+
+    let foreign_experiment = "foreign-experiment-results";
+    seed_dataset(&fx.pool, "mounted-experiment-results-foreign").await?;
+    seed_experiment(
+        &fx.pool,
+        "mounted-experiment-results-foreign",
+        foreign_experiment,
+        "Foreign result experiment",
+    )
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_experiment_results
+           (id,"experimentId","itemId",input,output,"startedAt","completedAt","retryCount",attempt,"createdAt")
+           VALUES ('foreign-result','foreign-experiment-results','item-result','{"question":"private"}'::jsonb,
+                   '{"answer":"secret"}'::jsonb,now(),now(),0,0,now())"#,
+    )
+    .execute(&fx.pool)
+    .await?;
+    let (status, foreign) = send(
+        &router,
+        Method::PATCH,
+        &format!("{results_path}/foreign-result"),
+        Some(json!({"status":"reviewed","comment":"must not change"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign}");
+    assert_eq!(foreign["error"], "Experiment result not found: foreign-result");
+    let persisted_foreign: (Option<String>, Option<String>, Option<Value>) = sqlx::query_as(
+        "SELECT status,comment,output FROM scarlett_experiment_results WHERE id='foreign-result'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(persisted_foreign, (None, None, Some(json!({"answer":"secret"}))));
+
+    sqlx::query(
+        r#"UPDATE scarlett_experiment_results SET "organizationId"='foreign-org'
+           WHERE id=$1"#,
+    )
+    .bind(&result_id)
+    .execute(&fx.pool)
+    .await?;
+    let (status, foreign_scope) = send(
+        &router,
+        Method::PATCH,
+        &review_path,
+        Some(json!({"status":"reviewed","comment":"must stay unchanged"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_scope}");
+    let persisted_scope: (Option<String>, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT status,comment,\"organizationId\" FROM scarlett_experiment_results WHERE id=$1",
+    )
+    .bind(&result_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(
+        persisted_scope,
+        (
+            Some("needs-review".into()),
+            Some("Check the grounded answer".into()),
+            Some("foreign-org".into())
+        )
+    );
+
+    sqlx::query(
+        r#"UPDATE scarlett_datasets SET "organizationId"='foreign-org'
+           WHERE id='mounted-experiment-results'"#,
+    )
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        r#"UPDATE scarlett_experiments SET "organizationId"='foreign-org'
+           WHERE id='experiment-results'"#,
+    )
+    .execute(&fx.pool)
+    .await?;
+    let (status, foreign_parent_scope) = send(
+        &router,
+        Method::PATCH,
+        &review_path,
+        Some(json!({"status":"complete","comment":"must remain unchanged"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_parent_scope}");
+    let persisted_parent_scope: (Option<String>, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT status,comment,\"organizationId\" FROM scarlett_experiment_results WHERE id=$1",
+    )
+    .bind(&result_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(persisted_parent_scope, persisted_scope);
     Ok(())
 }
 
 #[tokio::test]
 async fn mounted_experiment_delete_removes_results_but_keeps_dataset_items() -> TestResult {
     let fx = fixture().await?;
+    ensure_dataset_schema(&fx.pool).await?;
     let router = router_for(&fx).await?;
     seed_dataset(&fx.pool, "mounted-experiment-delete").await?;
     seed_item(&fx.pool, "mounted-experiment-delete", "item-delete").await?;

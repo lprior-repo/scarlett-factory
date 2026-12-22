@@ -3,9 +3,9 @@ mod factory_schema;
 
 use scarlett_core::fleet::{FleetPolicy, ModelTier, ResourceBudget, ResourceCharge};
 use scarlett_runtime::pg::fleet::{
-    ensure_fleet_schema_in, get_reservation, intake_pause, promote, renew, reserve,
+    ensure_fleet_schema_in, get_reservation, intake_pause, observe_provider_running, promote, release, renew, reserve,
     set_intake_paused, FleetReservation, PromotionOutcome, ReservationState,
-    ReserveOutcome, ReserveRequest,
+    ReserveOutcome, ReserveRequest, TerminalOutcome,
 };
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use std::error::Error;
@@ -92,6 +92,51 @@ async fn wait_for_blocked_backend(
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn queue_position_uses_live_waiters_and_full_ordering_tie_breaker() -> TestResult {
+    let (pool, schema) = factory_schema::fresh_factory_pool("fleetqueueposition").await?;
+    let result: TestResult = async {
+        ensure_fleet_schema_in(&pool, &schema, policy()?).await?;
+        set_intake_paused(&pool, &schema, true, "queue-test", Some("position regression")).await?;
+
+        for (reservation, work, owner) in [
+            ("queue-a", "queue-work-a", "queue-owner-a"),
+            ("queue-b", "queue-work-b", "queue-owner-b"),
+            ("queue-c", "queue-work-c", "queue-owner-c"),
+            ("queue-d", "queue-work-d", "queue-owner-d"),
+            ("queue-e", "queue-work-e", "queue-owner-e"),
+            ("queue-f", "queue-work-f", "queue-owner-f"),
+        ] {
+            assert!(matches!(
+                reserve(&pool, &schema, request(reservation, work, owner)).await?,
+                ReserveOutcome::Waiting(_)
+            ));
+        }
+        sqlx::query(&format!(
+            "UPDATE {schema}.scarlett_fleet_waiting SET first_seen_ms=100,role=CASE work_id WHEN 'queue-work-a' THEN 'a' WHEN 'queue-work-b' THEN 'a' WHEN 'queue-work-c' THEN 'builder' WHEN 'queue-work-d' THEN 'builder' WHEN 'queue-work-e' THEN 'builder' WHEN 'queue-work-f' THEN 'builder' ELSE 'm' END,repo_id=CASE work_id WHEN 'queue-work-c' THEN 'a' WHEN 'queue-work-b' THEN 'z' ELSE 'pause-repo' END,expires_at_ms=CASE WHEN work_id='queue-work-a' THEN 0 ELSE expires_at_ms END;"
+        )).execute(&pool).await?;
+
+        let position = reserve(
+            &pool,
+            &schema,
+            request("queue-f", "queue-work-f", "queue-owner-f"),
+        ).await?;
+        let position = match position {
+            ReserveOutcome::Waiting(position) => position,
+            outcome => return Err(format!("paused work should remain queued: {outcome:?}").into()),
+        };
+        assert_eq!(position.first_seen_ms, 100);
+        assert_eq!(position.position, 5, "expired waiters do not count; role, repo, and work-ID ties follow backlog ordering");
+        assert!(position.last_seen_ms >= position.first_seen_ms);
+        Ok(())
+    }.await;
+    let cleanup = factory_schema::drop_factory_schema(pool, &schema).await;
+    result?;
+    cleanup?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn concurrent_pause_and_reserve_preserve_existing_leases_across_restart_and_stop_new_intake() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetpgpause").await?;
     let restarted_pool = match independent_pool(&schema).await {
@@ -137,6 +182,9 @@ async fn concurrent_pause_and_reserve_preserve_existing_leases_across_restart_an
             }
         };
         assert_eq!(existing_running.state, ReservationState::Running);
+        assert!(observe_provider_running(
+            &pool, &schema, &existing_running.fence, "worker-before-pause", "provider-run-before-pause", 30_000,
+        ).await?);
 
         let mut pause_tx = pool.begin().await?;
         let pause_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
@@ -249,6 +297,29 @@ async fn concurrent_pause_and_reserve_preserve_existing_leases_across_restart_an
         assert_eq!(running.state, ReservationState::Running);
         assert_eq!(running.fence.worker_id.as_deref(), Some("worker-after-pause"));
         assert!(renew(&pool, &schema, &running.fence, 30_000).await?);
+        assert!(observe_provider_running(
+            &pool, &schema, &running.fence, "worker-after-pause", "provider-run-after-pause", 30_000,
+        ).await?);
+        let mut stale_fence = running.fence.clone();
+        stale_fence.generation += 1;
+        assert!(release(&pool, &schema, &stale_fence, TerminalOutcome::Succeeded).await?.is_none());
+        let heartbeat_count: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM {schema}.scarlett_fleet_worker_heartbeats WHERE reservation_id=$1 AND generation=$2"
+        )).bind(&running.fence.reservation_id).bind(running.fence.generation).fetch_one(&pool).await?;
+        assert_eq!(heartbeat_count, 1, "a stale generation fence cannot clear the active heartbeat");
+        assert!(release(&pool, &schema, &running.fence, TerminalOutcome::Succeeded).await?.is_some());
+        let heartbeat_count: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM {schema}.scarlett_fleet_worker_heartbeats WHERE reservation_id=$1 AND generation=$2"
+        )).bind(&running.fence.reservation_id).bind(running.fence.generation).fetch_one(&pool).await?;
+        assert_eq!(heartbeat_count, 0, "release removes the terminal generation's heartbeat");
+        let peer_heartbeat_count: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM {schema}.scarlett_fleet_worker_heartbeats WHERE reservation_id=$1 AND generation=$2"
+        ))
+        .bind(&existing_running.fence.reservation_id)
+        .bind(existing_running.fence.generation)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(peer_heartbeat_count, 1, "releasing one generation preserves an unrelated worker's heartbeat");
 
         assert!(
             matches!(

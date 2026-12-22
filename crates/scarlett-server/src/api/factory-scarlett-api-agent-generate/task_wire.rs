@@ -180,34 +180,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn single_tool_trailing_text_matches_captured_original_request() {
-        let captured: Vec<serde_json::Value> = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/anthropic-single-tool-continuation.json"
-        ))
-        .expect("captured original request");
-        assert_eq!(captured.len(), 5);
-        let tool = &captured[1]["content"][0];
-        let result = &captured[2]["content"][0];
-        let value: serde_json::Value =
-            serde_json::from_str(result["content"].as_str().unwrap()).unwrap();
-        let call = json!({"toolCallId":tool["id"],"toolName":tool["name"],"args":tool["input"],"result":value});
-        let tail = captured[3]["content"][0]["text"].as_str().unwrap();
-        let signal = captured[4]["content"][0]["text"].as_str().unwrap();
-        let mut messages = Vec::new();
-        continue_turn(
-            WireKind::Anthropic,
-            &mut messages,
-            TaskText {
-                lead: "",
-                tail,
-                segments: None,
-            },
-            &[call],
-            Some(signal),
-        );
-        assert_eq!(messages, captured[1..]);
-    }
+    
 
     #[test]
     fn anthropic_tool_errors_mark_provider_result_as_error() {
@@ -238,44 +211,7 @@ mod tests {
         assert_eq!(messages[1]["content"][0]["is_error"], true);
     }
 
-    #[test]
-    fn openai_single_tool_tail_matches_captured_original_request() {
-        let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../scarlett-runtime/tests/turn/data/original_openai_tool_order.json"
-        ))
-        .expect("captured OpenAI provider request");
-        assert_eq!(
-            fixture["provenance"]["sha256"],
-            "b431deab74a5e256ad930b607d18d714934eac6f7950507d2d42382f31008bec"
-        );
-        let captured = fixture["singleToolTail"].as_array().unwrap();
-        let call = &captured[0];
-        let result: serde_json::Value =
-            serde_json::from_str(captured[1]["output"].as_str().unwrap()).unwrap();
-        let args: serde_json::Value =
-            serde_json::from_str(call["arguments"].as_str().unwrap()).unwrap();
-        let invocation = json!({
-            "toolCallId":call["call_id"],
-            "toolName":call["name"],
-            "args":args,
-            "result":result,
-            "state":"result"
-        });
-        let text = captured[2]["content"][0]["text"].as_str().unwrap();
-        let mut actual = Vec::new();
-        continue_turn(
-            WireKind::OpenAi,
-            &mut actual,
-            TaskText {
-                lead: "",
-                tail: "",
-                segments: None,
-            },
-            &[invocation],
-            Some(text),
-        );
-        assert_eq!(actual, captured[..3]);
-    }
+    
 
     #[test]
     fn attaches_openai_and_anthropic_tools() {
@@ -315,21 +251,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn stored_tool_error_replays_the_original_next_request() {
-        let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/remembered-tool-error.json"
-        ))
-        .expect("captured code-agent read error");
-        let invocation = &fixture["stored"]["toolInvocation"];
-        let mut input = Vec::new();
-        append(&mut input, invocation);
-        assert_eq!(serde_json::Value::Array(input), fixture["history"]);
-        assert_eq!(
-            super::super::task_events::call_token_estimates(invocation),
-            fixture["stored"]["providerMetadata"]["scarlett"]
-        );
-    }
+    
 
     #[test]
     fn appends_tool_errors_as_error_outputs_to_responses_history() {

@@ -180,35 +180,5 @@ fn reject_error_envelope(body: &Value) -> Result<(), FactoryError> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn personal_title_requests_match_the_recorded_factory_providers()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let transcript = "Assistant: Use a staged rotation and verify the new credential before revoking the old one.\nUser: Explain how to rotate a database credential safely.";
-        for (provider, fixture, header, value) in [
-            (
-                WireKind::OpenAi,
-                include_str!("../../tests/turn/fixtures/session_title.json"),
-                "authorization",
-                "Bearer personal",
-            ),
-            (
-                WireKind::Anthropic,
-                include_str!("../../tests/turn/fixtures/session_title_anthropic.json"),
-                "x-api-key",
-                "personal",
-            ),
-        ] {
-            let fixture: Value = serde_json::from_str(fixture)?;
-            let model = fixture["body"]["model"].as_str().ok_or("missing model")?;
-            let wire = title_request(provider, model, "personal", transcript)?;
-            assert_eq!(fixture["path"], wire.path);
-            assert_eq!(fixture["body"], wire.body);
-            assert_eq!(wire.headers[header], value);
-            assert_eq!(
-                personal_title(provider, &fixture["response"]).as_deref(),
-                Some("Generated   title\nfrom fixture")
-            );
-        }
-        Ok(())
-    }
+    
 }

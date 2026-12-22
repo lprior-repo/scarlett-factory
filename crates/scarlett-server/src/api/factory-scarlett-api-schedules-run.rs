@@ -41,6 +41,9 @@ pub(super) async fn handle(
             };
             native_json(status, json!({"error":rejection.message()}), headers)
         }
+        Ok(ManualRun::LegacyFailure(error)) => {
+            native_json(StatusCode::BAD_REQUEST, json!({"error":error}), headers)
+        }
         Err(error) => {
             tracing::error!(%error, "Could not settle manual schedule run");
             database_error(headers)
@@ -52,6 +55,7 @@ enum ManualRun {
     Accepted(Value),
     NotFound,
     Rejected(schedule_agent::AdmissionRejection),
+    LegacyFailure(&'static str),
 }
 
 async fn manual(pool: &PgPool, id: &str, caller: Option<&RequestAuth>) -> sqlx::Result<ManualRun> {
@@ -84,20 +88,9 @@ async fn manual(pool: &PgPool, id: &str, caller: Option<&RequestAuth>) -> sqlx::
             return Ok(ManualRun::Rejected(rejection));
         }
     } else if schedule_agent::is_agent(&row) {
-        let outcome = Outcome {
-            run_id: None,
-            error: Some(schedule_agent::legacy_failure(&row.target.0).to_owned()),
-        };
-        record_trigger(
-            &mut transaction,
-            &row,
-            &claim_id,
-            scheduled_fire_at,
-            actual,
-            "manual",
-            &outcome,
-        )
-        .await?;
+        let error = schedule_agent::legacy_failure(&row.target.0);
+        transaction.rollback().await?;
+        return Ok(ManualRun::LegacyFailure(error));
     } else {
         sqlx::query(schedule_agent::STORE_PG_DEADLINE)
             .execute(&mut *transaction)

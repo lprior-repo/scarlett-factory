@@ -11,6 +11,20 @@ to check the package boundaries and count physical Rust lines. Append
 exclude dedicated tests, examples and proofs but include inline tests.
 See [verified publication](docs/verified-one.md) for the isolated operator flow.
 
+## Check local coding end to end
+
+Use the [live acceptance check](docs/verified-one.md) to test the coding loop
+with a local model, disposable PostgreSQL and a loopback Git remote. No
+hosted GitHub or GitLab account, Node service or historical parity inventory
+is required. The fixture starts with a failing test, checks each tool request,
+and tests the published result from a fresh clone. `/ready` alone does not
+exercise this path.
+
+For funded dispatch, `retryPolicy.reservationMicrousd` sets the budget for
+each attempt, including the first. Allow for multiple calls at
+`perCallMaxMicrousd`: when a provider omits exact costs, the previous call's
+reservation remains unavailable.
+
 ## Scarlett Factory v4 specification
 
 The normalized [Scarlett Factory specification](verification/scarlett-v4/ScarlettFactory.md) contains the endpoint contract, requirements, implementation status, and verification artifacts. The source bundle is available locally at `~/Downloads/12-19-Scarlett-v4-cleaned.zip`; do not copy it into this repository. Extract it outside the checkout only if you need an artifact not included with the normalized specification. Archived status and check results describe the `42db5275` baseline, not the current checkout. A passing contract model does not establish that the Rust implementation passes the same cases.

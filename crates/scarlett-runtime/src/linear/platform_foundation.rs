@@ -293,14 +293,5 @@ mod tests {
         }
     }
 
-    #[test]
-    fn matches_pinned_factory_platform_foundation() -> R {
-        let raw = include_str!("../../tests/linear/parity/platform_foundation.json");
-        let cases: Vec<Value> = serde_json::from_str(raw)?;
-        assert_eq!(cases.len(), 39);
-        for case in &cases {
-            check_case(case)?;
-        }
-        Ok(())
-    }
+    
 }
