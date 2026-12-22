@@ -564,8 +564,8 @@ async fn started_run_keeps_terminal_contract_across_mounted_consumers() -> TestR
 }
 
 #[tokio::test]
-async fn repeated_starts_replace_existing_outcome_within_each_workflow_identity() -> TestResult {
-    let (_db, pool, mounted) = mounted().await?;
+async fn repeated_starts_keep_the_finished_outcome_within_each_workflow_identity() -> TestResult {
+    let (db, pool, mounted) = mounted().await?;
     let start = format!("{INPUT}/start?runId=shared-start-id");
     let detail_path = format!("{INPUT}/runs/shared-start-id");
     let original_owner = "original-owner";
@@ -577,6 +577,9 @@ async fn repeated_starts_replace_existing_outcome_within_each_workflow_identity(
     )
     .await?;
     let original = get(&mounted, &detail_path).await?;
+    assert_eq!(original["status"], "success");
+    assert_eq!(original["resourceId"], original_owner);
+    assert_eq!(original["initialState"], json!({"old":true}));
     assert_v2_only(&pool, "code-agent-input-processor", original_run_id).await?;
     let output_started = create_and_start(
         &mounted,
@@ -587,64 +590,74 @@ async fn repeated_starts_replace_existing_outcome_within_each_workflow_identity(
     assert_v2_row_count(&pool, OUTPUT_WORKFLOW, "shared-start-id", 1).await?;
     let output_detail = get(&mounted, &format!("{OUTPUT}/runs/shared-start-id")).await?;
     assert_eq!(output_detail["result"], output_started["result"]);
-    assert_eq!(get(&mounted, &detail_path).await?, original);
-    sqlx::query(
-        r#"UPDATE public.scarlett_workflow_runs SET
-        "createdAt" = '2024-05-01 02:03:04', "createdAtZ" = '2024-05-01 02:03:04Z',
-        "updatedAt" = '2024-05-01 02:03:04', "updatedAtZ" = '2024-05-01 02:03:04Z'
-        WHERE workflow_name = 'code-agent-input-processor' AND run_id = 'shared-start-id'"#,
-    )
-    .execute(&pool)
-    .await?;
-
-    let bad = json!({"phase":"input", "messages":[], "messageList":{}});
-    let failure = json!({"message":"checkedMessageList.makeMessageSourceChecker is not a function", "name":"TypeError"});
-    post(&mounted, &start, json!({"inputData":bad})).await?;
-    let failed = get(&mounted, &detail_path).await?;
-    assert_eq!(failed["status"], "failed");
-    assert_eq!(failed["error"], failure);
-    let detail = get(&mounted, &detail_path).await?;
-    assert_eq!(detail["resourceId"], original_owner);
-    assert_eq!(detail["createdAt"], "2024-05-01T02:03:04.000Z");
-    assert_ne!(detail["createdAt"], detail["updatedAt"]);
-
-    assert_eq!(detail["status"], "failed");
-    assert_eq!(detail["payload"], bad);
-    assert_eq!(detail["error"], failure);
-    assert_eq!(detail["steps"]["processor:task-state"]["error"], failure);
-    assert!(detail["steps"].get("processor:goal-state").is_none());
-    assert!(detail.get("result").is_none());
-    assert_v2_only(&pool, "code-agent-input-processor", original_run_id).await?;
-    assert!(detail.get("initialState").is_none());
-
-    let ack = post(
-        &mounted,
-        &format!("{INPUT}/start?runId=shared-start-id"),
-        json!({
-            "inputData":{}, "initialState":{"new":true}, "resourceId":"ignored-by-start"
-        }),
-    )
-    .await?;
-    assert_eq!(ack, json!({"message":"Workflow run started"}));
-    assert_v2_only(&pool, "code-agent-input-processor", original_run_id).await?;
-    let detail = get(&mounted, &detail_path).await?;
-    assert_eq!(detail["createdAt"], "2024-05-01T02:03:04.000Z");
-    assert_eq!(detail["resourceId"], original_owner);
-    assert_eq!(detail["status"], "success");
-    assert_eq!(detail["result"], json!({}));
-    assert_eq!(detail["payload"], json!({}));
-    assert_eq!(detail["initialState"], json!({"new":true}));
-    assert!(detail.get("error").is_none());
-    let list = get(&mounted, &format!("{INPUT}/runs?summary=true")).await?;
-    assert_eq!(list["total"], 1);
-    assert_eq!(list["runs"][0]["runId"], "shared-start-id");
-    let other = get(&mounted, &format!("{OUTPUT}/runs/shared-start-id")).await?;
-    assert_eq!(other["status"], "success");
     assert!(
-        other["steps"]
+        output_detail["steps"]
             .get("processor:factory-reply-credential")
             .is_some()
     );
+    assert_eq!(get(&mounted, &detail_path).await?, original);
+
+    let bad = json!({"phase":"input", "messages":[], "messageList":{}});
+    let before = v2_storage(&pool, "code-agent-input-processor", original_run_id).await?;
+    let (_fresh_pool, fresh) = router(&db.url());
+    for (server, body) in [
+        (&mounted, json!({"inputData":{}, "initialState":{"old":true}})),
+        (&mounted, json!({"inputData":bad})),
+        (&fresh, json!({"inputData":{}, "initialState":{"new":true}})),
+    ] {
+        let refused = request(
+            server,
+            Method::POST,
+            &start,
+            Body::from(body.to_string()),
+            StatusCode::CONFLICT,
+        )
+        .await?;
+        assert_eq!(
+            refused,
+            json!({"error":"Workflow run cannot be started from status success"})
+        );
+        assert_eq!(
+            v2_storage(&pool, "code-agent-input-processor", original_run_id).await?,
+            before
+        );
+    }
+    assert_eq!(get(&mounted, &detail_path).await?, original);
+
+    let failure = json!({"message":"checkedMessageList.makeMessageSourceChecker is not a function", "name":"TypeError"});
+    let failed_start = format!("{INPUT}/start?runId=failed-start-id");
+    let failed = create_and_start(
+        &mounted,
+        &failed_start,
+        json!({"inputData":bad, "resourceId":original_owner}),
+    )
+    .await?;
+    assert_eq!(failed["resourceId"], original_owner);
+    assert_eq!(failed["status"], "failed");
+    assert_eq!(failed["payload"], bad);
+    assert_eq!(failed["error"], failure);
+    assert_eq!(failed["steps"]["processor:task-state"]["error"], failure);
+    assert!(failed["steps"].get("processor:goal-state").is_none());
+    assert!(failed.get("result").is_none());
+    assert!(failed.get("initialState").is_none());
+    let before = v2_storage(&pool, "code-agent-input-processor", "failed-start-id").await?;
+    assert_eq!(
+        request(
+            &mounted,
+            Method::POST,
+            &failed_start,
+            Body::from(r#"{"inputData":{}}"#),
+            StatusCode::CONFLICT,
+        )
+        .await?,
+        json!({"error":"Workflow run cannot be started from status failed"})
+    );
+    assert_eq!(
+        v2_storage(&pool, "code-agent-input-processor", "failed-start-id").await?,
+        before
+    );
+    let list = get(&mounted, &format!("{INPUT}/runs?summary=true")).await?;
+    assert_eq!(list["total"], 2);
     Ok(())
 }
 
@@ -680,8 +693,14 @@ async fn oversized_terminal_snapshot_does_not_replace_existing_run() -> TestResu
     let id = "preserved-on-budget";
     let start = format!("{INPUT}/start?runId={id}");
     let detail = format!("{INPUT}/runs/{id}");
-    create_and_start(&mounted, &start, json!({"inputData":{"previous":true}})).await?;
+    post(
+        &mounted,
+        &format!("{INPUT}/create-run?runId={id}"),
+        json!({}),
+    )
+    .await?;
     let before = get(&mounted, &detail).await?;
+    assert_eq!(before["status"], "pending");
     assert_v2_only(&pool, "code-agent-input-processor", id).await?;
     let before_storage = v2_storage(&pool, "code-agent-input-processor", id).await?;
     sqlx::raw_sql(r#"
@@ -720,15 +739,19 @@ async fn oversized_terminal_snapshot_does_not_replace_existing_run() -> TestResu
 #[tokio::test]
 async fn start_accepts_snapshot_at_detail_byte_limit_with_existing_resource_id() -> TestResult {
     let (_db, pool, mounted) = mounted().await?;
+    // Start runs a pending run once, so a finished run with an id of the same length gives the
+    // sizes, and the limit is then set on runs that are still pending.
+    let probe = "snapshot-at-read-probe";
     let id = "snapshot-at-read-limit";
+    let refused_id = "snapshot-at-read-extra";
     let body = json!({"inputData":{"extra":"x".repeat(8192)}});
     create_and_start(
         &mounted,
-        &format!("{OUTPUT}/start?runId={id}"),
+        &format!("{OUTPUT}/start?runId={probe}"),
         body.clone(),
     )
     .await?;
-    assert_v2_only(&pool, OUTPUT_WORKFLOW, id).await?;
+    assert_v2_only(&pool, OUTPUT_WORKFLOW, probe).await?;
     let (resource_bytes, header_bytes, entry_bytes, state_bytes): (i32, i64, i64, i64) = sqlx::query_as(
         r#"WITH sizes AS (
                SELECT CASE WHEN pg_column_size(r.header) > $3::bigint THEN pg_column_size(r.header)::bigint
@@ -750,16 +773,31 @@ async fn start_accepts_snapshot_at_detail_byte_limit_with_existing_resource_id()
                       ), 0)::bigint AS state_bytes
                FROM public.scarlett_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2
            )
-           UPDATE public.scarlett_workflow_runs
-           SET "resourceId" = repeat('r', ($3::bigint - sizes.header_bytes - sizes.entry_bytes - sizes.state_bytes)::int)
-           FROM sizes WHERE workflow_name = $1 AND run_id = $2
-           RETURNING octet_length("resourceId"), sizes.header_bytes, sizes.entry_bytes, sizes.state_bytes"#,
+           SELECT ($3::bigint - header_bytes - entry_bytes - state_bytes)::int,
+                  header_bytes, entry_bytes, state_bytes FROM sizes"#,
     )
     .bind(OUTPUT_WORKFLOW)
-    .bind(id)
+    .bind(probe)
     .bind(MAX_WORKFLOW_RUN_DETAIL_BYTES)
     .fetch_one(&pool)
     .await?;
+    for pending in [id, refused_id] {
+        post(
+            &mounted,
+            &format!("{OUTPUT}/create-run?runId={pending}"),
+            json!({}),
+        )
+        .await?;
+        sqlx::query(
+            r#"UPDATE public.scarlett_workflow_runs SET "resourceId" = repeat('r', $3)
+               WHERE workflow_name = $1 AND run_id = $2"#,
+        )
+        .bind(OUTPUT_WORKFLOW)
+        .bind(pending)
+        .bind(resource_bytes)
+        .execute(&pool)
+        .await?;
+    }
 
     let path = format!("{OUTPUT}/start?runId={id}");
     let prior_storage = v2_storage(&pool, OUTPUT_WORKFLOW, id).await?;
@@ -785,16 +823,24 @@ async fn start_accepts_snapshot_at_detail_byte_limit_with_existing_resource_id()
         json!("r".repeat(resource_bytes as usize))
     );
     assert_v2_only(&pool, OUTPUT_WORKFLOW, id).await?;
-    let before_snapshot = detail.snapshot.clone();
-    let before_resource_id = detail.resource_id.clone();
-    let before_storage = v2_storage(&pool, OUTPUT_WORKFLOW, id).await?;
+    drop(detail);
+    let snapshot = get(&mounted, &format!("{OUTPUT}/runs/{id}")).await?;
+    assert!(snapshot.get("initialState").is_none());
+    assert_eq!(
+        snapshot["resourceId"].as_str().map(str::len),
+        Some(resource_bytes as usize)
+    );
 
+    let before = read_v2_workflow_run_detail(&pool, OUTPUT_WORKFLOW, refused_id)
+        .await?
+        .ok_or("pending run below the byte limit was not readable")?;
+    let before_storage = v2_storage(&pool, OUTPUT_WORKFLOW, refused_id).await?;
     let mut too_large = body;
     too_large["initialState"] = json!({"extra":"x".repeat(2048)});
     let failure = request(
         &mounted,
         Method::POST,
-        &path,
+        &format!("{OUTPUT}/start?runId={refused_id}"),
         Body::from(too_large.to_string()),
         StatusCode::PAYLOAD_TOO_LARGE,
     )
@@ -804,25 +850,17 @@ async fn start_accepts_snapshot_at_detail_byte_limit_with_existing_resource_id()
         json!({"error":"Workflow snapshot exceeds the run read budget"})
     );
     assert_eq!(
-        v2_storage(&pool, OUTPUT_WORKFLOW, id).await?,
+        v2_storage(&pool, OUTPUT_WORKFLOW, refused_id).await?,
         before_storage
     );
-    assert_v2_only(&pool, OUTPUT_WORKFLOW, id).await?;
-    let detail = read_v2_workflow_run_detail(&pool, OUTPUT_WORKFLOW, id)
+    assert_v2_only(&pool, OUTPUT_WORKFLOW, refused_id).await?;
+    let after = read_v2_workflow_run_detail(&pool, OUTPUT_WORKFLOW, refused_id)
         .await?
-        .ok_or("start at the byte limit was not readable")?;
-    assert_eq!(detail.snapshot["value"], json!({}));
-    assert_eq!(detail.resource_id, before_resource_id);
+        .ok_or("refused start left an unreadable run")?;
+    assert_eq!(after.snapshot, before.snapshot);
+    assert_eq!(after.resource_id, before.resource_id);
     assert_eq!(
-        detail.resource_id.as_ref().map(String::len),
-        Some(resource_bytes as usize)
-    );
-    assert_eq!(detail.snapshot, before_snapshot);
-    drop(detail);
-    let snapshot = get(&mounted, &format!("{OUTPUT}/runs/{id}")).await?;
-    assert!(snapshot.get("initialState").is_none());
-    assert_eq!(
-        snapshot["resourceId"].as_str().map(str::len),
+        after.resource_id.as_ref().map(String::len),
         Some(resource_bytes as usize)
     );
     Ok(())
@@ -1067,13 +1105,14 @@ async fn start_write_failure_leaves_previous_v2_run_untouched() -> TestResult {
     let id = "retained-after-write-failure";
     let start = format!("{OUTPUT}/start?runId={id}");
     let detail = format!("{OUTPUT}/runs/{id}");
-    create_and_start(
+    post(
         &mounted,
-        &start,
-        json!({"inputData":{"previous":true}, "resourceId":"original-owner"}),
+        &format!("{OUTPUT}/create-run?runId={id}"),
+        json!({"resourceId":"original-owner"}),
     )
     .await?;
     let before = get(&mounted, &detail).await?;
+    assert_eq!(before["status"], "pending");
     assert_v2_only(&pool, OUTPUT_WORKFLOW, id).await?;
     let before_storage = v2_storage(&pool, OUTPUT_WORKFLOW, id).await?;
     sqlx::query("ALTER TABLE public.scarlett_workflow_runs ADD CHECK (status <> 'failed')")
