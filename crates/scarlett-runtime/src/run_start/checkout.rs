@@ -16,6 +16,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 use tempfile::TempDir;
 
+pub mod exchange;
 mod publication;
 mod source_overlay;
 pub use publication::PublishError;
@@ -469,21 +470,39 @@ impl Checkout {
             .publication_lease
             .as_ref()
             .ok_or("Automated publication requires a durable worker lease")?;
-        let root = self
-            .receipt_root
-            .as_ref()
-            .filter(|path| path.is_absolute())
-            .ok_or("Missing SCARLETT_VERIFIED_RECEIPTS directory")?
-            .canonicalize()
-            .map_err(|_| "Receipt directory unavailable")?;
-        if paths_overlap(&root, &self.roots.worktree)
-            || paths_overlap(&root, self.workspace.path())
-            || paths_overlap(&root, &self.roots.temp)
-        {
-            return Err(
-                "Verification receipts must live outside checkout and temporary roots".into(),
-            );
+        if let Err(rejection) = self.inspect_receipt(tree, branch, package, passed)? {
+            let code = RejectionCode::parse(rejection.code())
+                .ok_or_else(|| "Receipt rejection code is not registered".to_owned())?;
+            VerificationRejection::new(code)
+                .record_pg(
+                    &lease.pool,
+                    RejectionContext {
+                        task_id: &lease.task_id,
+                        generation: lease.generation,
+                        worker_id: &lease.worker_id,
+                        tree,
+                    },
+                )
+                .await
+                .map_err(|_| "Could not persist typed receipt rejection".to_owned())?;
+            return Err(format!("{}: {}", rejection.code(), rejection.message()));
         }
+        Ok(())
+    }
+
+    /// Runs every receipt check without recording the outcome.
+    fn inspect_receipt(
+        &self,
+        tree: &str,
+        branch: &str,
+        package: &str,
+        passed: u64,
+    ) -> Result<Result<(), publication::ReceiptRejection>, String> {
+        let lease = self
+            .publication_lease
+            .as_ref()
+            .ok_or("Automated publication requires a durable worker lease")?;
+        let root = self.receipt_directory()?;
         let artifact_id = self
             .applied_artifact
             .as_deref()
@@ -503,24 +522,7 @@ impl Checkout {
             return Err("Invalid receipt file".into());
         }
         let receipt_bytes = fs::read(receipt_path).map_err(|_| "Receipt read failed")?;
-        let key_path = std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .ok_or("SCARLETT_VERIFIER_PUBLIC_KEY must be an absolute raw Ed25519 public-key path")?
-            .canonicalize()
-            .map_err(|_| "Independent verifier public key is unavailable")?;
-        if paths_overlap(&key_path, &self.roots.worktree)
-            || paths_overlap(&key_path, self.workspace.path())
-            || paths_overlap(&key_path, &self.roots.temp)
-            || paths_overlap(&key_path, &root)
-        {
-            return Err("Verifier public key must live outside checkout, workspace, temp roots, and receipts".into());
-        }
-        let public_key =
-            fs::read(key_path).map_err(|_| "Independent verifier public key is unavailable")?;
-        if public_key.len() != 32 {
-            return Err("Independent verifier public key must contain exactly 32 raw bytes".into());
-        }
+        let public_key = self.verifier_public_key(&root)?;
         let signature_path = root.join(format!("{tree}.sig"));
         let signature_meta = fs::symlink_metadata(&signature_path)
             .map_err(|_| "Missing independent receipt signature")?;
@@ -528,11 +530,8 @@ impl Checkout {
             return Err("Invalid independent receipt signature".into());
         }
         let signature = fs::read(signature_path).map_err(|_| "Receipt signature read failed")?;
-        let toolchain = std::env::var("SCARLETT_VERIFIED_TOOLCHAIN")
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-            .ok_or("Missing SCARLETT_VERIFIED_TOOLCHAIN policy")?;
-        if let Err(rejection) = publication::verify_receipt(
+        let toolchain = verified_toolchain()?;
+        Ok(publication::verify_receipt(
             &receipt_bytes,
             publication::ReceiptBinding {
                 task_id: &lease.task_id,
@@ -552,24 +551,48 @@ impl Checkout {
                 signature: &signature,
                 now: chrono::Utc::now().timestamp(),
             },
-        ) {
-            let code = RejectionCode::parse(rejection.code())
-                .ok_or_else(|| "Receipt rejection code is not registered".to_owned())?;
-            VerificationRejection::new(code)
-                .record_pg(
-                    &lease.pool,
-                    RejectionContext {
-                        task_id: &lease.task_id,
-                        generation: lease.generation,
-                        worker_id: &lease.worker_id,
-                        tree,
-                    },
-                )
-                .await
-                .map_err(|_| "Could not persist typed receipt rejection".to_owned())?;
-            return Err(format!("{}: {}", rejection.code(), rejection.message()));
+        ))
+    }
+
+    fn receipt_directory(&self) -> Result<PathBuf, String> {
+        let root = self
+            .receipt_root
+            .as_ref()
+            .filter(|path| path.is_absolute())
+            .ok_or("Missing SCARLETT_VERIFIED_RECEIPTS directory")?
+            .canonicalize()
+            .map_err(|_| "Receipt directory unavailable")?;
+        if paths_overlap(&root, &self.roots.worktree)
+            || paths_overlap(&root, self.workspace.path())
+            || paths_overlap(&root, &self.roots.temp)
+        {
+            return Err(
+                "Verification receipts must live outside checkout and temporary roots".into(),
+            );
         }
-        Ok(())
+        Ok(root)
+    }
+
+    fn verifier_public_key(&self, root: &Path) -> Result<Vec<u8>, String> {
+        let key_path = std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or("SCARLETT_VERIFIER_PUBLIC_KEY must be an absolute raw Ed25519 public-key path")?
+            .canonicalize()
+            .map_err(|_| "Independent verifier public key is unavailable")?;
+        if paths_overlap(&key_path, &self.roots.worktree)
+            || paths_overlap(&key_path, self.workspace.path())
+            || paths_overlap(&key_path, &self.roots.temp)
+            || paths_overlap(&key_path, root)
+        {
+            return Err("Verifier public key must live outside checkout, workspace, temp roots, and receipts".into());
+        }
+        let public_key =
+            fs::read(key_path).map_err(|_| "Independent verifier public key is unavailable")?;
+        if public_key.len() != 32 {
+            return Err("Independent verifier public key must contain exactly 32 raw bytes".into());
+        }
+        Ok(public_key)
     }
 
     async fn prepare_protected_effect(
@@ -1105,10 +1128,9 @@ fn provision_workspace(
     validate_revision(&mapping.revision)?;
     validate_mapping_source(&mapping)?;
     let tenant = mapping.org_id.clone();
-    let resource = format!(
-        "project:{}:repository:{}",
-        mapping.factory_project_id,
-        mapping.project_repository_id.as_deref().unwrap_or("unlinked")
+    let resource = artifact_resource(
+        &mapping.factory_project_id,
+        mapping.project_repository_id.as_deref(),
     );
     let artifact_scope = ArtifactAccessScope::new(tenant, resource)
         .map_err(|_| "trusted artifact resource scope is invalid")?;
@@ -1211,6 +1233,22 @@ fn provision_workspace(
         publication_lease,
         receipt_root: std::env::var_os(VERIFIED_RECEIPTS_ENV).map(PathBuf::from),
     })
+}
+
+fn verified_toolchain() -> Result<String, String> {
+    std::env::var("SCARLETT_VERIFIED_TOOLCHAIN")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| "Missing SCARLETT_VERIFIED_TOOLCHAIN policy".to_owned())
+}
+
+/// Names the artifact scope of one project repository. The independent
+/// verifier derives the same name from its own operator policy.
+fn artifact_resource(project: &str, repository: Option<&str>) -> String {
+    format!(
+        "project:{project}:repository:{}",
+        repository.unwrap_or("unlinked")
+    )
 }
 
 fn validate_mapping_source(mapping: &Mapping) -> Result<(), String> {
