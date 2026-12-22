@@ -3,10 +3,11 @@ Description=Scarlett native Velvet feeder worker
 After=network-online.target scarlett-native.service
 Wants=scarlett-native.service
 PartOf=scarlett-native.service
-# Retry for about an hour, then stop a service that never starts. Every start
-# counts, also a manual one or a restart that follows the server's.
+# Retry for about two hours, then stop a service that never starts. Every start
+# counts, also one that follows the server's, so the limit must stay well above
+# the server's own 80: a server outage must not leave this worker stopped.
 StartLimitIntervalSec=10800
-StartLimitBurst=60
+StartLimitBurst=120
 
 [Service]
 Type=simple

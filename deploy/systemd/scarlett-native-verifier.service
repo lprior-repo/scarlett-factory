@@ -3,8 +3,11 @@ Description=Scarlett independent verifier
 PartOf=scarlett-native.service
 ConditionPathExists=%h/.config/scarlett/verifier/verifier.env
 ConditionPathExists=%h/.config/scarlett/verifier/policy.json
-StartLimitIntervalSec=300
-StartLimitBurst=5
+# Retry for at least 20 minutes, then stop a service that never starts. Every
+# start counts, also one that follows the server's, so the limit must stay well
+# above the server's own 80: a server outage must not leave the verifier stopped.
+StartLimitIntervalSec=10800
+StartLimitBurst=120
 
 [Service]
 Type=exec
@@ -19,14 +22,24 @@ Environment=SCARLETT_VERIFIED_RECEIPTS=%h/.local/state/scarlett/verification/rec
 Environment=SCARLETT_VERIFIER_SCRATCH=%h/.local/state/scarlett/verification/scratch
 Environment=SCARLETT_COMPILER_IMAGE_DIR=%h/.cache/scarlett/verifier-images
 UMask=0077
-# A core file could contain the signing key. Unprivileged bwrap needs user
-# namespaces, so do not add RestrictNamespaces or PrivateUsers here.
-LimitCORE=0
-NoNewPrivileges=yes
 ExecStart=%h/.local/lib/scarlett-native/current/scarlett-verify serve
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=60
+# Never add RestrictNamespaces, PrivateUsers or the Protect*/Private* mount
+# directives: they break or change the user namespaces that bubblewrap needs.
+# NoNewPrivileges already stops setuid gain.
+NoNewPrivileges=yes
+RestrictRealtime=yes
+LockPersonality=yes
+# A core file could contain the signing key.
+LimitCORE=0
+# A verification is a full Rust build and test run. An out-of-memory kill fails
+# that verification, not the verifier.
+MemoryHigh=60%
+MemoryMax=70%
+TasksMax=4096
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target scarlett-native.service
