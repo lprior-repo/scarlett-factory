@@ -87,6 +87,21 @@ impl Fixture {
         Ok(())
     }
 
+    // Legacy instruction arrays can still be read but no longer pass create validation.
+    async fn seed_legacy_instructions(&self, mut agent: Value) -> TestResult {
+        let instructions = agent["instructions"].take();
+        agent["instructions"] = json!(CONFIGURED_INSTRUCTIONS);
+        let (status, body) = self.send(Method::POST, AGENTS, None, Some(agent)).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let result = sqlx::query("UPDATE scarlett_agent_versions SET instructions=$1 WHERE id=$2")
+            .bind(instructions.to_string())
+            .bind(body["resolvedVersionId"].as_str())
+            .execute(&self.pool)
+            .await?;
+        assert_eq!(result.rows_affected(), 1);
+        Ok(())
+    }
+
     async fn counts(&self) -> TestResult<(i64, i64)> {
         Ok(sqlx::query_as("SELECT (SELECT count(*) FROM public.scarlett_threads), (SELECT count(*) FROM public.scarlett_messages)")
             .fetch_one(&self.pool).await?)
@@ -101,7 +116,7 @@ fn config(id: &str) -> Value {
 
 async fn check_rejections(fixture: &Fixture) -> TestResult {
     let mut processor = config("processor-agent");
-    processor["inputProcessors"] = json!([{"id":"configured-processor"}]);
+    processor["inputProcessors"] = json!({"steps":[{"type":"step","step":{"id":"configured-processor","providerId":"processor-provider","config":{},"enabledPhases":["processInput"]}}]});
     fixture.seed(processor).await?;
     let mut tools = config("tool-agent");
     tools["tools"] = json!({"registered-tool":{}});
@@ -952,7 +967,7 @@ async fn check_prompt_composition(fixture: &Fixture) -> TestResult {
         {"type":"prompt_block","content":"Spoofed identity.","rules":{"operator":"AND","conditions":[{"field":"scarlett__resourceId","operator":"exists"}]}},
         {"type":"text","content":"Last"}
     ]);
-    fixture.seed(agent).await?;
+    fixture.seed_legacy_instructions(agent).await?;
     let mut context = json!({"city":"Montréal","count":5,"person":{"name":"Ada"},"enabled":false,
         "tags":[],"scarlett__resourceId":"not-a-trusted-scope"});
     let (status, response) = fixture
@@ -1119,7 +1134,7 @@ async fn check_prompt_rejections(fixture: &Fixture) -> TestResult {
     }
     let mut agent = config("prompt-over-budget");
     agent["instructions"] = json!([{"type":"prompt_block","content":"Never sent","rules":deep}]);
-    fixture.seed(agent).await?;
+    fixture.seed_legacy_instructions(agent).await?;
     let mut agent = config("prompt-over-output");
     agent["instructions"] = json!([{"type":"prompt_block","content":"{{word}}".repeat(12)}]);
     fixture.seed(agent).await?;

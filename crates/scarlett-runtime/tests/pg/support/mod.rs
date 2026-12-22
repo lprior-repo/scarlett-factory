@@ -13,6 +13,11 @@ use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgre
 pub mod factory_schema;
 pub mod fixtures;
 
+pub const MEMORY_THREADS_SCHEMA: &str = concat!(
+    include_str!("../fixtures/memory_threads_ddl.sql"),
+    include_str!("../../../../../migrations/scarlett-message-content-decoder.sql"),
+);
+
 pub fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
     let port = match std::env::var("SCARLETT_PARITY_PG_PORT") {
         Ok(port) => port.parse::<u16>()?,

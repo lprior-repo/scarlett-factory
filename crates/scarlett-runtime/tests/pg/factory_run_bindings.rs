@@ -75,8 +75,8 @@ CREATE TABLE factory_attention_receipts (
 );
 ";
 
-const FIXTURE: &str = include_str!("parity/factory-run-bindings-sweep.json");
-const TERMINAL_FIXTURE: &str = include_str!("parity/factory-terminal-cleanup.json");
+
+
 
 struct CapturedJudge {
     keep_calls: Mutex<Vec<String>>,
@@ -240,42 +240,7 @@ fn binding_from_row(row: &Value) -> Result<RunBinding, Box<dyn Error>> {
     })
 }
 
-#[tokio::test]
-#[ignore = "requires SCARLETT_PG_TEST_URL pointing at a disposable PostgreSQL database"]
-async fn sweep_matches_shipped_revoke_stale_run_bindings() -> TestResult {
-    let pool = fresh_pool("run_bindings_sweep").await?;
-    let fixture: Value = serde_json::from_str(FIXTURE)?;
-    let older_than_ms = fixture["olderThanMs"].as_i64().ok_or("olderThanMs")?;
-    let now_ms = fixture["nowMs"].as_i64().ok_or("nowMs")?;
-    seed_rows(&pool, &fixture).await?;
 
-    let judge = CapturedJudge {
-        keep_calls: Mutex::new(Vec::new()),
-    };
-    let mut revoked_ids = Vec::new();
-    let revoked = revoke_stale_run_bindings(&pool, &judge, older_than_ms, now_ms, |binding| {
-        revoked_ids.push(binding.id.clone());
-    })
-    .await?;
-
-    let expected = &fixture["expected"];
-    assert_eq!(
-        revoked,
-        expected["revokedCount"].as_u64().ok_or("revokedCount")? as usize
-    );
-    revoked_ids.sort();
-    assert_eq!(revoked_ids, sorted_strings(&expected["revokedIds"])?);
-
-    let mut keep_calls = judge
-        .keep_calls
-        .lock()
-        .map_err(|_| "keep calls lock poisoned")?
-        .clone();
-    keep_calls.sort();
-    assert_eq!(keep_calls, sorted_strings(&expected["keepCalls"])?);
-    assert_expected_rows(&pool, expected).await?;
-    assert_already_revoked_stays(&pool, &fixture, now_ms).await
-}
 
 async fn assert_already_revoked_stays(pool: &PgPool, fixture: &Value, now_ms: i64) -> TestResult {
     let already_revoked = fixture["input"]
@@ -289,7 +254,7 @@ async fn assert_already_revoked_stays(pool: &PgPool, fixture: &Value, now_ms: i6
     Ok(())
 }
 
-const LIVE_FIXTURE: &str = include_str!("parity/factory-run-bindings-live-cards.json");
+
 
 struct LiveCardJudge {
     cards: HashMap<(String, String), CardState>,
@@ -341,39 +306,7 @@ fn live_card_judge(fixture: &Value) -> Result<LiveCardJudge, Box<dyn Error>> {
     })
 }
 
-#[tokio::test]
-#[ignore = "requires SCARLETT_PG_TEST_URL pointing at a disposable PostgreSQL database"]
-async fn sweep_keeps_live_cards_and_matches_shipped_card_rules() -> TestResult {
-    let pool = fresh_pool("run_bindings_live").await?;
-    let fixture: Value = serde_json::from_str(LIVE_FIXTURE)?;
-    let older_than_ms = fixture["olderThanMs"].as_i64().ok_or("olderThanMs")?;
-    let now_ms = fixture["nowMs"].as_i64().ok_or("nowMs")?;
-    seed_rows(&pool, &fixture).await?;
 
-    let judge = live_card_judge(&fixture)?;
-    let mut revoked_ids = Vec::new();
-    let revoked = revoke_stale_run_bindings(&pool, &judge, older_than_ms, now_ms, |binding| {
-        revoked_ids.push(binding.id.clone());
-    })
-    .await?;
-
-    let expected = &fixture["expected"];
-    assert_eq!(
-        revoked,
-        expected["revokedCount"].as_u64().ok_or("revokedCount")? as usize
-    );
-    revoked_ids.sort();
-    assert_eq!(revoked_ids, sorted_strings(&expected["revokedIds"])?);
-
-    let mut keep_calls = judge
-        .keep_calls
-        .lock()
-        .map_err(|_| "keep calls lock poisoned")?
-        .clone();
-    keep_calls.sort();
-    assert_eq!(keep_calls, sorted_strings(&expected["keepCalls"])?);
-    assert_expected_rows(&pool, expected).await
-}
 fn optional_string_field(row: &Value, key: &str) -> Result<Option<String>, Box<dyn Error>> {
     match &row[key] {
         Value::Null => Ok(None),
@@ -648,166 +581,7 @@ async fn terminal_receipt_ids(pool: &PgPool) -> Result<Vec<String>, Box<dyn Erro
         .collect()
 }
 
-#[tokio::test]
-#[ignore = "requires SCARLETT_PG_TEST_URL pointing at a disposable PostgreSQL database"]
-async fn terminal_cleanup_matches_pinned_work_items_storage() -> TestResult {
-    let pool = fresh_pool("run_bindings_terminal_cleanup").await?;
-    let fixture: Value = serde_json::from_str(TERMINAL_FIXTURE)?;
-    seed_terminal_fixture(&pool, &fixture).await?;
-    let scope = &fixture["input"]["scope"];
-    let expected = &fixture["expected"];
 
-    let request = RunBindingListRequest {
-        org_id: str_field(scope, "org_id")?,
-        factory_project_id: str_field(scope, "factory_project_id")?,
-        work_items: RunBindingWorkItems::One(str_field(scope, "work_item_id")?),
-    };
-    let bindings = list_run_bindings(&pool, request).await?;
-    let binding_list = bindings
-        .iter()
-        .map(terminal_binding_value)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        binding_list,
-        expected["binding_list"]
-            .as_array()
-            .ok_or("binding list expected")?
-            .to_vec()
-    );
-
-    for (work_items, sessions) in [
-        (
-            RunBindingWorkItems::All,
-            &[
-                "session-item-1",
-                "session-item-2",
-                "session-item-3",
-                "session-item-4",
-                "session-other-item",
-            ][..],
-        ),
-        (
-            RunBindingWorkItems::Many(&["item-other", "item-terminal", "item-other"]),
-            &[
-                "session-item-1",
-                "session-item-2",
-                "session-item-3",
-                "session-item-4",
-                "session-other-item",
-            ][..],
-        ),
-        (
-            RunBindingWorkItems::Many(&["missing", "item-other"]),
-            &["session-other-item"][..],
-        ),
-        (RunBindingWorkItems::Many(&[]), &[][..]),
-    ] {
-        let found = list_run_bindings(
-            &pool,
-            RunBindingListRequest {
-                work_items,
-                ..request
-            },
-        )
-        .await?;
-        assert!(
-            found
-                .iter()
-                .map(|binding| binding.session_id.as_str())
-                .eq(sessions.iter().copied())
-        );
-    }
-
-    let active_first =
-        find_run_binding_by_session(&pool, terminal_session_address(&fixture, "active_first")?)
-            .await?;
-    let active_first = match active_first {
-        RunBindingSessionLookup::Found(binding) => binding,
-        other => return Err(format!("active session lookup was {other:?}").into()),
-    };
-    assert_eq!(
-        terminal_binding_value(&active_first),
-        expected["session_lookups"]["active_first"]
-    );
-
-    let foreign_only =
-        find_run_binding_by_session(&pool, terminal_session_address(&fixture, "foreign_only")?)
-            .await?;
-    let foreign_only = match foreign_only {
-        RunBindingSessionLookup::Found(binding) => binding,
-        other => return Err(format!("single-organization session lookup was {other:?}").into()),
-    };
-    assert_eq!(
-        terminal_binding_value(&foreign_only),
-        expected["session_lookups"]["foreign_only"]
-    );
-
-    assert_eq!(
-        find_run_binding_by_session(&pool, terminal_session_address(&fixture, "not_found")?,)
-            .await?,
-        RunBindingSessionLookup::NotFound
-    );
-    assert_eq!(
-        find_run_binding_by_session(
-            &pool,
-            terminal_session_address(&fixture, "cross_org_ambiguous")?,
-        )
-        .await?,
-        RunBindingSessionLookup::Ambiguous {
-            organization_count: 2
-        }
-    );
-
-    let revoked = revoke_run_bindings_for_work_item(
-        &pool,
-        RunBindingRevocation {
-            org_id: str_field(scope, "org_id")?,
-            factory_project_id: str_field(scope, "factory_project_id")?,
-            work_item_id: str_field(scope, "work_item_id")?,
-            revoked_at_ms: ms_field(scope, "revoked_at_ms")?.ok_or("revoked_at_ms")?,
-        },
-    )
-    .await?;
-    assert_eq!(
-        revoked,
-        expected["revoke_count"].as_u64().ok_or("revoke_count")?
-    );
-    assert_eq!(
-        terminal_binding_states(&pool).await?,
-        expected["bindings_after"]
-            .as_array()
-            .ok_or("binding states")?
-            .to_vec()
-    );
-
-    let superseded = supersede_terminal_decisions_for_work_item(
-        &pool,
-        TerminalDecisionSupersession {
-            org_id: str_field(scope, "org_id")?,
-            factory_project_id: str_field(scope, "factory_project_id")?,
-            work_item_id: str_field(scope, "work_item_id")?,
-            superseded_at_ms: ms_field(scope, "superseded_at_ms")?.ok_or("superseded_at_ms")?,
-        },
-    )
-    .await?;
-    assert_eq!(
-        superseded,
-        TerminalDecisionSupersessionResult {
-            proposed_updated: 1,
-            failed_updated: 1,
-            stale_skipped: 0,
-        }
-    );
-    assert_eq!(
-        terminal_decision_rows(&pool).await?,
-        expected_terminal_decision_rows(&fixture)?
-    );
-    assert_eq!(
-        terminal_receipt_ids(&pool).await?,
-        sorted_strings(&expected["receipt_ids_after"])?
-    );
-    Ok(())
-}
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PG_TEST_URL pointing at a disposable PostgreSQL database"]

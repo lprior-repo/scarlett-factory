@@ -106,7 +106,6 @@ async fn delete_in_tx(
             return Err(MemoryError::MessageScope);
         }
     }
-    bump_threads(tx, parents).await?;
     Ok(())
 }
 

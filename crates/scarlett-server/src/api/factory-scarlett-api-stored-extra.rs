@@ -14,7 +14,7 @@ pub(super) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
         "CREATE TABLE IF NOT EXISTS scarlett_mcp_clients (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,metadata JSONB,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
         "CREATE TABLE IF NOT EXISTS scarlett_mcp_client_versions (id TEXT PRIMARY KEY NOT NULL,\"mcpClientId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,servers JSONB NOT NULL,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())",
         "CREATE TABLE IF NOT EXISTS scarlett_workspaces (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,metadata JSONB,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
-        "CREATE TABLE IF NOT EXISTS scarlett_workspace_versions (id TEXT PRIMARY KEY NOT NULL,\"workspaceId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,filesystem JSONB,sandbox JSONB,mounts JSONB,search JSONB,skills JSONB,tools JSONB,\"autoSync\" BOOLEAN,\"operationTimeout\" INTEGER,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())",
+        "CREATE TABLE IF NOT EXISTS scarlett_workspace_versions (id TEXT PRIMARY KEY NOT NULL,\"workspaceId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT,filesystem JSONB,sandbox JSONB,mounts JSONB,search JSONB,skills JSONB,tools JSONB,\"autoSync\" BOOLEAN,\"operationTimeout\" NUMERIC,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())",
         "CREATE TABLE IF NOT EXISTS scarlett_skills (id TEXT PRIMARY KEY NOT NULL,status TEXT NOT NULL,\"activeVersionId\" TEXT,\"authorId\" TEXT,visibility TEXT,\"favoriteCount\" INTEGER DEFAULT 0,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
         "CREATE TABLE IF NOT EXISTS scarlett_skill_versions (id TEXT PRIMARY KEY NOT NULL,\"skillId\" TEXT NOT NULL,\"versionNumber\" INTEGER NOT NULL,name TEXT NOT NULL,description TEXT NOT NULL,instructions TEXT NOT NULL,license TEXT,compatibility JSONB,source JSONB,\"references\" JSONB,scripts JSONB,assets JSONB,files JSONB,metadata JSONB,tree JSONB,\"changedFields\" JSONB,\"changeMessage\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW())",
         "CREATE TABLE IF NOT EXISTS scarlett_workflow_definitions (id TEXT PRIMARY KEY NOT NULL,description TEXT,metadata JSONB,\"inputSchema\" JSONB NOT NULL,\"outputSchema\" JSONB NOT NULL,\"stateSchema\" JSONB,\"requestContextSchema\" JSONB,graph JSONB NOT NULL,schedule JSONB,status TEXT NOT NULL,source TEXT NOT NULL,\"authorId\" TEXT,\"createdAt\" TIMESTAMP NOT NULL,\"updatedAt\" TIMESTAMP NOT NULL,\"createdAtZ\" TIMESTAMPTZ DEFAULT NOW(),\"updatedAtZ\" TIMESTAMPTZ DEFAULT NOW())",
@@ -88,6 +88,63 @@ fn err(status: StatusCode, message: impl Into<String>, headers: &HeaderMap) -> R
 fn query(uri: &axum::http::Uri, key: &str) -> Option<String> {
     form_urlencoded::parse(uri.query()?.as_bytes())
         .find_map(|(k, value)| (k == key).then(|| value.into_owned()))
+}
+
+pub(super) fn normalize_date_time(value: &mut Value, field: &str, zoned_field: &str) {
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    if let Some(timestamp @ Value::String(_)) = object.remove(zoned_field) {
+        object.insert(field.to_owned(), timestamp);
+    } else if let Some(Value::String(timestamp)) = object.get_mut(field)
+        && timestamp.split_once('T').is_some_and(|(_, time)| !time.contains(['Z', '+', '-']))
+    {
+        timestamp.push('Z');
+    }
+}
+
+pub(super) fn parse_page_fields(
+    page: Option<&str>,
+    per_page: Option<&str>,
+    default_per_page: usize,
+) -> Result<(usize, usize), ()> {
+    let parse = |value: Option<&str>| -> Result<Option<usize>, ()> {
+        value
+            .map(|value| {
+                let parsed = value.parse::<u64>().map_err(|_| ())?;
+                if parsed > 9_007_199_254_740_991 {
+                    return Err(());
+                }
+                usize::try_from(parsed).map_err(|_| ())
+            })
+            .transpose()
+    };
+    let page = parse(page)?.unwrap_or(0);
+    let per_page = parse(per_page)?.unwrap_or(default_per_page);
+    if per_page == 0 || page.checked_mul(per_page).is_none() {
+        return Err(());
+    }
+    Ok((page, per_page))
+}
+
+pub(super) fn parse_page_params(
+    query: Option<&str>,
+    default_per_page: usize,
+) -> Result<(usize, usize), ()> {
+    let mut page = None;
+    let mut per_page = None;
+    for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        let slot = match key.as_ref() {
+            "page" => &mut page,
+            "perPage" => &mut per_page,
+            _ => continue,
+        };
+        if slot.is_some() {
+            return Err(());
+        }
+        *slot = Some(value.into_owned());
+    }
+    parse_page_fields(page.as_deref(), per_page.as_deref(), default_per_page)
 }
 
 fn slug(value: &str) -> String {
@@ -251,7 +308,7 @@ mod spaces;
 
 #[path = "factory-stored-workflow-write.rs"]
 mod workflow_write;
-pub(super) use workflow_write::save_workflow_definition;
+pub(super) use workflow_write::{save_workflow_definition, save_workflow_definition_if_unchanged};
 
 pub(super) async fn delete_workflow_definition(
     pool: &PgPool,

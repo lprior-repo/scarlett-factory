@@ -14,9 +14,11 @@ import re
 import sys
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parent.parent
 HTTP = ROOT / "http"
-T = json.load(open(HTTP / "ops_table.json"))
+T = yaml.safe_load(open(HTTP / "ops_table.yaml"))
 ops, nodes, parent, static, children = T["ops"], T["nodes"], T["parent"], set(T["static"]), T["children"]
 if any(op["idx"] != index for index, op in enumerate(ops, 1)):
     raise ValueError("operation indices must match the one-based ScarlettHTTP Ops tuple")
@@ -270,6 +272,6 @@ HEveryOperationServes == \\A o \\in FamOps : Ops[o].avail = "retired" \\/ TLCGet
 =============================================================================
 """)
 open(OUTDIR / "ScarlettHTTP.tla", "w").write("\n".join(lines))
-with (OUTDIR / "families.json").open("w", encoding="utf-8") as catalog:
-    json.dump({"families": families}, catalog, indent=1)
+with (OUTDIR / "families.yaml").open("w", encoding="utf-8") as catalog:
+    yaml.safe_dump({"families": families}, catalog, sort_keys=False, indent=1, allow_unicode=True)
 print("families", len(families), "declared cascades", len(declared_cascade))

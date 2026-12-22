@@ -15,11 +15,23 @@ pub(super) fn router() -> Router<Original> {
         )
         .route(
             "/auth/github/connect",
-            any(factory_scarlett_api_auth::github_connect),
+            axum::routing::get(factory_scarlett_api_auth::github_connect),
         )
         .route(
             "/auth/github/callback",
-            any(factory_scarlett_api_auth::github_callback),
+            axum::routing::get(factory_scarlett_api_auth::github_callback),
+        )
+        .route(
+            "/auth/gitlab/connect",
+            axum::routing::get(|Extension(storage): Extension<ProjectReads>, request: Request| async move {
+                factory_gitlab_oauth::connect(storage, request).await
+            }),
+        )
+        .route(
+            "/auth/gitlab/callback",
+            axum::routing::get(|Extension(storage): Extension<ProjectReads>, request: Request| async move {
+                factory_gitlab_oauth::callback(storage, request).await
+            }),
         )
 }
 

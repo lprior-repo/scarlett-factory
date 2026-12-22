@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use scarlett_runtime::embed::local::LocalBge;
 use scarlett_runtime::embed::semantic_index::{LocalEmbedderIdentity, VectorIndexMarker};
 use serde_json::Value;
+#[path = "../fixture_yaml.rs"]
+mod fixture_yaml;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -26,21 +28,17 @@ fn required_native_library(key: &str) -> Result<PathBuf, Box<dyn std::error::Err
 }
 
 fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
-    let path = concat!(
+    fixture_yaml::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/embed/parity/fastembed_small.json"
-    );
-    let text = std::fs::read_to_string(path)?;
-    Ok(serde_json::from_str(&text)?)
+        "/tests/embed/parity/fastembed_small.yaml"
+    ))
 }
 
 fn descriptor() -> Result<Value, Box<dyn std::error::Error>> {
-    let path = concat!(
+    fixture_yaml::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/embed/parity/local-artifact.json"
-    );
-    let text = std::fs::read_to_string(path)?;
-    Ok(serde_json::from_str(&text)?)
+        "/tests/embed/parity/local-artifact.yaml"
+    ))
 }
 
 fn as_f64_vec(value: &Value) -> Result<Vec<f64>, Box<dyn std::error::Error>> {

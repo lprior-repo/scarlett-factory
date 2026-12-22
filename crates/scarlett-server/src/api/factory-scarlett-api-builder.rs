@@ -28,9 +28,45 @@ pub(super) mod planning;
 pub(super) mod run_list;
 
 const ACTIONS: [&str; 2] = ["merge-template", "workflow-builder"];
+pub(super) const TEMPLATE_OWNER: &str = "__scarlettTemplateOwner";
 const CREATE_RUN_ERROR: &str = "Error creating workflow run";
 const CANCEL_RUN_ERROR: &str = "Error canceling workflow run";
-const BUILDER_GRAPHS: &str = include_str!("../../assets/factory-scarlett-builder-graphs.json");
+fn builder_graph(workflow: &str) -> Option<Value> {
+    let step = |id: &str, can_suspend: bool| {
+        json!({"type":"step","step":{"id":id,"canSuspend":can_suspend}})
+    };
+    let mapping = |index: usize| json!({"type":"mapping","id":format!("mapping_{workflow}_{index}")});
+    match workflow {
+        "workflow-builder" => Some(Value::Array(vec![
+            step("workflow-discovery", false),
+            step("project-discovery", false),
+            step("workflow-research", false),
+            mapping(0),
+            json!({"type":"loop","step":{
+                "type":"workflow","id":"planning-and-approval","workflowId":"planning-and-approval",
+                "serializedStepFlow":[{"type":"loop","step":step("planning-iteration", true)}]
+            }}),
+            mapping(1),
+            step("task-execution", true),
+        ])),
+        "agent-builder-template" => {
+            let stages = [
+                step("clone-template", false),
+                json!({"type":"parallel","steps":[step("analyze-package", false),step("discover-units", false)]}),
+                step("order-units", false),
+                step("prepare-branch", false),
+                step("package-merge", false),
+                step("install", false),
+                step("programmatic-file-copy", false),
+                step("intelligent-merge", false),
+                step("validation-and-fix", false),
+            ];
+            Some(Value::Array(stages.into_iter().enumerate()
+                .flat_map(|(index, stage)| [stage, mapping(index)]).collect()))
+        }
+        _ => None,
+    }
+}
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CreateRunQuery {
@@ -322,9 +358,7 @@ async fn editor_registry(
             );
         }
         if path == "/api/editor/builder/infrastructure" {
-            let mut body: Value = match serde_json::from_str(include_str!(
-                "../../assets/factory-scarlett-api-builder-infrastructure.json"
-            )) {
+            let mut body: Value = match serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-api-builder-infrastructure.json"))) {
                 Ok(body) => body,
                 Err(_) => return not_found(),
             };
@@ -386,7 +420,7 @@ async fn editor_registry(
     match operation {
         "search" => workspaces::skills_sh_search(request).await,
         "popular" => workspaces::skills_sh_popular(request).await,
-        "preview" => workspaces::skills_sh_preview(request, true).await,
+        "preview" => workspaces::skills_sh_preview(request).await,
         _ => {
             super::factory_scarlett_api_stored_extra::import_registry_skill(
                 &storage.pool,
@@ -417,7 +451,7 @@ fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Va
     }
     match (method, path) {
         ("GET", "/api/agent-builder") => serde_json::from_str(include_str!(
-            "../../assets/factory-scarlett-api-builder-actions.json"
+            concat!(env!("OUT_DIR"), "/factory-scarlett-api-builder-actions.json")
         ))
         .ok()
         .map(|body| (StatusCode::OK, body)),
@@ -443,15 +477,13 @@ async fn builder_create_run(
     workflow_id: &str,
     requested_run_id: Option<&str>,
     resource_id: Option<&str>,
+    owner: Option<&str>,
     headers: &HeaderMap,
 ) -> Response {
     let run_id = requested_run_id
         .filter(|value| !value.is_empty())
         .map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
-    let graph = serde_json::from_str::<Value>(BUILDER_GRAPHS)
-        .ok()
-        .and_then(|mut graphs| graphs.as_object_mut()?.remove(workflow_id));
-    let Some(graph) = graph else {
+    let Some(graph) = builder_graph(workflow_id) else {
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":CREATE_RUN_ERROR}),
@@ -459,7 +491,7 @@ async fn builder_create_run(
         );
     };
     let timestamp = chrono::Utc::now().timestamp_millis();
-    let header = json!({
+    let mut header = json!({
         "runId": run_id,
         "status": "pending",
         "activePaths": [],
@@ -470,6 +502,9 @@ async fn builder_create_run(
         "waitingPaths": {},
         "timestamp": timestamp
     });
+    if let Some(owner) = owner {
+        header[actions::TEMPLATE_OWNER] = json!(owner);
+    }
     let steps = Map::new();
     let request = WorkflowRunCheckpointRequest {
         workflow_name: workflow_id,
@@ -497,6 +532,22 @@ async fn builder_create_run(
         .fetch_one(&mut *tx)
         .await
         .map_err(|_| ())?;
+        if exists && let Some(owner) = owner {
+            let owned = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 AND COALESCE(header ->> $3, 'local') = $4::text)",
+            )
+            .bind(workflow_id)
+            .bind(&run_id)
+            .bind(TEMPLATE_OWNER)
+            .bind(owner)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| ())?;
+            if !owned {
+                tx.commit().await.map_err(|_| ())?;
+                return Ok(false);
+            }
+        }
         if !exists {
             let checkpoint = write_workflow_run_checkpoint_in_tx(&mut tx, request)
                 .await
@@ -506,11 +557,16 @@ async fn builder_create_run(
             }
         }
         tx.commit().await.map_err(|_| ())?;
-        Ok::<(), ()>(())
+        Ok::<bool, ()>(true)
     }
     .await;
     match result {
-        Ok(()) => native_json(StatusCode::OK, json!({"runId": run_id}), headers),
+        Ok(true) => native_json(StatusCode::OK, json!({"runId": run_id}), headers),
+        Ok(false) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Workflow run not found"}),
+            headers,
+        ),
         Err(_) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error": CREATE_RUN_ERROR}),
@@ -518,6 +574,7 @@ async fn builder_create_run(
         ),
     }
 }
+
 
 async fn builder_cancel_run(
     pool: &PgPool,
@@ -610,11 +667,12 @@ pub(crate) async fn handle(
     }
     if method == "POST"
         && let [_, "api", "agent-builder", action, route] = segments.as_slice()
-        && decode_segment(action) == "workflow-builder"
+        && matches!(decode_segment(action).as_str(), "workflow-builder" | "merge-template")
         && matches!(*route, "stream" | "observe" | "start" | "resume")
     {
+        let action = decode_segment(action);
         let route = (*route).to_owned();
-        return actions::handle(storage, request, &body_bytes, &route).await;
+        return actions::handle(storage, request, &body_bytes, &action, &route).await;
     }
     if method == "GET"
         && path == "/api/editor/workflow-builder/settings"
@@ -669,7 +727,15 @@ pub(crate) async fn handle(
                 headers,
             );
         }
-        return run_list::list(&storage.pool, action_workflow(&action), params, headers).await;
+        let owner = if action == "merge-template" {
+            match super::factory_request_auth::resolve_request_auth(&request) {
+                Ok(auth) => Some(auth.user_id),
+                Err(_) => return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), headers),
+            }
+        } else {
+            None
+        };
+        return run_list::list(&storage.pool, action_workflow(&action), params, owner.as_deref(), headers).await;
     }
     if method == "GET"
         && let [_, "api", "agent-builder", action, "runs", run_id] = segments.as_slice()
@@ -686,6 +752,26 @@ pub(crate) async fn handle(
                 json!({"error": format!("Invalid agent-builder action: {action}")}),
                 headers,
             );
+        }
+        let owner = if action == "merge-template" {
+            match super::factory_request_auth::resolve_request_auth(&request) {
+                Ok(auth) => Some(auth.user_id),
+                Err(_) => return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), headers),
+            }
+        } else {
+            None
+        };
+        if let Some(owner) = owner.as_deref() {
+            return run_detail::read_template(
+                &storage.pool,
+                action_workflow(&action),
+                &decode_segment(run_id),
+                owner,
+                fields,
+                "Error getting agent builder action run",
+                headers,
+            )
+            .await;
         }
         return run_detail::read(
             &storage.pool,
@@ -730,11 +816,23 @@ pub(crate) async fn handle(
             .get("runId")
             .map_or(params.run_id.as_deref(), Value::as_str);
         let resource_id = parameters.get("resourceId").and_then(Value::as_str);
+        let owner = if action == "merge-template" {
+            match super::factory_request_auth::resolve_request_auth(&request) {
+                Ok(auth) => Some(auth.user_id),
+                Err(_) => return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), &headers),
+            }
+        } else {
+            None
+        };
+        if action == "merge-template" && run_id.is_some_and(|id| id.is_empty() || id.len() > 200) {
+            return native_json(StatusCode::BAD_REQUEST, invalid_query("runId"), &headers);
+        }
         return builder_create_run(
             &storage.pool,
             action_workflow(&action),
             run_id,
             resource_id,
+            owner.as_deref(),
             &headers,
         )
         .await;
@@ -744,9 +842,15 @@ pub(crate) async fn handle(
         && ACTIONS.contains(&decode_segment(action).as_str())
     {
         let action = decode_segment(action);
-        let workflow_id = action_workflow(&action);
         let run_id = decode_segment(run_id);
         let headers = request.headers().clone();
+        if action == "merge-template" {
+            let Ok(auth) = super::factory_request_auth::resolve_request_auth(&request) else {
+                return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), &headers);
+            };
+            return actions::cancel_template_run(&storage.pool, &run_id, &auth.user_id, &headers).await;
+        }
+        let workflow_id = action_workflow(&action);
         return builder_cancel_run(&storage.pool, workflow_id, &run_id, &headers).await;
     }
     if path.starts_with("/api/editor/builder/registries")
@@ -761,6 +865,74 @@ pub(crate) async fn handle(
 }
 fn not_found() -> Response {
     (StatusCode::NOT_FOUND, "404 Not Found").into_response()
+}
+
+#[cfg(test)]
+mod embedded_builder_registry_tests {
+    use super::{ACTIONS, action_workflow, builder_graph};
+    use serde_json::Value;
+
+    fn embedded_actions() -> Value {
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-api-builder-actions.json")))
+            .expect("generated builder actions YAML is valid JSON")
+    }
+
+    fn embedded_graphs() -> Value {
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-builder-graphs.json")))
+            .expect("generated builder graphs YAML is valid JSON")
+    }
+
+    #[test]
+    fn embedded_actions_and_graphs_cover_native_builder_contracts() {
+        let actions = embedded_actions();
+        assert_eq!(actions.as_object().map(serde_json::Map::len), Some(2));
+        assert!(actions.get("code-agent-input-processor").is_some());
+        assert!(actions.get("code-agent-output-processor").is_some());
+
+        let graphs = embedded_graphs();
+        for action in ACTIONS {
+            let workflow = action_workflow(action);
+            let original = graphs.get(workflow).expect("native workflow has historical graph");
+            let native = builder_graph(workflow).expect("native workflow graph exists");
+            let original_ids = step_ids(original);
+            let native_ids = step_ids(&native);
+            let mut original_positions = native_ids
+                .iter()
+                .map(|id| original_ids.iter().position(|candidate| candidate == id))
+                .collect::<Option<Vec<_>>>()
+                .expect("native steps exist in original graph");
+            let ordered_positions = original_positions.clone();
+            original_positions.sort_unstable();
+            original_positions.dedup();
+            assert_eq!(original_positions, ordered_positions, "{workflow}");
+            assert!(!native_ids.is_empty(), "{workflow}");
+        }
+    }
+
+    fn step_ids(value: &Value) -> Vec<String> {
+        let mut ids = Vec::new();
+        visit(value, &mut ids);
+        ids
+    }
+
+    fn visit(value: &Value, ids: &mut Vec<String>) {
+        match value {
+            Value::Array(values) => values.iter().for_each(|value| visit(value, ids)),
+            Value::Object(fields) => {
+                if fields.get("type").and_then(Value::as_str) == Some("step") {
+                    if let Some(id) = fields
+                        .get("step")
+                        .and_then(|step| step.get("id"))
+                        .and_then(Value::as_str)
+                    {
+                        ids.push(id.to_owned());
+                    }
+                }
+                fields.values().for_each(|value| visit(value, ids));
+            }
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]

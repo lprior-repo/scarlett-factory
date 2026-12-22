@@ -85,6 +85,9 @@ fn live_session(log: &Log, live: &Value) -> FakeSession {
     if let Some(org) = live.get("org") {
         data.insert("factoryOrgId".to_owned(), org.clone());
     }
+    if let Some(project_id) = live.get("projectId") {
+        data.insert("factoryProjectId".to_owned(), project_id.clone());
+    }
     if live["unresolved"] == json!(true) {
         data.insert("factoryOrgUnresolved".to_owned(), json!(true));
     }

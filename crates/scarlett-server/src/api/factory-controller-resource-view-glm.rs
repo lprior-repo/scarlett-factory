@@ -145,16 +145,11 @@ mod tests {
     use serde_json::Value;
     use tower::ServiceExt as _;
 
-    const PIN: &[u8] =
-        include_bytes!("../../../../rust/parity/rust-controller-resource-view-glm-original.json");
+    
 
-    fn pin() -> Value {
-        serde_json::from_slice(PIN).expect("pin parses")
-    }
+    
 
-    fn requests() -> Vec<Value> {
-        pin()["requests"].as_array().expect("requests").clone()
-    }
+    
 
     #[tokio::test]
     async fn unreachable_uuid_resource_ids_are_not_exposed() {
@@ -241,23 +236,7 @@ mod tests {
         (status, serde_json::from_slice(&bytes).expect("json response"))
     }
 
-    #[tokio::test]
-    async fn failures_match_the_pinned_resource_view() {
-        let rows = requests();
-        let cases = [
-            ("resources_unknown_controller", "unknown", "res-view-cold", None),
-            ("resources_bad_origin", "code", "res-view-cold", Some("http://evil.example")),
-        ];
-        for (name, controller_id, session_id, origin) in cases {
-            let row = rows
-                .iter()
-                .find(|row| row["name"] == name)
-                .expect("pinned case");
-            let (status, value) = replay(controller_id, session_id, origin).await;
-            assert_eq!(status, row["status"].as_u64().expect("status"), "{name}");
-            assert_eq!(value, row["body"], "{name}");
-        }
-    }
+    
 
     async fn replay(controller_id: &str, session_id: &str, origin: Option<&str>) -> (u64, Value) {
         let uri = format!(

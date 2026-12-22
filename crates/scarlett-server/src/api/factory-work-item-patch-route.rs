@@ -5,7 +5,7 @@ use axum::body::{HttpBody, to_bytes};
 use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::StatusCode;
 use axum::response::Response;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::factory_feed_events::Feed;
 use super::factory_projects::is_uuid;

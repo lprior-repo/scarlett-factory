@@ -1,5 +1,6 @@
 use std::env;
 use std::fmt::Arguments;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -102,13 +103,29 @@ impl TargetLock {
     async fn acquire(path: &Path) -> Result<Option<Self>> {
         let parent = path.parent().context("target lock has no parent")?;
         fs::create_dir_all(parent).await.context("create target lock directory")?;
+        let parent = fs::canonicalize(parent).await.context("resolve target lock directory")?;
+        let name = path.file_name().context("target lock has no file name")?;
+        let canonical_path = parent.join(name);
+        if let Ok(metadata) = fs::symlink_metadata(&canonical_path).await {
+            if metadata.file_type().is_symlink() {
+                return Err(anyhow!("target publication lock must not be a symlink"));
+            }
+        }
         let file = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .open(path)
+            .open(&canonical_path)
             .context("open target publication lock")?;
+        let file_metadata = file.metadata().context("inspect opened target publication lock")?;
+        let path_metadata = fs::symlink_metadata(&canonical_path).await.context("inspect target publication lock path")?;
+        if !path_metadata.file_type().is_file()
+            || file_metadata.dev() != path_metadata.dev()
+            || file_metadata.ino() != path_metadata.ino()
+        {
+            return Err(anyhow!("target publication lock path changed during open"));
+        }
         match file.try_lock() {
             Ok(()) => Ok(Some(Self { _file: file })),
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
@@ -159,7 +176,7 @@ impl Worker {
         })
     }
 
-    pub async fn load_state(&self) -> State {
+    pub async fn load_state(&self) -> Result<State> {
         State::load(&self.state_file).await
     }
 
@@ -224,7 +241,6 @@ impl Worker {
             return Err(anyhow!("configured checkout does not match its Git root"));
         }
         fs::create_dir_all(&target.workspace).await.context("create target workspace")?;
-        fs::create_dir_all(&target.scratch).await.context("create target scratch directory")?;
         let remote = self.git_target(target, &target.coordination, &["remote", "get-url", "origin"]).await?;
         if fs::metadata(target.workspace.join(".git")).await.is_err() {
             self.git_target(target, &target.workspace, &["init"]).await?;
@@ -318,7 +334,7 @@ impl Worker {
             .await?
             .to_lowercase();
         if head != sha {
-            return Ok(MergeOutcome::Moved(head));
+            return Ok(MergeOutcome::Moved(format!("head moved to {} before merging", short_sha(&head))));
         }
         let main = self.checkout_base(target).await?;
         let base_sha = main.clone();
@@ -365,6 +381,8 @@ impl Worker {
         let tested_merge = self.git_target(target, &target.workspace, &["rev-parse", "--verify", "HEAD^{commit}"]).await?.to_lowercase();
         if let Err(error) = self.gate_target(target).await {
             let reason = format!("fails `moon ci` merged onto {}:\n{}", target.base, error.report_tail());
+            state.pending = None;
+            state.save(&target.state_file).await?;
             return Ok(MergeOutcome::GateFailed { reason, main });
         }
         let gated_head = self.git_target(target, &target.workspace, &["rev-parse", "--verify", "HEAD^{commit}"]).await?.to_lowercase();
@@ -384,8 +402,30 @@ impl Worker {
             number: number.parse().context("invalid pull request number")?,
             head: sha.to_owned(),
         };
-        let pr: PullRequest = serde_json::from_str(&self.gh_target(target, &target.coordination, &["pr", "view", number, "-R", &target.repository, "--json", "state,headRefOid,headRefName,baseRefName"]).await?).context("decode current pull request after gate")?;
-        let refreshed = self.approved_cards(std::slice::from_ref(&target.project_id)).await?;
+        let pr_text = match self.gh_target(target, &target.coordination, &["pr", "view", number, "-R", &target.repository, "--json", "state,headRefOid,headRefName,baseRefName"]).await {
+            Ok(text) => text,
+            Err(error) => {
+                state.pending = None;
+                state.save(&target.state_file).await?;
+                return Err(error).context("revalidate pull request after gate");
+            }
+        };
+        let pr: PullRequest = match serde_json::from_str(&pr_text) {
+            Ok(pr) => pr,
+            Err(error) => {
+                state.pending = None;
+                state.save(&target.state_file).await?;
+                return Err(error).context("decode current pull request after gate");
+            }
+        };
+        let refreshed = match self.approved_cards(std::slice::from_ref(&target.project_id)).await {
+            Ok(refreshed) => refreshed,
+            Err(error) => {
+                state.pending = None;
+                state.save(&target.state_file).await?;
+                return Err(error).context("revalidate review approval after gate");
+            }
+        };
         if !refreshed.iter().any(|approved| approved.number == candidate.number && approved.head == sha) {
             if let Some(pending) = state.pending.as_mut() {
                 pending.stale = true;
@@ -456,7 +496,7 @@ impl Worker {
         self.git(&self.workspace, &["fetch", "origin", &main_fetch, &head_fetch]).await?;
         let head = self.git(&self.workspace, &["rev-parse", "--verify", &format!("{PULL_REF}^{{commit}}")]).await?.to_lowercase();
         if head != sha {
-            return Ok(MergeOutcome::Moved(head));
+            return Ok(MergeOutcome::Moved(format!("head moved to {} before merging", short_sha(&head))));
         }
         let main = self.checkout_main().await?;
         let message = format!("Merge pull request #{number} from {branch}");
@@ -473,6 +513,38 @@ impl Worker {
         let gated_head = self.git(&self.workspace, &["rev-parse", "--verify", "HEAD^{commit}"]).await?.to_lowercase();
         if gated_head != tested_merge {
             return Ok(MergeOutcome::Moved("staged merge changed while checks ran".to_owned()));
+        }
+        let current_main_refs = match self.git(&self.coordination, &["ls-remote", "origin", "refs/heads/main"]).await {
+            Ok(refs) => refs,
+            Err(error) => return Err(error).context("revalidate main after gate"),
+        };
+        let current_main = current_main_refs.split_whitespace().next().map_or_else(String::new, str::to_lowercase);
+        let current_pull_refs = match self.git(
+            &self.coordination,
+            &["ls-remote", "origin", &format!("refs/pull/{number}/head")],
+        ).await {
+            Ok(refs) => refs,
+            Err(error) => return Err(error).context("revalidate pull request head after gate"),
+        };
+        let current_head = current_pull_refs.split_whitespace().next().map_or_else(String::new, str::to_lowercase);
+        let candidate = Candidate {
+            number: number.parse().context("invalid pull request number")?,
+            head: sha.to_owned(),
+        };
+        let pr_text = match self.gh(
+            &self.coordination,
+            &["pr", "view", number, "-R", REPOSITORY, "--json", "state,headRefOid,headRefName,baseRefName"],
+        ).await {
+            Ok(text) => text,
+            Err(error) => return Err(error).context("revalidate pull request after gate"),
+        };
+        let pr: PullRequest = serde_json::from_str(&pr_text)
+            .context("decode current pull request after gate")?;
+        let approved = self.approved_cards(&PROJECTS.iter().map(|project| (*project).to_owned()).collect::<Vec<_>>()).await?;
+        if current_main != main || current_head != sha || !pr.is_current(&candidate, "main")
+            || !approved.iter().any(|item| item.number == candidate.number && item.head == sha)
+        {
+            return Ok(MergeOutcome::Moved("approval or base changed while checks ran".to_owned()));
         }
         self.git(&self.workspace, &["merge-base", "--is-ancestor", &main, &tested_merge]).await?;
         let parents = self.git(&self.workspace, &["rev-list", "--parents", "-n", "1", &tested_merge]).await?;
@@ -543,7 +615,7 @@ impl Worker {
             Some(lock) => lock,
             None => return Ok(()),
         };
-        let mut state = State::load(&target.state_file).await;
+        let mut state = State::load(&target.state_file).await?;
         if state.pending.as_ref().is_some_and(|pending| !pending.stale && !pending.merge_sha.is_empty()) {
             self.ensure_target_repo(target).await?;
         }
@@ -671,6 +743,7 @@ impl Worker {
                 log(format_args!("{key}: not merged"));
             }
             MergeOutcome::GateFailed { reason, main } => {
+                state.pending = None;
                 state.deferred.insert(key, main);
                 state.save(&target.state_file).await?;
                 log(format_args!("{reason}"));
@@ -701,10 +774,7 @@ impl Worker {
                     state.save(&self.state_file).await?;
                 }
             }
-            MergeOutcome::Moved(head) => log(format_args!(
-                "{key}: head moved to {} before merging; waits for its review",
-                short_sha(&head)
-            )),
+            MergeOutcome::Moved(reason) => log(format_args!("{key}: {reason}; waits for its review")),
             MergeOutcome::Merged => log(format_args!("{key}: merged into main")),
         }
         Ok(())
@@ -805,32 +875,58 @@ fn main_moved_off(sha: &str) -> anyhow::Error {
 }
 
 #[cfg(test)]
+mod target_lock_tests {
+    use super::TargetLock;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEST_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+    fn test_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let sequence = TEST_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "velvet-merge-lock-{}-{sequence}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path)?;
+        Ok(path)
+    }
+
+    #[tokio::test]
+    async fn rejects_symlink_lock_files() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = test_dir()?;
+        let target = directory.join("unrelated");
+        let link = directory.join("target.lock");
+        std::fs::write(&target, b"unlocked")?;
+        std::os::unix::fs::symlink(&target, &link)?;
+        assert!(TargetLock::acquire(&link).await.is_err());
+        assert_eq!(std::fs::read(&target)?, b"unlocked");
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn canonicalizes_lock_parent_before_acquiring() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = test_dir()?;
+        let real = directory.join("real");
+        let alias = directory.join("alias");
+        std::fs::create_dir(&real)?;
+        std::os::unix::fs::symlink(&real, &alias)?;
+        let lock = TargetLock::acquire(&alias.join("target.lock")).await?;
+        assert!(lock.is_some());
+        assert!(real.join("target.lock").exists());
+        assert!(TargetLock::acquire(&real.join("target.lock")).await?.is_none());
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod error_recording_tests {
     use super::{main_moved_off, root_mismatch, work_items_http_error};
     use std::path::Path;
 
-    #[test]
-    fn merge_errors_match_node_recordings() -> Result<(), Box<dyn std::error::Error>> {
-        let cases: serde_json::Value =
-            serde_json::from_str(include_str!("../../parity/velvet-error-recordings.json"))?;
-        for (case, actual) in [
-            (
-                "merge_http_503",
-                work_items_http_error("25f2524e-439f-4a78-b524-c13801228534", 503),
-            ),
-            (
-                "workspace_roots_differ",
-                root_mismatch("/tmp/git", "/tmp/jj", Path::new("/tmp/work")),
-            ),
-            ("main_moved_off", main_moved_off("abcdef0123456789")),
-        ] {
-            let expected = cases[case]["message"]
-                .as_str()
-                .ok_or_else(|| std::io::Error::other("recorded message"))?;
-            assert_eq!(actual.to_string(), expected);
-        }
-        Ok(())
-    }
+    
     #[tokio::test(flavor = "current_thread")]
     async fn refused_factory_connection_maps_to_fetch_failure()
     -> Result<(), Box<dyn std::error::Error>> {

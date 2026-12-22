@@ -7,6 +7,7 @@ use super::approval::{json_body_error, json_body_source, root_issue, type_issue}
 use super::{controller_not_found, session_not_started};
 use crate::units::{
     factory_session_reads::guarded_session_resource_with_live, hono_decode_component, native_json,
+    factory_scarlett_api_agent_subscribe::{self as runs, FollowUp},
 };
 
 pub const BODY_LIMIT: usize = 4_718_592;
@@ -15,17 +16,18 @@ const MAX_FILE_DATA: usize = 14_680_064;
 const MAX_FILES: usize = 20;
 const MAX_TOTAL_DATA: usize = 29_360_128;
 const CONTROLLER_ID: &str = "code";
-const LOOKUP_THREAD_SQL: &str = "SELECT id FROM scarlett_threads WHERE id = $1 FOR SHARE";
+const LOOKUP_THREAD_SQL: &str = "SELECT id FROM scarlett_threads WHERE id = $1";
 const LATEST_THREAD_SQL: &str = r#"SELECT id FROM scarlett_threads WHERE "resourceId" = $1
-        AND COALESCE(metadata, '{}'::jsonb) @> '{}'::jsonb
         AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
-        ORDER BY "updatedAt" DESC, id DESC LIMIT 1 FOR SHARE"#;
+        ORDER BY "updatedAt" DESC, id DESC LIMIT 1"#;
 
 pub(super) struct SteerRequest<'a> {
     pub(super) controller_id: &'a str,
     pub(super) session_id: &'a str,
     pub(super) follow_up: bool,
     pub(super) live_resource: Option<&'a str>,
+    pub(super) live_thread: Option<&'a str>,
+    pub(super) storage_instance: usize,
     pub(super) raw_body: Option<Vec<u8>>,
     pub(super) headers: &'a HeaderMap,
 }
@@ -40,6 +42,8 @@ pub(super) async fn handle(
         session_id,
         follow_up,
         live_resource,
+        live_thread,
+        storage_instance,
         raw_body,
         headers,
     } = request;
@@ -112,24 +116,55 @@ pub(super) async fn handle(
             headers,
         );
     }
-    if live_resource.is_some() || resource != session_id {
-        return native_json(StatusCode::OK, json!({"ok": true}), headers);
-    }
-    match resolve_cold_session(pool, session_id).await {
-        Err(error) => {
-            tracing::error!(error = %error, operation, "controller session resolution failed");
-            native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": operation}),
-                headers,
-            )
-        }
-        Ok(true) => native_json(StatusCode::OK, json!({"ok": true}), headers),
-        Ok(false) => native_json(
-            StatusCode::NOT_FOUND,
-            session_not_started(session_id),
+    let Some(fields) = raw_body
+        .as_deref()
+        .and_then(|raw| json_body_source(raw, headers))
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| value.as_object().cloned())
+    else {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body", "issues":[{"field":"message","message":"Required"}]}),
             headers,
-        ),
+        );
+    };
+    let Some(text) = fields.get("message").and_then(Value::as_str) else {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body", "issues":[{"field":"message","message":"Required"}]}),
+            headers,
+        );
+    };
+    let thread = match live_thread {
+        Some(thread) => thread.to_owned(),
+        None => match resolve_session_thread(pool, session_id, &resource).await {
+            Err(error) => {
+                tracing::error!(error = %error, operation, "controller session resolution failed");
+                return native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error": operation}),
+                    headers,
+                );
+            }
+            Ok(None) => {
+                return native_json(StatusCode::NOT_FOUND, session_not_started(session_id), headers);
+            }
+            Ok(Some(thread)) => thread,
+        },
+    };
+    let text = text.to_owned();
+    let mut signal = Map::new();
+    signal.insert("message".to_owned(), Value::String(text.clone()));
+    if let Some(context) = fields.get("requestContext") {
+        signal.insert("requestContext".to_owned(), context.clone());
+    }
+    if let Some(files) = fields.get("files") {
+        signal.insert("files".to_owned(), files.clone());
+    }
+    let message = FollowUp { signal: Value::Object(signal), text };
+    match runs::queue_controller_signal(storage_instance, CONTROLLER_ID, &resource, &thread, message) {
+        Ok(_) => native_json(StatusCode::OK, json!({"ok": true}), headers),
+        Err(error) => rejected_steer(error, headers),
     }
 }
 
@@ -253,21 +288,34 @@ fn files_issues(value: &Value) -> Vec<Value> {
     issues
 }
 
-async fn resolve_cold_session(pool: &PgPool, session_id: &str) -> Result<bool, sqlx::Error> {
-    let mut connection = pool.acquire().await?;
-    if sqlx::query_scalar::<_, String>(LOOKUP_THREAD_SQL)
+async fn resolve_session_thread(
+    pool: &PgPool,
+    session_id: &str,
+    resource_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    if let Some(thread) = sqlx::query_scalar::<_, String>(LOOKUP_THREAD_SQL)
         .bind(session_id)
-        .fetch_optional(&mut *connection)
+        .fetch_optional(pool)
         .await?
-        .is_some()
     {
-        return Ok(true);
+        return Ok(Some(thread));
     }
-    let latest = sqlx::query_scalar::<_, String>(LATEST_THREAD_SQL)
-        .bind(session_id)
-        .fetch_optional(&mut *connection)
-        .await?;
-    Ok(latest.is_some())
+    sqlx::query_scalar::<_, String>(LATEST_THREAD_SQL)
+        .bind(resource_id)
+        .fetch_optional(pool)
+        .await
+}
+
+pub(super) fn rejected_steer(error: runs::ThreadRunError, headers: &HeaderMap) -> Response {
+    let (status, message) = match error {
+        runs::ThreadRunError::QueueFull => (StatusCode::TOO_MANY_REQUESTS, "Agent queue is full"),
+        runs::ThreadRunError::NoActiveRun => (StatusCode::NOT_FOUND, "Active run not found"),
+        runs::ThreadRunError::AlreadyActive { .. } => (StatusCode::CONFLICT, "Thread already has an active run"),
+        runs::ThreadRunError::TargetRunMismatch { .. } | runs::ThreadRunError::AmbiguousRunTarget =>
+            (StatusCode::CONFLICT, "Run does not uniquely match the target thread"),
+        _ => (StatusCode::CONFLICT, "Controller signal could not be queued"),
+    };
+    native_json(status, json!({"error":message}), headers)
 }
 
 fn v8_json_error(text: &str) -> String {

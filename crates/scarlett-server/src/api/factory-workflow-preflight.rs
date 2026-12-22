@@ -18,8 +18,7 @@ pub(super) async fn validate(pool: &PgPool, config: &Value) -> Result<Vec<usize>
     let registered = if refs.is_empty() {
         Value::Object(Default::default())
     } else {
-        let registered = super::factory_scarlett_api_workflows::workflow_map()
-            .map_err(|_| "Unable to load workflow registry")?;
+        let registered = super::factory_scarlett_api_workflows::workflow_map();
         refs.retain(|id| {
             if let Some(workflow) = registered.get(*id) {
                 plan.resolve_workflow(

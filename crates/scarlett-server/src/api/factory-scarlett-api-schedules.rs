@@ -39,7 +39,7 @@ pub(crate) use schedule_worker::{SCHEDULE_DRAIN_BUDGET, ScheduleWake, run as run
 #[path = "factory-scarlett-api-schedules-tests.rs"]
 mod tests;
 
-const API_SCHEMA: &str = include_str!("../../assets/factory-scarlett-api-schema.json");
+const API_SCHEMA: &str = include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-api-schema.json"));
 
 pub(super) async fn handle(
     Extension(projects): Extension<ProjectReads>,
@@ -116,6 +116,10 @@ pub(super) async fn handle(
 fn packages_response() -> Value {
     let version = env!("CARGO_PKG_VERSION");
     json!({
+        "isDev": launch_flag("SCARLETT_DEV"),
+        "cmsEnabled": false,
+        "liveKitConnectionRouteEnabled": false,
+        "observabilityEnabled": super::observability_store::enabled(),
         "runtime": {
             "name": env!("CARGO_PKG_NAME"),
             "language": "Rust",
@@ -129,6 +133,11 @@ fn packages_response() -> Value {
         ],
         "storageType": "PostgreSQL",
     })
+}
+
+fn launch_flag(name: &str) -> bool {
+    crate::launch_environment::var(name)
+        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
 }
 
 fn query_values(query: &str) -> HashMap<String, String> {

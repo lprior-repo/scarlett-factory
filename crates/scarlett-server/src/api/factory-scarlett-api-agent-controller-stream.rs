@@ -1,4 +1,8 @@
-use std::{convert::Infallible, future, sync::Arc, time::Instant};
+use std::{
+    convert::Infallible, future,
+    sync::{Arc, LazyLock},
+    time::Instant,
+};
 
 use axum::{
     body::{Body, Bytes},
@@ -23,6 +27,7 @@ pub(super) use display::Snapshot;
 
 #[derive(Clone)]
 pub(super) struct PendingApproval {
+    thread_id: Option<String>,
     tool_call_id: String,
     frame: SseFrame,
 }
@@ -32,7 +37,7 @@ type Bootstrap = (Arc<Snapshot>, Option<PendingApproval>);
 pub(super) enum Update {
     Rebind(Arc<Snapshot>),
     Approval(Option<PendingApproval>),
-    ApprovalCleared(String),
+    ApprovalCleared(Option<String>, String),
     Other,
 }
 
@@ -49,11 +54,11 @@ pub(super) fn events(snapshot: Snapshot) -> Arc<Events> {
         |current, next| match next {
             Update::Rebind(snapshot) => *current = (snapshot.clone(), None),
             Update::Approval(approval) => current.1.clone_from(approval),
-            Update::ApprovalCleared(tool_call_id) => {
-                if current
-                    .1
-                    .as_ref()
-                    .is_some_and(|approval| approval.tool_call_id == *tool_call_id)
+            Update::ApprovalCleared(thread_id, tool_call_id) => {
+                if current.1.as_ref().is_some_and(|approval| {
+                    approval.tool_call_id == *tool_call_id
+                        && (thread_id.is_none() || approval.thread_id == *thread_id)
+                })
                 {
                     current.1 = None;
                 }
@@ -87,11 +92,16 @@ pub(super) fn publish_model_events<const N: usize>(events: &Events, raw: [Value;
         match (event["type"].as_str(), event["toolCallId"].as_str()) {
             (Some("tool_approval_required"), Some(id)) => {
                 update = Update::Approval(Some(PendingApproval {
+                    thread_id: event["threadId"].as_str().map(str::to_owned),
                     tool_call_id: id.to_owned(),
                     frame: frame.clone(),
                 }));
             }
-            (Some("tool_end"), Some(id)) => update = Update::ApprovalCleared(id.to_owned()),
+            (Some("tool_end"), Some(id)) => {
+                update = Update::ApprovalCleared(
+                    event["threadId"].as_str().map(str::to_owned), id.to_owned(),
+                );
+            }
             (Some("agent_end" | "error"), _) => update = Update::Approval(None),
             _ => {}
         }
@@ -110,28 +120,36 @@ pub(super) fn publish_model_events<const N: usize>(events: &Events, raw: [Value;
     }
 }
 
-pub(super) fn clear_approval(events: &Events, tool_call_id: &str) {
-    if let Err(error) = events.publish_with(
-        &Update::ApprovalCleared(tool_call_id.to_owned()),
-        |_| Vec::<EventFrames>::new(),
+pub(super) fn clear_approval(events: &Events, thread_id: &str, tool_call_id: &str) {
+    let event = json!({
+        "type": "tool_approval_resolved",
+        "threadId": thread_id,
+        "toolCallId": tool_call_id,
+    });
+    let frames = EventFrames::shared(SseFrame::new(format!("data: {event}\n\n")));
+    if let Err(error) = events.publish(
+        &Update::ApprovalCleared(Some(thread_id.to_owned()), tool_call_id.to_owned()),
+        &frames,
         Instant::now(),
     ) {
         tracing::debug!(%error, "controller approval clear not delivered");
     }
 }
 
-fn view(request: &Request) -> Result<SseView, &'static str> {
+fn options(request: &Request) -> Result<(SseView, bool), &'static str> {
     let pairs = hono_query_pairs(request);
+    let report_instance = pairs.iter()
+        .any(|(key, value)| key == "approvalInstance" && value == "true");
     let mut values = pairs.iter().filter(|(key, _)| key == "displayState");
     let Some((_, value)) = values.next() else {
-        return Ok(SseView::Full);
+        return Ok((SseView::Full, report_instance));
     };
     if values.next().is_some() {
         return Err("array");
     }
     match value.as_ref() {
-        "true" => Ok(SseView::Full),
-        "false" => Ok(SseView::Lean),
+        "true" => Ok((SseView::Full, report_instance)),
+        "false" => Ok((SseView::Lean, report_instance)),
         _ => Err("string"),
     }
 }
@@ -143,11 +161,15 @@ pub(super) async fn handle(
     session_id: &str,
     request: Request,
 ) -> Response {
-    let view = view(&request);
+    static APPROVAL_INSTANCE: LazyLock<SseFrame> = LazyLock::new(|| {
+        let id = uuid::Uuid::new_v4();
+        SseFrame::new(format!("event: approval-instance\ndata: \"{id}\"\n\n"))
+    });
+    let options = options(&request);
     let (parts, _) = request.into_parts();
     let headers = &parts.headers;
-    let view = match view {
-        Ok(view) => view,
+    let (view, report_approval_instance) = match options {
+        Ok(options) => options,
         Err(kind) => {
             return native_json(
                 StatusCode::BAD_REQUEST,
@@ -183,7 +205,8 @@ pub(super) async fn handle(
         }
         Err(error) => return error.stream_response(headers),
     };
-    match events.subscribe(view, Instant::now()) {
+    let tail = report_approval_instance.then(|| SseMessage::raw(APPROVAL_INSTANCE.clone()));
+    match events.subscribe_with_tail(view, Instant::now(), tail) {
         Ok(subscription) => response(events, subscription, shutdown, headers),
         Err(error) => {
             tracing::debug!(%error, "controller SSE subscription refused");
@@ -303,13 +326,15 @@ mod tests {
     #[test]
     fn reconnect_only_replays_unanswered_calls() {
         let events = events(Snapshot::new(None));
-        let request = |id| json!({"type":"tool_approval_required","toolCallId":id});
+        let request = |id| json!({"type":"tool_approval_required","threadId":"thread","toolCallId":id});
         publish_model_events(&events, [request("a")]);
         assert_eq!(replay(&events), [request("a")]);
-        clear_approval(&events, "a");
+        clear_approval(&events, "old-thread", "a");
+        assert_eq!(replay(&events), [request("a")]);
+        clear_approval(&events, "thread", "a");
         assert!(replay(&events).is_empty());
         publish_model_events(&events, [request("b")]);
-        clear_approval(&events, "a");
+        clear_approval(&events, "thread", "a");
         publish_model_events(&events, [json!({"type":"tool_end","toolCallId":"a"})]);
         assert_eq!(replay(&events), [request("b")]);
         publish_model_events(&events, [json!({"type":"tool_end","toolCallId":"b"})]);

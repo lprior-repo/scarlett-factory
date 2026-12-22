@@ -164,6 +164,25 @@ mod tests {
         assert_eq!(completed.provider_reported_cost, None);
         assert_eq!(completed.usage.cost, None);
     }
+
+    #[test]
+    fn anthropic_raw_input_count_survives_missing_normalized_input() {
+        let mut usage = Usage::new();
+        usage.output_tokens = Some(3);
+        usage.cached_input_tokens = Some(5);
+        usage.cache_creation_input_tokens = Some(7);
+        let response = CompletionResponse::new(
+            Vec::new(),
+            usage,
+            rig_core::completion::message::Origin::new(
+                "anthropic.messages",
+                "anthropic",
+                "model",
+            ),
+            serde_json::json!({"usage":{"input_tokens":11,"output_tokens":3}}),
+        );
+        assert_eq!(reported_usage(&response).input_tokens, Some(11));
+    }
 }
 
 fn reported_model(response: &CompletionResponse, redact: Option<&ErrorRedactor>) -> Option<String> {
@@ -235,8 +254,9 @@ fn reported_input(response: &CompletionResponse) -> Option<u64> {
     if response.origin.api.as_str() != "anthropic.messages" || normalized.is_some() {
         return normalized;
     }
-    if response.raw.pointer("/usage/input_tokens")?.as_u64() != Some(0) {
-        return None;
+    let reported = response.raw.pointer("/usage/input_tokens")?.as_u64()?;
+    if reported != 0 {
+        return Some(reported);
     }
     response
         .usage

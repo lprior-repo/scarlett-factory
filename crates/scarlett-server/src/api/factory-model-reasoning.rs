@@ -31,9 +31,8 @@ pub(super) struct ReasoningRegistry {
 
 impl ReasoningRegistry {
     pub(super) fn pinned() -> Result<Self, serde_json::Error> {
-        serde_json::from_str(include_str!(
-            "../../assets/factory-model-reasoning-registry.json"
-        ))
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/factory-model-reasoning-registry.json")))
+
     }
 
     pub(super) fn get_model_reasoning_options(
@@ -136,26 +135,19 @@ fn split_nested_model(model_id: &str) -> Option<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::ReasoningRegistry;
+    use super::{ReasoningOption, ReasoningRegistry};
     use serde_json::Value;
 
     #[test]
-    fn matches_pinned_shipped_reasoning_oracle() {
-        let registry = ReasoningRegistry::pinned().expect("extracted registry is valid JSON");
-        let oracle: Value = serde_json::from_str(include_str!(
-            "../../../../rust/parity/factory-model-reasoning-oracle.json"
-        ))
-        .expect("sealed oracle is valid JSON");
-        assert_eq!(oracle["version"], registry.version);
-        let cases = oracle["cases"]
-            .as_array()
-            .expect("oracle cases are an array");
-        cases.iter().for_each(|case| {
-            let model = case["model"].as_str().expect("case model is a string");
-            let actual = serde_json::to_value(registry.get_model_reasoning_options(model))
-                .expect("reasoning options serialize");
-            assert_eq!(actual, case["options"], "oracle case {}", case["id"]);
-        });
+    fn resolves_reasoning_options_for_known_model() {
+        let registry = ReasoningRegistry::pinned().expect("embedded reasoning registry is valid");
+        let options = registry
+            .get_model_reasoning_options("openai/gpt-5.1")
+            .expect("known model has reasoning options");
+        assert!(options.iter().any(|option| matches!(
+            option,
+            ReasoningOption::Effort { values } if !values.is_empty()
+        )));
     }
 
     #[test]

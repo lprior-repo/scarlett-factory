@@ -18,6 +18,8 @@ const MAX_DESCRIPTION_UNITS: usize = 8000;
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub(super) struct Item {
     pub id: String,
+    #[serde(rename = "workItemId")]
+    pub work_item_id: Option<String>,
     pub title: String,
     pub description: Option<String>,
     pub revision: u64,
@@ -58,7 +60,7 @@ struct Patch<'a> {
     description: Option<&'a str>,
 }
 
-async fn load(project_id: &str, work_item_id: &str) -> Result<Item, ApiError> {
+pub(super) async fn load(project_id: &str, work_item_id: &str) -> Result<Item, ApiError> {
     let path = format!("{PROJECTS}/{}/work-items", encode(project_id));
     let response = Request::get(&path)
         .query([("workItemId", work_item_id)])
@@ -68,7 +70,7 @@ async fn load(project_id: &str, work_item_id: &str) -> Result<Item, ApiError> {
     let list: ItemList = decode(response).await?;
     list.work_items
         .into_iter()
-        .find(|item| item.id == work_item_id)
+        .find(|item| item.id == work_item_id || item.work_item_id.as_deref() == Some(work_item_id))
         .ok_or(ApiError::Http {
             status: 404,
             message: Some("Work item not found".to_string()),
@@ -99,6 +101,19 @@ async fn save(
     }
     let saved: ItemResponse = decode(response).await?;
     Ok(Saved::Updated(saved.work_item))
+}
+
+async fn delete_work_item(work_item_id: &str) -> Result<(), ApiError> {
+    let path = format!("{WORK_ITEMS}/{}", encode(work_item_id));
+    let response = Request::delete(&path)
+        .header("accept", "application/json")
+        .send()
+        .await?;
+    if response.ok() {
+        Ok(())
+    } else {
+        decode::<ItemResponse>(response).await.map(drop)
+    }
 }
 
 pub(super) fn validate(title: &str, description: &str) -> Result<(), String> {
@@ -164,6 +179,7 @@ pub(super) fn CardMetadataEditor(
     refresh: u64,
     on_saved: EventHandler<u64>,
     on_item: EventHandler<Item>,
+    on_deleted: EventHandler<()>,
 ) -> Element {
     let mut draft = Draft {
         base: use_signal(|| None),
@@ -176,6 +192,7 @@ pub(super) fn CardMetadataEditor(
     });
     let mut notice = use_signal(|| None::<Notice>);
     let mut busy = use_signal(|| false);
+    let mut confirming_delete = use_signal(|| false);
     let mut drafts = use_context::<Signal<Drafts>>();
     let key = (project_id.clone(), work_item_id.clone());
     let restore_key = key.clone();
@@ -199,6 +216,8 @@ pub(super) fn CardMetadataEditor(
             load(&project_id, &work_item_id).await
         }
     ));
+    let save_project_id = project_id.clone();
+    let save_work_item_id = work_item_id.clone();
 
     use_effect(move || {
         let item = match &*loaded.read() {
@@ -223,6 +242,8 @@ pub(super) fn CardMetadataEditor(
         }
     });
 
+    let submit_project_id = save_project_id.clone();
+    let submit_work_item_id = save_work_item_id.clone();
     let submit = move |event: FormEvent| {
         event.prevent_default();
         if busy() || stale() {
@@ -246,8 +267,8 @@ pub(super) fn CardMetadataEditor(
             notice.set(Some(Notice::Message("No changes to save".to_string())));
             return;
         }
-        let project_id = project_id.clone();
-        let work_item_id = work_item_id.clone();
+        let project_id = submit_project_id.clone();
+        let work_item_id = submit_work_item_id.clone();
         busy.set(true);
         notice.set(None);
         spawn(async move {
@@ -312,6 +333,35 @@ pub(super) fn CardMetadataEditor(
             notice.set(None);
         }
     };
+    let delete_project_id = save_project_id.clone();
+    let delete_work_item_id = save_work_item_id.clone();
+    let delete_title = latest
+        .read()
+        .as_ref()
+        .map(|item| item.title.clone())
+        .unwrap_or_else(|| "work item".to_string());
+    let confirm_delete = move |_| {
+        if busy() {
+            return;
+        }
+        let project_id = delete_project_id.clone();
+        let work_item_id = delete_work_item_id.clone();
+        busy.set(true);
+        notice.set(None);
+        spawn(async move {
+            match delete_work_item(&work_item_id).await {
+                Ok(()) => {
+                    drafts.write().remove(&(project_id, work_item_id));
+                    draft.base.set(None);
+                    on_deleted.call(());
+                }
+                Err(error) => {
+                    busy.set(false);
+                    notice.set(Some(Notice::Error(error.to_string())));
+                }
+            }
+        });
+    };
     rsx! {
         form { class: "card-metadata", "data-testid": "card-metadata", onsubmit: submit,
             oninput: move |_| notice.set(None),
@@ -337,6 +387,15 @@ pub(super) fn CardMetadataEditor(
             div { class: "card-metadata-actions",
                 button { r#type: "submit", disabled: busy() || !dirty || stale, "Save" }
                 button { r#type: "button", disabled: busy() || !dirty, onclick: reload, "Discard changes" }
+                button { r#type: "button", "data-testid": "card-delete", disabled: busy(), onclick: move |_| confirming_delete.set(true), "Delete work item" }
+            }
+            if confirming_delete() {
+                section { class: "card-delete-confirm", "data-testid": "card-delete-confirm", role: "alertdialog", "aria-labelledby": "card-delete-title", "aria-describedby": "card-delete-description",
+                    h2 { id: "card-delete-title", "Delete {delete_title}?" }
+                    p { id: "card-delete-description", "This removes the card, its source links, and its subscriptions. Child cards are unlinked. Linked sessions, runs, and worktrees are not deleted." }
+                    button { r#type: "button", autofocus: true, "data-testid": "card-delete-cancel", disabled: busy(), onclick: move |_| confirming_delete.set(false), "Cancel" }
+                    button { r#type: "button", "data-testid": "card-delete-submit", disabled: busy(), onclick: confirm_delete, "Confirm deletion" }
+                }
             }
             if let Some(Notice::Message(message)) = notice() { p { role: "status", "{message}" } }
             if let Some(Notice::Error(message)) = notice() { ErrorNotice { message } }

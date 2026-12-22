@@ -1,7 +1,7 @@
 //! M7 benchmark of repeated checked immutable-artifact reads versus raw object reads.
 //!
 //! The trial seeds the public [`ArtifactStore`] before timing, then repeatedly
-//! calls `ArtifactStore::get` for its already-published rkyv index and object.
+//! calls `ArtifactStore::get_scoped` for its already-published rkyv index and object.
 //! Its native baseline is `std::fs::read` of that same object file: it does not
 //! parse the index or verify the content digest. Payloads are deterministic
 //! synthetic diagnostic/log text, not captured production data.
@@ -17,7 +17,8 @@
 //! Use `--help` for repeat count and persistent store-root options.
 
 use clap::Parser;
-use scarlett_runtime::artifacts::ArtifactStore;
+use ring::signature::KeyPair;
+use scarlett_runtime::artifacts::{ArtifactStore, access::{ArtifactAccessScope, AuthorizedAccess, encode_signed_binding, signed_scope_payload}};
 use serde_json::{Value, json};
 use std::error::Error;
 use std::fs::{self, Metadata};
@@ -233,8 +234,32 @@ fn allocated_bytes(_metadata: &Metadata) -> Option<u64> {
     None
 }
 
+fn trial_signing_key() -> io::Result<ring::signature::Ed25519KeyPair> {
+    ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32])
+        .map_err(|_| io::Error::other("invalid trial signing seed"))
+}
+
+fn open_trial_store(root: &Path) -> io::Result<ArtifactStore> {
+    let signer = trial_signing_key()?;
+    ArtifactStore::initialize_with_trusted_caller_authority(
+        root, signer.public_key().as_ref(),
+    )
+}
+
+fn trial_access(store: &ArtifactStore) -> io::Result<AuthorizedAccess> {
+    let scope = ArtifactAccessScope::new("trial-tenant", "trial-repository")?;
+    let signer = trial_signing_key()?;
+    let signature = signer.sign(&signed_scope_payload(&scope));
+    let binding = encode_signed_binding(&scope, signature.as_ref())?;
+    store.authorize_signed_binding(&binding)
+}
+
 fn checked_error(store: &ArtifactStore, digest: &str) -> String {
-    match store.get(digest) {
+        let access = match trial_access(store) {
+        Ok(access) => access,
+        Err(error) => return format!("{:?}", error.kind()),
+    };
+    match store.get_scoped(digest, &access) {
         Ok(_) => "ok".to_owned(),
         Err(error) => format!("{:?}", error.kind()),
     }
@@ -246,7 +271,7 @@ fn candidate_missing_digest(store: &ArtifactStore, present_digest: &str) -> io::
             blake3::hash(format!("scarlett-index-trial-missing-probe-v1:{nonce}").as_bytes())
                 .to_hex()
                 .to_string();
-        if digest != present_digest && checked_error(store, &digest) == "NotFound" {
+        if digest != present_digest && checked_error(store, &digest) == "PermissionDenied" {
             return Ok(digest);
         }
     }
@@ -269,7 +294,7 @@ fn probe_negative_controls(
     let malformed = "../not-an-artifact";
     let missing_digest = candidate_missing_digest(store, digest)?;
     let malformed_digest_expected = "InvalidInput";
-    let missing_digest_expected = "NotFound";
+    let missing_digest_expected = "PermissionDenied";
     let corrupted_index_expected = "InvalidData";
     let corrupted_object_expected = "InvalidData";
     let malformed_digest_observed = checked_error(store, malformed);
@@ -277,8 +302,9 @@ fn probe_negative_controls(
     let object_bytes = fs::read(object_path)?;
 
     let corrupt_index_root = temporary_probe_store()?;
-    let corrupt_index = ArtifactStore::open(corrupt_index_root.path())?;
-    let index_digest = corrupt_index.put(&object_bytes)?;
+    let corrupt_index = open_trial_store(corrupt_index_root.path())?;
+    let index_access = trial_access(&corrupt_index)?;
+    let index_digest = corrupt_index.put_scoped(&index_access, &object_bytes)?;
     let corrupt_index_path = corrupt_index_root
         .path()
         .join("indexes")
@@ -288,8 +314,9 @@ fn probe_negative_controls(
     let corrupted_index_observed = checked_error(&corrupt_index, &index_digest);
 
     let corrupt_object_root = temporary_probe_store()?;
-    let corrupt_object = ArtifactStore::open(corrupt_object_root.path())?;
-    let object_digest = corrupt_object.put(&object_bytes)?;
+    let corrupt_object = open_trial_store(corrupt_object_root.path())?;
+    let object_access = trial_access(&corrupt_object)?;
+    let object_digest = corrupt_object.put_scoped(&object_access, &object_bytes)?;
     let corrupt_object_path = corrupt_object_root
         .path()
         .join("objects")
@@ -325,8 +352,9 @@ fn prepare_workload(
     seed: u64,
 ) -> io::Result<PreparedWorkload> {
     let payload = payload(spec, seed);
-    let digest = store.put(&payload)?;
-    let checked_bytes = store.get(&digest)?;
+    let access = trial_access(store)?;
+    let digest = store.put_scoped(&access, &payload)?;
+    let checked_bytes = store.get_scoped(&digest, &access)?;
     let object_path = root.join("objects").join(&digest[..2]).join(&digest);
     let index_path = root
         .join("indexes")
@@ -349,9 +377,13 @@ fn prepare_workload(
     })
 }
 
-fn timed_checked(store: &ArtifactStore, item: &PreparedWorkload) -> TrialResult<(u64, bool)> {
+fn timed_checked(
+    store: &ArtifactStore,
+    item: &PreparedWorkload,
+    access: &AuthorizedAccess,
+) -> TrialResult<(u64, bool)> {
     let start = Instant::now();
-    let bytes = store.get(&item.digest)?;
+    let bytes = store.get_scoped(&item.digest, access)?;
     let elapsed_ns = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
     Ok((elapsed_ns, bytes == item.payload))
 }
@@ -366,15 +398,16 @@ fn timed_native(item: &PreparedWorkload) -> TrialResult<(u64, bool)> {
 fn run_warmup(
     store: &ArtifactStore,
     item: &PreparedWorkload,
+    access: &AuthorizedAccess,
     warmup: usize,
 ) -> TrialResult<MismatchCounts> {
     let mut mismatches = MismatchCounts::default();
     for iteration in 0..warmup {
         let (checked_bytes, native_bytes) = if iteration % 2 == 0 {
-            (store.get(&item.digest)?, fs::read(&item.object_path)?)
+            (store.get_scoped(&item.digest, access)?, fs::read(&item.object_path)?)
         } else {
             let native_bytes = fs::read(&item.object_path)?;
-            let checked_bytes = store.get(&item.digest)?;
+            let checked_bytes = store.get_scoped(&item.digest, access)?;
             (checked_bytes, native_bytes)
         };
         let checked_ok = checked_bytes == item.payload;
@@ -389,6 +422,7 @@ fn run_warmup(
 fn run_timed(
     store: &ArtifactStore,
     item: &PreparedWorkload,
+    access: &AuthorizedAccess,
     iterations: usize,
 ) -> TrialResult<(Vec<u64>, Vec<u64>, MismatchCounts)> {
     let mut checked_ns = Vec::with_capacity(iterations);
@@ -396,12 +430,12 @@ fn run_timed(
     let mut mismatches = MismatchCounts::default();
     for iteration in 0..iterations {
         let (checked_elapsed, checked_ok, native_elapsed, native_ok) = if iteration % 2 == 0 {
-            let (elapsed, ok) = timed_checked(store, item)?;
+            let (elapsed, ok) = timed_checked(store, item, access)?;
             let (native, native_ok) = timed_native(item)?;
             (elapsed, ok, native, native_ok)
         } else {
             let (native, native_ok) = timed_native(item)?;
-            let (elapsed, ok) = timed_checked(store, item)?;
+            let (elapsed, ok) = timed_checked(store, item, access)?;
             (elapsed, ok, native, native_ok)
         };
         checked_ns.push(checked_elapsed);
@@ -547,9 +581,10 @@ fn workload_report(
     warmup: usize,
     seed: u64,
 ) -> TrialResult<Value> {
-    let warmup_mismatches = run_warmup(store, &item, warmup)?;
+    let access = trial_access(store)?;
+    let warmup_mismatches = run_warmup(store, &item, &access, warmup)?;
     let (mut checked_samples, mut native_samples, timed_mismatches) =
-        run_timed(store, &item, iterations)?;
+        run_timed(store, &item, &access, iterations)?;
     let mismatches = Mismatches {
         warmup: warmup_mismatches,
         timed: timed_mismatches,
@@ -592,7 +627,7 @@ fn execute(args: Args) -> TrialResult<Value> {
         .ok_or("trial root is unavailable")?;
     fs::create_dir_all(root)?;
     let root = fs::canonicalize(root)?;
-    let store = ArtifactStore::open(&root)?;
+    let store = open_trial_store(&root)?;
     let mut reports = Vec::with_capacity(WORKLOADS.len());
     for spec in WORKLOADS {
         let item = prepare_workload(&store, &root, spec, args.seed)?;
@@ -612,7 +647,7 @@ fn execute(args: Args) -> TrialResult<Value> {
         "warmup_iterations_per_path_per_workload": args.warmup,
         "timing_order": "alternating_checked_first_and_native_first",
         "timing_scope": {
-            "checked": "ArtifactStore::get validates the checked immutable rkyv index, reads the bounded object, and recomputes its BLAKE3 digest",
+            "checked": "ArtifactStore::get_scoped validates the checked immutable rkyv index, reads the bounded object, and recomputes its BLAKE3 digest",
             "native": "std::fs::read loads the same object file without index or content-integrity validation",
         },
         "timing_limits": [

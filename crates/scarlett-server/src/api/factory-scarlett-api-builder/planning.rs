@@ -1,7 +1,10 @@
 use super::super::{
+    factory_scarlett_api_stored_extra::save_workflow_definition_if_unchanged,
     factory_scarlett_api_workflows::dynamic::Services,
-    factory_workflow_dynamic_invoke as invoke, factory_workflow_live_catalog as catalog,
+    factory_workflow_dynamic_invoke as invoke,
+    factory_workflow_live_catalog as catalog,
 };
+use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -25,6 +28,7 @@ const SCARLETT_WORKFLOW_CONTRACT: &str = concat!(
     "A persisted Scarlett workflow is a JSON-safe definition with id, inputSchema, outputSchema, and an ordered graph. ",
     "Executable graph entries are agent, tool, mapping, nested workflow, parallel, conditional, loop, foreach, sleep, and sleepUntil. Classifier entries are not executable by Scarlett's native workflow runtime. ",
     "Agent steps consume an object with a string prompt; resource references require registered agent, tool, or workflow IDs and their real schemas. ",
+    "A sleep entry has the form {\"type\":\"sleep\",\"id\":\"pause\",\"duration\":1000}; duration is a non-negative number of milliseconds and the step returns its input unchanged. A sleepUntil entry has the form {\"type\":\"sleepUntil\",\"id\":\"wake\",\"date\":\"2030-01-01T00:00:00.000Z\"}; date is an RFC3339 timestamp and the step returns its input unchanged. ",
     "Mappings are top-level and declarative; conditional and loop predicates use the declarative predicate format. ",
     "Adjacent step schemas must compose, and the final step output must satisfy outputSchema. ",
     "Project files and package metadata are not proof that a runtime resource is registered. ",
@@ -101,18 +105,21 @@ impl Checkpoint {
         }
     }
     pub(super) fn validate(&self, data: &Value) -> bool {
+        if validate_plan(&self.plan).is_err() {
+            return false;
+        }
         if !self.needs_answers() {
             return data["approved"].is_boolean();
         }
         data["answers"].as_object().is_some_and(|answers| {
-            answers.len() <= MAX_QUESTIONS
-                && self.plan.questions.iter().all(|q| {
-                    answers
-                        .get(&q.id)
-                        .and_then(Value::as_str)
-                        .is_some_and(|s| !s.trim().is_empty())
-                })
-        })
+                answers.len() <= MAX_QUESTIONS
+                    && self.plan.questions.iter().all(|q| {
+                        answers
+                            .get(&q.id)
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.trim().is_empty())
+                    })
+            })
     }
     pub(super) fn payload(&self) -> Value {
         let plan = &self.plan;
@@ -133,6 +140,10 @@ pub(super) enum RuntimeError {
     InvalidInput(&'static str),
     #[error("workflow-builder checkpoint is invalid")]
     InvalidCheckpoint,
+    #[error("workflow-builder plan is empty")]
+    EmptyPlan,
+    #[error("workflow-builder model returned invalid plan field {0}")]
+    InvalidPlan(String),
     #[error("workflow-builder model operation failed: {0}")]
     Model(String),
     #[error("workflow-builder persistence failed: {0}")]
@@ -251,15 +262,10 @@ impl Engine<'_> {
             project_text(&project)?,
             existing.as_ref().unwrap_or(&Value::Null)
         );
-        let plan: Plan = serde_json::from_value(
+        let plan = parse_plan(
             self.generate("planning-iteration", prompt, plan_schema())
                 .await?,
-        )
-        .map_err(|_| RuntimeError::InvalidCheckpoint)?;
-        validate_plan(&plan)?;
-        if !plan.plan_complete && plan.questions.is_empty() {
-            return Err(RuntimeError::InvalidCheckpoint);
-        }
+        )?;
         Ok(Transition::Suspended(Checkpoint {
             input,
             project,
@@ -298,10 +304,7 @@ impl Engine<'_> {
         let mut definition = self
             .generate("task-execution", prompt, definition_schema())
             .await?;
-        validate_definition(&definition)?;
-        if input["workflowName"].is_string() && definition["id"] != input["workflowName"] {
-            return Err(RuntimeError::InvalidDefinition("workflow id changed"));
-        }
+        canonicalize_definition_id(&mut definition, input["workflowName"].as_str())?;
         if let Some(previous) = &existing {
             for field in [
                 "metadata",
@@ -319,40 +322,27 @@ impl Engine<'_> {
         let id = definition["id"]
             .as_str()
             .ok_or(RuntimeError::InvalidDefinition("id"))?;
-        if self.existing(id).await? != existing {
+        let (status, result) = save_workflow_definition_if_unchanged(
+            &self.services.storage.pool,
+            &definition,
+            existing.as_ref(),
+        )
+        .await;
+        if status == StatusCode::CONFLICT {
             return Err(RuntimeError::InvalidDefinition(
                 "workflow changed since planning",
             ));
         }
-        let result = invoke::invoke_tool(
-            self.services.storage,
-            "save-workflow",
-            &definition,
-            self.services.headers,
-        )
-        .await
-        .map_err(|e| RuntimeError::Store(e.to_string()))?;
+        if !status.is_success() {
+            return Err(RuntimeError::Store(result.to_string()));
+        }
         if result["ok"] != true || result["id"] != id {
             return Err(RuntimeError::Store(
                 "save-workflow did not confirm the definition".into(),
             ));
         }
-        let saved = self
-            .existing(id)
-            .await?
-            .ok_or_else(|| RuntimeError::Store("saved workflow missing".into()))?;
-        for (key, value) in definition
-            .as_object()
-            .ok_or(RuntimeError::InvalidDefinition("root"))?
-        {
-            if saved.get(key) != Some(value) {
-                return Err(RuntimeError::Store(format!(
-                    "saved workflow differs at {key}"
-                )));
-            }
-        }
         Ok(Transition::Completed(
-            json!({"success":true,"action":input["action"],"workflowName":id,"workflowId":id,"discovery":project,"research":research,"planning":plan,"execution":{"success":true,"filesModified":[],"validationResults":{"passed":true,"errors":[],"warnings":[]},"message":"Saved and verified the workflow definition"},"message":format!("Saved workflow {id}")}),
+            json!({"success":true,"action":input["action"],"workflowName":id,"workflowId":id,"discovery":project,"research":research,"planning":plan,"execution":{"success":true,"filesModified":[],"validationResults":{"passed":true,"errors":[],"warnings":[]},"message":"Validated and saved the workflow definition"},"message":format!("Saved workflow {id}")}),
         ))
     }
 }
@@ -549,12 +539,64 @@ fn validate_research(value: &Value) -> Result<(), RuntimeError> {
     Ok(())
 }
 
+fn parse_plan(value: Value) -> Result<Plan, RuntimeError> {
+    let Value::Object(mut object) = value else {
+        return Err(RuntimeError::InvalidPlan("root must be an object".to_owned()));
+    };
+    let tasks = serde_json::from_value(
+        object
+            .remove("tasks")
+            .ok_or_else(|| RuntimeError::InvalidPlan("missing tasks".to_owned()))?,
+    )
+    .map_err(|error| RuntimeError::InvalidPlan(format!("tasks: {error}")))?;
+    let questions = serde_json::from_value(
+        object
+            .remove("questions")
+            .ok_or_else(|| RuntimeError::InvalidPlan("missing questions".to_owned()))?,
+    )
+    .map_err(|error| RuntimeError::InvalidPlan(format!("questions: {error}")))?;
+    let reasoning = object
+        .remove("reasoning")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or_else(|| RuntimeError::InvalidPlan("reasoning must be a string".to_owned()))?;
+    let plan_complete = object
+        .remove("planComplete")
+        .and_then(|value| value.as_bool())
+        .ok_or_else(|| RuntimeError::InvalidPlan("planComplete must be a boolean".to_owned()))?;
+    let message = object
+        .remove("message")
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .ok_or_else(|| RuntimeError::InvalidPlan("message must be a string".to_owned()))?;
+    let plan = Plan {
+        tasks,
+        questions,
+        reasoning,
+        plan_complete,
+        message,
+    };
+    validate_plan(&plan)?;
+    Ok(plan)
+}
+
 fn validate_plan(plan: &Plan) -> Result<(), RuntimeError> {
-    if plan.tasks.is_empty()
-        || plan.tasks.len() > MAX_PLAN_TASKS
-        || plan.questions.len() > MAX_QUESTIONS
-    {
-        return Err(RuntimeError::InvalidCheckpoint);
+    if plan.tasks.len() > MAX_PLAN_TASKS {
+        return Err(RuntimeError::InvalidPlan("tasks exceeds the maximum count".to_owned()));
+    }
+    if plan.questions.len() > MAX_QUESTIONS {
+        return Err(RuntimeError::InvalidPlan("questions exceeds the maximum count".to_owned()));
+    }
+    let asks_valid_question = plan.questions.iter().any(|question| {
+        !question.id.trim().is_empty()
+            && !question.question.trim().is_empty()
+            && matches!(question.kind.as_str(), "choice" | "text" | "boolean")
+    });
+    if plan.tasks.is_empty() && (plan.plan_complete || !asks_valid_question) {
+        return Err(RuntimeError::EmptyPlan);
+    }
+    if !plan.plan_complete && plan.questions.is_empty() {
+        return Err(RuntimeError::InvalidPlan(
+            "questions are required for an incomplete plan".to_owned(),
+        ));
     }
     if plan.tasks.iter().any(|task| {
         task.id.is_empty()
@@ -562,16 +604,37 @@ fn validate_plan(plan: &Plan) -> Result<(), RuntimeError> {
             || task.content.is_empty()
             || !matches!(task.priority.as_str(), "high" | "medium" | "low")
     }) {
-        return Err(RuntimeError::InvalidCheckpoint);
+        return Err(RuntimeError::InvalidPlan(
+            "tasks contains an invalid item".to_owned(),
+        ));
     }
     if plan.questions.iter().any(|question| {
         question.id.is_empty()
             || question.question.is_empty()
             || !matches!(question.kind.as_str(), "choice" | "text" | "boolean")
+    }) || plan.questions.iter().enumerate().any(|(index, question)| {
+        plan.questions[..index]
+            .iter()
+            .any(|previous| previous.id == question.id)
     }) {
-        return Err(RuntimeError::InvalidCheckpoint);
+        return Err(RuntimeError::InvalidPlan(
+            "questions contains an invalid item".to_owned(),
+        ));
     }
     Ok(())
+}
+
+fn canonicalize_definition_id(
+    definition: &mut Value,
+    workflow_name: Option<&str>,
+) -> Result<(), RuntimeError> {
+    if let Some(workflow_name) = workflow_name {
+        let object = definition
+            .as_object_mut()
+            .ok_or(RuntimeError::InvalidDefinition("root"))?;
+        object.insert("id".to_owned(), Value::String(workflow_name.to_owned()));
+    }
+    validate_definition(definition)
 }
 
 fn validate_definition(definition: &Value) -> Result<(), RuntimeError> {
@@ -646,6 +709,141 @@ fn research_schema() -> Value {
 }
 fn plan_schema() -> Value {
     json!({"type":"object","properties":{"tasks":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"content":{"type":"string"},"priority":{"type":"string","enum":["high","medium","low"]},"dependencies":{"type":"array","items":{"type":"string"}},"notes":{"type":"string"}},"required":["id","content","priority","dependencies","notes"]}},"questions":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"question":{"type":"string"},"type":{"type":"string","enum":["choice","text","boolean"]},"options":{"type":"array","items":{"type":"string"}},"context":{"type":"string"}},"required":["id","question","type"]}},"reasoning":{"type":"string"},"planComplete":{"type":"boolean"},"message":{"type":"string"}},"required":["tasks","questions","reasoning","planComplete","message"]})
+}
+#[cfg(test)]
+mod tests {
+    use super::{Checkpoint, ProjectDiscovery, RuntimeError, canonicalize_definition_id, parse_plan};
+    use serde_json::{Value, json};
+
+    fn plan(questions: Value, plan_complete: bool) -> Value {
+        json!({
+            "tasks": [],
+            "questions": questions,
+            "reasoning": "The duration is not known",
+            "planComplete": plan_complete,
+            "message": "Please provide a duration"
+        })
+    }
+
+    #[test]
+    fn empty_task_plan_with_question_builds_a_clarification_checkpoint() {
+        let captured = json!({
+            "tasks": [],
+            "questions": [{
+                "id": "q-duration",
+                "question": "What duration should the single sleep step use? Please give both a value and an explicit unit (for example \"5 seconds\" or \"250 milliseconds\"), or supply an absolute point in time if you would prefer a sleepUntil entry instead of sleep.",
+                "type": "text",
+                "context": "The request states the duration is intentionally unspecified and is a material missing requirement."
+            }],
+            "reasoning": "The missing duration must be clarified before planning.",
+            "planComplete": false,
+            "message": "What duration should the sleep step use?"
+        });
+        let parsed = parse_plan(captured).expect("model clarification plan");
+        let checkpoint = Checkpoint {
+            input: json!({}),
+            project: ProjectDiscovery {
+                workflows: Vec::new(),
+                has_scarlett_index: false,
+                has_package_json: false,
+                dependencies: serde_json::Map::new(),
+            },
+            research: json!({}),
+            plan: parsed,
+            existing: None,
+        };
+
+        assert_eq!(checkpoint.label(), "planning-clarification");
+        assert_eq!(checkpoint.payload()["questions"][0]["id"], "q-duration");
+        assert_eq!(checkpoint.payload()["currentPlan"]["tasks"], json!([]));
+        assert!(checkpoint.validate(&json!({"answers":{"q-duration":"5 seconds"}})));
+        assert!(!checkpoint.validate(&json!({"answers":{"q-duration":"  "}})));
+    }
+
+    #[test]
+    fn empty_completed_task_plan_returns_empty_plan_error() {
+        let error = parse_plan(plan(json!([]), true)).expect_err("empty completed plan");
+        assert!(matches!(error, RuntimeError::EmptyPlan));
+    }
+
+    #[test]
+    fn empty_task_plan_without_valid_question_returns_empty_plan_error() {
+        let error = parse_plan(json!({
+            "tasks": [],
+            "questions": [{"id":"duration","question":"  ","type":"text"}],
+            "reasoning": "none",
+            "planComplete": false,
+            "message": "continue"
+        }))
+        .expect_err("incomplete empty plan without a valid question");
+        assert!(matches!(error, RuntimeError::EmptyPlan));
+    }
+
+    #[test]
+    fn duplicate_question_ids_are_rejected() {
+        let error = parse_plan(json!({
+            "tasks": [{
+                "id": "task",
+                "content": "Implement the workflow",
+                "priority": "high",
+                "dependencies": [],
+                "notes": "Single task"
+            }],
+            "questions": [
+                {"id": "duration", "question": "How long?", "type": "text"},
+                {"id": "duration", "question": "Which unit?", "type": "choice", "options": ["seconds", "minutes"]}
+            ],
+            "reasoning": "Clarify units",
+            "planComplete": false,
+            "message": "Clarification needed"
+        }))
+        .expect_err("duplicate question IDs");
+        assert!(matches!(error, RuntimeError::InvalidPlan(_)));
+    }
+
+    #[test]
+    fn malformed_model_plan_names_the_invalid_field() {
+        let error = parse_plan(json!({
+            "tasks": [],
+            "questions": [],
+            "reasoning": "none",
+            "planComplete": false
+        }))
+        .expect_err("missing message");
+        assert!(matches!(error, RuntimeError::InvalidPlan(message) if message.contains("message")));
+    }
+
+    #[test]
+    fn approved_workflow_name_replaces_generated_definition_id() {
+        let mut definition = json!({
+            "id":"model-generated-id",
+            "inputSchema":{},
+            "outputSchema":{},
+            "graph":[{"type":"step","step":{"id":"execute","component":"PROCESSOR","canSuspend":false}}]
+        });
+        let graph = definition["graph"].clone();
+
+        canonicalize_definition_id(&mut definition, Some("approved-name"))
+            .expect("valid approved workflow definition");
+
+        assert_eq!(definition["id"], "approved-name");
+        assert_eq!(definition["graph"], graph);
+    }
+
+    #[test]
+    fn canonical_workflow_name_does_not_skip_definition_validation() {
+        let mut definition = json!({
+            "id":"model-generated-id",
+            "inputSchema":{},
+            "outputSchema":{},
+            "graph":[]
+        });
+
+        assert!(matches!(
+            canonicalize_definition_id(&mut definition, Some("approved-name")),
+            Err(RuntimeError::InvalidDefinition("workflow definition fields"))
+        ));
+    }
 }
 fn definition_schema() -> Value {
     json!({"type":"object","properties":{"id":{"type":"string"},"description":{"type":"string"},"inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"graph":{"type":"array","items":{"type":"object"}}},"required":["id","inputSchema","outputSchema","graph"]})

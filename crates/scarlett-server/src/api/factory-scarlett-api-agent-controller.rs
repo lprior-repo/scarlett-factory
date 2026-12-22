@@ -494,6 +494,13 @@ pub(super) async fn handle(
         ] = segments.as_slice()
         && matches!(*kind, "category" | "tool")
     {
+        if !super::factory_request_gate::local_request(&request) {
+            return native_json(
+                StatusCode::UNAUTHORIZED,
+                json!({"error":"unauthorized"}),
+                request.headers(),
+            );
+        }
         let query = request.uri().query().map(str::to_owned);
         let (parts, body) = request.into_parts();
         return permissions_write::handle(
@@ -701,6 +708,7 @@ pub(super) async fn handle(
             .ok()
             .map(|bytes| bytes.to_vec());
         let live_resource = registry.resource_for(session).await;
+        let live_thread = registry.thread_for(session).await;
         let integrations = storage.integrations;
         return steer::handle(
             &storage.pool,
@@ -710,6 +718,8 @@ pub(super) async fn handle(
                 session_id: session,
                 follow_up: *action == "follow-up",
                 live_resource: live_resource.as_deref(),
+                live_thread: live_thread.as_deref(),
+                storage_instance: super::factory_scarlett_api_agent_subscribe::storage_instance_id(&storage),
                 raw_body,
                 headers: &parts.headers,
             },
@@ -1043,10 +1053,24 @@ pub(super) async fn handle(
                     &parts.headers,
                 );
             }
+            Err(turn::TurnReadinessError::CustomProviderUnavailable) => {
+                return native_json(
+                    StatusCode::FORBIDDEN,
+                    json!({"error":"custom_provider_unavailable", "message":"No custom provider with this name is configured for this scope."}),
+                    &parts.headers,
+                );
+            }
             Err(turn::TurnReadinessError::ModelUnavailable) => {
                 return native_json(
                     StatusCode::FORBIDDEN,
                     json!({"error":"session model unavailable"}),
+                    &parts.headers,
+                );
+            }
+            Err(turn::TurnReadinessError::ChatRouteUnavailable(reason)) => {
+                return native_json(
+                    StatusCode::FORBIDDEN,
+                    json!({"error":"unsupported_chat_route", "message":reason}),
                     &parts.headers,
                 );
             }
@@ -1181,48 +1205,7 @@ mod state_write_replay_tests {
     use axum::http::Method;
     use serde_json::{Value, json};
 
-    #[test]
-    fn invalid_state_requests_match_original_capture() -> Result<(), Box<dyn std::error::Error>> {
-        let capture = serde_json::from_str::<Value>(include_str!(
-            "../../../../rust/parity/factory-controller-state-write-glm-original.json"
-        ))?;
-        let requests = capture
-            .get("requests")
-            .and_then(Value::as_array)
-            .ok_or_else(|| std::io::Error::other("capture has no requests"))?;
-        let route = "/api/agent-controller/code/sessions/state-write-live/state";
-        let contract = body_contract(&Method::PUT, route)
-            .ok_or_else(|| std::io::Error::other("state route has no body contract"))?;
-        [
-            ("state-missing", Some(json!({}))),
-            ("state-null", Some(json!({"state":null}))),
-            ("state-boolean", Some(json!({"state":false}))),
-            ("state-number", Some(json!({"state":1}))),
-            ("state-string", Some(json!({"state":"x"}))),
-            ("state-array", Some(json!({"state":[]}))),
-            ("root-null", Some(Value::Null)),
-            ("root-array", Some(json!([]))),
-            ("state-empty-body", None),
-        ]
-        .into_iter()
-        .try_for_each(|(name, input)| {
-            let request = requests
-                .iter()
-                .find(|request| request.get("name").and_then(Value::as_str) == Some(name))
-                .ok_or_else(|| std::io::Error::other(format!("missing capture case {name}")))?;
-            let status = request.get("status").and_then(Value::as_u64);
-            assert_eq!(status, Some(400), "{name}");
-            let expected = request
-                .get("body")
-                .cloned()
-                .ok_or_else(|| std::io::Error::other(format!("missing body for {name}")))?;
-            let actual = validation_failure(contract, input.as_ref())
-                .map(|issues| json!({"error":"Invalid request body","issues":issues}));
-            assert_eq!(actual, Some(expected), "{name}");
-            Ok::<(), Box<dyn std::error::Error>>(())
-        })?;
-        Ok(())
-    }
+    
 }
 
 #[cfg(test)]

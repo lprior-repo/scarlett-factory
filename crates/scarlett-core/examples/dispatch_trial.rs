@@ -60,6 +60,7 @@ use scarlett_core::contracts::factory_dispatch_policy::{
     decision_lane, settle,
 };
 use scarlett_core::contracts::factory_dispatch_settle::{AttemptError, Settled, settle_attempt};
+use scarlett_core::contracts::factory_dispatch_shadow::{Input as ShadowInput, compare as compare_shadow_scheduler};
 use scarlett_core::contracts::factory_dispatch_wake::{DispatchLoop, WakeAction};
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -333,6 +334,8 @@ fn run_tier(agents: usize, seed: u64) -> Value {
     let mut lane_mismatches = 0u64;
     let mut stage_lane_mismatches = 0u64;
     let mut settle_mismatches = 0u64;
+    let mut shadow_scheduler_samples = 0u64;
+    let mut shadow_scheduler_mismatches = 0u64;
 
     let mut iter_ns: Vec<u64> = Vec::with_capacity(BATCHES_PER_TIER * 160);
     let mut waits_ms: Vec<u64> = Vec::with_capacity(BATCHES_PER_TIER * BATCH_COMMANDS);
@@ -393,9 +396,15 @@ fn run_tier(agents: usize, seed: u64) -> Value {
 
             let mut worked = false;
             let mut submitted_any = false;
-            let t0 = Instant::now();
 
             // --- measured scheduler iteration ---
+            let shadow_input = ShadowInput {
+                slots: cycle.slots(),
+                limits,
+                queued: std::array::from_fn(|si| stage_len[si].saturating_sub(stage_head[si])),
+            };
+            let shadow_comparison = compare_shadow_scheduler(shadow_input);
+            let t0 = Instant::now();
             let plan = cycle.plan();
             if !plan_checked {
                 // Cross-check plan() against request() once per batch.
@@ -412,6 +421,7 @@ fn run_tier(agents: usize, seed: u64) -> Value {
                 plan_checked = true;
             }
 
+            let mut actual_stage_grants = [0usize; 4];
             for &stage in STAGES.iter() {
                 let si = stage_idx(stage);
                 let pending = stage_len[si].saturating_sub(stage_head[si]);
@@ -435,6 +445,7 @@ fn run_tier(agents: usize, seed: u64) -> Value {
                     continue;
                 }
                 let batch = cycle.record_batch(request, claimed);
+                actual_stage_grants[si] = batch.len();
                 debug_assert_eq!(batch.len(), claimed);
                 for slot in batch.iter() {
                     let k = stage_queue[si][stage_head[si]] as usize;
@@ -463,6 +474,7 @@ fn run_tier(agents: usize, seed: u64) -> Value {
                     peak[2] = slots.bookkeeping;
                 }
             }
+            let slots_after_claims = cycle.slots();
 
             // Settle every command whose virtual deadline has passed.
             let mut i = 0;
@@ -587,6 +599,13 @@ fn run_tier(agents: usize, seed: u64) -> Value {
             }
 
             let dt_ns = t0.elapsed().as_nanos() as u64;
+            shadow_scheduler_samples += 1;
+            if !shadow_comparison.matches()
+                || shadow_comparison.production.grants_by_stage != actual_stage_grants
+                || shadow_comparison.production.slots_after != slots_after_claims
+            {
+                shadow_scheduler_mismatches += 1;
+            }
             if worked {
                 worked_iterations += 1;
                 if worked_iterations > WARMUP_ITERATIONS {
@@ -742,10 +761,12 @@ fn run_tier(agents: usize, seed: u64) -> Value {
     );
     assert_eq!(batch_ms.len(), BATCHES_PER_TIER);
     assert!(!iter_ns.is_empty());
-    assert_eq!(
-        settle_replays, settle_calls,
-        "every settlement event must replay exactly once"
+    assert_eq!(settle_replays, settle_calls, "every settlement event must replay exactly once");
+    assert!(
+        shadow_scheduler_samples >= BATCHES_PER_TIER as u64,
+        "shadow scheduler must compare every batch pass"
     );
+    assert_eq!(shadow_scheduler_mismatches, 0, "shadow scheduler must match production decisions");
     assert_eq!(
         lane_mismatches, 0,
         "decision_lane recomputation must match the routed lane"
@@ -833,6 +854,11 @@ fn run_tier(agents: usize, seed: u64) -> Value {
         "individual_command_op_ns": stats(&ops_sorted),
         "individual_batch_sum_ns": stats(&ind_batch_sorted),
         "batch_over_individual_permille": stats(&ratio_sorted),
+        "shadow_scheduler_comparison": {
+            "samples": shadow_scheduler_samples,
+            "mismatches": shadow_scheduler_mismatches,
+            "matches": shadow_scheduler_mismatches == 0,
+        },
         "decision_equivalence": {
             "lane_recompute_mismatches": lane_mismatches,
             "stage_lane_mismatches": stage_lane_mismatches,
@@ -867,6 +893,8 @@ fn main() {
         "batch_wall_clock_comparison": {
             "method": "Per batch: wall-clock of the whole 64-command scheduler loop (batch_wall_ns) versus the sum of standalone per-command pure-core operations over the same recorded inputs (individual_command_op_ns / individual_batch_sum_ns); batch_over_individual_permille = batch_wall * 1000 / individual_batch_sum.",
             "decision_equivalence_asserted": "Per settlement event: decision_lane recomputed from recorded provenance equals the routed lane; Stage::decision_lane agrees with the lane (PendingStarts is an Automated sub-stage); settle_attempt/settle replayed on recorded inputs equals the batch-path result. Any mismatch aborts the run.",
+            "shadow_scheduler_asserted": "At every scheduler pass, an independent pure shadow policy receives the exact in-use slots, limits and queued counts from the production loop before claims; per-stage grants and resulting slots are compared. No database, lease, dispatch, persistence or external mutation is reachable from the shadow path.",
+            "shadow_scheduler_comparison_timing": "shadow work is outside dispatch_iteration_ns but included in batch_wall_ns; batch wall-clock therefore includes pure shadow-analysis overhead and is not a production dispatch cost measurement.",
             "boundaries": [
                 "Individual operations run each command through a fresh idle Cycle with a single-command grant: no slot contention, no queueing, no wake coalescing. The batch pass includes all of those plus virtual-clock advancement and settlement-branch glue, so the permille ratio is not a clean speedup claim.",
                 "batch_wall_ns includes per-batch command generation, state reset, driver submission loop and clock advancement; individual_command_op_ns includes fresh Cycle construction and regex redaction inside settle_attempt for failure draws.",

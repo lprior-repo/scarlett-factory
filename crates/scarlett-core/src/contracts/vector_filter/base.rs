@@ -1,5 +1,7 @@
 use serde_json::{Map, Value, map};
 
+pub(crate) use crate::contracts::js_json::array_index;
+
 pub const DEFAULT_OPERATORS: &[&str] = &[
     "$and",
     "$or",
@@ -26,17 +28,6 @@ fn logical(key: &str, extra: &[&str]) -> bool {
 
 fn operator(key: &str) -> bool {
     key.starts_with('$')
-}
-
-pub(crate) fn array_index(key: &str) -> Option<u32> {
-    let bytes = key.as_bytes();
-    if bytes.is_empty() || (bytes.len() > 1 && bytes.first() == Some(&b'0')) {
-        return None;
-    }
-    if !bytes.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    key.parse().ok().filter(|index| *index != u32::MAX)
 }
 
 pub(crate) struct ObjectFields<'a> {

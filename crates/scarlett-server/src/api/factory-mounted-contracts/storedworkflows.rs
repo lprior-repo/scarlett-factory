@@ -9,6 +9,96 @@ async fn mounted_stored_workflow_crud_round_trips_and_filters_definitions() -> T
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"workflows": [], "total": 0}));
 
+    let invalid_graph_id = "mounted-empty-graph-workflow";
+    let (status, invalid_graph) = send(
+        &router,
+        Method::POST,
+        "/api/stored/workflows",
+        Some(json!({
+            "id": invalid_graph_id,
+            "inputSchema": {"type": "object"},
+            "outputSchema": {"type": "object"},
+            "graph": []
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid_graph}");
+    assert_eq!(invalid_graph["error"], "Invalid request body");
+    let invalid_graph_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM scarlett_workflow_definitions WHERE id=$1)",
+    )
+    .bind(invalid_graph_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert!(!invalid_graph_exists);
+
+    let invalid_bodies = [
+        (
+            "mounted-unknown-field-workflow",
+            json!({
+                "id": "mounted-unknown-field-workflow",
+                "inputSchema": {"type": "object"},
+                "outputSchema": {"type": "object"},
+                "graph": [{"type": "sleep", "id": "pause", "duration": 1}],
+                "unexpected": true
+            }),
+        ),
+        (
+            "mounted-invalid-type-workflow",
+            json!({
+                "id": "mounted-invalid-type-workflow",
+                "inputSchema": {"type": "object"},
+                "outputSchema": {"type": "object"},
+                "graph": [{"type": "sleep", "id": "pause", "duration": 1}],
+                "metadata": []
+            }),
+        ),
+    ];
+    for (id, invalid) in invalid_bodies {
+        let (status, body) = send(
+            &router,
+            Method::POST,
+            "/api/stored/workflows",
+            Some(invalid),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM scarlett_workflow_definitions WHERE id=$1)",
+        )
+        .bind(id)
+        .fetch_one(&fx.pool)
+        .await?;
+        assert!(!exists);
+    }
+
+    let (status, invalid_dependency) = send(
+        &router,
+        Method::POST,
+        "/api/stored/workflows",
+        Some(json!({
+            "id": "mounted-invalid-bundle",
+            "inputSchema": {},
+            "outputSchema": {},
+            "graph": [{"type": "sleep", "id": "pause", "duration": 1}],
+            "dependencies": [{
+                "id": "mounted-invalid-helper",
+                "inputSchema": {},
+                "outputSchema": {},
+                "graph": [{"type": "sleep", "id": "pause", "duration": 1}],
+                "metadata": []
+            }]
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid_dependency}");
+    let invalid_bundle_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM scarlett_workflow_definitions WHERE id IN ('mounted-invalid-bundle', 'mounted-invalid-helper')",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(invalid_bundle_count, 0);
+
     let original = json!({
         "id": "mounted-crud-workflow",
         "description": "Initial stored workflow",
@@ -24,7 +114,7 @@ async fn mounted_stored_workflow_crud_round_trips_and_filters_definitions() -> T
         Some(original),
     )
     .await?;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, json!({"ok": true, "id": "mounted-crud-workflow"}));
 
     let (status, detail) = send(
@@ -111,7 +201,21 @@ async fn mounted_stored_workflow_crud_round_trips_and_filters_definitions() -> T
     .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"ok": true, "id": "mounted-crud-workflow"}));
-
+    let (status, invalid_update) = send(
+        &router,
+        Method::POST,
+        "/api/stored/workflows",
+        Some(json!({
+            "id": "mounted-crud-workflow",
+            "description": "must not persist",
+            "inputSchema": {"type": "object"},
+            "outputSchema": {"type": "object"},
+            "graph": [{"type": "sleep", "id": "pause", "duration": 1}],
+            "unexpected": true
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid_update}");
     let (status, detail) = send(
         &router,
         Method::GET,

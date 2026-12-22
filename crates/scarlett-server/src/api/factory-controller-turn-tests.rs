@@ -300,6 +300,108 @@ async fn later_provider_calls_fail_closed_when_route_authority_changes() -> Resu
 }
 
 #[tokio::test]
+async fn unsupported_inherited_and_direct_custom_models_are_refused_before_provider_effects()
+-> Result<(), Box<dyn std::error::Error>> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
+    crate::units::factory_custom_provider_readiness::ensure_schema(&storage.pool).await?;
+
+    let provider_id = "unsupported-turn-provider";
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/v1", listener.local_addr()?);
+    let provider_effects = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&provider_effects);
+    let provider_router = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move || {
+            let observed = Arc::clone(&observed);
+            async move {
+                observed.fetch_add(1, Ordering::SeqCst);
+                axum::http::StatusCode::OK
+            }
+        }),
+    );
+    let provider_task = tokio::spawn(async move { axum::serve(listener, provider_router).await });
+    let encrypted_key = storage.sandbox_env_key.encrypt(&"unsupported-turn-private-key")?;
+    sqlx::query(
+        "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, auth_scheme, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', $2, $2, $3, $4, NULL, 'bearer', $5::jsonb, now(), now())",
+    )
+    .bind("00000000-0000-4000-8000-000000000093")
+    .bind(provider_id)
+    .bind(&endpoint)
+    .bind(encrypted_key)
+    .bind(json!(["supported-model"]))
+    .execute(&storage.pool)
+    .await?;
+
+    const PROJECT: &str = "00000000-0000-4000-8000-000000000094";
+    let session = PROJECT;
+    ensure_thread(&storage.pool, session, PROJECT, "").await?;
+    let inherited_packs = json!([{"id":"unsupported-inherited-pack","name":"Unsupported inherited","models":[{"modelId":"opencode/o4-mini","thinkingLevel":"low"}]}]);
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, default_model_id, model_packs, default_model_pack_id, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Unsupported turn fixture', 'factory', $2, $3::jsonb, 'unsupported-inherited-pack', now(), now())",
+    )
+    .bind(PROJECT)
+    .bind("opencode/o4-mini")
+    .bind(inherited_packs)
+    .execute(&storage.pool)
+    .await?;
+
+    let registry = registry();
+    let runtime = fixture_runtime(&storage, false);
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata - 'factoryModelSelection' - 'factoryModelPacks' - 'currentModelId' WHERE id=$1"#)
+        .bind(session)
+        .execute(&storage.pool)
+        .await?;
+    let inherited = runtime
+        .start(&registry, &storage, session, None, None, "unsupported-inherited", "hello")
+        .await;
+    assert!(matches!(
+        inherited,
+        Err(TurnStartError::ChatRouteUnavailable(reason))
+            if reason == crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON
+    ));
+    assert!(runtime.live_runs.active_thread_ids().is_empty());
+    let inherited_current: Option<String> = sqlx::query_scalar(
+        r#"SELECT metadata->>'currentModelId' FROM scarlett_threads WHERE id=$1"#,
+    )
+    .bind(session)
+    .fetch_one(&storage.pool)
+    .await?;
+    assert_eq!(inherited_current, None);
+    assert_eq!(provider_effects.load(Ordering::SeqCst), 0);
+
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata || $2::jsonb WHERE id=$1"#)
+        .bind(session)
+        .bind(json!({
+            "currentModelId":"missing-turn-provider/not-configured",
+            "factoryModelSelection":{"kind":"model"}
+        }))
+        .execute(&storage.pool)
+        .await?;
+    assert!(matches!(
+        runtime
+            .start(&registry, &storage, session, None, None, "unsupported-direct", "hello")
+            .await,
+        Err(TurnStartError::CustomProviderUnavailable)
+    ));
+    assert!(runtime.live_runs.active_thread_ids().is_empty());
+    let direct_current: String = sqlx::query_scalar(
+        r#"SELECT metadata->>'currentModelId' FROM scarlett_threads WHERE id=$1"#,
+    )
+    .bind(session)
+    .fetch_one(&storage.pool)
+    .await?;
+    assert_eq!(direct_current, "missing-turn-provider/not-configured");
+    assert_eq!(provider_effects.load(Ordering::SeqCst), 0);
+    provider_task.abort();
+    let _ = provider_task.await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn explicitly_retired_gateway_selection_is_unavailable_before_provider_effects()
 -> Result<(), Box<dyn std::error::Error>> {
     let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
@@ -341,6 +443,18 @@ fn unavailable_scoped_model_is_denied_without_becoming_a_storage_failure() {
     assert_eq!(
         readiness_error(TurnStartError::ModelUnavailable),
         TurnReadinessError::ModelUnavailable
+    );
+}
+
+#[test]
+fn unavailable_chat_route_keeps_its_user_actionable_reason() {
+    assert_eq!(
+        readiness_error(TurnStartError::ChatRouteUnavailable(
+            crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON,
+        )),
+        TurnReadinessError::ChatRouteUnavailable(
+            crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON,
+        )
     );
 }
 
@@ -669,6 +783,143 @@ async fn commit_after_timeout_still_notifies_the_feed_without_publishing_late_fr
 }
 
 #[test]
+fn observed_provider_usage_sums_once_and_preserves_prior_session_usage() {
+    let mut meter = TurnMeter::default();
+    let sample = CompletedUsage {
+        provider: Some(Arc::from("auto")),
+        model: Some("reported-model".to_owned()),
+        provider_reported_cost: None,
+        started_at: SystemTime::UNIX_EPOCH,
+        ended_at: SystemTime::UNIX_EPOCH,
+        usage: Usage::new()
+            .input_tokens(11)
+            .output_tokens(3)
+            .total_tokens(14)
+            .cached_input_tokens(5)
+            .cache_creation_input_tokens(2),
+    };
+    meter.record_completion(sample.clone());
+    meter.record_completion(sample);
+    assert_eq!(
+        meter.token_usage(),
+        Some(json!({
+            "promptTokens":22,
+            "completionTokens":6,
+            "totalTokens":28,
+            "cachedInputTokens":10,
+            "cacheCreationInputTokens":4
+        }))
+    );
+    assert_eq!(
+        TurnMeter::add_persisted_usage(
+            &json!({"promptTokens":22,"completionTokens":6,"totalTokens":28,"cachedInputTokens":10,"cacheCreationInputTokens":4}),
+            &json!({"promptTokens":7,"totalTokens":8,"legacy":true}),
+        ),
+        Some(json!({
+            "promptTokens":29,
+            "completionTokens":6,
+            "totalTokens":36,
+            "cachedInputTokens":10,
+            "cacheCreationInputTokens":4,
+            "legacy":true
+        }))
+    );
+    assert_eq!(
+        TurnMeter::add_persisted_usage(
+            &json!({"promptTokens":22,"completionTokens":6,"totalTokens":28,"cachedInputTokens":10,"cacheCreationInputTokens":4}),
+            &json!({"promptTokens":7}),
+        ),
+        Some(json!({
+            "promptTokens":29,
+            "completionTokens":6,
+            "totalTokens":28,
+            "cachedInputTokens":10,
+            "cacheCreationInputTokens":4
+        }))
+    );
+}
+
+#[tokio::test]
+async fn observed_controller_usage_persists_and_reloads_without_fabrication()
+-> Result<(), Box<dyn std::error::Error>> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    let thread = "reported-usage-thread";
+    ensure_thread(&storage.pool, thread, "local", "").await?;
+    let mut meter = TurnMeter::default();
+    meter.record_completion(CompletedUsage {
+        provider: Some(Arc::from("auto")),
+        model: Some("reported-model".to_owned()),
+        provider_reported_cost: None,
+        started_at: SystemTime::UNIX_EPOCH,
+        ended_at: SystemTime::UNIX_EPOCH,
+        usage: Usage::new()
+            .input_tokens(11)
+            .output_tokens(3)
+            .total_tokens(14),
+    });
+    super::persist_token_usage(
+        &storage.pool,
+        "local",
+        thread,
+        &meter.token_usage().ok_or("missing provider usage")?,
+    )
+        .await
+        .map_err(std::io::Error::other)?;
+    let metadata = sqlx::query_scalar::<_, Option<Value>>(
+        r#"SELECT metadata FROM scarlett_threads WHERE id=$1 AND "resourceId"=$2"#,
+    )
+    .bind(thread)
+    .bind("local")
+    .fetch_one(&storage.pool)
+    .await?;
+    let saved_metadata = metadata.as_ref().ok_or("thread metadata was null")?;
+    let snapshot = super::super::stream::Snapshot::new(Some(saved_metadata));
+    let usage = &saved_metadata["tokenUsage"];
+    assert_eq!(usage, &json!({"promptTokens":11,"completionTokens":3,"totalTokens":14}));
+    let frame = match snapshot.full() {
+        scarlett_runtime::stream::session_sse::SseMessage::Raw(frame) => frame,
+        _ => return Err(std::io::Error::other("snapshot was not a raw SSE frame").into()),
+    };
+    let replay: Value = serde_json::from_str(
+        frame.as_str().strip_prefix("data: ")
+            .ok_or("snapshot missing SSE data prefix")?.trim(),
+    )?;
+    assert_eq!(
+        replay["displayState"]["tokenUsage"],
+        json!({
+            "promptTokens":11,
+            "completionTokens":3,
+            "totalTokens":14,
+            "cachedInputTokens":0,
+            "cacheCreationInputTokens":0
+        })
+    );
+    assert!(TurnMeter::default().token_usage().is_none());
+    Ok(())
+}
+
+#[test]
+fn unreported_provider_usage_is_not_fabricated_or_counted_twice() {
+    let mut meter = TurnMeter::default();
+    meter.add(&json!({"total_tokens":14}));
+    assert_eq!(meter.token_usage(), None);
+    let sample = CompletedUsage {
+        provider: Some(Arc::from("auto")),
+        model: Some("reported-model".to_owned()),
+        provider_reported_cost: None,
+        started_at: SystemTime::UNIX_EPOCH,
+        ended_at: SystemTime::UNIX_EPOCH,
+        usage: Usage::new().input_tokens(11).output_tokens(3),
+    };
+    meter.record_completion(sample);
+    assert_eq!(
+        meter.token_usage(),
+        Some(json!({"promptTokens":11,"completionTokens":3}))
+    );
+}
+#[test]
 fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
     let mut meter = TurnMeter::default();
     let first = CompletedUsage {
@@ -858,6 +1109,34 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
     );
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let provider_url = format!("http://{}/v1", listener.local_addr()?);
+    let funding_policy = fixture_root.join("funding-policy.json");
+    std::fs::write(
+        &funding_policy,
+        serde_json::to_vec(&json!({
+            "entries": [{
+                "logicalTurnId": format!("factory-kickoff:{ROLE_PENDING}"),
+                "providerFundingScope": "resumed-role-fixture",
+                "provider": ROLE_PROVIDER_ID,
+                "model": "alpha",
+                "credentialScope": "system",
+                "owner": "local",
+                "endpoint": provider_url,
+                "orgId": "local",
+                "projectId": ROLE_PROJECT,
+                "workItemId": ROLE_CARD,
+                "limitMicrousd": 5_000_000,
+                "perCallMaxMicrousd": 1_000_000,
+                "retryPolicy": {
+                    "generationCap": 3,
+                    "reservationMicrousd": 2_000_000,
+                    "retryDelayMs": 1_500
+                }
+            }]
+        }))?,
+    )?;
+    let funding_policy_path = funding_policy
+        .to_str()
+        .ok_or("funding policy path is not UTF-8")?;
     let server = tokio::spawn(async move { axum::serve(listener, provider).await });
     let test_name = std::thread::current()
         .name()
@@ -876,6 +1155,7 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
         .env(RESUMED_ROLE_CHILD, "yes")
         .env(RESUMED_ROLE_DB, database.url())
         .env(RESUMED_ROLE_PROVIDER, provider_url)
+        .env("SCARLETT_FUNDING_POLICY", funding_policy_path)
         .env("SCARLETT_TURN_PROVIDER_URL", "http://127.0.0.1:9/v1")
         .env("SCARLETT_TURN_PROVIDER_KEY", "controller-role-key")
         .env("SCARLETT_TURN_MODEL", "openai/controller-role-default")
@@ -1109,8 +1389,8 @@ async fn resumed_role_child() -> RoleTestResult {
     .await?;
     sqlx::query(
         "INSERT INTO factory_pending_starts \
-         (id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at) \
-         VALUES ($1::uuid, 'local', $2::uuid, $3::uuid, 'role-fixture', 'Continue the plan', 'leased', 1, 1, now(), $4, 'infinity', now(), now())",
+         (id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at, work_item_generation) \
+         VALUES ($1::uuid, 'local', $2::uuid, $3::uuid, 'role-fixture', 'Continue the plan', 'leased', 1, 1, now(), $4, 'infinity', now(), now(), 1)",
     )
     .bind(ROLE_PENDING)
     .bind(ROLE_PROJECT)

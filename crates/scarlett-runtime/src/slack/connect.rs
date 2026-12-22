@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value, json};
 
@@ -141,7 +142,7 @@ pub struct SlackConnect<'a> {
     tokens: &'a dyn TokenEndpoint,
     projects: Option<&'a dyn ProjectDirectory>,
     oidc: Option<OidcConfig>,
-    consumed_nonces: HashMap<String, f64>,
+    consumed_nonces: Arc<Mutex<HashMap<String, f64>>>,
 }
 
 impl<'a> SlackConnect<'a> {
@@ -160,7 +161,27 @@ impl<'a> SlackConnect<'a> {
             tokens,
             projects,
             oidc,
-            consumed_nonces: HashMap::new(),
+            consumed_nonces: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub fn new_with_shared_nonces(
+        auth: &'a dyn RequestAuth,
+        accounts: &'a dyn AccountLinkStore,
+        signer: Option<&'a dyn TenantStateSigner>,
+        tokens: &'a dyn TokenEndpoint,
+        projects: Option<&'a dyn ProjectDirectory>,
+        oidc: Option<OidcConfig>,
+        consumed_nonces: Arc<Mutex<HashMap<String, f64>>>,
+    ) -> Self {
+        Self {
+            auth,
+            accounts,
+            signer,
+            tokens,
+            projects,
+            oidc,
+            consumed_nonces,
         }
     }
 
@@ -254,7 +275,14 @@ impl<'a> SlackConnect<'a> {
         let (Some(state), Some(code)) = (verified, code) else {
             return Ok(error);
         };
-        if !consume_nonce(&mut self.consumed_nonces, &state.nonce, now_ms) {
+        let nonce_consumed = {
+            let mut consumed_nonces = self
+                .consumed_nonces
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            consume_nonce(&mut consumed_nonces, &state.nonce, now_ms)
+        };
+        if !nonce_consumed {
             return Ok(error);
         }
         let Some(claims) = self.exchange_id_token_claims(oidc, code, now_ms) else {

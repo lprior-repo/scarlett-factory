@@ -1,4 +1,4 @@
-use super::{Cursor, IDLE_LIMIT, WORKFLOW, status};
+use super::{Cursor, IDLE_LIMIT, Journal, MAX_EVENTS, WORKFLOW, status};
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::json;
 use sqlx::PgPool;
@@ -35,6 +35,10 @@ async fn create_schema(pool: &PgPool, snapshot_type: &str) -> TestResult {
             workflow_name text NOT NULL,
             run_id text NOT NULL,
             snapshot {snapshot_type} NOT NULL,
+            "resourceId" text,
+            "createdAt" timestamptz NOT NULL DEFAULT now(),
+            "updatedAt" timestamptz NOT NULL DEFAULT now(),
+            "updatedAtZ" timestamptz NOT NULL DEFAULT now(),
             PRIMARY KEY (workflow_name, run_id)
         );
         CREATE TABLE public.scarlett_workflow_run_entries (
@@ -59,22 +63,26 @@ async fn seed_run(pool: &PgPool, snapshot_type: &str, run_id: &str, state: &str)
         "status": state,
         "count": i32::from(state == "running")
     });
-    let insert = r#"INSERT INTO public.scarlett_workflow_snapshot
-        (workflow_name,run_id,snapshot) VALUES ($1,$2,$3)"#;
     if snapshot_type == "text" {
-        sqlx::query(insert)
-            .bind(WORKFLOW)
-            .bind(run_id)
-            .bind(snapshot.to_string())
-            .execute(pool)
-            .await?;
+        sqlx::query(
+            r#"INSERT INTO public.scarlett_workflow_snapshot
+            (workflow_name,run_id,snapshot) VALUES ($1,$2,$3::text)"#,
+        )
+        .bind(WORKFLOW)
+        .bind(run_id)
+        .bind(snapshot.to_string())
+        .execute(pool)
+        .await?;
     } else {
-        sqlx::query(insert)
-            .bind(WORKFLOW)
-            .bind(run_id)
-            .bind(sqlx::types::Json(snapshot))
-            .execute(pool)
-            .await?;
+        sqlx::query(
+            r#"INSERT INTO public.scarlett_workflow_snapshot
+            (workflow_name,run_id,snapshot) VALUES ($1,$2,$3::jsonb)"#,
+        )
+        .bind(WORKFLOW)
+        .bind(run_id)
+        .bind(sqlx::types::Json(snapshot))
+        .execute(pool)
+        .await?;
     }
     Ok(())
 }
@@ -89,6 +97,64 @@ async fn seed_event(pool: &PgPool, run_id: &str) -> TestResult {
     .bind(sqlx::types::Json(json!({"type":"test-event"})))
     .execute(pool)
     .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn overflow_persists_prefix_and_replay_reports_failure() -> TestResult {
+    let (_db, pool) = fixture().await?;
+    create_schema(&pool, "jsonb").await?;
+    seed_run(&pool, "jsonb", "overflow", "suspended").await?;
+    sqlx::query(
+        "UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(jsonb_set(jsonb_set(snapshot,'{count}',to_jsonb($2::int)),'{bytes}','0'::jsonb),'{threadId}','null'::jsonb) WHERE workflow_name=$1 AND run_id=$3",
+    )
+    .bind(WORKFLOW)
+    .bind(MAX_EVENTS - 1)
+    .bind("overflow")
+    .execute(&pool)
+    .await?;
+    let mut journal = Journal::open(
+        true,
+        &pool,
+        AGENT,
+        "overflow",
+        OWNER,
+        None,
+        &Default::default(),
+    )
+    .await
+    .map_err(|_| "could not resume journal")?;
+    let mut chunk = String::from(
+        "data: {\"type\":\"first\"}\n\ndata: {\"type\":\"second\"}\n\n",
+    );
+    assert!(journal.append(&mut chunk, "running").await.is_err());
+    assert!(chunk.contains("first"));
+    assert!(!chunk.contains("second"));
+    assert_eq!(status(&pool, AGENT, "overflow", OWNER).await?, Some(false));
+    let (count, truncated): (i32, bool) = sqlx::query_as(
+        "SELECT (snapshot->>'count')::int, snapshot->>'replayTruncated'='true' FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2",
+    )
+    .bind(WORKFLOW)
+    .bind("overflow")
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(count, MAX_EVENTS);
+    assert!(truncated);
+    let mut cursor = Cursor {
+        pool: pool.clone(),
+        run_id: "overflow".to_owned(),
+        owner: OWNER.to_owned(),
+        agent_id: AGENT.to_owned(),
+        offset: MAX_EVENTS - 1,
+        idle: Instant::now() + Duration::from_secs(1),
+        truncation_reported: false,
+    };
+    let first = cursor.next().await?.ok_or("missing accepted event")?;
+    assert!(first.contains("\"type\":\"first\""));
+    assert!(first.contains("\"index\":65535"));
+    let terminal = cursor.next().await?.ok_or("missing replay truncation event")?;
+    assert!(terminal.contains("Agent event journal limit exceeded"));
+    assert_eq!(cursor.next().await?, None);
     Ok(())
 }
 
@@ -112,12 +178,35 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
             status(&pool, AGENT, "running", "another-owner").await?,
             None
         );
+        let mut foreign_owner = Cursor {
+            pool: pool.clone(),
+            run_id: "running".to_owned(),
+            owner: "another-owner".to_owned(),
+            agent_id: AGENT.to_owned(),
+            offset: 0,
+            idle: Instant::now() + Duration::from_secs(1),
+            truncation_reported: false,
+        };
+        assert!(matches!(foreign_owner.next().await, Err(sqlx::Error::RowNotFound)));
+        let mut foreign_agent = Cursor {
+            pool: pool.clone(),
+            run_id: "running".to_owned(),
+            owner: OWNER.to_owned(),
+            agent_id: "another-agent".to_owned(),
+            offset: 0,
+            idle: Instant::now() + Duration::from_secs(1),
+            truncation_reported: false,
+        };
+        assert!(matches!(foreign_agent.next().await, Err(sqlx::Error::RowNotFound)));
 
         let mut running = Cursor {
             pool: pool.clone(),
             run_id: "running".to_owned(),
+            owner: OWNER.to_owned(),
+            agent_id: AGENT.to_owned(),
             offset: 0,
             idle: Instant::now() + IDLE_LIMIT,
+            truncation_reported: false,
         };
         assert_eq!(
             running.next().await?,
@@ -127,8 +216,11 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
         let mut finished = Cursor {
             pool: pool.clone(),
             run_id: "finished".to_owned(),
+            owner: OWNER.to_owned(),
+            agent_id: AGENT.to_owned(),
             offset: 0,
             idle: Instant::now() + Duration::from_secs(1),
+            truncation_reported: false,
         };
         assert_eq!(finished.next().await?, None);
     }

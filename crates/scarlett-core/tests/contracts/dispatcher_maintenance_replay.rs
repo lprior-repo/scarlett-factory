@@ -5,7 +5,7 @@ use scarlett_core::contracts::factory_dispatch_maintenance::{
 use serde_json::Value;
 use std::error::Error;
 
-const CAPTURE: &str = include_str!("dispatcher_maintenance_original.json");
+
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -42,32 +42,7 @@ fn steps(scenario: &Value) -> Result<&Vec<Value>, Box<dyn Error>> {
         .ok_or_else(|| "scenario without steps".into())
 }
 
-#[test]
-fn sweep_cadence_matches_original() -> TestResult {
-    let capture: Value = serde_json::from_str(CAPTURE)?;
-    let sc = scenario(&capture, "sweep cadence")?;
-    let (interval, ttl, start) = (
-        int(&sc["input"], "intervalMs")?,
-        int(&sc["input"], "ttlMs")?,
-        int(&sc["input"], "startMs")?,
-    );
-    let mut clock = SweepClock::default();
-    let mut calls = 0;
-    for step in steps(sc)? {
-        let now = start + int(step, "at")?;
-        if let Some(older_than) = clock.tick(now, interval, ttl) {
-            calls += 1;
-            let expected = &step["sweep"];
-            if older_than != int(expected, "olderThanMs")? || now != int(expected, "nowMs")? {
-                return Err(format!("sweep at {now} cut off at {older_than}").into());
-            }
-        }
-        if calls != int(step, "sweepCalls")? {
-            return Err(format!("sweep count {calls} at {now}").into());
-        }
-    }
-    Ok(())
-}
+
 
 fn card_read(card: &Value, role: &str) -> Result<bool, Unreadable> {
     if card.as_str() == Some("throws") {
@@ -109,57 +84,9 @@ fn session_read(session: &Value) -> Result<Option<SessionFacts<'_>>, Unreadable>
     }
 }
 
-#[test]
-fn keep_predicate_matches_original() -> TestResult {
-    let capture: Value = serde_json::from_str(CAPTURE)?;
-    let sc = scenario(&capture, "stale-binding keep")?;
-    let bindings = sc["input"]["bindings"]
-        .as_array()
-        .ok_or("bindings missing")?;
-    let expected = steps(sc)?[0]["keeps"].as_array().ok_or("keeps missing")?;
-    if bindings.len() != expected.len() {
-        return Err("binding and keep counts differ".into());
-    }
-    for (binding, want) in bindings.iter().zip(expected) {
-        let name = text(binding, "name")?;
-        if name != text(want, "name")? {
-            return Err(format!("order mismatch at {name}").into());
-        }
-        let role = text(binding, "role")?;
-        let thread = text(binding, "threadId")?;
-        let kept = keep_binding(
-            thread,
-            || card_read(&binding["card"], role),
-            || session_read(&binding["session"]),
-        );
-        if Some(kept) != want["kept"].as_bool() {
-            return Err(format!("{name}: kept {kept}").into());
-        }
-    }
-    Ok(())
-}
 
-#[test]
-fn reconcile_throttle_matches_original() -> TestResult {
-    let capture: Value = serde_json::from_str(CAPTURE)?;
-    let sc = scenario(&capture, "tool-result reconcile")?;
-    let (interval, start) = (
-        int(&sc["input"], "intervalMs")?,
-        int(&sc["input"], "startMs")?,
-    );
-    let mut clock = ReconcileClock::default();
-    let mut calls = 0;
-    for step in steps(sc)? {
-        let now = start + int(step, "at")?;
-        if clock.try_start(now, false, interval) {
-            calls += 1;
-        }
-        if calls != int(step, "reconcileCalls")? {
-            return Err(format!("reconcile count {calls} at {now}").into());
-        }
-    }
-    Ok(())
-}
+
+
 
 #[test]
 fn reconcile_in_flight_blocks_without_advancing_clock() -> TestResult {

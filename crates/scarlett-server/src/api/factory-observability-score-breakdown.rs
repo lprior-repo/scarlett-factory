@@ -21,7 +21,7 @@ use super::observability_score_filters::{
 pub mod date;
 
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
-static ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+static ADMISSION: &tokio::sync::Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
 // PostgreSQL rejects a float cast when a nonzero JSON number rounds to zero.
 // Match JS underflow, and omit overflow without losing the other groups.
 const MEASURE: &str = "CASE WHEN jsonb_typeof(payload->'score') = 'number' THEN
@@ -44,21 +44,21 @@ pub(super) async fn handle(
     query: Option<&str>,
     body: Option<Value>,
     local: bool,
-) -> Result<(StatusCode, Vec<u8>), AggregateError> {
+) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Vec<u8>)>, AggregateError> {
     let Some(Value::Object(root)) = body else {
         let (status, value) = root_issue(super::factory_js_text::json_type(body.as_ref()));
-        return Ok(respond(status, value));
+        return Ok(super::observability_analytics::AdmissionReply::Complete(respond(status, value)));
     };
     let mut request = match validate_body(&root) {
         Ok(request) => request,
-        Err((status, value)) => return Ok(respond(status, value)),
+        Err((status, value)) => return Ok(super::observability_analytics::AdmissionReply::Complete(respond(status, value))),
     };
     apply_query_fallbacks(&mut request, query);
     if !local {
-        return Ok(respond(
+        return Ok(super::observability_analytics::AdmissionReply::Complete(respond(
             StatusCode::NOT_IMPLEMENTED,
             json!({"error": DOMAIN_UNAVAILABLE}),
-        ));
+        )));
     }
     let resolved = match super::observability_feedback_breakdown::resolve_group_by(
         &request.group_by,
@@ -66,24 +66,24 @@ pub(super) async fn handle(
     ) {
         Ok(resolved) => resolved,
         Err(message) => {
-            return Ok(respond(
+            return Ok(super::observability_analytics::AdmissionReply::Complete(respond(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error": message}),
-            ));
+            )));
         }
     };
-    let Ok(_permit) = ADMISSION.try_acquire() else {
-        return Ok(respond(
+    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
+        return Ok(super::observability_analytics::AdmissionReply::Busy(respond(
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"error":"Score breakdown is busy"}),
-        ));
+        )));
     };
-    let outcome = tokio::time::timeout(QUERY_DEADLINE, breakdown(pool, &request, &resolved))
+    let outcome = tokio::time::timeout_at(deadline, breakdown(pool, &request, &resolved))
         .await
         .map_err(|_| AggregateError::Deadline("score breakdown"))??;
     match outcome {
-        FetchOutcome::Early(response) => Ok(response),
-        FetchOutcome::Rows(rows) => encode_groups(rows, &resolved),
+        FetchOutcome::Early(response) => Ok(super::observability_analytics::AdmissionReply::Complete(response)),
+        FetchOutcome::Rows(rows) => encode_groups(rows, &resolved).map(super::observability_analytics::AdmissionReply::Complete),
     }
 }
 

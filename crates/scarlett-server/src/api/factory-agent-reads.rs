@@ -61,6 +61,13 @@ pub(super) fn goal_response(goal: Option<Value>) -> Value {
     let Some(Value::Object(mut fields)) = goal else {
         return json!({});
     };
+    fields.retain(|field, _| {
+        matches!(
+            field.as_str(),
+            "id" | "objective" | "status" | "runsUsed" | "maxRuns" | "judgeModelId"
+                | "startedAt" | "updatedAt" | "pausedReason"
+        )
+    });
     // The native registry has no per-agent override for the run budget.
     if fields.get("maxRuns").is_none_or(Value::is_null) {
         fields.insert(
@@ -696,14 +703,14 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         seed_goal(
             &pool,
             "thread-exact",
-            json!({"goal": "Ship parity", "maxRuns": 7}),
+            json!({"objective": "Ship parity", "maxRuns": 7}),
         )
         .await?;
         seed_thread(&pool, "thread-default-budget", "local").await?;
         seed_goal(
             &pool,
             "thread-default-budget",
-            json!({"goal": "No explicit budget"}),
+            json!({"objective": "No explicit budget"}),
         )
         .await?;
         seed_thread(&pool, "thread-no-goal", "local").await?;
@@ -714,14 +721,14 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         )
         .await?;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, json!({"goal": {"goal": "Ship parity", "maxRuns": 7}}));
+        assert_eq!(body, json!({"goal": {"objective": "Ship parity", "maxRuns": 7}}));
 
         let (_, body) = get_json(
             &router,
             "/api/agents/code-agent/threads/thread-default-budget/objective",
         )
         .await?;
-        assert_eq!(body["goal"]["goal"], json!("No explicit budget"));
+        assert_eq!(body["goal"]["objective"], json!("No explicit budget"));
         assert_eq!(
             body["goal"]["maxRuns"],
             scarlett_core::contracts::goal::DEFAULT_GOAL_MAX_RUNS

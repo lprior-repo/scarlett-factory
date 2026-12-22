@@ -10,7 +10,7 @@ pub(super) async fn backlog(
     target_work_id: &str,
 ) -> Result<Vec<WorkItem>, FleetError> {
     let rows = sqlx::query(&format!(
-        "WITH target AS (SELECT work_id,owner_id,repo_id,role,model_tier,resource_builds,resource_gpu_slots,resource_memory_bytes::text AS resource_memory_bytes,resource_disk_bytes::text AS resource_disk_bytes,first_seen_ms,work_state FROM {table} WHERE work_id=$2 AND expires_at_ms >= $1), others AS (SELECT work_id,owner_id,repo_id,role,model_tier,resource_builds,resource_gpu_slots,resource_memory_bytes::text AS resource_memory_bytes,resource_disk_bytes::text AS resource_disk_bytes,first_seen_ms,work_state FROM {table} WHERE work_id<>$2 AND expires_at_ms >= $1 ORDER BY first_seen_ms,role,repo_id,work_id LIMIT 255) SELECT * FROM target UNION ALL SELECT * FROM others ORDER BY first_seen_ms,role,repo_id,work_id"
+        "WITH target AS (SELECT work_id,owner_id,repo_id,role,model_tier,resource_builds,resource_gpu_slots,resource_memory_bytes::text AS resource_memory_bytes,resource_disk_bytes::text AS resource_disk_bytes,first_seen_ms,work_state FROM {table} WHERE work_id=$2 AND expires_at_ms > $1), others AS (SELECT work_id,owner_id,repo_id,role,model_tier,resource_builds,resource_gpu_slots,resource_memory_bytes::text AS resource_memory_bytes,resource_disk_bytes::text AS resource_disk_bytes,first_seen_ms,work_state FROM {table} WHERE work_id<>$2 AND expires_at_ms > $1 ORDER BY first_seen_ms,role,repo_id,work_id LIMIT 255) SELECT * FROM target UNION ALL SELECT * FROM others ORDER BY first_seen_ms,role,repo_id,work_id"
     ))
     .bind(now)
     .bind(target_work_id)
@@ -36,24 +36,26 @@ pub(super) async fn position(
     tx: &mut Transaction<'_, Postgres>,
     table: &str,
     work_id: &str,
-    first_seen_ms: i64,
+    now: i64,
 ) -> Result<AdmissionQueuePosition, FleetError> {
-    let ahead: i64 = sqlx::query_scalar(&format!(
-        "SELECT COUNT(*) FROM {table} WHERE first_seen_ms<=$1 AND work_id<>$2"
+    let row = sqlx::query(&format!(
+        "WITH target AS (SELECT work_id,first_seen_ms,last_seen_ms,role,repo_id FROM {table} WHERE work_id=$2) \
+         SELECT target.first_seen_ms,target.last_seen_ms, \
+                (SELECT COUNT(*) FROM {table} AS queued \
+                 WHERE queued.expires_at_ms>$1 AND queued.work_id<>target.work_id \
+                   AND target.first_seen_ms IS NOT NULL \
+                   AND (queued.first_seen_ms,queued.role,queued.repo_id,queued.work_id) \
+                       < (target.first_seen_ms,target.role,target.repo_id,target.work_id)) AS ahead \
+         FROM target"
     ))
-    .bind(first_seen_ms)
+    .bind(now)
     .bind(work_id)
     .fetch_one(&mut **tx)
     .await?;
-    let last_seen_ms: i64 = sqlx::query_scalar(&format!(
-        "SELECT last_seen_ms FROM {table} WHERE work_id=$1"
-    ))
-    .bind(work_id)
-    .fetch_one(&mut **tx)
-    .await?;
+    let ahead: i64 = row.try_get("ahead")?;
     Ok(AdmissionQueuePosition {
-        first_seen_ms,
-        last_seen_ms,
+        first_seen_ms: row.try_get("first_seen_ms")?,
+        last_seen_ms: row.try_get("last_seen_ms")?,
         position: u64::try_from(ahead)
             .map_err(|_| FleetError::InvalidState)?
             .checked_add(1)

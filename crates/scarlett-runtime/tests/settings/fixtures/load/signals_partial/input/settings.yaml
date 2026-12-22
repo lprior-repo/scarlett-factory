@@ -1,0 +1,3 @@
+{
+  "raw": "{\n  \"signals\": {\n    \"githubPollIntervalMs\": 5000\n  },\n  \"preferences\": {\n    \"previewLines\": 4\n  }\n}"
+}

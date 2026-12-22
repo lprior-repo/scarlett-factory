@@ -235,6 +235,8 @@ const ROUTES: &[Route] = &[
     Route { method: "GET", path: "/api/workspaces/:workspaceId/skills/search" },
     Route { method: "GET", path: "/auth/github/callback" },
     Route { method: "GET", path: "/auth/github/connect" },
+    Route { method: "GET", path: "/auth/gitlab/callback" },
+    Route { method: "GET", path: "/auth/gitlab/connect" },
     Route { method: "GET", path: "/auth/me" },
     Route { method: "GET", path: "/browser/:agentId/stream" },
     Route { method: "GET", path: "/health" },

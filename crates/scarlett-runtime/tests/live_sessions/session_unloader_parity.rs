@@ -1,7 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
-use std::path::PathBuf;
 use std::pin::{Pin, pin};
 use std::sync::{Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
@@ -18,10 +17,9 @@ const IDLE_MS: f64 = 1000.0;
 const SWEEP_INTERVAL_MS: f64 = 60.0;
 
 fn load() -> Result<Value, Box<dyn Error>> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/live_sessions/parity")
-        .join("session_unloader.json");
-    Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/live_sessions/parity/session_unloader.yaml");
+    Ok(crate::fixture_yaml::read(path)?)
 }
 
 fn str_field<'a>(value: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {

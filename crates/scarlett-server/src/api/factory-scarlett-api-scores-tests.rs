@@ -391,12 +391,21 @@ async fn compare_preserves_pairwise_scorer_sets_and_excludes_foreign_scores()
         .execute(&pool)
         .await?;
     sqlx::query(
-        r#"CREATE TABLE scarlett_experiments (id TEXT PRIMARY KEY,"datasetVersion" INTEGER)"#,
+        r#"CREATE TABLE scarlett_experiments (
+            id TEXT PRIMARY KEY,
+            "datasetId" TEXT NOT NULL REFERENCES scarlett_datasets(id),
+            "datasetVersion" INTEGER
+        )"#,
     )
     .execute(&pool)
     .await?;
     sqlx::query(r#"CREATE TABLE scarlett_experiment_results ("experimentId" TEXT,"itemId" TEXT,input JSONB,output JSONB,"groundTruth" JSONB,"startedAt" TIMESTAMP,id TEXT,attempt INTEGER)"#).execute(&pool).await?;
-    sqlx::query(r#"INSERT INTO scarlett_experiments (id,"datasetVersion") VALUES ('exp-local',1),('exp-other',1),('exp-third',1)"#).execute(&pool).await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_experiments (id,"datasetId","datasetVersion") VALUES
+            ('exp-local','ds-1',1),('exp-other','ds-1',1),('exp-third','ds-1',1)"#,
+    )
+    .execute(&pool)
+    .await?;
     sqlx::query(r#"INSERT INTO scarlett_experiment_results ("experimentId","itemId",input,output,"groundTruth","startedAt",id) VALUES ('exp-local','item-1','{}','{}',NULL,now(),'res-1'),('exp-other','item-1','{}','{}',NULL,now(),'res-2'),('exp-third','item-1','{}','{}',NULL,now(),'res-3')"#).execute(&pool).await?;
     // Score entity IDs align with the result item IDs so the compare projection can resolve them.
     sqlx::query(r#"INSERT INTO scarlett_scorers ("id","runId","userId","organizationId","scorerId","entityId",score,"createdAt") VALUES
@@ -875,6 +884,32 @@ async fn pagination_decodes_and_validates_before_entity_lookup() -> Result<(), B
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(issue_fields(&body).contains(&"page".to_string()), "{body}");
+
+    let (status, body) = send(
+        &router,
+        Method::GET,
+        "/api/scores/entity/BOGUS/code-agent",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["issues"],
+        json!([{
+            "field": "entityType",
+            "message": "Invalid option: expected one of AGENT|WORKFLOW|TRAJECTORY|STEP|SCORER|PROCESSOR|EXTERNAL|CUSTOM|agent_run|scorer_run|classifier_evaluation|scorer_step|generic|model_generation|model_step|model_inference|model_chunk|mcp_tool_call|mcp_server_request|processor_run|tool_call|client_tool_call|provider_tool_call|workflow_run|workflow_step|workflow_conditional|workflow_conditional_eval|workflow_parallel|workflow_loop|workflow_sleep|workflow_wait_event|memory_operation|workspace_action|rag_ingestion|rag_embedding|rag_vector_operation|rag_action|graph_action|mapping|skill_resolution|skill_action"
+        }])
+    );
+
+    let (status, body) = send(
+        &router,
+        Method::GET,
+        "/api/scores/entity/CUSTOM/custom-id",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["pagination"]["total"], json!(0), "{body}");
     Ok(())
 }
 

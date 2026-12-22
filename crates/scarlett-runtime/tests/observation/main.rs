@@ -1,14 +1,7 @@
 mod compose;
-mod observe_activation_replay;
 mod observe_commit;
 mod observe_index;
-mod observer_attachments;
 mod observer_datetime;
-mod observer_format;
-mod om_buffering_replay;
 mod om_features;
 mod persist;
-mod persist_thread_tag;
-mod process_zone_env;
 mod process_zone_vectors;
-mod thread_section;

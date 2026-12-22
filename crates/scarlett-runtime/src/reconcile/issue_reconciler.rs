@@ -200,7 +200,7 @@ where
         let all = match self.cards.cards(&scope).await {
             Ok(all) => all,
             Err(error) => {
-                summary.failed += 1;
+                increment_count(&mut summary.failed, "failed")?;
                 summary.errors.push(ReconcileError {
                     project_id: project.id.clone(),
                     work_item_id: None,
@@ -213,11 +213,11 @@ where
         if items.is_empty() {
             return Ok(());
         }
-        summary.projects += 1;
+        increment_count(&mut summary.projects, "projects")?;
         for card in items {
-            summary.checked += 1;
+            increment_count(&mut summary.checked, "checked")?;
             if let Err(error) = self.reconcile_card(project, card, summary).await {
-                summary.failed += 1;
+                increment_count(&mut summary.failed, "failed")?;
                 summary.errors.push(ReconcileError {
                     project_id: project.id.clone(),
                     work_item_id: Some(card.id.clone()),
@@ -267,7 +267,7 @@ where
             .get(EXTERNAL_SOURCE_MISSING_KEY)
             .and_then(Value::as_str);
         if self.missed_recently(missing_text) {
-            summary.missing += 1;
+            increment_count(&mut summary.missing, "missing")?;
             return Ok(());
         }
         let Some(resolved) = self.resolve_dispatch(project, card).await? else {
@@ -295,7 +295,7 @@ where
         let Some(missing_time) = missing_text.and_then(parse_iso_ms) else {
             return false;
         };
-        (0..MISSING_RECHECK_MS).contains(&(self.clock.now_ms() - missing_time))
+        missing_recheck_due(self.clock.now_ms(), missing_time)
     }
 
     async fn resolve_dispatch(
@@ -356,9 +356,9 @@ where
             };
             let patch = write_patch(stored, closed, had_missing);
             self.write(project, card, patch).await?;
-            summary.updated += 1;
+            increment_count(&mut summary.updated, "updated")?;
         }
-        summary.closed += 1;
+        increment_count(&mut summary.closed, "closed")?;
         Ok(())
     }
 
@@ -381,7 +381,7 @@ where
         };
         let patch = write_patch(stored, metadata, had_missing);
         self.write(project, card, patch).await?;
-        summary.updated += 1;
+        increment_count(&mut summary.updated, "updated")?;
         Ok(())
     }
 
@@ -409,7 +409,7 @@ where
             Some(Value::String(stamp)),
         )]);
         self.write(project, card, patch).await?;
-        summary.missing += 1;
+        increment_count(&mut summary.missing, "missing")?;
         Ok(())
     }
 
@@ -423,6 +423,19 @@ where
             .sync_card(&project.org_id, &card.id, DISPATCHER_USER_ID, patch)
             .await
     }
+}
+
+fn increment_count(count: &mut usize, label: &str) -> Result<(), String> {
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| format!("reconcile {label} count overflow"))?;
+    Ok(())
+}
+
+fn missing_recheck_due(now_ms: i64, missing_ms: i64) -> bool {
+    now_ms
+        .checked_sub(missing_ms)
+        .is_some_and(|elapsed| (0..MISSING_RECHECK_MS).contains(&elapsed))
 }
 
 fn card_metadata(card: &Card) -> Map<String, Value> {
@@ -459,7 +472,7 @@ fn metadata_matches(current: &Map<String, Value>, desired: &Map<String, Value>) 
 fn same_value(left: Option<&Value>, right: &Value) -> bool {
     match right {
         Value::Array(items) => match left {
-            Some(Value::Array(lefts)) => string_multiset(lefts) == string_multiset(items),
+            Some(Value::Array(lefts)) => array_values_match(lefts, items),
             _ => items.is_empty(),
         },
         Value::Object(right_map) => match left {
@@ -480,8 +493,68 @@ fn same_value(left: Option<&Value>, right: &Value) -> bool {
     }
 }
 
+fn array_values_match(left: &[Value], right: &[Value]) -> bool {
+    if left.len() != right.len() || string_multiset(left) != string_multiset(right) {
+        return false;
+    }
+    left.iter().filter(|value| !value.is_string())
+        .zip(right.iter().filter(|value| !value.is_string()))
+        .all(|(left, right)| same_value(Some(left), right))
+}
+
 fn string_multiset(values: &[Value]) -> Vec<&str> {
     let mut strings: Vec<&str> = values.iter().filter_map(Value::as_str).collect();
     strings.sort_unstable();
     strings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MISSING_RECHECK_MS, array_values_match, missing_recheck_due};
+    use serde_json::json;
+
+    #[test]
+    fn array_comparison_preserves_nonstring_entries_and_unordered_strings() {
+        assert!(array_values_match(
+            &[json!("b"), json!(7), json!("a"), json!({"id": 1})],
+            &[json!(7), json!("a"), json!({"id": 1}), json!("b")],
+        ));
+        assert!(!array_values_match(
+            &[json!(7), json!({"id": 1})],
+            &[json!({"id": 1}), json!(7)],
+        ));
+        assert!(!array_values_match(&[json!("tag")], &[json!("tag"), json!(7)]));
+        assert!(!array_values_match(&[json!(7)], &[json!(8)]));
+        assert!(!array_values_match(
+            &[json!(7), json!({"id": 1})],
+            &[json!("other"), json!(7), json!({"id": 1})],
+        ));
+        assert!(!array_values_match(
+            &[json!(7), json!({"id": 1})],
+            &[json!({"id": 2}), json!(7)],
+        ));
+        assert!(!array_values_match(&[json!(7), json!(7)], &[json!(7)]));
+        assert!(!array_values_match(
+            &[json!(7), json!(8)],
+            &[json!(8), json!(7)],
+        ));
+        assert!(!array_values_match(&[json!({"id": 1})], &[json!({"id": 2})]));
+    }
+
+    #[test]
+    fn reconcile_counts_report_overflow_without_wrapping() {
+        let mut count = usize::MAX;
+        assert!(super::increment_count(&mut count, "checked").is_err());
+        assert_eq!(count, usize::MAX);
+    }
+
+    #[test]
+    fn missing_timestamp_elapsed_range_is_bounded() {
+        let elapsed = i64::MAX.checked_sub(i64::MIN);
+        assert!(elapsed.is_none());
+        assert!(!missing_recheck_due(i64::MAX, i64::MIN));
+        assert!(!missing_recheck_due(i64::MIN, i64::MAX));
+        assert!(!missing_recheck_due(MISSING_RECHECK_MS, 0));
+        assert!(missing_recheck_due(MISSING_RECHECK_MS - 1, 0));
+    }
 }

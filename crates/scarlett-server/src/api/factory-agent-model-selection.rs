@@ -394,11 +394,11 @@ fn apply_model_update(config: &mut Value, body: &Map<String, Value>) {
         && !provider.is_empty()
         && !model_id.is_empty()
     {
-        let target = if config["model"].is_object() {
-            &mut config["model"]
-        } else {
-            &mut *config
-        };
+        if let Some(config) = config.as_object_mut() {
+            config.remove("provider");
+            config.remove("modelId");
+        }
+        let target = &mut config["model"];
         target["provider"] = json!(provider);
         target["modelId"] = json!(model_id);
         if let Some(version) = model.get("modelVersion").filter(|v| v.is_string()) {

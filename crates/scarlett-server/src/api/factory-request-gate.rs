@@ -37,7 +37,7 @@ const ROUTES: &[Route] = &[
     },
     Route {
         path: "/web/channel-accounts",
-        methods: &["GET", "POST"],
+        methods: &["GET", "DELETE"],
     },
     Route {
         path: "/web/factory/projects/{id}/audit",
@@ -57,7 +57,7 @@ const ROUTES: &[Route] = &[
     },
     Route {
         path: "/web/user-sessions/{session_id}/title",
-        methods: &["PUT"],
+        methods: &["POST", "PUT"],
     },
     Route {
         path: "/web/factory/projects/{id}/intake-routes/reroute",
@@ -213,7 +213,8 @@ enum AuthMode {
 fn auth_mode(path: &str, method: &str) -> Option<AuthMode> {
     match path {
         "/web/factory/skills" => Some(AuthMode::SkillCatalog),
-        "/web/config/custom-providers" => (method == "POST").then_some(AuthMode::Standard),
+        "/web/config/custom-providers" => Some(AuthMode::Standard),
+        "/web/config/custom-providers/{id}" => (method == "DELETE").then_some(AuthMode::Standard),
         "/web/config/default-model" | "/web/config/model-packs" => {
             (method == "PUT").then_some(AuthMode::Standard)
         }
@@ -460,6 +461,7 @@ mod tests {
         let named_skill = format!("{project_skills}/example");
         let mutations = [
             ("POST", "/web/config/custom-providers".to_owned()),
+            ("DELETE", "/web/config/custom-providers/example".to_owned()),
             ("PUT", "/web/config/default-model".to_owned()),
             ("PUT", "/web/config/model-packs".to_owned()),
             ("POST", project_skills),
@@ -492,10 +494,47 @@ mod tests {
     }
 
     #[test]
+    fn custom_provider_routes_require_local_host_and_origin() {
+        let provider = "/web/config/custom-providers/example";
+        for (method, path) in [
+            ("GET", "/web/config/custom-providers"),
+            ("HEAD", "/web/config/custom-providers"),
+            ("POST", "/web/config/custom-providers"),
+            ("DELETE", "/web/config/custom-providers"),
+            ("DELETE", provider),
+        ] {
+            let (first, allowed) = matching_routes(path, method);
+            assert!(first.is_some(), "{method} {path} must match a provider route");
+            assert!(allowed.is_some(), "{method} {path} must be an allowed route");
+
+            let remote_host = request(method, path, "example.com", "http://localhost");
+            let gated = response(&remote_host).expect("provider route must be host-gated");
+            assert_eq!(
+                gated.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {path} accepted a remote Host"
+            );
+
+            let remote_origin = request(method, path, "127.0.0.1:4111", "https://example.com");
+            let gated = response(&remote_origin).expect("provider route must be origin-gated");
+            assert_eq!(
+                gated.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {path} accepted a remote Origin"
+            );
+
+            let local_request = request(method, path, "127.0.0.1:4111", "http://localhost:4111");
+            assert!(
+                response(&local_request).is_none(),
+                "{method} {path} rejected a local request"
+            );
+        }
+    }
+
+    #[test]
     fn factory_reads_do_not_require_a_local_origin_at_the_gate() {
         let project_skills = format!("{PROJECT}/skills");
         for (method, path) in [
-            ("GET", "/web/config/custom-providers".to_owned()),
             ("GET", "/web/config/default-model".to_owned()),
             ("GET", project_skills),
         ] {

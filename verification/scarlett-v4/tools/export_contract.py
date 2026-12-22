@@ -1,7 +1,6 @@
 """Export the per-operation HTTP contract (YAML) and its Markdown appendix."""
 import argparse
 import collections
-import json
 from pathlib import Path
 import runpy
 
@@ -12,7 +11,7 @@ HTTP = ROOT / "http"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--output-dir", type=Path, default=HTTP)
 output_dir = parser.parse_args().output_dir
-T = json.load(open(HTTP / "ops_table.json"))
+T = yaml.safe_load(open(HTTP / "ops_table.yaml"))
 ops, parent = T["ops"], T["parent"]
 NEW = "42db5275b5b7662dad856f82d5b56b9e70ce7832"
 GH = f"historical-revision://{NEW}/"
@@ -21,7 +20,7 @@ pub_mut = {o["id"] for o in ops if o["mutates"] and o["gate"] == "public" and o[
 no_cascade = {"delete_web_config_providers_provider_oauth"}
 
 policy = runpy.run_path(str(HTTP / "run_controls.py"))
-operation_ids, model_members = policy["model_membership"](ROOT / "ScarlettHTTP.tla", HTTP / "families.json")
+operation_ids, model_members = policy["model_membership"](ROOT / "ScarlettHTTP.tla", HTTP / "families.yaml")
 if set(operation_ids) != {o["id"] for o in ops}:
     raise ValueError("operation IDs differ between the model and the contract source")
 fam_of = {
@@ -113,8 +112,8 @@ for _f in sorted(_g.glob(str(ROOT / "checks/http/audit/audit-*.yaml"))):
         AUDIT[_x["id"]] = {"verdict": _x["verdict"], "issues": [
             {"field": i["field"], "finding": str(i["actual"]), "evidence": str(i.get("evidence", ""))}
             for i in (_x.get("field_issues") or [])], "note": _x.get("note")}
-CORRECTIONS = HTTP / "corrections.json"
-for _id, _c in json.load(open(CORRECTIONS)).items() if CORRECTIONS.exists() else []:
+CORRECTIONS = HTTP / "corrections.yaml"
+for _id, _c in yaml.safe_load(open(CORRECTIONS)).items() if CORRECTIONS.exists() else []:
     AUDIT.setdefault(_id, {"verdict": "corrected", "issues": [], "note": None})
     AUDIT[_id]["corrected"] = {k: v for k, v in _c.items() if k != "why"}
     AUDIT[_id]["why"] = _c.get("why")

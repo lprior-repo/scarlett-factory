@@ -496,19 +496,57 @@ fn issue_receipt(v: &Verification, source_checkout: &Path, temp_root: &Path, evi
     Ok(())
 }
 
+const CALLER_BINDING_MAGIC: &[u8] = b"SCARLETT-CALLER-SCOPE-V1:";
+const MAX_SCOPE_COMPONENT_BYTES: usize = 256;
+
+fn read_caller_binding(reader: &mut impl Read) -> Result<Vec<u8>> {
+    let mut magic = vec![0; CALLER_BINDING_MAGIC.len()];
+    reader.read_exact(&mut magic)?;
+    if magic != CALLER_BINDING_MAGIC {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "missing supervisor caller binding").into());
+    }
+    let mut binding = Vec::with_capacity(CALLER_BINDING_MAGIC.len() + 4 + 2 * MAX_SCOPE_COMPONENT_BYTES + 64);
+    binding.extend_from_slice(&magic);
+    let mut lengths = [0; 4];
+    reader.read_exact(&mut lengths)?;
+    let tenant_len = usize::from(u16::from_be_bytes([lengths[0], lengths[1]]));
+    let resource_len = usize::from(u16::from_be_bytes([lengths[2], lengths[3]]));
+    if tenant_len == 0 || resource_len == 0
+        || tenant_len > MAX_SCOPE_COMPONENT_BYTES || resource_len > MAX_SCOPE_COMPONENT_BYTES
+    {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid supervisor caller scope lengths").into());
+    }
+    binding.extend_from_slice(&lengths);
+    let remaining = tenant_len + resource_len + 64;
+    let binding_offset = binding.len();
+    binding.resize(binding_offset + remaining, 0);
+    reader.read_exact(&mut binding[binding_offset..])?;
+    Ok(binding)
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let mut v = match parse_cli()?.command {
         Operation::Verify(verification) => verification,
         Operation::Keygen(keygen) => return generate_key(keygen),
     };
+    let public_key_path = std::env::var_os("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or("trusted artifact caller public key is unavailable")?;
+    let public_key = fs::read(public_key_path)?;
+    if public_key.len() != 32 {
+        return Err("trusted artifact caller public key must contain exactly 32 raw bytes".into());
+    }
+    let store = ArtifactStore::open_with_trusted_caller_authority(&v.store, &public_key)?;
+    let binding = read_caller_binding(&mut io::stdin().lock())?;
+    let access = store.authorize_signed_binding(&binding)?;
     validate_required_tests(&v.require_tests).map_err(|code| {
         report_rejection(&v.store, VerificationRejection::new(code))
     })?;
     if validate_signing_inputs(&v).is_err() {
         return reject(&v.store, RejectionCode::MissingBinding);
     }
-    let source_checkout = v.checkout.canonicalize()?;
     let mut approved = Vec::new();
     io::stdin()
         .take(MAX_ARTIFACT_BYTES as u64 + 1)
@@ -517,10 +555,10 @@ async fn main() -> Result<()> {
         return reject(&v.store, RejectionCode::InvalidManifest);
     }
     let artifact = blake3::hash(&approved).to_hex().to_string();
-    let store = ArtifactStore::open(&v.store)?;
-    if store.get(&artifact)? != approved {
+    if store.get_scoped(&artifact, &access)? != approved {
         return reject(&v.store, RejectionCode::Mismatch);
     }
+    let source_checkout = v.checkout.canonicalize()?;
     v.check(&v.git(&["rev-parse", "HEAD^{tree}"])?)?;
     let temp = tempfile::tempdir()?;
     let private_checkout = temp.path().join("checkout");
@@ -624,6 +662,8 @@ async fn main() -> Result<()> {
     if !v.require_tests.is_empty() {
         evidence["required_tests"] = required_tests_json;
     }
+    fs::create_dir_all(&v.cache)?;
+
     if let Err(error) = issue_receipt(&v, &source_checkout, temp.path(), &mut evidence) {
         let _ = report_rejection(
             &v.store,
@@ -632,8 +672,10 @@ async fn main() -> Result<()> {
         return Err(error);
     }
     let bytes = serde_json::to_vec(&evidence)?;
-    if let Err(error) = VerificationCache::open(&v.cache)
-        .and_then(|cache| cache.record_after_verification(&inputs, &bytes).map(|_| ()))
+    if let Err(error) = VerificationCache::open_with_trusted_caller_authority(
+        &v.cache, &public_key,
+    )
+    .and_then(|cache| cache.record_after_verification(&inputs, &bytes, &access).map(|_| ()))
     {
         eprintln!("could not update verification evidence cache: {error}");
     }

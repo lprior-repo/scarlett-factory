@@ -1,6 +1,66 @@
 use super::*;
 
 #[tokio::test]
+async fn mounted_workspace_skill_search_returns_closed_empty_body_when_unconfigured() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+
+    let (status, search) = fixture
+        .send(
+            Method::GET,
+            &format!("/{KEY}/skills/search?query=missing"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{search}");
+    assert_eq!(search, json!({"results": [], "query": "missing"}));
+
+    let (status, unknown_workspace) = fixture
+        .send(
+            Method::GET,
+            "/unregistered-workspace/skills/search?query=missing",
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{unknown_workspace}");
+    assert_eq!(
+        unknown_workspace,
+        json!({"results": [], "query": "missing"})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_workspace_search_rejects_oversized_reference_with_resource_limit() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    let skill_dir = fixture.checkout.join(".agents/skills/bounded-skill");
+    fs::create_dir_all(skill_dir.join("references"))?;
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: bounded-skill\ndescription: bounded search fixture\n---\nInstructions.\n",
+    )?;
+    fs::write(
+        skill_dir.join("references/oversized.md"),
+        vec![b'x'; 4 * 1024 * 1024 + 1],
+    )?;
+
+    let (status, response) = fixture
+        .send(
+            Method::GET,
+            &format!("/{KEY}/skills/search?query=bounded"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{response}");
+    assert_eq!(
+        response["error"],
+        "Workspace skill search resource limit exceeded"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_workspace_lists_and_reads_discovered_skills_and_references() -> TestResult {
     let fixture = Fixture::new().await?;
     fixture.publish().await?;
@@ -258,18 +318,93 @@ async fn duplicate_workspace_skill_names_require_the_requested_path() -> TestRes
 }
 
 #[tokio::test]
-async fn mounted_workspace_search_finds_skill_and_reference_content_with_filters() -> TestResult {
+async fn mounted_workspace_search_ranks_skill_name_and_description_without_rewriting_content() -> TestResult {
+    let fixture = Fixture::new().await?;
+    fixture.publish().await?;
+    let skill_dir = fixture.checkout.join(".agents/skills/metadata-skill");
+    fs::create_dir_all(&skill_dir)?;
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: metadata-skill\ndescription: quartz description marker\n---\n\nThe body contains only ordinary guidance.\n",
+    )?;
+    fs::create_dir_all(fixture.checkout.join(".agents/skills/excluded-skill"))?;
+    fs::write(
+        fixture.checkout.join(".agents/skills/excluded-skill/SKILL.md"),
+        "---\nname: excluded-skill\ndescription: quartz description marker\n---\n\nAnother body.\n",
+    )?;
+
+    for query in ["metadata", "quartz"] {
+        let (status, response) = fixture
+            .send(
+                Method::GET,
+                &format!("/{KEY}/skills/search?query={query}&skillNames=metadata-skill"),
+                None,
+            )
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        let results = response["results"].as_array().ok_or("results is not an array")?;
+        assert_eq!(results.len(), 1, "{query}: {results:?}");
+        assert_eq!(results[0]["skillName"], "metadata-skill");
+        assert_eq!(results[0]["source"], "SKILL.md");
+        assert_eq!(results[0]["content"], "The body contains only ordinary guidance.");
+        assert!(results[0]["score"].as_f64().is_some_and(|score| score > 0.0), "{results:?}");
+        assert!(results[0].get("lineRange").is_none(), "{results:?}");
+        let result = results[0].as_object().ok_or("result is not an object")?;
+        assert_eq!(result.len(), 6, "{results:?}");
+        assert!(!result.contains_key("mode"), "{results:?}");
+    }
+    let (status, excluded) = fixture
+        .send(
+            Method::GET,
+            &format!("/{KEY}/skills/search?query=quartz&skillNames=missing"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{excluded}");
+    assert_eq!(excluded["results"], json!([]));
+
+    let (status, unrelated) = fixture
+        .send(
+            Method::GET,
+            &format!("/{KEY}/skills/search?query=unrelatedtoken&skillNames=metadata-skill"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{unrelated}");
+    assert_eq!(unrelated["results"], json!([]));
+    assert_eq!(unrelated["query"], "unrelatedtoken");
+
+    for (query, count) in [
+        ("quartz", 2),
+        ("quartz&topK=1", 1),
+        ("quartz&minScore=100", 0),
+    ] {
+        let (status, response) = fixture
+            .send(Method::GET, &format!("/{KEY}/skills/search?query={query}"), None)
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        assert_eq!(response["results"].as_array().map(Vec::len), Some(count), "{response}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_workspace_search_ranks_skill_metadata_and_preserves_content_with_filters() -> TestResult {
     let fixture = Fixture::new().await?;
     fixture.publish().await?;
     let skill_dir = fixture.checkout.join(".agents/skills/demo-skill");
     fs::create_dir_all(skill_dir.join("references"))?;
     fs::write(
         skill_dir.join("SKILL.md"),
-        "---\nname: demo-skill\ndescription: Mounted search fixture\n---\n\nUse the tungsten procedure for sample work.\n",
+        "---\nname: demo-skill\ndescription: Mounted orchid search fixture\n---\n\nUse the tungsten procedure for sample work.\n",
     )?;
     fs::write(
         skill_dir.join("references/guide.md"),
         "The zirconium protocol only exists in this reference file.\n",
+    )?;
+    fs::write(
+        skill_dir.join("references/malformed.md"),
+        [vec![0xff], b"invalidutfmarker".to_vec()].concat(),
     )?;
 
     let (status, search) = fixture
@@ -280,6 +415,10 @@ async fn mounted_workspace_search_finds_skill_and_reference_content_with_filters
         )
         .await?;
     assert_eq!(status, StatusCode::OK, "{search}");
+    let response = search.as_object().ok_or("search response is not an object")?;
+    assert_eq!(response.len(), 2);
+    assert!(response.contains_key("query"));
+    assert!(response.contains_key("results"));
     assert_eq!(search["query"], "zirconium");
     let results = search["results"]
         .as_array()
@@ -298,6 +437,20 @@ async fn mounted_workspace_search_finds_skill_and_reference_content_with_filters
             .as_f64()
             .is_some_and(|score| score > 0.0)
     );
+    let result = results[0].as_object().ok_or("search result is not an object")?;
+    assert!(!result.contains_key("mode"), "{search}");
+    assert_eq!(result["lineRange"], json!({"start":1,"end":1}), "{search}");
+    assert_eq!(result.len(), 7, "{search}");
+
+    let (status, malformed_utf8) = fixture
+        .send(
+            Method::GET,
+            &format!("/{KEY}/skills/search?query=invalidutfmarker&skillNames=demo-skill"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{malformed_utf8}");
+    assert_eq!(malformed_utf8["results"], json!([]));
 
     let (status, filtered) = fixture
         .send(
@@ -327,6 +480,44 @@ async fn mounted_workspace_search_finds_skill_and_reference_content_with_filters
         results[0]["content"]
             .as_str()
             .is_some_and(|content| content.contains("tungsten procedure"))
+    );
+    assert_eq!(results[0]["lineRange"], json!({"start": 1, "end": 1}));
+
+    for query in ["orchid", "demo"] {
+        let (status, metadata) = fixture
+            .send(
+                Method::GET,
+                &format!("/{KEY}/skills/search?query={query}&includeReferences=false"),
+                None,
+            )
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{metadata}");
+        let results = metadata["results"]
+            .as_array()
+            .ok_or("metadata results are not an array")?;
+        assert_eq!(results.len(), 1, "{metadata}");
+        assert_eq!(results[0]["skillName"], "demo-skill");
+        assert_eq!(
+            results[0]["content"],
+            "Use the tungsten procedure for sample work."
+        );
+        assert!(results[0].get("lineRange").is_none(), "{metadata}");
+    }
+    let (status, description) = fixture
+        .send(
+            Method::GET,
+            &format!("/{KEY}/skills/search?query=Mounted&includeReferences=false"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{description}");
+    assert_eq!(
+        description["results"][0]["content"],
+        "Use the tungsten procedure for sample work."
+    );
+    assert!(
+        description["results"][0].get("lineRange").is_none(),
+        "{description}"
     );
 
     let (status, bad_traversal) = fixture

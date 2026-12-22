@@ -4,7 +4,7 @@ use super::super::{
     factory_request_auth::resolve_request_auth, native_json,
 };
 use super::{
-    BUILDER_GRAPHS, duplicate_run_id_issue, invalid_query,
+    builder_graph, duplicate_run_id_issue, invalid_query,
     planning::{self, Checkpoint, Engine, Project, Transition},
 };
 use axum::{
@@ -16,18 +16,22 @@ use axum::{
 use scarlett_runtime::pg::{
     workflow_execution_lease::{LeasedWorkflowRun, WorkflowLeaseRequest, with_workflow_run_lease},
     workflow_run_checkpoints::{
-        RunWriteFence, WorkflowRunCheckpointRequest, write_workflow_run_checkpoint,
+        RunWriteFence, WorkflowRunCheckpointRequest, lock_workflow_run_checkpoint,
+        write_workflow_run_checkpoint, write_workflow_run_checkpoint_in_tx,
     },
-    workflow_snapshot_compat::read_v2_workflow_run_detail,
+    workflow_snapshot_compat::{
+        read_v2_workflow_run_detail, read_v2_workflow_run_detail_with_header_owner,
+    },
 };
 use serde_json::{Map, Value, json};
-use sqlx::PgPool;
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use sqlx::{PgPool, Row};
+use std::{path::PathBuf, time::Duration};
 use tokio::sync::oneshot;
 const WORKFLOW: &str = "workflow-builder";
 const PLANNING: &str = "planning-and-approval";
 const EXECUTE: &str = "task-execution";
 const MARKER: &str = "__scarlettNativeWorkflowBuilder";
+pub(super) use super::TEMPLATE_OWNER;
 const MISSING: Failure = Failure(StatusCode::NOT_FOUND, "Workflow run not found");
 const CONFLICT: Failure = Failure(
     StatusCode::CONFLICT,
@@ -36,6 +40,10 @@ const CONFLICT: Failure = Failure(
 const STORE_ERROR: Failure = Failure(
     StatusCode::INTERNAL_SERVER_ERROR,
     "Error persisting workflow run",
+);
+const TEMPLATE_UNAVAILABLE: Failure = Failure(
+    StatusCode::CONFLICT,
+    "template import is not available",
 );
 #[derive(Debug, Clone, Copy)]
 struct Failure(StatusCode, &'static str);
@@ -47,8 +55,7 @@ impl Failure {
 
 pub(super) fn info(action: &str) -> Option<Value> {
     let name = super::action_workflow(action);
-    let mut graphs = serde_json::from_str::<Value>(BUILDER_GRAPHS).ok()?;
-    let graph = graphs.get_mut(name)?.take();
+    let graph = builder_graph(name)?;
     let mut steps = Map::new();
     fn collect(graph: &Value, steps: &mut Map<String, Value>) {
         if let Some(nodes) = graph.as_array() {
@@ -170,10 +177,9 @@ impl Job {
             Some(_) => Err(CONFLICT),
             None if self.operation == Operation::Start => Err(MISSING),
             None => {
-                let mut graph =
-                    serde_json::from_str::<Value>(BUILDER_GRAPHS).map_err(|_| STORE_ERROR)?;
+                let graph = builder_graph(WORKFLOW).ok_or(STORE_ERROR)?;
                 Ok((
-                    json!({"runId":self.id,"status":"pending","activePaths":[],"activeStepsPath":{},"waitingPaths":{},"resumeLabels":{},"suspendedPaths":{},"serializedStepGraph":graph[WORKFLOW].take(),"stepExecutionPath":[],"steps":{}}),
+                    json!({"runId":self.id,"status":"pending","activePaths":[],"activeStepsPath":{},"waitingPaths":{},"resumeLabels":{},"suspendedPaths":{},"serializedStepGraph":graph,"stepExecutionPath":[],"steps":{}}),
                     None,
                 ))
             }
@@ -364,23 +370,268 @@ async fn finish(worker: Worker) -> Result<Value, Failure> {
     worker.await.map_err(|_| STORE_ERROR)?
 }
 fn live(
+    workflow: &'static str,
     id: String,
     legacy: bool,
     headers: &HeaderMap,
     completion: impl std::future::Future<Output = Result<Value, Failure>> + Send + 'static,
 ) -> Response {
     use futures_util::{StreamExt, stream as futures};
-    let start = stream::events(WORKFLOW, &id, &json!({"status":"running"}), legacy);
+    let start = stream::events(workflow, &id, &json!({"status":"running"}), legacy);
     let first = futures::iter([Ok::<_, std::io::Error>(stream::frame(&start))]);
     let rest = futures::once(async move {
         let run = completion
             .await
             .map_err(|error| std::io::Error::other(error.1))?;
-        let events = stream::events(WORKFLOW, &id, &run, legacy);
+        let events = stream::events(workflow, &id, &run, legacy);
         Ok(stream::frame(&events[1..]))
     });
     stream::respond(Body::from_stream(first.chain(rest)), headers)
 }
+async fn template_run(pool: &PgPool, id: &str, owner: &str) -> Result<Option<Value>, Failure> {
+    let row = read_v2_workflow_run_detail_with_header_owner(
+        pool,
+        "agent-builder-template",
+        id,
+        TEMPLATE_OWNER,
+        owner,
+    )
+    .await
+    .map_err(|_| STORE_ERROR)?;
+    Ok(row.map(|row| {
+        let mut snapshot = row.snapshot;
+        if let Some(header) = snapshot.as_object_mut() {
+            header.shift_remove(TEMPLATE_OWNER);
+        }
+        snapshot["steps"] = snapshot["context"].take();
+        snapshot
+    }))
+}
+
+async fn fail_template_import(
+    pool: &PgPool,
+    id: &str,
+    owner: &str,
+    resource_id: Option<&str>,
+    create_if_missing: bool,
+) -> Result<Value, Failure> {
+    let graph = super::builder_graph("agent-builder-template").ok_or(STORE_ERROR)?;
+    let mut tx = pool.begin().await.map_err(|_| STORE_ERROR)?;
+    lock_workflow_run_checkpoint(&mut tx, "agent-builder-template", id, None)
+        .await
+        .map_err(|_| STORE_ERROR)?;
+    let existing = sqlx::query(
+        "SELECT header, status, \"resourceId\" FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 FOR UPDATE",
+    )
+    .bind("agent-builder-template")
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| STORE_ERROR)?;
+    let (mut header, stored_resource, expected_status) = match existing {
+        Some(row) => {
+            let header = row
+                .try_get::<sqlx::types::Json<Value>, _>("header")
+                .map_err(|_| STORE_ERROR)?
+                .0;
+            let owned = match header.get(TEMPLATE_OWNER) {
+                None | Some(Value::Null) => owner == "local",
+                Some(value) => value.as_str() == Some(owner),
+            };
+            if !owned {
+                tx.commit().await.map_err(|_| STORE_ERROR)?;
+                return Err(MISSING);
+            }
+            let status: String = row.try_get("status").map_err(|_| STORE_ERROR)?;
+            if status != "pending" {
+                tx.commit().await.map_err(|_| STORE_ERROR)?;
+                return Err(if status == "failed" && header["error"] == TEMPLATE_UNAVAILABLE.1 {
+                    TEMPLATE_UNAVAILABLE
+                } else {
+                    CONFLICT
+                });
+            }
+            let resource: Option<String> = row.try_get("resourceId").map_err(|_| STORE_ERROR)?;
+            (header, resource, Some(vec!["pending".to_owned()]))
+        }
+        None if create_if_missing => (
+            json!({
+                "runId": id,
+                "activePaths": [],
+                "serializedStepGraph": graph,
+                "activeStepsPath": {},
+                "suspendedPaths": {},
+                "resumeLabels": {},
+                "waitingPaths": {},
+                "timestamp": chrono::Utc::now().timestamp_millis(),
+                (TEMPLATE_OWNER): owner
+            }),
+            None,
+            None,
+        ),
+        None => {
+            tx.commit().await.map_err(|_| STORE_ERROR)?;
+            return Err(MISSING);
+        }
+    };
+    header["status"] = json!("failed");
+    header["error"] = json!(TEMPLATE_UNAVAILABLE.1);
+    header["timestamp"] = json!(chrono::Utc::now().timestamp_millis());
+    let steps = Map::new();
+    let request = WorkflowRunCheckpointRequest {
+        workflow_name: "agent-builder-template",
+        run_id: id,
+        resource_id: stored_resource.as_deref().or(resource_id),
+        thread_id: None,
+        header: &header,
+        steps: &steps,
+        state: None,
+        state_base: None,
+        state_patch: None,
+        expected_status: expected_status.as_deref(),
+        fence: None,
+    };
+    if write_workflow_run_checkpoint_in_tx(&mut tx, request)
+        .await
+        .map_err(|_| STORE_ERROR)?
+        .is_none()
+    {
+        tx.commit().await.map_err(|_| STORE_ERROR)?;
+        return Err(CONFLICT);
+    }
+    tx.commit().await.map_err(|_| STORE_ERROR)?;
+    template_run(pool, id, owner).await?.ok_or(MISSING)
+}
+
+pub(super) async fn cancel_template_run(
+    pool: &PgPool,
+    id: &str,
+    owner: &str,
+    headers: &HeaderMap,
+) -> Response {
+    let outcome = async {
+        let mut tx = pool.begin().await.map_err(|_| ())?;
+        lock_workflow_run_checkpoint(&mut tx, "agent-builder-template", id, None)
+            .await
+            .map_err(|_| ())?;
+        let owned = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 AND COALESCE(header ->> $3, 'local') = $4::text)",
+        )
+        .bind("agent-builder-template")
+        .bind(id)
+        .bind(TEMPLATE_OWNER)
+        .bind(owner)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| ())?;
+        if !owned {
+            tx.commit().await.map_err(|_| ())?;
+            return Ok(None);
+        }
+        let result = scarlett_runtime::pg::workflow_lifecycle::cancel_v2_workflow_run_in_tx(
+            &mut tx,
+            "agent-builder-template",
+            id,
+            scarlett_runtime::pg::workflow_lifecycle::WorkflowRunResourceScope::Unscoped,
+        )
+        .await
+        .map_err(|_| ())?;
+        tx.commit().await.map_err(|_| ())?;
+        Ok::<_, ()>(Some(result))
+    }
+    .await;
+    match outcome {
+        Ok(None) | Ok(Some(scarlett_runtime::pg::workflow_lifecycle::CancelV2WorkflowRunOutcome::Missing)) => MISSING.response(headers),
+        Ok(Some(scarlett_runtime::pg::workflow_lifecycle::CancelV2WorkflowRunOutcome::Canceled | scarlett_runtime::pg::workflow_lifecycle::CancelV2WorkflowRunOutcome::Preserved)) => native_json(StatusCode::OK, json!({"message":"Workflow run cancelled"}), headers),
+        Err(()) => STORE_ERROR.response(headers),
+    }
+}
+
+async fn handle_template(
+    storage: ProjectReads,
+    bytes: &[u8],
+    id: &str,
+    route: &str,
+    owner: &str,
+    headers: &HeaderMap,
+) -> Response {
+    if route.starts_with("observe") {
+        let run = match template_run(&storage.pool, id, owner).await {
+            Ok(Some(run)) => run,
+            Ok(None) => return MISSING.response(headers),
+            Err(error) => return error.response(headers),
+        };
+        if run["status"] != "running" {
+            return stream::respond_run("agent-builder-template", id, &run, false, headers);
+        }
+        let id = id.to_owned();
+        let owner = owner.to_owned();
+        return live("agent-builder-template", id.clone(), false, headers, async move {
+            tokio::time::timeout(Duration::from_secs(160), async {
+                let mut backoff = Duration::from_millis(50);
+                loop {
+                    tokio::time::sleep(backoff).await;
+                    let status = sqlx::query_scalar::<_, String>(
+                        "SELECT status FROM public.scarlett_workflow_runs
+                         WHERE workflow_name = 'agent-builder-template' AND run_id = $1 AND COALESCE(header ->> $2, 'local') = $3::text",
+                    )
+                    .bind(&id)
+                    .bind(TEMPLATE_OWNER)
+                    .bind(&owner)
+                    .fetch_optional(&storage.pool)
+                    .await
+                    .map_err(|_| STORE_ERROR)?
+                    .ok_or(MISSING)?;
+                    if status != "running" {
+                        return template_run(&storage.pool, &id, &owner)
+                            .await?
+                            .ok_or(MISSING);
+                    }
+                    backoff = (backoff * 2).min(Duration::from_millis(750));
+                }
+            })
+            .await
+            .map_err(|_| STORE_ERROR)?
+        });
+    }
+    let Ok(Value::Object(mut body)) = serde_json::from_slice::<Value>(bytes) else {
+        return Failure(StatusCode::BAD_REQUEST, "Invalid request body").response(headers);
+    };
+    let field = if route.starts_with("resume") { "resumeData" } else { "inputData" };
+    let Some(Value::Object(_)) = body.remove(field) else {
+        return native_json(StatusCode::BAD_REQUEST, super::invalid_body(&[field]), headers);
+    };
+    if route == "resume" {
+        return match template_run(&storage.pool, id, owner).await {
+            Ok(Some(run))
+                if run["status"] == "suspended"
+                    || (run["status"] == "failed" && run["error"] == TEMPLATE_UNAVAILABLE.1) =>
+            {
+                TEMPLATE_UNAVAILABLE.response(headers)
+            }
+            Ok(Some(_)) => CONFLICT.response(headers),
+            Ok(None) => MISSING.response(headers),
+            Err(error) => error.response(headers),
+        };
+    }
+    let create_if_missing = route == "stream";
+    match fail_template_import(
+        &storage.pool,
+        id,
+        owner,
+        body.get("resourceId").and_then(Value::as_str),
+        create_if_missing,
+    )
+    .await
+    {
+        Ok(run) if route == "stream" => {
+            stream::respond_run("agent-builder-template", id, &run, false, headers)
+        }
+        Ok(_) => TEMPLATE_UNAVAILABLE.response(headers),
+        Err(error) => error.response(headers),
+    }
+}
+
 async fn observe(
     pool: PgPool,
     id: String,
@@ -395,7 +646,7 @@ async fn observe(
     if run["status"] != "running" {
         return Ok(stream::respond_run(WORKFLOW, &id, &run, legacy, headers));
     }
-    Ok(live(id.clone(), legacy, headers, async move {
+    Ok(live(WORKFLOW, id.clone(), legacy, headers, async move {
         tokio::time::timeout(Duration::from_secs(160),async {
             let mut backoff=Duration::from_millis(50);
             loop {
@@ -411,6 +662,7 @@ pub(super) async fn handle(
     storage: ProjectReads,
     request: Request,
     bytes: &[u8],
+    action: &str,
     route: &str,
 ) -> Response {
     let headers = request.headers().clone();
@@ -426,6 +678,9 @@ pub(super) async fn handle(
     };
     if ids.next().is_some() {
         return native_json(StatusCode::BAD_REQUEST, duplicate_run_id_issue(), &headers);
+    }
+    if action == "merge-template" {
+        return handle_template(storage, bytes, &id, route, &auth.user_id, &headers).await;
     }
     if route.starts_with("observe") {
         return observe(storage.pool, id, auth.user_id, false, &headers)
@@ -513,7 +768,7 @@ pub(super) async fn handle(
                 );
             }
             "stream" => {
-                return live(id, false, &headers, finish(worker));
+                return live(WORKFLOW, id, false, &headers, finish(worker));
             }
             _ => {}
         }

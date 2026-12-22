@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use url::form_urlencoded;
 
 use crate::board::{self, ReadyLane, path};
-use crate::effects::{Effects, HttpFailure, first_line, log, request_id};
+use crate::effects::{Effects, definitely_refused, first_line, log, request_id};
 use crate::model::{
     Bead, BeadOwner, Card, CardRef, Decision, Settlement, State, now, prefix,
 };
@@ -142,7 +142,7 @@ impl Pass<'_> {
     }
 
     fn process_lane(&mut self, lane: ReadyLane) -> Result<(LaneCards, Vec<String>)> {
-        let cards = cards(self.io, &lane.project_id)?;
+        let cards = cards(self.io, &lane.project_id, &lane.project_prefix)?;
         let mut settlement_failures = Vec::new();
         for (bead_id, card) in &cards {
             if let Err(error) = self.settle(&lane.project_id, bead_id, card) {
@@ -157,12 +157,12 @@ impl Pass<'_> {
         }
         let ids: HashSet<_> = active.iter().map(|(_, card)| card.reference.id.as_str()).collect();
         let decisions = latest(self.io, &lane.project_id, &ids)?;
-        let mut parked: HashSet<String> = self.state.reported.keys().filter_map(|decision_id| {
-            decisions.get(decision_id)
-                .and_then(|decision| decision.work_item_id.as_deref())
-                .and_then(|work_item_id| cards.values().find(|card| card.reference.id == work_item_id))
-                .map(|card| card.reference.id.clone())
-        }).collect();
+        let mut parked: HashSet<String> = decisions.values()
+            .filter(|decision| self.state.reported.contains_key(&decision.id))
+            .filter_map(|decision| decision.work_item_id.as_deref())
+            .filter(|work_item_id| ids.contains(work_item_id))
+            .map(str::to_owned)
+            .collect();
         for (bead_id, card) in active {
             if self.tend(&lane.project_id, bead_id, card, decisions.get(&card.reference.id))? {
                 parked.insert(card.reference.id.clone());
@@ -193,7 +193,7 @@ impl Pass<'_> {
             let result = if self.admission_phase(&id) == "claimed" {
                 self.resume_admission(&id, lane, None)
             } else {
-                cards(self.io, &lane.project_id).and_then(|lane_cards| {
+                cards(self.io, &lane.project_id, &lane.project_prefix).and_then(|lane_cards| {
                     let found = lane_cards.get(&id).map(|card| (
                         lane.project_id.clone(),
                         CardRef { id: card.reference.id.clone(), revision: card.reference.revision },
@@ -233,58 +233,43 @@ impl Pass<'_> {
                 return Ok(());
             }
             self.state.settled.insert(card_id, Settlement::Closed);
-        } else if settlement == "release_pending" {
-            let observed = self.admission_bead(&bead_id)?;
-            let released = observed.status == "open"
-                && !matches!(observed.assignee.as_deref(), Some(owner)
-                    if owner == self.io.actor() || owner == self.io.owner());
-            if !released {
-                self.release(&bead_id)?;
-            }
-            self.state.admissions.shift_remove(key);
-            self.persist()?;
-            return Ok(());
-        } else if settlement == "done_release_pending" {
-            let observed = self.admission_bead(&bead_id)?;
-            let released = observed.status == "open"
-                && !matches!(observed.assignee.as_deref(), Some(owner)
-                    if owner == self.io.actor() || owner == self.io.owner());
-            if !released {
-                self.release(&bead_id)?;
-            }
-            self.state.settled.insert(card_id, Settlement::Flagged);
-            self.state.admissions.shift_remove(key);
-            self.persist()?;
-            return Ok(());
         } else if settlement == "cancel_release_pending" {
             let observed = self.admission_bead(&bead_id)?;
             let released = observed.status == "open"
                 && !matches!(observed.assignee.as_deref(), Some(owner)
                     if owner == self.io.actor() || owner == self.io.owner());
-            if !released {
-                if let Err(error) = self.release(&bead_id) {
-                    let after = self.admission_bead(&bead_id)?;
-                    let released_after = after.status == "open"
-                        && !matches!(after.assignee.as_deref(), Some(owner)
-                            if owner == self.io.actor() || owner == self.io.owner());
-                    if !released_after || HttpFailure::definitely_refused(&error) {
-                        return Err(error);
-                    }
+            if !released && let Err(error) = self.release(&bead_id) {
+                if definitely_refused(&error) {
+                    return Err(error);
+                }
+                let observed = self.admission_bead(&bead_id)?;
+                if observed.status != "open" || matches!(observed.assignee.as_deref(), Some(owner)
+                    if owner == self.io.actor() || owner == self.io.owner()) {
+                    return Err(error);
                 }
             }
             self.settlement_phase(key, "cancel_comment_pending")?;
             return Ok(());
         } else if settlement == "cancel_comment_pending" || settlement == "done_comment_pending" {
-            self.settlement_phase(key, "comment_in_flight")?;
+            self.settlement_phase(key, if settlement == "cancel_comment_pending" {
+                "cancel_comment_in_flight"
+            } else {
+                "comment_in_flight"
+            })?;
             let comment = if settlement == "cancel_comment_pending" {
                 "Factory card was canceled; claim released."
             } else {
                 "Factory card finished without a merged pull request; needs a person to decide whether the bead is done."
             };
-            self.write(&["comments", "add", &bead_id, comment])?;
+            if let Err(error) = self.write(&["comments", "add", &bead_id, comment]) {
+                if definitely_refused(&error) {
+                    self.settlement_phase(key, &settlement)?;
+                }
+                return Err(error);
+            }
             let result = if settlement == "cancel_comment_pending" { Settlement::Released } else { Settlement::Flagged };
             self.state.settled.insert(card_id, result);
-        } else if settlement == "cancel_comment_in_flight" || settlement == "done_comment_in_flight" || settlement == "comment_in_flight" {
+        } else if settlement == "cancel_comment_in_flight" || settlement == "comment_in_flight" {
             log(format_args!("{bead_id}: settlement comment acknowledgement unknown; preserving durable intent"));
             return Ok(());
         } else {
@@ -312,7 +297,7 @@ impl Pass<'_> {
                     let released_after = after.status == "open"
                         && !matches!(after.assignee.as_deref(), Some(owner)
                             if owner == self.io.actor() || owner == self.io.owner());
-                    if !released_after || HttpFailure::definitely_refused(&error) {
+                    if !released_after || definitely_refused(&error) {
                         return Err(error);
                     }
                 }
@@ -351,7 +336,7 @@ impl Pass<'_> {
             if let Err(error) = self.write(&["update", id, "--claim"]) {
                 let observed = self.admission_bead(id)?;
                 if observed.assignee.as_deref() != Some(self.io.actor()) {
-                    if HttpFailure::definitely_refused(&error) {
+                    if definitely_refused(&error) {
                         self.remove_admission(id)?;
                         return Ok(());
                     }
@@ -362,7 +347,7 @@ impl Pass<'_> {
             if let Err(error) = self.write(&["update", id, "--status", "in_progress"]) {
                 let observed = self.admission_bead(id)?;
                 if observed.assignee.as_deref() != Some(self.io.owner()) {
-                    if HttpFailure::definitely_refused(&error) {
+                    if definitely_refused(&error) {
                         self.remove_admission(id)?;
                         return Ok(());
                     }
@@ -393,7 +378,7 @@ impl Pass<'_> {
     fn create_and_dispatch(&mut self, lane: &ReadyLane, bead: &Bead) -> Result<()> {
         let id = bead.id.as_str();
         if matches!(self.admission_phase(id), "created" | "create_in_flight" | "create_unknown") {
-            let observed = cards(self.io, &lane.project_id)?;
+            let observed = cards(self.io, &lane.project_id, &lane.project_prefix)?;
             if let Some(card) = observed.get(id) {
                 let reference = CardRef { id: card.reference.id.clone(), revision: card.reference.revision };
                 return self.dispatch_created(lane, id, &reference);
@@ -409,14 +394,14 @@ impl Pass<'_> {
         match create_card(self.io, &lane.project_id, bead) {
             Ok(card) => self.dispatch_created(lane, id, &card),
             Err(error) => {
-                if HttpFailure::definitely_refused(&error) {
+                if definitely_refused(&error) {
                     self.set_admission_phase(id, "release_pending", lane)?;
                     self.release(id)?;
                     self.remove_admission(id)?;
                     return Err(error);
                 }
                 self.set_admission_phase(id, "create_unknown", lane)?;
-                let found = cards(self.io, &lane.project_id)?;
+                let found = cards(self.io, &lane.project_id, &lane.project_prefix)?;
                 if let Some(card) = found.get(id) {
                     let reference = CardRef { id: card.reference.id.clone(), revision: card.reference.revision };
                     return self.dispatch_created(lane, id, &reference);
@@ -532,7 +517,7 @@ impl Pass<'_> {
         if let Err(error) = self.write(claim) {
             let observed = self.admission_bead(id)?;
             if !self.owns_in_progress(&observed) {
-                if HttpFailure::definitely_refused(&error) {
+                if definitely_refused(&error) {
                     self.remove_admission(id)?;
                     log(format_args!("{id}: claim refused, skipping ({})", first_line(&error.to_string())));
                     return Ok(false);
@@ -591,7 +576,7 @@ impl Pass<'_> {
             self.write(&["comments", "add", id, &format!(
                 "Factory card \"{}\" finished without a merged pull request; needs a person to decide whether the bead is done.", card.title
             )])
-        } else if card.has_stage("canceled") {
+        } else {
             let release = self.release(id);
             match release {
                 Ok(()) => {
@@ -604,16 +589,18 @@ impl Pass<'_> {
                 }
                 Err(error) => Err(error),
             }
-        } else {
-            self.write(&["comments", "add", id, &format!(
-                "Factory card \"{}\" finished without a merged pull request; needs a person to decide whether the bead is done.", card.title
-            )])
         };
         if let Err(error) = effect {
-            if HttpFailure::definitely_refused(&error) {
-                self.state.admissions.shift_remove(&intent);
-                self.persist()?;
-                log(format_args!("{id}: settlement was definitively refused; intent cleared for retry: {}", first_line(&error.to_string())));
+            if definitely_refused(&error) {
+                if card.has_stage("canceled") {
+                    self.settlement_phase(&intent, "cancel_release_pending")?;
+                } else if card.has_stage("done") {
+                    self.settlement_phase(&intent, "done_comment_pending")?;
+                } else {
+                    self.state.admissions.shift_remove(&intent);
+                    self.persist()?;
+                }
+                log(format_args!("{id}: settlement was definitively refused; intent retained for recovery: {}", first_line(&error.to_string())));
             } else {
                 log(format_args!("{id}: settlement acknowledgement unknown; preserving durable intent: {}", first_line(&error.to_string())));
             }
@@ -626,10 +613,8 @@ impl Pass<'_> {
             log(format_args!("{id}: released (card canceled)"));
         } else if let Some(pr) = card.merged_pull_request().filter(|pr| !pr.is_empty()) {
             log(format_args!("{id}: closed ({pr})"));
-        } else if card.has_stage("done") {
-            log(format_args!("{id}: flagged (done without merge)"));
         } else {
-            log(format_args!("{id}: closed"));
+            log(format_args!("{id}: flagged (done without merge)"));
         }
         Ok(())
     }
@@ -668,13 +653,9 @@ impl Pass<'_> {
         if self.state.retried.get(&decision.id).is_some_and(|state| state == "pending") {
             return Ok(true);
         }
-        if self.state.reported.contains_key(&decision.id) {
-            return Ok(true);
-        }
-        let retry_accepted = self.state.retried.get(&decision.id).is_some_and(|state| state == "accepted");
-        if retry_accepted {
+        if self.state.retried.get(&decision.id).is_some_and(|state| state == "accepted") {
             log(format_args!("{id}: retried, {failure}"));
-            return Ok(true);
+            return Ok(false);
         }
         if decision.can_retry == Some(true) && !self.state.retried.contains_key(&decision.id) {
             self.state.retried.insert(decision.id.clone(), "pending".to_owned());
@@ -689,7 +670,7 @@ impl Pass<'_> {
                     log(format_args!("{id}: retried, {failure}"));
                     return Ok(false);
                 }
-                Err(error) if HttpFailure::definitely_refused(&error) => {
+                Err(error) if definitely_refused(&error) => {
                     self.state.retried.insert(decision.id.clone(), "refused".to_owned());
                     self.persist()?;
                     log(format_args!(
@@ -706,9 +687,6 @@ impl Pass<'_> {
                 }
             }
         }
-        if self.state.retried.get(&decision.id).is_some_and(|state| state == "accepted") {
-            return Ok(true);
-        }
         if !self.state.reported.contains_key(&decision.id) {
             self.state.reported.insert(decision.id.clone(), "in_flight".to_owned());
             self.persist()?;
@@ -716,7 +694,7 @@ impl Pass<'_> {
                 "Factory card \"{}\" is parked after retry decision {}: its {failure} and Factory will not run it again ({}). A person must restart or cancel the card.",
                 card.title, decision.id, prefix(decision.last_error.as_deref().unwrap_or_default(), 300)
             )]) {
-                if HttpFailure::definitely_refused(&error) {
+                if definitely_refused(&error) {
                     self.state.reported.shift_remove(&decision.id);
                     self.persist()?;
                     log(format_args!("{id}: parking report was rejected before effect: {}", first_line(&error.to_string())));
@@ -738,25 +716,36 @@ impl Pass<'_> {
     }
 }
 
-fn cards(io: &Effects, project: &str) -> Result<Cards> {
+fn cards(io: &Effects, project: &str, project_prefix: &str) -> Result<Cards> {
     let CardList { work_items } = io.get(&path(project, "/work-items"))?;
-    Ok(work_items
-        .into_iter()
-        .filter_map(|card| {
-            let (_, tag) = card.title.split_once('[')?;
-            let (tag, _) = tag.split_once(']')?;
-            let suffix = tag.strip_prefix("vb-")?;
-            if !card.title.starts_with('[')
-                || suffix.is_empty()
-                || !suffix
-                    .bytes()
-                    .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == b'.')
-            {
-                return None;
-            }
-            Some((tag.into(), card))
-        })
-        .collect())
+    Ok(work_items.into_iter().filter_map(|card| {
+        let key = card_key(&card.title, project_prefix)?.to_owned();
+        Some((key, card))
+    }).collect())
+}
+
+fn card_key<'a>(title: &'a str, project_prefix: &str) -> Option<&'a str> {
+    let tag = title.strip_prefix('[')?.split_once(']')?.0;
+    let suffix = tag.strip_prefix(project_prefix)?;
+    if suffix.is_empty()
+        || !suffix.split('-').all(|part| !part.is_empty() && part.bytes().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == b'.'))
+    {
+        return None;
+    }
+    Some(tag)
+}
+
+#[cfg(test)]
+mod card_key_tests {
+    use super::card_key;
+
+    #[test]
+    fn recognizes_only_cards_with_the_configured_project_prefix() {
+        assert_eq!(card_key("[ops-vb-abc1] Task", "ops-"), Some("ops-vb-abc1"));
+        assert_eq!(card_key("[vb-abc1] Task", "ops-"), None);
+        assert_eq!(card_key("[ops-] Task", "ops-"), None);
+        assert_eq!(card_key("prefix [ops-vb-abc1] Task", "ops-"), None);
+    }
 }
 
 fn latest(
@@ -779,13 +768,13 @@ fn latest(
             decisions,
             next_cursor,
         } = io.get(&path(project_id, &format!("/decisions?{}", query.finish())))?;
-        for mut decision in decisions {
-            if let Some(id) = decision
+        for decision in decisions {
+            if let Some(work_item_id) = decision
                 .work_item_id
-                .take()
-                .filter(|id| ids.contains(id.as_str()))
+                .as_deref()
+                .filter(|id| ids.contains(id))
             {
-                latest.entry(id).or_insert(decision);
+                latest.entry(work_item_id.to_owned()).or_insert(decision);
             }
         }
         before = next_cursor.filter(|cursor| !cursor.is_empty());

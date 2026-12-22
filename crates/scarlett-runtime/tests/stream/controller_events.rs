@@ -3,12 +3,16 @@ mod common;
 
 use common::{TestResult, ensure_eq, load_fixture};
 use scarlett_runtime::stream::event::{ControllerEvent, StreamError, decode, may_change_run};
-use scarlett_runtime::stream::sse::SseDecoder;
+use scarlett_runtime::stream::sse::{SseDecodeError, SseDecoder};
 use scarlett_runtime::stream::transcript::{RunTranscript, Terminal};
 use serde_json::{Value, json};
 
 fn s(text: &str) -> String {
     text.to_owned()
+}
+
+fn sse_error(error: SseDecodeError) -> StreamError {
+    StreamError::Malformed(error.to_string())
 }
 
 fn stream(records: &[Value]) -> Result<Vec<ControllerEvent>, StreamError> {
@@ -17,8 +21,11 @@ fn stream(records: &[Value]) -> Result<Vec<ControllerEvent>, StreamError> {
     for record in records {
         let payloads = decoder.push(format!("data: {record}\n\n").as_bytes());
         for payload in payloads {
-            events.push(decode(&payload)?);
+            events.push(decode(&payload.map_err(sse_error)?)?);
         }
+    }
+    for payload in decoder.finish() {
+        events.push(decode(&payload.map_err(sse_error)?)?);
     }
     Ok(events)
 }
@@ -234,30 +241,11 @@ fn malformed_and_unknown_events_decode_without_breaking_the_stream() -> TestResu
 }
 
 #[test]
-fn malformed_records_skip_while_the_rest_of_the_stream_survives() -> TestResult {
-    let body = "data: {\"type\":\"tool_start\",\"toolCallId\":\"a\",\"toolName\":\"view\",\"args\":{}}\n\n\
-        data: not json\n\n\
-        data: {\"type\":\"tool_end\",\"toolCallId\":\"a\",\"isError\":false}\n\n";
+fn malformed_sse_data_is_reported_and_later_frames_are_still_decoded() -> TestResult {
     let mut decoder = SseDecoder::new();
-    let payloads = decoder.push(body.as_bytes());
-    let events = payloads.iter().map(decode).collect::<Result<Vec<_>, _>>()?;
-    ensure_eq(
-        "events after a non-JSON frame",
-        &events,
-        &vec![
-            ControllerEvent::ToolStart {
-                tool_call_id: s("a"),
-                tool_name: s("view"),
-                args: json!({}),
-            },
-            ControllerEvent::ToolEnd {
-                tool_call_id: s("a"),
-                result: Value::Null,
-                is_error: false,
-                denied: false,
-            },
-        ],
-    )
+    let events = decoder.push(b"data: nope\n\ndata: {\"type\":\"agent_start\"}\n\n");
+    assert!(matches!(events.first(), Some(Err(SseDecodeError::InvalidJson(reason))) if !reason.is_empty()));
+    ensure_eq("later valid event", &events[1], &Ok(json!({"type": "agent_start"})))
 }
 
 #[test]

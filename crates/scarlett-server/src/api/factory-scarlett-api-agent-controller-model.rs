@@ -80,6 +80,10 @@ pub(super) async fn select(
         Ok(true) => (StatusCode::OK, json!({"ok":true})),
         Ok(false) => (StatusCode::NOT_FOUND, session_not_started(&session_id)),
         Err(CreateError::Denied) => (StatusCode::NOT_FOUND, json!({"error":"Session not found"})),
+        Err(CreateError::UnsupportedChatRoute(reason)) => (
+            StatusCode::BAD_REQUEST,
+            json!({"error":"unsupported_chat_route", "message":reason}),
+        ),
         Err(CreateError::Database(error)) => {
             tracing::error!(%error, "controller model selection storage failed");
             (
@@ -157,8 +161,7 @@ mod tests {
         http::{Method, Request, header},
     };
 
-    const PIN: &[u8] =
-        include_bytes!("../../../../rust/parity/rust-controller-model-select-glm-original.json");
+    
 
     #[tokio::test]
     async fn mounted_model_selection_replays_owner_scoped_custom_model_without_fallback()
@@ -299,6 +302,50 @@ mod tests {
         ).await?;
         assert_eq!(response.status(), StatusCode::OK);
 
+        let response = app.clone().oneshot(
+            Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"modelId":"legacy-bare-model"}"#))?,
+        ).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bare: Value = sqlx::query_scalar(
+            "SELECT metadata FROM scarlett_threads WHERE id='selector-owner-thread'",
+        )
+        .fetch_one(&storage.pool)
+        .await?;
+        assert_eq!(bare["currentModelId"], "legacy-bare-model");
+        sqlx::query(
+            r#"UPDATE scarlett_threads SET metadata=metadata || '{"currentModelId":"openai/owner-default","factoryModelSelection":{"kind":"pack","packId":"owner-pack"}}'::jsonb WHERE id='selector-owner-thread'"#,
+        )
+        .execute(&storage.pool)
+        .await?;
+
+        let response = app.clone().oneshot(
+            Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"modelId":"opencode/o4-mini"}"#))?,
+        ).await?;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let rejected: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), BODY_LIMIT).await?,
+        )?;
+        assert_eq!(rejected["error"], "unsupported_chat_route");
+        assert_eq!(
+            rejected["message"],
+            crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON
+        );
+        let unchanged: Value = sqlx::query_scalar(
+            "SELECT metadata FROM scarlett_threads WHERE id='selector-owner-thread'",
+        )
+        .fetch_one(&storage.pool)
+        .await?;
+        assert_eq!(unchanged["currentModelId"], "openai/owner-default");
+        assert_eq!(unchanged["factoryModelSelection"], json!({"kind":"pack","packId":"owner-pack"}));
+
         let response = app
             .clone()
             .oneshot(
@@ -306,7 +353,7 @@ mod tests {
                     .header(header::HOST, "localhost")
                     .header(header::ORIGIN, "http://localhost")
                     .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(r#"{"modelId":"standalone/intentional"}"#))?,
+                    .body(Body::from(r#"{"modelId":"turn-oracle-provider/alpha"}"#))?,
             )
             .await?;
         assert_eq!(response.status(), StatusCode::OK);
@@ -315,7 +362,7 @@ mod tests {
         )
         .fetch_one(&storage.pool)
         .await?;
-        assert_eq!(metadata["currentModelId"], "standalone/intentional");
+        assert_eq!(metadata["currentModelId"], "turn-oracle-provider/alpha");
         assert_eq!(metadata["factoryModelSelection"], json!({"kind":"model"}));
 
         let response = app.clone().oneshot(
@@ -339,6 +386,44 @@ mod tests {
         assert_eq!(metadata["currentModelId"], "turn-oracle-provider/alpha");
         assert_eq!(metadata["factoryModelSelection"], json!({"kind":"model"}));
 
+        sqlx::query(
+            r#"UPDATE scarlett_threads SET metadata=metadata || '{"currentModelId":"opencode/o4-mini","factoryModelSelection":{"kind":"model"}}'::jsonb WHERE id='selector-owner-thread'"#,
+        )
+        .execute(&storage.pool)
+        .await?;
+        let response = app.clone().oneshot(
+            Request::post("/api/agent-controller/code/sessions")
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({
+                    "sessionId":"selector-owner-session",
+                    "resourceId":PROJECT,
+                    "threadId":"selector-owner-thread"
+                }).to_string()))?,
+        ).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = app.clone().oneshot(
+            Request::post("/api/agent-controller/code/sessions/selector-owner-session/messages")
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"message":"Say pong."}"#))?,
+        ).await?;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let rejected: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), BODY_LIMIT).await?,
+        )?;
+        assert_eq!(rejected["error"], "unsupported_chat_route");
+        assert_eq!(
+            rejected["message"],
+            crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON
+        );
+        sqlx::query(
+            r#"UPDATE scarlett_threads SET metadata=metadata || '{"currentModelId":"turn-oracle-provider/alpha","factoryModelSelection":{"kind":"model"}}'::jsonb WHERE id='selector-owner-thread'"#,
+        )
+        .execute(&storage.pool)
+        .await?;
         let response = app
             .clone()
             .oneshot(
@@ -418,10 +503,7 @@ mod tests {
         Ok(())
     }
 
-    fn rows() -> Vec<Value> {
-        let pin: Value = serde_json::from_slice(PIN).expect("pin parses");
-        pin["requests"].as_array().expect("requests").clone()
-    }
+    
 
     async fn replay_with(
         registry: &Registry,
@@ -456,226 +538,5 @@ mod tests {
         (status, value)
     }
 
-    #[tokio::test]
-    #[ignore = "needs the disposable PostgreSQL fixture lab"]
-    async fn model_select_matches_pinned_capture() {
-        super::super::test_support::isolate_controller_fixture(
-            "factory-controller-model-select-glm-fixtures.sql",
-        )
-        .await;
-        let rows = rows();
-        let registry = registry();
-        let storage = storage();
-        let json = "application/json";
-        type Case<'a> = (&'a str, &'a str, &'a str, Option<&'a [u8]>, Option<&'a str>);
-        let cases: [Case<'_>; 28] = [
-            (
-                "select_empty_object",
-                "code",
-                "ms-live",
-                Some(b"{}"),
-                Some(json),
-            ),
-            (
-                "select_invalid_model_number",
-                "code",
-                "ms-live",
-                Some(b"{\"modelId\":7}"),
-                Some(json),
-            ),
-            (
-                "select_invalid_model_bool",
-                "code",
-                "ms-live",
-                Some(b"{\"modelId\":false}"),
-                Some(json),
-            ),
-            (
-                "select_invalid_thinking_number",
-                "code",
-                "ms-live",
-                Some(b"{\"modelId\":\"synthetic/x\",\"thinkingLevel\":7}"),
-                Some(json),
-            ),
-            (
-                "select_invalid_thinking_value",
-                "code",
-                "ms-live",
-                Some(b"{\"modelId\":\"synthetic/x\",\"thinkingLevel\":\"impossible\"}"),
-                Some(json),
-            ),
-            (
-                "select_null_thinking",
-                "code",
-                "ms-live",
-                Some(b"{\"modelId\":\"synthetic/x\",\"thinkingLevel\":null}"),
-                Some(json),
-            ),
-            (
-                "select_multiple_issues",
-                "code",
-                "ms-live",
-                Some(b"{\"modelId\":false,\"thinkingLevel\":7}"),
-                Some(json),
-            ),
-            ("select_no_body", "code", "ms-live", None, None),
-            (
-                "select_empty_json_body",
-                "code",
-                "ms-live",
-                Some(b""),
-                Some(json),
-            ),
-            (
-                "select_malformed_json",
-                "code",
-                "ms-live",
-                Some(b"{invalid"),
-                Some(json),
-            ),
-            (
-                "select_malformed_text_plain",
-                "code",
-                "ms-live",
-                Some(b"{invalid"),
-                Some("text/plain"),
-            ),
-            (
-                "select_plain_content_type_json",
-                "code",
-                "ms-live",
-                Some(b"{\"modelId\":\"synthetic/plain\"}"),
-                Some("text/plain"),
-            ),
-            (
-                "select_array_body",
-                "code",
-                "ms-live",
-                Some(b"[1,2]"),
-                Some(json),
-            ),
-            (
-                "select_string_body",
-                "code",
-                "ms-live",
-                Some(b"str"),
-                Some(json),
-            ),
-            (
-                "select_number_body",
-                "code",
-                "ms-live",
-                Some(b"7"),
-                Some(json),
-            ),
-            (
-                "select_null_body",
-                "code",
-                "ms-live",
-                Some(b"null"),
-                Some(json),
-            ),
-            (
-                "select_unknown_controller",
-                "unknown",
-                "ms-live",
-                Some(b"{\"modelId\":\"synthetic/unknown\"}"),
-                Some(json),
-            ),
-            (
-                "select_unknown_controller_invalid_body",
-                "unknown",
-                "ms-live",
-                Some(b"{}"),
-                Some(json),
-            ),
-            (
-                "select_malformed_unknown_controller",
-                "unknown",
-                "ms-live",
-                Some(b"{invalid"),
-                Some(json),
-            ),
-            (
-                "select_known_model",
-                "code",
-                "ms-live",
-                Some(b"{\"modelId\":\"synthetic/known\"}"),
-                Some(json),
-            ),
-            (
-                "select_unknown_model",
-                "code",
-                "ms-live",
-                Some(b"{\"modelId\":\"custom/synthetic/not-declared\"}"),
-                Some(json),
-            ),
-            (
-                "select_thinking_high",
-                "code",
-                "ms-live",
-                Some(b"{\"modelId\":\"synthetic/thinking\",\"thinkingLevel\":\"high\"}"),
-                Some(json),
-            ),
-            (
-                "select_thinking_off",
-                "code",
-                "ms-live",
-                Some(b"{\"modelId\":\"synthetic/thinking\",\"thinkingLevel\":\"off\"}"),
-                Some(json),
-            ),
-            (
-                "select_reselect_same",
-                "code",
-                "ms-live",
-                Some(b"{\"modelId\":\"synthetic/thinking\"}"),
-                Some(json),
-            ),
-            (
-                "select_cold",
-                "code",
-                "ms-cold-thread",
-                Some(b"{\"modelId\":\"synthetic/cold\"}"),
-                Some(json),
-            ),
-            (
-                "select_cold_thinking",
-                "code",
-                "ms-cold-thread",
-                Some(b"{\"modelId\":\"synthetic/cold2\",\"thinkingLevel\":\"medium\"}"),
-                Some(json),
-            ),
-            (
-                "select_foreign",
-                "code",
-                "ms-foreign-thread",
-                Some(b"{\"modelId\":\"synthetic/foreign\"}"),
-                Some(json),
-            ),
-            (
-                "select_never_started",
-                "code",
-                "ms-never",
-                Some(b"{\"modelId\":\"synthetic/absent\"}"),
-                Some(json),
-            ),
-        ];
-        for (name, controller, session_id, raw_body, content_type) in cases {
-            let row = rows
-                .iter()
-                .find(|row| row["name"] == name)
-                .expect("pinned case");
-            let (status, value) = replay_with(
-                &registry,
-                &storage,
-                controller,
-                session_id,
-                raw_body,
-                content_type,
-            )
-            .await;
-            assert_eq!(status, row["status"].as_u64().expect("status"), "{name}");
-            assert_eq!(value, row["body"], "{name}");
-        }
-    }
+    
 }

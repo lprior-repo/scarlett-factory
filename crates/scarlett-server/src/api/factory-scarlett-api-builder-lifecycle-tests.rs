@@ -77,6 +77,12 @@ async fn create(router: &Router, action: &str, resource: &str) -> TestResult {
     Ok(())
 }
 
+async fn create_as(router: &Router, action: &str, run_id: &str, resource: &str) -> TestResult<Value> {
+    let path = format!("{action}/create-run?runId={run_id}");
+    let body = json!({"resourceId": resource}).to_string();
+    json_response(router, Method::POST, &path, &body, StatusCode::OK).await
+}
+
 async fn cancel(router: &Router, action: &str, expected: StatusCode) -> TestResult<Value> {
     let path = format!("{action}/runs/{RUN}/cancel");
     json_response(router, Method::POST, &path, "{}", expected).await
@@ -149,6 +155,10 @@ async fn assert_processing_rejected(router: &Router, path: &str, body: &str) -> 
 async fn created_pending_run_is_durable_and_only_readable_under_its_action() -> TestResult {
     let (db, pool, writer) = mounted().await?;
     create(&writer, TEMPLATE, "template-resource").await?;
+    assert_eq!(
+        create_as(&writer, TEMPLATE, RUN, "different-resource-on-replay").await?,
+        json!({"runId": RUN})
+    );
     drop(writer);
 
     let saved = storage(&pool).await?;
@@ -209,6 +219,162 @@ async fn created_pending_run_is_durable_and_only_readable_under_its_action() -> 
 }
 
 #[tokio::test]
+async fn template_cancel_is_owner_scoped_and_persists_cancellation() -> TestResult {
+    let (_db, pool, router) = mounted().await?;
+    create(&router, TEMPLATE, "template-owner").await?;
+    let foreign = Request::builder()
+        .method(Method::POST)
+        .uri(format!("{TEMPLATE}/runs/{RUN}/cancel"))
+        .header(header::HOST, "example.com")
+        .header(header::ORIGIN, "http://example.com")
+        .body(Body::empty())?;
+    let response = router.clone().oneshot(foreign).await?;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    to_bytes(response.into_body(), 65_536).await?;
+    assert_eq!(detail(&router, TEMPLATE, StatusCode::OK).await?["status"], "pending");
+
+    sqlx::query("UPDATE public.scarlett_workflow_runs SET header = jsonb_set(header, '{__scarlettTemplateOwner}', '\"another-user\"'::jsonb, true) WHERE workflow_name = $1 AND run_id = $2")
+        .bind(TEMPLATE_WORKFLOW)
+        .bind(RUN)
+        .execute(&pool)
+        .await?;
+    assert_eq!(cancel(&router, TEMPLATE, StatusCode::NOT_FOUND).await?["error"], "Workflow run not found");
+    assert_eq!(detail(&router, TEMPLATE, StatusCode::NOT_FOUND).await?["error"], "Workflow run not found");
+    let hidden = json_response(
+        &router,
+        Method::POST,
+        &format!("{TEMPLATE}/observe?runId={RUN}"),
+        "",
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
+    assert_eq!(hidden, json!({"error":"Workflow run not found"}));
+    let hidden_create = json_response(
+        &router,
+        Method::POST,
+        &format!("{TEMPLATE}/create-run?runId={RUN}"),
+        r#"{"resourceId":"template-owner"}"#,
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
+    assert_eq!(hidden_create, json!({"error":"Workflow run not found"}));
+    assert_eq!(
+        json_response(
+            &router,
+            Method::GET,
+            "/api/workflows/agent-builder-template/runs/lifecycle-run",
+            "",
+            StatusCode::NOT_FOUND,
+        )
+        .await?["error"],
+        "Workflow not found"
+    );
+    sqlx::query("UPDATE public.scarlett_workflow_runs SET header = jsonb_set(header, '{__scarlettTemplateOwner}', '\"local\"'::jsonb, true) WHERE workflow_name = $1 AND run_id = $2")
+        .bind(TEMPLATE_WORKFLOW)
+        .bind(RUN)
+        .execute(&pool)
+        .await?;
+
+    assert_eq!(
+        cancel(&router, TEMPLATE, StatusCode::OK).await?,
+        json!({"message": "Workflow run cancelled"})
+    );
+    let found = detail(&router, TEMPLATE, StatusCode::OK).await?;
+    assert_eq!(found["status"], "canceled");
+    assert_eq!(found["resourceId"], "template-owner");
+    assert_listed_run(&router, TEMPLATE, TEMPLATE_WORKFLOW, "template-owner", "canceled").await?;
+    let saved = storage(&pool).await?;
+    assert_eq!(saved["runs"][0]["status"], "canceled");
+    assert_eq!(saved["runs"][0]["header"]["__scarlettTemplateOwner"], "local");
+    assert_eq!(saved["legacy"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn template_stream_persists_import_failure_and_emits_terminal_error() -> TestResult {
+    let (_db, pool, router) = mounted().await?;
+    let response = send(
+        &router,
+        Method::POST,
+        &format!("{TEMPLATE}/stream?runId={RUN}"),
+        r#"{"inputData":{}}"#,
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 65_536).await?;
+    let events = std::str::from_utf8(&body)?
+        .split('\u{1e}')
+        .filter(|event| !event.is_empty())
+        .map(serde_json::from_str::<Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["type"], "workflow-start");
+    assert_eq!(events[0]["payload"]["workflowId"], TEMPLATE_WORKFLOW);
+    assert_eq!(events[0]["runId"], RUN);
+    assert_eq!(events[1]["type"], "workflow-finish");
+    assert_eq!(events[1]["payload"]["workflowStatus"], "failed");
+    assert_eq!(events[1]["payload"]["metadata"]["error"], "template import is not available");
+    let saved = storage(&pool).await?;
+    assert_eq!(saved["runs"].as_array().ok_or("missing runs")?.len(), 1);
+    assert_eq!(saved["runs"][0]["run_id"], RUN);
+    assert_eq!(saved["runs"][0]["status"], "failed");
+    assert_eq!(saved["runs"][0]["header"]["error"], "template import is not available");
+    Ok(())
+}
+
+#[tokio::test]
+async fn template_start_persists_failure_and_observe_replays_error() -> TestResult {
+    let (_db, pool, router) = mounted().await?;
+    create(&router, TEMPLATE, "local").await?;
+    let start = json_response(
+        &router,
+        Method::POST,
+        &format!("{TEMPLATE}/start?runId={RUN}"),
+        r#"{"inputData":{}}"#,
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    assert_eq!(start, json!({"error":"template import is not available"}));
+    let saved = storage(&pool).await?;
+    assert_eq!(saved["runs"][0]["status"], "failed");
+    assert_eq!(saved["runs"][0]["header"]["error"], "template import is not available");
+    assert_eq!(
+        json_response(
+            &router,
+            Method::POST,
+            &format!("{TEMPLATE}/resume?runId={RUN}"),
+            r#"{"resumeData":{"approved":true}}"#,
+            StatusCode::CONFLICT,
+        )
+        .await?,
+        json!({"error":"template import is not available"})
+    );
+    assert_eq!(storage(&pool).await?, saved);
+    let response = send(
+        &router,
+        Method::POST,
+        &format!("{TEMPLATE}/observe?runId={RUN}"),
+        "{}",
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "text/plain");
+    let body = to_bytes(response.into_body(), 65_536).await?;
+    let events = std::str::from_utf8(&body)?
+        .split('\u{1e}')
+        .filter(|event| !event.is_empty())
+        .map(serde_json::from_str::<Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(events[0]["type"], "workflow-start");
+    assert_eq!(events[0]["payload"]["workflowId"], TEMPLATE_WORKFLOW);
+    assert_eq!(events.last().ok_or("missing finish event")?["type"], "workflow-finish");
+    assert_eq!(events.last().ok_or("missing finish event")?["payload"]["workflowStatus"], "failed");
+    assert_eq!(events.last().ok_or("missing finish event")?["payload"]["metadata"]["error"], "template import is not available");
+    assert_eq!(storage(&pool).await?, saved);
+    Ok(())
+}
+
+#[tokio::test]
 async fn joined_process_requests_do_not_change_pending_or_terminal_checkpoints() -> TestResult {
     let (db, pool, router) = mounted().await?;
     create(&router, TEMPLATE, "terminal-resource").await?;
@@ -221,12 +387,15 @@ async fn joined_process_requests_do_not_change_pending_or_terminal_checkpoints()
 
     let pending_start = format!("{BUILDER}/start?runId={RUN}");
     let terminal_start = format!("{TEMPLATE}/start?runId={RUN}");
-    let (start, terminal) = tokio::join!(
+    let template_resume = format!("{TEMPLATE}/resume?runId={RUN}");
+    let (start, terminal, resume) = tokio::join!(
         assert_processing_rejected(&router, &pending_start, "{}"),
         assert_processing_rejected(&router, &terminal_start, "{}"),
+        assert_processing_rejected(&router, &template_resume, r#"{"resumeData":{"approved":true}}"#),
     );
     start?;
     terminal?;
+    resume?;
     assert_eq!(storage(&pool).await?, before);
 
     drop(router);

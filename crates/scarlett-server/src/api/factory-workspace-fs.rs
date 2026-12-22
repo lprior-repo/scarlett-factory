@@ -414,6 +414,8 @@ fn codebase(root: &Path, path: &str) -> Result<Value, (StatusCode, String)> {
         .filter(|value| !value.is_empty())
         .or_else(|| string_override(&config_path))
         .or_else(|| string_override(&global_config))
+        .or_else(|| crate::launch_environment::var("SCARLETT_LEGACY_RESOURCE_ID"))
+        .filter(|value| !value.is_empty())
         .map_or(default_id, |value| value);
     let git_branch = git_dir
         .as_ref()
@@ -629,7 +631,7 @@ mod tests {
         scarlett_resource_id: Option<&str>,
         legacy_resource_id: Option<&str>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let test = format!("{}::{test_name}", module_path!());
+        let test = format!("units::factory_workspace_fs::tests::{test_name}");
         let home = tempfile::tempdir()?;
         let mut command = Command::new(std::env::current_exe()?);
         command

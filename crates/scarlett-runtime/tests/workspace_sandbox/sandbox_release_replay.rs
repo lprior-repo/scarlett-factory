@@ -2,6 +2,9 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+#[path = "../fixture_yaml.rs"]
+mod fixture_yaml;
+
 use scarlett_runtime::workspace_sandbox::sandbox_release::{
     LifecycleCallOutcome, ProcessMemo, ReleaseOptions, SandboxFailure, SandboxIdentity,
     SandboxLifecycle, SandboxProvider, SandboxStatus, SessionRef, SessionSandboxMemo,
@@ -15,9 +18,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 fn fixture(name: &str) -> Result<Value, Box<dyn Error>> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/workspace/parity")
-        .join(name);
-    let text = std::fs::read_to_string(&path)?;
-    Ok(serde_json::from_str(&text)?)
+        .join(name.replace(".json", ".yaml"));
+    fixture_yaml::read(path)
 }
 
 fn str_of<'a>(value: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {
@@ -145,7 +147,7 @@ fn result_to_value(result: &Result<(), SandboxFailure>) -> Value {
 
 #[test]
 fn sandbox_release_matches_original() -> TestResult {
-    let cases = fixture("sandbox_release.json")?;
+    let cases = fixture("sandbox_release.yaml")?;
     let cases = cases.as_array().ok_or("cases array")?;
     let mut checked = 0;
     for case in cases {

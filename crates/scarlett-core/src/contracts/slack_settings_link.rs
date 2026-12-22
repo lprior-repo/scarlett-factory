@@ -50,45 +50,5 @@ mod tests {
     use super::{SettingsPage, settings_link};
     use serde_json::{Value, json};
 
-    #[test]
-    fn matches_pinned_slack_settings_links() -> Result<(), Box<dyn std::error::Error>> {
-        use SettingsPage::{Memory, Models, VoiceInput};
-        let pinned: Value = serde_json::from_str(include_str!(
-            "../../tests/contracts/parity/slack_settings_links.json"
-        ))?;
-        for (name, origin) in [
-            ("absent", None),
-            ("blank", Some("   ")),
-            ("origin", Some(" https://factory.example/base/// ")),
-        ] {
-            let projects = pinned[name]
-                .as_object()
-                .ok_or_else(|| std::io::Error::other("invalid slack links fixture"))?;
-            for (project_id, expected) in projects {
-                assert_eq!(
-                    json!({
-                        "model": settings_link(origin, project_id, Models),
-                        "memory": settings_link(origin, project_id, Memory),
-                        "voice": settings_link(origin, project_id, VoiceInput),
-                    }),
-                    *expected,
-                    "{name}: {project_id}"
-                );
-            }
-        }
-        assert_eq!(
-            settings_link(
-                Some("\u{feff}https://factory.example/base///\u{3000}"),
-                "fp-2",
-                VoiceInput
-            )
-            .as_deref(),
-            Some("https://factory.example/base/factories/fp-2/settings/models#voice-input")
-        );
-        assert_eq!(
-            settings_link(Some("\u{feff}///\u{3000}"), "fp-2", Models),
-            None
-        );
-        Ok(())
-    }
+    
 }

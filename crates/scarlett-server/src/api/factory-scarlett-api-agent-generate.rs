@@ -71,7 +71,11 @@ pub(super) fn plain_memory(value: &Value) -> bool {
     fields.iter().all(|(key, value)| match key.as_str() {
         "options" => value.as_object().is_some_and(|options| {
             options.iter().all(|(key, value)| match key.as_str() {
-                "readOnly" | "generateTitle" | "semanticRecall" => value.as_bool() == Some(false),
+                "readOnly" => value.is_boolean(),
+                "generateTitle" => value.as_bool() == Some(false),
+                "semanticRecall" => {
+                    value.as_bool().is_some() || value.as_object().is_some()
+                },
                 "lastMessages" => value.as_bool() == Some(false) || value.as_u64().is_some(),
                 _ => false,
             })
@@ -227,7 +231,7 @@ pub(super) async fn dispatch(
             &headers,
         );
     };
-    let Some((agent_id, action, framing)) = parse_path(&path) else {
+    let Some((agent_id, action)) = parse_path(&path) else {
         return plain_not_found(&headers);
     };
     let action = match &resume {
@@ -235,7 +239,9 @@ pub(super) async fn dispatch(
         Some(_) => "generate",
         None => action,
     };
-    if !matches!(action, "generate" | "stream" | "signals") || request.method() != Method::POST {
+    if !matches!(action, "generate" | "stream" | "signals" | "stream/ui")
+        || request.method() != Method::POST
+    {
         return plain_not_found(&headers);
     }
     let (parts, body) = request.into_parts();
@@ -257,7 +263,7 @@ pub(super) async fn dispatch(
         Ok(bytes) => bytes,
         Err(_) => return invalid_body(),
     };
-    if bytes.is_empty() && resume.is_none() {
+    if bytes.is_empty() && resume.is_none() && action != "stream/ui" {
         return super::factory_scarlett_api_agents::root_not_expected("undefined", &headers);
     }
     let decoded = super::factory_scarlett_api_workflows::run_detail::decode_segment(agent_id);
@@ -275,12 +281,50 @@ pub(super) async fn dispatch(
             return invalid_request(&headers, "body", &message);
         }
     };
+    if action == "stream/ui" {
+        if !input.as_object().is_some_and(|body| body.contains_key("messages")) {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Argument \"messages\" is required"}),
+                &headers,
+            );
+        }
+        match request::parse_turns(&input) {
+            Turns::Native(_) => {}
+            Turns::Invalid => return invalid_request(&headers, "messages", "Invalid input"),
+            Turns::EmptyMessages => {
+                return native_json(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error":"Argument \"messages\" is required"}),
+                    &headers,
+                );
+            }
+            Turns::Failed(message) => {
+                return invalid_request(&headers, "messages", &message);
+            }
+        }
+        return native_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error":"This endpoint is deprecated. Please use the @legacy/ai-sdk package for uiMessage transformations"}),
+            &headers,
+        );
+    }
     let until_idle =
         path.ends_with("/stream") && input.get("untilIdle").is_some_and(|v| v != false);
     let (input, pending) = match queue::decode(&storage, agent_id, action, input, &headers) {
         Ok(result) => result,
         Err(response) => return response,
     };
+    if action != "signals" && agent_id != "code-agent" {
+        let has_id = |key: &str| input.get(key).is_some_and(|value| !value.is_null());
+        if has_id("threadId") != has_id("resourceId") || has_id("threadid") || has_id("resourceid") {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Both threadId or resourceId must be provided"}),
+                &headers,
+            );
+        }
+    }
     let action = if pending.is_some() {
         "generate"
     } else {
@@ -315,6 +359,13 @@ pub(super) async fn dispatch(
             Err(error) => return stored::error_response(error, agent_id, &headers),
         },
     };
+    if memory::semantic_recall_requested(&agent["memory"])
+        || input
+            .get("memory")
+            .is_some_and(memory::semantic_recall_requested)
+    {
+        return memory::semantic_recall_error(&headers);
+    }
     let run_id = match request_run_id(&input) {
         Ok(run_id) => run_id,
         Err(message) => return invalid_request(&headers, "runId", &message),
@@ -334,7 +385,6 @@ pub(super) async fn dispatch(
         input,
         run_id,
         is_stream: action == "stream",
-        framing,
         resume,
     };
     if until_idle {
@@ -362,7 +412,6 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
         input,
         run_id,
         is_stream,
-        framing,
         mut resume,
     } = job;
     let agent_id = agent_id.as_str();
@@ -379,6 +428,13 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             json!({"error": RESERVED_QUEUE_THREAD_ERROR}),
             &headers,
         );
+    }
+    if input.get("messages").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|message| message.get("content").and_then(Value::as_array))
+        .flatten()
+        .any(|part| part.get("type").and_then(Value::as_str) == Some("function_call"))
+    {
+        return native_unavailable(&headers);
     }
     let turns = match parse_turns(&input) {
         Turns::Native(turns) => turns,
@@ -397,7 +453,6 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 &headers,
             );
         }
-        Turns::Unsupported => return unavailable(&headers),
     };
     if let Some(active) = input.get("activeTools").filter(|active| !active.is_array()) {
         return invalid_request(
@@ -470,13 +525,6 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 && (key_override.is_some()
                     || scarlett_runtime::turn::models_dev::api_key(provider).is_some())
             {
-                if turns
-                    .iter()
-                    .flat_map(|turn| &turn.parts)
-                    .any(|part| part.text().is_none())
-                {
-                    return native_unavailable(&headers);
-                }
                 AgentProvider::Chat(chat)
             } else if let Some((status, error)) =
                 super::factory_scarlett_model_dispatch::unknown_provider_error(provider, model)
@@ -595,6 +643,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 model_id,
                 instructions: &instructions,
                 stream: is_stream,
+                read_only: memory::read_only_requested(&input["memory"], &agent["memory"]),
             };
             match memory::prepare(
                 &storage.pool,
@@ -608,6 +657,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             .await
             {
                 Ok(Some(memory)) => Some((memory, call)),
+                Ok(None) if agent_id == "code-agent" => None,
                 Ok(None) => return unavailable(&headers),
                 Err(response) => return response,
             }
@@ -794,7 +844,6 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                         pool: storage.pool.clone(),
                     }
                 }),
-                framing,
                 run_id: &run_id,
             })
             .await;
@@ -1072,13 +1121,13 @@ async fn tool_run_result(
     }
 }
 
-fn parse_path(path: &str) -> Option<(&str, &str, stream::Framing)> {
+fn parse_path(path: &str) -> Option<(&str, &str)> {
     let rest = path.strip_prefix("/api/agents/")?;
     let (agent_id, action) = rest.split_once('/')?;
     if agent_id.contains('/') {
         return None;
     }
-    (!action.contains('/')).then_some((agent_id, action, stream::Framing::Sse))
+    (!action.contains('/') || action == "stream/ui").then_some((agent_id, action))
 }
 
 fn plain_not_found(headers: &HeaderMap) -> Response {

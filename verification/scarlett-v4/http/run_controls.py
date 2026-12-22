@@ -9,8 +9,27 @@ import sys
 import time
 import uuid
 
+import yaml
+
 
 TIMEOUT_SECONDS = 900
+
+
+class UniqueKeyLoader(yaml.SafeLoader):
+    pass
+
+
+def _unique_yaml_mapping(loader, node, deep=False):
+    result = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in result:
+            raise ValueError(f"duplicate YAML key {key!r}")
+        result[key] = loader.construct_object(value_node, deep=deep)
+    return result
+
+
+UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_yaml_mapping)
 
 
 def digest(path):
@@ -69,7 +88,7 @@ def model_membership(module_path, families_path):
         if not row.startswith("{") or not row.endswith("}"):
             raise ValueError("invalid family row in ScarlettHTTP")
         families.append(json.loads("[" + row[1:-1] + "]"))
-    catalog = json.loads(families_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+    catalog = yaml.load(families_path.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
     if not families or families[0] != [] or families != catalog["families"]:
         raise ValueError("family catalog does not match the generated model")
     if not re.search(
@@ -156,15 +175,15 @@ def main():
     jar_path = Path(jar)
     if not jar_path.is_file():
         raise SystemExit(f"TLA2TOOLS does not name a file: {jar}")
-    controls_path = bundle / "http/controls.json"
+    controls_path = bundle / "http/controls.yaml"
     mkcfg_path = bundle / "http/mkcfg.sh"
     module_path = bundle / "ScarlettHTTP.tla"
-    families_path = bundle / "http/families.json"
+    families_path = bundle / "http/families.yaml"
     validator_path = bundle / "validate_v4.py"
-    controls = json.loads(controls_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+    controls = yaml.load(controls_path.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
     _, members = model_membership(module_path, families_path)
     if not isinstance(controls, dict) or not controls:
-        raise SystemExit("http/controls.json must contain control records")
+        raise SystemExit("http/controls.yaml must contain control records")
     for fault, record in controls.items():
         if (not isinstance(fault, str) or not re.fullmatch(r"[a-z0-9-]+", fault)
                 or not isinstance(record, list) or len(record) != 2
@@ -265,15 +284,6 @@ def main():
     if failures:
         raise SystemExit(f"{len(failures)} HTTP controls failed; evidence: {root}")
     print(f"all {len(controls)} HTTP controls detected; evidence: {root}")
-
-
-def _unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON key {key!r}")
-        result[key] = value
-    return result
 
 
 if __name__ == "__main__":

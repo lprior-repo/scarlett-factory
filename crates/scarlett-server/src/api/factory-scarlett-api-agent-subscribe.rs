@@ -9,7 +9,7 @@ mod handoff;
 pub(super) use handoff::{RunTarget, ThreadRunError, ThreadWorkAdmission};
 #[path = "factory-agent-thread-inbox.rs"]
 mod inbox;
-pub(super) use inbox::{FollowUp, active_thread_run, deliver_active_signal};
+pub(super) use inbox::{FollowUp, active_thread_run, deliver_active_signal, queue_controller_signal};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ThreadKey {
@@ -52,6 +52,7 @@ impl ThreadKey {
 pub(super) struct ThreadChannel {
     pub(super) active_run: Option<ActiveRun>,
     pub(super) next_ticket: u64,
+    pub(super) idle_pending: VecDeque<inbox::FollowUp>,
     deferred: VecDeque<handoff::DeferredThreadWork>,
 }
 
@@ -70,6 +71,7 @@ impl ThreadChannel {
         Self {
             active_run: None,
             next_ticket: 1,
+            idle_pending: VecDeque::new(),
             deferred: VecDeque::new(),
         }
     }
@@ -255,6 +257,7 @@ pub(super) fn resolve_active_thread_run(
     )
 }
 
+#[cfg(test)]
 pub(super) fn cancel_queued(
     storage_instance: usize,
     agent_id: &str,

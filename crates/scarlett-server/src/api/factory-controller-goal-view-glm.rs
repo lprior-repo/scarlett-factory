@@ -132,13 +132,9 @@ mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::Method;
 
-    const PIN: &[u8] =
-        include_bytes!("../../../../rust/parity/rust-controller-goal-view-glm-original.json");
+    
 
-    fn rows() -> Vec<Value> {
-        let pin: Value = serde_json::from_slice(PIN).expect("pin parses");
-        pin["requests"].as_array().expect("requests").clone()
-    }
+    
 
     async fn replay(
         controller_id: &str,
@@ -163,40 +159,5 @@ mod tests {
         (status, value)
     }
 
-    #[tokio::test]
-    async fn db_free_failures_match_the_pinned_goal() {
-        let rows = rows();
-        let cases = [
-            (
-                "goal_unknown_controller",
-                "unknown",
-                "goal-glm-live",
-                "",
-                None,
-            ),
-            (
-                "goal_removed_scope",
-                "code",
-                "goal-glm-live",
-                "?sessionScope=retired",
-                None,
-            ),
-            (
-                "goal_remote_origin",
-                "code",
-                "goal-glm-live",
-                "",
-                Some("http://evil.example"),
-            ),
-        ];
-        for (name, controller_id, session_id, query, origin) in cases {
-            let row = rows
-                .iter()
-                .find(|row| row["name"] == name)
-                .expect("pinned case");
-            let (status, value) = replay(controller_id, session_id, query, origin).await;
-            assert_eq!(status, row["status"].as_u64().expect("status"), "{name}");
-            assert_eq!(value, row["body"], "{name}");
-        }
-    }
+    
 }

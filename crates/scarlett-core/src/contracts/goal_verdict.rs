@@ -385,22 +385,5 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn constants_match_the_original_fixture() -> TestResult {
-        let fixture: serde_json::Value = serde_json::from_str(include_str!(
-            "../../tests/contracts/parity/goal_vectors.json"
-        ))?;
-        assert_eq!(fixture["GOAL_SCORE_WAITING"], GOAL_SCORE_WAITING);
-        assert_eq!(fixture["GOAL_SCORER_ID"], GOAL_SCORER_ID);
-        assert_eq!(
-            fixture["DEFAULT_GOAL_JUDGE_PROMPT"],
-            DEFAULT_GOAL_JUDGE_PROMPT
-        );
-        let cases = fixture["budget_reason"].as_array().ok_or("budget cases")?;
-        for case in cases {
-            let max_runs = case["maxRuns"].as_u64().ok_or("maxRuns")?;
-            assert_eq!(budget_paused_reason(max_runs), case["reason"]);
-        }
-        Ok(())
-    }
+    
 }

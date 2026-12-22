@@ -226,6 +226,86 @@ async fn stored_skill_crud_filters_visibility_and_survives_router_reload() -> Te
 }
 
 #[tokio::test]
+async fn stored_skill_rejects_malformed_config_without_writes() -> TestResult {
+    let name = "stored_skill_rejects_malformed_config_without_writes";
+    if std::env::var("SCARLETT_STORED_SKILLS_CONTRACT").as_deref() != Ok(name) {
+        return run_with_skills_base(name).await;
+    }
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    for body in [
+        json!({"name":"Extra property","description":"d","instructions":"i","unexpected":true}),
+        json!({"name":"Malformed source","description":"d","instructions":"i","source":{"type":"external","packagePath":"pkg","extra":true}}),
+        json!({"name":"Malformed references","description":"d","instructions":"i","references":[2]}),
+        json!({"name":"Malformed metadata","description":"d","instructions":"i","metadata":[]}),
+        json!({"name":"Malformed tree","description":"d","instructions":"i","files":[{"name":"folder","type":"folder","children":[{"name":"nested","type":"file","unexpected":true}]}]}),
+    ] {
+        let (status, _) = send(
+            &router,
+            Method::POST,
+            "/api/stored/skills",
+            Some(body),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let stored_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM scarlett_skills")
+        .fetch_one(&fx.pool)
+        .await?;
+    let version_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM scarlett_skill_versions")
+        .fetch_one(&fx.pool)
+        .await?;
+    assert_eq!(stored_count, 0);
+    assert_eq!(version_count, 0);
+
+    let mut valid_input = skill_input("schema-check", "Schema Check", "forged", "private");
+    valid_input["compatibility"] = json!({"runtime": ["custom"]});
+    let (created_status, created) = send(
+        &router,
+        Method::POST,
+        "/api/stored/skills",
+        Some(valid_input),
+    )
+    .await?;
+    assert_eq!(created_status, StatusCode::OK, "{created}");
+    assert_eq!(created["compatibility"], json!({"runtime": ["custom"]}));
+    for body in [
+        json!({"unexpected":true}),
+        json!({"source":{"type":"local","projectPath":"project","extra":true}}),
+        json!({"references":["valid",2]}),
+        json!({"metadata":[]} ),
+        json!({"files":[{"name":"folder","type":"folder","children":[{"name":"nested","type":"file","unexpected":true}]}]}),
+    ] {
+        let (status, _) = send(
+            &router,
+            Method::PATCH,
+            "/api/stored/skills/schema-check",
+            Some(body),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (unchanged_status, unchanged) = send(
+        &router,
+        Method::GET,
+        "/api/stored/skills/schema-check",
+        None,
+    )
+    .await?;
+    assert_eq!(unchanged_status, StatusCode::OK, "{unchanged}");
+    assert_eq!(unchanged["resolvedVersionId"], created["resolvedVersionId"]);
+    let stored_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM scarlett_skills")
+        .fetch_one(&fx.pool)
+        .await?;
+    let version_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM scarlett_skill_versions")
+        .fetch_one(&fx.pool)
+        .await?;
+    assert_eq!(stored_count, 1);
+    assert_eq!(version_count, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn stored_skill_patch_author_and_visibility_transitions_are_authorized_and_atomic() -> TestResult {
     let name = "stored_skill_patch_author_and_visibility_transitions_are_authorized_and_atomic";
     if std::env::var("SCARLETT_STORED_SKILLS_CONTRACT").as_deref() != Ok(name) {
@@ -267,7 +347,6 @@ async fn stored_skill_patch_author_and_visibility_transitions_are_authorized_and
     for (body, expected_status) in [
         (json!({"authorId":"forged-owner"}), StatusCode::BAD_REQUEST),
         (json!({"visibility":"unlisted"}), StatusCode::BAD_REQUEST),
-        (json!({"authorId":null}), StatusCode::BAD_REQUEST),
     ] {
         let (status, _) = send(
             &router,

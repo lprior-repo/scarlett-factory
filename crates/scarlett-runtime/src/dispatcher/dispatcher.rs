@@ -143,7 +143,21 @@ impl Dispatcher {
         CycleLease {
             owner_id: self.owner.as_str(),
             now_ms,
-            lease_expires_at_ms: now_ms + LEASE_MS,
+            lease_expires_at_ms: now_ms.checked_add(LEASE_MS).unwrap_or(i64::MAX),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Dispatcher, LEASE_MS};
+    use sqlx::postgres::PgPoolOptions;
+
+    #[tokio::test]
+    async fn cycle_lease_expiry_does_not_wrap_at_integer_bounds() {
+        let pool = PgPoolOptions::new().connect_lazy("postgres://localhost/scarlett").unwrap();
+        let dispatcher = Dispatcher::new("owner", pool);
+        assert_eq!(dispatcher.cycle_lease(i64::MAX).lease_expires_at_ms, i64::MAX);
+        assert_eq!(dispatcher.cycle_lease(i64::MIN).lease_expires_at_ms, i64::MIN + LEASE_MS);
     }
 }

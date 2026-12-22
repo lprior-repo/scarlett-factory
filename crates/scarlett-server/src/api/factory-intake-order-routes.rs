@@ -207,16 +207,21 @@ async fn update(
     let edit = match parse(&value) {
         Ok(edit) => edit,
         Err(message) => {
-            return reply(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                json!({"error":"invalid_intake_route","message":message}),
-            );
+            let (status, body) = invalid_edit_response(message);
+            return reply(status, body);
         }
     };
     match apply(pool, &project, edit, &parts.headers).await {
         Ok((status, body)) => reply(status, body),
         Err(error) => write_error("order update", error, &parts.headers),
     }
+}
+
+fn invalid_edit_response(message: String) -> Reply {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        json!({"error":"invalid_request","message":message}),
+    )
 }
 
 fn write_error(operation: &str, error: impl std::fmt::Display, headers: &HeaderMap) -> Response {
@@ -576,5 +581,28 @@ mod mounted_reroute {
         assert_eq!(final_revision, 2);
         guard.rollback().await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod intake_order_validation {
+    use super::{invalid_edit_response, parse};
+    use axum::http::StatusCode;
+    use serde_json::json;
+
+    #[test]
+    fn invalid_edit_uses_contract_error_code() {
+        let Err(message) = parse(&json!({})) else {
+            panic!("empty intake-order edit should be rejected");
+        };
+        let (status, body) = invalid_edit_response(message);
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            body,
+            json!({
+                "error":"invalid_request",
+                "message":"Name the boardKeys, the evaluator, or both."
+            })
+        );
     }
 }

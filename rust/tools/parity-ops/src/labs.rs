@@ -741,15 +741,118 @@ pub fn cmd_run_slice_03_approved_tool(_args: &[String]) -> Result<(), String> {
     )
 }
 
+const DISPATCH_TEST: &str = "admitted_fleet_dispatch_uses_loopback_and_settles_ledger_terminal";
+
+pub(crate) fn validate_dispatch_test_result(
+    status_success: bool,
+    stdout: &str,
+    stderr: &str,
+) -> Result<(), String> {
+    if !status_success {
+        return Err(format!("isolated dispatch test failed:\n{stdout}\n{stderr}"));
+    }
+    let expected_test_line_suffix = format!("::{DISPATCH_TEST} ... ok");
+    let matching_passes = stdout
+        .lines()
+        .filter(|line| line.starts_with("test ") && line.ends_with(&expected_test_line_suffix))
+        .count();
+    let summary_passed = stdout
+        .lines()
+        .any(|line| line.starts_with("test result: ok. 1 passed; 0 failed;"));
+    if matching_passes == 1 && summary_passed {
+        Ok(())
+    } else {
+        Err(format!(
+            "cargo succeeded but did not report {DISPATCH_TEST} passing exactly once:\n{stdout}\n{stderr}"
+        ))
+    }
+}
+
+fn dispatch_turn_offline_mode(args: &[String]) -> Result<(), String> {
+    if args.len() == 1 && args[0] == "--offline" {
+        Ok(())
+    } else {
+        Err("usage: parity-ops run-dispatch-turn --offline (live mode is unsupported)".to_string())
+    }
+}
+
 pub fn cmd_run_dispatch_turn(args: &[String]) -> Result<(), String> {
-    let mode = args.first().map(String::as_str).unwrap_or("--live");
-    let lab = TempDir::new("dispatch-turn")?;
-    setup_slice_sandbox(lab.path())?;
+    dispatch_turn_offline_mode(args)?;
+
+    let repo = repo_root()?;
+    let output = Command::new("cargo")
+        .current_dir(&repo)
+        .args([
+            "test",
+            "--locked",
+            "--offline",
+            "-p",
+            "scarlett-server",
+            "--bin",
+            "dev",
+            DISPATCH_TEST,
+        ])
+        .output()
+        .map_err(|error| format!("failed to run isolated dispatch test: {error}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    validate_dispatch_test_result(output.status.success(), &stdout, &stderr)?;
+    print!("{stdout}");
+    eprint!("{stderr}");
     println!(
-        "Prepared dispatch-turn sandbox at {} (mode={mode})",
-        lab.path().display()
+        "Dispatch execution used the test's fresh temporary PostgreSQL database and loopback provider."
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod dispatch_turn_tests {
+    use super::{dispatch_turn_offline_mode, validate_dispatch_test_result};
+
+    const PASS_OUTPUT: &str = concat!(
+        "running 1 test\n",
+        "test api::factory_fleet_turn_tests::admitted_fleet_dispatch_uses_loopback_and_settles_ledger_terminal ... ok\n",
+        "\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 123 filtered out; finished in 0.01s\n"
+    );
+
+    #[test]
+    fn dispatch_turn_accepts_only_explicit_offline_mode() {
+        assert!(dispatch_turn_offline_mode(&["--offline".to_string()]).is_ok());
+        for args in [
+            vec![],
+            vec!["--live".to_string()],
+            vec!["--progression".to_string()],
+            vec!["--offline".to_string(), "--live".to_string()],
+        ] {
+            let error = dispatch_turn_offline_mode(&args).unwrap_err();
+            assert!(error.contains("live mode is unsupported"));
+        }
+    }
+
+    #[test]
+    fn dispatch_turn_requires_the_filtered_test_to_pass_exactly_once() {
+        assert!(validate_dispatch_test_result(true, PASS_OUTPUT, "").is_ok());
+        let failed = validate_dispatch_test_result(false, PASS_OUTPUT, "database unavailable");
+        assert!(failed.is_err_and(|error| error.contains("database unavailable")));
+        assert!(validate_dispatch_test_result(
+            true,
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 123 filtered out; finished in 0.01s\n",
+            ""
+        )
+        .is_err());
+        assert!(validate_dispatch_test_result(
+            true,
+            &PASS_OUTPUT.replace("... ok", "... FAILED"),
+            ""
+        )
+        .is_err());
+        assert!(validate_dispatch_test_result(
+            true,
+            &PASS_OUTPUT.replace("1 passed; 0 failed", "2 passed; 0 failed"),
+            ""
+        )
+        .is_err());
+    }
 }
 
 pub fn cmd_run_rust_anything_app_replay(args: &[String]) -> Result<(), String> {
@@ -762,6 +865,7 @@ pub fn cmd_run_rust_anything_app_replay(args: &[String]) -> Result<(), String> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(60);
     let mut case_name: Option<String> = None;
+    let mut ui_dist = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -786,6 +890,11 @@ pub fn cmd_run_rust_anything_app_replay(args: &[String]) -> Result<(), String> {
                 i += 2;
             }
             "--ui-dist" if i + 1 < args.len() => {
+                let dist = fs::canonicalize(&args[i + 1]).map_err(|e| format!("UI distribution: {e}"))?;
+                if !dist.join("index.html").is_file() {
+                    return Err("UI distribution is missing index.html".into());
+                }
+                ui_dist = Some(dist);
                 i += 2;
             }
             other => {
@@ -795,10 +904,32 @@ pub fn cmd_run_rust_anything_app_replay(args: &[String]) -> Result<(), String> {
             }
         }
     }
-    println!(
-        "App replay configured: build={build} port={port} timeout={timeout}s case={}",
-        case_name.as_deref().unwrap_or("all")
-    );
+    ensure_loopback_only("app replay")?;
+    ensure_disposable_db("postgres://factory:factory@127.0.0.1:55451/scarlett_rust_parity")?;
+    ensure_no_runtime_env_files(&repo)?;
+    if !repo.join("rust/app-cases/rust-anything.json").is_file() {
+        return Err("Missing original rust/app-cases/rust-anything.json; restore the recorded cases before replay".into());
+    }
+    let build = fs::canonicalize(build).map_err(|e| format!("resolve replay binary: {e}"))?;
+    let mut replay = Command::new("rust-anything");
+    replay.current_dir(&repo)
+        .args(["app", "replay", ".", "--build"])
+        .arg(build)
+        .arg("--port").arg(port.to_string())
+        .arg("--timeout").arg(timeout.to_string())
+        .env("SCARLETT_SKIP_DOTENV", "true")
+        .env("SCARLETT_DIOXUS_UI_DIST", "")
+        .env("FACTORY_CREDENTIAL_ENCRYPTION_KEY", DEFAULT_ENCRYPTION_KEY);
+    if let Some(dist) = ui_dist {
+        replay.env("SCARLETT_UI_DIST", dist);
+    }
+    if let Some(case) = case_name {
+        replay.arg("--case").arg(case);
+    }
+    let status = replay.status().map_err(|e| format!("start app replay: {e}"))?;
+    if !status.success() {
+        return Err(format!("app replay failed: {status}"));
+    }
     Ok(())
 }
 

@@ -32,6 +32,7 @@ async fn mounted_scorer_versions_create_compare_activate_restore_and_delete() ->
     assert_eq!(initial["changeMessage"], "Initial version");
     let initial_id = initial["id"].as_str().ok_or("initial version has no id")?;
 
+
     let edited_instructions = "Compare evidence, then explain the score.";
     let edited_range = json!({"min": 1, "max": 5});
     let (status, edited) = send(
@@ -54,6 +55,70 @@ async fn mounted_scorer_versions_create_compare_activate_restore_and_delete() ->
         .as_str()
         .ok_or("edited version has no id")?;
 
+    let (status, ascending_versions) = send(
+        &router,
+        Method::GET,
+        &format!("{versions_path}?orderBy%5Bfield%5D=versionNumber&orderBy%5Bdirection%5D=ASC"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{ascending_versions}");
+    assert_eq!(ascending_versions["versions"][0]["versionNumber"], 1);
+    assert_eq!(ascending_versions["versions"][1]["versionNumber"], 2);
+    let (status, initial_date_order) = send(
+        &router,
+        Method::GET,
+        &format!("{versions_path}?orderBy%5Bfield%5D=createdAt&orderBy%5Bdirection%5D=ASC"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{initial_date_order}");
+    let (status, invalid_order) = send(
+        &router,
+        Method::GET,
+        &format!("{versions_path}?orderBy%5Bfield%5D=updatedAt"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid_order}");
+    let (status, date_ordered) = send(
+        &router,
+        Method::GET,
+        &format!("{versions_path}?orderBy%5Bfield%5D=createdAt&orderBy%5Bdirection%5D=ASC"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{date_ordered}");
+    sqlx::query(
+        r#"UPDATE scarlett_scorer_definition_versions SET "createdAtZ" = CASE id WHEN $1 THEN TIMESTAMPTZ '2000-01-02 00:00:00+00' WHEN $2 THEN TIMESTAMPTZ '2000-01-01 00:00:00+00' END WHERE id IN ($1, $2)"#,
+    )
+    .bind(initial_id)
+    .bind(edited_id)
+    .execute(&fx.pool)
+    .await?;
+    let (status, date_ordered) = send(
+        &router,
+        Method::GET,
+        &format!("{versions_path}?orderBy%5Bfield%5D=createdAt&orderBy%5Bdirection%5D=ASC"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{date_ordered}");
+    assert_eq!(date_ordered["versions"][0]["versionNumber"], 2);
+    assert_eq!(date_ordered["versions"][1]["versionNumber"], 1);
+    let (status, second_page) = send(
+        &router,
+        Method::GET,
+        &format!("{versions_path}?orderBy%5Bfield%5D=createdAt&orderBy%5Bdirection%5D=ASC&page=1&perPage=1"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{second_page}");
+    assert_eq!(second_page["total"], 2);
+    assert_eq!(second_page["page"], 1);
+    assert_eq!(second_page["perPage"], 1);
+    assert_eq!(second_page["hasMore"], false);
+    assert_eq!(second_page["versions"][0]["versionNumber"], 1);
     let (status, explicit_snapshot) = send(
         &router,
         Method::POST,
@@ -119,6 +184,18 @@ async fn mounted_scorer_versions_create_compare_activate_restore_and_delete() ->
     assert_eq!(published["instructions"], base_config["instructions"]);
     assert_eq!(published["scoreRange"], base_config["scoreRange"]);
 
+    let (status, draft_view) = send(
+        &router,
+        Method::GET,
+        &format!("/api/stored/scorers/{scorer_id}?status=draft"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{draft_view}");
+    assert_eq!(draft_view["resolvedVersionId"], explicit_snapshot["id"]);
+    assert_eq!(draft_view["instructions"], edited_instructions);
+    assert_eq!(draft_view["scoreRange"], edited_range);
+
     let (status, active_delete) = send(
         &router,
         Method::DELETE,
@@ -127,11 +204,9 @@ async fn mounted_scorer_versions_create_compare_activate_restore_and_delete() ->
     )
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{active_delete}");
-    assert!(
-        active_delete["error"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("Cannot delete the active version")
+    assert_eq!(
+        active_delete["error"],
+        "Cannot delete the active version. Activate a different version first."
     );
     let (status, still_active) = send(
         &router,

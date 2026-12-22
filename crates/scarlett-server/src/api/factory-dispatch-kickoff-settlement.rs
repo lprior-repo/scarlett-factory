@@ -155,13 +155,53 @@ impl Attempt<'_> {
         Ok(())
     }
 
+    pub(super) async fn refuse_before_provider(
+        &self,
+        pool: &PgPool,
+        now: i64,
+        end: &RunEnd<'_>,
+        code: FailureCode,
+        message: &'static str,
+    ) -> Result<(), Error> {
+        let mut tx = self.begin(pool).await?;
+        if let Some(run) = self.latest(&mut tx).await?
+            && run.attempt == self.record.attempts
+            && is_open(&run)
+        {
+            if run.run.owner_id.as_deref() != Some(self.owner) {
+                return Err(Error::OwnershipLost);
+            }
+            apply_end(&mut tx, &run, self.record.attempts, now, end).await?;
+        }
+        self.acknowledge_failure(&mut tx, self.record.attempts, now, true, code, message)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn manual_consent_consumed(&self, tx: &mut Tx<'_>) -> Result<bool, Error> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM factory_manual_run_consents \
+             WHERE org_id = $1 AND factory_project_id = $2 \
+               AND consumed_pending_start_id = $3::uuid AND consumed_at IS NOT NULL)",
+        )
+        .bind(&self.record.org_id)
+        .bind(&self.record.factory_project_id)
+        .bind(&self.record.id)
+        .fetch_one(&mut **tx)
+        .await?)
+    }
+
     async fn acknowledge_failure(
         &self,
         tx: &mut Tx<'_>,
         run_attempt: i64,
         now: i64,
         terminal: bool,
+        code: FailureCode,
+        message: &'static str,
     ) -> Result<Recovery, Error> {
+        let terminal = terminal || self.manual_consent_consumed(tx).await?;
         if !update_pending_claim(
             tx,
             self.lease(),
@@ -171,6 +211,8 @@ impl Attempt<'_> {
                 terminal,
                 retry_at_ms: retry_at_ms(now, run_attempt),
                 run_attempt,
+                failure_code: code.as_str(),
+                last_error: message,
             },
         )
         .await?
@@ -178,6 +220,18 @@ impl Attempt<'_> {
             return Err(Error::OwnershipLost);
         }
         Ok(Recovery::Settled)
+    }
+
+    async fn acknowledge_run_failure(
+        &self,
+        tx: &mut Tx<'_>,
+        run_attempt: i64,
+        now: i64,
+        terminal: bool,
+    ) -> Result<Recovery, Error> {
+        let code = FailureCode::RunFailed;
+        self.acknowledge_failure(tx, run_attempt, now, terminal, code, code.metadata().label)
+            .await
     }
 
     pub(super) async fn resume<'a>(
@@ -228,7 +282,7 @@ impl Attempt<'_> {
             return Ok(Recovery::Complete(run.run.kickoff_id.clone()));
         }
         let terminal = end.outcome == RunOutcome::Interrupted || terminal_failure(run.attempt);
-        self.acknowledge_failure(tx, run.attempt, now, terminal)
+        self.acknowledge_run_failure(tx, run.attempt, now, terminal)
             .await
     }
 
@@ -246,9 +300,12 @@ impl Attempt<'_> {
                 Ok(Recovery::Complete(run.run.kickoff_id.clone()))
             }
             Some(RunOutcome::Complete) => Ok(Recovery::LegacyComplete),
-            Some(RunOutcome::Interrupted) => self.acknowledge_failure(tx, attempt, now, true).await,
-            Some(_) if terminal_failure(attempt) || attempt == self.record.attempts => {
-                self.acknowledge_failure(tx, attempt, now, terminal_failure(attempt))
+            Some(RunOutcome::Interrupted) => self.acknowledge_run_failure(tx, attempt, now, true).await,
+            Some(_) if terminal_failure(attempt)
+                || attempt == self.record.attempts
+                || self.manual_consent_consumed(tx).await? =>
+            {
+                self.acknowledge_run_failure(tx, attempt, now, terminal_failure(attempt))
                     .await
             }
             Some(_) => Ok(Recovery::Start),
@@ -256,7 +313,7 @@ impl Attempt<'_> {
                 if is_open(run) && native {
                     runs::detach_unknown_kickoff(tx, run, now).await?;
                 }
-                self.acknowledge_failure(tx, attempt, now, true).await
+                self.acknowledge_run_failure(tx, attempt, now, true).await
             }
         }
     }

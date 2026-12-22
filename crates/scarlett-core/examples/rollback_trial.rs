@@ -125,6 +125,7 @@ fn compare(baseline: &Value, shadow: &Value) -> Result<()> {
                 return Err(format!("tier {agents} diverged: {key}").into());
             }
         }
+        compare_shadow_scheduler_reports(a, b, agents)?;
         for key in [
             "grants_per_pool",
             "peak_in_flight",
@@ -165,6 +166,20 @@ fn compare(baseline: &Value, shadow: &Value) -> Result<()> {
                 return Err("missing or divergent decision evidence".into());
             }
         }
+    }
+    Ok(())
+}
+
+fn compare_shadow_scheduler_reports(baseline: &Value, shadow: &Value, agents: usize) -> Result<()> {
+    let result = &baseline["shadow_scheduler_comparison"];
+    let samples = result["samples"].as_u64();
+    if !result.is_object()
+        || samples.is_none_or(|count| count < 400)
+        || result["mismatches"].as_u64() != Some(0)
+        || result["matches"].as_bool() != Some(true)
+        || result != &shadow["shadow_scheduler_comparison"]
+    {
+        return Err(format!("tier {agents} shadow scheduler comparison is missing, divergent, or failed").into());
     }
     Ok(())
 }
@@ -571,6 +586,70 @@ mod tests {
         assert_eq!(observed[1].observed_cost_units, Some(101));
         assert_eq!(observed[2].observed_cost_units, None);
         assert!(replay(&evidence).is_ok());
+    }
+
+    #[test]
+    fn rollback_comparison_requires_identical_shadow_scheduler_evidence() {
+        let baseline = scheduler_report();
+        assert!(compare(&baseline, &baseline).is_ok());
+
+        let mut missing = baseline.clone();
+        missing["tiers"][0].as_object_mut().expect("tier object").remove("shadow_scheduler_comparison");
+        assert!(compare(&baseline, &missing).is_err());
+
+        let mut mismatch = baseline.clone();
+        mismatch["tiers"][0]["shadow_scheduler_comparison"]["mismatches"] = serde_json::json!(1);
+        mismatch["tiers"][0]["shadow_scheduler_comparison"]["matches"] = serde_json::json!(false);
+        assert!(compare(&baseline, &mismatch).is_err());
+
+        let mut too_few_samples = baseline.clone();
+        too_few_samples["tiers"][0]["shadow_scheduler_comparison"]["samples"] = serde_json::json!(399);
+        assert!(compare(&baseline, &too_few_samples).is_err());
+
+        let mut divergent_candidate = baseline.clone();
+        divergent_candidate["tiers"][0]["shadow_scheduler_comparison"]["samples"] = serde_json::json!(401);
+        assert!(compare(&baseline, &divergent_candidate).is_err());
+    }
+
+    fn scheduler_report() -> Value {
+        let tiers = [1, 8, 32, 100]
+            .into_iter()
+            .enumerate()
+            .map(|(index, agents)| {
+                serde_json::json!({
+                    "logical_agents": agents,
+                    "seed": 0x4D37_5F41_5443_4821_u64
+                        ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                    "batches": 400,
+                    "commands_per_batch": 64,
+                    "commands_submitted": 25600,
+                    "commands_granted": 25600,
+                    "commands_completed": 25600,
+                    "commands_superseded": 0,
+                    "commands_failed_terminal": 0,
+                    "commands_retried": 0,
+                    "commands_postponed": 0,
+                    "delivery_generation_advances": 0,
+                    "grants_per_pool": {},
+                    "peak_in_flight": {},
+                    "wake_actions": {},
+                    "command_wait_ms": {},
+                    "batch_virtual_ms": {},
+                    "decision_equivalence": {
+                        "settlement_replays": 25600,
+                        "lane_recompute_mismatches": 0,
+                        "stage_lane_mismatches": 0,
+                        "settlement_replay_mismatches": 0
+                    },
+                    "shadow_scheduler_comparison": {
+                        "samples": 400,
+                        "mismatches": 0,
+                        "matches": true
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        serde_json::json!({"tiers": tiers})
     }
 
     #[test]

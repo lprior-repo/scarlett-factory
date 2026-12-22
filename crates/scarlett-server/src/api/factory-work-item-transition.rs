@@ -138,6 +138,9 @@ pub(super) async fn handle(
     .await;
     match previous {
         Ok(Some(Outcome::Replay(result))) => return respond(result, headers),
+        Ok(Some(Outcome::Missing)) => {
+            return error(StatusCode::NOT_FOUND, "Work item not found", headers);
+        }
         Ok(Some(Outcome::ConflictingReplay)) => {
             return error(StatusCode::CONFLICT, "request_id_conflict", headers);
         }
@@ -250,26 +253,10 @@ pub(super) async fn handle(
             "native_route_unavailable",
             headers,
         ),
+        Ok(Outcome::Missing) => error(StatusCode::NOT_FOUND, "Work item not found", headers),
         Ok(Outcome::Replay(result)) => respond(result, headers),
         Ok(Outcome::ConflictingReplay) => {
             error(StatusCode::CONFLICT, "request_id_conflict", headers)
-        }
-        Ok(Outcome::Rejected {
-            result,
-            from,
-            title,
-        }) => {
-            audit(
-                pool,
-                &project,
-                &input,
-                Some(&from),
-                Some(&title),
-                &result,
-                headers,
-            )
-            .await;
-            respond(result, headers)
         }
         Ok(Outcome::Evaluated {
             result,

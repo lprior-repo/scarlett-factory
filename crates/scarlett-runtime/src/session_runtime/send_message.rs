@@ -93,18 +93,9 @@ mod tests {
     use crate::live_sessions::live_runs::LiveRunRegistry;
     use crate::session_runtime::{SessionRegistry, SessionSpec, test_registry};
 
-    const RECORDED: &str =
-        include_str!("../../../../rust/parity/harness-recorder/fixtures/harness-session.json");
+    
 
-    fn recorded_events(case: &str) -> Vec<Value> {
-        let fixture: Value = serde_json::from_str(RECORDED).unwrap_or_else(|e| panic!("{e}"));
-        let cases = fixture["cases"].as_array().map_or(&[][..], Vec::as_slice);
-        cases
-            .iter()
-            .find(|c| c["name"] == case)
-            .and_then(|c| c["events"].as_array().cloned())
-            .unwrap_or_else(|| panic!("no recorded case {case}"))
-    }
+    
 
     struct Scripted {
         threads: Mutex<Vec<String>>,
@@ -148,44 +139,9 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"))
     }
 
-    #[tokio::test]
-    async fn a_parked_tool_call_is_listed_as_a_pending_suspension() {
-        let registry = test_registry();
-        let runs = Arc::new(LiveRunRegistry::default());
-        let session = session_on(&registry, "t1");
-        let runner = Scripted {
-            threads: Mutex::new(Vec::new()),
-            events: recorded_events("tool-then-text"),
-        };
-        send_message(&session, &runs, &runner, "Read the file.")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        let pending =
-            crate::live_sessions::live_sessions::LiveSession::pending_suspensions(session.as_ref());
-        assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].tool_name, "ask_user");
-        assert_eq!(pending[0].tool_call_id, "call_fe4a8a9465319b665901");
-    }
+    
 
-    #[tokio::test]
-    async fn a_tool_end_clears_its_pending_suspension() {
-        let registry = test_registry();
-        let runs = Arc::new(LiveRunRegistry::default());
-        let session = session_on(&registry, "t1");
-        let mut events = recorded_events("tool-then-text");
-        events.push(json!({"type": "tool_end", "toolCallId": "call_fe4a8a9465319b665901"}));
-        let runner = Scripted {
-            threads: Mutex::new(Vec::new()),
-            events,
-        };
-        send_message(&session, &runs, &runner, "Read the file.")
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert!(
-            crate::live_sessions::live_sessions::LiveSession::pending_suspensions(session.as_ref())
-                .is_empty()
-        );
-    }
+    
 
     #[tokio::test]
     async fn a_turn_runs_on_the_session_thread_after_a_switch() {

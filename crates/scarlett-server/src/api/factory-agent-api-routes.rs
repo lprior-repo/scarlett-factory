@@ -111,7 +111,15 @@ pub(super) fn router() -> Router<Original> {
             any(factory_scarlett_api_agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/stream/ui",
+            any(factory_scarlett_api_agent_generate::handle),
+        )
+        .route(
             "/api/agents/{agent_id}/network",
             any(factory_scarlett_api_agent_generate::network::handle),
+        )
+        .route(
+            "/api/agents/{agent_id}/network/approval",
+            post(factory_scarlett_api_agent_generate::network::decide),
         )
 }

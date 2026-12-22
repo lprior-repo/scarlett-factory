@@ -118,14 +118,46 @@ async fn check(
     let Some(source) = Source::from_arrival(arrival.value()) else {
         return Ok(None);
     };
-    let mut connection = pool.acquire().await?;
-    match source.ownership(&mut connection, LOCAL, project).await? {
-        SourceOwnership::Unlinked => {}
-        SourceOwnership::Linked => return Ok(None),
+    let mut tx = pool.begin().await?;
+    source.lock(&mut tx, LOCAL, project).await?;
+    let resolved: Option<bool> = sqlx::query_scalar(
+        "SELECT resolved_at IS NOT NULL FROM factory_intake_decisions
+         WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid",
+    )
+    .bind(LOCAL)
+    .bind(project)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if resolved.unwrap_or(true) {
+        return Ok(Some((
+            StatusCode::CONFLICT,
+            json!({"error":"intake_decision_resolved","message":"This item has been filed since."}),
+        )));
     }
-    drop(connection);
-    enqueue(pool, project, id, arrival.value()).await?;
-    wake.0.notify_one();
+    let pending: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM factory_deferred_decisions
+         WHERE org_id = $1 AND factory_project_id = $2 AND starts_with(idempotency_key, $3)
+           AND status IN ('pending', 'retry', 'leased'))",
+    )
+    .bind(LOCAL)
+    .bind(project)
+    .bind(format!("intake-route-again:{id}:"))
+    .fetch_one(&mut *tx)
+    .await?;
+    if pending {
+        tx.commit().await?;
+        wake.0.notify_one();
+        return Ok(Some((
+            StatusCode::ACCEPTED,
+            json!({"status":"queued","boardKey":placement.board,
+                "phaseKey":placement.destination,"routeId":placement.route}),
+        )));
+    }
+    if source.ownership(&mut tx, LOCAL, project).await? == SourceOwnership::Linked {
+        return Ok(None);
+    }
+    enqueue(&mut tx, project, id, arrival.value()).await?;
     let event = Event {
         org: LOCAL,
         actor: LOCAL,
@@ -134,9 +166,11 @@ async fn check(
         targets: json!([{"type":"intake_decision","id":id,"name":title}]),
         metadata: json!({"sourceKey":source_key,"boardKey":placement.board,"routeId":placement.route}),
     };
-    if let Err(error) = factory_audit_write::record(pool, event, headers).await {
-        eprintln!("Native Route Again audit failed: {error}");
-    }
+    factory_audit_write::record_tx(&mut tx, event, headers)
+        .await
+        .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    tx.commit().await?;
+    wake.0.notify_one();
     Ok(Some((
         StatusCode::ACCEPTED,
         json!({

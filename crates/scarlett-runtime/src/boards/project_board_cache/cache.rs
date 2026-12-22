@@ -300,15 +300,14 @@ impl Inner {
             }
         };
         let mut skills_revision = self.project_skills_revision(scope).await;
-        if let Some(entry) = current
+        if self.generation(key) == generation
+            && let Some(entry) = current
             && entry.version == version
             && entry.review_in_use == review_in_use
             && entry.skills_revision == skills_revision
             && skills_revision != UNREAD_SKILLS_REVISION
         {
-            if self.generation(key) == generation {
-                entry.checked_at.set((self.cfg.now)());
-            }
+            entry.checked_at.set((self.cfg.now)());
             return Ok(Rc::clone(&entry.boards));
         }
         let snapshot = self.consistent_snapshot(scope).await;
@@ -609,9 +608,7 @@ impl ProjectBoardCache {
         let next = state.generations.get(&key).copied().unwrap_or(0) + 1;
         state.generations.insert(key.clone(), next);
         state.loading.remove(&key);
-        if let Some(entry) = state.entries.get(&key) {
-            entry.checked_at.set(f64::NEG_INFINITY);
-        }
+        state.entries.remove(&key);
     }
 
     pub async fn preload(&self) -> PortResult<()> {

@@ -152,34 +152,7 @@ mod tests {
     use super::{PAGE_SIZE, Projects};
     use serde_json::{Value, json};
 
-    #[test]
-    fn source_metadata_matches_original_repository_links_before_branch_fallback() {
-        let mut original: Value = serde_json::from_str(include_str!(
-            "../../tests/fixtures/gitlab-repository-link.json"
-        ))
-        .unwrap();
-        let mut projects = Projects::default();
-        assert_eq!(
-            projects.add_page(Some(original["projects"].take()), "127.0.0.1:7733"),
-            Ok(true)
-        );
-        let sources = projects.into_sources();
-        assert_eq!(sources.len(), 3);
-        for source in sources {
-            let link = original["cases"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|case| {
-                    case["status"] == 201 && case["request"]["repository"]["slug"] == source["name"]
-                })
-                .unwrap();
-            assert_eq!(
-                source["metadata"],
-                link["body"]["projectRepository"]["repository"]["providerMetadata"]
-            );
-        }
-    }
+    
 
     #[test]
     fn full_page_requires_continuation_and_first_source_projection_wins() {

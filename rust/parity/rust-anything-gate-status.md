@@ -1,5 +1,25 @@
 # Rust Anything gate status
 
+## Receipt scope at adb9377
+
+The four active app receipt replays pass against disposable PostgreSQL. The
+regenerated fixtures use the original recorders from `236375c9b` and
+`ace46d844^` with `@mastra/core@1.87.0-alpha.12`. The gateway replay passes
+only against the historical implementation from `492221dd4^`; that gateway
+is no longer part of the current runtime.
+
+Run `scripts/check-factory-obligations.sh` with `rust-anything` on PATH or
+set `RUST_ANYTHING_BIN` to its executable. The script inventories the original
+TypeScript package from `5a4c59ae9f8980a49e510d41c91a9a924c92a4b6` in a
+temporary directory with its recorded app cases. A root-level scan instead
+selects unrelated Python verification scripts. A shallow clone must fetch
+the pinned commit first.
+
+Seven obligations have supported case bindings. The release gate remains
+open for GitHub token authentication, distinguishing GitLab token types,
+the missing-required-variable startup error, and six family reviews. A
+successful startup or rejected webhook does not demonstrate these behaviors.
+
 ## December 14 source and obligations refresh
 
 At `73579f923fbd108295c5af12cb6bdc7515960233`, `bash rust/parity/check-source-languages.sh` exited 1: 4,582 files scanned, 536 offenders and 155 nontext files skipped. The tracked tree includes 376 files with JavaScript or TypeScript extensions, including 218 under `rust/scarlett-settings/node-lib` and 139 under its vendored tree. The language gate counts additional categories. `rust-anything obligations . --check` exited 2 because 18 bindings do not match its current ledger. Logs are `/home/lewis/.cache/tmp/scarlett-source-gate-73579f.log` and `/home/lewis/.cache/tmp/scarlett-obligations-73579f.log`. These checks do not establish parity or release readiness.

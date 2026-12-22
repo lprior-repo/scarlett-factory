@@ -617,6 +617,8 @@ mod scope_tests {
             available_at_ms: 0,
             lease_owner: None,
             lease_expires_at_ms: None,
+            failure_code: None,
+            last_error: None,
             created_at_ms: 0,
             updated_at_ms: 0,
         };

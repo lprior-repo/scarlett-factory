@@ -1,8 +1,8 @@
-use std::convert::Infallible;
 use std::future::Future;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
+use tokio::sync::Notify;
 use futures_util::future::{Either, select};
 
 use crate::reconcile::issue_reconciler::ReconcileSummary;
@@ -89,14 +89,19 @@ impl LoopState {
     }
 
     pub fn request_run(&mut self, now: f64) {
+        self.request_run_and_wake(now);
+    }
+
+    fn request_run_and_wake(&mut self, now: f64) -> bool {
         if !self.running {
-            return;
+            return false;
         }
         if self.in_flight {
             self.rerun = true;
-            return;
+            return false;
         }
         self.schedule(now, 0.0);
+        true
     }
 
     pub fn begin_tick(&mut self, now: f64) -> bool {
@@ -118,7 +123,8 @@ impl LoopState {
 
     fn schedule(&mut self, now: f64, delay: f64) {
         if self.running {
-            self.due_at = Some(now + delay);
+            let due = now + delay;
+            self.due_at = Some(if due.is_finite() { due } else { f64::MAX });
         }
     }
 }
@@ -132,6 +138,7 @@ pub struct IssueReconcileWorker<L, R, C> {
     reconcile: R,
     clock: C,
     state: Mutex<LoopState>,
+    wake: Notify,
 }
 
 impl<L: LeaseProvider, R: Reconcile, C: Clock> IssueReconcileWorker<L, R, C> {
@@ -144,7 +151,13 @@ impl<L: LeaseProvider, R: Reconcile, C: Clock> IssueReconcileWorker<L, R, C> {
         clock: C,
     ) -> Result<Self, String> {
         let interval_ms = interval_ms.unwrap_or(DEFAULT_ISSUE_RECONCILE_INTERVAL_MS);
-        if !interval_ms.is_finite() || interval_ms <= 0.0 {
+        if !interval_ms.is_finite() || interval_ms <= 0.0 || interval_ms > f64::MAX / 3.0 {
+            return Err(format!(
+                "{integration_id} issue reconcile interval must be a positive number."
+            ));
+        }
+        let lease_ttl_ms = MIN_LEASE_TTL_MS.max(interval_ms * 3.0);
+        if !lease_ttl_ms.is_finite() {
             return Err(format!(
                 "{integration_id} issue reconcile interval must be a positive number."
             ));
@@ -153,11 +166,12 @@ impl<L: LeaseProvider, R: Reconcile, C: Clock> IssueReconcileWorker<L, R, C> {
             integration_id: integration_id.to_owned(),
             lease_key: format!("{integration_id}:issue-reconcile"),
             owner: owner.to_owned(),
-            lease_ttl_ms: MIN_LEASE_TTL_MS.max(interval_ms * 3.0),
+            lease_ttl_ms,
             leases,
             reconcile,
             clock,
             state: Mutex::new(LoopState::new(interval_ms)),
+            wake: Notify::new(),
         })
     }
 
@@ -183,12 +197,16 @@ impl<L: LeaseProvider, R: Reconcile, C: Clock> IssueReconcileWorker<L, R, C> {
     }
 
     pub fn stop(&self) -> bool {
-        self.state().stop()
+        let in_flight = self.state().stop();
+        self.wake.notify_one();
+        in_flight
     }
 
     pub fn request_run(&self) {
         let now = self.clock.now_ms();
-        self.state().request_run(now);
+        if self.state().request_run_and_wake(now) {
+            self.wake.notify_one();
+        }
     }
 
     pub async fn run<S, F>(&self, stop: S, mut on_tick: F)
@@ -199,13 +217,25 @@ impl<L: LeaseProvider, R: Reconcile, C: Clock> IssueReconcileWorker<L, R, C> {
         let mut stop = stop;
         self.start();
         loop {
+            let notified = self.wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             let Some(due) = self.state().next_due() else {
                 break;
             };
-            let delay = (due - self.clock.now_ms()).max(0.0);
-            if let Either::Right(_) = select(self.clock.sleep(delay), &mut stop).await {
-                self.stop();
-                break;
+            let remaining = due - self.clock.now_ms();
+            let delay = if remaining.is_finite() {
+                remaining.max(0.0)
+            } else {
+                f64::MAX
+            };
+            tokio::select! {
+                _ = &mut stop => {
+                    self.stop();
+                    break;
+                }
+                _ = self.clock.sleep(delay) => {}
+                _ = &mut notified => continue,
             }
             let claimed = {
                 let now = self.clock.now_ms();
@@ -237,7 +267,7 @@ impl<L: LeaseProvider, R: Reconcile, C: Clock> IssueReconcileWorker<L, R, C> {
         futures_util::pin_mut!(sweep, renew);
         let result = match select(sweep, renew).await {
             Either::Left((result, _)) => result,
-            Either::Right((never, _)) => match never {},
+            Either::Right((error, _)) => Err(error),
         };
         let renewal_failures = *renewals.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = self
@@ -256,17 +286,24 @@ impl<L: LeaseProvider, R: Reconcile, C: Clock> IssueReconcileWorker<L, R, C> {
         }
     }
 
-    async fn renew_leases(&self, failures: &Mutex<usize>) -> Infallible {
+    async fn renew_leases(&self, failures: &Mutex<usize>) -> String {
         let every = MIN_RENEWAL_INTERVAL_MS.max((self.lease_ttl_ms / 3.0).floor());
         loop {
             self.clock.sleep(every).await;
-            if self
+            match self
                 .leases
                 .renew_lease(&self.lease_key, &self.owner, self.lease_ttl_ms)
                 .await
-                .is_err()
             {
-                *failures.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+                Ok(true) => {}
+                Ok(false) => {
+                    *failures.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+                    return "lease renewal was rejected; sweep cancelled".to_owned();
+                }
+                Err(error) => {
+                    *failures.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+                    return format!("lease renewal failed; sweep cancelled: {error}");
+                }
             }
         }
     }

@@ -278,9 +278,16 @@ fn nin_condition(field: &str, path: &str, value: &Value) -> Option<String> {
 
 fn contains_condition(field: &str, path: &str, value: &Value) -> String {
     if let Some(text) = value.as_str() {
-        return format!("{path} LIKE '%{}%'", escape(text));
+        let pattern = text
+            .replace('!', "!!")
+            .replace('%', "!%")
+            .replace('_', "!_");
+        return format!("{path} LIKE '%{}%' ESCAPE '!'", escape(&pattern));
     }
     if let Some(values) = value.as_array() {
+        if values.is_empty() {
+            return "1=1".to_owned();
+        }
         let json = raw_json_path(field);
         let clauses = values
             .iter()
@@ -301,7 +308,10 @@ fn contains_condition(field: &str, path: &str, value: &Value) -> String {
 }
 
 fn all_condition(field: &str, value: &Value) -> Option<String> {
-    let values = value.as_array().filter(|values| !values.is_empty())?;
+    let values = value.as_array()?;
+    if values.is_empty() {
+        return None;
+    }
     let json = raw_json_path(field);
     let clauses = values
         .iter()

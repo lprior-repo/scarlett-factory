@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::error::Error;
-use std::path::PathBuf;
 
 use scarlett_runtime::live_sessions::session_access::{
     AccessHost, Gate, SessionRow, Viewer, can_read_session_resource, can_switch_session_model,
@@ -222,9 +221,10 @@ fn replay(scenario: &Value) -> TestResult {
 
 #[test]
 fn session_access_matches_capture() -> TestResult {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/live_sessions/parity/session_access.json");
-    let doc: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/live_sessions/parity/session_access.yaml");
+    let doc: Value = crate::fixture_yaml::read(path)?;
+
     let scenarios = doc["scenarios"]
         .as_array()
         .ok_or("scenarios must be an array")?;

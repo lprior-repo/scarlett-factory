@@ -221,24 +221,6 @@ where
     .await
 }
 
-pub(crate) async fn resume_turn_with_local<P, A, L, W>(
-    provider: &P,
-    authorizer: &A,
-    lifecycle: &L,
-    wire: &W,
-    prompt: &str,
-    tools: &TurnTools,
-    resume: Resume<W::Transcript>,
-) -> Result<TurnOutput<W::Transcript>, TurnFailure>
-where
-    P: ReplySource,
-    A: ToolAuthorizer,
-    L: RunLifecycle,
-    W: TurnWire,
-{
-    let start = resume_start::<W>(prompt, resume)?;
-    drive_from_local(provider, authorizer, lifecycle, wire, tools, start).await
-}
 
 pub async fn resume_turn_with<P, A, L, W>(
     provider: &P,

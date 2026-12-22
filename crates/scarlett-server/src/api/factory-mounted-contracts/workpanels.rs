@@ -378,12 +378,9 @@ async fn manual_run_start_stops_at_missing_source_session_without_dispatch() -> 
         })),
     )
     .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{response}");
-    assert_eq!(response["error"], "internal_error");
-    assert_eq!(
-        response["message"],
-        "Factory source control storage is unavailable"
-    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+    assert_eq!(response["error"], "session_not_found");
+    assert_eq!(response["message"], "Factory session not found");
     let started: i64 =
         sqlx::query_scalar("SELECT count(*) FROM factory_open_runs WHERE kickoff_id = $1")
             .bind("a1500000-0000-4000-8000-000000000041")

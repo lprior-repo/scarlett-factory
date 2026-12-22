@@ -130,6 +130,23 @@ pub(super) fn approve(
                 branch_absent(lab)?,
                 "publication branch appeared during receipt verification"
             );
+            if mode == super::INTERRUPT {
+                // tool_start announces the request before the approval gate parks.
+                let pending = parse(&events(lab, port)?);
+                stream.alive()?;
+                ensure!(
+                    pending.iter().any(|event| {
+                        event["type"] == "tool_start"
+                            && event["toolCallId"] == call
+                            && event["toolName"] == "factory_publish"
+                    }) && !pending.iter().any(|event| {
+                        event["type"] == "agent_end"
+                            || (event["type"] == "tool_end" && event["toolCallId"] == call)
+                    }) && !fs::read_to_string(lab.file("requests"))?.contains("git-receive-pack"),
+                    "publish was not parked before any write or turn completion"
+                );
+                return Ok(());
+            }
         }
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)

@@ -59,7 +59,14 @@ pub(crate) async fn run_pg_ctl_start(
         .arg("-o")
         .arg(format!("-h {HOST} -p {port} -k {}", socket_dir.display()))
         .arg("start");
-    check_output("pg_ctl", command.kill_on_drop(true).output()).await
+    check_output("pg_ctl", command.kill_on_drop(true).output())
+        .await
+        .map_err(|mut error| {
+            if let ReplayDbError::ToolFailed { stderr, .. } = &mut error {
+                stderr.push_str(&log_tail(log_path));
+            }
+            error
+        })
 }
 
 pub(crate) async fn run_pg_ctl_stop(

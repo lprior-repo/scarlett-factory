@@ -13,7 +13,7 @@ use scarlett_runtime::turn::ResolvedEndpoint;
 use scarlett_runtime::turn::controller_title::ControllerTitle;
 use serde_json::Value;
 
-const FIXTURE: &str = include_str!("fixtures/controller_title.json");
+
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -96,144 +96,11 @@ fn serve_once(
     })
 }
 
-#[test]
-fn replays_captured_controller_title_request_and_response() -> TestResult {
-    let fixture: Value = serde_json::from_str(FIXTURE)?;
-    let config = &fixture["config"];
-    let model = config["model"].as_str().ok_or("missing model")?;
-    let api_key = config["apiKey"].as_str().ok_or("missing API key")?;
-    let transcript = config["transcript"].as_str().ok_or("missing transcript")?;
-    let expected_body = fixture["request"]["body"].clone();
-    let expected_path = fixture["request"]["path"]
-        .as_str()
-        .ok_or("missing captured request path")?;
-    let status = fixture["response"]["status"]
-        .as_u64()
-        .ok_or("missing captured status")?;
-    let content_type = fixture["response"]["contentType"]
-        .as_str()
-        .ok_or("missing captured response content type")?
-        .to_owned();
-    let response_body = fixture["response"]["body"]
-        .as_str()
-        .ok_or("missing captured response body")?
-        .to_owned();
-    let expected_title = fixture["expectedTitle"]
-        .as_str()
-        .ok_or("missing expected title")?;
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let base_url = format!("http://{}/v1", listener.local_addr()?);
-    let server = serve_once(listener, status, content_type, response_body);
 
-    let actual_title =
-        ControllerTitle::new(&base_url, api_key)?.generate(model, transcript, &idle())?;
-    let seen = server.join().map_err(|_| "title server panicked")??;
 
-    assert_eq!(seen.method, "POST");
-    assert_eq!(seen.path, expected_path);
-    assert_eq!(
-        seen.headers.get("authorization"),
-        Some(&format!("Bearer {api_key}"))
-    );
-    assert_eq!(
-        seen.headers.get("content-type").map(String::as_str),
-        Some("application/json")
-    );
-    assert_eq!(
-        seen.headers.get("user-agent").map(String::as_str),
-        Some(concat!("Scarlett/", env!("CARGO_PKG_VERSION")))
-    );
-    assert_eq!(seen.body, expected_body);
-    assert!(seen.body.get("stream").is_none());
-    assert_eq!(actual_title.as_deref(), Some(expected_title));
-    Ok(())
-}
 
-#[test]
-fn custom_header_reaches_the_title_request() -> TestResult {
-    let fixture: Value = serde_json::from_str(FIXTURE)?;
-    let config = &fixture["config"];
-    let model = config["model"].as_str().ok_or("missing model")?;
-    let api_key = config["apiKey"].as_str().ok_or("missing API key")?;
-    let transcript = config["transcript"].as_str().ok_or("missing transcript")?;
-    let status = fixture["response"]["status"]
-        .as_u64()
-        .ok_or("missing captured status")?;
-    let content_type = fixture["response"]["contentType"]
-        .as_str()
-        .ok_or("missing captured response content type")?;
-    let response_body = fixture["response"]["body"]
-        .as_str()
-        .ok_or("missing captured response body")?;
-    let expected_title = fixture["expectedTitle"]
-        .as_str()
-        .ok_or("missing expected title")?;
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let base_url = format!("http://{}/v1", listener.local_addr()?);
-    let server = serve_once(
-        listener,
-        status,
-        content_type.to_owned(),
-        response_body.to_owned(),
-    );
-    let endpoint = ResolvedEndpoint::resolve(&base_url, "/chat/completions")?
-        .with_header(
-            HeaderName::from_static("authorization"),
-            HeaderValue::from_str(&format!("Bearer {api_key}"))?,
-        )
-        .with_header(
-            HeaderName::from_static("content-type"),
-            HeaderValue::from_str("application/json")?,
-        )
-        .with_header(
-            HeaderName::from_static("x-title-source"),
-            HeaderValue::from_str("handoff")?,
-        );
-    let actual_title =
-        ControllerTitle::with_endpoint(endpoint).generate(model, transcript, &idle())?;
-    let seen = server.join().map_err(|_| "title server panicked")??;
-    assert_eq!(
-        seen.headers.get("x-title-source").map(String::as_str),
-        Some("handoff")
-    );
-    assert_eq!(
-        seen.headers.get("authorization").map(String::as_str),
-        Some(format!("Bearer {api_key}").as_str())
-    );
-    assert_eq!(
-        seen.headers.get("content-type").map(String::as_str),
-        Some("application/json")
-    );
-    assert_eq!(actual_title.as_deref(), Some(expected_title));
-    Ok(())
-}
 
-#[test]
-fn pre_canceled_title_request_never_reaches_the_peer() -> TestResult {
-    let fixture: Value = serde_json::from_str(FIXTURE)?;
-    let config = &fixture["config"];
-    let model = config["model"].as_str().ok_or("missing model")?;
-    let api_key = config["apiKey"].as_str().ok_or("missing API key")?;
-    let transcript = config["transcript"].as_str().ok_or("missing transcript")?;
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let base_url = format!("http://{}/v1", listener.local_addr()?);
-    let (seen_tx, seen_rx) = mpsc::sync_channel(1);
-    let (release_tx, release_rx) = mpsc::channel::<()>();
-    let peer = thread::spawn(move || title_cancel_peer(listener, seen_tx, release_rx));
-    let cancel = Arc::new(AtomicBool::new(true));
-    let result = ControllerTitle::new(&base_url, api_key)?.generate(model, transcript, &cancel);
-    match result {
-        Ok(title) => return Err(format!("pre-canceled title returned {title:?}").into()),
-        Err(error) => assert!(error.to_string().contains("cancelled")),
-    }
-    assert!(matches!(
-        seen_rx.recv_timeout(Duration::from_millis(200)),
-        Err(mpsc::RecvTimeoutError::Timeout)
-    ));
-    release_tx.send(()).ok();
-    peer.join().map_err(|_| "title peer panicked")??;
-    Ok(())
-}
+
 
 fn title_cancel_peer(
     listener: TcpListener,

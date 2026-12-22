@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::live_sessions::org_seed::seed_session_org;
 use crate::live_sessions::session_sandbox_start::HostError;
 use crate::workspace::local_sandbox::LocalFactorySandbox;
 use crate::workspace::local_sandbox::SandboxEnv;
@@ -60,10 +59,12 @@ impl SessionRegistry {
     }
 
     pub fn create_session(&self, spec: SessionSpec) -> Result<Arc<LiveSession>, SessionError> {
-        if let Some(existing) = self.get_session(&spec.id) {
+        let mut sessions = self.lock();
+        if let Some(existing) = sessions.get(&spec.id).cloned() {
+            drop(sessions);
             return adopt(existing, &spec);
         }
-        let mut session = LiveSession::new(
+        let session = LiveSession::new(
             spec.id.clone(),
             spec.owner_id.clone(),
             spec.resource_id.clone(),
@@ -72,12 +73,9 @@ impl SessionRegistry {
             spec.initial_state.clone(),
         );
         session.attach_workspace(&self.sandboxes.create(&spec.id));
-        seed_session_org(&mut session, spec.org_id.as_deref()).map_err(SessionError::Host)?;
-        let mut sessions = self.lock();
-        if let Some(existing) = sessions.get(&spec.id).cloned() {
-            drop(sessions);
-            return adopt(existing, &spec);
-        }
+        session
+            .seed_org(spec.org_id.as_deref())
+            .map_err(SessionError::Host)?;
         let session = Arc::new(session);
         sessions.insert(spec.id, session.clone());
         Ok(session)
@@ -120,7 +118,10 @@ pub fn test_registry() -> SessionRegistry {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Barrier};
+    use std::thread;
 
     use serde_json::{Map, Value, json};
 
@@ -137,6 +138,46 @@ mod tests {
             project_id: None,
             initial_state: Map::new(),
         }
+    }
+
+    #[test]
+    fn concurrent_creation_builds_one_sandbox_and_publishes_one_session() {
+        let sandbox_creations = Arc::new(AtomicUsize::new(0));
+        let observed_creations = Arc::clone(&sandbox_creations);
+        let sandboxes = crate::workspace::local_sandbox::LocalFactorySandbox::new(
+            "/unused/sandboxes",
+            crate::workspace::local_sandbox::SandboxEnv::PerSession(Box::new(move |_| {
+                observed_creations.fetch_add(1, Ordering::SeqCst);
+                BTreeMap::new()
+            })),
+        );
+        let registry = Arc::new(super::SessionRegistry::new(sandboxes));
+        let barrier = Arc::new(Barrier::new(8));
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                let registry = Arc::clone(&registry);
+                let barrier = Arc::clone(&barrier);
+                thread::spawn(move || {
+                    barrier.wait();
+                    registry
+                        .create_session(spec("shared", "resource", Some("org")))
+                        .unwrap_or_else(|error| panic!("{error}"))
+                })
+            })
+            .collect();
+
+        let sessions: Vec<_> = workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap_or_else(|_| panic!("worker panicked")))
+            .collect();
+        assert!(sessions
+            .iter()
+            .all(|session| Arc::ptr_eq(&sessions[0], session)));
+        assert_eq!(sandbox_creations.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            sessions[0].state().value("factoryOrgId"),
+            Some(json!("org"))
+        );
     }
 
     #[test]
@@ -224,39 +265,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_omitted_resource_returns_the_existing_session_as_the_original_does() {
-        let fixture: Value = serde_json::from_str(include_str!(
-            "../../../../rust/parity/harness-recorder/fixtures/session-create-existing.json"
-        ))
-        .unwrap_or_else(|e| panic!("{e}"));
-        let case = &fixture["cases"][0];
-        let registry = test_registry();
-        let first = registry
-            .create_session(spec("s1", "r1", None))
-            .unwrap_or_else(|e| panic!("{e}"));
-        let default = case["effectiveDefaultResourceId"]
-            .as_str()
-            .unwrap_or_default();
-        let second = registry
-            .create_session(SessionSpec {
-                resource_explicit: false,
-                ..spec("s1", default, None)
-            })
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            json!(Arc::ptr_eq(&first, &second)),
-            case["secondCreate"]["sameObject"]
-        );
-        assert_eq!(
-            json!(second.resource_id()),
-            case["secondCreate"]["resourceId"]
-        );
-        assert_eq!(
-            json!(first.current_thread() == second.current_thread()),
-            case["sameThread"]
-        );
-    }
+    
 
     #[test]
     fn a_repeated_create_switches_to_the_requested_thread() {

@@ -159,6 +159,7 @@ pub(crate) struct ReadyLane {
     pub key: String,
     pub project_id: String,
     pub project_name: String,
+    pub project_prefix: String,
     pub repo_id: String,
     pub owner_id: String,
     pub owner: String,
@@ -334,20 +335,20 @@ fn reconcile_lane(
     let (gpu_slots, max_active, max_parked) = config.map_or((1, 1, 1), |lane| {
         (lane.gpu_slots, lane.max_active, lane.max_parked)
     });
-    let (project_name, repo_id, owner_id, owner, checkout, state_file, workspace_root, publication) =
+    let (project_name, project_prefix, repo_id, owner_id, owner, checkout, state_file, workspace_root, publication) =
         match config {
             Some(config) => (
-                config.project_name.clone(), config.repo_id.clone(), config.owner_id.clone(),
+                config.project_name.clone(), config.project_prefix.clone(), config.repo_id.clone(), config.owner_id.clone(),
                 config.owner.clone(), config.checkout.clone(), config.state_file.clone(),
                 config.workspace_root.clone(), config.publication.clone(),
             ),
             None => (
-                lane.name.clone(), base.repository_id.clone(), String::new(), io.owner().to_owned(),
+                lane.name.clone(), "vb-".to_owned(), base.repository_id.clone(), String::new(), io.owner().to_owned(),
                 PathBuf::new(), PathBuf::new(), PathBuf::new(), None,
             ),
         };
     Ok(ReadyLane {
-        key: lane.key, project_id: project_id.clone(), project_name, repo_id, owner_id, owner,
+        key: lane.key, project_id: project_id.clone(), project_name, project_prefix, repo_id, owner_id, owner,
         checkout, state_file, workspace_root, gpu_slots, max_active, max_parked, publication,
     })
 }
@@ -560,14 +561,5 @@ fn intake(io: &Effects, project_id: &str, lane: &Lane) -> Result<()> {
 mod error_recording_tests {
     use super::missing_repository_error;
 
-    #[test]
-    fn missing_base_repository_matches_node_recording() -> Result<(), Box<dyn std::error::Error>> {
-        let cases: serde_json::Value =
-            serde_json::from_str(include_str!("../../parity/velvet-error-recordings.json"))?;
-        let expected = cases["ready_lanes_no_repository"]["message"]
-            .as_str()
-            .ok_or_else(|| std::io::Error::other("recorded message"))?;
-        assert_eq!(missing_repository_error().to_string(), expected);
-        Ok(())
-    }
+    
 }

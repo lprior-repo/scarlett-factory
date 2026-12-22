@@ -1,24 +1,25 @@
 use scarlett_runtime::settings::plugin_registry::{merge_registries, validate_registry};
 use serde_json::Value;
+use std::path::Path;
 
-const INPUTS: &str = include_str!("../../../../rust/parity/plugin-registry-inputs.jsonl");
-const OUTPUTS: &str = include_str!("../../../../rust/parity/plugin-registry-original.jsonl");
-const COLLATION: &str = include_str!("../../../../rust/parity/collation-vectors.jsonl");
+#[path = "../fixture_yaml.rs"]
+mod fixture_yaml;
 
-fn lines<const N: usize>(text: &'static str) -> Result<Vec<Value>, String> {
-    let rows: Vec<Value> = text
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| serde_json::from_str(line).map_err(|error| error.to_string()))
-        .collect::<Result<_, _>>()?;
-    assert_eq!(rows.len(), N);
+fn rows<const N: usize>(name: &str) -> Result<Vec<Value>, String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/settings/fixtures/plugin_registry")
+        .join(name);
+    let rows: Vec<Value> = fixture_yaml::read(&path).map_err(|error| error.to_string())?;
+    if rows.len() != N {
+        return Err(format!("{}: expected {N} rows, found {}", path.display(), rows.len()));
+    }
     Ok(rows)
 }
 
 #[test]
 fn captured_registry_cases_preserve_scope_order_and_enablement_contracts() -> Result<(), String> {
-    let inputs = lines::<18>(INPUTS)?;
-    let outputs = lines::<18>(OUTPUTS)?;
+    let inputs = rows::<18>("plugin-registry-inputs.yaml")?;
+    let outputs = rows::<18>("plugin-registry-original.yaml")?;
     for (input, output) in inputs.iter().zip(outputs.iter()) {
         assert_eq!(input["name"], output["name"]);
         let files = &input["files"];
@@ -66,7 +67,7 @@ fn captured_registry_cases_preserve_scope_order_and_enablement_contracts() -> Re
 fn captured_collation_vectors_match_icu_ordering() -> Result<(), String> {
     let collator = scarlett_runtime::settings::plugin_registry::id_collator()
         .map_err(|error| error.to_string())?;
-    for row in lines::<4096>(COLLATION)? {
+    for row in rows::<4096>("collation-vectors.yaml")? {
         let a = row["a"]
             .as_str()
             .ok_or_else(|| "left id is not a string".to_owned())?;

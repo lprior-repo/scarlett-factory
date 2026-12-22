@@ -1623,6 +1623,7 @@ fn rig_messages(
                         let id = call
                             .get("id")
                             .and_then(serde_json::Value::as_str)
+                            .filter(|id| !id.is_empty())
                             .ok_or_else(|| FactoryError::new("tool call has no id".to_owned()))?;
                         let function = call.get("function").ok_or_else(|| {
                             FactoryError::new("tool call has no function".to_owned())
@@ -1637,9 +1638,12 @@ fn rig_messages(
                         let arguments = function
                             .get("arguments")
                             .and_then(serde_json::Value::as_str)
-                            .unwrap_or("{}");
-                        let arguments = serde_json::from_str(arguments)
-                            .unwrap_or_else(|_| serde_json::Value::String(arguments.to_owned()));
+                            .ok_or_else(|| {
+                                FactoryError::new("tool call has no arguments".to_owned())
+                            })?;
+                        let arguments = serde_json::from_str(arguments).map_err(|_| {
+                            FactoryError::new("tool call arguments are not valid JSON".to_owned())
+                        })?;
                         parts.push(AssistantContent::ToolCall(ToolCall {
                             id: CallId::from_wire(id),
                             function: ToolFunction::new(name.clone(), arguments),
@@ -2158,6 +2162,38 @@ mod tests {
                 Ok(()) => {}
                 Err(_) => panic!("loopback provider server panicked"),
             }
+        }
+    }
+
+    #[test]
+    fn rig_messages_reject_tool_calls_with_missing_identity_or_invalid_arguments() {
+        for message in [
+            json!({
+                "role":"assistant",
+                "tool_calls":[{"function":{"name":"tool","arguments":"{}"}}]
+            }),
+            json!({
+                "role":"assistant",
+                "tool_calls":[{"id":"","function":{"name":"tool","arguments":"{}"}}]
+            }),
+            json!({
+                "role":"assistant",
+                "tool_calls":[{"id":"call_1","function":{"arguments":"{}"}}]
+            }),
+            json!({
+                "role":"assistant",
+                "tool_calls":[{"id":"call_1","function":{"name":"","arguments":"{}"}}]
+            }),
+            json!({
+                "role":"assistant",
+                "tool_calls":[{"id":"call_1","function":{"name":"tool"}}]
+            }),
+            json!({
+                "role":"assistant",
+                "tool_calls":[{"id":"call_1","function":{"name":"tool","arguments":"{"}}]
+            }),
+        ] {
+            assert!(rig_messages(&[message]).is_err());
         }
     }
 

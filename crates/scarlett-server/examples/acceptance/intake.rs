@@ -1,6 +1,8 @@
 use super::{BRANCH, Lab, REMOTE};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 const PORT: u16 = 4218;
 const INSTALLATION: &str = "ba000000-0000-4000-8000-000000000001";
@@ -13,6 +15,9 @@ pub(super) struct Intake {
     pub(super) automation: String,
     pub(super) request: Value,
     pub(super) kickoff: String,
+    pub(super) project_id: String,
+    pub(super) pending_id: String,
+    pub(super) logical_turn_id: String,
 }
 
 /// Lowercase canonical UUID grammar, matching what the fixture API and database emit.
@@ -176,9 +181,22 @@ pub(super) fn start(lab: &Lab, project: &str, item: &str, pin: &str) -> Result<I
         "1",
     )
     .context("approved run has no active session binding")?;
+    let pending_id = lab.sql(&format!(
+        "SELECT s.id::text FROM factory_pending_starts s JOIN factory_run_bindings b \
+         ON b.id::text=s.binding_id WHERE s.org_id='local' \
+         AND s.factory_project_id='{project}' AND s.kickoff_key='{kickoff}' \
+         AND s.status='pending' AND b.org_id=s.org_id \
+         AND b.factory_project_id=s.factory_project_id \
+         AND b.work_item_id='{item}' AND b.status='active'"
+    ))
+    .context("pending start identity read")?;
+    ensure_uuid(&pending_id, "pending start")?;
+    let logical_turn_id = format!("factory-kickoff:{pending_id}");
     let session = lab.sql(&format!(
         "SELECT b.session_id FROM factory_pending_starts s JOIN factory_run_bindings b ON b.id::text=s.binding_id \
-         WHERE s.org_id='local' AND s.factory_project_id='{project}' AND s.kickoff_key='{kickoff}' \
+         WHERE s.id='{pending_id}'::uuid AND s.org_id='local' AND s.factory_project_id='{project}' \
+         AND s.kickoff_key='{kickoff}' AND b.org_id=s.org_id \
+         AND b.factory_project_id=s.factory_project_id \
          AND b.work_item_id='{item}' AND b.status='active'"
     ))
     .context("session binding read")?;
@@ -197,6 +215,9 @@ pub(super) fn start(lab: &Lab, project: &str, item: &str, pin: &str) -> Result<I
         automation,
         request,
         kickoff,
+        project_id: project.to_owned(),
+        pending_id,
+        logical_turn_id,
     })
 }
 
@@ -204,35 +225,49 @@ pub(super) fn start(lab: &Lab, project: &str, item: &str, pin: &str) -> Result<I
 pub(super) fn release(lab: &Lab, intake: &Intake) -> Result<Value> {
     lab.sql("DROP TRIGGER parity_hold_witness_start ON factory_pending_starts; DROP FUNCTION parity_hold_witness_start();")
         .context("hold trigger drop")?;
-    lab.wait_sql(
-        &format!(
-            "SELECT count(*) FROM factory_pending_starts \
-             WHERE kickoff_key='{}' AND status='leased' AND claim_generation > 0 AND lease_owner IS NOT NULL",
-            intake.kickoff
-        ),
-        "1",
-    )
-    .context("leased start never appeared")?;
-    let lease = lab.sql(&format!(
-        "SELECT json_build_object('task_id',id,'generation',claim_generation,'worker_id',lease_owner) \
-         FROM factory_pending_starts WHERE kickoff_key='{}' AND status='leased'",
-        intake.kickoff
-    ))
-    .context("lease read")?;
-    let value: Value = serde_json::from_str(&lease).context("lease row was not JSON")?;
-    ensure_uuid(
-        value["task_id"].as_str().context("lease task id missing")?,
-        "lease task",
-    )?;
-    ensure_digits(&value["generation"].to_string(), "lease generation")?;
-    let worker = value["worker_id"]
-        .as_str()
-        .context("lease worker missing")?;
-    ensure!(
-        !worker.is_empty() && worker.contains(':'),
-        "lease worker id is malformed: {worker}"
+    let sql = format!(
+         "SELECT COALESCE((SELECT json_build_object('task_id', id, 'generation', claim_generation, \
+          'worker_id', lease_owner) FROM factory_pending_starts \
+          WHERE id='{}'::uuid AND org_id='local' AND factory_project_id='{}' \
+          AND kickoff_key='{}' AND status='leased' AND claim_generation > 0 \
+          AND lease_owner IS NOT NULL LIMIT 1), 'null'::json)",
+        intake.pending_id, intake.project_id, intake.kickoff
     );
-    Ok(value)
+    let start = Instant::now();
+    let timeout = Duration::from_secs(30);
+    let interval = Duration::from_millis(100);
+    while start.elapsed() < timeout {
+        let row = lab.sql(&sql).context("lease status read")?;
+        let value: Value = serde_json::from_str(&row).context("lease status was not JSON")?;
+        if !value.is_null() {
+            let task_id = value["task_id"].as_str().context("lease task id missing")?;
+            ensure_uuid(task_id, "lease task")?;
+            ensure!(task_id == intake.pending_id, "leased task differs from pending start");
+            ensure_digits(&value["generation"].to_string(), "lease generation")?;
+            let worker = value["worker_id"]
+                .as_str()
+                .context("lease worker missing")?;
+            ensure!(
+                !worker.is_empty() && worker.contains(':'),
+                "lease worker id is malformed: {worker}"
+            );
+            return Ok(value);
+        }
+        sleep(interval.min(timeout.saturating_sub(start.elapsed())));
+    }
+    let status = lab
+        .sql(&format!(
+            "SELECT COALESCE((SELECT status FROM factory_pending_starts \
+             WHERE id='{}'::uuid AND org_id='local' AND factory_project_id='{}' \
+             AND kickoff_key='{}' LIMIT 1), 'missing')",
+            intake.pending_id, intake.project_id, intake.kickoff
+        ))
+        .context("lease timeout status read")?;
+    anyhow::bail!(
+        "dispatcher lease timed out after {} seconds; latest start status: {}",
+        timeout.as_secs(),
+        status
+    )
 }
 
 /// Post-restart intake semantics: the original request replays, a conflicting

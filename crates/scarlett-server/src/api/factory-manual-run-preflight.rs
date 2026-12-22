@@ -44,18 +44,7 @@ const SOURCE_CHECK: &str = "
             WHEN NOT owned_link THEN 'Factory session repository not found'
             WHEN factory_project_id <> $2 THEN 'Factory session does not belong to this project'
             END FROM session
-    ) ELSE (
-        SELECT CASE count(DISTINCT c.integration_id)
-            WHEN 0 THEN 'Factory source control storage is unavailable'
-            WHEN 1 THEN 'Factory session not found'
-            ELSE 'Factory project has repositories linked through multiple source-control providers.' END
-        FROM factory_project_source_control_connections c
-        JOIN source_control_installations i ON i.id::text = c.installation_id
-            AND i.org_id = $1 AND i.integration_id = c.integration_id
-        WHERE c.factory_project_id = $2
-            AND (c.integration_id = 'github' OR c.integration_id = ANY($4::text[]))
-            AND EXISTS (SELECT 1 FROM factory_project_repositories r WHERE r.connection_id = c.id::text)
-    ) END AS refusal,
+    ) ELSE 'Factory session not found' END AS refusal,
     (SELECT integration_id FROM session) AS provider, (SELECT link FROM session) AS link,
     (SELECT branch FROM session) AS branch, (SELECT base_branch FROM session) AS base_branch";
 
@@ -260,12 +249,15 @@ async fn check_run(
         .fetch_one(&mut *conn)
         .await?;
     if let Some(message) = source.refusal {
-        return Ok(Verdict::Refused(Box::new(internal_refusal(message))));
+        let refusal = if message == "Factory session not found" {
+            session_not_found()
+        } else {
+            internal_refusal(message)
+        };
+        return Ok(Verdict::Refused(Box::new(refusal)));
     }
     let (Some(provider), Some(link)) = (source.provider, source.link) else {
-        return Ok(Verdict::Refused(Box::new(internal_refusal(
-            "Factory session not found".to_owned(),
-        ))));
+        return Ok(Verdict::Refused(Box::new(session_not_found())));
     };
     let external_source = start.input.get("externalSource");
     let metadata = start.input.get("metadata");
@@ -367,6 +359,16 @@ fn internal_refusal(message: String) -> (StatusCode, RunRejection) {
         RunRejection {
             code: "internal_error",
             message,
+        },
+    )
+}
+
+fn session_not_found() -> (StatusCode, RunRejection) {
+    (
+        StatusCode::NOT_FOUND,
+        RunRejection {
+            code: "session_not_found",
+            message: "Factory session not found".to_owned(),
         },
     )
 }

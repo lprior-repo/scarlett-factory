@@ -211,7 +211,7 @@ fn lane_config(key: &str, project_id: &str, project_name: &str, side: &str, root
         "key": key,
         "projectId": project_id,
         "projectName": project_name,
-        "projectPrefix": format!("repomix-{side}"),
+        "projectPrefix": "vb-",
         "modelPrefix": "ai-deals/",
         "repoId": format!("repository-{side}"),
         "ownerId": format!("owner-{side}"),

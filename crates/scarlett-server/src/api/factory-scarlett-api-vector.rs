@@ -290,6 +290,14 @@ fn body_issues(route: BodyRoute, body: Option<&Value>) -> Vec<Issue> {
         });
         return issues;
     };
+    for field in object.keys() {
+        if !route.fields().iter().any(|(known, _, _)| known == field) {
+            issues.push(Issue {
+                field: field.clone(),
+                message: "Unrecognized field".to_owned(),
+            });
+        }
+    }
     for &(field, want, optional) in route.fields() {
         match object.get(field) {
             Some(value) => check_value(field, value, want, &mut issues),

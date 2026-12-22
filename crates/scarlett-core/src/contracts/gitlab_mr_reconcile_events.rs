@@ -2,7 +2,6 @@ use serde_json::{Map, Number, Value};
 
 use crate::contracts::gitlab_url::decode_uri_component;
 
-const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 const MISSING_CANONICAL_METADATA: &str =
     "GitLab merge-request work item is missing canonical reconciliation metadata.";
 
@@ -89,12 +88,14 @@ pub fn terminal_event(
         .filter(|path| !path.is_empty())
         .ok_or(TerminalEventError::MissingCanonicalMetadata)?;
 
-    let merged = pull_request.get("merged").is_some_and(js_truthy);
+    let merged = pull_request
+        .get("merged")
+        .is_some_and(crate::domain::js_text::js_truthy);
     let action = if merged { "merge" } else { "close" };
     let username = pull_request
         .get("author")
         .and_then(Value::as_str)
-        .map(|author| author.trim_matches(crate::contracts::js_whitespace))
+        .map(|author| crate::domain::js_text::js_trim(author))
         .filter(|author| !author.is_empty())
         .unwrap_or("factory-reconciler");
     let mut project = Map::new();
@@ -216,11 +217,32 @@ impl std::fmt::Display for TerminalEventError {
 impl std::error::Error for TerminalEventError {}
 
 fn positive_safe_integer(value: Option<&Value>) -> Option<u64> {
-    let number = value?.as_number()?.as_f64()?;
-    if !number.is_finite() || number <= 0.0 || number.fract() != 0.0 || number > MAX_SAFE_INTEGER {
-        return None;
+    crate::contracts::positive_json_safe_integer(value)
+}
+
+#[cfg(test)]
+mod safe_integer_tests {
+    use super::positive_safe_integer;
+    use serde_json::json;
+
+    #[test]
+    fn positive_integer_validator_uses_the_shared_safe_integer_boundary() {
+        assert_eq!(positive_safe_integer(Some(&json!(1))), Some(1));
+        assert_eq!(
+            positive_safe_integer(Some(&json!(9_007_199_254_740_991_u64))),
+            Some(9_007_199_254_740_991)
+        );
+        for value in [
+            json!(0),
+            json!(-1),
+            json!(1.5),
+            json!(9_007_199_254_740_992_u64),
+            json!("1"),
+            json!(true),
+        ] {
+            assert_eq!(positive_safe_integer(Some(&value)), None, "{value}");
+        }
     }
-    Some(number as u64)
 }
 
 fn nonempty_string(value: Option<&Value>) -> Option<&str> {
@@ -248,18 +270,6 @@ fn username_array(
         )),
         Some(_) => Err(TerminalEventError::InvalidUserList(field)),
         None => Ok(Value::Array(Vec::new())),
-    }
-}
-
-fn js_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(boolean) => *boolean,
-        Value::Number(number) => number
-            .as_f64()
-            .is_some_and(|number| number != 0.0 && !number.is_nan()),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
     }
 }
 

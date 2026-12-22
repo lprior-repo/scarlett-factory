@@ -3,15 +3,16 @@ use scarlett_runtime::embed::embedding_text::{
     is_transient_signal, remove_working_memory_tags,
 };
 use serde_json::Value;
+#[path = "../fixture_yaml.rs"]
+mod fixture_yaml;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
-    let path = concat!(
+    fixture_yaml::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/embed/parity/embedding_text.json"
-    );
-    Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
+        "/tests/embed/parity/embedding_text.yaml"
+    ))
 }
 
 fn units(value: &Value) -> Result<Vec<u16>, Box<dyn std::error::Error>> {

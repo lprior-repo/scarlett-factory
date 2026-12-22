@@ -177,23 +177,15 @@ fn workflow_steps(graph: &[Value], include_workflows: bool) -> Value {
     Value::Object(steps)
 }
 
-pub(super) async fn builder_listing(
-    pool: &PgPool,
-    registered_listing: &Value,
-) -> Result<Value, sqlx::Error> {
-    let Some(static_workflows) = registered_listing
-        .get("workflows")
-        .and_then(Value::as_array)
-    else {
-        return Err(sqlx::Error::Protocol(
-            "registered workflow listing must contain a workflows array".to_owned(),
-        ));
-    };
-    let mut workflows = static_workflows.clone();
+pub(super) async fn builder_listing(pool: &PgPool) -> Result<Value, sqlx::Error> {
+    let mut workflows: Vec<_> = super::factory_scarlett_api_workflows::PROCESSORS
+        .iter()
+        .map(|(id, _)| json!({"id":id}))
+        .collect();
     let rows = sqlx::query(r#"SELECT id, description, "inputSchema", "outputSchema" FROM scarlett_workflow_definitions WHERE status='active' ORDER BY id"#).fetch_all(pool).await?;
     for row in rows {
         let id: String = row.try_get("id")?;
-        if static_workflows.iter().any(|workflow| workflow["id"] == id) {
+        if super::factory_scarlett_api_workflows::is_processor_workflow(&id) {
             continue;
         }
         let mut item = Map::new();

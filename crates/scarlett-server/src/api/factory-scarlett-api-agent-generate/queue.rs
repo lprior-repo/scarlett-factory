@@ -13,7 +13,7 @@ use super::super::{
     factory_request_auth::RequestAuth,
     factory_stored_judge_runtime::StoredJudgeConfig,
 };
-use super::{ProjectReads, ToolPolicy, memory, native_json, stream};
+use super::{ProjectReads, ToolPolicy, memory, native_json};
 
 #[path = "signal_route.rs"]
 mod signal_route;
@@ -37,7 +37,6 @@ pub(super) struct Generation {
     pub input: Value,
     pub run_id: String,
     pub is_stream: bool,
-    pub framing: stream::Framing,
     pub resume: Option<super::approval::Cursor>,
 }
 
@@ -236,7 +235,7 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
     let Some(signal_id) = pending.signal["id"].as_str().filter(|id| !id.is_empty()) else {
         return super::invalid_request(headers, "signal.id", "Expected a nonempty signal ID");
     };
-    if !matches!(pending.routing, Routing::Wake | Routing::Queue) {
+    if !matches!(pending.routing, Routing::Wake) {
         return signal_route::route(&job, &target, pending.routing, pending.signal).await;
     }
     let Ok(permit) = WORK.try_acquire() else {

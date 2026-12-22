@@ -6,10 +6,9 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::json;
 
-use super::factory_audit_write::{self, Event};
 use super::factory_feed_events::Feed;
 use super::factory_projects::is_uuid;
-use super::factory_work_item_delete_store::{Outcome, delete};
+use super::factory_work_item_delete_store::{Error as DeleteError, Outcome, delete};
 use super::{ProjectReads, native_json};
 
 const LOCAL: &str = "local";
@@ -38,10 +37,8 @@ pub(super) async fn handle(
     if !is_uuid(&id) {
         return not_found();
     }
-    match delete(&storage.pool, LOCAL, &id).await {
+    match delete(&storage.pool, LOCAL, &id, headers).await {
         Ok(Outcome::Deleted {
-            id,
-            title,
             project,
             other_projects,
             unfollowed,
@@ -53,25 +50,22 @@ pub(super) async fn handle(
             if unfollowed {
                 feed.touch(&project);
             }
-            let event = Event {
-                org: LOCAL,
-                actor: LOCAL,
-                project: project.as_str(),
-                action: "factory.work_item.deleted",
-                targets: json!([{"type":"work_item", "id":id, "name":title}]),
-                metadata: json!({}),
-            };
-            if let Err(error) = factory_audit_write::record(&storage.pool, event, headers).await {
-                eprintln!("Native work-item deletion audit failed: {error}");
-            }
             native_json(StatusCode::OK, json!({"ok":true}), headers)
         }
         Ok(Outcome::NotFound) => not_found(),
         Err(error) => {
-            eprintln!("Native work-item deletion failed: {error}");
-            let message = error
-                .as_database_error()
-                .map_or_else(|| error.to_string(), |db| db.message().to_owned());
+            let message = match error {
+                DeleteError::Sql(error) => {
+                    eprintln!("Native work-item deletion failed: {error}");
+                    error
+                        .as_database_error()
+                        .map_or_else(|| error.to_string(), |db| db.message().to_owned())
+                }
+                DeleteError::Audit(error) => {
+                    eprintln!("Native work-item deletion audit failed: {error}");
+                    "Could not record work-item deletion audit".to_owned()
+                }
+            };
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":"internal_error", "message":message}),

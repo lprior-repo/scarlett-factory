@@ -22,6 +22,7 @@ pub struct LiveSession {
     project_id: Option<String>,
     active_turns: AtomicUsize,
     pending: Mutex<Vec<PendingSuspension>>,
+    org_seed_gate: Mutex<()>,
     state: LiveSessionState,
     workspace: Mutex<Option<LocalWorkspace>>,
     #[cfg(target_os = "linux")]
@@ -47,6 +48,7 @@ impl LiveSession {
             project_id,
             active_turns: AtomicUsize::new(0),
             pending: Mutex::new(Vec::new()),
+            org_seed_gate: Mutex::new(()),
             state: LiveSessionState::new(initial_state),
             workspace: Mutex::new(None),
             #[cfg(target_os = "linux")]
@@ -94,9 +96,9 @@ impl LiveSession {
 
     #[cfg(target_os = "linux")]
     pub(super) fn workspace_running(&self) -> bool {
-        self.workspace
-            .try_lock()
-            .is_ok_and(|workspace| workspace.as_ref().is_some_and(LocalWorkspace::is_running))
+        self.workspace_slot()
+            .as_ref()
+            .is_some_and(LocalWorkspace::is_running)
     }
 
     #[cfg(target_os = "linux")]
@@ -161,6 +163,10 @@ impl LiveSession {
     }
 
     pub(super) fn seed_org(&self, org_id: Option<&str>) -> Result<(), HostError> {
+        let _seed_guard = self
+            .org_seed_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let state = self.read_org_state()?;
         if let Some(updates) = plan_org_seed(&state, org_id) {
             self.apply_org_updates(&updates);
@@ -202,6 +208,65 @@ impl crate::live_sessions::live_sessions::LiveSession for LiveSession {
 
     fn pending_suspensions(&self) -> Vec<PendingSuspension> {
         self.pending_slot().clone()
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod workspace_running_tests {
+    use std::sync::{Arc, mpsc};
+    use std::thread;
+    use std::time::Duration;
+
+    use crate::workspace::local_sandbox::LocalSandboxSpec;
+
+    use super::LiveSession;
+    use super::super::workspace::NoStartHooks;
+
+    #[test]
+    fn workspace_running_waits_for_a_contended_workspace_lock() {
+        let session = Arc::new(LiveSession::new(
+            "session".to_owned(),
+            "owner".to_owned(),
+            "resource".to_owned(),
+            None,
+            None,
+            serde_json::Map::new(),
+        ));
+        let root = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        session.attach_workspace(&LocalSandboxSpec {
+            id: "session".to_owned(),
+            working_directory: root.path().join("sandbox").to_string_lossy().into_owned(),
+            timeout_ms: 30_000,
+            env: Default::default(),
+        });
+        session
+            .workspace_slot()
+            .as_mut()
+            .unwrap_or_else(|| panic!("workspace missing"))
+            .start(&mut NoStartHooks)
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        let workspace_guard = session.workspace_slot();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (result_tx, result_rx) = mpsc::channel();
+        let worker_session = Arc::clone(&session);
+        let worker = thread::spawn(move || {
+            started_tx.send(()).unwrap_or_else(|_| panic!("test ended"));
+            result_tx
+                .send(worker_session.workspace_running())
+                .unwrap_or_else(|_| panic!("test ended"));
+        });
+        started_rx
+            .recv()
+            .unwrap_or_else(|_| panic!("worker did not start"));
+        assert!(result_rx.recv_timeout(Duration::from_millis(100)).is_err());
+        drop(workspace_guard);
+        assert!(result_rx
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap_or_else(|_| panic!("workspace status stayed blocked")));
+        worker
+            .join()
+            .unwrap_or_else(|_| panic!("worker panicked"));
     }
 }
 

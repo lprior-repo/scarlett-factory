@@ -1,7 +1,7 @@
 """Build the effective HTTP operation table used by the TLA+ endpoint model.
 
-Inputs: merged.json (source classification; the cleaned v4 contract contains 563 operations).
-Output: ops_table.json with, per operation, the resource node derived from the path,
+Inputs: classification.yaml (source classification; the cleaned v4 contract contains 563 operations).
+Output: ops_table.yaml with, per operation, the resource node derived from the path,
 the router gate taken from the code, contract adjustments, and per-node structure.
 
 Resource nodes come from path structure, not names: parameters become {} and a node is
@@ -9,18 +9,18 @@ the path of an addressable resource (ending in {}) or a singleton sub-resource (
 path that has PUT, PATCH or DELETE). Parents are the nearest ancestor node.
 """
 import collections
-import json
 import os
 import re
 from pathlib import Path
+import yaml
 
-E = json.load(open(os.environ.get("SCARLETT_CLASSIFICATION_JSON", str(Path(__file__).resolve().parent.parent / "http/classification.json"))))
+E = yaml.safe_load(open(os.environ.get("SCARLETT_CLASSIFICATION_YAML", str(Path(__file__).resolve().parent.parent / "http/classification.yaml"))))
 # Corrections from the independent audits (audit/, idem/) and the schema-DDL sweep (ddl/).
 HTTP = Path(__file__).resolve().parent.parent / "http"
-CORRECTIONS = Path(os.environ.get("SCARLETT_CORRECTIONS_JSON", HTTP / "corrections.json"))
-DDL_OPS = Path(os.environ.get("SCARLETT_DDL_OPS_JSON", HTTP / "ddl-operations.json"))
-CORR = json.load(open(CORRECTIONS)) if CORRECTIONS.exists() else {}
-BUILT_DDL = set(json.load(open(DDL_OPS))) if DDL_OPS.exists() else set()
+CORRECTIONS = Path(os.environ.get("SCARLETT_CORRECTIONS_YAML", HTTP / "corrections.yaml"))
+DDL_OPS = Path(os.environ.get("SCARLETT_DDL_OPS_YAML", HTTP.parent / "checks/http/ddl-operations.yaml"))
+CORR = yaml.safe_load(open(CORRECTIONS)) if CORRECTIONS.exists() else {}
+BUILT_DDL = set((yaml.safe_load(open(DDL_OPS)) or {}).get("operations", {})) if DDL_OPS.exists() else set()
 for e in E:
     for k, v in CORR.get(e["id"], {}).items():
         if k != "why":
@@ -198,9 +198,9 @@ for o in ops:
 
 for o in ops:
     o["purge"] = o["path"].endswith("/purge") and o["method"] == "DELETE"
-json.dump({"ops": ops, "nodes": nodes, "parent": parent, "static": static, "views": views, "archival": archival,
-           "children": {k: v for k, v in children.items()}, "findings": findings},
-          open(HTTP / "ops_table.json", "w"), indent=1)
+yaml.safe_dump({"ops": ops, "nodes": nodes, "parent": parent, "static": static, "views": views, "archival": archival,
+                "children": {k: v for k, v in children.items()}, "findings": findings},
+               open(HTTP / "ops_table.yaml", "w"), sort_keys=False, indent=1, allow_unicode=True)
 leaves = [n for n in nodes if not children.get(n)]
 depth = collections.Counter(len(ancestors(n)) for n in nodes)
 print("ops", len(ops), "nodes", len(nodes), "static", len(static), "leaves", len(leaves), "depth", dict(depth))

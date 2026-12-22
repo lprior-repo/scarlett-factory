@@ -1,8 +1,6 @@
 use scarlett_core::fleet::{BlockReason, FleetPolicy, ModelTier, ResourceBudget, ResourceCharge};
 use thiserror::Error;
 
-pub const DEFAULT_GLOBAL_CAP: u16 = 400;
-pub const DEFAULT_AUTO_RATIO: u16 = 99;
 pub const DEFAULT_LEASE_MS: i64 = 30_000;
 pub const MIN_LEASE_MS: i64 = 1_000;
 pub const MAX_LEASE_MS: i64 = 3_600_000;
@@ -147,7 +145,6 @@ pub struct ReconcileRequest<'a> {
 pub struct ReconcileResult {
     pub accepted: bool,
     pub workers_seen: u16,
-    pub ledger_workers_retired: u16,
     pub stale: bool,
 }
 
