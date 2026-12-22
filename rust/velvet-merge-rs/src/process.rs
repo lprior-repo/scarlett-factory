@@ -142,3 +142,26 @@ pub async fn run(
         stderr: err,
     })
 }
+
+/// Whether any of this user's git processes works inside `directory`. A git
+/// child can outlive the worker that started it.
+pub fn git_running_in(directory: &Path) -> io::Result<bool> {
+    for entry in std::fs::read_dir("/proc")? {
+        let process = entry?.path();
+        // Other entries, and processes that have just ended, have no `comm`.
+        let Ok(name) = std::fs::read(process.join("comm")) else {
+            continue;
+        };
+        if !name.starts_with(b"git") {
+            continue;
+        }
+        match std::fs::read_link(process.join("cwd")) {
+            Ok(cwd) if cwd.starts_with(directory) => return Ok(true),
+            Ok(_) => {}
+            // Gone, or another user's: neither is a child of this worker.
+            Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
+}

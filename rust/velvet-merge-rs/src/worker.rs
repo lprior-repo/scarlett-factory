@@ -8,9 +8,9 @@ use anyhow::{Context, Result, anyhow};
 use chrono::{SecondsFormat, Utc};
 use tokio::fs;
 
-use crate::cli::FetchFailure;
+use crate::cli::{FetchFailure, pass_failure};
 use crate::config::{FleetConfig, Lane, Publication};
-use crate::model::{Board, Candidate, MainHealth, PendingMerge, PullRequest, Reviewer, State};
+use crate::model::{Board, Candidate, MainHealth, PendingMerge, PullRequest, Reviewer, State, agreed_candidates};
 use crate::pause::PauseSwitch;
 use crate::process::{self, Failed};
 use crate::receipt::{Binding, Receipts};
@@ -22,7 +22,8 @@ const PROJECTS: [&str; 2] = [
     "25f2524e-439f-4a78-b524-c13801228534",
     "21db83eb-7ae8-4284-a973-e454bb48c0ef",
 ];
-const MAX_RECOVERY_ATTEMPTS: u8 = 3;
+/// What a git process killed inside `reset`, `checkout` or `merge` leaves behind.
+const GIT_LOCKS: [&str; 2] = ["index.lock", "HEAD.lock"];
 
 #[derive(serde::Deserialize)]
 struct ProjectCatalog {
@@ -149,8 +150,6 @@ enum MergeOutcome {
     Moved(String),
     /// Nothing was published or recorded; the next pass starts over.
     Held(String),
-    /// Every bounded attempt on this base failed to publish.
-    Exhausted { main: String },
     Conflict(String),
     GateFailed { reason: String, main: String },
 }
@@ -159,8 +158,9 @@ enum MergeOutcome {
 fn identity_refusal(reviewer: Reviewer, required: bool) -> Option<&'static str> {
     match reviewer {
         Reviewer::Author => Some("refused, the approval was recorded by a session that worked on the change"),
+        Reviewer::Disputed => Some("deferred, another card for this pull request has a different verdict on this head"),
         Reviewer::Unknown if required => {
-            Some("deferred, the approval does not identify an independent reviewer and requireReviewerIdentity is set")
+            Some("deferred, the approval does not identify an independent reviewer of this head and requireReviewerIdentity is set")
         }
         Reviewer::Unknown | Reviewer::Independent => None,
     }
@@ -241,7 +241,7 @@ impl Worker {
         Ok(())
     }
     async fn approved_cards(&self, projects: &[String]) -> Result<Vec<Candidate>> {
-        let mut approved = Vec::new();
+        let mut verdicts = Vec::new();
         for project in projects {
             let url = format!("{}/web/factory/projects/{project}/work-items", self.factory);
             let response = self
@@ -260,10 +260,10 @@ impl Worker {
                 .await
                 .with_context(|| format!("decode work items of {project}"))?;
             for card in board.work_items {
-                approved.extend(card.into_candidate()?);
+                verdicts.extend(card.into_verdict()?);
             }
         }
-        Ok(approved)
+        Ok(agreed_candidates(verdicts))
     }
 
     async fn git_target(&self, target: &Target, cwd: &Path, args: &[&str]) -> Result<String, Failed> {
@@ -282,7 +282,27 @@ impl Worker {
         process::run("gh", args, cwd, &self.scratch, COMMAND_TIMEOUT).await
     }
 
-    async fn ensure_target_repo(&self, target: &Target, interrupted: bool) -> Result<()> {
+    /// Removes locks that a killed git left in the merge workspace. The caller
+    /// holds the target lock, so no other worker can own them.
+    async fn clear_stale_locks(&self, target: &Target, _held: &TargetLock) -> Result<()> {
+        for name in GIT_LOCKS {
+            let lock = target.workspace.join(".git").join(name);
+            if let Err(error) = fs::symlink_metadata(&lock).await {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    continue;
+                }
+                return Err(error).with_context(|| format!("inspect {}", lock.display()));
+            }
+            if process::git_running_in(&target.workspace).context("look for running git processes")? {
+                return Err(anyhow!("a git process still works in the merge workspace and may hold {}", lock.display()));
+            }
+            fs::remove_file(&lock).await.with_context(|| format!("remove stale {}", lock.display()))?;
+            log(format_args!("{}: removed {} left by an interrupted git", target.repository, lock.display()));
+        }
+        Ok(())
+    }
+
+    async fn ensure_target_repo(&self, target: &Target, held: &TargetLock) -> Result<()> {
         let checkout = fs::canonicalize(&target.coordination).await.context("resolve configured checkout")?;
         fs::create_dir_all(&target.scratch).await.context("create target scratch directory")?;
         let git_root = self.git_target(target, &target.coordination, &["rev-parse", "--show-toplevel"]).await?;
@@ -294,6 +314,13 @@ impl Worker {
         if fs::metadata(target.workspace.join(".git")).await.is_err() {
             self.git_target(target, &target.workspace, &["init"]).await?;
         }
+        // The reset below discards edits. It must never reach the operator's
+        // checkout through a link or a shared Git directory.
+        let git_dir = self.git_target(target, &target.workspace, &["rev-parse", "--absolute-git-dir"]).await?;
+        if Path::new(&git_dir) != target.workspace.join(".git") {
+            return Err(anyhow!("merge workspace {} does not have its own Git directory", target.workspace.display()));
+        }
+        self.clear_stale_locks(target, held).await?;
         let remotes = self.git_target(target, &target.workspace, &["remote"]).await?;
         if remotes.lines().any(|name| name == "origin") {
             let existing = self.git_target(target, &target.workspace, &["remote", "get-url", "origin"]).await?;
@@ -313,11 +340,9 @@ impl Worker {
         if Path::new(&git_root) != target.workspace || Path::new(&jj_root) != target.workspace {
             return Err(root_mismatch(&git_root, &jj_root, &target.workspace));
         }
-        if interrupted {
-            // Only this worker writes here, and it holds the target lock. A merge
-            // or gate cut short by a crash leaves edits that nobody will finish.
-            self.git_target(target, &target.workspace, &["reset", "--hard"]).await?;
-        }
+        // Only this worker and its gates write here. Whatever they left, whether
+        // they finished or were cut short, is not part of any approved head.
+        self.git_target(target, &target.workspace, &["reset", "--hard"]).await?;
         let status = self.git_target(
             target,
             &target.workspace,
@@ -369,6 +394,7 @@ impl Worker {
         number: &str,
         sha: &str,
         branch: &str,
+        key: &str,
         state: &mut State,
     ) -> Result<MergeOutcome> {
         let main_fetch = format!("+refs/heads/{}:refs/remotes/origin/{}", target.base, target.base);
@@ -395,26 +421,14 @@ impl Worker {
         }
         let main = self.checkout_base(target).await?;
         let base_sha = main.clone();
-        let attempts = state
-            .pending
-            .as_ref()
-            .filter(|pending| {
-                pending.number == number
-                    && pending.head.eq_ignore_ascii_case(sha)
-                    && pending.base == target.base
-                    && pending.base_sha == base_sha
-            })
-            .map_or(0, |pending| pending.attempts);
-        if attempts >= MAX_RECOVERY_ATTEMPTS {
-            return Ok(MergeOutcome::Exhausted { main });
-        }
+        let attempts = state.begin_attempt(key, &base_sha);
         state.pending = Some(PendingMerge {
             number: number.to_owned(),
             head: sha.to_owned(),
             base: target.base.clone(),
             base_sha: base_sha.clone(),
             merge_sha: String::new(),
-            attempts: attempts.saturating_add(1),
+            attempts,
             stale: false,
         });
         state.save(&target.state_file).await?;
@@ -431,20 +445,20 @@ impl Worker {
             self.git_target(target, &target.workspace, &["merge", "--abort"])
                 .await
                 .context("abort conflicted merge")?;
-            state.pending = None;
+            state.settle(key);
             state.save(&target.state_file).await?;
             return Ok(MergeOutcome::Conflict(reason));
         }
         let tested_merge = self.git_target(target, &target.workspace, &["rev-parse", "--verify", "HEAD^{commit}"]).await?.to_lowercase();
         if tested_merge == main {
             // GitHub can report a pull request as open after its head landed.
-            state.pending = None;
+            state.settle(key);
             state.save(&target.state_file).await?;
             return Ok(MergeOutcome::Held(format!("skipped, {} already contains this head", target.base)));
         }
         if let Err(error) = self.gate_target(target).await {
             let reason = format!("fails `moon ci` merged onto {}:\n{}", target.base, error.report_tail());
-            state.pending = None;
+            state.settle(key);
             state.save(&target.state_file).await?;
             return Ok(MergeOutcome::GateFailed { reason, main });
         }
@@ -466,30 +480,17 @@ impl Worker {
             head: sha.to_owned(),
             reviewer: Reviewer::Unknown,
         };
-        let pr_text = match self.gh_target(target, &target.coordination, &["pr", "view", number, "-R", &target.repository, "--json", "state,headRefOid,headRefName,baseRefName"]).await {
-            Ok(text) => text,
-            Err(error) => {
-                state.pending = None;
-                state.save(&target.state_file).await?;
-                return Err(error).context("revalidate pull request after gate");
-            }
-        };
-        let pr: PullRequest = match serde_json::from_str(&pr_text) {
-            Ok(pr) => pr,
-            Err(error) => {
-                state.pending = None;
-                state.save(&target.state_file).await?;
-                return Err(error).context("decode current pull request after gate");
-            }
-        };
-        let refreshed = match self.approved_cards(std::slice::from_ref(&target.project_id)).await {
-            Ok(refreshed) => refreshed,
-            Err(error) => {
-                state.pending = None;
-                state.save(&target.state_file).await?;
-                return Err(error).context("revalidate review approval after gate");
-            }
-        };
+        // A failure here keeps the pending entry and its attempt: the gate can
+        // take hours and must not run again on every pass while GitHub or the
+        // Factory is down.
+        let pr_text = self.gh_target(target, &target.coordination, &["pr", "view", number, "-R", &target.repository, "--json", "state,headRefOid,headRefName,baseRefName"])
+            .await
+            .context("revalidate pull request after gate")?;
+        let pr: PullRequest = serde_json::from_str(&pr_text)
+            .context("decode current pull request after gate")?;
+        let refreshed = self.approved_cards(std::slice::from_ref(&target.project_id))
+            .await
+            .context("revalidate review approval after gate")?;
         if !refreshed.iter().any(|approved| {
             approved.number == candidate.number
                 && approved.head == sha
@@ -513,7 +514,7 @@ impl Worker {
             return Err(anyhow!("staged merge does not have the exact tested base and approved head as ordered parents"));
         }
         if let Some(reason) = self.receipt_refusal(target, sha, branch).await? {
-            state.pending = None;
+            state.settle(key);
             state.save(&target.state_file).await?;
             return Ok(MergeOutcome::Held(reason));
         }
@@ -522,7 +523,7 @@ impl Worker {
         }
         state.save(&target.state_file).await?;
         if self.pause.engaged() {
-            state.pending = None;
+            state.settle(key);
             state.save(&target.state_file).await?;
             return Ok(MergeOutcome::Held("held, merging was paused before the push".to_owned()));
         }
@@ -532,7 +533,7 @@ impl Worker {
             Ok(_) => {
                 let pending = state.pending.clone().context("verified push has no pending merge")?;
                 self.record_verified(target, state, &pending).await?;
-                state.pending = None;
+                state.settle(key);
                 state.save(&target.state_file).await?;
                 Ok(MergeOutcome::Merged)
             }
@@ -542,7 +543,7 @@ impl Worker {
                 let pending = state.pending.clone().context("failed push has no pending merge")?;
                 if self.has_landed(target, &pending).await? {
                     self.record_verified(target, state, &pending).await?;
-                    state.pending = None;
+                    state.settle(key);
                     state.save(&target.state_file).await?;
                     Ok(MergeOutcome::Merged)
                 } else {
@@ -577,7 +578,12 @@ impl Worker {
     /// tested commit with the tested base and approved head as its parents.
     async fn has_landed(&self, target: &Target, pending: &PendingMerge) -> Result<bool> {
         let remote_ref = format!("refs/remotes/scarlett/recovery/{}", pending.base);
-        let source_ref = format!("+refs/heads/{}:{remote_ref}", pending.base);
+        let branch = format!("refs/heads/{}", pending.base);
+        let source_ref = format!("+{branch}:{remote_ref}");
+        // A base that no longer exists cannot hold the merge.
+        if self.git_target(target, &target.workspace, &["ls-remote", "origin", &branch]).await?.is_empty() {
+            return Ok(false);
+        }
         self.git_target(target, &target.workspace, &["fetch", "origin", &source_ref])
             .await
             .context("re-read the remote base to settle a pending merge")?;
@@ -622,6 +628,9 @@ impl Worker {
             return Ok(MergeOutcome::Conflict(reason));
         }
         let tested_merge = self.git(&self.workspace, &["rev-parse", "--verify", "HEAD^{commit}"]).await?.to_lowercase();
+        if tested_merge == main {
+            return Ok(MergeOutcome::Held("skipped, main already contains this head".to_owned()));
+        }
         if let Err(error) = self.gate().await {
             let reason = format!("fails `moon ci` merged onto main:\n{}", error.report_tail());
             return Ok(MergeOutcome::GateFailed { reason, main });
@@ -737,28 +746,25 @@ impl Worker {
     }
 
     async fn configured_pass(&self, target: &Target) -> Result<()> {
-        let _lock = match TargetLock::acquire(&target.lock_file).await? {
+        let lock = match TargetLock::acquire(&target.lock_file).await? {
             Some(lock) => lock,
             None => return Ok(()),
         };
         let mut state = State::load(&target.state_file).await?;
         if let Some(pending) = state.pending.clone().filter(|pending| !pending.merge_sha.is_empty()) {
-            self.ensure_target_repo(target, true).await?;
+            self.ensure_target_repo(target, &lock).await?;
             if self.has_landed(target, &pending).await? {
                 self.record_verified(target, &mut state, &pending).await?;
-                state.pending = None;
+                state.settle(&approval_key(target, &pending.number, &pending.head));
                 state.save(&target.state_file).await?;
                 log(format_args!("{}: recovered verified merge", pending.merge_sha));
                 return Ok(());
             }
             // The push never landed. Drop the merge and evaluate the approval
-            // again; the entry stays only to keep the attempts bounded. Should the
-            // lost push still arrive, the lease on the base rejects a second merge.
+            // again; its attempts stay counted. Should the lost push still
+            // arrive, the lease on the base rejects a second merge.
             log(format_args!("{}: pending merge is not on the remote {}; starting over", pending.merge_sha, pending.base));
-            if let Some(pending) = state.pending.as_mut() {
-                pending.merge_sha.clear();
-                pending.stale = false;
-            }
+            state.pending = None;
             state.save(&target.state_file).await?;
         }
         self.validate_project(target, &target.project_name).await?;
@@ -766,19 +772,31 @@ impl Worker {
         if approved.is_empty() {
             return Ok(());
         }
-        self.ensure_target_repo(target, state.pending.is_some()).await?;
+        self.ensure_target_repo(target, &lock).await?;
         let remote_ref = format!("refs/heads/{}", target.base);
         let remote_refs = self.git_target(target, &target.workspace, &["ls-remote", "origin", &remote_ref]).await?;
         let live_base = remote_refs.split_whitespace().next().map_or_else(String::new, str::to_lowercase);
+        state.retries.retain(|_, retry| retry.base_sha == live_base);
         for candidate in approved {
             let number = candidate.number.to_string();
             if self.pause.engaged() {
                 return Ok(());
             }
-            let key = format!("{}#{number}@{}", target.repository, candidate.head);
+            let key = approval_key(target, &number, &candidate.head);
             if state.refused.get(&key).is_some_and(|reason| !reason.is_empty())
                 || state.deferred.get(&key) == Some(&live_base)
             {
+                continue;
+            }
+            if let Some(wait) = state.retry_wait(&key, &live_base, Utc::now()) {
+                if wait.scheduled {
+                    state.pending = None;
+                    state.save(&target.state_file).await?;
+                }
+                log(format_args!(
+                    "{key}: not published after {} attempts on {} {}; next attempt after {}, or once {} moves. The failed passes above say why, for example rejected push credentials or branch protection",
+                    wait.attempts, target.base, short_sha(&live_base), wait.until, target.base
+                ));
                 continue;
             }
             let pr: PullRequest = serde_json::from_str(&self.gh_target(target, &target.coordination, &["pr", "view", &number, "-R", &target.repository, "--json", "state,headRefOid,headRefName,baseRefName"]).await?)
@@ -791,7 +809,7 @@ impl Worker {
                 continue;
             }
             warn_unidentified(&key, candidate.reviewer);
-            let outcome = self.merge_one_target(target, &number, &candidate.head, &pr.head_ref_name, &mut state).await?;
+            let outcome = self.merge_one_target(target, &number, &candidate.head, &pr.head_ref_name, &key, &mut state).await?;
             if let MergeOutcome::Held(reason) = outcome {
                 log(format_args!("{key}: {reason}"));
                 continue;
@@ -846,15 +864,6 @@ impl Worker {
         match outcome {
             MergeOutcome::Moved(reason) => log(format_args!("{key}: {reason}; waits for its review")),
             MergeOutcome::Held(reason) => log(format_args!("{key}: {reason}")),
-            MergeOutcome::Exhausted { main } => {
-                state.pending = None;
-                state.deferred.insert(key.clone(), main);
-                state.save(&target.state_file).await?;
-                log(format_args!(
-                    "{key}: not published after {MAX_RECOVERY_ATTEMPTS} attempts; retried once {} moves",
-                    target.base
-                ));
-            }
             MergeOutcome::Merged => log(format_args!("{key}: merged into {}", target.base)),
             MergeOutcome::Conflict(reason) => {
                 if self.pause.engaged() {
@@ -901,8 +910,6 @@ impl Worker {
             }
             MergeOutcome::Moved(reason) => log(format_args!("{key}: {reason}; waits for its review")),
             MergeOutcome::Held(reason) => log(format_args!("{key}: {reason}")),
-            // Only configured targets count their attempts.
-            MergeOutcome::Exhausted { main } => log(format_args!("{key}: not published on main {}", short_sha(&main))),
             MergeOutcome::Merged => log(format_args!("{key}: merged into main")),
         }
         Ok(())
@@ -913,11 +920,18 @@ impl Worker {
             return Ok(());
         }
         if self.configured {
+            let mut failed = 0_usize;
             for target in &self.targets {
                 if self.pause.engaged() {
-                    return Ok(());
+                    break;
                 }
-                self.configured_pass(target).await?;
+                if let Err(error) = self.configured_pass(target).await {
+                    log(format_args!("{}: {}", target.repository, pass_failure(&error)));
+                    failed += 1;
+                }
+            }
+            if failed > 0 {
+                return Err(anyhow!("{failed} of {} merge targets failed", self.targets.len()));
             }
             return Ok(());
         }
@@ -938,6 +952,9 @@ impl Worker {
             .map_or_else(String::new, str::to_lowercase);
         for candidate in approved {
             let number = candidate.number.to_string();
+            if self.pause.engaged() {
+                return Ok(());
+            }
             let key = format!("#{number}@{}", candidate.head);
             if state
                 .refused
@@ -979,12 +996,20 @@ impl Worker {
             let outcome = self
                 .merge_one(&number, &candidate.head, &pr.head_ref_name)
                 .await?;
+            if let MergeOutcome::Held(reason) = outcome {
+                log(format_args!("{key}: {reason}"));
+                continue;
+            }
             return self
                 .handle_outcome(state, key, &number, &candidate.head, outcome)
                 .await;
         }
         Ok(())
     }
+}
+
+fn approval_key(target: &Target, number: &str, head: &str) -> String {
+    format!("{}#{number}@{head}", target.repository)
 }
 
 fn short_sha(sha: &str) -> &str {

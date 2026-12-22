@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, anyhow};
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use indexmap::IndexMap;
 use review_approval_rs::port::approves_current_head;
 use serde::{Deserialize, Serialize};
@@ -20,9 +21,11 @@ pub struct Board {
 pub struct Card {
     stages: Vec<String>,
     metadata: Option<Review>,
-    /// Sessions the Factory started on this card, by board role.
+    /// The latest session the Factory started on this card for each board role.
     #[serde(default)]
     sessions: Value,
+    #[serde(default, rename = "stageHistory")]
+    stage_history: Value,
 }
 
 #[derive(Deserialize)]
@@ -33,12 +36,11 @@ struct Review {
     review_verdict: Option<String>,
     reviewed_head_sha: Option<String>,
     reviewed_pull_request_number: Option<f64>,
-    /// Who recorded the verdict. Kept loose so that one malformed card reads as
-    /// "no identity" instead of failing the whole board.
+    /// Who recorded the verdict, as one object that repeats the verdict, head and
+    /// pull request it belongs to. Kept loose so that one malformed card reads
+    /// as "no identity" instead of failing the whole board.
     #[serde(default)]
-    reviewer_session_id: Value,
-    #[serde(default)]
-    reviewer_thread_id: Value,
+    reviewer: Value,
 }
 
 pub struct Candidate {
@@ -47,16 +49,22 @@ pub struct Candidate {
     pub reviewer: Reviewer,
 }
 
-/// How the recorded reviewer relates to the sessions that worked on the card.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How the recorded reviewer relates to the sessions that worked on the card,
+/// from the most to the least trustworthy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Reviewer {
+    /// The card's own review session, and none of its authors.
     Independent,
-    Author,
-    /// The verdict names no reviewer, or the card names no author.
+    /// No identity came with this verdict, or it cannot be placed on the card.
     Unknown,
+    Author,
+    /// Another card for the same head carries a different verdict.
+    Disputed,
 }
 
 const REVIEW_ROLE: &str = "review";
+const REVIEW_STAGES: [&str; 2] = ["pr-review", "review"];
+const APPROVE: &str = "approve";
 
 fn identities<'a>(values: impl IntoIterator<Item = Option<&'a Value>>) -> Vec<&'a str> {
     values
@@ -66,43 +74,85 @@ fn identities<'a>(values: impl IntoIterator<Item = Option<&'a Value>>) -> Vec<&'
         .collect()
 }
 
+fn known(ids: &[&str], id: &str) -> bool {
+    ids.iter().any(|known| known.eq_ignore_ascii_case(id))
+}
+
+/// Whether the identity was recorded with the approval of exactly this head. A
+/// metadata update keeps the keys it does not name, so an identity can outlive
+/// its verdict.
+fn belongs_to_approval(reviewer: &Value, number: f64, head: &str) -> bool {
+    let text = |field: &str| reviewer.get(field).and_then(Value::as_str);
+    text("verdict") == Some(APPROVE)
+        && text("headSha").is_some_and(|reviewed| reviewed.eq_ignore_ascii_case(head))
+        && reviewer.get("pullRequestNumber").and_then(Value::as_f64) == Some(number)
+}
+
 /// Every session outside the review role counts as an author: a reviewer that
-/// also planned or built the change is not independent of it.
-fn classify_reviewer(session: &Value, thread: &Value, sessions: &Value) -> Reviewer {
-    let reviewer = identities([Some(session), Some(thread)]);
-    let authors = identities(
-        sessions
-            .as_object()
+/// also planned or built the change is not independent of it. A role that runs
+/// again replaces its session, but the stage history still names the run that
+/// finished each stage.
+fn classify_reviewer(reviewer: &Value, number: f64, head: &str, sessions: &Value, history: &Value) -> Reviewer {
+    if !belongs_to_approval(reviewer, number, head) {
+        return Reviewer::Unknown;
+    }
+    let role_ids = |review: bool| {
+        identities(
+            sessions
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(move |(role, _)| (role.as_str() == REVIEW_ROLE) == review)
+                .flat_map(|(_, session)| [session.get("sessionId"), session.get("threadId")]),
+        )
+    };
+    let mut authors = role_ids(false);
+    authors.extend(
+        history
+            .as_array()
             .into_iter()
             .flatten()
-            .filter(|(role, _)| role.as_str() != REVIEW_ROLE)
-            .flat_map(|(_, session)| [session.get("sessionId"), session.get("threadId")]),
+            .filter(|visit| visit.get("stage").and_then(Value::as_str).is_some_and(|stage| !REVIEW_STAGES.contains(&stage)))
+            .filter_map(|visit| visit.get("exitedBy")?.as_str()?.strip_prefix("agent:")),
     );
-    if reviewer.is_empty() || authors.is_empty() {
-        Reviewer::Unknown
-    } else if reviewer.iter().any(|id| authors.iter().any(|author| author.eq_ignore_ascii_case(id))) {
+    let reviewers = role_ids(true);
+    let session = identities([reviewer.get("sessionId"), reviewer.get("threadId")]);
+    let run = identities([reviewer.get("bindingId")]);
+    if session.iter().chain(&run).any(|id| known(&authors, id)) {
         Reviewer::Author
-    } else {
+    } else if !session.is_empty() && !authors.is_empty() && session.iter().all(|id| known(&reviewers, id)) {
         Reviewer::Independent
+    } else {
+        Reviewer::Unknown
     }
 }
 
+/// What one card says about one pull request head.
+pub enum Verdict {
+    Approves(Candidate),
+    Disagrees { number: f64, head: String },
+}
+
 impl Card {
-    pub fn into_candidate(self) -> Result<Option<Candidate>> {
+    pub fn into_verdict(self) -> Result<Option<Verdict>> {
         let Some(review) = self.metadata else {
             return Ok(None);
         };
+        if let (Some(verdict), Some(number), Some(head)) =
+            (&review.review_verdict, review.reviewed_pull_request_number, &review.reviewed_head_sha)
+            && !verdict.is_empty()
+            && verdict != APPROVE
+        {
+            let closed = self.stages.iter().any(|stage| matches!(stage.as_str(), "done" | "canceled"));
+            return Ok((!closed).then(|| Verdict::Disagrees { number, head: head.to_lowercase() }));
+        }
         let (Some(number), Some(head)) = (
             review.open_pull_request_number,
             review.pull_request_head_sha,
         ) else {
             return Ok(None);
         };
-        let reviewer = classify_reviewer(
-            &review.reviewer_session_id,
-            &review.reviewer_thread_id,
-            &self.sessions,
-        );
+        let reviewer = classify_reviewer(&review.reviewer, number, &head, &self.sessions, &self.stage_history);
         let approved = approves_current_head(
             review.review_verdict,
             Some(number),
@@ -112,12 +162,36 @@ impl Card {
             self.stages,
         )
         .map_err(|reason| anyhow!(reason))?;
-        Ok(approved.then(|| Candidate {
+        Ok(approved.then(|| Verdict::Approves(Candidate {
             number,
             head: head.to_lowercase(),
             reviewer,
-        }))
+        })))
     }
+}
+
+/// One candidate per approved head. Several cards can follow the same pull
+/// request; the least trustworthy of their verdicts counts.
+pub fn agreed_candidates(verdicts: Vec<Verdict>) -> Vec<Candidate> {
+    let mut candidates: Vec<Candidate> = Vec::new();
+    let mut disagreements = Vec::new();
+    for verdict in verdicts {
+        match verdict {
+            Verdict::Disagrees { number, head } => disagreements.push((number, head)),
+            Verdict::Approves(next) => {
+                match candidates.iter_mut().find(|seen| seen.number == next.number && seen.head == next.head) {
+                    Some(seen) => seen.reviewer = seen.reviewer.max(next.reviewer),
+                    None => candidates.push(next),
+                }
+            }
+        }
+    }
+    for candidate in &mut candidates {
+        if disagreements.iter().any(|(number, head)| *number == candidate.number && *head == candidate.head) {
+            candidate.reviewer = Reviewer::Disputed;
+        }
+    }
+    candidates
 }
 
 #[derive(Deserialize)]
@@ -149,6 +223,9 @@ pub struct State {
     pub main: Option<MainHealth>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<PendingMerge>,
+    /// Approvals that were attempted but neither merged nor judged, by key.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub retries: IndexMap<String, Retry>,
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub verified_merges: IndexMap<String, VerifiedMerge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -167,6 +244,27 @@ pub struct PendingMerge {
     pub attempts: u8,
     #[serde(default)]
     pub stale: bool,
+}
+
+const FREE_ATTEMPTS: u8 = 3;
+const FIRST_WAIT_MINUTES: i64 = 15;
+const LONGEST_WAIT_MINUTES: i64 = 120;
+
+/// Unfinished attempts to merge one head onto one base commit.
+#[derive(Deserialize, Serialize)]
+pub struct Retry {
+    pub base_sha: String,
+    pub attempts: u8,
+    /// Set once the free attempts are used up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_before: Option<String>,
+}
+
+pub struct Wait {
+    pub attempts: u8,
+    pub until: String,
+    /// The wait was decided just now and is not saved yet.
+    pub scheduled: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -191,6 +289,38 @@ pub struct MainHealth {
 }
 
 impl State {
+    /// Whether the next attempt at `key` has to wait. The first attempts on a
+    /// base are free; after that each one waits longer, up to a limit, so that
+    /// merging resumes by itself once the cause is fixed.
+    pub fn retry_wait(&mut self, key: &str, base_sha: &str, now: DateTime<Utc>) -> Option<Wait> {
+        let retry = self.retries.get_mut(key).filter(|retry| retry.base_sha == base_sha && retry.attempts >= FREE_ATTEMPTS)?;
+        if let Some(until) = &retry.not_before {
+            // An unreadable time, or one that a clock change put out of reach, is due.
+            let left = DateTime::parse_from_rfc3339(until).ok()?.to_utc() - now;
+            return (left > TimeDelta::zero() && left <= TimeDelta::minutes(LONGEST_WAIT_MINUTES))
+                .then(|| Wait { attempts: retry.attempts, until: until.clone(), scheduled: false });
+        }
+        let doublings = u32::from(retry.attempts.saturating_sub(FREE_ATTEMPTS));
+        let minutes = 2_i64.saturating_pow(doublings).saturating_mul(FIRST_WAIT_MINUTES).min(LONGEST_WAIT_MINUTES);
+        let until = (now + TimeDelta::minutes(minutes)).to_rfc3339_opts(SecondsFormat::Millis, true);
+        retry.not_before = Some(until.clone());
+        Some(Wait { attempts: retry.attempts, until, scheduled: true })
+    }
+
+    /// Counts an attempt before it starts, so that a crash still counts.
+    pub fn begin_attempt(&mut self, key: &str, base_sha: &str) -> u8 {
+        let before = self.retries.get(key).filter(|retry| retry.base_sha == base_sha).map_or(0, |retry| retry.attempts);
+        let attempts = before.saturating_add(1);
+        self.retries.insert(key.to_owned(), Retry { base_sha: base_sha.to_owned(), attempts, not_before: None });
+        attempts
+    }
+
+    /// The attempt at `key` came to a conclusion.
+    pub fn settle(&mut self, key: &str) {
+        self.pending = None;
+        self.retries.shift_remove(key);
+    }
+
     pub fn record_verified_merge(&mut self, receipt: VerifiedMerge) {
         let key = receipt.merge_sha.to_lowercase();
         self.verified_merges.insert(key, receipt);
@@ -301,6 +431,43 @@ async fn write_state_atomically(
         .await
         .context("sync merge state directory")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::State;
+    use chrono::{TimeDelta, Utc};
+
+    #[test]
+    fn waits_grow_to_a_limit_and_restart_on_a_new_base() -> Result<(), Box<dyn std::error::Error>> {
+        let mut state = State::default();
+        let mut now = Utc::now();
+        for attempt in 1..=3 {
+            assert!(state.retry_wait("key", "base", now).is_none(), "attempt {attempt} is free");
+            assert_eq!(state.begin_attempt("key", "base"), attempt);
+        }
+        for minutes in [15, 30, 60, 120, 120] {
+            assert!(state.retry_wait("key", "base", now).is_some_and(|wait| wait.scheduled));
+            assert!(state.retry_wait("key", "base", now + TimeDelta::minutes(minutes - 1)).is_some_and(|wait| !wait.scheduled));
+            now += TimeDelta::minutes(minutes);
+            assert!(state.retry_wait("key", "base", now).is_none(), "due after {minutes} minutes");
+            state.begin_attempt("key", "base");
+        }
+        assert!(state.retry_wait("key", "moved", now).is_none());
+        assert_eq!(state.begin_attempt("key", "moved"), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn unreachable_or_unreadable_retry_times_are_due() -> Result<(), Box<dyn std::error::Error>> {
+        for not_before in ["2999-01-01T00:00:00.000Z", "tomorrow"] {
+            let saved = serde_json::json!({"retries": {"key": {"base_sha": "base", "attempts": 255, "not_before": not_before}}});
+            let mut state: State = serde_json::from_value(saved)?;
+            assert!(state.retry_wait("key", "base", Utc::now()).is_none(), "{not_before}");
+            assert_eq!(state.begin_attempt("key", "base"), 255);
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

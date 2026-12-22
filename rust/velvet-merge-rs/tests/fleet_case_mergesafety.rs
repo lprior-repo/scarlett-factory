@@ -72,10 +72,22 @@ fn main() {
                 _ => exit(delegate(&args)),
             }
         }
+        ("git", Some("checkout")) => {
+            let status = delegate(&args);
+            if mode == "crash-in-checkout" { fs::write("base.txt", "half-written checkout\n").expect("edit"); crash_worker() }
+            exit(status)
+        }
         ("git", Some("merge")) => {
             if mode == "pause-in-merge" { fs::write(&pause, "").expect("pause"); }
+            if mode == "crash-holding-index" {
+                fs::write(".git/index.lock", "").expect("lock");
+                fs::write(".git/HEAD.lock", "").expect("lock");
+                crash_worker()
+            }
             exit(delegate(&args))
         }
+        // Stands in for a git process that outlived the worker that started it.
+        ("git", Some("linger")) => { std::io::stdin().read_line(&mut String::new()).expect("wait"); }
         ("git", _) => exit(delegate(&args)),
         ("gh", Some("pr")) if args.get(1).map(String::as_str) == Some("view") => {
             print!("{}", fs::read_to_string(root().join("pr.json")).expect("pr.json"));
@@ -87,6 +99,10 @@ fn main() {
                 "pause-in-gate" => fs::write(&pause, "").expect("pause"),
                 "crash-in-gate" => { fs::write("base.txt", "half-finished gate edit\n").expect("edit"); crash_worker() }
                 "swap-board-in-gate" => { fs::rename(root().join("board-next.json"), root().join("board.json")).expect("swap"); }
+                "edit-in-gate" => fs::write("base.txt", "edited by the gate\n").expect("edit"),
+                "edit-and-fail-gate" => { fs::write("base.txt", "edited by the gate\n").expect("edit"); exit(1) }
+                "drop-pr-in-gate" => fs::remove_file(root().join("pr.json")).expect("drop"),
+                "drop-board-in-gate" => fs::remove_file(root().join("board.json")).expect("drop"),
                 "drop-receipts-in-gate" => { fs::remove_dir_all(root().join("receipts")).expect("drop"); }
                 "amend-in-gate" => {
                     let real = env::var_os("GIT_REAL").expect("real git");
@@ -323,6 +339,42 @@ impl Lab {
         self.origin(&["rev-parse", "refs/heads/main"])
     }
 
+    fn land_conflicting_base(&self) -> TestResult {
+        let seed = self.path("seed");
+        command_git(&seed, &["checkout", "-B", "conflicting", &self.base])?;
+        fs::write(seed.join("feature.txt"), "conflicting\n")?;
+        command_git(&seed, &["add", "."])?;
+        command_git(&seed, &["commit", "-m", "conflicting base"])?;
+        command_git(&seed, &["push", "origin", "HEAD:main"])?;
+        Ok(())
+    }
+
+    fn merge_workspace(&self) -> PathBuf {
+        let name: String = TARGET.bytes().map(|byte| format!("{byte:02x}")).collect();
+        self.path("src/.scarlett-merge").join(name)
+    }
+
+    /// The operator's checkout with work in progress: an edit and a held index.
+    fn use_coordination_checkout(&self) -> TestResult {
+        fs::write(self.path("src/velvet-ballistics/base.txt"), "operator edit\n")?;
+        Ok(fs::write(self.path("src/velvet-ballistics/.git/index.lock"), "operator lock")?)
+    }
+
+    fn assert_coordination_untouched(&self) -> TestResult {
+        assert_eq!(fs::read_to_string(self.path("src/velvet-ballistics/base.txt"))?, "operator edit\n");
+        assert_eq!(fs::read_to_string(self.path("src/velvet-ballistics/.git/index.lock"))?, "operator lock");
+        Ok(())
+    }
+
+    /// Makes the scheduled retry of the approved head due now.
+    fn retry_is_due(&self) -> TestResult {
+        let mut state = self.state()?;
+        let retry = &mut state["retries"][format!("{TARGET}#7@{}", self.head)];
+        assert!(retry["not_before"].is_string(), "a retry must be scheduled: {retry}");
+        retry["not_before"] = json!("2026-01-01T00:00:00.000Z");
+        Ok(fs::write(self.path("lane.merge.json"), state.to_string())?)
+    }
+
     fn state(&self) -> TestResult<Value> {
         Ok(serde_json::from_slice(&fs::read(self.path("lane.merge.json"))?)?)
     }
@@ -491,17 +543,27 @@ fn pause_created_during_the_gate_stops_the_legacy_push() -> TestResult {
 fn pause_holds_back_the_conflict_verdict() -> TestResult {
     let mut lab = Lab::new()?;
     lab.set("SCARLETT_MERGE_PAUSE_FILE", lab.path("pause").display().to_string());
-    let seed = lab.path("seed");
-    command_git(&seed, &["checkout", "-B", "conflicting", &lab.base])?;
-    fs::write(seed.join("feature.txt"), "conflicting\n")?;
-    command_git(&seed, &["add", "."])?;
-    command_git(&seed, &["commit", "-m", "conflicting base"])?;
-    command_git(&seed, &["push", "origin", "HEAD:main"])?;
+    lab.land_conflicting_base()?;
     let run = lab.run("pause-in-merge")?;
     assert_eq!(run.code, Some(0), "{run:?}");
     assert_eq!(lab.count("comments.log"), 0, "a paused worker must not publish its verdict: {run:?}");
     fs::remove_file(lab.path("pause"))?;
     lab.run("")?;
+    assert_eq!(lab.count("comments.log"), 1, "the verdict is published after the pause");
+    Ok(())
+}
+
+#[test]
+fn pause_holds_back_the_legacy_conflict_verdict() -> TestResult {
+    let mut lab = Lab::new()?;
+    lab.set("SCARLETT_VELVET_LEGACY_TARGET", "1");
+    lab.set("SCARLETT_MERGE_PAUSE_FILE", lab.path("pause").display().to_string());
+    lab.land_conflicting_base()?;
+    let run = lab.run_unconfigured("pause-in-merge")?;
+    assert_eq!(run.code, Some(0), "{run:?}");
+    assert_eq!(lab.count("comments.log"), 0, "a paused worker must not publish its verdict: {run:?}");
+    fs::remove_file(lab.path("pause"))?;
+    lab.run_unconfigured("")?;
     assert_eq!(lab.count("comments.log"), 1, "the verdict is published after the pause");
     Ok(())
 }
@@ -532,6 +594,23 @@ fn relative_or_empty_pause_path_is_a_configuration_error() -> TestResult {
 
 // 3. A builder cannot approve its own change.
 
+/// The identity a verdict writer records together with an approval of `head`.
+fn reviewed_by(head: &str, ids: Value) -> TestResult<Value> {
+    let mut reviewer = json!({"verdict": "approve", "headSha": head, "pullRequestNumber": 7});
+    reviewer
+        .as_object_mut()
+        .ok_or("reviewer is not an object")?
+        .extend(ids.as_object().ok_or("reviewer ids are not an object")?.clone());
+    Ok(json!({"reviewer": reviewer}))
+}
+
+fn review_and_build_sessions() -> Value {
+    json!({
+        "work": {"sessionId": "builder-session", "threadId": "builder-thread", "branch": "feature"},
+        "review": {"sessionId": "reviewer-session", "threadId": "reviewer-thread"}
+    })
+}
+
 fn build_session() -> Value {
     json!({"work": {"sessionId": "builder-session", "threadId": "builder-thread", "branch": "feature"}})
 }
@@ -540,10 +619,10 @@ fn build_session() -> Value {
 fn approval_by_the_authoring_session_is_refused() -> TestResult {
     let mut lab = Lab::new()?;
     for reviewer in [
-        json!({"reviewerSessionId": "builder-session"}),
-        json!({"reviewerSessionId": "reviewer-session", "reviewerThreadId": "builder-thread"}),
+        json!({"sessionId": "builder-session"}),
+        json!({"sessionId": "reviewer-session", "threadId": "builder-thread"}),
     ] {
-        lab.approve(&lab.head, reviewer, build_session())?;
+        lab.approve(&lab.head, reviewed_by(&lab.head, reviewer)?, build_session())?;
         let run = lab.run("")?;
         assert_eq!(run.code, Some(0), "{run:?}");
         assert!(run.stdout.contains("recorded by a session that worked on the change"), "{run:?}");
@@ -561,8 +640,8 @@ fn approval_by_the_authoring_session_is_refused() -> TestResult {
 #[test]
 fn approval_that_becomes_self_approval_during_the_gate_is_not_pushed() -> TestResult {
     let lab = Lab::new()?;
-    lab.approve(&lab.head, json!({"reviewerSessionId": "reviewer-session"}), build_session())?;
-    let next = Lab::card(&lab.head, json!({"reviewerSessionId": "builder-session"}), build_session())?;
+    lab.approve(&lab.head, reviewed_by(&lab.head, json!({"sessionId": "reviewer-session"}))?, build_session())?;
+    let next = Lab::card(&lab.head, reviewed_by(&lab.head, json!({"sessionId": "builder-session"}))?, build_session())?;
     fs::write(lab.path("board-next.json"), next.to_string())?;
     let run = lab.run("swap-board-in-gate")?;
     assert_eq!(run.code, Some(0), "{run:?}");
@@ -576,10 +655,17 @@ fn missing_identity_defers_when_required_and_warns_otherwise() -> TestResult {
     lab.configure(json!({"requireReviewerIdentity": true}))?;
     for (reviewer, sessions) in [
         (json!({}), build_session()),
-        (json!({"reviewerSessionId": "  "}), build_session()),
-        (json!({"reviewerSessionId": 5}), build_session()),
-        (json!({"reviewerSessionId": "reviewer-session"}), json!({})),
-        (json!({"reviewerSessionId": "reviewer-session"}), json!({"review": {"sessionId": "reviewer-session"}})),
+        (json!({"reviewer": "reviewer-session"}), review_and_build_sessions()),
+        (json!({"reviewerSessionId": "reviewer-session"}), review_and_build_sessions()),
+        (reviewed_by(&lab.head, json!({}))?, review_and_build_sessions()),
+        (reviewed_by(&lab.head, json!({"sessionId": "  "}))?, review_and_build_sessions()),
+        (reviewed_by(&lab.head, json!({"sessionId": 5}))?, review_and_build_sessions()),
+        (reviewed_by(&lab.head, json!({"sessionId": "reviewer-session"}))?, json!({})),
+        (reviewed_by(&lab.head, json!({"sessionId": "reviewer-session"}))?, json!({"review": {"sessionId": "reviewer-session"}})),
+        // Not a session the Factory started as this card's reviewer.
+        (reviewed_by(&lab.head, json!({"sessionId": "reviewer-session"}))?, build_session()),
+        (reviewed_by(&lab.head, json!({"sessionId": "invented"}))?, review_and_build_sessions()),
+        (reviewed_by(&lab.head, json!({"sessionId": "reviewer-session", "threadId": "invented"}))?, review_and_build_sessions()),
     ] {
         lab.approve(&lab.head, reviewer, sessions)?;
         let run = lab.run("")?;
@@ -599,12 +685,101 @@ fn missing_identity_defers_when_required_and_warns_otherwise() -> TestResult {
 fn independent_reviewer_satisfies_the_identity_requirement() -> TestResult {
     let lab = Lab::new()?;
     lab.configure(json!({"requireReviewerIdentity": true}))?;
-    let mut sessions = build_session();
-    sessions["review"] = json!({"sessionId": "reviewer-session", "threadId": "reviewer-thread"});
-    lab.approve(&lab.head, json!({"reviewerSessionId": "reviewer-session", "reviewerThreadId": "reviewer-thread"}), sessions)?;
+    let reviewer = json!({"sessionId": "reviewer-session", "threadId": "reviewer-thread"});
+    lab.approve(&lab.head, reviewed_by(&lab.head, reviewer)?, review_and_build_sessions())?;
     let run = lab.run("")?;
     assert_eq!(run.code, Some(0), "{run:?}");
     assert!(!run.stdout.contains("warning"), "{run:?}");
+    lab.assert_merged_once_on(&lab.base)
+}
+
+#[test]
+fn identity_left_over_from_another_verdict_does_not_vouch_for_this_one() -> TestResult {
+    let lab = Lab::new()?;
+    lab.configure(json!({"requireReviewerIdentity": true}))?;
+    let ids = json!({"sessionId": "reviewer-session", "threadId": "reviewer-thread"});
+    for (field, value) in [
+        ("headSha", json!(lab.base)),
+        ("headSha", json!(null)),
+        ("pullRequestNumber", json!(8)),
+        ("pullRequestNumber", json!(null)),
+        // The reviewer asked for changes; someone else then approved the same head.
+        ("verdict", json!("request changes")),
+        ("verdict", json!(null)),
+    ] {
+        let mut metadata = reviewed_by(&lab.head, ids.clone())?;
+        metadata["reviewer"][field] = value.clone();
+        lab.approve(&lab.head, metadata, review_and_build_sessions())?;
+        let run = lab.run("")?;
+        assert_eq!(run.code, Some(0), "{field}={value}: {run:?}");
+        assert!(run.stdout.contains("deferred") && run.stdout.contains("requireReviewerIdentity"), "{field}={value}: {run:?}");
+        assert_eq!(lab.count("gates.log"), 0, "{field}={value}");
+        lab.assert_untouched(&run)?;
+    }
+    lab.approve(&lab.head, reviewed_by(&lab.head.to_uppercase(), ids)?, review_and_build_sessions())?;
+    lab.run("")?;
+    lab.assert_merged_once_on(&lab.base)
+}
+
+#[test]
+fn replaced_build_session_is_still_an_author() -> TestResult {
+    let lab = Lab::new()?;
+    // The build role was run again, so only the stage history names the first run.
+    let ids = json!({"sessionId": "first-builder", "threadId": "first-builder", "bindingId": "first-run"});
+    let mut board = Lab::card(&lab.head, reviewed_by(&lab.head, ids)?, review_and_build_sessions())?;
+    board["workItems"][0]["stageHistory"] = json!([
+        {"stage": "execute", "by": "local", "exitedBy": "agent:first-run"},
+        {"stage": "pr-review", "by": "agent:first-run", "exitedBy": "agent:review-run"},
+        null,
+        {"stage": "execute", "by": "agent:review-run", "exitedBy": "agent:second-run"},
+        {"stage": "pr-review", "by": "agent:second-run"}
+    ]);
+    for required in [false, true] {
+        lab.configure(json!({"requireReviewerIdentity": required}))?;
+        fs::write(lab.path("board.json"), board.to_string())?;
+        let run = lab.run("")?;
+        assert_eq!(run.code, Some(0), "{run:?}");
+        assert!(run.stdout.contains("recorded by a session that worked on the change"), "{run:?}");
+        lab.assert_untouched(&run)?;
+    }
+    // The reviewer's own run sent the card back once. That makes it no author.
+    let ids = json!({"sessionId": "reviewer-session", "bindingId": "review-run"});
+    board["workItems"][0]["metadata"]["reviewer"] = reviewed_by(&lab.head, ids)?["reviewer"].take();
+    fs::write(lab.path("board.json"), board.to_string())?;
+    lab.run("")?;
+    lab.assert_merged_once_on(&lab.base)
+}
+
+#[test]
+fn duplicate_cards_must_agree_before_the_head_merges() -> TestResult {
+    let lab = Lab::new()?;
+    let ids = json!({"sessionId": "reviewer-session"});
+    let approval = Lab::card(&lab.head, reviewed_by(&lab.head, ids)?, review_and_build_sessions())?["workItems"][0].take();
+    let own = Lab::card(&lab.head, reviewed_by(&lab.head, json!({"sessionId": "builder-session"}))?, build_session())?["workItems"][0].take();
+    let mut rejection = approval.clone();
+    rejection["metadata"]["reviewVerdict"] = json!("request changes");
+    let cases = [
+        (own, "recorded by a session that worked on the change"),
+        (rejection.clone(), "another card for this pull request"),
+    ];
+    for (other, reason) in cases {
+        for cards in [json!([approval, other]), json!([other, approval])] {
+            fs::write(lab.path("board.json"), json!({"workItems": cards}).to_string())?;
+            let run = lab.run("")?;
+            assert_eq!(run.code, Some(0), "{run:?}");
+            assert!(run.stdout.contains(reason), "{run:?}");
+            lab.assert_untouched(&run)?;
+        }
+    }
+    // A card about an older head, a closed card and a card without a verdict have no say.
+    let mut older = rejection.clone();
+    older["metadata"]["reviewedHeadSha"] = json!(lab.base);
+    let mut closed = rejection.clone();
+    closed["stages"] = json!(["canceled"]);
+    let mut silent = rejection;
+    silent["metadata"]["reviewVerdict"] = json!(null);
+    fs::write(lab.path("board.json"), json!({"workItems": [older, closed, silent, approval]}).to_string())?;
+    lab.run("")?;
     lab.assert_merged_once_on(&lab.base)
 }
 
@@ -871,5 +1046,202 @@ fn unchanged_stale_merge_is_retried_a_bounded_number_of_times() -> TestResult {
     assert_eq!(lab.count("gates.log"), 3);
     assert_eq!(lab.count("pushes.log"), 0);
     assert_eq!(lab.main()?, lab.base);
+    Ok(())
+}
+
+#[test]
+fn edits_left_by_a_failed_gate_do_not_block_the_target() -> TestResult {
+    let lab = Lab::new()?;
+    lab.use_coordination_checkout()?;
+    let run = lab.run("edit-and-fail-gate")?;
+    assert_eq!(run.code, Some(0), "{run:?}");
+    assert_eq!(lab.count("gates.log"), 1);
+    let other = lab.origin(&["rev-parse", "refs/fixture/other"])?;
+    lab.origin(&["update-ref", "refs/heads/main", &other])?;
+    let run = lab.run("")?;
+    assert_eq!(run.code, Some(0), "{run:?}");
+    lab.assert_merged_once_on(&other)?;
+    assert_eq!(lab.origin(&["show", "main:base.txt"])?, "base");
+    lab.assert_coordination_untouched()
+}
+
+#[test]
+fn edits_left_by_a_passing_gate_do_not_block_the_next_pull_request() -> TestResult {
+    let mut lab = Lab::new()?;
+    let run = lab.run("edit-in-gate")?;
+    assert_eq!(run.code, Some(0), "{run:?}");
+    lab.assert_merged_once_on(&lab.base)?;
+    let landed = lab.main()?;
+    let seed = lab.path("seed");
+    fs::write(seed.join("feature.txt"), "next change\n")?;
+    command_git(&seed, &["commit", "-am", "next change"])?;
+    lab.head = command_git(&seed, &["rev-parse", "HEAD"])?;
+    command_git(&seed, &["push", "origin", "HEAD:refs/pull/7/head"])?;
+    lab.approve(&lab.head, json!({}), json!({}))?;
+    lab.pull_request(&lab.head)?;
+    let run = lab.run("")?;
+    assert_eq!(run.code, Some(0), "{run:?}");
+    assert_eq!(lab.origin(&["rev-parse", "main^1", "main^2"])?, format!("{landed}\n{}", lab.head));
+    Ok(())
+}
+
+#[test]
+fn crash_during_checkout_does_not_block_the_target() -> TestResult {
+    let lab = Lab::new()?;
+    assert_eq!(lab.run("crash-in-checkout")?.code, None);
+    assert!(lab.state().is_err(), "the crash precedes any saved state");
+    let run = lab.run("")?;
+    assert_eq!(run.code, Some(0), "{run:?}");
+    lab.assert_merged_once_on(&lab.base)?;
+    lab.assert_recorded_once()
+}
+
+#[test]
+fn index_lock_left_by_a_killed_git_is_removed_from_the_merge_workspace_only() -> TestResult {
+    let lab = Lab::new()?;
+    lab.use_coordination_checkout()?;
+    assert_eq!(lab.run("crash-holding-index")?.code, None);
+    let lock = lab.merge_workspace().join(".git/index.lock");
+    assert!(lock.exists());
+    // A git process that is still at work owns its lock.
+    let mut lingering = Command::new(lab.path("bin/git"))
+        .arg("linger")
+        .env("FIXTURE_ROOT", &lab.root)
+        .current_dir(lab.merge_workspace())
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    let run = lab.run("");
+    let kept = lock.exists();
+    drop(lingering.stdin.take());
+    lingering.wait()?;
+    let run = run?;
+    assert_eq!(run.code, Some(1), "{run:?}");
+    assert!(run.stdout.contains("git process"), "{run:?}");
+    assert!(kept, "the lock of a running git process must stay");
+    assert_eq!(lab.main()?, lab.base);
+    let run = lab.run("")?;
+    assert_eq!(run.code, Some(0), "{run:?}");
+    assert!(run.stdout.contains("index.lock"), "the removal is logged: {run:?}");
+    lab.assert_merged_once_on(&lab.base)?;
+    lab.assert_recorded_once()?;
+    lab.assert_coordination_untouched()
+}
+
+#[test]
+fn merge_workspace_that_borrows_another_repository_is_refused() -> TestResult {
+    let lab = Lab::new()?;
+    lab.use_coordination_checkout()?;
+    let workspace = lab.merge_workspace();
+    fs::create_dir_all(&workspace)?;
+    std::os::unix::fs::symlink(lab.path("src/velvet-ballistics/.git"), workspace.join(".git"))?;
+    let run = lab.run("")?;
+    assert_eq!(run.code, Some(1), "{run:?}");
+    lab.assert_untouched(&run)?;
+    lab.assert_coordination_untouched()
+}
+
+#[test]
+fn exhausted_pushes_resume_by_themselves_on_an_unmoved_base() -> TestResult {
+    let lab = Lab::new()?;
+    for _ in 0..3 {
+        assert_eq!(lab.run("reject-push")?.code, Some(1));
+    }
+    let mut waits = Vec::new();
+    for attempts in [3, 4] {
+        // Every waiting pass says what it waits for, and runs no gate.
+        for _ in 0..2 {
+            let run = lab.run("")?;
+            assert_eq!(run.code, Some(0), "{run:?}");
+            assert!(run.stdout.contains(&format!("{attempts} attempts")) && run.stdout.contains("next attempt"), "{run:?}");
+            assert_eq!(lab.count("gates.log"), attempts);
+        }
+        let retry = lab.state()?["retries"][format!("{TARGET}#7@{}", lab.head)]["not_before"].clone();
+        let due = chrono::DateTime::parse_from_rfc3339(retry.as_str().ok_or("no retry time")?)?;
+        waits.push((due.to_utc() - chrono::Utc::now()).num_minutes());
+        lab.retry_is_due()?;
+        if attempts == 3 {
+            assert_eq!(lab.run("reject-push")?.code, Some(1), "a due retry really pushes");
+        }
+    }
+    assert!(waits[0] >= 10 && waits[1] > waits[0] && waits[1] <= 120, "the wait grows within bounds: {waits:?}");
+    let run = lab.run("")?;
+    assert_eq!(run.code, Some(0), "{run:?}");
+    lab.assert_merged_once_on(&lab.base)?;
+    lab.assert_recorded_once()?;
+    assert!(lab.state()?.get("retries").is_none(), "a merged head leaves no retry behind");
+    Ok(())
+}
+
+#[test]
+fn failed_revalidation_after_the_gate_counts_as_an_attempt() -> TestResult {
+    for (mode, file) in [("drop-pr-in-gate", "pr.json"), ("drop-board-in-gate", "board.json")] {
+        let lab = Lab::new()?;
+        let saved = fs::read(lab.path(file))?;
+        for attempt in 1..=5 {
+            let run = lab.run(mode)?;
+            assert_eq!(run.code, Some(i32::from(attempt <= 3)), "{mode} {attempt}: {run:?}");
+            fs::write(lab.path(file), &saved)?;
+        }
+        assert_eq!(lab.count("gates.log"), 3, "{mode}");
+        assert_eq!(lab.main()?, lab.base);
+    }
+    Ok(())
+}
+
+#[test]
+fn failing_target_does_not_stop_the_later_ones() -> TestResult {
+    let lab = Lab::new()?;
+    let mut config: Value = serde_json::from_slice(&fs::read(lab.path("fleet.json"))?)?;
+    let healthy = config["lanes"][0].clone();
+    let mut broken = healthy.clone();
+    for (field, value) in [
+        ("key", json!("broken")),
+        ("projectName", json!("broken")),
+        ("projectId", json!("21db83eb-7ae8-4284-a973-e454bb48c0ef")),
+        ("projectPrefix", json!("broken")),
+        ("repoId", json!("broken")),
+        ("workspaceRoot", json!(lab.path("broken-workspace"))),
+        ("checkout", json!(lab.path("broken-checkout"))),
+        ("stateFile", json!(lab.path("broken.json"))),
+    ] {
+        broken[field] = value;
+    }
+    broken["publication"]["target"] = json!("offline-fixture/broken");
+    config["lanes"] = json!([broken, healthy]);
+    fs::write(lab.path("fleet.json"), config.to_string())?;
+    let run = lab.run("")?;
+    assert_eq!(run.code, Some(1), "the failure is still reported: {run:?}");
+    assert!(run.stdout.contains("offline-fixture/broken: pass failed"), "{run:?}");
+    lab.assert_merged_once_on(&lab.base)?;
+    lab.assert_recorded_once()
+}
+
+#[test]
+fn pending_merge_onto_a_deleted_base_is_dropped() -> TestResult {
+    let lab = Lab::new()?;
+    assert_eq!(lab.run("crash-before-push")?.code, None);
+    // The operator renamed the base branch while the merge was pending.
+    lab.origin(&["branch", "-m", "main", "trunk"])?;
+    lab.configure(json!({"base": "trunk"}))?;
+    let pr = json!({"state": "OPEN", "headRefOid": lab.head, "headRefName": "feature", "baseRefName": "trunk"});
+    fs::write(lab.path("pr.json"), pr.to_string())?;
+    let run = lab.run("")?;
+    assert_eq!(run.code, Some(0), "{run:?}");
+    assert_eq!(lab.origin(&["rev-parse", "trunk^1", "trunk^2"])?, format!("{}\n{}", lab.base, lab.head));
+    assert!(lab.state()?["pending"].is_null());
+    Ok(())
+}
+
+#[test]
+fn legacy_target_skips_a_head_that_main_already_contains() -> TestResult {
+    let mut lab = Lab::new()?;
+    lab.set("SCARLETT_VELVET_LEGACY_TARGET", "1");
+    lab.run_unconfigured("")?;
+    let landed = lab.main()?;
+    let run = lab.run_unconfigured("")?;
+    assert_eq!(run.code, Some(0), "{run:?}");
+    assert!(run.stdout.contains("already contains this head"), "{run:?}");
+    assert_eq!(lab.count("gates.log"), 1, "a landed head must not run the gate again");
+    assert_eq!(lab.main()?, landed);
     Ok(())
 }
