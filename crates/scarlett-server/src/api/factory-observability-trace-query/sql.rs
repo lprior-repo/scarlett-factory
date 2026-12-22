@@ -295,3 +295,10 @@ pub(super) fn is_statement_timeout(error: &sqlx::Error) -> bool {
         _ => false,
     }
 }
+
+fn scope_for(alias: &str) -> String {
+    SCOPE
+        .replace("\"organizationId\"", &format!("{alias}.\"organizationId\""))
+        .replace("\"userId\"", &format!("{alias}.\"userId\""))
+}
+
