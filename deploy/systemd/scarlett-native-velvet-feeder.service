@@ -3,8 +3,10 @@ Description=Scarlett native Velvet feeder worker
 After=network-online.target scarlett-native.service
 Requires=scarlett-native.service
 PartOf=scarlett-native.service
-StartLimitIntervalSec=900
-StartLimitBurst=5
+# Retry for about an hour, then stop a service that never starts. Every start
+# counts, also a manual one or a restart that follows the server's.
+StartLimitIntervalSec=10800
+StartLimitBurst=60
 
 [Service]
 Type=simple
@@ -17,11 +19,12 @@ ExecStart=%h/.local/lib/scarlett-native/current/scarlett-velvet-feeder feed
 Restart=on-failure
 RestartSec=60
 TimeoutStopSec=30
-# Seccomp-based directives imply NoNewPrivileges in a user manager. Never add
-# RestrictNamespaces, PrivateUsers or the Protect*/Private* mount directives
-# here: they break or change the user namespaces that bubblewrap needs.
+# Never add RestrictSUIDSGID: its filter fails every openat2 call, which the
+# server needs to start and every workspace needs to be read. NoNewPrivileges
+# already stops setuid gain. Never add RestrictNamespaces, PrivateUsers or the
+# Protect*/Private* mount directives either: they break or change the user
+# namespaces that bubblewrap needs.
 NoNewPrivileges=yes
-RestrictSUIDSGID=yes
 RestrictRealtime=yes
 LockPersonality=yes
 LimitCORE=0
