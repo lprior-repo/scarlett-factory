@@ -36,6 +36,7 @@ pub struct LiveRunRegistry {
     runs: Mutex<BTreeMap<String, Run>>,
     reservations: AtomicU64,
     tokens: AtomicU64,
+    released: tokio::sync::Notify,
 }
 
 impl LiveRunRegistry {
@@ -99,19 +100,42 @@ impl LiveRunRegistry {
         })
     }
 
+    pub fn admission_changed(&self) -> impl Future<Output = ()> + '_ {
+        self.released.notified()
+    }
+
+    pub fn notify_admission_changed(&self) {
+        self.released.notify_waiters();
+    }
+
+    pub async fn wait_for_idle(&self, thread_id: &str) {
+        loop {
+            let released = self.released.notified();
+            if self.blocking_run_on(thread_id).is_none() {
+                return;
+            }
+            released.await;
+        }
+    }
+
     pub fn finish_run(&self, run_id: &str) {
-        self.runs().remove(run_id);
+        if self.runs().remove(run_id).is_some_and(|run| run.blocking) {
+            self.released.notify_waiters();
+        }
     }
 
     fn finish_run_if(&self, run_id: &str, token: u64) {
         let mut runs = self.runs();
         if runs.get(run_id).is_some_and(|run| run.token == token) {
-            runs.remove(run_id);
+            if runs.remove(run_id).is_some_and(|run| run.blocking) {
+                self.released.notify_waiters();
+            }
         }
     }
 
     pub fn finish_thread(&self, thread_id: &str) {
         self.runs().retain(|_, run| run.thread_id != thread_id);
+        self.released.notify_waiters();
     }
 
     pub fn begin_run(self: &Arc<Self>, thread_id: &str, run_id: &str, blocking: bool) -> RunGuard {

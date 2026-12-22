@@ -703,24 +703,16 @@ pub(super) async fn handle(
         && matches!(*action, "steer" | "follow-up")
     {
         let (parts, body) = request.into_parts();
-        let raw_body = to_bytes(body, steer::BODY_LIMIT)
-            .await
-            .ok()
-            .map(|bytes| bytes.to_vec());
-        let live_resource = registry.resource_for(session).await;
-        let live_thread = registry.thread_for(session).await;
-        let integrations = storage.integrations;
+        let raw_body = to_bytes(body, steer::BODY_LIMIT).await.ok();
         return steer::handle(
-            &storage.pool,
-            integrations,
+            &storage,
+            &registry,
+            parts.extensions.get::<Arc<turn::TurnRuntime>>().map(Arc::as_ref),
             steer::SteerRequest {
                 controller_id: controller,
                 session_id: session,
                 follow_up: *action == "follow-up",
-                live_resource: live_resource.as_deref(),
-                live_thread: live_thread.as_deref(),
-                storage_instance: super::factory_scarlett_api_agent_subscribe::storage_instance_id(&storage),
-                raw_body,
+                raw_body: raw_body.as_deref(),
                 headers: &parts.headers,
             },
         )

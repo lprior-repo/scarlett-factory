@@ -27,6 +27,8 @@ use scarlett_core::contracts::v8_json_diagnostic::json_parse_error;
 
 #[path = "factory-agent-builtins.rs"]
 mod builtins;
+#[path = "factory-agent-serialized-read.rs"]
+mod serialized_read;
 static REGISTRY_SNAPSHOT: std::sync::LazyLock<Value> =
     std::sync::LazyLock::new(builtins::registry);
 const COMMON_BINARIES: [&str; 20] = [
@@ -1323,12 +1325,10 @@ async fn agent_detail(
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty());
     let mut agent = super::factory_scarlett_api_stored_agents::editor_agent(
-        &storage.pool,
-        id,
-        status,
-        version,
+        &storage.pool, id, status, version,
     )
-    .await?;
+    .await?
+    .filter(|agent| agent["resolvedVersionId"].is_string());
     if let Some(agent) = agent.as_mut() {
         super::factory_scarlett_api_stored_agents::mark_editor_capabilities(agent);
     }
@@ -1361,8 +1361,20 @@ pub(super) async fn get_agent(
     match agent_detail(&storage, &agent_id, &query).await {
         Ok(Some(mut agent)) => {
             let pinned = query.contains_key("versionId") || query.contains_key("status");
-            browser::add_tools(request.extensions(), &agent_id, &mut agent);
             models.project(&agent_id, &mut agent, pinned).await;
+            if agent["source"] == "stored" {
+                let auth = resolve_request_auth(&request).ok();
+                return match serialized_read::project(
+                    &storage, &agent_id, agent, request.extensions(), request.uri(), auth.as_ref(),
+                ).await {
+                    Ok(agent) => native_json(StatusCode::OK, agent, request.headers()),
+                    Err(error) => {
+                        tracing::warn!(%error, "stored agent detail resolution failed");
+                        snapshot_unavailable(&request)
+                    }
+                };
+            }
+            browser::add_tools(request.extensions(), &agent_id, &mut agent);
             native_json(StatusCode::OK, agent, request.headers())
         }
         Ok(None) => not_found(format!("Agent with id {agent_id} not found"), &request),

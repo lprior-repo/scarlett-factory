@@ -115,6 +115,7 @@ pub(super) fn begin_thread_run(
     run_id: &str,
     model: &str,
     standalone: bool,
+    starting: bool,
 ) -> Result<ThreadRunGuard, ThreadRunError> {
     if run_id.is_empty() && !standalone {
         return Err(ThreadRunError::RunIdRequired);
@@ -147,7 +148,7 @@ pub(super) fn begin_thread_run(
                 .unwrap_or_default(),
         });
     }
-    activate_run(channel, key, run_id, model, None).map(RunPermit::into_guard)
+    activate_run(channel, key, run_id, model, None, starting).map(RunPermit::into_guard)
 }
 
 fn activate_run(
@@ -156,6 +157,7 @@ fn activate_run(
     run_id: &str,
     model: &str,
     ticket: Option<u64>,
+    starting: bool,
 ) -> Result<RunPermit, ThreadRunError> {
     let epoch = next_epoch()?;
     let (cancel, cancellation) = watch::channel(false);
@@ -172,6 +174,7 @@ fn activate_run(
             admitted: pending.len(),
             pending,
             closed: false,
+            starting,
         },
     });
     Ok(RunPermit {
@@ -270,7 +273,7 @@ pub(super) fn reserve_thread_work(
     let Some(model) = model else {
         return Err(ThreadRunError::ModelRequired);
     };
-    activate_run(channel, key, new_run_id, model, None)
+    activate_run(channel, key, new_run_id, model, None, false)
         .map(RunPermit::into_guard)
         .map(ThreadWorkAdmission::Immediate)
 }
@@ -353,6 +356,7 @@ fn grant_next(channel: &mut ThreadChannel, key: &ThreadKey) {
             &work.new_run_id,
             &work.model,
             Some(work.ticket),
+            false,
         ) {
             Ok(permit) => permit,
             Err(error) => {

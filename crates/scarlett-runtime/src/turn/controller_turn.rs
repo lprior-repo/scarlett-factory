@@ -144,7 +144,7 @@ pub async fn send_async_streaming<'a>(
         open: None,
         permitted_tools: None,
     }
-    .run(text, None)
+    .run(text, None, None)
     .await
 }
 
@@ -165,7 +165,7 @@ pub async fn send_role_async_streaming<'a>(
         open: None,
         permitted_tools: Some(allowed_tools),
     }
-    .run(text, None)
+    .run(text, None, None)
     .await
 }
 
@@ -186,7 +186,41 @@ pub async fn send_authenticated_async_streaming<'a>(
         open: None,
         permitted_tools: None,
     }
-    .run(text, Some(authenticated))
+    .run(text, Some(authenticated), None)
+    .await
+}
+
+pub struct InitialSignal<'a> {
+    pub id: &'a str,
+    pub created_at: &'a str,
+    pub payload: &'a Value,
+}
+
+impl InitialSignal<'_> {
+    pub fn row(&self, text: &str, thread: &str, resource: &str) -> Value {
+        UserSignal::with_signal(self.id, text, self.created_at, self.payload).row(thread, resource)
+    }
+}
+
+pub async fn send_signal_async_streaming<'a>(
+    config: &'a TurnConfig,
+    text: &str,
+    signal: InitialSignal<'_>,
+    permitted_tools: Option<&'a BTreeSet<String>>,
+    deps: AsyncTurnDeps<'a>,
+    emit: &mut dyn AsyncEventSink,
+) -> Result<TurnCompletion, FactoryError> {
+    AsyncTurn {
+        config,
+        deps,
+        emit,
+        rows: Vec::new(),
+        output_bytes: 0,
+        live: None,
+        open: None,
+        permitted_tools,
+    }
+    .run(text, None, Some(signal))
     .await
 }
 
@@ -211,6 +245,7 @@ impl AsyncTurn<'_, '_> {
         mut self,
         text: &str,
         authenticated: Option<AuthenticatedTurn<'_>>,
+        signal: Option<InitialSignal<'_>>,
     ) -> Result<TurnCompletion, FactoryError> {
         if self.config.logical_turn_id.is_empty()
             || self.config.logical_turn_id.len() > 256
@@ -218,13 +253,21 @@ impl AsyncTurn<'_, '_> {
         {
             return Err(FactoryError::new("controller logical turn id is invalid"));
         }
-        let user_id = self.deps.ids.next_id();
-        let now = self.deps.clock.now();
-        let user = UserSignal::new(&user_id, text, &now, authenticated);
+        let (id, created_at);
+        let user = match &signal {
+            Some(signal) => UserSignal::with_signal(signal.id, text, signal.created_at, signal.payload),
+            None => {
+                id = self.deps.ids.next_id();
+                created_at = self.deps.clock.now();
+                UserSignal::new(&id, text, &created_at, authenticated)
+            }
+        };
+        if signal.is_none() {
+            self.rows.push(user.row(&self.config.thread_id, &self.config.resource_id));
+        }
         self.emit(json!({"type":"agent_start"})).await?;
         self.emit(json!({"type":"message_start","message":user.start()})).await?;
-        self.emit(json!({"type":"message_end","id":user_id})).await?;
-        self.rows.push(user.row(&self.config.thread_id, &self.config.resource_id));
+        self.emit(json!({"type":"message_end","id":user.id()})).await?;
         let mut chat = vec![json!({"role":"system","content":self.config.instructions})];
         chat.extend(self.deps.history.prompt_messages()?);
         chat.push(json!({"role":"user","content":text}));
@@ -285,8 +328,12 @@ impl AsyncTurn<'_, '_> {
             TurnTerminalReason::ProviderError => "error",
             TurnTerminalReason::Detached => "detached",
         }})).await?;
+        let mut rows = std::mem::take(&mut rounds.turn.rows);
+        if signal.is_some() {
+            rows.insert(0, user.row(&rounds.turn.config.thread_id, &rounds.turn.config.resource_id));
+        }
         Ok(TurnCompletion {
-            rows: std::mem::take(&mut rounds.turn.rows),
+            rows,
             terminal,
         })
     }

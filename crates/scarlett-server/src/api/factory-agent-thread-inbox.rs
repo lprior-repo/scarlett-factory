@@ -1,7 +1,13 @@
 use super::*;
 
 const FOLLOW_UP_LIMIT: usize = 8;
-const IDLE_STEER_LIMIT: usize = 8;
+
+pub(in crate::units) enum ControllerAdmission {
+    Queued,
+    Idle(FollowUp),
+    Starting(FollowUp),
+    Closing(FollowUp, tokio::sync::watch::Receiver<bool>),
+}
 
 pub(in crate::units) struct FollowUp {
     pub(in crate::units) signal: Value,
@@ -13,6 +19,7 @@ pub(super) struct Inbox {
     pub(super) pending: Vec<FollowUp>,
     pub(super) admitted: usize,
     pub(super) closed: bool,
+    pub(super) starting: bool,
 }
 
 pub(in crate::units) fn active_thread_run(
@@ -34,28 +41,26 @@ pub(in crate::units) fn queue_controller_signal(
     resource: &str,
     thread: &str,
     follow_up: FollowUp,
-) -> Result<Option<String>, ThreadRunError> {
+) -> Result<ControllerAdmission, ThreadRunError> {
     let key = ThreadKey::new(instance, agent, Some(resource), thread);
     let mut channels = hub()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let channel = channels.entry(key).or_insert_with(ThreadChannel::new);
-    if let Some(active) = channel.active_run.as_mut() {
-        if active.inbox.closed || *active.cancel.borrow() {
-            return Err(ThreadRunError::NoActiveRun);
-        }
-        if active.inbox.admitted >= FOLLOW_UP_LIMIT {
-            return Err(ThreadRunError::QueueFull);
-        }
-        active.inbox.admitted += 1;
-        active.inbox.pending.push(follow_up);
-        return Ok(Some(active.run_id.clone()));
+    let Some(active) = channels.get_mut(&key).and_then(|channel| channel.active_run.as_mut()) else {
+        return Ok(ControllerAdmission::Idle(follow_up));
+    };
+    if active.inbox.closed || *active.cancel.borrow() {
+        return Ok(ControllerAdmission::Closing(follow_up, active.cancel.subscribe()));
     }
-    if channel.idle_pending.len() >= IDLE_STEER_LIMIT {
+    if active.inbox.starting {
+        return Ok(ControllerAdmission::Starting(follow_up));
+    }
+    if active.inbox.admitted >= FOLLOW_UP_LIMIT {
         return Err(ThreadRunError::QueueFull);
     }
-    channel.idle_pending.push_back(follow_up);
-    Ok(None)
+    active.inbox.admitted += 1;
+    active.inbox.pending.push(follow_up);
+    Ok(ControllerAdmission::Queued)
 }
 
 pub(in crate::units) fn deliver_active_signal(
@@ -74,7 +79,7 @@ pub(in crate::units) fn deliver_active_signal(
         .get_mut(&key)
         .and_then(|channel| channel.active_run.as_mut())
         .filter(|active| {
-            active.run_id == run_id && !active.inbox.closed && !*active.cancel.borrow()
+            active.run_id == run_id && !active.inbox.starting && !active.inbox.closed && !*active.cancel.borrow()
         })
         .ok_or(ThreadRunError::NoActiveRun)?;
     if active.inbox.admitted >= FOLLOW_UP_LIMIT {
@@ -86,6 +91,17 @@ pub(in crate::units) fn deliver_active_signal(
 }
 
 impl ThreadRunGuard {
+    pub(in crate::units) fn open_inbox(&self) {
+        let mut channels = hub()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(active) = channels.get_mut(&self.key).and_then(|channel| channel.active_run.as_mut())
+            && active.epoch == self.epoch
+        {
+            active.inbox.starting = false;
+        }
+    }
+
     pub(in crate::units) fn take_follow_ups(&self) -> Vec<FollowUp> {
         if self.key.standalone {
             return Vec::new();

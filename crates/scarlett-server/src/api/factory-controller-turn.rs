@@ -33,7 +33,7 @@ use scarlett_runtime::turn::controller_chat::{AsyncChatProvider, AsyncChatReply,
 use scarlett_runtime::turn::controller_turn::{
     AsyncEventSink, AsyncRowSink, AsyncToolRunner, AsyncTurnDeps, Clock,
     IdSource, RequestBudget, TurnConfig, TurnFuture as ControllerTurnFuture,
-    send_role_async_streaming, send_async_streaming,
+    InitialSignal, send_role_async_streaming, send_async_streaming, send_signal_async_streaming,
 };
 use scarlett_runtime::turn::provider_endpoint::WireEndpoint;
 use scarlett_runtime::turn::role_config::{AgentRole, RoleModelConfig};
@@ -46,7 +46,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::time::{Duration, timeout};
 
-use super::lifecycle::{CreateError, Registry, resume_session};
+use super::lifecycle::{CreateError, Registry, SignalBinding, prepare_signal_binding, resume_session};
 use super::stream::{self, Snapshot};
 use super::{ProjectReads, controller_not_found, native_json, session_not_started};
 use crate::units::factory_model_credential_reads::{
@@ -1597,8 +1597,23 @@ impl TurnRuntime {
         dispatch: Option<Dispatch<'_>>,
         run_id: &str,
         text: &str,
-    ) -> Result<impl Future<Output = TurnDisposition> + Send + 'static + use<>, TurnStartError>
+    ) -> Result<impl Future<Output = TurnDisposition> + Send + 'static + use<>, TurnStartError> {
+        self.start_input(registry, storage, session_id, expected_thread, dispatch, run_id, (text, None))
+            .await.map(|(turn, _)| turn)
+    }
+
+    async fn start_input(
+        &self,
+        registry: &Registry,
+        storage: &ProjectReads,
+        session_id: &str,
+        expected_thread: Option<&str>,
+        dispatch: Option<Dispatch<'_>>,
+        run_id: &str,
+        input: (&str, Option<(&SignalBinding, &mut Value)>),
+    ) -> Result<(impl Future<Output = TurnDisposition> + Send + 'static + use<>, Option<sqlx::Transaction<'static, sqlx::Postgres>>), TurnStartError>
     {
+        let (text, signal) = input;
         if expected_thread.is_some_and(queue_reserved) {
             return Err(TurnStartError::ThreadReserved);
         }
@@ -1630,12 +1645,13 @@ impl TurnRuntime {
         } else {
             None
         };
-        let (thread, resource, events, hub, reservation, route_session, route, cancel, cancellation_registration) = {
+        let (thread, resource, events, hub, reservation, cancel, cancellation_registration) = {
             let mut sessions = registry.shard(session_id).lock().await;
-            let session = resume_session(&mut sessions, storage, session_id)
-                .await
-                .map_err(|error| TurnStartError::Failed(error.to_string()))?
-                .ok_or(TurnStartError::MissingSession)?;
+            let session = match signal.as_ref() {
+                Some((binding, _)) => sessions.get_mut(session_id).filter(|s| binding.matches(s)),
+                None => resume_session(&mut sessions, storage, session_id)
+                    .await.map_err(|error| TurnStartError::Failed(error.to_string()))?,
+            }.ok_or(TurnStartError::MissingSession)?;
             if queue_reserved(&session.thread) {
                 return Err(TurnStartError::ThreadReserved);
             }
@@ -1649,10 +1665,12 @@ impl TurnRuntime {
                     "controller session binding changed before dispatch".to_owned(),
                 ));
             }
-            let events = session
-                .events(&storage.pool)
-                .await
-                .map_err(|error| TurnStartError::Failed(error.to_string()))?;
+            let events = if signal.is_some() {
+                session.stream.clone().ok_or(TurnStartError::MissingSession)?
+            } else {
+                session.events(&storage.pool).await
+                    .map_err(|error| TurnStartError::Failed(error.to_string()))?
+            };
             let hub = Arc::clone(&session.hub);
             let reservation = self
                 .live_runs
@@ -1672,21 +1690,15 @@ impl TurnRuntime {
                 events,
                 hub,
                 reservation,
-                session_id.to_owned(),
-                self.turn_model(
-                    storage,
-                    Address {
-                        resource: &session.resource,
-                        thread: &session.thread,
-                        session: session_id,
-                    },
-                    fleet_route.as_ref(),
-                )
-                .await?,
                 cancel,
                 cancellation_registration,
             )
         };
+        let route_session = session_id.to_owned();
+        let route = self.turn_model(
+            storage, Address { resource: &resource, thread: &thread, session: session_id },
+            fleet_route.as_ref(),
+        ).await?;
         let meter = dispatch
             .as_ref()
             .map(|job| Arc::clone(&job.meter))
@@ -1921,15 +1933,37 @@ impl TurnRuntime {
             max_steps: MAX_STEPS,
             yolo: false,
         };
-        let thread_run_guard = runs::begin_thread_run(
-            runs::storage_instance_id(storage),
-            "code",
-            Some(&resource),
-            &thread,
-            run_id,
-            &config.model,
-        )
-        .map_err(|error| TurnStartError::Conflict(format!("thread run rejected: {error:?}")))?;
+        #[cfg(test)]
+        if signal.is_some() {
+            let gate = registry.signal_start_gate.lock().await.take();
+            if let Some((reserved, release)) = gate {
+                let _ = reserved.send(());
+                let _ = release.await;
+            }
+        }
+        let initial = if let Some((_, payload)) = signal.as_ref() {
+            let id = UuidIds.next_id();
+            let created_at = WallClock.now();
+            let row = InitialSignal { id: &id, created_at: &created_at, payload }
+                .row(text, &thread, &resource);
+            let tx = PgTurnRowSink::stage_initial(
+                &self.pool, TurnScope { thread_id: &thread, resource_id: &resource }, &row,
+            ).await.map_err(|error| TurnStartError::Failed(error.to_string()))?;
+            Some((id, created_at, tx))
+        } else {
+            None
+        };
+        let instance = runs::storage_instance_id(storage);
+        let thread_run_guard = if let Some((binding, _)) = signal.as_ref() {
+            let sessions = registry.shard(session_id).try_lock()
+                .map_err(|_| TurnStartError::Conflict("controller binding is being updated".to_owned()))?;
+            if !sessions.get(session_id).is_some_and(|session| binding.matches(session)) {
+                return Err(TurnStartError::ThreadChanged);
+            }
+            runs::begin_controller_signal_run(instance, &resource, &thread, run_id, &config.model)
+        } else {
+            runs::begin_thread_run(instance, "code", Some(&resource), &thread, run_id, &config.model)
+        }.map_err(|error| TurnStartError::Conflict(format!("thread run rejected: {error:?}")))?;
         let mut shutdown = registry.shutdown_receiver();
         if *shutdown.borrow() {
             return Err(TurnStartError::Failed(
@@ -1948,13 +1982,19 @@ impl TurnRuntime {
         let expected_route = authorization.clone();
         let run_id = run_id.to_owned();
         let text = text.to_owned();
+        let (signal, initial) = match initial.zip(signal) {
+            Some(((id, created_at, tx), (_, signal))) =>
+                (Some((id, created_at, std::mem::take(signal))), Some(tx)),
+            None => (None, None),
+        };
+        self.live_runs.notify_admission_changed();
         let turn_cancel = Arc::clone(&cancel);
         let durable = feed.is_some();
         let turn_meter = Arc::clone(&meter);
         let cancellation_hub = Arc::clone(&hub);
         let cancellation_thread = thread.clone();
         let cancellation_run = run_id.clone();
-        Ok(async move {
+        Ok((async move {
             let _cancellation_registration = cancellation_registration;
             let terminal = Arc::new(TurnTerminal::default());
             let worker_terminal = Arc::clone(&terminal);
@@ -1970,6 +2010,10 @@ impl TurnRuntime {
             );
             let settlement_pool = pool.clone();
             let work = async move {
+                if signal.is_some() {
+                    thread_run_guard.open_inbox();
+                    runtime.live_runs.notify_admission_changed();
+                }
                 drop(reservation);
                 let mut run_guard = run_guard;
                 let mut failure = None;
@@ -2091,7 +2135,9 @@ impl TurnRuntime {
                 let outcome = Box::pin(run_turn(
                     &config,
                     allowed_tools.as_ref(),
-                    &text,
+                    (&text, signal.as_ref().map(|(id, created_at, payload)| InitialSignal {
+                        id, created_at, payload,
+                    })),
                     &guarded,
                     tools,
                     &pool,
@@ -2155,7 +2201,7 @@ impl TurnRuntime {
                 }
             });
             TurnDisposition::Unknown(result)
-        })
+        }, initial))
     }
 }
 
@@ -2262,7 +2308,7 @@ pub(in crate::units) async fn submit_message(
     headers: &HeaderMap,
 ) -> Response {
     let run_id = uuid::Uuid::new_v4().to_string();
-    match runtime
+    let task = runtime
         .start(
             registry,
             storage,
@@ -2272,46 +2318,183 @@ pub(in crate::units) async fn submit_message(
             &run_id,
             text,
         )
-        .await
-    {
-        Ok(task) => {
+        .await;
+    turn_response(task, session_id, run_id, headers)
+}
+
+pub(super) async fn submit_signal(
+    runtime: &TurnRuntime,
+    registry: &Registry,
+    storage: &ProjectReads,
+    session_id: &str,
+    mut message: runs::FollowUp,
+    response: (&str, &HeaderMap),
+) -> Response {
+    let (operation, headers) = response;
+    let run_id = uuid::Uuid::new_v4().to_string();
+    let mut shutdown = registry.shutdown_receiver();
+    let failure = || native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":operation}), headers);
+    let declined = || native_json(StatusCode::OK, json!({"ok":false}), headers);
+    let admission = tokio::select! {
+        biased;
+        Ok(_) = shutdown.wait_for(|stopped| *stopped) => return declined(),
+        result = timeout(Duration::from_secs(5), async {
+            let mut pinned = None;
+            loop {
+                let changed = runtime.live_runs.admission_changed();
+                let binding = match prepare_signal_binding(registry, storage, session_id, pinned.as_ref()).await {
+                    Ok(Some(binding)) => binding,
+                    Ok(None) | Err(CreateError::Denied | CreateError::Policy(_)) => return Err(TurnStartError::MissingSession),
+                    Err(error) => return Err(TurnStartError::Failed(error.to_string())),
+                };
+                let binding = pinned.get_or_insert(binding);
+                let admission = {
+                    let sessions = registry.shard(session_id).lock().await;
+                    if !sessions.get(session_id).is_some_and(|s| binding.matches(s)) {
+                        return Err(TurnStartError::MissingSession);
+                    }
+                    if queue_reserved(&binding.thread) {
+                        return Err(TurnStartError::ThreadReserved);
+                    }
+                    runs::queue_controller_signal(
+                        runs::storage_instance_id(storage), "code", &binding.resource, &binding.thread, message,
+                    )
+                };
+                match admission {
+                    Ok(runs::ControllerAdmission::Queued) => return Ok(None),
+                    Ok(runs::ControllerAdmission::Idle(signal)) => message = signal,
+                    Ok(runs::ControllerAdmission::Starting(signal)) => {
+                        message = signal;
+                        #[cfg(test)]
+                        registry.signal_waiting.notify_one();
+                        changed.await;
+                        continue;
+                    }
+                    Ok(runs::ControllerAdmission::Closing(signal, mut completion)) => {
+                        message = signal;
+                        #[cfg(test)]
+                        registry.signal_waiting.notify_one();
+                        while completion.changed().await.is_ok() {}
+                        continue;
+                    }
+                    Err(error) => return Err(TurnStartError::Signal(error)),
+                }
+                match runtime.start_input(
+                    registry, storage, session_id, Some(&binding.thread), None, &run_id,
+                    (&message.text, Some((binding, &mut message.signal))),
+                ).await {
+                    Ok(turn) => return Ok(Some(turn)),
+                    Err(TurnStartError::Conflict(_)) => {
+                        #[cfg(test)]
+                        registry.signal_waiting.notify_one();
+                        changed.await;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }) => result,
+    };
+    match admission {
+        Ok(Ok(None)) => native_json(StatusCode::OK, json!({"ok": true}), headers),
+        Ok(Ok(Some((task, Some(initial))))) => {
+            let (committed, result) = tokio::sync::oneshot::channel();
+            let live_runs = Arc::clone(&runtime.live_runs);
+            let session_id = session_id.to_owned();
             tokio::spawn(async move {
-                match task.await {
-                    TurnDisposition::Complete => {}
-                    TurnDisposition::Failed(error) | TurnDisposition::Unknown(error) => {
-                        tracing::error!(%error, session = %session_id, run = %run_id, "controller turn failed");
+                match initial.commit().await {
+                    Ok(()) => {
+                        let _ = committed.send(Ok(()));
+                        log_turn(task, session_id, run_id).await;
                     }
-                    TurnDisposition::Cancelled => {
-                        tracing::warn!(session = %session_id, run = %run_id, "controller turn cancelled");
-                    }
-                    TurnDisposition::Deferred { available_at_ms } => {
-                        tracing::warn!(%available_at_ms, session = %session_id, run = %run_id, "controller turn deferred");
+                    Err(error) => {
+                        drop(task);
+                        live_runs.notify_admission_changed();
+                        let _ = committed.send(Err(error));
                     }
                 }
             });
+            match result.await {
+                Ok(Ok(())) => native_json(StatusCode::OK, json!({"ok": true}), headers),
+                Ok(Err(error)) => {
+                    tracing::error!(%error, operation, "failed to commit initial controller signal");
+                    failure()
+                }
+                Err(error) => {
+                    tracing::error!(%error, operation, "initial controller task ended before reporting commit");
+                    failure()
+                }
+            }
+        }
+        Ok(Err(TurnStartError::MissingSession | TurnStartError::ThreadChanged)) =>
+            native_json(StatusCode::NOT_FOUND, json!({"error":"Session not found"}), headers),
+        Ok(Err(TurnStartError::Signal(error))) => super::steer::rejected_steer(error, headers),
+        Ok(Err(error)) => {
+            tracing::warn!(%error, operation, "controller signal rejected");
+            failure()
+        }
+        Err(_) => declined(),
+        Ok(Ok(Some((_, None)))) => failure(),
+    }
+}
+
+fn turn_response(
+    task: Result<impl Future<Output = TurnDisposition> + Send + 'static, TurnStartError>,
+    session_id: String,
+    run_id: String,
+    headers: &HeaderMap,
+) -> Response {
+    match task {
+        Ok(task) => {
+            tokio::spawn(log_turn(task, session_id, run_id));
             native_json(StatusCode::OK, json!({"ok": true}), headers)
         }
-        Err(TurnStartError::MissingSession) => native_json(
+        Err(error) => turn_error(error, &session_id, &run_id, headers),
+    }
+}
+
+async fn log_turn(task: impl Future<Output = TurnDisposition>, session_id: String, run_id: String) {
+    match task.await {
+        TurnDisposition::Complete => {}
+        TurnDisposition::Failed(error) | TurnDisposition::Unknown(error) => {
+            tracing::error!(%error, session = %session_id, run = %run_id, "controller turn failed");
+        }
+        TurnDisposition::Cancelled => {
+            tracing::warn!(session = %session_id, run = %run_id, "controller turn cancelled");
+        }
+        TurnDisposition::Deferred { available_at_ms } => {
+            tracing::warn!(%available_at_ms, session = %session_id, run = %run_id, "controller turn deferred");
+        }
+    }
+}
+
+fn turn_error(
+    error: TurnStartError,
+    session_id: &str,
+    run_id: &str,
+    headers: &HeaderMap,
+) -> Response {
+    match error {
+        TurnStartError::MissingSession => native_json(
             StatusCode::NOT_FOUND,
-            session_not_started(&session_id),
+            session_not_started(session_id),
             headers,
         ),
-        Err(TurnStartError::ThreadChanged) => native_json(
+        TurnStartError::ThreadChanged => native_json(
             StatusCode::CONFLICT,
             json!({"error": "This thread is no longer active for this session."}),
             headers,
         ),
-        Err(TurnStartError::ThreadReserved) => native_json(
+        TurnStartError::ThreadReserved => native_json(
             StatusCode::CONFLICT,
             json!({"error": RESERVED_QUEUE_THREAD_ERROR}),
             headers,
         ),
-        Err(TurnStartError::Conflict(blocking_run_id)) => native_json(
+        TurnStartError::Conflict(blocking_run_id) => native_json(
             StatusCode::CONFLICT,
             json!({"error": format!("thread already has blocking run {blocking_run_id}")}),
             headers,
         ),
-        Err(error) => {
+        error => {
             tracing::error!(%error, session = %session_id, run = %run_id, "controller turn preflight failed");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -2344,6 +2527,8 @@ pub(in crate::units) enum TurnStartError {
     CredentialUnavailable(String),
     #[error("thread already has blocking run {0}")]
     Conflict(String),
+    #[error("controller signal rejected: {0:?}")]
+    Signal(runs::ThreadRunError),
     #[error("controller role configuration is invalid")]
     InvalidRoleConfig,
     #[error("{0}")]
@@ -2684,7 +2869,7 @@ mod role_policy_tests {
 async fn run_turn(
     config: &TurnConfig,
     allowed_tools: Option<&std::collections::BTreeSet<String>>,
-    text: &str,
+    input: (&str, Option<InitialSignal<'_>>),
     provider: &dyn AsyncChatProvider,
     mut tools: TurnTools,
     pool: &PgPool,
@@ -2746,9 +2931,12 @@ async fn run_turn(
         history: &history,
         sink: &mut sink,
     };
-    let result = match allowed_tools {
-        Some(tools) => send_role_async_streaming(config, text, tools, deps, emit).await,
-        None => send_async_streaming(config, text, deps, emit).await,
+    let result = match (input, allowed_tools) {
+        ((text, Some(signal)), tools) => {
+            send_signal_async_streaming(config, text, signal, tools, deps, emit).await
+        }
+        ((text, None), Some(tools)) => send_role_async_streaming(config, text, tools, deps, emit).await,
+        ((text, None), None) => send_async_streaming(config, text, deps, emit).await,
     };
     thread_run_guard.finish(if result.is_ok() { "complete" } else { "aborted" });
     match result {

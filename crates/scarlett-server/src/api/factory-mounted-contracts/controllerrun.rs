@@ -275,7 +275,8 @@ async fn controller_stream_serves_a_real_session_snapshot_and_rejects_missing_se
 #[tokio::test]
 async fn controller_abort_steer_and_follow_up_use_the_mounted_session_routes() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let (provider, _server) = super::agentreads::automatic_provider(0).await?;
+    let (router, _) = super::agentreads::controller_router(&fx.url, provider);
     let session_id = "mounted-controllerrun-mutations";
     let thread_id = "mounted-controllerrun-mutations-thread";
     let (status, created) = send(

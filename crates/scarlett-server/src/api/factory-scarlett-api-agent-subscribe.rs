@@ -9,7 +9,9 @@ mod handoff;
 pub(super) use handoff::{RunTarget, ThreadRunError, ThreadWorkAdmission};
 #[path = "factory-agent-thread-inbox.rs"]
 mod inbox;
-pub(super) use inbox::{FollowUp, active_thread_run, deliver_active_signal, queue_controller_signal};
+pub(super) use inbox::{
+    ControllerAdmission, FollowUp, active_thread_run, deliver_active_signal, queue_controller_signal,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ThreadKey {
@@ -197,6 +199,7 @@ pub(super) fn begin_standalone_run(
         run_id,
         model,
         true,
+        false,
     )
 }
 
@@ -216,6 +219,19 @@ pub(super) fn begin_thread_run(
         run_id,
         model,
         false,
+        false,
+    )
+}
+
+pub(super) fn begin_controller_signal_run(
+    storage_instance: usize,
+    resource_id: &str,
+    thread_id: &str,
+    run_id: &str,
+    model: &str,
+) -> Result<ThreadRunGuard, ThreadRunError> {
+    handoff::begin_thread_run(
+        storage_instance, "code", Some(resource_id), thread_id, run_id, model, false, true,
     )
 }
 
