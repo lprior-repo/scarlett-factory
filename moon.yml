@@ -1,0 +1,29 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+
+# The release gate belongs to the root project only: tasks in .moon/tasks are
+# inherited by every nested project. runInCI stays off so that `moon ci`, the
+# merge worker's gate, runs the same checks as before.
+tasks:
+  release-gate:
+    command: 'bash scripts/release-gate.sh'
+    options: &release
+      cache: false
+      runInCI: false
+  release-check-tools:
+    command: 'bash scripts/release-gate.sh tools'
+    options: *release
+  release-test-crates:
+    command: 'bash scripts/release-gate.sh crates'
+    options: *release
+  release-test-workers:
+    command: 'bash scripts/release-gate.sh workers'
+    options: *release
+  release-check-web-wasm:
+    command: 'bash scripts/release-gate.sh web-wasm'
+    options: *release
+  release-test-database:
+    command: 'bash scripts/release-gate.sh database'
+    options: *release
+  release-test-postgres-safety:
+    command: 'bash scripts/release-gate.sh postgres-safety'
+    options: *release

@@ -218,6 +218,9 @@ fn local_command_matches_original_vectors() -> TestResult {
     use scarlett_runtime::workspace_sandbox::local_sandbox::LocalSandboxSpec;
 
     let host_path = std::env::var("PATH").ok();
+    // The vectors come from a host whose /bin/sh is bash. Debian and Ubuntu use
+    // dash, which words a missing command differently.
+    let dash = std::fs::canonicalize("/bin/sh")?.ends_with("dash");
     for case in items(&fixture("local_command.yaml")?)? {
         let name = str_of(case, "name")?;
         let command = str_of(case, "command")?;
@@ -267,7 +270,13 @@ fn local_command_matches_original_vectors() -> TestResult {
             expected["timedOut"].as_bool().ok_or("timedOut")?,
             "{name}"
         );
-        assert_eq!(result.stderr, str_of(expected, "stderr")?, "{name}");
+        let mut stderr = str_of(expected, "stderr")?.to_owned();
+        if dash {
+            stderr = stderr
+                .replace("/bin/sh: line 1: ", "/bin/sh: 1: ")
+                .replace(": command not found\n", ": not found\n");
+        }
+        assert_eq!(result.stderr, stderr, "{name}");
         assert_eq!(
             result.stdout_truncated,
             expected["stdoutTruncated"]
