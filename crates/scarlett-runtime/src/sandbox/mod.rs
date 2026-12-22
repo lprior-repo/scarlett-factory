@@ -62,7 +62,8 @@ pub enum JobStatus {
     TimedOut,
     Cancelled,
     OutputLimit,
-    /// The job reached its process and thread cap and was killed.
+    /// The job was stopped at its process and thread cap, or the kernel killed
+    /// part of it for lack of memory.
     ResourceLimit,
 }
 

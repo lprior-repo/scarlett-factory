@@ -357,6 +357,8 @@ fn limits() {
         let values: Vec<&str> = line[name.len()..].split_whitespace().collect();
         assert_eq!(&values[..2], [expected, expected], "{line}");
     }
+    let score = std::fs::read_to_string("/proc/self/oom_score_adj").unwrap();
+    assert_eq!(score.trim(), "1000", "the job must be the preferred OOM victim");
 }
 
 #[test]
@@ -415,6 +417,31 @@ fn allocate() {
     );
     assert!(
         outcome.stderr.contains("sandbox limits: 2147483648 bytes of memory per process"),
+        "{}",
+        outcome.stderr
+    );
+    assert_nothing_left(&outcome, temp.path())
+}
+
+#[tokio::test]
+async fn a_job_killed_by_sigkill_says_so() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let outcome = run_limited(
+        temp.path(),
+        ResourceLimits::new(2048 * MIB, 96, 16 * MIB)?,
+        r#"
+#[test]
+fn die() {
+    let pid = std::process::id().to_string();
+    std::process::Command::new("/usr/bin/kill").args(["-KILL", &pid]).status().unwrap();
+}
+"#,
+    )
+    .await?;
+    // Nobody ran out of memory, so this stays an ordinary failure with a reason.
+    assert_eq!(outcome.status, JobStatus::Failed { code: Some(101) }, "{}", outcome.stderr);
+    assert!(
+        outcome.stderr.contains("sandbox: a process of this job was killed by SIGKILL"),
         "{}",
         outcome.stderr
     );

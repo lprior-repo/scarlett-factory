@@ -13,6 +13,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use tokio::task::JoinHandle;
 
+use crate::fleet_pressure::own_oom_kills;
 use crate::sandbox::bwrap::BwrapPlan;
 use crate::sandbox::compiler_image::{
     CompilerImageStore, PinnedToolchain, snapshot_workspace, toolchain_root,
@@ -273,6 +274,7 @@ pub async fn run(
         .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    let oom_kills_before = own_oom_kills();
     let Some(mut child) = spawn_if_active(&mut command, &cancel)? else {
         return Ok(cancelled_outcome(started));
     };
@@ -375,13 +377,22 @@ pub async fn run(
             (status, exit_code, stdout, stderr)
         }
     };
-    let note = match status {
-        JobStatus::ResourceLimit => Some(format!(
-            "sandbox: the job was stopped at its limit of {} processes and threads",
-            spec.resources.tasks()
-        )),
-        JobStatus::Failed { .. } => limit_note(&spec.resources, &stdout, &stderr),
-        _ => None,
+    let (status, note) = match status {
+        JobStatus::ResourceLimit => (
+            status,
+            Some(format!(
+                "sandbox: the job was stopped at its limit of {} processes and threads",
+                spec.resources.tasks()
+            )),
+        ),
+        JobStatus::Failed { .. } if was_sigkilled(exit_code, &stdout, &stderr) => {
+            sigkill_verdict(status, oom_kills_before, own_oom_kills())
+        }
+        JobStatus::Failed { .. } => {
+            let note = limit_note(&spec.resources, &stdout, &stderr);
+            (status, note)
+        }
+        _ => (status, None),
     };
     if let Some(note) = note {
         stderr.extend_from_slice(format!("\n{note}\n").as_bytes());
@@ -898,6 +909,50 @@ async fn terminate_process_tree(root_pid: u32) -> Vec<u32> {
     groups
 }
 
+/// Nothing in the supervisor kills a job that is still reported as failed, so
+/// a SIGKILL there came from the kernel or from the job itself.
+fn was_sigkilled(exit_code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> bool {
+    const SIGKILL_EXIT: i32 = 128 + 9;
+    matches!(exit_code, None | Some(SIGKILL_EXIT))
+        || [stdout, stderr].into_iter().any(|output| {
+            let output = String::from_utf8_lossy(output);
+            // Cargo, the standard library and gcc each word it differently.
+            ["signal: 9, SIGKILL", "signal: 9 (SIGKILL)", "signal 9 [Killed]"]
+                .into_iter()
+                .any(|message| output.contains(message))
+        })
+}
+
+/// The kernel's own counter decides whether a SIGKILL was an out-of-memory
+/// kill. Jobs share the service's cgroup, so the counter covers all of them;
+/// it is only consulted for a job that also lost a process to SIGKILL.
+fn sigkill_verdict(
+    failed: JobStatus,
+    before: Option<u64>,
+    after: Option<u64>,
+) -> (JobStatus, Option<String>) {
+    match (before, after) {
+        (Some(before), Some(after)) if after > before => (
+            JobStatus::ResourceLimit,
+            Some(String::from(
+                "sandbox: the kernel killed a process of this job because the service ran out of memory",
+            )),
+        ),
+        (Some(_), Some(_)) => (
+            failed,
+            Some(String::from(
+                "sandbox: a process of this job was killed by SIGKILL; the kernel recorded no out-of-memory kill",
+            )),
+        ),
+        _ => (
+            failed,
+            Some(String::from(
+                "sandbox: a process of this job was killed by SIGKILL, possibly for lack of memory; the kernel's counter is not readable",
+            )),
+        ),
+    }
+}
+
 /// A process that hits a limit only sees a failed call, so name the limits
 /// beside the job's own error. This never changes the job's status.
 fn limit_note(limits: &ResourceLimits, stdout: &[u8], stderr: &[u8]) -> Option<String> {
@@ -905,6 +960,7 @@ fn limit_note(limits: &ResourceLimits, stdout: &[u8], stderr: &[u8]) -> Option<S
         let output = String::from_utf8_lossy(output);
         [
             "memory allocation of ",
+            "LLVM ERROR: out of memory",
             "Cannot allocate memory",
             "Resource temporarily unavailable",
             "No space left on device",
@@ -1506,6 +1562,7 @@ mod tests {
         let limits = crate::sandbox::ResourceLimits::default();
         for output in [
             "memory allocation of 4096 bytes failed",
+            "LLVM ERROR: out of memory",
             "fork: Cannot allocate memory",
             "Resource temporarily unavailable (os error 11)",
             "No space left on device (os error 28)",
@@ -1514,6 +1571,28 @@ mod tests {
             assert!(super::limit_note(&limits, output.as_bytes(), b"").is_some(), "{output}");
         }
         assert_eq!(super::limit_note(&limits, b"assertion failed", b"error[E0308]"), None);
+    }
+
+    #[test]
+    fn a_sigkill_is_a_resource_failure_only_when_the_kernel_counted_an_oom_kill() {
+        use crate::sandbox::JobStatus;
+        let failed = || JobStatus::Failed { code: Some(101) };
+        let cargo = b"process didn't exit successfully: `rustc` (signal: 9, SIGKILL: kill)";
+        assert!(super::was_sigkilled(Some(101), b"", cargo));
+        assert!(super::was_sigkilled(Some(101), b"exit status: signal: 9 (SIGKILL)", b""));
+        assert!(super::was_sigkilled(Some(101), b"", b"ld terminated with signal 9 [Killed]"));
+        assert!(super::was_sigkilled(Some(137), b"", b""));
+        assert!(super::was_sigkilled(None, b"", b""));
+        assert!(!super::was_sigkilled(Some(101), b"test result: FAILED", b"error[E0308]"));
+
+        let (status, note) = super::sigkill_verdict(failed(), Some(4), Some(5));
+        assert_eq!(status, JobStatus::ResourceLimit);
+        assert!(note.is_some_and(|note| note.contains("ran out of memory")));
+        for (before, after) in [(Some(4), Some(4)), (None, Some(5)), (Some(4), None)] {
+            let (status, note) = super::sigkill_verdict(failed(), before, after);
+            assert_eq!(status, failed(), "{before:?} {after:?}");
+            assert!(note.is_some_and(|note| note.contains("SIGKILL")));
+        }
     }
 
     #[tokio::test]

@@ -10,6 +10,7 @@ use crate::sandbox::{
 const BWRAP: &str = "/usr/bin/bwrap";
 const SH: &str = "/usr/bin/sh";
 const PRLIMIT: &str = "/usr/bin/prlimit";
+const CHOOM: &str = "/usr/bin/choom";
 const ALTERNATIVES: &str = "/etc/alternatives";
 const NAME_MAX_LEN: usize = 64;
 const ARGV_CAPACITY: usize = 64;
@@ -63,6 +64,7 @@ impl BwrapPlan {
         };
         ensure_present(BWRAP)?;
         ensure_present(PRLIMIT)?;
+        ensure_present(CHOOM)?;
         let mut argv = Vec::with_capacity(ARGV_CAPACITY);
         argv.push(OsString::from(BWRAP));
         argv.extend(policy_ops(scope, &cwd, binding, &spec.resources));
@@ -187,12 +189,18 @@ fn tmpfs_ops(limits: &ResourceLimits, path: &Path) -> Vec<OsString> {
 /// namespace, so there it covers this job alone; set outside, it would count
 /// every process the service user owns and stop bwrap from starting. The kernel
 /// exempts host root, so the supervisor also counts the job's tasks itself.
+///
+/// The job shares the service's cgroup, so it also volunteers as the first
+/// victim of an out-of-memory kill. Raising the score needs no privilege.
 fn limit_ops(limits: &ResourceLimits) -> Vec<OsString> {
     vec![
         OsString::from(PRLIMIT),
         OsString::from(format!("--as={}", limits.memory_bytes())),
         OsString::from(format!("--nproc={}", limits.tasks())),
         OsString::from("--core=0"),
+        OsString::from("--"),
+        OsString::from(CHOOM),
+        OsString::from("--adjust=1000"),
         OsString::from("--"),
     ]
 }
@@ -590,6 +598,9 @@ mod tests {
             "--nproc=1024".into(),
             "--core=0".into(),
             "--".into(),
+            "/usr/bin/choom".into(),
+            "--adjust=1000".into(),
+            "--".into(),
             "cargo".into(),
             "check".into(),
             "--locked".into(),
@@ -685,6 +696,9 @@ mod tests {
                 OsString::from("--as=17179869184"),
                 OsString::from("--nproc=1024"),
                 OsString::from("--core=0"),
+                OsString::from("--"),
+                OsString::from("/usr/bin/choom"),
+                OsString::from("--adjust=1000"),
                 OsString::from("--"),
                 OsString::from("cargo"),
                 OsString::from("test"),

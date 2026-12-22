@@ -259,7 +259,13 @@ fn parse_meminfo_kib(line: &str, key: &str) -> Option<u64> {
     value.checked_mul(1024)
 }
 
-fn cgroup_available_memory_bytes() -> Result<u64, String> {
+struct MemoryCgroup {
+    version: CgroupVersion,
+    mountpoint: PathBuf,
+    leaf: PathBuf,
+}
+
+fn own_memory_cgroup() -> Result<MemoryCgroup, String> {
     let contents = fs::read_to_string("/proc/self/cgroup")
         .map_err(|error| format!("cgroup membership: {error}"))?;
     let membership = parse_memory_cgroup(&contents)
@@ -271,9 +277,57 @@ fn cgroup_available_memory_bytes() -> Result<u64, String> {
     let relative = cgroup_effective_path(&mount.root, &membership.path)
         .ok_or_else(|| "cgroup membership outside memory mount root".to_owned())?;
     let leaf = mount.mountpoint.join(relative);
-    let walk_limit = cgroup_walk_limit(&mount.mountpoint, &leaf)
+    Ok(MemoryCgroup {
+        version: membership.version,
+        mountpoint: mount.mountpoint,
+        leaf,
+    })
+}
+
+/// Processes the kernel has killed for lack of memory in this service's
+/// cgroup, or `None` when the counter cannot be read.
+pub(crate) fn own_oom_kills() -> Option<u64> {
+    let cgroup = own_memory_cgroup().ok()?;
+    let events = match cgroup.version {
+        CgroupVersion::V2 => "memory.events",
+        CgroupVersion::V1 => "memory.oom_control",
+    };
+    keyed_value(&fs::read_to_string(cgroup.leaf.join(events)).ok()?, "oom_kill")
+}
+
+fn keyed_value(contents: &str, key: &str) -> Option<u64> {
+    contents.lines().find_map(|line| {
+        let (name, value) = line.split_once(' ')?;
+        (name == key).then(|| value.trim().parse().ok()).flatten()
+    })
+}
+
+/// File cache the kernel drops before it runs out of memory, so it is not used
+/// memory. Active pages are likely to be read again, so only half of them
+/// count. A missing statistic counts as nothing reclaimable.
+fn reclaimable_cache_bytes(stat: &str, version: CgroupVersion) -> u64 {
+    let (inactive, active) = match version {
+        CgroupVersion::V2 => ("inactive_file", "active_file"),
+        CgroupVersion::V1 => ("total_inactive_file", "total_active_file"),
+    };
+    let bytes = |key| keyed_value(stat, key).unwrap_or(0);
+    bytes(inactive).saturating_add(bytes(active) / 2)
+}
+
+fn cgroup_reclaimable_bytes(directory: &Path, version: CgroupVersion) -> u64 {
+    fs::read_to_string(directory.join("memory.stat"))
+        .map_or(0, |stat| reclaimable_cache_bytes(&stat, version))
+}
+
+fn cgroup_available_memory_bytes() -> Result<u64, String> {
+    let MemoryCgroup {
+        version,
+        mountpoint,
+        leaf,
+    } = own_memory_cgroup()?;
+    let walk_limit = cgroup_walk_limit(&mountpoint, &leaf)
         .ok_or_else(|| "invalid memory cgroup hierarchy".to_owned())?;
-    let (limit_name, current_name) = match membership.version {
+    let (limit_name, current_name) = match version {
         CgroupVersion::V2 => ("memory.max", "memory.current"),
         CgroupVersion::V1 => ("memory.limit_in_bytes", "memory.usage_in_bytes"),
     };
@@ -282,12 +336,12 @@ fn cgroup_available_memory_bytes() -> Result<u64, String> {
     let mut has_signal = false;
     for _ in 0..walk_limit {
         let is_leaf = directory == leaf;
-        let headroom = if membership.version == CgroupVersion::V2 {
+        let headroom = if version == CgroupVersion::V2 {
             read_cgroup_memory_pair_optional(
                 &directory,
                 limit_name,
                 current_name,
-                directory == mount.mountpoint,
+                directory == mountpoint,
             )?
         } else if is_leaf || v1_hierarchy_enabled(&directory)? {
             Some(read_cgroup_memory_pair(&directory, limit_name, current_name)?)
@@ -298,14 +352,14 @@ fn cgroup_available_memory_bytes() -> Result<u64, String> {
             available = minimum_cgroup_headroom(available, headroom);
             has_signal = true;
         }
-        if directory == mount.mountpoint {
+        if directory == mountpoint {
             return if has_signal {
                 Ok(available)
             } else {
                 Err("memory cgroup memory signal missing".to_owned())
             };
         }
-        if !directory.pop() || !directory.starts_with(&mount.mountpoint) {
+        if !directory.pop() || !directory.starts_with(&mountpoint) {
             return Err("invalid memory cgroup hierarchy".to_owned());
         }
     }
@@ -315,7 +369,8 @@ fn cgroup_available_memory_bytes() -> Result<u64, String> {
 fn read_cgroup_memory_pair(directory: &Path, limit_name: &str, current_name: &str) -> Result<u64, String> {
     let limit = read_cgroup_number(&directory.join(limit_name))?;
     let current = read_cgroup_number(&directory.join(current_name))?;
-    Ok(limit.saturating_sub(current))
+    let reclaimable = cgroup_reclaimable_bytes(directory, CgroupVersion::V1);
+    Ok(limit.saturating_sub(current.saturating_sub(reclaimable)))
 }
 
 fn read_cgroup_memory_pair_optional(
@@ -330,7 +385,8 @@ fn read_cgroup_memory_pair_optional(
         (Ok(limit), Ok(current)) => {
             let limit = parse_cgroup_number(&limit)?;
             let current = parse_cgroup_number(&current)?;
-            Ok(Some(limit.saturating_sub(current)))
+            let reclaimable = cgroup_reclaimable_bytes(directory, CgroupVersion::V2);
+            Ok(Some(limit.saturating_sub(current.saturating_sub(reclaimable))))
         }
         (Err(limit), Err(current))
             if allow_both_missing
@@ -697,6 +753,51 @@ mod tests {
         };
         assert_eq!(monitor.snapshot(start).status, PressureStatus::BelowDiskWatermark);
         assert_eq!(monitor.admit(start), Err(PressureError::BelowWatermark));
+    }
+
+    #[test]
+    fn reclaimable_file_cache_counts_as_available() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempdir()?;
+        let write = |name: &str, value: &str| fs::write(directory.path().join(name), value);
+        write("memory.max", "1000\n")?;
+        write("memory.current", "900\n")?;
+        let v2 = || {
+            read_cgroup_memory_pair_optional(
+                directory.path(),
+                "memory.max",
+                "memory.current",
+                false,
+            )
+        };
+        assert_eq!(v2()?, Some(100), "no statistics means nothing is reclaimable");
+        write(
+            "memory.stat",
+            "anon 200\nfile 700\nshmem 100\ninactive_anon 50\nactive_file 200\ninactive_file 400\n",
+        )?;
+        assert_eq!(v2()?, Some(600));
+        write("memory.stat", "inactive_file broken\nactive_file\n")?;
+        assert_eq!(v2()?, Some(100));
+        // More cache than usage must not report more than the limit.
+        write("memory.stat", "inactive_file 5000\n")?;
+        assert_eq!(v2()?, Some(1000));
+        // cgroup v1 usage is hierarchical, so its hierarchical counters apply.
+        write(
+            "memory.stat",
+            "inactive_file 1\nactive_file 1\ntotal_inactive_file 300\ntotal_active_file 100\n",
+        )?;
+        assert_eq!(
+            read_cgroup_memory_pair(directory.path(), "memory.max", "memory.current")?,
+            450
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn oom_kill_counter_is_read_from_its_exact_key() {
+        let events = "low 0\nhigh 7\nmax 9\noom 3\noom_kill 2\noom_group_kill 1\n";
+        assert_eq!(keyed_value(events, "oom_kill"), Some(2));
+        assert_eq!(keyed_value("oom_kill_disable 0\nunder_oom 0\n", "oom_kill"), None);
+        assert_eq!(keyed_value("oom_kill x\n", "oom_kill"), None);
     }
 
     #[test]
