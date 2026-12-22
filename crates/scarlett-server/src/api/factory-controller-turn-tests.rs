@@ -376,7 +376,7 @@ async fn unsupported_inherited_and_direct_custom_models_are_refused_before_provi
     sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata || $2::jsonb WHERE id=$1"#)
         .bind(session)
         .bind(json!({
-            "currentModelId":"unsupported-turn-provider/not-configured",
+            "currentModelId":"missing-turn-provider/not-configured",
             "factoryModelSelection":{"kind":"model"}
         }))
         .execute(&storage.pool)
@@ -385,7 +385,7 @@ async fn unsupported_inherited_and_direct_custom_models_are_refused_before_provi
         runtime
             .start(&registry, &storage, session, None, None, "unsupported-direct", "hello")
             .await,
-        Err(TurnStartError::ModelUnavailable)
+        Err(TurnStartError::CustomProviderUnavailable)
     ));
     assert!(runtime.live_runs.active_thread_ids().is_empty());
     let direct_current: String = sqlx::query_scalar(
@@ -394,7 +394,7 @@ async fn unsupported_inherited_and_direct_custom_models_are_refused_before_provi
     .bind(session)
     .fetch_one(&storage.pool)
     .await?;
-    assert_eq!(direct_current, "unsupported-turn-provider/not-configured");
+    assert_eq!(direct_current, "missing-turn-provider/not-configured");
     assert_eq!(provider_effects.load(Ordering::SeqCst), 0);
     provider_task.abort();
     let _ = provider_task.await;

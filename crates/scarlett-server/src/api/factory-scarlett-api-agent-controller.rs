@@ -1053,6 +1053,13 @@ pub(super) async fn handle(
                     &parts.headers,
                 );
             }
+            Err(turn::TurnReadinessError::CustomProviderUnavailable) => {
+                return native_json(
+                    StatusCode::FORBIDDEN,
+                    json!({"error":"custom_provider_unavailable", "message":"No custom provider with this name is configured for this scope."}),
+                    &parts.headers,
+                );
+            }
             Err(turn::TurnReadinessError::ModelUnavailable) => {
                 return native_json(
                     StatusCode::FORBIDDEN,

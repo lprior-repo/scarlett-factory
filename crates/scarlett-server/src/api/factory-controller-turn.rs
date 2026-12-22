@@ -1522,23 +1522,6 @@ impl TurnRuntime {
             )?;
             (client, None, endpoint)
         } else {
-            let callable = super::super::factory_custom_providers::turn_endpoint_callable(
-                storage, provider, model, owner,
-            )
-            .await
-            .map_err(|error| match error {
-                super::super::factory_custom_providers::TurnProviderError::Storage(error) => {
-                    TurnStartError::Storage(error)
-                }
-                super::super::factory_custom_providers::TurnProviderError::HostedUnsupported
-                | super::super::factory_custom_providers::TurnProviderError::UnavailableScope
-                | super::super::factory_custom_providers::TurnProviderError::Invalid => {
-                    TurnStartError::ModelUnavailable
-                }
-            })?;
-            if !callable {
-                return Err(TurnStartError::ModelUnavailable);
-            }
             let custom =
                 super::super::factory_custom_providers::turn_provider(storage, provider, owner)
                     .await
@@ -1548,7 +1531,7 @@ impl TurnRuntime {
                     TurnStartError::ModelUnavailable
                 }
                 super::super::factory_custom_providers::TurnProviderError::UnavailableScope => {
-                    TurnStartError::ModelUnavailable
+                    TurnStartError::CustomProviderUnavailable
                 }
                 super::super::factory_custom_providers::TurnProviderError::Storage(error) => {
                     TurnStartError::Storage(error)
@@ -2353,6 +2336,8 @@ pub(in crate::units) enum TurnStartError {
     ThreadReserved,
     #[error("selected session model is unavailable")]
     ModelUnavailable,
+    #[error("No custom provider with this name is configured for this scope.")]
+    CustomProviderUnavailable,
     #[error("{0}")]
     ChatRouteUnavailable(&'static str),
     #[error("{0}")]
@@ -2382,6 +2367,7 @@ impl TurnStartError {
             self,
             TurnStartError::Storage(_)
                 | TurnStartError::ModelUnavailable
+                | TurnStartError::CustomProviderUnavailable
                 | TurnStartError::ChatRouteUnavailable(_)
                 | TurnStartError::CredentialUnavailable(_)
         )
@@ -2393,6 +2379,7 @@ pub(in crate::units) enum TurnReadinessError {
     SessionUnavailable,
     MissingFleetRoute,
     ModelUnavailable,
+    CustomProviderUnavailable,
     ChatRouteUnavailable(&'static str),
     CredentialUnavailable,
     ThreadReserved,
@@ -2413,6 +2400,7 @@ fn require_same_authorization(
 fn readiness_error(error: TurnStartError) -> TurnReadinessError {
     match error {
         TurnStartError::ModelUnavailable => TurnReadinessError::ModelUnavailable,
+        TurnStartError::CustomProviderUnavailable => TurnReadinessError::CustomProviderUnavailable,
         TurnStartError::ChatRouteUnavailable(reason) => {
             TurnReadinessError::ChatRouteUnavailable(reason)
         }

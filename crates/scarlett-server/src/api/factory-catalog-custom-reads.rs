@@ -70,11 +70,9 @@ impl ProviderInfo {
     }
 
     pub(super) fn is_callable(&self) -> bool {
-        !super::factory_custom_providers::turn_endpoint_problem(
-            &self.url,
-            super::factory_custom_providers::hosted_on_platform(),
-        )
+        self.url_problem.is_none()
     }
+
 }
 
 #[derive(Serialize)]

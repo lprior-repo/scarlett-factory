@@ -251,22 +251,10 @@ pub(super) async fn session_model_chat_route(
     })?;
     let evidence = if scarlett_core::catalog::registry_entry(provider).is_some() {
         super::factory_model_chat_route::ChatRouteEvidence::BuiltinModel
+    } else if super::factory_custom_providers::reserved_id(provider) {
+        return Ok(Err(super::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON));
     } else {
-        let owner = (policy.scope()
-            == scarlett_core::contracts::model_selection::CredentialScope::User)
-            .then(|| policy.owner());
-        let callable = match super::factory_custom_providers::turn_endpoint_callable(
-            storage, provider, model, owner,
-        )
-        .await
-        {
-            Ok(callable) => callable,
-            Err(super::factory_custom_providers::TurnProviderError::Storage(error)) => {
-                return Err(error);
-            }
-            Err(_) => false,
-        };
-        super::factory_model_chat_route::ChatRouteEvidence::ScopedCustom { callable }
+        super::factory_model_chat_route::ChatRouteEvidence::ScopedCustom { callable: true }
     };
     Ok(match super::factory_model_chat_route::resolve_chat_route(provider, model, evidence) {
         Ok(_) => Ok(()),

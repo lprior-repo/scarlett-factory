@@ -262,7 +262,7 @@ fn custom_provider_facts(
         .into_iter()
         .filter_map(|provider| {
             let scope = custom_provider_scope(provider.scope, scopes)?;
-            let callable = provider.is_callable();
+            let callable = !super::factory_custom_providers::hosted_on_platform();
             let models = provider
                 .models
                 .into_iter()

@@ -33,7 +33,7 @@ const BODY_LIMIT: usize = 4_718_592;
 
 const BUILT_IN_PROVIDERS: &str = include_str!("../../assets/models-dev-provider-ids.txt");
 
-fn reserved_id(id: &str) -> bool {
+pub(super) fn reserved_id(id: &str) -> bool {
     matches!(
         id,
         "amazon-bedrock"
@@ -66,10 +66,14 @@ pub(super) enum TurnProviderError {
 }
 
 pub(super) fn turn_endpoint_problem(url: &str, hosted: bool) -> bool {
+    turn_selection_problem(url, hosted) || check_client::validate_url(url).is_err()
+}
+
+pub(super) fn turn_selection_problem(url: &str, hosted: bool) -> bool {
     hosted
-        || url_problem(url, false).is_some()
+        || url_problem(url, hosted).is_some()
         || draft::ConnectionDraft::stored(url).is_err()
-        || check_client::validate_url(url).is_err()
+        || !url::Url::parse(url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
 }
 
 fn ensure_custom_turn_supported(hosted: bool) -> Result<(), TurnProviderError> {
@@ -117,34 +121,6 @@ impl scarlett_runtime::providers::StreamingTextRedactor for diagnostics::Streami
     fn cancel(&mut self) {
         diagnostics::StreamingSecrets::cancel(self);
     }
-}
-
-pub(super) async fn turn_endpoint_callable(
-    storage: &ProjectReads,
-    provider_id: &str,
-    model_id: &str,
-    owner: Option<&str>,
-) -> Result<bool, TurnProviderError> {
-    ensure_custom_turn_supported(hosted_on_platform())?;
-    let personal = owner.is_some();
-    let row = persist::lookup_owner(
-        &storage.pool,
-        personal,
-        owner.unwrap_or_default(),
-        provider_id,
-    )
-    .await
-    .map_err(|error| match error {
-        persist::SaveError::Storage(error) => TurnProviderError::Storage(error),
-        _ => TurnProviderError::Invalid,
-    })?;
-    Ok(row.is_some_and(|row| {
-        !turn_endpoint_problem(&row.url, false)
-            && row
-                .models
-                .as_array()
-                .is_some_and(|models| models.iter().any(|model| model.as_str() == Some(model_id)))
-    }))
 }
 
 pub(super) async fn turn_provider(

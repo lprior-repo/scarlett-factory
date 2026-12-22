@@ -152,8 +152,6 @@ fn pack_head_usable(catalog: &ModelCatalog, pack: &ModelPack) -> bool {
     })
 }
 
-    /// The server resolves a factory default to its default pack's first model, so the
-    /// choice is enabled only when that model is usable for controller chat.
 fn default_choice(catalog: &ModelCatalog) -> Choice {
     let default_pack = catalog
         .default_model_pack_id
