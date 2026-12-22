@@ -20,7 +20,7 @@ package-native --prefix "$prefix" --bin "$binary"
 The server discovers the packaged Dioxus files under
 `current/share/scarlett/studio` relative to the installed executable.
 Run it from a clean directory with a dedicated database and encryption key.
-A project-local UI or an explicit `MASTRACODE_UI_DIST` can override the
+A project-local UI or an explicit `SCARLETT_UI_DIST` can override the
 installed assets. Repeating the packaging command switches the current
 release and retains the previous one. This package contains the server and
 UI only. The user service installer also builds both workers. Both paths
@@ -30,10 +30,10 @@ The following receipt checklist describes a separate offline review bundle.
 
 ## Inputs and build receipt
 
-Build the Rust `dev` server from `rust/app/Cargo.toml` and the Dioxus web
-application from `rust/web/Cargo.toml` using the same clean source revision.
-Record the commit, target, Rust and Dioxus CLI versions, both Cargo lockfile
-SHA-256 digests, and the exact build commands. Use locked builds. Verify the
+Build the Rust `dev` server from `crates/scarlett-server/Cargo.toml` and the Dioxus web
+application from `crates/scarlett-web/Cargo.toml` using the same clean source revision.
+Record the commit, target, Rust and Dioxus CLI versions, root Cargo.lock
+SHA-256 digest, and the exact build commands. Use locked builds. Verify the
 server dependency closure offline at the recorded native target and the
 web closure offline at `wasm32-unknown-unknown` before treating the build as
 repeatable. The browser build step is documented in
