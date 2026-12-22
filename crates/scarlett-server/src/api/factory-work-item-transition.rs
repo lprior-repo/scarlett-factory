@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::Notify;
 
-use super::factory_audit_write::{self, Event};
 use super::factory_intake_board_compile::{CompiledBoard, compile, human_edges, identifier};
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
@@ -18,7 +17,7 @@ use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::factory_work_item_transition_store::supported_runner;
 use super::factory_work_item_transition_store::{
-    Allowance, ManualMove, Move, Outcome, commit_manual, replay_fingerprint, request_fingerprint,
+    Allowance, ManualMove, Move, Outcome, interruptible_manual, replay_fingerprint, request_fingerprint,
 };
 use super::{Feed, ProjectReads, native_json};
 
@@ -107,14 +106,37 @@ pub(super) async fn handle(
         );
     };
     let text = String::from_utf8_lossy(&bytes);
-    let body = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text));
-    let Some(input) = body.as_ref().ok().and_then(parse) else {
+    let Ok(body) = serde_json::from_str::<Value>(text.strip_prefix('\u{feff}').unwrap_or(&text)) else {
         return error(
             StatusCode::BAD_REQUEST,
             "invalid_transition_request",
             headers,
         );
     };
+    let headers = parts.headers;
+    let failure_headers = headers.clone();
+    match tokio::spawn(async move {
+        let Some(input) = parse(&body) else {
+            return error(StatusCode::BAD_REQUEST, "invalid_transition_request", &headers);
+        };
+        move_card(storage, feed, wake, turns, project, card, input, &headers).await
+    }).await {
+        Ok(response) => response,
+        Err(failure) => internal(failure, &failure_headers),
+    }
+}
+
+async fn move_card(
+    storage: ProjectReads,
+    feed: Arc<Feed>,
+    wake: Arc<Notify>,
+    turns: Arc<TurnRuntime>,
+    project: String,
+    card: String,
+    input: Input<'_>,
+    headers: &HeaderMap,
+) -> Response {
+    let pool = &storage.pool;
     let identity = format!("human:{LOCAL}:{}", input.request_id);
     let fingerprint = request_fingerprint(
         LOCAL,
@@ -238,8 +260,9 @@ pub(super) async fn handle(
         cause: input.cause,
         reenter: input.reenter,
         runner,
+        headers: Some(headers),
     };
-    match commit_manual(pool, &request, mode, |from| {
+    match interruptible_manual(pool, &request, mode, &turns, std::time::Duration::from_secs(120), |from| {
         phase_kind(from).map(|_| {
             if allowed(&compiled, from, input.stage) {
                 Allowance::Allowed
@@ -250,7 +273,7 @@ pub(super) async fn handle(
     })
     .await
     {
-        Ok(Outcome::OutsideContract) => error(
+        Ok(Outcome::OutsideContract | Outcome::Interrupt(_)) => error(
             StatusCode::NOT_IMPLEMENTED,
             "native_route_unavailable",
             headers,
@@ -262,8 +285,6 @@ pub(super) async fn handle(
         }
         Ok(Outcome::Evaluated {
             result,
-            from,
-            title,
             changed,
             queued,
             retired_bindings,
@@ -282,16 +303,6 @@ pub(super) async fn handle(
             if changed || queued {
                 feed.touch(&project);
             }
-            audit(
-                pool,
-                &project,
-                &input,
-                from.as_deref(),
-                title.as_deref(),
-                &result,
-                headers,
-            )
-            .await;
             respond(result, headers)
         }
         Err(failure) => internal(failure, headers),
@@ -332,57 +343,6 @@ fn refusal(compiled: &CompiledBoard, board: &Value, from: &str, to: &str) -> Str
         None => "",
     };
     format!("The {name} board does not allow moving from {from} to {to}. {stages}")
-}
-
-async fn audit(
-    pool: &PgPool,
-    project: &str,
-    input: &Input<'_>,
-    from: Option<&str>,
-    title: Option<&str>,
-    result: &Value,
-    headers: &HeaderMap,
-) {
-    let Some(transition) = result["transitionId"].as_str() else {
-        return;
-    };
-    let accepted = result["status"] == "accepted";
-    if accepted && from.is_some_and(|from| result["stage"] == from) && !input.reenter {
-        return;
-    }
-    let mut metadata = json!({"transitionId":transition, "ingressType":"human", "cause":input.cause,
-        "configVersion":"factory-self-hosted-v1", "to":input.stage});
-    if let Some(from) = from {
-        metadata["from"] = json!(from);
-    }
-    if input.reenter {
-        metadata["reenter"] = json!(true);
-    }
-    let action = if accepted {
-        metadata["revision"] = result["revision"].clone();
-        "factory.work_item.stage_moved"
-    } else {
-        metadata["code"] = result["code"].clone();
-        metadata["reason"] = result["reason"].clone();
-        "factory.work_item.transition_rejected"
-    };
-    let mut target = json!({"type":"work_item", "id":result["itemId"]});
-    if let Some(title) = title {
-        target["name"] = json!(title);
-    }
-    let event = Event {
-        org: LOCAL,
-        actor: LOCAL,
-        project,
-        action,
-        targets: json!([target]),
-        metadata,
-    };
-    if let Err(failure) =
-        factory_audit_write::record_human_once(pool, event, transition, headers).await
-    {
-        eprintln!("Native work-item transition audit failed: {failure}");
-    }
 }
 
 fn respond(result: Value, headers: &HeaderMap) -> Response {

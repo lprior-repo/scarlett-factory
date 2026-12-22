@@ -203,6 +203,7 @@ pub(super) async fn prepare(
          FROM factory_run_bindings r JOIN factory_board_items b
            ON b.org_id = r.org_id AND b.factory_project_id = r.factory_project_id AND b.id::text = r.work_item_id
          WHERE r.org_id = 'local' AND r.status = 'active' AND r.id::text = $1
+           AND r.stop_requested_at IS NULL
            AND r.thread_id = $2 AND r.session_id = $3 AND r.resource_id = $4"
     )
     .bind(&binding.id)
@@ -335,7 +336,7 @@ impl OutcomeTool {
                 SELECT r.work_item_id FROM factory_run_bindings r JOIN factory_boards d
                   ON d.org_id=r.org_id AND d.factory_project_id=r.factory_project_id
                 WHERE r.org_id='local' AND r.factory_project_id=$1 AND r.work_item_id=$2
-                  AND r.id::text=$3 AND r.status='active' AND r.role=$4
+                  AND r.id::text=$3 AND r.status='active' AND r.role=$4 AND r.stop_requested_at IS NULL
                   AND r.thread_id=$5 AND r.session_id=$6 AND r.resource_id=$7
                   AND d.id::text=$8 AND d.revision=$9 FOR UPDATE OF r FOR SHARE OF d
              )
@@ -439,6 +440,7 @@ pub(super) async fn finish(
         cause: "phase_outcome",
         reenter: false,
         runner,
+        headers: None,
     };
     let result = commit_with_binding(&storage.pool, &request, Some(&binding.id), |from| {
         Some(

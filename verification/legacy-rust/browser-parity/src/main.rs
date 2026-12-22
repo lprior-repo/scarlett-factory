@@ -1751,7 +1751,7 @@ fn verify_factory_details(http: &Client, s: &Session<'_>, base: &str, project: &
         return Err(format!("factory details did not persist after Save: {record}").into());
     }
     s.navigate(&format!(
-        "{base}/factories/{project}/settings/factory-details"
+        "{base}/dioxus/factories/{project}/settings/factory-details"
     ))?;
     let loaded = s.find(&description)?;
     if s.cmd(
@@ -1774,7 +1774,9 @@ fn verify_factory_details(http: &Client, s: &Session<'_>, base: &str, project: &
 
 fn verify_native_settings(http: &Client, s: &Session<'_>, base: &str) -> Res<()> {
     let project = "a1000000-0000-4000-8000-000000000002";
-    s.navigate(&format!("{base}/factories/{project}/settings/preferences"))?;
+    // The dx client router is mounted under base_path /dioxus; the studio fallback serves
+    // the shell for unprefixed paths but the router only matches prefixed ones on origin/main.
+    s.navigate(&format!("{base}/dioxus/factories/{project}/settings/preferences"))?;
     verify_wasm(http, s, base)?;
     s.find("//h1[@id='settings-preferences']")?;
     s.click("//select[@id='settings-theme']/option[@value='dark']")?;
@@ -1801,6 +1803,7 @@ fn verify_native_settings(http: &Client, s: &Session<'_>, base: &str) -> Res<()>
     }
     model_settings::verify_personal_packs(http, s, base, project)?;
     model_settings::verify_model_packs(http, s, base, project)?;
+    verify_memory_settings(s)?;
     verify_factory_details(http, s, base, project)?;
     let errors = s.browser_errors()?;
     if !errors.is_empty() {
@@ -1816,6 +1819,30 @@ fn verify_native_settings(http: &Client, s: &Session<'_>, base: &str) -> Res<()>
     println!(
         "PASS: release Wasm, theme reload, separate Factory and personal model packs, and persisted Factory details"
     );
+    Ok(())
+}
+
+fn verify_memory_settings(s: &Session<'_>) -> Res<()> {
+    s.click("//a[normalize-space(.)='Memory']")?;
+    s.find("//h1[@id='settings-memory']")?;
+    let not_found = s.exec("return document.body.innerText.includes('Settings section not found');")?;
+    if not_found.as_bool() == Some(true) {
+        return Err("memory settings section did not resolve".into());
+    }
+    // The section must resolve (the red baseline died on "Settings section not found").
+    s.wait_text("Observational memory settings for this factory.")?;
+    // It then renders honestly per state: catalog-unavailable when /web/config/models 503s,
+    // otherwise model cards whose attachment controls stay disabled until the native route mounts.
+    let catalog_unavailable =
+        s.exec("return document.body.innerText.includes('Model catalog unavailable');")?;
+    if catalog_unavailable.as_bool() == Some(true) {
+        s.find("//p[contains(normalize-space(.),'Model catalog unavailable')]")?;
+        return Ok(());
+    }
+    s.find("//div[@class='memory-card']//span[normalize-space(.)='Observe attachments']")?;
+    s.find("//button[normalize-space(.)='Auto' and @disabled]")?;
+    // The note carries the reason inline ("Editing unavailable: {code}"), so match on contains.
+    s.find("//p[contains(normalize-space(.),'Editing unavailable')]")?;
     Ok(())
 }
 

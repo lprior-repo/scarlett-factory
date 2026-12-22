@@ -71,6 +71,12 @@ async fn terminal_split_resumes_after_a_later_batch_conflict_before_mounted_queu
     let resumed = storage_at(&db.url());
     db.apply("UPDATE work_items SET external_source = NULL
         WHERE id = '35000000-0000-4000-8000-000000000203'").await?;
+    let units::factory_run_queue::Read::Found(unmigrated) =
+        units::factory_run_queue::read(&resumed.pool, "local", PROJECT, None).await?
+    else {
+        return Err("expected the queue before the split completes".into());
+    };
+    assert_queue(&unmigrated);
     assert_eq!(complete(&resumed).await??, 2);
     assert!(!resumed.split_window.pending());
     let finished = state(&resumed.pool).await?;

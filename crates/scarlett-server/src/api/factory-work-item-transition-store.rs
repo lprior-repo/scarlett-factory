@@ -1,9 +1,12 @@
+use axum::http::HeaderMap;
 use chrono::{DateTime, SecondsFormat, Utc};
 use scarlett_runtime::pg::factory_dispatch_leases::begin_claim_transaction;
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
 
+use super::factory_audit_write::{Event, record_transition};
 use super::factory_feed_events::bump_board_version;
+use super::factory_scarlett_api_agent_controller::TurnRuntime;
 
 const INGRESS_CONSTRAINT: &str = "factory_rule_ingress_tenant_identity_unique";
 const RECEIPT: &str = "SELECT result FROM factory_rule_ingress
@@ -48,6 +51,7 @@ pub(super) struct Move<'a> {
     pub(super) cause: &'a str,
     pub(super) reenter: bool,
     pub(super) runner: Option<&'a Value>,
+    pub(super) headers: Option<&'a HeaderMap>,
 }
 
 #[derive(FromRow)]
@@ -66,13 +70,12 @@ pub(super) enum Outcome {
     Replay(Value),
     Evaluated {
         result: Value,
-        from: Option<String>,
-        title: Option<String>,
         changed: bool,
         queued: bool,
         retired_bindings: Vec<RetiredBinding>,
     },
     ConflictingReplay,
+    Interrupt(Vec<MoveRun>),
 }
 
 pub(super) enum Allowance {
@@ -180,7 +183,7 @@ pub(super) async fn commit_with_binding(
     binding_id: Option<&str>,
     allows: impl Fn(&str) -> Option<Allowance>,
 ) -> Result<Outcome, sqlx::Error> {
-    commit_move(pool, request, binding_id, None, allows).await
+    commit_move(pool, request, binding_id, None, Interrupt::Disabled, &allows).await
 }
 
 #[derive(Clone, Copy)]
@@ -197,13 +200,73 @@ pub(super) struct RetiredBinding {
     pub(super) has_open_run: bool,
 }
 
+#[derive(FromRow)]
+pub(super) struct MoveRun {
+    binding: String,
+    session: String,
+    thread: String,
+    run: String,
+    may_stop: bool,
+    stopping: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Interrupt<'a> {
+    Disabled,
+    Try(&'a TurnRuntime),
+    Resume(&'a [MoveRun]),
+    TimedOut,
+}
+
+pub(super) async fn interruptible_manual(
+    pool: &PgPool,
+    request: &Move<'_>,
+    mode: ManualMove,
+    turns: &TurnRuntime,
+    wait: std::time::Duration,
+    allows: impl Fn(&str) -> Option<Allowance>,
+) -> Result<Outcome, sqlx::Error> {
+    let outcome = commit_move(pool, request, None, Some(mode), Interrupt::Try(turns), &allows).await?;
+    let Outcome::Interrupt(runs) = outcome else { return Ok(outcome) };
+    for run in &runs {
+        turns.abort_move_run(&run.session, &run.thread, &run.run);
+    }
+    let ended = tokio::time::timeout(wait, async {
+        loop {
+            if !open_move_runs(pool, &runs).await?
+                && !runs.iter().any(|run| turns.owns_move_run(&run.session, &run.thread, &run.run))
+            {
+                return Ok::<_, sqlx::Error>(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }).await;
+    let interrupt = match ended {
+        Ok(result) => {
+            result?;
+            Interrupt::Resume(&runs)
+        }
+        Err(_) => Interrupt::TimedOut,
+    };
+    commit_move(pool, request, None, Some(mode), interrupt, &allows).await
+}
+
+async fn open_move_runs(pool: &PgPool, runs: &[MoveRun]) -> Result<bool, sqlx::Error> {
+    let ids: Vec<_> = runs.iter().map(|run| run.run.as_str()).collect();
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_open_runs
+                        WHERE kickoff_id = ANY($1) AND ended_at IS NULL AND closed_at IS NULL)",
+    ).bind(ids).fetch_one(pool).await
+}
+
+#[cfg(test)]
 pub(super) async fn commit_manual(
     pool: &PgPool,
     request: &Move<'_>,
     mode: ManualMove,
     allows: impl Fn(&str) -> Option<Allowance>,
 ) -> Result<Outcome, sqlx::Error> {
-    commit_move(pool, request, None, Some(mode), allows).await
+    commit_move(pool, request, None, Some(mode), Interrupt::Disabled, &allows).await
 }
 
 async fn commit_move(
@@ -211,9 +274,10 @@ async fn commit_move(
     request: &Move<'_>,
     binding_id: Option<&str>,
     manual: Option<ManualMove>,
-    allows: impl Fn(&str) -> Option<Allowance>,
+    interrupt: Interrupt<'_>,
+    allows: &impl Fn(&str) -> Option<Allowance>,
 ) -> Result<Outcome, sqlx::Error> {
-    match commit_once(pool, request, binding_id, manual, &allows).await {
+    match commit_once(pool, request, binding_id, manual, interrupt, allows).await {
         Err(failure @ sqlx::Error::Database(_))
             if failure
                 .as_database_error()
@@ -233,6 +297,7 @@ async fn commit_once(
     request: &Move<'_>,
     binding_id: Option<&str>,
     manual: Option<ManualMove>,
+    interrupt: Interrupt<'_>,
     allows: &impl Fn(&str) -> Option<Allowance>,
 ) -> Result<Outcome, sqlx::Error> {
     let phase_outcome = request.cause == "phase_outcome";
@@ -276,7 +341,7 @@ async fn commit_once(
         return refuse_absent(tx, request).await;
     };
     let Some(from) = stage(&stages) else {
-        return refuse(tx, request, title, None, CANONICAL_PHASE_REASON).await;
+        return refuse_with_code(tx, request, &title, None, snapshot_revision, "invalid_transition", CANONICAL_PHASE_REASON).await;
     };
     if binding_id.is_none() && i64::from(snapshot_revision) != request.expected {
         return replay_or_stale(tx, request, title, from, snapshot_revision).await;
@@ -284,10 +349,18 @@ async fn commit_once(
     match verdict(from, allows) {
         Ok(()) => {}
         Err(None) => return Ok(Outcome::OutsideContract),
-        Err(Some(reason)) => return refuse(tx, request, title, Some(from), &reason).await,
+        Err(Some(reason)) => return refuse_with_code(
+            tx, request, &title, Some(from), snapshot_revision, "invalid_transition", &reason,
+        ).await,
     }
     if !lock_board(&mut tx, request).await? {
         return Ok(Outcome::OutsideContract);
+    }
+    let working = matches!(manual, Some(ManualMove::Working));
+    if matches!(manual, Some(ManualMove::Working | ManualMove::Terminal))
+        && (from != request.stage || request.reenter)
+    {
+        lock_card_bindings(&mut tx, request).await?;
     }
     let card = sqlx::query_as::<_, Card>(card_query!(
         "b.id::text AS id, b.stages, b.stage_history, b.revision,
@@ -331,18 +404,49 @@ async fn commit_once(
         return Ok(Outcome::OutsideContract);
     };
     let entering = moved || request.reenter;
-    if matches!(manual, Some(ManualMove::Working))
-        && entering
-        && has_busy_binding(&mut tx, request).await?
-    {
+    if matches!(interrupt, Interrupt::TimedOut) {
+        return refuse_with_code(
+            tx, request, &title, Some(from), revision, "card_busy",
+            "The running work was asked to stop, but it did not end in time. The card did not move. Try again after the run ends.",
+        ).await;
+    }
+    let drained;
+    let resumed = match interrupt {
+        Interrupt::Resume(runs) => runs,
+        Interrupt::Try(turns) if working && entering => {
+            drained = stopped_runs(&mut tx, request, turns).await?;
+            drained.as_slice()
+        }
+        _ => &[],
+    };
+    if working && entering && has_busy_binding(&mut tx, request, resumed, true).await? {
+        if let Interrupt::Try(turns) = interrupt {
+            let runs = interruptible_runs(&mut tx, request).await?;
+            if !runs.is_empty()
+                && runs.iter().all(|run| {
+                    run.may_stop && (run.stopping
+                        || turns.owns_move_run(&run.session, &run.thread, &run.run))
+                })
+                && !has_busy_binding(&mut tx, request, &runs, false).await?
+            {
+                mark_stopping(&mut tx, request, &runs, now).await?;
+                retire_interrupted(&mut tx, request, &runs).await?;
+                tx.commit().await?;
+                return Ok(Outcome::Interrupt(runs));
+            }
+        }
         return refuse_with_code(
             tx,
             request,
-            title,
+            &title,
             Some(from),
+            revision,
             "card_busy",
             "Another run can't start while this card is busy.",
         ).await;
+    }
+    if !resumed.is_empty() {
+        retire_interrupted(&mut tx, request, resumed).await?;
     }
     let changed = moved || armed;
     if moved {
@@ -379,22 +483,144 @@ async fn commit_once(
     settle(tx, request, from, title, result, now, changed, retired_bindings).await
 }
 
+async fn lock_card_bindings(tx: &mut PgConnection, request: &Move<'_>) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT id FROM factory_run_bindings WHERE org_id=$1 AND factory_project_id=$2
+           AND work_item_id=$3 AND status='active' ORDER BY id FOR UPDATE",
+    ).bind(request.org).bind(request.project).bind(request.card).execute(tx).await?;
+    Ok(())
+}
+
+async fn interruptible_runs(tx: &mut PgConnection, request: &Move<'_>) -> Result<Vec<MoveRun>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT b.id::text AS binding, b.session_id AS session, b.thread_id AS thread,
+                r.kickoff_id AS run,
+                (s.session_id IS NULL OR (s.org_id=$1 AND (s.visibility<>'private' OR s.user_id=$4)))
+                   AS may_stop, b.stop_requested_at IS NOT NULL AS stopping
+         FROM factory_run_bindings b JOIN factory_open_runs r ON r.binding_id=b.id::text
+           AND r.org_id=b.org_id AND r.factory_project_id=b.factory_project_id
+           AND r.session_id=b.session_id AND r.thread_id=b.thread_id
+         LEFT JOIN source_control_sessions s ON s.session_id=b.session_id
+         WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.work_item_id=$3 AND b.status='active'
+           AND r.ended_at IS NULL AND r.closed_at IS NULL",
+    ).bind(request.org).bind(request.project).bind(request.card).bind(request.actor).fetch_all(tx).await
+}
+
+async fn stopped_runs(
+    tx: &mut PgConnection, request: &Move<'_>, turns: &TurnRuntime,
+) -> Result<Vec<MoveRun>, sqlx::Error> {
+    let mut runs: Vec<MoveRun> = sqlx::query_as(
+        "SELECT b.id::text AS binding, b.session_id AS session, b.thread_id AS thread,
+                r.kickoff_id AS run, true AS may_stop, true AS stopping
+         FROM factory_run_bindings b
+         JOIN LATERAL (
+             SELECT kickoff_id FROM factory_open_runs r WHERE r.binding_id=b.id::text
+               AND r.org_id=b.org_id AND r.factory_project_id=b.factory_project_id
+               AND r.session_id=b.session_id AND r.thread_id=b.thread_id
+               AND (r.ended_at IS NOT NULL OR r.closed_at IS NOT NULL)
+             ORDER BY r.created_at DESC, r.kickoff_id DESC LIMIT 1
+         ) r ON true
+         LEFT JOIN source_control_sessions s ON s.session_id=b.session_id
+         WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.work_item_id=$3
+           AND b.status='active' AND b.stop_requested_at IS NOT NULL
+           AND (s.session_id IS NULL OR (s.org_id=$1 AND (s.visibility<>'private' OR s.user_id=$4)))",
+    ).bind(request.org).bind(request.project).bind(request.card).bind(request.actor).fetch_all(tx).await?;
+    runs.retain(|run| !turns.owns_move_run(&run.session, &run.thread, &run.run));
+    Ok(runs)
+}
+
+async fn mark_stopping(
+    tx: &mut PgConnection, request: &Move<'_>, runs: &[MoveRun], now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let bindings: Vec<_> = runs.iter().map(|run| run.binding.as_str()).collect();
+    sqlx::query(
+        "UPDATE factory_run_bindings SET stop_requested_at=$5
+         WHERE org_id=$1 AND factory_project_id=$2 AND work_item_id=$3
+           AND id::text=ANY($4) AND status='active' AND stop_requested_at IS NULL",
+    ).bind(request.org).bind(request.project).bind(request.card).bind(bindings).bind(now).execute(tx).await?;
+    Ok(())
+}
+
+async fn retire_interrupted(
+    tx: &mut PgConnection, request: &Move<'_>, runs: &[MoveRun],
+) -> Result<(), sqlx::Error> {
+    let bindings: Vec<_> = runs.iter().map(|run| run.binding.as_str()).collect();
+    retire_stopped_bindings(tx, request.org, request.project, request.card, &bindings).await?;
+    Ok(())
+}
+
+pub(super) async fn retire_stopped_bindings(
+    tx: &mut PgConnection, org: &str, project: &str, card: &str, bindings: &[&str],
+) -> Result<bool, sqlx::Error> {
+    let (revoked, detached): (bool, bool) = sqlx::query_as(
+        "WITH revoked AS (
+             UPDATE factory_run_bindings b SET status='revoked', revoked_at=statement_timestamp()
+             WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.work_item_id=$3 AND b.id::text=ANY($4)
+               AND b.status='active' AND b.stop_requested_at IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM factory_open_runs r WHERE r.binding_id=b.id::text
+                   AND r.org_id=b.org_id AND r.factory_project_id=b.factory_project_id
+                   AND r.ended_at IS NULL AND r.closed_at IS NULL)
+             RETURNING b.id::text AS binding, b.role, b.session_id
+         ), kickoffs AS (
+             UPDATE factory_pending_starts p SET status='failed', updated_at=statement_timestamp(),
+                 lease_owner=NULL, lease_expires_at=NULL, failure_code='binding_unavailable',
+                 last_error='Kickoff stopped by card move'
+             FROM revoked b WHERE p.org_id=$1 AND p.factory_project_id=$2 AND p.binding_id=b.binding
+               AND p.status IN ('pending','retry','leased')
+         ), detached AS (
+             UPDATE factory_board_items c SET sessions=c.sessions - ARRAY(
+                 SELECT role FROM revoked WHERE c.sessions->role->>'sessionId'=session_id
+             )
+             WHERE c.org_id=$1 AND c.factory_project_id=$2 AND c.id::text=$3
+               AND EXISTS (SELECT 1 FROM revoked WHERE c.sessions->role->>'sessionId'=session_id)
+             RETURNING 1
+         )
+         SELECT EXISTS (SELECT 1 FROM revoked), EXISTS (SELECT 1 FROM detached)",
+    ).bind(org).bind(project).bind(card).bind(bindings).fetch_one(&mut *tx).await?;
+    if detached {
+        bump_board_version(tx, org, project).await?;
+    }
+    Ok(revoked)
+}
+
 async fn has_busy_binding(
     tx: &mut Transaction<'_, Postgres>,
     request: &Move<'_>,
+    resumed: &[MoveRun],
+    include_runs: bool,
 ) -> Result<bool, sqlx::Error> {
+    let stopped: Vec<_> = resumed.iter().map(|run| run.binding.as_str()).collect();
+    let runs: Vec<_> = resumed.iter().map(|run| run.run.as_str()).collect();
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM factory_run_bindings b
+        "SELECT EXISTS (SELECT 1 FROM factory_open_runs r
+         WHERE r.org_id=$1 AND r.factory_project_id=$2 AND r.work_item_id=$3
+           AND r.ended_at IS NULL AND r.closed_at IS NULL
+           AND ($5 OR NOT (r.kickoff_id=ANY($6))))
+         OR EXISTS (SELECT 1 FROM factory_run_bindings b
          WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.work_item_id = $3
-           AND b.status = 'active'
-           AND (EXISTS (SELECT 1 FROM factory_open_runs r
-                        WHERE r.binding_id = b.id::text AND r.ended_at IS NULL AND r.closed_at IS NULL)
-                OR EXISTS (SELECT 1 FROM factory_pending_starts p
-                           WHERE p.binding_id = b.id::text AND p.status IN ('pending', 'retry', 'leased'))))",
+           AND b.status = 'active' AND NOT (b.id::text = ANY($4))
+           AND EXISTS (SELECT 1 FROM factory_pending_starts p
+                       WHERE p.binding_id = b.id::text AND p.status IN ('pending', 'retry', 'leased')))
+         OR EXISTS (
+             SELECT 1 FROM factory_deferred_decisions d
+             WHERE d.org_id=$1 AND d.factory_project_id=$2 AND d.work_item_id=$3
+               AND d.status IN ('pending','retry','leased')
+               AND (d.decision->>'type'='invokeSkill'
+                    OR (d.decision->>'type'='sendMessage' AND d.decision->'prepareBinding'='true'::jsonb))
+               AND NOT EXISTS (
+                   SELECT 1 FROM factory_pending_starts p
+                   WHERE p.org_id=d.org_id AND p.factory_project_id=d.factory_project_id
+                     AND p.kickoff_key='decision:' || d.id::text || ':' || d.delivery_generation::text
+                     AND (p.binding_id=ANY($4) OR p.status IN ('sent','failed'))
+               )
+         )",
     )
     .bind(request.org)
     .bind(request.project)
     .bind(request.card)
+    .bind(stopped)
+    .bind(include_runs)
+    .bind(runs)
     .fetch_one(&mut **tx)
     .await
 }
@@ -469,7 +695,7 @@ async fn lock_active_binding(
     let active: Option<String> = sqlx::query_scalar(
         "SELECT id::text FROM factory_run_bindings WHERE id::text = $1 \
          AND org_id = $2 AND factory_project_id = $3 AND work_item_id = $4 \
-         AND status = 'active' FOR UPDATE",
+         AND status = 'active' AND stop_requested_at IS NULL FOR UPDATE",
     )
     .bind(binding_id)
     .bind(request.org)
@@ -557,7 +783,9 @@ fn accepted(
         "This work was moved from the {from} stage to the {} stage.",
         request.stage
     );
-    let decisions = if let Some(runner) = request.runner {
+    let decisions = if human && from == request.stage && !request.reenter {
+        json!([])
+    } else if let Some(runner) = request.runner {
         let mut decisions = phase_decisions(
             runner,
             request.stage,
@@ -570,11 +798,11 @@ fn accepted(
                 metadata: None,
             },
         );
-        if human && request.cause != "run_start" && decisions.get(0).is_some() {
+        if human && decisions.get(0).is_some() {
             decisions[0]["precedingMessage"] = json!(message);
         }
         decisions
-    } else if human && from != request.stage && request.cause != "run_start" {
+    } else if human && from != request.stage {
         json!([{"type":"sendMessage", "idempotencyKey":format!("factory-stage:{transition}"),
             "message":message,
             "priority":"urgent", "idleBehavior":"wake"}])
@@ -623,11 +851,12 @@ async fn settle(
     if changed {
         bump_board_version(&mut *tx, request.org, request.project).await?;
     }
+    if from != request.stage || request.reenter {
+        audit_move(&mut tx, request, Some(from), Some(&title), result["revision"].as_i64(), &result).await?;
+    }
     tx.commit().await?;
     Ok(Outcome::Evaluated {
         result,
-        from: Some(from.to_owned()),
-        title: Some(title),
         changed,
         queued,
         retired_bindings,
@@ -651,40 +880,36 @@ async fn replay_or_stale(
     .await?;
     let result = stale(&transition, request.card, revision, from);
     record_receipt(&mut tx, request, &result, now, false).await?;
+    audit_move(&mut tx, request, Some(from), Some(&title), Some(revision.into()), &result).await?;
     tx.commit().await?;
     Ok(Outcome::Evaluated {
         result,
-        from: Some(from.to_owned()),
-        title: Some(title),
         changed: false,
         queued: false,
         retired_bindings: Vec::new(),
     })
 }
 
-async fn refuse(
-    tx: Transaction<'_, Postgres>,
-    request: &Move<'_>,
-    title: String,
-    from: Option<&str>,
-    reason: &str,
-) -> Result<Outcome, sqlx::Error> {
-    refuse_with_code(tx, request, title, from, "invalid_transition", reason).await
-}
-
 async fn refuse_with_code(
-    tx: Transaction<'_, Postgres>,
+    mut tx: Transaction<'_, Postgres>,
     request: &Move<'_>,
-    title: String,
+    title: &str,
     from: Option<&str>,
+    revision: i32,
     code: &str,
     reason: &str,
 ) -> Result<Outcome, sqlx::Error> {
-    let result = record_refusal(tx, request, code, reason).await?;
+    let (transition, now): (String, DateTime<Utc>) = sqlx::query_as(
+        "SELECT gen_random_uuid()::text, date_trunc('milliseconds', clock_timestamp())",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let result = rejected(&transition, request.card, code, reason);
+    record_evaluation(&mut tx, request, &result, now).await?;
+    audit_move(&mut tx, request, from, Some(title), Some(revision.into()), &result).await?;
+    tx.commit().await?;
     Ok(Outcome::Evaluated {
         result,
-        from: from.map(str::to_owned),
-        title: Some(title),
         changed: false,
         queued: false,
         retired_bindings: Vec::new(),
@@ -715,25 +940,54 @@ async fn record_missing_card(
     .await?;
     let result = rejected(&transition, request.card, "invalid_transition", "Work item not found.");
     record_receipt(&mut tx, request, &result, now, true).await?;
+    audit_move(&mut tx, request, None, None, None, &result).await?;
     tx.commit().await?;
     Ok(result)
 }
 
-async fn record_refusal(
-    mut tx: Transaction<'_, Postgres>,
+async fn audit_move(
+    tx: &mut PgConnection,
     request: &Move<'_>,
-    code: &str,
-    reason: &str,
-) -> Result<Value, sqlx::Error> {
-    let (transition, now): (String, DateTime<Utc>) = sqlx::query_as(
-        "SELECT gen_random_uuid()::text, date_trunc('milliseconds', clock_timestamp())",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    let result = rejected(&transition, request.card, code, reason);
-    record_evaluation(&mut tx, request, &result, now).await?;
-    tx.commit().await?;
-    Ok(result)
+    from: Option<&str>,
+    title: Option<&str>,
+    revision: Option<i64>,
+    result: &Value,
+) -> Result<(), sqlx::Error> {
+    let transition = result["transitionId"].as_str()
+        .ok_or_else(|| sqlx::Error::Protocol("transition receipt has no ID".into()))?;
+    let actor_type = if request.actor.starts_with("agent:") { "agent" } else { "human" };
+    let mut metadata = json!({
+        "transitionId":transition, "ingressType":actor_type, "cause":request.cause,
+        "configVersion":"factory-self-hosted-v1", "to":request.stage,
+    });
+    if let Some(from) = from {
+        metadata["from"] = json!(from);
+    }
+    if let Some(revision) = revision {
+        metadata["revision"] = json!(revision);
+    }
+    if request.reenter {
+        metadata["reenter"] = json!(true);
+    }
+    let action = if result["status"] == "accepted" {
+        "factory.work_item.stage_moved"
+    } else {
+        metadata["code"] = result["code"].clone();
+        metadata["reason"] = result["reason"].clone();
+        "factory.work_item.transition_rejected"
+    };
+    let mut target = json!({"type":"work_item", "id":request.card});
+    if let Some(title) = title {
+        target["name"] = json!(title);
+    }
+    let event = Event {
+        org: request.org, actor: request.actor, project: request.project, action,
+        targets: json!([target]), metadata,
+    };
+    record_transition(tx, event, transition, request.headers, actor_type).await.map_err(|failure| match failure {
+        super::factory_audit_write::Error::Store(error) => error,
+        super::factory_audit_write::Error::Serialize(error) => sqlx::Error::Protocol(error.to_string()),
+    })
 }
 
 async fn record_receipt(
@@ -876,6 +1130,7 @@ mod tests {
             cause: "move",
             reenter: false,
             runner: None,
+            headers: None,
         }
     }
 
@@ -1108,7 +1363,6 @@ mod tests {
         let result = match outcome {
             Outcome::Evaluated {
                 result,
-                from: None,
                 changed: false,
                 queued: false,
                 ..

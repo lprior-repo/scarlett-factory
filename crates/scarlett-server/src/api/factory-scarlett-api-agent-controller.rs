@@ -1331,6 +1331,7 @@ pub(crate) mod test_support {
         .expect("synthetic key");
         let readiness = crate::units::IntegrationReadiness::new(pool.clone(), sandbox_key.clone());
         ProjectReads {
+            split_window: crate::units::SplitWindow::default(),
             pool,
             split_window: Default::default(),
             fleet_config: None,

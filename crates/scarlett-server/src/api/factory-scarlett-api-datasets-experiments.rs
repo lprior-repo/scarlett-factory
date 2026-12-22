@@ -592,7 +592,7 @@ pub(super) async fn list_experiment_results(
     let per_page = query_value(query, "perPage")
         .and_then(|value| value.parse::<i64>().ok())
         .map_or(10, |value| value);
-    let per_page = per_page.max(1);
+    let per_page = per_page.max(0);
     let offset = page.saturating_mul(per_page);
     let pairs = form_urlencoded::parse(query.as_bytes());
     let status = pairs

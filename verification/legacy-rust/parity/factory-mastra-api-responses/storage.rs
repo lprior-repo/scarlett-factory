@@ -88,8 +88,8 @@ async fn check_agent_version(
     caller: &str,
     lock: bool,
 ) -> Result<(), Error> {
-    const VERSION: &str = r#"SELECT a."authorId", a.visibility FROM public.mastra_agents a
-        JOIN public.mastra_agent_versions v ON v.id=a."activeVersionId" AND v."agentId"=a.id
+    const VERSION: &str = r#"SELECT a."authorId", a.visibility FROM public.scarlett_agents a
+        JOIN public.scarlett_agent_versions v ON v.id=a."activeVersionId" AND v."agentId"=a.id
         WHERE a.id=$1 AND a.status='published' AND v.id=$2"#;
     let sql = agent_query(VERSION, lock);
     let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(&sql)
@@ -151,8 +151,8 @@ async fn lookup(
 async fn visible_agent(
     connection: &mut sqlx::PgConnection, agent: &str, caller: &str, lock: bool,
 ) -> Result<bool, sqlx::Error> {
-    const VISIBLE: &str = r#"SELECT true FROM public.mastra_agents a
-        JOIN public.mastra_agent_versions v ON v.id=a."activeVersionId" AND v."agentId"=a.id
+    const VISIBLE: &str = r#"SELECT true FROM public.scarlett_agents a
+        JOIN public.scarlett_agent_versions v ON v.id=a."activeVersionId" AND v."agentId"=a.id
         WHERE a.id=$1 AND a.status='published' AND
             (a."authorId" IS NULL OR a."authorId"=$2 OR a.visibility='public')"#;
     let sql = agent_query(VISIBLE, lock);

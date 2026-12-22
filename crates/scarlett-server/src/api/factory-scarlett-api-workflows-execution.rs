@@ -30,6 +30,7 @@ pub(in crate::units) mod dynamic;
 pub(super) mod events;
 pub(in super::super) const NATIVE_ORIGIN: &str = "__scarlettNativeProcessor";
 const MAX_EXECUTION_BODY_BYTES: usize = 1_048_576;
+const BULK_RESTART_CANDIDATE_LIMIT: i64 = 256;
 
 #[derive(Debug, thiserror::Error)]
 pub(in super::super) enum StartError {
@@ -484,6 +485,41 @@ async fn replay_execution(
     release_workflow_checkpoint_in_tx(&mut tx, fence).await?;
     tx.commit().await?;
     Ok(prepared.wire)
+}
+
+pub(super) async fn bulk_restart_sweep(
+    pool: &PgPool,
+    workflow_id: &str,
+    workflow: &Value,
+) {
+    let run_ids = match sqlx::query_scalar::<_, String>(
+        "SELECT run_id FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND status IN ('running','waiting') ORDER BY run_id LIMIT $2",
+    )
+    .bind(workflow_id)
+    .bind(BULK_RESTART_CANDIDATE_LIMIT)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(run_ids) => run_ids,
+        Err(cause) => {
+            tracing::warn!(%cause, workflow_id, "Could not list active workflow runs for bulk restart");
+            return;
+        }
+    };
+    let headers = HeaderMap::new();
+    let mut restarted = 0_usize;
+    let mut skipped = 0_usize;
+    for run_id in run_ids {
+        let run = MountedRun { pool, workflow_id, workflow, run_id: &run_id };
+        match replay_execution(run, "restart", None, &headers).await {
+            Ok(_) => restarted += 1,
+            Err(cause) => {
+                tracing::warn!(%cause, workflow_id, %run_id, "Skipped workflow run during bulk restart");
+                skipped += 1;
+            }
+        }
+    }
+    tracing::info!(workflow_id, restarted, skipped, "Bulk restart sweep finished");
 }
 
 async fn persist_replay(

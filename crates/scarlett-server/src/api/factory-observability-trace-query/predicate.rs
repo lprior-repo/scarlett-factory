@@ -13,8 +13,7 @@ pub(super) const FIELD_NOT_ALLOWED: &str = "The predicate field is not allowed h
 const COMPARISON_OPERANDS: &str =
     "Comparison predicates require a field on the left and a literal on the right";
 const MEMBERSHIP_PATH: &str = "Membership predicates require an allowlisted field path";
-const MEMBERSHIP_SET: &str =
-    "Membership values must be homogeneous and match the selected field type";
+const MEMBERSHIP_SET: &str = "Membership values must be homogeneous and match the selected field type";
 const TOKEN_HOST: &str = "Token search requires a supporting host";
 const TOKEN_NEGATION: &str = "Token search is not supported beneath not or none";
 const LITERAL_TYPE: &str = "The literal does not match the selected field type";
@@ -83,10 +82,25 @@ fn trace_field_kind(field: &str) -> Option<FieldKind> {
         "startedAt" | "endedAt" => FieldKind::Timestamp,
         "durationMs" | "timeToFirstChunkMs" | "timeToFirstTokenMs" => FieldKind::Number,
         "tags" => FieldKind::Array,
-        "traceId" | "threadId" | "resourceId" | "runId" | "sessionId" | "userId"
-        | "organizationId" | "requestId" | "serviceName" | "experimentId" | "entityId"
-        | "entityName" | "entityType" | "name" | "spanType" | "environment" | "status"
-        | "outcome" | "stopReason" => FieldKind::String,
+        "traceId"
+        | "threadId"
+        | "resourceId"
+        | "runId"
+        | "sessionId"
+        | "userId"
+        | "organizationId"
+        | "requestId"
+        | "serviceName"
+        | "experimentId"
+        | "entityId"
+        | "entityName"
+        | "entityType"
+        | "name"
+        | "spanType"
+        | "environment"
+        | "status"
+        | "outcome"
+        | "stopReason" => FieldKind::String,
         _ => return None,
     })
 }
@@ -143,16 +157,18 @@ fn feedback_field_kind(field: &str) -> Option<FieldKind> {
 }
 
 fn relation_child(object: &serde_json::Map<String, Value>) -> Option<(&str, &str, &Value)> {
-    let (collection, wrapper) = object.iter().next()?;
-    let wrapper = wrapper.as_object()?;
-    if object.len() != 1
-        || wrapper.len() != 1
-        || !matches!(collection.as_str(), "spans" | "scores" | "feedback")
-    {
-        return None;
+    for collection in ["spans", "scores", "feedback"] {
+        let Some(clause) = object.get(collection).and_then(Value::as_object) else {
+            continue;
+        };
+        if let Some(child) = clause.get("some") {
+            return Some((collection, "some", child));
+        }
+        if let Some(child) = clause.get("none") {
+            return Some((collection, "none", child));
+        }
     }
-    let (quantifier, child) = wrapper.iter().next()?;
-    matches!(quantifier.as_str(), "some" | "none").then_some((collection, quantifier, child))
+    None
 }
 
 fn structural_issue(path: Vec<Value>, message: &str) -> Issue {
@@ -204,79 +220,61 @@ struct ValidateState {
 }
 
 pub(in crate::units) fn valid_leaf(op: &str, object: &serde_json::Map<String, Value>) -> bool {
-    let member = |name| object.get(name).and_then(Value::as_str);
-    let reference = |name| {
-        object
-            .get(name)
-            .and_then(Value::as_object)
-            .filter(|r| r.len() == 1)
-    };
-    let path_ref = |name| {
-        reference(name)
-            .and_then(|r| r.get("path"))
-            .and_then(Value::as_str)
-    };
-    let literal = |name| reference(name).and_then(|r| r.get("literal"));
-    let operand =
-        |name| path_ref(name).is_some_and(valid_path) || literal(name).is_some_and(valid_literal);
     match op {
-        "eq" | "ne" | "lt" | "lte" | "gt" | "gte" => {
-            object.len() == 3 && operand("left") && operand("right")
+        "and" | "or" => {
+            object.get("args").and_then(Value::as_array).is_some_and(|args| {
+                !args.is_empty()
+                    && args.iter().all(|arg| {
+                        arg.as_object().is_some_and(|child| {
+                            child.contains_key("op")
+                                && matches!(
+                                    child.get("op").and_then(Value::as_str),
+                                    Some(
+                                        "and" | "or" | "not" | "eq" | "ne" | "in" | "notIn"
+                                            | "exists" | "notExists" | "includes" | "notIncludes"
+                                            | "matches" | "notMatches" | "hasAllTokens"
+                                    )
+                                )
+                        })
+                    })
+            })
         }
-        "exists" | "notExists" => object.len() == 2 && member("path").is_some_and(valid_path),
-        "includes" | "notIncludes" => {
-            object.len() == 3
-                && member("path").is_some_and(valid_path)
-                && member("value").is_some_and(|v| !js_trim(v).is_empty() && v.len() <= 4096)
+        "not" => object
+            .get("arg")
+            .and_then(Value::as_object)
+            .is_some_and(|child| child.contains_key("op")),
+        "eq" | "ne" | "lt" | "lte" | "gt" | "gte" => {
+            object.get("left").and_then(Value::as_object).is_some()
+                && object
+                    .get("right")
+                    .and_then(Value::as_object)
+                    .and_then(|right| right.get("literal"))
+                    .is_some()
         }
         "in" | "notIn" => {
-            object.len() == 3
-                && operand("value")
+            object
+                .get("value")
+                .and_then(Value::as_object)
+                .is_some_and(|value| value.get("path").and_then(Value::as_str).is_some())
                 && object
                     .get("set")
                     .and_then(Value::as_array)
-                    .is_some_and(|set| {
-                        (1..=100).contains(&set.len()) && set.iter().all(valid_literal)
-                    })
+                    .is_some_and(|set| !set.is_empty())
         }
+        "exists" | "notExists" | "includes" | "notIncludes" => object
+            .get("path")
+            .and_then(Value::as_str)
+            .is_some(),
         "matches" | "notMatches" => {
-            object.len() == 3
-                && path_ref("left").is_some_and(valid_path)
-                && literal("right")
-                    .and_then(Value::as_str)
-                    .is_some_and(|v| v.len() <= 4096)
+            object.get("left").and_then(Value::as_object).is_some()
+                && object
+                    .get("right")
+                    .and_then(Value::as_object)
+                    .and_then(|right| right.get("literal"))
+                    .is_some()
         }
-        "hasAllTokens" => {
-            object.len() == 3
-                && path_ref("left").is_some_and(|path| {
-                    matches!(
-                        path,
-                        "input"
-                            | "output"
-                            | "error"
-                            | "inputPreview"
-                            | "outputPreview"
-                            | "errorPreview"
-                            | "all"
-                    )
-                })
-                && literal("right")
-                    .and_then(Value::as_str)
-                    .is_some_and(|v| (1..=256).contains(&js_trim(v).chars().take(257).count()))
-        }
+        "hasAllTokens" => object.get("path").and_then(Value::as_str).is_some(),
         _ => false,
-    }
-}
-
-fn valid_path(path: &str) -> bool {
-    (1..=128).contains(&path.len())
-}
-
-fn valid_literal(value: &Value) -> bool {
-    match value {
-        Value::String(value) => value.len() <= 4096,
-        Value::Number(_) | Value::Bool(_) | Value::Null => true,
-        Value::Array(_) | Value::Object(_) => false,
     }
 }
 
@@ -305,6 +303,37 @@ fn validate_node(
         validate_node(child, path, depth + 1, state, collection)?;
         path.truncate(path.len() - 2);
         return Ok(());
+    }
+    if let Some(op) = object.get("op").and_then(Value::as_str) {
+        if matches!(op, "eq" | "ne" | "lt" | "lte" | "gt" | "gte" | "matches" | "notMatches") {
+            let left_ok = object
+                .get("left")
+                .and_then(Value::as_object)
+                .is_some_and(|left| {
+                    left.len() == 1 && (left.contains_key("path") || left.contains_key("literal"))
+                });
+            let right_ok = object
+                .get("right")
+                .and_then(Value::as_object)
+                .is_some_and(|right| right.len() == 1 && right.contains_key("literal"));
+            if !left_ok || !right_ok {
+                return Err(structural_issue(path.clone(), "Invalid input"));
+            }
+        }
+        if matches!(op, "in" | "notIn") {
+            let value_obj = object.get("value").and_then(Value::as_object);
+            match value_obj {
+                None => return Err(structural_issue(path.clone(), "Invalid input")),
+                Some(value) => {
+                    let value_ok = value.len() == 1 && value.contains_key("path");
+                    if !value_ok && value.contains_key("literal") {
+                        // plan_predicate emits invalid_operands at [..., "value"]; do not duplicate.
+                    } else if !value_ok {
+                        return Err(structural_issue(path.clone(), "Invalid input"));
+                    }
+                }
+            }
+        }
     }
     match object.get("op").and_then(Value::as_str) {
         Some(op) if valid_leaf(op, object) => {
@@ -385,19 +414,14 @@ pub(super) fn validate_predicate(predicate: &Value, issues: &mut Vec<Issue>) {
 fn normalize_timestamp_literal(value: &Value) -> Option<Value> {
     let text = value.as_str()?;
     let datetime = super::parse_offset(text)?;
-    Some(json!(
-        datetime.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-    ))
+    Some(json!(datetime.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)))
 }
 
 fn normalize_literal_kind(value: &Value, kind: FieldKind, operator: Option<&str>) -> Option<Value> {
     match kind {
         FieldKind::Number => is_finite_number(value).then(|| value.clone()),
         FieldKind::StringOrNumber => {
-            let ordered = matches!(
-                operator,
-                Some("lt") | Some("lte") | Some("gt") | Some("gte")
-            );
+            let ordered = matches!(operator, Some("lt") | Some("lte") | Some("gt") | Some("gte"));
             if ordered {
                 is_finite_number(value).then(|| value.clone())
             } else if value.is_string() || is_finite_number(value) {
@@ -407,7 +431,10 @@ fn normalize_literal_kind(value: &Value, kind: FieldKind, operator: Option<&str>
             }
         }
         FieldKind::Timestamp => normalize_timestamp_literal(value),
-        FieldKind::String | FieldKind::Text => value.as_str().map(str::to_owned).map(Value::String),
+        FieldKind::String | FieldKind::Text => value
+            .as_str()
+            .map(str::to_owned)
+            .map(Value::String),
         FieldKind::Metadata => value
             .as_str()
             .filter(|text| !js_trim(text).is_empty())
@@ -485,38 +512,6 @@ fn get_rule(
     }
 }
 
-#[derive(Clone, Copy)]
-enum FieldPath {
-    Path,
-    LeftPath,
-    ValuePath,
-}
-
-fn planned_field(
-    field_raw: &str,
-    operator: &str,
-    field_path: FieldPath,
-    path: &mut Vec<Value>,
-    issues: &mut Vec<Issue>,
-    context: &str,
-) -> Option<(String, FieldKind)> {
-    let field = normalize_path(field_raw);
-    let path_len = path.len();
-    match field_path {
-        FieldPath::Path => path.push("path".into()),
-        FieldPath::LeftPath => path.extend(["left".into(), "path".into()]),
-        FieldPath::ValuePath => path.extend(["value".into(), "path".into()]),
-    }
-    let kind = get_rule(&field, path, issues, context);
-    path.truncate(path_len);
-    let kind = kind?;
-    if !field_ops(kind).contains(&operator) {
-        push_op_issue(operator, &field, path, issues);
-        return None;
-    }
-    Some((field, kind))
-}
-
 /// Mirrors the dashboard `planPredicate` walk. Pushes zod-aligned issues in
 /// dashboard order and returns the planned leaf when planning succeeded.
 pub(super) fn plan_predicate(
@@ -566,9 +561,7 @@ pub(super) fn plan_predicate(
             for (index, arg) in args.iter().enumerate() {
                 path.push("args".into());
                 path.push(index.into());
-                if let Some(p) =
-                    plan_predicate(arg, path, issues, context, under_negation, depth + 1, nodes)
-                {
+                if let Some(p) = plan_predicate(arg, path, issues, context, under_negation, depth + 1, nodes) {
                     planned_args.push(p);
                 }
                 path.pop();
@@ -619,7 +612,18 @@ pub(super) fn plan_predicate(
                     return None;
                 }
             };
-            let (field, _) = planned_field(field_raw, op, FieldPath::Path, path, issues, context)?;
+            let field = normalize_path(field_raw);
+            path.push("path".into());
+            let rule_kind = get_rule(&field, path, issues, context);
+            path.pop();
+            let kind = match rule_kind {
+                Some(kind) => kind,
+                None => return None,
+            };
+            if !field_ops(kind).contains(&op) {
+                push_op_issue(op, &field, path, issues);
+                return None;
+            }
             Some(Planned::Presence {
                 field,
                 operator: op.to_owned(),
@@ -633,7 +637,18 @@ pub(super) fn plan_predicate(
                     return None;
                 }
             };
-            let (field, _) = planned_field(field_raw, op, FieldPath::Path, path, issues, context)?;
+            let field = normalize_path(field_raw);
+            path.push("path".into());
+            let rule_kind = get_rule(&field, path, issues, context);
+            path.pop();
+            let kind = match rule_kind {
+                Some(kind) => kind,
+                None => return None,
+            };
+            if !field_ops(kind).contains(&op) {
+                push_op_issue(op, &field, path, issues);
+                return None;
+            }
             let value = obj.get("value").cloned().unwrap_or(Value::Null);
             Some(Planned::Text {
                 field,
@@ -652,8 +667,20 @@ pub(super) fn plan_predicate(
                 issues.push(operand_issue(path.clone(), COMPARISON_OPERANDS));
                 return None;
             };
-            let (field, _) =
-                planned_field(field_raw, op, FieldPath::LeftPath, path, issues, context)?;
+            let field = normalize_path(field_raw);
+            path.push("left".into());
+            path.push("path".into());
+            let rule_kind = get_rule(&field, path, issues, context);
+            path.pop();
+            path.pop();
+            let kind = match rule_kind {
+                Some(kind) => kind,
+                None => return None,
+            };
+            if !field_ops(kind).contains(&op) {
+                push_op_issue(op, &field, path, issues);
+                return None;
+            }
             let literal_text = literal.as_str().unwrap_or("");
             let normalized = normalize_query_text(literal_text);
             if normalized.is_empty() {
@@ -679,8 +706,20 @@ pub(super) fn plan_predicate(
                 path.pop();
                 return None;
             };
-            let (field, kind) =
-                planned_field(field_raw, op, FieldPath::ValuePath, path, issues, context)?;
+            let field = normalize_path(field_raw);
+            path.push("value".into());
+            path.push("path".into());
+            let rule_kind = get_rule(&field, path, issues, context);
+            path.pop();
+            path.pop();
+            let kind = match rule_kind {
+                Some(kind) => kind,
+                None => return None,
+            };
+            if !field_ops(kind).contains(&op) {
+                push_op_issue(op, &field, path, issues);
+                return None;
+            }
             let set = match obj.get("set").and_then(Value::as_array) {
                 Some(set) if !set.is_empty() => set,
                 _ => {
@@ -726,8 +765,20 @@ pub(super) fn plan_predicate(
                 issues.push(operand_issue(path.clone(), COMPARISON_OPERANDS));
                 return None;
             };
-            let (field, kind) =
-                planned_field(field_raw, op, FieldPath::LeftPath, path, issues, context)?;
+            let field = normalize_path(field_raw);
+            path.push("left".into());
+            path.push("path".into());
+            let rule_kind = get_rule(&field, path, issues, context);
+            path.pop();
+            path.pop();
+            let kind = match rule_kind {
+                Some(kind) => kind,
+                None => return None,
+            };
+            if !field_ops(kind).contains(&op) {
+                push_op_issue(op, &field, path, issues);
+                return None;
+            }
             let value = match normalize_literal_kind(literal, kind, Some(op)) {
                 Some(value) => value,
                 None => {
@@ -748,24 +799,420 @@ pub(super) fn plan_predicate(
     }
 }
 
-pub(super) use scarlett_core::domain::js_text::json_type_name;
-
-pub(in crate::units) fn normalize_path(raw: &str) -> String {
-    let unwrapped = js_trim(raw)
-        .strip_prefix("${")
-        .and_then(|rest| rest.strip_suffix('}'))
-        .filter(|inner| !inner.is_empty() && !inner.contains('}'))
-        .unwrap_or(raw);
-    let normalized = js_trim(unwrapped);
-    if normalized.starts_with("metadata.") {
-        unwrapped
-            .trim_start_matches(super::is_whitespace)
-            .to_owned()
-    } else {
-        normalized.to_owned()
+pub(super) fn json_type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
     }
 }
 
+pub(super) fn coerce_int(value: &Value) -> Option<i64> {
+    match value {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => s.parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+pub(in crate::units) fn normalize_path(raw: &str) -> String {
+    let trimmed = js_trim(raw);
+    let stripped = trimmed
+        .strip_prefix("${")
+        .and_then(|rest| rest.strip_suffix('}'))
+        .map(str::trim)
+        .unwrap_or(trimmed);
+    stripped.to_owned()
+}
+
 #[cfg(test)]
-#[path = "predicate-tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+
+    fn issue_at<'a>(issues: &'a [Issue], code: &str) -> &'a Issue {
+        issues
+            .iter()
+            .find(|issue| issue.code == code)
+            .unwrap_or_else(|| panic!("no {code} issue in {issues:?}"))
+    }
+
+    fn plan(pred: Value) -> (Option<Planned>, Vec<Issue>) {
+        let mut issues = Vec::new();
+        let mut path = vec!["where".into()];
+        let mut nodes = 0u32;
+        let planned = plan_predicate(&pred, &mut path, &mut issues, "trace", false, 1, &mut nodes);
+        validate_predicate(&pred, &mut issues);
+        (planned, issues)
+    }
+
+    fn eq(field: &str, literal: Value) -> Value {
+        json!({"op": "eq", "left": {"path": field}, "right": {"literal": literal}})
+    }
+
+    #[test]
+    fn relation_plans_with_child_path_and_context_registry() {
+        let (planned, issues) = plan(json!({
+            "op": "and",
+            "args": [eq("environment", json!("local")),
+                       json!({"spans": {"some": {"op": "eq", "left": {"path": "name"}, "right": {"literal": "Chat"}}}})]
+        }));
+        assert!(issues.is_empty(), "{issues:?}");
+        match planned {
+            Some(Planned::Boolean { args, .. }) => match &args[1] {
+                Planned::Relation {
+                    collection,
+                    quantifier,
+                    predicate,
+                } => {
+                    assert_eq!(collection, "spans");
+                    assert_eq!(quantifier, "some");
+                    match predicate.as_ref() {
+                        Planned::Comparison { field, value, .. } => {
+                            assert_eq!(field, "name");
+                            assert_eq!(value, &json!("Chat"));
+                        }
+                        other => panic!("child plan {other:?}"),
+                    }
+                }
+                other => panic!("relation plan {other:?}"),
+            },
+            other => panic!("boolean plan {other:?}"),
+        }
+    }
+
+    #[test]
+    fn relation_child_span_id_is_rejected_at_the_child_path() {
+        let (_, issues) = plan(json!({
+            "spans": {"some": {"op": "exists", "path": "spanId"}}
+        }));
+        let issue = issue_at(&issues, "field_not_allowed");
+        assert_eq!(issue.path, vec![
+            Value::from("where"),
+            Value::from("spans"),
+            Value::from("some"),
+            Value::from("path")
+        ]);
+    }
+
+    #[test]
+    fn relation_child_unknown_field_uses_context_registry() {
+        let (_, issues) = plan(json!({
+            "spans": {"some": {"op": "eq", "left": {"path": "bogus"}, "right": {"literal": "x"}}}
+        }));
+        let issue = issue_at(&issues, "field_not_allowed");
+        assert_eq!(issue.path, vec![
+            Value::from("where"),
+            Value::from("spans"),
+            Value::from("some"),
+            Value::from("left"),
+            Value::from("path")
+        ]);
+    }
+
+    #[test]
+    fn scores_relation_child_uses_scores_registry() {
+        let (planned, issues) = plan(json!({
+            "scores": {"some": {"op": "eq", "left": {"path": "scorerId"}, "right": {"literal": "s"}}}
+        }));
+        assert!(issues.is_empty(), "{issues:?}");
+        match planned {
+            Some(Planned::Relation { collection, .. }) => assert_eq!(collection, "scores"),
+            other => panic!("relation plan {other:?}"),
+        }
+        let (_, issues) = plan(json!({
+            "scores": {"some": {"op": "eq", "left": {"path": "environment"}, "right": {"literal": "x"}}}
+        }));
+        assert!(issue_at(&issues, "field_not_allowed").path.contains(&json!("scores")));
+    }
+
+    #[test]
+    fn nested_relation_is_rejected_at_the_nested_path() {
+        let (_, issues) = plan(json!({
+            "spans": {"some": {"scores": {"none": {"op": "exists", "path": "error"}}}}
+        }));
+        let issue = issue_at(&issues, "invalid_request");
+        assert_eq!(issue.message, NESTED_RELATIONS);
+        assert_eq!(
+            issue.path,
+            vec![
+                Value::from("where"),
+                Value::from("spans"),
+                Value::from("some")
+            ]
+        );
+    }
+
+    #[test]
+    fn related_clause_boundary_is_eight() {
+        let many = json!({"op": "and", "args": (0..9)
+            .map(|_| json!({"spans": {"some": {"op": "exists", "path": "error"}}}))
+            .collect::<Vec<_>>()});
+        let (_, issues) = plan(many);
+        let issue = issue_at(&issues, "predicate_too_complex");
+        assert_eq!(issue.message, RELATED_CLAUSES);
+        assert_eq!(issue.path, vec![Value::from("where"), Value::from("args"), json!(8)]);
+    }
+
+    #[test]
+    fn node_limit_is_one_hundred() {
+        let many = json!({"op": "and", "args": (0..100)
+            .map(|_| eq("environment", json!("local")))
+            .collect::<Vec<_>>()});
+        let (_, issues) = plan(many);
+        let issue = issue_at(&issues, "predicate_too_complex");
+        assert_eq!(issue.path, vec![Value::from("where"), Value::from("args"), json!(99)]);
+    }
+
+    #[test]
+    fn literal_units_boundary_is_one_thousand() {
+        let big_set = json!({
+            "op": "in",
+            "value": {"path": "tags"},
+            "set": (0..1001).map(|i| json!(format!("v{i}"))).collect::<Vec<_>>()
+        });
+        let (_, issues) = plan(big_set);
+        let issue = issue_at(&issues, "predicate_too_complex");
+        assert_eq!(issue.message, LITERAL_UNITS);
+        assert_eq!(
+            issue.path,
+            vec![Value::from("where"), Value::from("set")]
+        );
+    }
+
+    #[test]
+    fn timestamp_literals_normalize_to_iso_millis() {
+        let (planned, issues) = plan(json!({
+            "spans": {"some": {"op": "gt", "left": {"path": "startedAt"}, "right": {"literal": "2024-01-01T00:00:00+01:00"}}}
+        }));
+        assert!(issues.is_empty(), "{issues:?}");
+        match planned {
+            Some(Planned::Relation { predicate, .. }) => match predicate.as_ref() {
+                Planned::Comparison { value, .. } => {
+                    assert_eq!(value, &json!("2023-12-31T23:00:00.000Z"));
+                }
+                other => panic!("child plan {other:?}"),
+            },
+            other => panic!("relation plan {other:?}"),
+        }
+        let (_, issues) = plan(json!({
+            "spans": {"some": {"op": "gt", "left": {"path": "startedAt"}, "right": {"literal": "not-a-date"}}}
+        }));
+        let issue = issue_at(&issues, "invalid_literal");
+        assert_eq!(issue.message, LITERAL_TYPE);
+        assert_eq!(
+            issue.path,
+            vec![
+                Value::from("where"),
+                Value::from("spans"),
+                Value::from("some"),
+                Value::from("right"),
+                Value::from("literal")
+            ]
+        );
+    }
+
+    #[test]
+    fn ordered_number_literal_must_be_finite_number() {
+        let (_, issues) = plan(json!({
+            "spans": {"some": {"op": "lt", "left": {"path": "durationMs"}, "right": {"literal": "fast"}}}
+        }));
+        assert_eq!(issue_at(&issues, "invalid_literal").message, LITERAL_TYPE);
+        let (_, issues) = plan(json!({
+            "scores": {"some": {"op": "gte", "left": {"path": "score"}, "right": {"literal": 0.75}}}
+        }));
+        assert!(issues.is_empty(), "{issues:?}");
+    }
+
+    #[test]
+    fn string_or_number_membership_requires_type_homogeneity() {
+        let (_, issues) = plan(json!({
+            "feedback": {"some": {"op": "in", "value": {"path": "value"}, "set": ["a", 1]}}
+        }));
+        assert_eq!(issue_at(&issues, "invalid_literal").message, MEMBERSHIP_SET);
+        let (planned, issues) = plan(json!({
+            "feedback": {"some": {"op": "in", "value": {"path": "value"}, "set": ["a", "b"]}}
+        }));
+        assert!(issues.is_empty(), "{issues:?}");
+        match planned {
+            Some(Planned::Relation { predicate, .. }) => match predicate.as_ref() {
+                Planned::Membership { values, .. } => assert_eq!(values.len(), 2),
+                other => panic!("child plan {other:?}"),
+            },
+            other => panic!("relation plan {other:?}"),
+        }
+    }
+
+    #[test]
+    fn membership_field_issue_paths_follow_the_membership_rule() {
+        let (_, issues) = plan(json!({
+            "spans": {"some": {"op": "in", "value": {"path": "bogus"}, "set": ["a"]}}
+        }));
+        let issue = issue_at(&issues, "field_not_allowed");
+        assert_eq!(issue.path, vec![
+            Value::from("where"),
+            Value::from("spans"),
+            Value::from("some"),
+            Value::from("value"),
+            Value::from("path")
+        ]);
+    }
+
+    #[test]
+    fn matches_literal_requires_text_after_normalization() {
+        let (planned, issues) = plan(json!({
+            "spans": {"some": {"op": "matches", "left": {"path": "name"}, "right": {"literal": "  Héllo  "}}}
+        }));
+        assert!(issues.is_empty(), "{issues:?}");
+        match planned {
+            Some(Planned::Relation { predicate, .. }) => match predicate.as_ref() {
+                Planned::Text { value, .. } => assert_eq!(value, &json!("héllo")),
+                other => panic!("child plan {other:?}"),
+            },
+            other => panic!("relation plan {other:?}"),
+        }
+        let (_, issues) = plan(json!({
+            "spans": {"some": {"op": "matches", "left": {"path": "name"}, "right": {"literal": "!!! ???"}}}
+        }));
+        let issue = issue_at(&issues, "invalid_literal");
+        assert_eq!(issue.message, EMPTY_TEXT);
+        assert_eq!(
+            issue.path,
+            vec![
+                Value::from("where"),
+                Value::from("spans"),
+                Value::from("some"),
+                Value::from("right"),
+                Value::from("literal")
+            ]
+        );
+    }
+
+    #[test]
+    fn operator_mismatch_uses_the_dashboard_message() {
+        let (_, issues) = plan(json!({
+            "spans": {"some": {"op": "matches", "left": {"path": "status"}, "right": {"literal": "ok"}}}
+        }));
+        let issue = issue_at(&issues, "operator_not_allowed");
+        assert_eq!(
+            issue.message,
+            "Operator matches is not supported for field status"
+        );
+        assert_eq!(
+            issue.path,
+            vec![
+                Value::from("where"),
+                Value::from("spans"),
+                Value::from("some"),
+                Value::from("op")
+            ]
+        );
+    }
+
+    #[test]
+    fn root_token_predicate_reports_missing_host() {
+        let (_, issues) = plan(json!({
+            "op": "hasAllTokens", "path": "name", "tokens": ["search"]
+        }));
+        let issue = issue_at(&issues, "operator_not_allowed");
+        assert_eq!(issue.message, TOKEN_HOST);
+        assert_eq!(issue.path, vec![Value::from("where"), Value::from("op")]);
+    }
+
+    #[test]
+    fn metadata_keys_require_a_non_empty_top_level_key() {
+        let (_, issues) = plan(json!({
+            "op": "eq", "left": {"path": "metadata."}, "right": {"literal": "x"}
+        }));
+        assert_eq!(issue_at(&issues, "invalid_metadata_key").message, METADATA_KEY);
+        let (_, issues) = plan(json!({
+            "op": "eq", "left": {"path": "metadata.a.b"}, "right": {"literal": "x"}
+        }));
+        assert_eq!(issue_at(&issues, "invalid_metadata_key").message, METADATA_KEY);
+        let (planned, issues) = plan(json!({
+            "op": "eq", "left": {"path": "metadata.topic"}, "right": {"literal": "x"}
+        }));
+        assert!(issues.is_empty(), "{issues:?}");
+        match planned {
+            Some(Planned::Comparison { field, .. }) => assert_eq!(field, "metadata.topic"),
+            other => panic!("plan {other:?}"),
+        }
+    }
+
+    #[test]
+    fn template_path_normalization_strips_wrapper_and_trims() {
+        assert_eq!(normalize_path("  ${name}  "), "name");
+        assert_eq!(normalize_path(" ${ name }"), "name");
+        assert_eq!(normalize_path(" plain "), "plain");
+        let (planned, issues) = plan(json!({
+            "op": "eq", "left": {"path": " ${environment} "}, "right": {"literal": "local"}
+        }));
+        assert!(issues.is_empty(), "{issues:?}");
+        match planned {
+            Some(Planned::Comparison { field, .. }) => assert_eq!(field, "environment"),
+            other => panic!("plan {other:?}"),
+        }
+    }
+
+    #[test]
+    fn comparison_without_operands_reports_the_dashboard_message() {
+        let (_, issues) = plan(json!({
+            "op": "eq", "left": {"literal": "a"}, "right": {"literal": "b"}
+        }));
+        let issue = issue_at(&issues, "invalid_operands");
+        assert_eq!(issue.message, COMPARISON_OPERANDS);
+        assert_eq!(issue.path, vec![Value::from("where")]);
+    }
+
+    #[test]
+    fn membership_without_field_path_reports_the_membership_message() {
+        let (_, issues) = plan(json!({
+            "op": "in", "value": {"literal": "a"}, "set": ["x"]
+        }));
+        let issue = issue_at(&issues, "invalid_operands");
+        assert_eq!(issue.message, MEMBERSHIP_PATH);
+        assert_eq!(
+            issue.path,
+            vec![Value::from("where"), Value::from("value")]
+        );
+    }
+
+    #[test]
+    fn not_uses_the_arg_child_path() {
+        let (_, issues) = plan(json!({
+            "op": "not", "arg": {"op": "eq", "left": {"path": "bogus"}, "right": {"literal": "x"}}
+        }));
+        let issue = issue_at(&issues, "field_not_allowed");
+        assert_eq!(issue.path, vec![
+            Value::from("where"),
+            Value::from("arg"),
+            Value::from("left"),
+            Value::from("path")
+        ]);
+    }
+
+    #[test]
+    fn query_text_normalization_matches_the_dashboard_transform() {
+        assert_eq!(normalize_query_text("  Héllo  World! "), "héllo world");
+        assert_eq!(normalize_query_text("STRASSE"), "strasse");
+        assert_eq!(normalize_query_text("ıstanbul"), "ıstanbul");
+        assert_eq!(normalize_query_text("!!!"), "");
+    }
+
+    #[test]
+    fn eight_clauses_plan_clean_and_nine_cross_the_boundary() {
+        let eight = json!({"op": "and", "args": (0..8)
+            .map(|_| json!({"spans": {"some": {"op": "exists", "path": "error"}}}))
+            .collect::<Vec<_>>()});
+        let (planned, issues) = plan(eight);
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(planned.is_some());
+        let nine = json!({"op": "and", "args": (0..9)
+            .map(|_| json!({"spans": {"some": {"op": "exists", "path": "error"}}}))
+            .collect::<Vec<_>>()});
+        let (_, issues) = plan(nine);
+        assert_eq!(issue_at(&issues, "predicate_too_complex").message, RELATED_CLAUSES);
+    }
+}

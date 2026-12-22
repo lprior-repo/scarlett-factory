@@ -261,8 +261,8 @@ async fn phase_settlement_ignores_a_reset_report_and_commits_version_with_the_mo
         .execute(&storage, &feed, &claim, &args)
         .await?;
     let snapshot = || {
-        sqlx::query_as::<_, (Value, String, String)>(
-        "SELECT b.stages, r.status, v.version FROM factory_board_items b
+        sqlx::query_as::<_, (Value, String, String, i32)>(
+        "SELECT b.stages, r.status, v.version, b.revision FROM factory_board_items b
          JOIN factory_run_bindings r ON r.work_item_id=b.id::text
          JOIN factory_board_versions v ON v.org_id=b.org_id AND v.factory_project_id=b.factory_project_id
          WHERE b.id=$1::uuid AND r.id=$2::uuid",
@@ -293,10 +293,28 @@ async fn phase_settlement_ignores_a_reset_report_and_commits_version_with_the_mo
         finish(&storage, &feed, &binding, &run_id).await,
         Ok(Finished::Accepted)
     ));
-    let (stages, status, version) = snapshot().await?;
+    let (stages, status, version, revision) = snapshot().await?;
     assert_eq!(stages, json!(["done"]));
     assert_eq!(status, "revoked");
     assert_ne!(version, before.2);
+    let audits: Vec<(String, String, Value, Value)> = sqlx::query_as(
+        "SELECT a.actor_id, a.actor_type, a.metadata, a.targets
+         FROM audit_events a JOIN factory_rule_ingress i
+           ON i.factory_project_id=a.factory_project_id AND i.result->>'transitionId'=a.metadata->>'transitionId'
+         WHERE a.org_id='local' AND a.factory_project_id=$1
+           AND a.action='factory.work_item.stage_moved' AND i.identity=$2",
+    ).bind(PROJECT).bind(&ingress).fetch_all(pool).await?;
+    assert_eq!(audits.len(), 1);
+    let (actor, kind, metadata, targets) = &audits[0];
+    assert_eq!(actor, &format!("agent:{BINDING}"));
+    assert_eq!(kind, "agent");
+    assert_eq!(targets[0]["id"], CARD);
+    assert_eq!(metadata["ingressType"], "agent");
+    assert_eq!(metadata["cause"], "phase_outcome");
+    assert_eq!(metadata["from"], "execute");
+    assert_eq!(metadata["to"], "done");
+    assert_eq!(revision, before.3 + 1);
+    assert_eq!(metadata["revision"], revision);
     assert!(matches!(
         phase_outcome_recorded(&storage, PROJECT, &ingress).await,
         Ok(Some(Finished::Accepted))
