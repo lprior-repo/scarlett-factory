@@ -50,6 +50,8 @@ enum Route {
     Onboarding {},
     #[route("/factories/:project_id")]
     FactoryHome { project_id: String },
+    #[route("/factories/:project_id/new-factory")]
+    NewFactory { project_id: String },
     #[route("/factories/:project_id/work?:item")]
     Work {
         project_id: String,
@@ -391,10 +393,21 @@ fn Redirect(to: Route) -> Element {
 
 #[component]
 fn Onboarding() -> Element {
+    rsx! { FactoryWizard { cancel_project_id: None } }
+}
+
+#[component]
+fn NewFactory(project_id: String) -> Element {
+    rsx! { FactoryWizard { key: "{project_id}", cancel_project_id: Some(project_id) } }
+}
+
+#[component]
+fn FactoryWizard(cancel_project_id: Option<String>) -> Element {
     let mut step = use_signal(|| 0_u8);
     let mut name = use_signal(String::new);
     let mut state = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
+    let cancel_route = cancel_project_id.map(|project_id| Route::FactoryHome { project_id });
     let navigator = use_navigator();
     rsx! {
         main { class: "center", "data-testid": "onboarding",
@@ -421,6 +434,13 @@ fn Onboarding() -> Element {
                         }
                     }
                     button { r#type: "submit", "Continue" }
+                    if let Some(route) = cancel_route.clone() {
+                        button { r#type: "button", onclick: move |_| {
+                            if let Some(external) = navigator.replace(route.clone()) {
+                                tracing::warn!(?external, "Expected local route");
+                            }
+                        }, "Cancel" }
+                    }
                 }
             } else {
                 div { class: "onboarding-confirm", "data-testid": "onboarding-confirm",
@@ -447,6 +467,13 @@ fn Onboarding() -> Element {
                             state.set(None);
                             step.set(0);
                         }, "Back" }
+                        if let Some(route) = cancel_route.clone() {
+                            button { r#type: "button", disabled: busy(), onclick: move |_| {
+                                if let Some(external) = navigator.replace(route.clone()) {
+                                    tracing::warn!(?external, "Expected local route");
+                                }
+                            }, "Cancel" }
+                        }
                     }
                 }
             }
@@ -511,7 +538,7 @@ fn FactoryShell(project_id: String, active: String, child: Element) -> Element {
     }));
     use_context_provider(|| shell);
     match &*shell.read() {
-        Some(Ok((project, catalog))) => {
+        Some(Ok((project, catalog))) if project.id == project_id => {
             if active.is_empty() {
                 if let Some(board) = catalog.boards.first() {
                     return rsx! { Redirect { to: board_route(&project.id, &board.id, None) } };
@@ -523,7 +550,7 @@ fn FactoryShell(project_id: String, active: String, child: Element) -> Element {
             rsx! { FactoryFrame { key: "{project.id}", project_id: project.id.clone(), active, child } }
         }
         Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
-        None => rsx! { p { role: "status", "Loading factory…" } },
+        Some(Ok(_)) | None => rsx! { p { role: "status", "Loading factory..." } },
     }
 }
 
@@ -830,7 +857,7 @@ fn UserSession(project_id: String, thread_id: String) -> Element {
 
 #[component]
 fn Card(project_id: String, work_item_id: String) -> Element {
-    let child = rsx! { card_page::CardPage { project_id: project_id.clone(), work_item_id: work_item_id.clone() } };
+    let child = rsx! { card_page::CardPage { key: "{project_id}/{work_item_id}", project_id: project_id.clone(), work_item_id: work_item_id.clone() } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
