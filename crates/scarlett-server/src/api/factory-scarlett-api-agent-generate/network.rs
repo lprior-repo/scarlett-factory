@@ -207,7 +207,10 @@ async fn run(
             .extensions
             .get::<std::sync::Arc<Selections>>()
             .map(AsRef::as_ref);
-        let configured = Selections::generation(selected, &agent_id, &root, false).await;
+        let configured = match Selections::generation(selected, &agent_id, &root, false).await {
+            Ok(configured) => configured,
+            Err(error) => return_after_recovery!(super::selection_unavailable(&error, headers)),
+        };
         let model = match input["model"].as_str() {
             Some(requested) if super::valid_model_id(requested) => {
                 let provider = configured
@@ -454,6 +457,9 @@ async fn run(
         {
             tracing::error!(%recovery_error, "Could not restore network approval after memory failure");
             return memory_error(&network.parts.headers);
+        }
+        if let Some(journal) = network.journal.take() {
+            journal.release().await;
         }
         return match error {
             scarlett_runtime::pg::scarlett_memory::MemoryError::ThreadNotFound(_) => native_json(

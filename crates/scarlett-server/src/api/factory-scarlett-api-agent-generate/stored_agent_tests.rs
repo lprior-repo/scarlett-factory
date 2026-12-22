@@ -182,7 +182,7 @@ async fn generate(
     agent_id: &str,
     extra: Value,
 ) -> Result<(StatusCode, Value), Box<dyn Error>> {
-    let mut body = json!({"messages": PROMPT, "runId": format!("stored-run-{agent_id}")});
+    let mut body = json!({"messages": PROMPT, "runId": format!("stored-run-{agent_id}-{}", uuid::Uuid::new_v4())});
     if let Some(object) = extra.as_object() {
         for (key, value) in object {
             body[key.clone()] = value.clone();

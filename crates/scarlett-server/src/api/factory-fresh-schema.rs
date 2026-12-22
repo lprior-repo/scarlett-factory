@@ -130,6 +130,17 @@ pub async fn ensure_public_schema(
     )
     .execute(&mut *transaction)
     .await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS public.scarlett_agent_model_selections (
+            agent_id text PRIMARY KEY,
+            version_id text,
+            model text,
+            model_list jsonb,
+            updated_at timestamp with time zone NOT NULL
+        )",
+    )
+    .execute(&mut *transaction)
+    .await?;
     for (name, definition) in ADDITIVE_INDEXES {
         ensure_index(&mut transaction, name, definition).await?;
     }

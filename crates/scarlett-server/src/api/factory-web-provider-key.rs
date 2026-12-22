@@ -13,6 +13,7 @@ use sqlx::{PgPool, types::Json};
 use super::{
     CustomProviders, ProjectReads, factory_health,
     factory_model_credential_reads::list_initialized_credentials,
+    factory_model_credential_write::{Tenant, remove_credential_in},
     factory_model_projection::{CredentialScope, get_auth_provider_id},
     factory_request_gate,
     factory_sandbox_env_input::SecretKey,
@@ -249,16 +250,13 @@ async fn remove(pool: &PgPool, provider: &str, scope: CredentialScope) -> Result
         .await
         .map_err(|_| "credential storage write failed")?;
     let user = (scope == CredentialScope::User).then_some(LOCAL);
-    sqlx::query(
-        "DELETE FROM model_provider_credentials \
-         WHERE org_id = $1 AND provider = $2 AND user_id IS NOT DISTINCT FROM $3",
-    )
-    .bind(LOCAL)
-    .bind(get_auth_provider_id(provider))
-    .bind(user)
-    .execute(&mut *tx)
-    .await
-    .map_err(|_| "credential storage write failed")?;
+    let tenant = Tenant {
+        org_id: LOCAL,
+        user_id: user,
+    };
+    remove_credential_in(&mut tx, tenant, provider)
+        .await
+        .map_err(|_| "credential storage write failed")?;
     match scope {
         CredentialScope::User => {
             sqlx::query(

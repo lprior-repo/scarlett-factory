@@ -281,8 +281,7 @@ async fn child() -> TestResult {
 }
 
 async fn openai_child() -> TestResult {
-    let storage =
-        test_support::storage_at("postgres://factory:factory@127.0.0.1:1/scarlett_rust_parity");
+    let storage = test_support::storage_at(&std::env::var("SCARLETT_LISTING_DB")?);
     let (_stop, shutdown) = tokio::sync::watch::channel(false);
     let runtime = DispatchRuntime::new(storage.pool.clone(), shutdown);
     let app = router(
@@ -542,6 +541,8 @@ async fn openai_listing_front_door_preserves_multi_tool_order() -> TestResult {
         "{}::openai_listing_front_door_preserves_multi_tool_order",
         module_path!().split_once("::").unwrap().1
     );
+    let fx = crate::units::observability_traces::delta_tests::fixture().await?;
+    let database_url = fx.url.clone();
     let output = tokio::task::spawn_blocking(move || {
         let mut child = Command::new(executable)
             .arg("--exact")
@@ -550,6 +551,7 @@ async fn openai_listing_front_door_preserves_multi_tool_order() -> TestResult {
             .env_clear()
             .env("SCARLETT_ANTHROPIC_LISTING_CHILD", "yes")
             .env("SCARLETT_OPENAI_LISTING_CHILD", "yes")
+            .env("SCARLETT_LISTING_DB", database_url)
             .env("OPENAI_BASE_URL", format!("http://{addr}/v1"))
             .env("OPENAI_API_KEY", "synthetic")
             .stdout(Stdio::piped())

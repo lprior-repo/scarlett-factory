@@ -12,15 +12,26 @@ use super::super::{
 use super::GOAL_STATE_TYPE;
 use crate::units::hono_decode_component;
 
+// Setting the objective a thread already has keeps that goal: its id, its usage and its start.
 const WRITE_GOAL_SQL: &str = r#"WITH owner AS (
     SELECT id FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2 FOR KEY SHARE
 ), stamp AS (
     SELECT date_trunc('milliseconds', clock_timestamp()) AS at
 )
-INSERT INTO scarlett_thread_state ("threadId", type, value, "createdAt", "updatedAt")
+INSERT INTO scarlett_thread_state AS goal ("threadId", type, value, "createdAt", "updatedAt")
 SELECT $1, $3, $4, stamp.at, stamp.at FROM owner, stamp
 ON CONFLICT ("threadId", type) DO UPDATE
-SET value = EXCLUDED.value, "updatedAt" = EXCLUDED."updatedAt"
+SET value = CASE
+        WHEN goal.value->'objective' = EXCLUDED.value->'objective'
+            AND jsonb_typeof(goal.value->'runsUsed') = 'number'
+            AND jsonb_typeof(goal.value->'startedAt') = 'number'
+        THEN EXCLUDED.value || (
+            SELECT COALESCE(jsonb_object_agg(kept.key, kept.value), '{}'::jsonb)
+            FROM jsonb_each(goal.value) kept
+            WHERE kept.key IN ('id', 'runsUsed', 'activeDurationMs', 'startedAt')
+                AND jsonb_typeof(kept.value) <> 'null')
+        ELSE EXCLUDED.value
+    END, "updatedAt" = EXCLUDED."updatedAt"
 RETURNING value"#;
 const READ_GOAL_FOR_UPDATE_SQL: &str = r#"SELECT s.value FROM scarlett_thread_state s
 JOIN scarlett_threads t ON t.id = s."threadId" AND t."resourceId" = $2

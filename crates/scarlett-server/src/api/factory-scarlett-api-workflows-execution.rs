@@ -308,7 +308,7 @@ async fn start_workflow_run(
             return Err(StartError::Finished(status.clone()));
         }
         (_, Some((_, false))) => return Err(StartError::ForeignRun),
-        (_, Some((status, true))) if status != "pending" && !final_stream_status(status) => {
+        (_, Some((status, true))) if status != "pending" => {
             return Err(StartError::StartState(status.clone()));
         }
         _ => {}

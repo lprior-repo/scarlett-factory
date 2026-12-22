@@ -123,6 +123,21 @@ async fn mounted_memory_thread_clone_copies_history_with_new_ids_without_mutatin
     assert_eq!(cloned["clonedMessages"][1]["threadId"], CLONE_THREAD);
     assert_eq!(cloned["clonedMessages"][1]["resourceId"], "local");
 
+    let (status, repeated) = send(
+        &router,
+        Method::POST,
+        "/api/memory/threads/mounted-memoryclone-source/clone?agentId=code-agent",
+        Some(json!({"newThreadId": CLONE_THREAD})),
+    )
+    .await?;
+    assert!(!status.is_success(), "{repeated}");
+    let rows: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM scarlett_threads), (SELECT count(*) FROM scarlett_messages)",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(rows, (2, 4), "a repeat with newThreadId makes no second copy");
+
     let (status, source_history) = send(
         &router,
         Method::GET,

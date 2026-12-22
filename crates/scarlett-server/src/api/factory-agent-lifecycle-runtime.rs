@@ -28,6 +28,48 @@ pub(super) struct Journal {
     truncated: bool,
 }
 
+/// The claim on a run id, taken at the last moment before the run's first model call. Work that
+/// fails earlier leaves the id free for a retry.
+pub(super) struct Claim<'a> {
+    pub(super) resume: bool,
+    pub(super) pool: &'a PgPool,
+    pub(super) agent_id: &'a str,
+    pub(super) run_id: &'a str,
+    pub(super) owner: &'a str,
+    pub(super) scope: Option<(&'a str, &'a str)>,
+    pub(super) headers: &'a HeaderMap,
+    pub(super) journal: Option<Journal>,
+}
+
+impl Claim<'_> {
+    pub(super) async fn take(&mut self) -> Result<(), Response> {
+        if self.journal.is_none() {
+            self.journal = Some(self.open().await?);
+        }
+        Ok(())
+    }
+
+    pub(super) async fn into_journal(mut self) -> Result<Journal, Response> {
+        match self.journal.take() {
+            Some(journal) => Ok(journal),
+            None => self.open().await,
+        }
+    }
+
+    async fn open(&self) -> Result<Journal, Response> {
+        Journal::open(
+            self.resume,
+            self.pool,
+            self.agent_id,
+            self.run_id,
+            self.owner,
+            self.scope,
+            self.headers,
+        )
+        .await
+    }
+}
+
 pub(super) struct AppendPlan {
     run_id: String,
     owner: String,
@@ -137,11 +179,7 @@ impl Journal {
                 closed: false,
                 truncated: false,
             }),
-            Ok(_) => Err(native_json(
-                StatusCode::CONFLICT,
-                json!({"error":"Agent run already exists"}),
-                headers,
-            )),
+            Ok(_) => Err(already_exists(headers)),
             Err(error) => {
                 tracing::error!(%error,"Could not start agent stream journal");
                 Err(native_json(
@@ -150,6 +188,64 @@ impl Journal {
                     headers,
                 ))
             }
+        }
+    }
+
+    /// Answers a request whose run id was used before, whatever it asked for then. The check runs
+    /// before anything is written for the request; `open` settles a race between two of them.
+    pub(super) async fn refuse_used(
+        pool: &PgPool,
+        run_id: &str,
+        headers: &HeaderMap,
+    ) -> Option<Response> {
+        let used = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot \
+             WHERE workflow_name=$1 AND run_id=$2)",
+        )
+        .bind(WORKFLOW)
+        .bind(run_id)
+        .fetch_one(pool)
+        .await;
+        match used {
+            Ok(false) => None,
+            Ok(true) => Some(already_exists(headers)),
+            Err(error) => {
+                tracing::error!(%error, "Could not check the agent run id");
+                Some(native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Error starting agent run"}),
+                    headers,
+                ))
+            }
+        }
+    }
+
+    /// Frees the id of a run that failed before any event or model call. When that fails too, the
+    /// run is closed like any other dropped one and its id stays used.
+    pub(super) async fn release(mut self) {
+        let released = sqlx::query(
+            "DELETE FROM public.scarlett_workflow_snapshot \
+             WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 \
+               AND snapshot->>'agentId'=$4 AND snapshot->>'status'='running' \
+               AND (snapshot->>'count')::int=0",
+        )
+        .bind(WORKFLOW)
+        .bind(&self.run_id)
+        .bind(&self.owner)
+        .bind(&self.agent_id)
+        .execute(&self.pool)
+        .await;
+        match released {
+            Ok(_) => self.closed = true,
+            Err(error) => tracing::warn!(%error, "Could not release an unused agent run id"),
+        }
+    }
+
+    /// Records how a run without events ended. Its answer is already known, so a failed write is
+    /// only logged: the run id stays used either way.
+    pub(super) async fn settle(&mut self, status: &str) {
+        if let Err(error) = self.append(&mut String::new(), status).await {
+            tracing::warn!(%error, "Could not record the end of an agent run");
         }
     }
 
@@ -379,6 +475,14 @@ impl Journal {
     }
 }
 
+
+fn already_exists(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::CONFLICT,
+        json!({"error":"Agent run already exists"}),
+        headers,
+    )
+}
 
 async fn close_run(
     pool: &PgPool,

@@ -237,3 +237,93 @@ async fn parked_calls_wake_once_on_their_bound_thread_and_record_each_decision()
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn restart_ends_a_parked_run_and_refuses_the_late_approval() -> TestResult {
+    let fx = fixture().await?;
+    seed_sessions(&fx.pool).await?;
+    let boot = || {
+        let mut storage =
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
+        storage.pool = fx.pool.clone();
+        storage.integrations = INTEGRATIONS;
+        storage.native_features = true;
+        let (stop, shutdown) = tokio::sync::watch::channel(false);
+        let runtime = crate::units::DispatchRuntime::new(fx.pool.clone(), shutdown);
+        let registry = Arc::clone(&runtime.registry);
+        let live = Arc::clone(&runtime.live_runs);
+        let router = crate::units::router(
+            storage,
+            Arc::default(),
+            Arc::new(tokio::sync::Notify::new()),
+            crate::units::Original::Disabled,
+            runtime,
+        )
+        .layer(axum::Extension(stop));
+        (router, registry, live)
+    };
+    let session = "/api/agent-controller/code/sessions";
+    let bind = json!({"sessionId":SESSION_PARKED,"resourceId":PROJECT,"threadId":SESSION_PARKED});
+    let active_runs = "/api/agent-controller/code/active-runs";
+    let answers = [
+        (
+            format!("/web/user-sessions/{SESSION_PARKED}/parked-approval"),
+            json!({"decision":"approve","toolCallId":"publish-call"}),
+        ),
+        (
+            format!("{session}/{SESSION_PARKED}/tool-approval"),
+            json!({"toolCallId":"publish-call","approved":true}),
+        ),
+    ];
+
+    let (router, registry, live) = boot();
+    let (status, created) = send(&router, Method::POST, session, Some(bind.clone())).await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    live.register_run(SESSION_PARKED, "parked-run", true);
+    let hub = registry.live_gate(SESSION_PARKED).await.ok_or("missing controller")?;
+    let waiting = hub.clone();
+    let call = tokio::spawn(async move {
+        let mut gate = ParkingApprovalGate::new(waiting, SESSION_PARKED, "parked-run");
+        gate.decide("publish-call", "publish_patch", &json!({})).await
+    });
+    let other = hub.clone();
+    let parked = tokio::task::spawn_blocking(move || {
+        other.wait_for_parked_within(1, Duration::from_secs(3))
+    })
+    .await??;
+    assert_eq!(parked, ParkWait::Parked);
+    let (_, runs) = send(&router, Method::GET, active_runs, None).await?;
+    assert_eq!(runs["runs"][0]["runId"], "parked-run", "{runs}");
+
+    // The process that held the call is gone; only the database is left.
+    let (router, _registry, live) = boot();
+    let (status, runs) = send(&router, Method::GET, active_runs, None).await?;
+    assert_eq!((status, &runs["runs"]), (StatusCode::OK, &json!([])));
+    for rebound in [false, true] {
+        if rebound {
+            let (status, body) = send(&router, Method::POST, session, Some(bind.clone())).await?;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+        for (path, answer) in &answers {
+            let (status, refused) = send(&router, Method::POST, path, Some(answer.clone())).await?;
+            assert!(
+                status == StatusCode::CONFLICT
+                    || status == StatusCode::NOT_FOUND
+                    || refused == json!({"ok":false,"reason":"not_pending"}),
+                "{path} ({status}): {refused}"
+            );
+        }
+    }
+    assert!(live.active_thread_ids().is_empty());
+    assert!(live.reserve(SESSION_PARKED).is_ok(), "the next message must not be blocked");
+    let answered: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events WHERE metadata->>'toolCallId'='publish-call'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(answered, 0);
+    assert!(!call.is_finished(), "the late approval must not release the parked call");
+    hub.close()?;
+    assert!(timeout(Duration::from_secs(2), call).await??.is_err());
+    Ok(())
+}

@@ -158,3 +158,91 @@ async fn prepared_workflow_reads_array_paths_context_and_real_failure_steps() ->
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn repeated_agent_steps_of_one_workflow_run_each_reach_the_model() -> TestResult {
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    let fx = fixture().await?;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let provider = Router::new().route(
+        "/v1/responses",
+        axum::routing::post(move || {
+            let counted = Arc::clone(&counted);
+            async move {
+                counted.fetch_add(1, Ordering::SeqCst);
+                axum::Json(json!({
+                    "id":"response-1","status":"completed",
+                    "output":[{"id":"message-1","type":"message","role":"assistant",
+                        "content":[{"type":"output_text","text":"answer"}]}],
+                    "usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}
+                }))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, provider).await;
+    });
+    let router = router_for(&fx).await?.layer(axum::Extension(
+        crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride {
+            base,
+            key: "workflow-loop-test".to_owned(),
+        },
+    ));
+    let (status, agent) = send(
+        &router,
+        Method::POST,
+        "/api/stored/agents",
+        Some(json!({"id":"loop-agent","name":"Loop agent","instructions":"Answer.",
+            "model":{"provider":"openai","name":"gpt-4o-mini"}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{agent}");
+    let (status, saved) = send(
+        &router,
+        Method::POST,
+        "/api/stored/workflows",
+        Some(json!({
+            "id":"agent-foreach",
+            "inputSchema":{"type":"array"},
+            "outputSchema":{"type":"array"},
+            "graph":[{"type":"foreach","id":"each","opts":{"concurrency":1},
+                "step":{"type":"agent","id":"ask","agentId":"loop-agent"}}]
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    for action in ["create-run", "start"] {
+        let body = if action == "start" {
+            json!({"inputData":[{"prompt":"one"},{"prompt":"two"},{"prompt":"three"}]})
+        } else {
+            json!({})
+        };
+        let (status, reply) = send(
+            &router,
+            Method::POST,
+            &format!("/api/workflows/agent-foreach/{action}?runId=loop-run"),
+            Some(body),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+    }
+    server.abort();
+    let (status, detail) = send(
+        &router,
+        Method::GET,
+        "/api/workflows/agent-foreach/runs/loop-run",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["status"], "success", "{detail}");
+    assert_eq!(
+        detail["result"],
+        json!([{"text":"answer"},{"text":"answer"},{"text":"answer"}])
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    Ok(())
+}

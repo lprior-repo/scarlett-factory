@@ -1011,7 +1011,7 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_api_provider_routes::router(provider_registry))
         .merge(factory_web_source_control_routes::router())
         .layer(Extension(Arc::new(
-            factory_scarlett_api_stored_agents::models::Selections::default(),
+            factory_scarlett_api_stored_agents::models::Selections::new(projects.pool.clone()),
         )))
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
         .layer(Extension(runtime.registry))

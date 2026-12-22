@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::super::factory_agent_lifecycle_runtime::Claim;
 use super::super::factory_request_auth::RequestAuth;
 use super::super::native_json;
 use super::completion::{invalid_request, provider_headers};
@@ -1206,6 +1207,8 @@ pub(super) async fn append_network_in(
     .await
 }
 
+pub(super) use observer::Error as StreamStartError;
+
 pub(super) struct StreamTurn {
     pool: PgPool,
     run: Run,
@@ -1225,12 +1228,13 @@ impl StreamTurn {
         call: &Call<'_>,
         turns: &[Turn<'_>],
         wire: &mut WireRequest,
+        claim: &mut Claim<'_>,
     ) -> Result<Self, observer::Error> {
         let started_at = Utc::now();
         let observation = if run.read_only {
             None
         } else {
-            Some(observer::prepare(pool, &mut run, started_at, http, wire).await?)
+            Some(observer::prepare(pool, &mut run, started_at, http, wire, claim).await?)
         };
         if !run.observation_parts.is_empty() {
             run.observed_inputs = run.inputs.len();
