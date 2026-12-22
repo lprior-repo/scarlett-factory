@@ -13,26 +13,41 @@ const MISSING_ITEM: &str = "_missingItem";
 const CANONICAL_PHASE_REASON: &str =
     "The work item does not have one canonical phase on the requested board.";
 
+/// A run is open for card `b`, or a start is queued that would open one.
+macro_rules! run_active {
+    () => {
+        "(EXISTS (SELECT 1 FROM factory_run_bindings rb WHERE rb.org_id = b.org_id
+               AND rb.factory_project_id = b.factory_project_id AND rb.work_item_id = b.id::text
+               AND rb.status = 'active'
+               AND (EXISTS (SELECT 1 FROM factory_open_runs r WHERE r.binding_id = rb.id::text
+                       AND r.closed_at IS NULL)
+                   OR EXISTS (SELECT 1 FROM factory_pending_starts p WHERE p.binding_id = rb.id::text
+                       AND p.status IN ('pending', 'retry', 'leased'))))
+            OR EXISTS (SELECT 1 FROM factory_deferred_decisions d WHERE d.org_id = b.org_id
+               AND d.factory_project_id = b.factory_project_id AND d.work_item_id = b.id::text
+               AND d.decision->>'type' = 'invokeSkill'
+               AND d.status IN ('pending', 'retry', 'leased')))"
+    };
+}
+
 macro_rules! card_query {
     ($columns:literal $(, $lock:literal)?) => {
         concat!("SELECT ", $columns, "
          FROM factory_board_items b JOIN factory_work_items w ON w.id::text = b.work_item_id
               AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id
          WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id = $3::uuid AND b.board = $4
-           AND NOT EXISTS (SELECT 1 FROM factory_work_item_sources s WHERE s.org_id = b.org_id
+           AND (($5::text IS NULL AND NOT $6) OR NOT EXISTS (
+               SELECT 1 FROM factory_work_item_sources s WHERE s.org_id = b.org_id
                AND s.factory_project_id = b.factory_project_id AND s.work_item_id = b.work_item_id
                HAVING count(*) > 1 OR count(*) <> count(*) FILTER (WHERE
                    s.provider = 'beads' AND s.integration_id = 'beads' AND s.source_type = 'issue'
                    AND s.role = 'origin' AND s.external_id LIKE 'issue:beads:%'
-                   AND s.workspace_id IS NULL AND s.url IS NULL))
+                   AND s.workspace_id IS NULL AND s.url IS NULL)))
            AND NOT EXISTS (SELECT 1 FROM factory_run_bindings rb WHERE rb.org_id = b.org_id
                AND rb.factory_project_id = b.factory_project_id AND rb.work_item_id = b.id::text
                AND rb.status = 'active' AND ($5::text IS NULL OR rb.id::text <> $5)
-               AND ($5::text IS NOT NULL OR $6
-                   OR EXISTS (SELECT 1 FROM factory_open_runs r WHERE r.binding_id = rb.id::text
-                       AND r.closed_at IS NULL)
-                   OR EXISTS (SELECT 1 FROM factory_pending_starts p WHERE p.binding_id = rb.id::text
-                       AND p.status IN ('pending', 'retry', 'leased'))))
+               AND ($5::text IS NOT NULL OR $6))
+           AND ($5::text IS NOT NULL OR NOT ", run_active!(), ")
            AND NOT EXISTS (SELECT 1 FROM factory_work_item_subscriptions s WHERE s.org_id = b.org_id
                AND s.work_item_id = b.id::text)
            AND NOT coalesce(b.metadata ? 'phaseGoal', false)", $($lock)?)
@@ -65,8 +80,16 @@ struct Card {
     armed: bool,
 }
 
+/// Why a person cannot move the card right now. Nothing is recorded for these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Blocked {
+    RunActive,
+    WorkingStage,
+}
+
 pub(super) enum Outcome {
     OutsideContract,
+    Blocked(Blocked),
     Missing,
     Replay(Value),
     Evaluated {
@@ -82,6 +105,7 @@ pub(super) enum Outcome {
 pub(super) enum Allowance {
     Allowed,
     Refused(String),
+    Blocked(Blocked),
     Outside,
 }
 
@@ -241,18 +265,7 @@ async fn commit_once(
             .fetch_optional(&mut *tx)
             .await?;
     let Some((title, stages, snapshot_revision)) = snapshot else {
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM factory_board_items WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid)",
-        )
-        .bind(org)
-        .bind(project)
-        .bind(request.card)
-        .fetch_one(&mut *tx)
-        .await?;
-        if exists {
-            return Ok(Outcome::OutsideContract);
-        }
-        return refuse_absent(tx, request).await;
+        return unmovable(tx, request, binding_id).await;
     };
     let Some(from) = stage(&stages) else {
         return refuse(tx, request, title, None, CANONICAL_PHASE_REASON).await;
@@ -260,10 +273,14 @@ async fn commit_once(
     if binding_id.is_none() && i64::from(snapshot_revision) != request.expected {
         return replay_or_stale(tx, request, title, from, snapshot_revision).await;
     }
-    match verdict(from, allows) {
-        Ok(()) => {}
-        Err(None) => return Ok(Outcome::OutsideContract),
-        Err(Some(reason)) => return refuse(tx, request, title, Some(from), &reason).await,
+    match allows(from) {
+        Some(Allowance::Allowed) => {}
+        Some(Allowance::Outside) => return Ok(Outcome::OutsideContract),
+        Some(Allowance::Blocked(blocked)) => return Ok(Outcome::Blocked(blocked)),
+        Some(Allowance::Refused(reason)) => {
+            return refuse(tx, request, title, Some(from), &reason).await;
+        }
+        None => return refuse(tx, request, title, Some(from), CANONICAL_PHASE_REASON).await,
     }
     if !lock_board(&mut tx, request).await? {
         return Ok(Outcome::OutsideContract);
@@ -289,6 +306,10 @@ async fn commit_once(
         armed,
     }) = card
     else {
+        // A start can commit after the snapshot; a person's move must not be recorded as a missing card.
+        if binding_id.is_none() {
+            return unmovable(tx, request, binding_id).await;
+        }
         return refuse_absent(tx, request).await;
     };
     let Some(current) = stage(&stages) else {
@@ -396,12 +417,30 @@ async fn lock_active_binding(
     Ok(active.is_some())
 }
 
-fn verdict(from: &str, allows: &impl Fn(&str) -> Option<Allowance>) -> Result<(), Option<String>> {
-    match allows(from) {
-        Some(Allowance::Allowed) => Ok(()),
-        Some(Allowance::Outside) => Err(None),
-        Some(Allowance::Refused(reason)) => Err(Some(reason)),
-        None => Err(Some(CANONICAL_PHASE_REASON.to_owned())),
+/// Explains why `card_query!` returned no card for this move.
+async fn unmovable(
+    mut tx: Transaction<'_, Postgres>,
+    request: &Move<'_>,
+    binding_id: Option<&str>,
+) -> Result<Outcome, sqlx::Error> {
+    if let Some(outcome) = replay_request(&mut tx, request).await? {
+        return Ok(outcome);
+    }
+    let run_active: Option<bool> = sqlx::query_scalar(concat!(
+        "SELECT ",
+        run_active!(),
+        " FROM factory_board_items b
+         WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id = $3::uuid"
+    ))
+    .bind(request.org)
+    .bind(request.project)
+    .bind(request.card)
+    .fetch_optional(&mut *tx)
+    .await?;
+    match run_active {
+        None => refuse_absent(tx, request).await,
+        Some(true) if binding_id.is_none() => Ok(Outcome::Blocked(Blocked::RunActive)),
+        Some(_) => Ok(Outcome::OutsideContract),
     }
 }
 
@@ -784,8 +823,20 @@ mod tests {
         request: &Move<'_>,
         allows: impl Fn(&str) -> Option<Allowance>,
     ) -> Result<(), Box<dyn Error>> {
+        assert_unrecorded(lab, request, allows, |outcome| {
+            matches!(outcome, Outcome::OutsideContract)
+        })
+        .await
+    }
+
+    async fn assert_unrecorded(
+        lab: Lab,
+        request: &Move<'_>,
+        allows: impl Fn(&str) -> Option<Allowance>,
+        expected: impl Fn(&Outcome) -> bool,
+    ) -> Result<(), Box<dyn Error>> {
         let outcome = commit(&lab.pool, request, allows).await?;
-        assert!(matches!(outcome, Outcome::OutsideContract));
+        assert!(expected(&outcome));
         let receipts: i64 =
             sqlx::query_scalar("SELECT count(*) FROM factory_rule_ingress WHERE identity = $1")
                 .bind(request.ingress)
@@ -839,9 +890,12 @@ mod tests {
         };
         seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
         bind_run(&lab.pool, false, "sent").await?;
-        assert_outside(lab, &request("barrier-open-run", 1, 3), |_| {
-            Some(Allowance::Allowed)
-        })
+        assert_unrecorded(
+            lab,
+            &request("barrier-open-run", 1, 3),
+            |_| Some(Allowance::Allowed),
+            |outcome| matches!(outcome, Outcome::Blocked(Blocked::RunActive)),
+        )
         .await
     }
 
@@ -853,9 +907,12 @@ mod tests {
         };
         seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
         bind_run(&lab.pool, true, "leased").await?;
-        assert_outside(lab, &request("barrier-queued-start", 1, 3), |_| {
-            Some(Allowance::Allowed)
-        })
+        assert_unrecorded(
+            lab,
+            &request("barrier-queued-start", 1, 3),
+            |_| Some(Allowance::Allowed),
+            |outcome| matches!(outcome, Outcome::Blocked(Blocked::RunActive)),
+        )
         .await
     }
 

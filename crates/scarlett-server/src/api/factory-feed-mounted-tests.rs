@@ -677,7 +677,7 @@ async fn mounted_transition_preserves_explicit_empty_edges_and_same_phase_revisi
 }
 
 #[tokio::test]
-async fn mounted_transition_preserves_explicit_edges_and_does_not_enable_terminal_reopens()
+async fn mounted_transition_preserves_explicit_edges_and_reopens_only_where_declared()
 -> Result<(), Box<dyn Error>> {
     let f = TransitionFixture::start(Some(json!(["done"]))).await?;
     let before = f.placement().await?;
@@ -696,16 +696,29 @@ async fn mounted_transition_preserves_explicit_edges_and_does_not_enable_termina
     assert_eq!(accepted["stage"], "done");
     let after = f.placement().await?;
     assert_eq!(after.0, json!(["done"]));
-    let id = uuid::Uuid::new_v4();
-    f.move_to("queued", after.2, id, StatusCode::NOT_IMPLEMENTED)
+    let undeclared = f
+        .move_to(
+            "held",
+            after.2,
+            uuid::Uuid::new_v4(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
         .await?;
+    assert_eq!(
+        undeclared["reason"],
+        "The Move Test board does not allow moving from done to held. Next stages declared from done: queued."
+    );
     assert_eq!(f.placement().await?, after);
-    assert_eq!(f.effects(id).await?, (0, 0, 0));
+    let reopened = f
+        .move_to("queued", after.2, uuid::Uuid::new_v4(), StatusCode::OK)
+        .await?;
+    assert_eq!(reopened["stage"], "queued");
+    assert_eq!(f.placement().await?.0, json!(["queued"]));
     Ok(())
 }
 
 #[tokio::test]
-async fn mounted_transition_allows_null_edges_but_keeps_working_moves_disabled()
+async fn mounted_transition_allows_null_edges_and_declared_exits_from_a_working_phase()
 -> Result<(), Box<dyn Error>> {
     let f = TransitionFixture::start(Some(Value::Null)).await?;
     let (_, _, revision) = f.placement().await?;
@@ -722,10 +735,279 @@ async fn mounted_transition_allows_null_edges_but_keeps_working_moves_disabled()
     let before = f.placement().await?;
     assert_eq!(before.0, json!(["busy"]));
     let id = uuid::Uuid::new_v4();
-    f.move_to("held", before.2, id, StatusCode::NOT_IMPLEMENTED)
+    let undeclared = f
+        .move_to("done", before.2, id, StatusCode::UNPROCESSABLE_ENTITY)
         .await?;
+    assert_eq!(undeclared["code"], "invalid_transition");
     assert_eq!(f.placement().await?, before);
-    assert_eq!(f.effects(id).await?, (0, 0, 0));
+    let moved = f
+        .move_to("held", before.2, uuid::Uuid::new_v4(), StatusCode::OK)
+        .await?;
+    assert_eq!(moved["stage"], "held");
+    assert_eq!(f.placement().await?.2, before.2 + 1);
+    Ok(())
+}
+
+struct WorkCard {
+    f: TransitionFixture,
+    id: String,
+    path: String,
+}
+
+impl WorkCard {
+    async fn planning() -> Result<Self, Box<dyn Error>> {
+        let f = TransitionFixture::start(None).await?;
+        let items = format!("/web/factory/projects/{}/work-items", f.project);
+        let created = request(
+            &f.router,
+            Method::POST,
+            &items,
+            Some(json!({"board":"work","title":"Take over"})),
+        )
+        .await?;
+        let id = response_json(created, StatusCode::OK).await?["workItem"]["id"]
+            .as_str()
+            .ok_or("work card ID missing")?
+            .to_owned();
+        let path = format!("{items}/{id}/transition");
+        let card = Self { f, id, path };
+        card.place("planning").await?;
+        Ok(card)
+    }
+
+    async fn place(&self, stage: &str) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE factory_board_items SET stages = $2 WHERE id = $1::uuid")
+            .bind(&self.id)
+            .bind(json!([stage]))
+            .execute(&self.f.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn row(&self) -> Result<Value, sqlx::Error> {
+        sqlx::query_scalar("SELECT to_jsonb(b) FROM factory_board_items b WHERE id = $1::uuid")
+            .bind(&self.id)
+            .fetch_one(&self.f.pool)
+            .await
+    }
+
+    async fn move_to(
+        &self,
+        stage: &str,
+        id: uuid::Uuid,
+        expected: StatusCode,
+    ) -> Result<Value, Box<dyn Error>> {
+        self.move_from(stage, 1, id, expected).await
+    }
+
+    async fn move_from(
+        &self,
+        stage: &str,
+        revision: i32,
+        id: uuid::Uuid,
+        expected: StatusCode,
+    ) -> Result<Value, Box<dyn Error>> {
+        let response = request(
+            &self.f.router,
+            Method::POST,
+            &self.path,
+            Some(json!({"board":"work","stage":stage,"expectedRevision":revision,
+                "requestId":id.to_string(),"cause":"Take over"})),
+        )
+        .await?;
+        response_json(response, expected).await
+    }
+
+    async fn bind(&self) -> Result<String, sqlx::Error> {
+        sqlx::query_scalar(
+            "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
+                 thread_id, resource_id, session_id, branch, status, created_at)
+             VALUES (gen_random_uuid(), 'local', $1, $2, 'work', 'thread', $1, 'thread', 'branch',
+                 'active', now()) RETURNING id::text",
+        )
+        .bind(&self.f.project)
+        .bind(&self.id)
+        .fetch_one(&self.f.pool)
+        .await
+    }
+
+    async fn assert_blocked(&self, stage: &str, code: &str) -> Result<(), Box<dyn Error>> {
+        let before = self.row().await?;
+        let id = uuid::Uuid::new_v4();
+        let body = self.move_to(stage, id, StatusCode::CONFLICT).await?;
+        assert_eq!(body["error"], code);
+        assert!(body["message"].as_str().is_some_and(|text| !text.is_empty()));
+        assert_eq!(self.row().await?, before);
+        assert_eq!(self.f.effects(id).await?, (0, 0, 0));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_person_takes_an_idle_card_out_of_planning_and_the_receipt_replays()
+-> Result<(), Box<dyn Error>> {
+    let card = WorkCard::planning().await?;
+    let mut revision = 1;
+    for stage in ["intake", "canceled", "done"] {
+        card.place("planning").await?;
+        let id = uuid::Uuid::new_v4();
+        let moved = card.move_from(stage, revision, id, StatusCode::OK).await?;
+        assert_eq!(moved["result"]["status"], "accepted");
+        assert_eq!(moved["result"]["stage"], stage);
+        let row = card.row().await?;
+        assert_eq!(row["stages"], json!([stage]));
+        assert_eq!(row["revision"], revision + 1);
+        let replay = card.move_from(stage, revision, id, StatusCode::OK).await?;
+        assert_eq!(replay, moved);
+        assert_eq!(card.row().await?, row);
+        assert_eq!(card.f.effects(id).await?, (1, 1, 1));
+        let audited: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_events
+             WHERE action = 'factory.work_item.stage_moved' AND metadata->>'transitionId' = $1
+               AND metadata->>'from' = 'planning' AND metadata->>'to' = $2",
+        )
+        .bind(moved["result"]["transitionId"].as_str())
+        .bind(stage)
+        .fetch_one(&card.f.pool)
+        .await?;
+        assert_eq!(audited, 1);
+        revision += 1;
+    }
+    card.place("planning").await?;
+    let stale = card
+        .move_from("intake", 1, uuid::Uuid::new_v4(), StatusCode::CONFLICT)
+        .await?;
+    assert_eq!(stale["result"]["code"], "stale");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_working_phase_without_usable_exits_still_lets_a_person_take_the_card()
+-> Result<(), Box<dyn Error>> {
+    let card = WorkCard::planning().await?;
+    let mut revision = 1;
+    for next in [json!([]), json!(["execute"])] {
+        sqlx::query(
+            "UPDATE factory_board_phases SET next_phases = $2, exit_tool = NULL, outcomes = NULL
+             WHERE factory_project_id = $1 AND board_key = 'work' AND phase_key = 'planning'",
+        )
+        .bind(&card.f.project)
+        .bind(next)
+        .execute(&card.f.pool)
+        .await?;
+        for stage in ["intake", "canceled", "done"] {
+            card.place("planning").await?;
+            card.move_from(stage, revision, uuid::Uuid::new_v4(), StatusCode::OK)
+                .await?;
+            revision += 1;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_card_with_an_open_run_or_queued_start_answers_409_until_it_ends()
+-> Result<(), Box<dyn Error>> {
+    let card = WorkCard::planning().await?;
+    let binding = card.bind().await?;
+    sqlx::query(
+        "INSERT INTO factory_open_runs (kickoff_id, binding_id, role, started_by, org_id,
+             factory_project_id, work_item_id, session_id, thread_id, branch, created_at)
+         VALUES ('kickoff', $1, 'work', 'local', 'local', $2, $3, 'thread', 'thread', 'branch', now())",
+    )
+    .bind(&binding)
+    .bind(&card.f.project)
+    .bind(&card.id)
+    .execute(&card.f.pool)
+    .await?;
+    for stage in ["intake", "canceled", "done"] {
+        card.assert_blocked(stage, "work_item_run_active").await?;
+    }
+    sqlx::query("UPDATE factory_open_runs SET closed_at = 1")
+        .execute(&card.f.pool)
+        .await?;
+    sqlx::query(
+        "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id,
+             kickoff_key, message, status, attempts, available_at, created_at, updated_at)
+         VALUES (gen_random_uuid(), 'local', $1, $2, 'kickoff', 'start', 'pending', 0, now(), now(), now())",
+    )
+    .bind(&card.f.project)
+    .bind(&binding)
+    .execute(&card.f.pool)
+    .await?;
+    for status in ["pending", "retry", "leased"] {
+        sqlx::query("UPDATE factory_pending_starts SET status = $1")
+            .bind(status)
+            .execute(&card.f.pool)
+            .await?;
+        card.assert_blocked("canceled", "work_item_run_active").await?;
+    }
+    sqlx::query("UPDATE factory_pending_starts SET status = 'sent'")
+        .execute(&card.f.pool)
+        .await?;
+    card.move_to("canceled", uuid::Uuid::new_v4(), StatusCode::OK)
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_that_has_no_session_yet_blocks_the_move() -> Result<(), Box<dyn Error>> {
+    let card = WorkCard::planning().await?;
+    sqlx::query(
+        "INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id,
+             work_item_id, idempotency_key, causal_chain, decision, status, attempts,
+             delivery_generation, failure_occurrence, available_at, created_at, updated_at)
+         VALUES (gen_random_uuid(), 'local', $1, 'evaluation', $2, 'queued-start', '[]'::jsonb,
+             '{\"type\":\"invokeSkill\",\"role\":\"work\",\"skillName\":\"factory-plan\"}'::jsonb,
+             'pending', 0, 0, 0, now(), now(), now())",
+    )
+    .bind(&card.f.project)
+    .bind(&card.id)
+    .execute(&card.f.pool)
+    .await?;
+    for status in ["pending", "retry", "leased"] {
+        sqlx::query("UPDATE factory_deferred_decisions SET status = $1")
+            .bind(status)
+            .execute(&card.f.pool)
+            .await?;
+        card.assert_blocked("intake", "work_item_run_active").await?;
+    }
+    sqlx::query("UPDATE factory_deferred_decisions SET status = 'proposed'")
+        .execute(&card.f.pool)
+        .await?;
+    card.move_to("intake", uuid::Uuid::new_v4(), StatusCode::OK)
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn working_to_working_moves_stay_closed_with_a_typed_conflict() -> Result<(), Box<dyn Error>> {
+    let card = WorkCard::planning().await?;
+    sqlx::query("UPDATE factory_projects SET default_model_id = 'fixture/model' WHERE id = $1::uuid")
+        .bind(&card.f.project)
+        .execute(&card.f.pool)
+        .await?;
+    card.assert_blocked("execute", "working_stage_move").await?;
+    card.assert_blocked("planning", "working_stage_move").await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_card_from_an_outside_issue_can_be_taken_out_of_a_working_phase()
+-> Result<(), Box<dyn Error>> {
+    let card = WorkCard::planning().await?;
+    sqlx::query(
+        "INSERT INTO factory_work_item_sources (id, org_id, factory_project_id, work_item_id,
+             provider, integration_id, source_type, external_id, key, labels, role, created_at, updated_at)
+         SELECT gen_random_uuid(), 'local', factory_project_id, work_item_id, 'github', 'github',
+             'issue', 'issue:41', '#41', '[]'::jsonb, 'origin', now(), now()
+         FROM factory_board_items WHERE id = $1::uuid",
+    )
+    .bind(&card.id)
+    .execute(&card.f.pool)
+    .await?;
+    card.move_to("canceled", uuid::Uuid::new_v4(), StatusCode::OK)
+        .await?;
     Ok(())
 }
 
