@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -536,7 +538,7 @@ fn anthropic_history(history: &[Value]) -> Option<Vec<Value>> {
                 }
             }
         } else if matches!(role, "user" | "assistant") {
-            messages.push(json!({"role":role,"content":[{"type":"text","text":content["content"].as_str()?}]}));
+            messages.push(json!({"role":role,"content":[{"type":"text","text":stored_message_text(content)?}]}));
         } else {
             return None;
         }
@@ -560,7 +562,7 @@ fn openai_input(
     for message in history {
         let content = &message["content"];
         match message["role"].as_str()? {
-            "user" => input.push(openai_user(content["content"].as_str()?)),
+            "user" => input.push(openai_user(&stored_message_text(content)?)),
             "signal" => {
                 let signal = signal_value(content)?;
                 let text =
@@ -601,6 +603,26 @@ fn openai_input(
         });
     }
     Some(input)
+}
+
+fn stored_message_text(content: &Value) -> Option<Cow<'_, str>> {
+    if let Some(text) = content.as_str().or_else(|| content["content"].as_str()) {
+        return Some(Cow::Borrowed(text));
+    }
+    let mut parts = content["parts"].as_array()?.iter().filter_map(|part| {
+        (part["type"] == "text").then(|| part["text"].as_str()).flatten()
+    });
+    let first = parts.next()?;
+    let Some(second) = parts.next() else {
+        return Some(Cow::Borrowed(first));
+    };
+    let mut text = String::with_capacity(first.len() + second.len());
+    text.push_str(first);
+    text.push_str(second);
+    for part in parts {
+        text.push_str(part);
+    }
+    Some(Cow::Owned(text))
 }
 
 fn openai_user(text: &str) -> Value {
