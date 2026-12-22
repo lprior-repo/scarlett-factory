@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-pub(in crate::units) const WORKFLOW: &str = "native-agent-generate-approval";
+pub(in crate::units) use scarlett_runtime::pg::workflow_history_import::NATIVE_AGENT_APPROVAL as WORKFLOW;
 const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
 const DENIED: &str = "Tool call was not approved by the user";
 

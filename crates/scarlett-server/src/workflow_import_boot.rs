@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use scarlett_runtime::pg::workflow_history_import::{
     WorkflowHistoryImportError, WorkflowHistoryImportPage, import_workflow_history_v1_page,
+    workflow_history_v1_source_is_empty as source_is_empty,
 };
 use sqlx::PgPool;
 use thiserror::Error;
@@ -40,22 +41,6 @@ pub(super) async fn complete(pool: &PgPool) -> Result<u64, BootImportError> {
         WALL_BUDGET,
     )
     .await
-}
-
-async fn source_is_empty(pool: &PgPool) -> Result<bool, WorkflowHistoryImportError> {
-    let source_exists: bool =
-        sqlx::query_scalar("SELECT to_regclass('public.scarlett_workflow_snapshot') IS NOT NULL")
-            .fetch_one(pool)
-            .await?;
-    if !source_exists {
-        return Ok(true);
-    }
-
-    let has_source_rows: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot LIMIT 1)")
-            .fetch_one(pool)
-            .await?;
-    Ok(!has_source_rows)
 }
 
 async fn drain_with_completion_check(

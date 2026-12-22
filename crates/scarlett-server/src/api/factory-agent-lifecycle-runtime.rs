@@ -12,7 +12,7 @@ use tokio::time::Instant;
 
 use super::{native_json, native_raw_json};
 
-const WORKFLOW: &str = "native-agent-stream";
+use scarlett_runtime::pg::workflow_history_import::NATIVE_AGENT_STREAM as WORKFLOW;
 const MAX_EVENTS: i32 = 65_536;
 const MAX_RUN_BYTES: usize = 16 * 1024 * 1024;
 const IDLE_LIMIT: Duration = Duration::from_secs(300);
