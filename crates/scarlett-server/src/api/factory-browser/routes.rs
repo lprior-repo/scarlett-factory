@@ -73,6 +73,13 @@ pub(in crate::units) async fn ticket(Path(agent): Path<String>, request: Request
     let Some(rt) = parts.extensions.get::<Arc<Runtime>>() else {
         return factory_route_registry::not_found(&parts.headers);
     };
+    if agent != AGENT {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"No browser session for this agent"}),
+            &parts.headers,
+        );
+    }
     let result = rt.tickets.lock().await.issue(key, Instant::now());
     match result {
         Ok(body) => native_json(StatusCode::OK, body, &parts.headers),
@@ -112,6 +119,13 @@ pub(in crate::units) async fn stream(Path(agent): Path<String>, request: Request
     let Some(rt) = parts.extensions.get::<Arc<Runtime>>().cloned() else {
         return factory_route_registry::not_found(&parts.headers);
     };
+    if agent != AGENT {
+        return native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"No browser session for this agent"}),
+            &parts.headers,
+        );
+    }
     if let Some(ticket) = ticket
         && !rt
             .tickets

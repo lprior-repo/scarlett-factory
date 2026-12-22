@@ -34,6 +34,7 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
     assert_eq!(created["goal"]["judgeModelId"], "openai/fixture-judge");
     assert_eq!(created["goal"]["maxRuns"], 5);
     assert_eq!(created["goal"]["runsUsed"], 0);
+    assert_objective_response_fields(&created["goal"]);
     let goal_id = created["goal"]["id"]
         .as_str()
         .ok_or("created objective has no id")?
@@ -63,6 +64,34 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
     assert_eq!(read_back["goal"]["id"], goal_id);
     assert_eq!(read_back["goal"]["objective"], "Ship the release notes");
     assert_eq!(read_back["goal"]["maxRuns"], 5);
+    assert_objective_response_fields(&read_back["goal"]);
+
+    let (status, extra_set_field) = send(
+        &router,
+        Method::PUT,
+        &path,
+        Some(json!({"objective":"must not be applied","unexpected":true})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{extra_set_field}");
+    assert_eq!(extra_set_field["error"], "Invalid request body");
+    assert_eq!(extra_set_field["issues"][0]["field"], "unexpected");
+    let (status, extra_update_field) = send(
+        &router,
+        Method::PATCH,
+        &path,
+        Some(json!({"status":"done","unexpected":true})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{extra_update_field}");
+    assert_eq!(extra_update_field["error"], "Invalid request body");
+    assert_eq!(extra_update_field["issues"][0]["field"], "unexpected");
+    let (status, unchanged_after_extra_fields) = send(&router, Method::GET, &get_path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{unchanged_after_extra_fields}");
+    assert_eq!(unchanged_after_extra_fields["goal"]["id"], goal_id);
+    assert_eq!(unchanged_after_extra_fields["goal"]["objective"], "Ship the release notes");
+    assert_eq!(unchanged_after_extra_fields["goal"]["status"], "active");
+    assert_objective_response_fields(&unchanged_after_extra_fields["goal"]);
 
     let (status, invalid_set) =
         send(&router, Method::PUT, &path, Some(json!({"objective":42}))).await?;
@@ -135,6 +164,7 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
     assert_eq!(paused["goal"]["status"], "paused");
     assert_eq!(paused["goal"]["judgeModelId"], "openai/updated-judge");
     assert_eq!(paused["goal"]["maxRuns"], 9);
+    assert_objective_response_fields(&paused["goal"]);
 
     let (status, replaced) = send(
         &router,
@@ -151,6 +181,7 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
         replaced["goal"]["maxRuns"],
         scarlett_core::contracts::goal::DEFAULT_GOAL_MAX_RUNS
     );
+    assert_objective_response_fields(&replaced["goal"]);
 
     let (status, missing_thread) = send(
         &router,
@@ -189,4 +220,38 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
     assert_eq!(status, StatusCode::OK, "{repeated_delete}");
     assert_eq!(repeated_delete, json!({}));
     Ok(())
+}
+
+fn assert_objective_response_fields(goal: &Value) {
+    let fields = goal
+        .as_object()
+        .expect("objective response goal must be an object");
+    assert!(
+        fields.keys().all(|field| matches!(
+            field.as_str(),
+            "id" | "objective" | "status" | "runsUsed" | "maxRuns" | "judgeModelId"
+                | "startedAt" | "updatedAt" | "pausedReason"
+        )),
+        "undeclared objective response field: {fields:?}"
+    );
+    for field in ["objective", "status"] {
+        assert!(fields.get(field).is_some_and(Value::is_string), "{field} must be a string: {fields:?}");
+    }
+    for field in ["runsUsed", "startedAt", "updatedAt"] {
+        assert!(fields.get(field).is_some_and(Value::is_number), "{field} must be a number: {fields:?}");
+    }
+    for field in ["id", "maxRuns", "judgeModelId", "pausedReason"] {
+        assert!(
+            fields.get(field).is_none_or(|value| match field {
+                "id" | "judgeModelId" | "pausedReason" => value.is_string(),
+                "maxRuns" => value.is_number(),
+                _ => false,
+            }),
+            "{field} has the wrong type: {fields:?}"
+        );
+    }
+    assert!(
+        matches!(fields.get("status").and_then(Value::as_str), Some("active" | "paused" | "done")),
+        "status is outside the OpenAPI enum: {fields:?}"
+    );
 }

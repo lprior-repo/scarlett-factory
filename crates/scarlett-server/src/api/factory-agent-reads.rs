@@ -61,6 +61,13 @@ pub(super) fn goal_response(goal: Option<Value>) -> Value {
     let Some(Value::Object(mut fields)) = goal else {
         return json!({});
     };
+    fields.retain(|field, _| {
+        matches!(
+            field.as_str(),
+            "id" | "objective" | "status" | "runsUsed" | "maxRuns" | "judgeModelId"
+                | "startedAt" | "updatedAt" | "pausedReason"
+        )
+    });
     // The native registry has no per-agent override for the run budget.
     if fields.get("maxRuns").is_none_or(Value::is_null) {
         fields.insert(
