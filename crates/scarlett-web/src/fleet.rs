@@ -392,7 +392,7 @@ pub(crate) fn FleetPage() -> Element {
 
 #[cfg(test)]
 mod tests {
-    use super::{FleetResponse, FleetStatus, drift_label, queue_age, ratio_label};
+    use super::{FleetOff, FleetResponse, FleetStatus, drift_label, queue_age, ratio_label};
 
     #[test]
     fn status_decodes_the_live_wire_contract_without_inventing_optional_values() {
