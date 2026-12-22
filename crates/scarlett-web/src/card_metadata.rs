@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 use gloo_net::http::Request;
 use serde::{Deserialize, Serialize};
 
-use crate::card_timeline::{CardTimeline, StageEntry};
+use crate::card_timeline::{CardTimeline, StageHistory};
 use crate::{
     ErrorNotice,
     api::{ApiError, PROJECTS, decode, encode},
@@ -26,7 +26,7 @@ pub(super) struct Item {
     #[serde(rename = "workItem")]
     work: WorkRevision,
     #[serde(rename = "stageHistory")]
-    pub stage_history: Vec<StageEntry>,
+    pub stage_history: StageHistory,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -420,5 +420,73 @@ mod tests {
             validate("a", &"b".repeat(8001)),
             Err("Description must be at most 8000 characters".into())
         );
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    use serde_json::{from_value, json};
+    fn item() -> serde_json::Value {
+        json!({
+            "id":"card", "title":"Displayed title", "description":"Text",
+            "revision":4, "workItem":{"revision":5},
+            "stageHistory":[
+                {"stage":"A","enteredAt":"t1","by":"user","exitedAt":"t2"},
+                {}, 42,
+                {"stage":"B","enteredAt":"t3","by":"user"},
+                {"stage":7,"enteredAt":"t4","by":"user"},
+                ["C","t5",null,"user",null]
+            ]
+        })
+    }
+    #[test]
+    fn mixed_history_retains_metadata_and_valid_rows() -> Result<(), serde_json::Error> {
+        let list: ItemList = from_value(json!({"workItems":[item()]}))?;
+        let single: ItemResponse = from_value(json!({"workItem":item()}))?;
+        assert_eq!(list.work_items.as_slice(), &[single.work_item.clone()]);
+        let result = single.work_item;
+        assert_eq!(result.title, "Displayed title");
+        assert_eq!(result.version(), (4, 5));
+        assert_eq!(result.stage_history.omitted, 4);
+        assert_eq!(
+            result
+                .stage_history
+                .entries
+                .iter()
+                .map(|e| e.stage.as_str())
+                .collect::<Vec<_>>(),
+            ["A", "B"]
+        );
+        Ok(())
+    }
+    #[test]
+    fn keeps_outer_metadata_and_history_container_strict() {
+        for bad in [json!(null), json!({}), json!("bad")] {
+            let mut value = item();
+            value["stageHistory"] = bad;
+            assert!(from_value::<Item>(value).is_err());
+        }
+        let mut missing = item();
+        if let Some(object) = missing.as_object_mut() {
+            object.remove("stageHistory");
+        }
+        assert!(from_value::<Item>(missing).is_err());
+        let mut bad_title = item();
+        bad_title["title"] = json!(7);
+        assert!(from_value::<Item>(bad_title).is_err());
+        let mut bad_revision = item();
+        bad_revision["workItem"]["revision"] = json!("5");
+        assert!(from_value::<Item>(bad_revision).is_err());
+    }
+    #[test]
+    fn empty_and_entirely_invalid_are_distinct() -> Result<(), serde_json::Error> {
+        let empty: StageHistory = from_value(json!([]))?;
+        let invalid: StageHistory = from_value(json!([{}, null]))?;
+        assert!(empty.entries.is_empty());
+        assert!(invalid.entries.is_empty());
+        assert_eq!(empty.omitted, 0);
+        assert_eq!(invalid.omitted, 2);
+        Ok(())
     }
 }
