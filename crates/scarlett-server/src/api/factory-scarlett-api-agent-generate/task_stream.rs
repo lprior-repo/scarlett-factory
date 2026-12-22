@@ -53,7 +53,7 @@ impl Turn {
                 let name = tool["name"].as_str()?;
                 if memory.is_some() {
                     task_wire::task_name(name)
-                        .map(|t| t.as_str())
+                        .map(|tool| tool.as_str())
                         .or_else(|| crate::units::browser::tool_name(name))
                 } else {
                     builder_name(name).or_else(|| crate::units::browser::tool_name(name))
@@ -188,6 +188,13 @@ enum TaskToolResult {
 }
 
 impl TaskToolResult {
+    fn into_result(self) -> Result<Value, String> {
+        match self {
+            Self::Json(value) => Ok(value),
+            Self::ErrorText(error) => Err(error),
+        }
+    }
+
     fn from_builder(value: Result<Value, String>) -> Self {
         match value {
             Ok(value) => Self::from_value(value),
@@ -224,6 +231,24 @@ impl TaskToolResult {
             }
         }
     }
+}
+
+async fn resolve_task(
+    memory: Option<&StreamTurn>,
+    tool: TaskTool,
+    args: &Value,
+) -> Result<TaskToolResult, StreamFailure> {
+    if let Some(error) = tool.validation_error(args) {
+        return Ok(TaskToolResult::from_value(error));
+    }
+    if memory.is_some_and(|memory| memory.read_only()) && !matches!(tool, TaskTool::Check) {
+        return Ok(TaskToolResult::ErrorText("Task memory is read-only".to_owned()));
+    }
+    let result = match memory.and_then(|memory| memory.task_scope()) {
+        Some((pool, thread)) => answer(pool, thread, tool, args).await,
+        None => serde_json::from_str(&tool.http_answer(args)).map_err(|_| StreamFailure::Invalid)?,
+    };
+    Ok(TaskToolResult::from_value(result))
 }
 
 fn emit(run_id: &str, out: &mut String, kind: &str, payload: &Value) {
@@ -427,25 +452,32 @@ impl Relay {
         let mut results = Vec::with_capacity(turn.calls.len());
         for call in turn.calls.drain(..) {
             let mut invocation = payload(&call, provider);
-            let result = if let Some(gate) = &self.approval
-                && let scarlett_runtime::turn::responses_tool_loop::Decision::Deny(reason) =
-                    gate.decision(round, call.call_id(), call.name())
-            {
-                TaskToolResult::ErrorText(reason.to_owned())
-            } else if let Some(memory) = &self.memory
-                && crate::units::browser::tool_name(call.name()).is_none()
-            {
-                let (pool, thread) = memory.task_scope();
-                let tool = TaskTool::parse(call.name()).ok_or(invalid)?;
-                let result = match tool.validation_error(call.args()) {
-                    Some(error) => error,
-                    None => answer(pool, thread, tool, call.args()).await,
-                };
-                TaskToolResult::from_value(result)
+            let gate = self.approval.as_ref();
+            let verdict = gate.and_then(|gate| gate.call_decision(round, call.call_id(), call.name()));
+            let result = if let Some(result) = gate.and_then(|gate| gate.executed_result(round, call.call_id(), call.name())) {
+                result
+            } else if let Some(Err(reason)) = verdict {
+                Err(reason)
             } else {
-                let builder = self.builder.as_ref().ok_or(invalid)?;
-                TaskToolResult::from_builder(builder.call(call.name(), call.args()).await)
+                let result = if let Some(tool) = TaskTool::parse(call.name()) {
+                    resolve_task(self.memory.as_ref(), tool, call.args()).await?.into_result()
+                } else {
+                    let builder = self.builder.as_ref().ok_or(invalid)?;
+                    builder.call(call.name(), call.args()).await
+                };
+                if let Some(gate) = gate
+                    && verdict.is_some()
+                {
+                    gate.persist_executed(round, call.call_id(), call.name(), &result)
+                        .await
+                        .map_err(|error| {
+                            tracing::warn!(%error, "Could not checkpoint approved stream tool result");
+                            StreamFailure::Storage
+                        })?;
+                }
+                result
             };
+            let result = TaskToolResult::from_builder(result);
             result.apply(&mut invocation);
             emit(&self.projection.run_id, out, "tool-result", &invocation);
             results.push(invocation);
@@ -453,14 +485,14 @@ impl Relay {
         turn.remaining -= 1;
         let more = turn.remaining > 0;
         if more
-            && let Some(memory) = &self.memory
+            && let Some((_, thread)) = self.memory.as_ref().and_then(|memory| memory.task_scope())
             && let Some(result) = results
                 .iter()
                 .rev()
                 .map(|r| &r["result"])
                 .find(|r| r["tasks"].is_array() && r["isError"] == false)
         {
-            turn.signal = turn.snapshot.update(memory.task_scope().1, result);
+            turn.signal = turn.snapshot.update(thread, result);
         }
         let message = turn.signal.as_ref().map(to_llm_message);
         let text = message.as_ref().and_then(|m| m["content"].as_str());

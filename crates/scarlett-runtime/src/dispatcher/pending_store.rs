@@ -47,7 +47,7 @@ impl PgPendingStartStore {
     async fn update_claim(
         &self,
         record: &PendingStart,
-        update: PendingClaimUpdate,
+        update: PendingClaimUpdate<'_>,
     ) -> Result<bool, sqlx::Error> {
         let mut tx = begin_claim_transaction(&self.pool).await?;
         let updated = update_pending_claim(

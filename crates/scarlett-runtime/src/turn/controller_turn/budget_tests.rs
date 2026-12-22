@@ -35,6 +35,10 @@ impl AsyncChatProvider for FakeProvider {
             let cancel = Arc::clone(&self.cancel);
             let stream = futures::stream::iter(chunks.into_iter().map(move |chunk| {
                 if chunk.get("_cancel").is_some() { cancel.store(true, Ordering::Relaxed); }
+                if let Some(error) = chunk["_cancel_stream"].as_str() {
+                    cancel.store(true, Ordering::Relaxed);
+                    return Err(FactoryError::new(error));
+                }
                 Ok(chunk)
             }));
             Ok(AsyncChatReply::Stream(Box::pin(stream)))
@@ -925,6 +929,58 @@ async fn declined_calls_still_charge_cumulatively() {
 }
 
 #[tokio::test]
+async fn provider_cancellation_error_preserves_partial_text_under_its_live_id() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let provider = FakeProvider {
+        steps: vec![vec![text_chunk("partial"), json!({"_cancel_stream":"chat stream cancelled"})]],
+        state: Mutex::new((0, Vec::new())),
+        cancel: Arc::clone(&cancel),
+    };
+    let mut tools = EchoTools { runs: 0, cancel_after: None, cancel: Arc::clone(&cancel) };
+    let mut events = Vec::new();
+    let completion = drive(
+        &provider,
+        &config("sys", 10, false),
+        &mut AutoApprove { decisions: 0 },
+        &mut tools,
+        &mut SavedRows { saves: 0 },
+        &cancel,
+        |event| events.push(event),
+    ).await.expect("cancellation settles the partial turn");
+    assert_eq!(end_reason(&events), Some("aborted"));
+    let live = events.iter().find_map(|event| {
+        (event["type"] == "message_start" && event["message"]["role"] == "assistant")
+            .then(|| &event["message"]["id"])
+    }).expect("live assistant message");
+    assert!(completion.rows.iter().any(|row| &row["id"] == live && row.to_string().contains("partial")));
+}
+
+#[tokio::test]
+async fn provider_failure_racing_cancellation_still_reports_the_failure() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let provider = FakeProvider {
+        steps: vec![vec![text_chunk("partial"), json!({"_cancel_stream":"upstream failed"})]],
+        state: Mutex::new((0, Vec::new())),
+        cancel: Arc::clone(&cancel),
+    };
+    let mut tools = EchoTools { runs: 0, cancel_after: None, cancel: Arc::clone(&cancel) };
+    let mut sink = SavedRows { saves: 0 };
+    let mut events = Vec::new();
+    let result = drive(
+        &provider,
+        &config("sys", 10, false),
+        &mut AutoApprove { decisions: 0 },
+        &mut tools,
+        &mut sink,
+        &cancel,
+        |event| events.push(event),
+    ).await;
+    assert_eq!(result.expect_err("upstream failure is not an abort").0, "upstream failed");
+    assert_eq!(sink.saves, 1);
+    assert_ne!(end_reason(&events), Some("aborted"));
+}
+
+#[tokio::test]
 async fn cancellation_mid_stream_ends_aborted_with_partial_text() {
     let cancel = Arc::new(AtomicBool::new(false));
     let provider = FakeProvider {
@@ -1300,7 +1356,7 @@ async fn parked_approval_cancelled_releases_gate_and_stops_turn() {
     let cancel = Arc::new(AtomicBool::new(false));
     let args = json!({"text": "hello"}).to_string();
     let provider = FakeProvider {
-        steps: vec![vec![tool_chunk("c0", &args)]],
+        steps: vec![vec![text_chunk("waiting for approval"), tool_chunk("c0", &args)]],
         state: Mutex::new((0, Vec::new())),
         cancel: Arc::clone(&cancel),
     };
@@ -1341,9 +1397,16 @@ async fn parked_approval_cancelled_releases_gate_and_stops_turn() {
     )
     .await;
     waiter.join().expect("cancellation thread completes");
-    let error = outcome.expect_err("cancellation must fail the parked turn");
-    assert!(error.to_string().contains("controller turn cancelled"));
+    let outcome = outcome.expect("cancellation settles the parked turn");
+    assert_eq!(end_reason(&events), Some("aborted"));
+    let live = events.iter().find_map(|event| {
+        (event["type"] == "message_start" && event["message"]["role"] == "assistant")
+            .then(|| &event["message"]["id"])
+    }).expect("live assistant message");
+    assert!(outcome.rows.iter().any(|row| &row["id"] == live
+        && row["content"]["parts"].as_array().unwrap().iter()
+            .any(|part| part["text"] == "waiting for approval")));
     assert_eq!(provider.calls(), 1);
     assert_eq!(tools.runs, 0, "the cancelled call never runs");
-    assert_eq!(sink.saves, 0);
+    assert_eq!(sink.saves, 1);
 }

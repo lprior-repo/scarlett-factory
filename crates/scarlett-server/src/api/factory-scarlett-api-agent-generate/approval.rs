@@ -1,12 +1,30 @@
 use super::native_json;
 use axum::{
-    http::{HeaderMap, StatusCode},
+    Extension,
+    body::Body,
+    extract::{Path, Request},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::Response,
 };
 use scarlett_runtime::turn::responses_tool_loop::{Decision, Step};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+
+use super::super::factory_scarlett_api_agent_subscribe::ThreadRunGuard;
+
+pub(in crate::units) struct Reservation {
+    guard: ThreadRunGuard,
+    started: Arc<AtomicBool>,
+}
+
+impl Reservation {
+    pub(super) fn start(self) -> ThreadRunGuard {
+        self.started.store(true, Ordering::Release);
+        self.guard
+    }
+}
 
 pub(in crate::units) use scarlett_runtime::pg::workflow_history_import::NATIVE_AGENT_APPROVAL as WORKFLOW;
 const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
@@ -127,6 +145,9 @@ impl Gate {
             if let Some(v) = input.get(key) {
                 saved[key] = v.clone();
             }
+        }
+        if saved["memory"].is_object() && super::memory::read_only_requested(&input["memory"], &agent["memory"]) {
+            saved["memory"]["readOnly"] = Value::Bool(true);
         }
         let decisions = resume.map_or_else(Vec::new, |state| {
             state
@@ -424,6 +445,8 @@ pub(in crate::units) enum ClaimError {
     Conflict,
     #[error("{NETWORK_RESUME_UNCERTAIN}")]
     NetworkResumeUncertain,
+    #[error("Could not reserve the native run")]
+    Admission(Box<Response>),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
@@ -435,6 +458,19 @@ pub(in crate::units) async fn claim(
     body: &Value,
     approved: bool,
 ) -> Result<Cursor, ClaimError> {
+    claim_for(pool, owner, agent, body, approved, None)
+        .await
+        .map(|(state, _)| state)
+}
+
+async fn claim_for(
+    pool: &PgPool,
+    owner: &str,
+    agent: &str,
+    body: &Value,
+    approved: bool,
+    native: Option<(bool, &super::ProjectReads, &HeaderMap)>,
+) -> Result<(Cursor, Option<ThreadRunGuard>), ClaimError> {
     let run_id = body["runId"].as_str();
     let thread = body["threadId"]
         .as_str()
@@ -463,8 +499,15 @@ pub(in crate::units) async fn claim(
  AND ($4 IS NOT NULL OR snapshot->'calls' @> jsonb_build_array(jsonb_build_object('toolCallId',$7::text)))
  ORDER BY run_id LIMIT 2 FOR UPDATE"#).bind(WORKFLOW).bind(owner).bind(agent).bind(run_id).bind(thread).bind(resource).bind(call_id).fetch_all(&mut *tx).await?;
     let mut state = rows.pop().ok_or(ClaimError::Missing)?.0;
-    if !rows.is_empty() || !state.stream || state.network.is_none() {
+    let mode_matches = match native {
+        Some((stream, _, _)) => state.network.is_none() && state.stream == stream,
+        None => state.stream && state.network.is_some(),
+    };
+    if !rows.is_empty() || !mode_matches {
         return Err(ClaimError::Conflict);
+    }
+    if native.is_some() {
+        check_native_thread(&mut tx, &state).await?;
     }
     if state.status == "resuming" {
         return Err(ClaimError::NetworkResumeUncertain);
@@ -495,25 +538,155 @@ pub(in crate::units) async fn claim(
             .cloned()
             .unwrap_or_default();
     }
+    let mut reservation = None;
     if state.pending().next().is_none() {
+        if let Some((_, storage, headers)) = native {
+            let model = state.input["model"].as_str().ok_or(ClaimError::Conflict)?;
+            reservation = Some(super::queue::direct(storage, agent, &state.input, &state.run_id, model, headers)
+                .map_err(|response| ClaimError::Admission(Box::new(response)))?);
+        }
         state.status = "resuming".into();
         state.claim = Some(uuid::Uuid::new_v4().to_string());
     }
     let snapshot = state.snapshot()?;
+    let rollback_index = reservation.is_some().then(|| index.to_string());
     let changed = sqlx::query(
-        r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=$3,"updatedAt"=now(),"updatedAtZ"=now()
+        r#"UPDATE public.scarlett_workflow_snapshot
+           SET snapshot=CASE WHEN $4::text IS NULL THEN $3::jsonb ELSE
+               $3::jsonb || jsonb_build_object('rollbackIndex',$4::text,
+                 'rollbackCall',snapshot#>ARRAY['calls',$4::text]) END,
+               "updatedAt"=now(),"updatedAtZ"=now()
            WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'status'='suspended'"#,
     )
     .bind(WORKFLOW)
     .bind(&state.run_id)
     .bind(sqlx::types::Json(snapshot))
+    .bind(rollback_index)
     .execute(&mut *tx)
     .await?;
     if changed.rows_affected() != 1 {
         return Err(ClaimError::Conflict);
     }
     tx.commit().await?;
-    Ok(state)
+    Ok((state, reservation))
+}
+
+async fn restore_before_execution(pool: &PgPool, run_id: &str, claim: Option<&str>) -> Result<(), sqlx::Error> {
+    let changed = sqlx::query(
+        r#"UPDATE public.scarlett_workflow_snapshot
+           SET snapshot=jsonb_set(snapshot - 'rollbackIndex' - 'rollbackCall',
+                       ARRAY['calls',snapshot->>'rollbackIndex'],snapshot->'rollbackCall')
+                       || '{"status":"suspended","claim":null}'::jsonb,
+               "updatedAt"=now(),"updatedAtZ"=now()
+           WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3
+             AND snapshot->>'status'='resuming' AND snapshot ? 'rollbackCall'"#,
+    )
+    .bind(WORKFLOW)
+    .bind(run_id)
+    .bind(claim)
+    .execute(pool)
+    .await?;
+    if changed.rows_affected() != 1 {
+        return Err(sqlx::Error::Protocol("Could not restore the pending approval decision".into()));
+    }
+    Ok(())
+}
+
+async fn check_native_thread(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    state: &Cursor,
+) -> Result<(), ClaimError> {
+    let thread = state.input.pointer("/memory/thread/id").and_then(Value::as_str)
+        .or_else(|| state.input.pointer("/memory/thread").and_then(Value::as_str));
+    let resource = state.input.pointer("/memory/resource").and_then(Value::as_str);
+    let (Some(thread), Some(resource)) = (thread, resource) else {
+        return Ok(());
+    };
+    let owner = sqlx::query_scalar::<_, Option<String>>(
+        r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 FOR SHARE"#,
+    )
+    .bind(thread)
+    .fetch_optional(&mut **tx)
+    .await?;
+    match owner {
+        Some(Some(owner)) if owner == resource => Ok(()),
+        None if super::memory::read_only_requested(&state.input["memory"], &Value::Null) => Ok(()),
+        _ => Err(ClaimError::ForeignThread),
+    }
+}
+
+pub(in crate::units) async fn decide_native(
+    Extension(storage): Extension<super::ProjectReads>,
+    Path(agent): Path<String>,
+    judge: Option<Extension<super::super::factory_stored_judge_runtime::StoredJudgeConfig>>,
+    #[cfg(test)] endpoint: Option<Extension<super::ProviderEndpointOverride>>,
+    request: Request,
+) -> Response {
+    let Ok(auth) = super::resolve_request_auth(&request) else {
+        return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), request.headers());
+    };
+    let action = super::parse_path(request.uri().path()).map(|(_, action)| action);
+    let (approved, stream) = match action {
+        Some("approve-tool-call") => (true, true),
+        Some("decline-tool-call") => (false, true),
+        Some("approve-tool-call-generate") => (true, false),
+        Some("decline-tool-call-generate") => (false, false),
+        _ => return super::plain_not_found(request.headers()),
+    };
+    let (parts, body) = request.into_parts();
+    let invalid = || super::invalid_request(&parts.headers, "body", "Expected runId and toolCallId");
+    let Ok(bytes) = axum::body::to_bytes(body, 65536).await else { return invalid() };
+    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else { return invalid() };
+    if ["runId", "toolCallId"].iter().any(|key| input[*key].as_str().is_none_or(str::is_empty)) {
+        return invalid();
+    }
+    let headers = parts.headers.clone();
+    let execution = tokio::spawn(async move {
+        match claim_for(&storage.pool, &auth.user_id, &agent, &input, approved, Some((stream, &storage, &parts.headers))).await {
+        Ok((state, Some(guard))) => {
+            let started = Arc::new(AtomicBool::new(false));
+            let pool = storage.pool.clone();
+            let headers = parts.headers.clone();
+            let run_id = state.run_id.clone();
+            let claim = state.claim.clone();
+            let response = super::dispatch(
+                storage, judge,
+                #[cfg(test)]
+                endpoint,
+                Request::from_parts(parts, Body::empty()),
+                Some(state),
+                Some(Reservation { guard, started: Arc::clone(&started) }),
+            ).await;
+            if !started.load(Ordering::Acquire)
+                && let Err(error) = restore_before_execution(&pool, &run_id, claim.as_deref()).await
+            {
+                return storage_error(error, &headers);
+            }
+            response
+        }
+        Ok((state, None)) if stream => {
+            let mut response = super::super::native_raw_json(
+                StatusCode::OK, Body::from(state.stream_output()), &parts.headers,
+            );
+            response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+            response
+        }
+        Ok((state, None)) => native_json(StatusCode::OK, state.output(), &parts.headers),
+        Err(ClaimError::Admission(response)) => *response,
+        Err(ClaimError::Database(error)) => storage_error(error, &parts.headers),
+        Err(ClaimError::Missing | ClaimError::ForeignThread) => {
+            native_json(StatusCode::NOT_FOUND, json!({"error":"No suspended run"}), &parts.headers)
+        }
+            Err(_) => native_json(StatusCode::CONFLICT, json!({"error":"Approval no longer pending"}), &parts.headers),
+        }
+    });
+    match execution.await {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::error!(%error, "Agent approval execution stopped");
+            native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Agent approval execution failed"}), &headers)
+        }
+    }
 }
 
 pub(in crate::units) const NETWORK_RESUME_UNCERTAIN: &str =

@@ -236,9 +236,9 @@ async fn check_anchor(fixture: &Fixture, response: &Value, id: &str, thread: &st
     );
     assert_eq!(
         response["usage"],
-        json!({"input_tokens":41,"output_tokens":8,"total_tokens":49,
-        "input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}})
+        json!({"input_tokens":41,"output_tokens":8,"total_tokens":49})
     );
+    assert_eq!(response["completed_at"], json!(1_783_515_103));
     let (role, owner, thread_owner, content): (String, String, String, Value) = sqlx::query_as(
         r#"SELECT m.role, m."resourceId", t."resourceId", m.content::jsonb FROM public.scarlett_messages m
            JOIN public.scarlett_threads t ON m.thread_id=t.id WHERE m.id=$1 AND t.id=$2"#,
@@ -1187,7 +1187,45 @@ async fn child(url: &str) -> TestResult {
     check_access_race(&fixture).await?;
     check_json_object(&fixture).await?;
     check_json_schema(&fixture).await?;
-    check_disabled_tools(&fixture).await
+    check_disabled_tools(&fixture).await?;
+    check_persisted_completion(&fixture).await
+}
+
+async fn check_persisted_completion(fixture: &Fixture) -> TestResult {
+    let agent = "mounted-completion-agent";
+    let (status, created) = fixture.send(Method::POST, AGENTS, None, Some(config(agent))).await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let version = created["resolvedVersionId"].as_str().ok_or("no published version")?;
+    let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
+        "agent_id":agent,"input":"Persist partial completion.","store":true
+    }))).await?;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let id = response["id"].as_str().ok_or("no stored response id")?;
+
+    let (status, updated) = fixture.send(Method::PATCH, &format!("{AGENTS}/{agent}"), None,
+        Some(json!({"instructions":"Instructions after execution.","autoPublish":true}))).await?;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_ne!(updated["activeVersionId"].as_str().ok_or("no new active version")?, version);
+
+    let (status, stored) = fixture.send(Method::GET, &format!("{RESPONSES}/{id}"), Some(OWNER), None).await?;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    assert_eq!(stored["status"], "incomplete");
+    assert_eq!(stored["incomplete_details"], json!({"reason":"max_output_tokens"}));
+    assert_eq!(stored["output"], json!([{"id":id,"type":"message","role":"assistant","status":"completed",
+        "content":[{"type":"output_text","text":"Partial answer.","annotations":[],"logprobs":[]}]}]));
+    assert_eq!(stored["usage"], json!({"input_tokens":73,"output_tokens":19,"total_tokens":92,
+        "input_tokens_details":{"cached_tokens":32},"output_tokens_details":{"reasoning_tokens":7}}));
+    assert_eq!(stored["model"], "openai/gpt-4o-mini-2024-07-18");
+    assert_eq!(stored["created_at"], 1_783_515_101);
+    assert_eq!(stored.get("completed_at"), Some(&Value::Null));
+    assert!(stored.get("agentVersion").is_none());
+    assert_eq!(stored, response);
+
+    let stored_version: Option<String> = sqlx::query_scalar(
+        "SELECT content::jsonb #>> '{metadata,scarlett,response,agentVersion}' FROM public.scarlett_messages WHERE id=$1",
+    ).bind(id).fetch_one(&fixture.pool).await?;
+    assert_eq!(stored_version.as_deref(), Some(version));
+    Ok(())
 }
 
 async fn check_disabled_tools(fixture: &Fixture) -> TestResult {
@@ -1360,24 +1398,27 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
         let captured = Arc::clone(&captured);
         let pool = pool.clone();
         async move {
-            let prompt = body["input"].as_array().and_then(|input| input.last())
-                .and_then(|message| message.pointer("/content/0/text")).and_then(Value::as_str);
-            let (status, incomplete_details) = if prompt == Some("Second prompt.") {
+            let prompt: Option<String> = body["input"].as_array().and_then(|input| input.last())
+                .and_then(|message| message.pointer("/content/0/text")).and_then(Value::as_str)
+                .map(str::to_owned);
+            let prompt_ref = prompt.as_deref();
+            let persisted_partial = prompt_ref == Some("Persist partial completion.");
+            let (status, incomplete_details) = if persisted_partial || prompt_ref == Some("Second prompt.") {
                 ("incomplete", Some(json!({"reason":"max_output_tokens"})))
-            } else if prompt == Some("Bare incomplete prompt.") {
+            } else if prompt_ref == Some("Bare incomplete prompt.") {
                 ("incomplete", None)
             } else {
                 ("completed", None)
             };
-            let fail = prompt == Some("Provider failure.");
-            let tool = match prompt {
+            let fail = prompt_ref == Some("Provider failure.");
+            let tool = match prompt_ref {
                 Some("Unexpected disabled tool.") => Some("list-available-agents"),
                 Some("Unexpected tool.") => Some("unexpected"),
                 _ => None,
             };
-            let revoke_access = prompt == Some("Publication race.");
-            let delete_inflight_parent = prompt == Some("Delete during provider call.");
-            let content = match prompt {
+            let revoke_access = prompt_ref == Some("Publication race.");
+            let delete_inflight_parent = prompt_ref == Some("Delete during provider call.");
+            let content = match prompt_ref {
                 Some("Refusal only prompt.") => json!([{"type":"refusal","refusal":"I cannot help with that request."}]),
                 Some("JSON object prompt.") => json!([{"type":"output_text","text":"{\"verdict\":\"ready\",\"count\":7}"}]),
                 Some("Broken JSON.") => json!([{"type":"output_text","text":"this is not json at all"}]),
@@ -1387,6 +1428,7 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
                 Some("Freeform schema prompt.") => json!([{"type":"output_text","text":"{\"freeform\":true}"}]),
                 Some("Lax schema prompt.") => json!([{"type":"output_text","text":"{\"n\":42}"}]),
                 Some("Implicit schema prompt.") => json!([{"type":"output_text","text":"{\"v\":\"hello\"}"}]),
+                Some("Persist partial completion.") => json!([{"type":"output_text","text":"Partial answer."}]),
                 Some("Compose via generate.") => json!([{"type":"output_text","text":TEST_REPLY}]),
                 _ => json!([{"type":"output_text","text":"Result from "},{"type":"output_text","text":"the owned loopback provider."}]),
             };
@@ -1426,6 +1468,24 @@ fn provider(captured: Captured, pool: sqlx::PgPool) -> Router {
             if let Some(details) = incomplete_details {
                 response["incomplete_details"] = details;
             }
+            match prompt_ref {
+                Some("First prompt.") => {
+                    response["created_at"] = json!(1_783_515_101);
+                    response["completed_at"] = json!(1_783_515_103);
+                }
+                Some("Persist partial completion.") => {
+                    response["model"] = json!("gpt-4o-mini-2024-07-18");
+                    response["created_at"] = json!(1_783_515_101);
+                    response["output"][0]["status"] = json!("completed");
+                    response["usage"] = json!({"input_tokens":73,"output_tokens":19,"total_tokens":92,
+                        "input_tokens_details":{"cached_tokens":32},"output_tokens_details":{"reasoning_tokens":7}});
+                }
+                Some("Second prompt.") => {
+                    response["output"][0]["status"] = json!("incomplete");
+                    response["usage"] = json!({"input_tokens":41,"output_tokens":8});
+                }
+                _ => {}
+            }
             Json(response).into_response()
         }
     }))
@@ -1435,7 +1495,7 @@ fn assert_provider_calls(captured: &Captured) {
     let requests = captured.lock().expect("capture lock");
     assert_eq!(
         requests.len(),
-        31,
+        32,
         "all requests that reach a provider use the real loopback fixture"
     );
     for ((headers, body), (model, instructions, prompt, json_object, wire_format)) in requests.iter().zip([
@@ -1470,6 +1530,7 @@ fn assert_provider_calls(captured: &Captured) {
         (MODEL, CONFIGURED_INSTRUCTIONS, "Implicit schema prompt.", false, Some(json!({"type":"json_schema","strict":true,"name":"implicit","schema":{"type":"object","properties":{"v":{"type":"string"}},"required":["v"],"additionalProperties":false}}))),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Tools disabled.", false, None),
         (MODEL, CONFIGURED_INSTRUCTIONS, "Unexpected disabled tool.", false, None),
+        (MODEL, CONFIGURED_INSTRUCTIONS, "Persist partial completion.", false, None),
     ]) {
         assert_eq!(headers[header::AUTHORIZATION], "Bearer responses-test-key");
         assert_eq!(body["model"], model);

@@ -341,6 +341,20 @@ async fn invoke_skill(
         ));
     }
     drop(connection);
+    use scarlett_runtime::run_start::checkout::{BUILD_SKILL, check_build_repository};
+    if skill == BUILD_SKILL {
+        let repository = (!link.is_empty()).then_some(link.as_str());
+        let admission = if externally_authored || untrusted_checkout {
+            Err("Cannot start factory-build in an isolated, untrusted checkout.".to_owned())
+        } else {
+            check_build_repository(&row.org_id, &row.factory_project_id, repository).await
+        };
+        admission.map_err(|message| AttemptError::Failed {
+            code: scarlett_core::contracts::factory_dispatch_errors::FailureCode::RunFailed,
+            rule_rejected_settled: true,
+            message,
+        })?;
+    }
     let instructions = resolve_skill(pool, &row.factory_project_id, skill).await?;
     let review_branch = if untrusted_checkout {
         super::factory_run_review_scope::review_branch(pool, item, &row.factory_project_id)

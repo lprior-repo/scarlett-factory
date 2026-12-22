@@ -16,7 +16,7 @@ const EXPOSE_HEADERS: HeaderValue =
     HeaderValue::from_static("Content-Length,X-Requested-With,WWW-Authenticate");
 const ALLOW_METHODS: HeaderValue = HeaderValue::from_static("GET,POST,PUT,PATCH,DELETE,OPTIONS");
 const ALLOW_HEADERS: HeaderValue = HeaderValue::from_static(
-    "Content-Type,Authorization,A2A-Version,x-scarlett-client-type,x-scarlett-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+    "Content-Type,Authorization,A2A-Version,x-scarlett-client-type,x-scarlett-dev-playground,x-scarlett-thread,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
 );
 
 pub(super) async fn handle(mut request: Request, next: Next) -> Response {

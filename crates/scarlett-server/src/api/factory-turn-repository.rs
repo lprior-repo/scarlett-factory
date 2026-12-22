@@ -30,6 +30,7 @@ pub(super) struct Repository {
     checked_tree: Option<CheckedTree>,
     published: bool,
     cancel: Arc<AtomicBool>,
+    read_only: bool,
     attempt: AttemptIdentity,
     funding_identity: Option<FundingAttemptIdentity>,
     funding_authorization: Option<FundingAuthorization>,
@@ -69,6 +70,7 @@ impl Repository {
         pool: PgPool,
         run: &str,
         cancel: Arc<AtomicBool>,
+        read_only: bool,
         attempt: AttemptIdentity,
         funding_identity: Option<FundingAttemptIdentity>,
         funding_authorization: Option<FundingAuthorization>,
@@ -80,6 +82,7 @@ impl Repository {
             checked_tree: None,
             published: false,
             cancel,
+            read_only,
             attempt,
             funding_identity,
             funding_authorization,
@@ -197,7 +200,8 @@ impl Repository {
     }
 
     async fn writable(&self) -> Result<bool, FactoryError> {
-        if self.published
+        if self.read_only
+            || self.published
             || self.cancel.load(Ordering::Relaxed)
             || self.checkout.publish_branch().is_none()
             || !self
@@ -208,27 +212,9 @@ impl Repository {
         {
             return Ok(false);
         }
-        sqlx::query_scalar(
-            "SELECT EXISTS (
-             SELECT 1 FROM factory_open_runs r
-             JOIN factory_run_bindings b ON b.id::text=r.binding_id AND b.org_id=r.org_id
-                AND b.factory_project_id=r.factory_project_id AND b.work_item_id=r.work_item_id
-                AND b.thread_id=r.thread_id AND b.session_id=r.session_id
-             JOIN scarlett_threads t ON t.id=b.thread_id AND t.\"resourceId\"=b.resource_id
-             WHERE r.kickoff_id=$1 AND r.org_id='local' AND r.started_by='local'
-               AND r.ended_at IS NULL AND r.closed_at IS NULL AND r.role='work' AND b.role='work'
-               AND b.status='active' AND b.stop_requested_at IS NULL AND b.resource_id=b.factory_project_id
-               AND t.metadata->>'factoryProjectRepositoryId' IS NOT DISTINCT FROM $2::text
-               AND ($2 IS NULL OR EXISTS (
-                 SELECT 1 FROM factory_project_repositories p
-                 JOIN factory_project_source_control_connections c ON c.id::text=p.connection_id
-                 WHERE p.id::text=$2 AND c.factory_project_id=b.factory_project_id)))"
-        )
-        .bind(&self.run)
-        .bind(self.checkout.repository_id())
-        .fetch_one(&self.pool)
-        .await
-        .map_err(|_| FactoryError::new("Cannot verify the active repository binding"))
+        active_write_binding(&self.pool, &self.run, self.checkout.repository_id(), &self.attempt.binding_id)
+            .await
+            .map_err(|_| FactoryError::new("Cannot verify the active repository binding"))
     }
 
     pub(super) async fn schemas(&self, tools: &mut Vec<Value>) -> Result<(), FactoryError> {
@@ -247,7 +233,7 @@ impl Repository {
             json!({"path":{"type":"string"}}),
         ));
         if self.writable().await? {
-            tools.push(tool(APPLY,"Apply a unified diff to tracked files. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
+            tools.push(tool(APPLY,"Apply a unified diff to edit tracked regular files or add new regular files and directories. Deletions, renames, mode changes, symlinks and submodules are refused. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
             if self.checkout.publish_branch().is_some_and(is_candidate_branch) {
                 tools.push(tool(PUBLISH,"Publish to the configured scarlett/ candidate namespace after the independent verifier's trusted signed receipt is accepted, or integrate to a protected ref only with a separate trusted release-owner authorization.",json!({
                     "repository":{"type":"string","enum":[self.checkout.remote_url()]},
@@ -879,6 +865,35 @@ mod checked_tree_tests {
     }
 }
 
+async fn active_write_binding(
+    pool: &PgPool,
+    run: &str,
+    repository: Option<&str>,
+    binding: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+         SELECT 1 FROM factory_open_runs r
+         JOIN factory_run_bindings b ON b.id::text=r.binding_id AND b.org_id=r.org_id
+            AND b.factory_project_id=r.factory_project_id AND b.work_item_id=r.work_item_id
+            AND b.thread_id=r.thread_id AND b.session_id=r.session_id
+         JOIN scarlett_threads t ON t.id=b.thread_id AND t.\"resourceId\"=b.resource_id
+         WHERE r.kickoff_id=$1 AND r.org_id='local' AND b.id::text=$3
+           AND r.ended_at IS NULL AND r.closed_at IS NULL AND r.role='work' AND b.role='work'
+           AND b.status='active' AND b.stop_requested_at IS NULL AND b.resource_id=b.factory_project_id
+           AND t.metadata->>'factoryProjectRepositoryId' IS NOT DISTINCT FROM $2::text
+           AND ($2 IS NULL OR EXISTS (
+             SELECT 1 FROM factory_project_repositories p
+             JOIN factory_project_source_control_connections c ON c.id::text=p.connection_id
+             WHERE p.id::text=$2 AND c.factory_project_id=b.factory_project_id)))",
+    )
+    .bind(run)
+    .bind(repository)
+    .bind(binding)
+    .fetch_one(pool)
+    .await
+}
+
 fn read_file(root: &Path, path: &str) -> Result<Value, FactoryError> {
     let invalid = || FactoryError::new("Expected a regular repository file up to 64 KiB");
     let mut file = root.to_owned();
@@ -912,6 +927,36 @@ fn read_file(root: &Path, path: &str) -> Result<Value, FactoryError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires a disposable PostgreSQL database"]
+    async fn automatic_repository_write_authority_follows_only_the_active_work_binding() -> Result<(), Box<dyn std::error::Error>> {
+        let lab = crate::fresh_schema::tests::Lab::open("repository_write_scope").await?
+            .ok_or("requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes")?;
+        let binding = "7e210000-0000-4000-8000-000000000001";
+        sqlx::query(
+            "INSERT INTO scarlett_threads (id, \"resourceId\", title, \"createdAt\", \"updatedAt\")
+             VALUES ('thread', 'project', 'Work', now(), now())",
+        ).execute(&lab.pool).await?;
+        sqlx::query(
+            "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
+                 thread_id, resource_id, session_id, branch, status, created_at)
+             VALUES ($1::uuid, 'local', 'project', 'card', 'work', 'thread', 'project',
+                     'session', 'branch', 'active', now())",
+        ).bind(binding).execute(&lab.pool).await?;
+        sqlx::query(
+            "INSERT INTO factory_open_runs (kickoff_id, binding_id, role, started_by, org_id,
+                 factory_project_id, work_item_id, session_id, thread_id, branch, created_at)
+             VALUES ('run', $1, 'work', 'factory-rule-dispatcher', 'local', 'project', 'card',
+                     'session', 'thread', 'branch', now())",
+        ).bind(binding).execute(&lab.pool).await?;
+        assert!(active_write_binding(&lab.pool, "run", None, binding).await?);
+        assert!(!active_write_binding(&lab.pool, "run", None, "another-binding").await?);
+        sqlx::query("UPDATE factory_run_bindings SET status = 'revoked', revoked_at = now() WHERE id = $1::uuid")
+            .bind(binding).execute(&lab.pool).await?;
+        assert!(!active_write_binding(&lab.pool, "run", None, binding).await?);
+        lab.finish().await
+    }
 
     #[test]
     fn reading_is_limited_to_small_checkout_files() -> Result<(), Box<dyn std::error::Error>> {

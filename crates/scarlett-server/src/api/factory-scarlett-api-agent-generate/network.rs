@@ -868,7 +868,7 @@ impl Network {
             is_stream: false,
             resume: None,
         };
-        let (status, body) = invoke::response_json(super::execute(job, None).await)
+        let (status, body) = invoke::response_json(super::execute(job, None, None).await)
             .await
             .map_err(failure)?;
         if !status.is_success() {

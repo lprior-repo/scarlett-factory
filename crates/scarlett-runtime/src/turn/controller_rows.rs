@@ -62,6 +62,10 @@ impl<'a> UserSignal<'a> {
         }
     }
 
+    pub(crate) fn id(&self) -> &str {
+        self.id
+    }
+
     fn accepted_at(&self) -> &str {
         self.authenticated.map_or(self.now, |turn| turn.accepted_at)
     }
