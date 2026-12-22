@@ -1,0 +1,385 @@
+use std::sync::Arc;
+
+use axum::{
+    Extension,
+    body::to_bytes,
+    extract::Request,
+    http::{HeaderMap, StatusCode},
+    response::Response,
+};
+use serde_json::{Value, json};
+use sqlx::{PgPool, types::Json};
+
+use super::{
+    CustomProviders, ProjectReads, factory_health,
+    factory_model_credential_reads::list_initialized_credentials,
+    factory_model_projection::{CredentialScope, get_auth_provider_id},
+    factory_request_gate,
+    factory_sandbox_env_input::SecretKey,
+    native_json,
+};
+
+const LOCAL: &str = "local";
+const BODY_LIMIT: usize = 4_718_592;
+const NULL_BODY_MESSAGE: &str = "Cannot read properties of null (reading 'key')";
+
+pub(super) async fn handle(
+    Extension(storage): Extension<ProjectReads>,
+    Extension(domain): Extension<Arc<CustomProviders>>,
+    request: Request,
+) -> Response {
+    if request.method() == axum::http::Method::OPTIONS {
+        return factory_health::options(request.headers());
+    }
+    if !matches!(
+        *request.method(),
+        axum::http::Method::PUT | axum::http::Method::DELETE
+    ) {
+        return super::factory_route_registry::not_found(request.headers());
+    }
+    if !factory_request_gate::local_request(&request) {
+        return unauthorized(request.headers());
+    }
+    let (parts, body) = request.into_parts();
+    let headers = &parts.headers;
+    if !domain.initialize_model_catalog().await {
+        return unavailable(headers);
+    }
+    let Some(provider) = path_provider(parts.uri.path()) else {
+        return unauthorized(headers);
+    };
+    let outcome = if parts.method == axum::http::Method::DELETE {
+        let scope = query_scope(parts.uri.query());
+        remove(&storage.pool, &provider, scope).await
+    } else {
+        let key = match read_key(body, headers).await {
+            Ok(key) => key,
+            Err(response) => return response,
+        };
+        if is_deployment_provider(&provider) {
+            let (status, body) = deployment_refusal(&provider);
+            return native_json(status, body, headers);
+        }
+        store(&storage.pool, &storage.sandbox_env_key, &provider, &key).await
+    };
+    match outcome {
+        Ok(()) => listed(&storage.pool, &storage.sandbox_env_key, &provider, headers).await,
+        Err(message) => failed(headers, message),
+    }
+}
+
+pub(super) fn unauthorized(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::UNAUTHORIZED,
+        json!({"error": "unauthorized"}),
+        headers,
+    )
+}
+
+pub(super) fn unavailable(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({
+            "error": "credentials_unavailable",
+            "message": "Provider credentials are unavailable. The app database is not configured or failed to start. The server log line \"[factory] model credential storage is unavailable\" has the cause."
+        }),
+        headers,
+    )
+}
+
+pub(super) fn failed(headers: &HeaderMap, message: &str) -> Response {
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error": "internal_error", "message": message}),
+        headers,
+    )
+}
+
+fn is_deployment_provider(provider: &str) -> bool {
+    matches!(provider, "amazon-bedrock" | "google-vertex")
+}
+
+fn path_provider(path: &str) -> Option<String> {
+    let segment = path
+        .strip_prefix("/web/config/providers/")?
+        .strip_suffix("/key")?;
+    if segment.is_empty() || segment.contains('/') {
+        return None;
+    }
+    Some(
+        crate::factory_spa::percent_decode(segment)
+            .unwrap_or(std::borrow::Cow::Borrowed(segment))
+            .into_owned(),
+    )
+}
+
+fn query_scope(query: Option<&str>) -> CredentialScope {
+    let org = query.is_some_and(|query| {
+        form_urlencoded::parse(query.as_bytes())
+            .find(|(key, _)| key == "scope")
+            .is_some_and(|(_, value)| value == "org")
+    });
+    if org {
+        CredentialScope::Org
+    } else {
+        CredentialScope::User
+    }
+}
+
+struct KeyBody {
+    key: String,
+    scope: CredentialScope,
+}
+
+pub(super) async fn read_limited_body(
+    body: axum::body::Body,
+    headers: &HeaderMap,
+) -> Result<axum::body::Bytes, Response> {
+    if axum::body::HttpBody::size_hint(&body)
+        .upper()
+        .is_some_and(|size| size > BODY_LIMIT as u64)
+    {
+        return Err(failed(headers, "Request body too large"));
+    }
+    match to_bytes(body, BODY_LIMIT).await {
+        Ok(bytes) => Ok(bytes),
+        Err(_) => Err(failed(headers, "Request body too large")),
+    }
+}
+
+async fn read_key(body: axum::body::Body, headers: &HeaderMap) -> Result<KeyBody, Response> {
+    let bytes = read_limited_body(body, headers).await?;
+    parse_key(&String::from_utf8_lossy(&bytes))
+        .map_err(|(status, body)| native_json(status, body, headers))
+}
+
+type Refusal = (StatusCode, Value);
+
+fn parse_key(text: &str) -> Result<KeyBody, Refusal> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let value: Value = match serde_json::from_str(text) {
+        Ok(value) => value,
+        Err(_) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                json!({"error": "Invalid JSON body"}),
+            ));
+        }
+    };
+    let scope = if value.get("scope").and_then(Value::as_str) == Some("org") {
+        CredentialScope::Org
+    } else {
+        CredentialScope::User
+    };
+    match &value {
+        Value::Null => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": "internal_error", "message": NULL_BODY_MESSAGE}),
+        )),
+        Value::Object(fields) => match fields.get("key").and_then(Value::as_str) {
+            Some(key) if !key.trim().is_empty() => Ok(KeyBody {
+                key: key.trim().to_owned(),
+                scope,
+            }),
+            _ => Err(missing_key()),
+        },
+        _ => Err(missing_key()),
+    }
+}
+
+fn missing_key() -> Refusal {
+    (
+        StatusCode::BAD_REQUEST,
+        json!({"error": "Missing required field: key"}),
+    )
+}
+
+fn deployment_refusal(provider: &str) -> Refusal {
+    (
+        StatusCode::BAD_REQUEST,
+        json!({
+            "error": "provider_configured_by_deployment",
+            "message": format!("{provider} is configured by the Factory deployment (credentials on the server), not per account.")
+        }),
+    )
+}
+
+async fn store(
+    pool: &PgPool,
+    key: &SecretKey,
+    provider: &str,
+    body: &KeyBody,
+) -> Result<(), &'static str> {
+    let encrypted = key
+        .encrypt(&json!({"type": "api_key", "key": body.key}))
+        .map_err(|_| "credential secret could not be encrypted")?;
+    let user = (body.scope == CredentialScope::User).then_some(LOCAL);
+    let stored = get_auth_provider_id(provider);
+    let updated = sqlx::query(
+        "UPDATE model_provider_credentials SET type = 'api_key', data = $3, updated_at = now(), refresh_failed_at = NULL \
+         WHERE org_id = $1 AND provider = $2 AND user_id IS NOT DISTINCT FROM $4",
+    )
+    .bind(LOCAL)
+    .bind(stored)
+    .bind(Json(&encrypted))
+    .bind(user)
+    .execute(pool)
+    .await
+    .map_err(|_| "credential storage write failed")?
+    .rows_affected();
+    if updated == 0 {
+        sqlx::query(
+            "INSERT INTO model_provider_credentials (id, org_id, user_id, provider, type, data, created_at, updated_at) \
+             VALUES (gen_random_uuid(), $1, $2, $3, 'api_key', $4, now(), now())",
+        )
+        .bind(LOCAL)
+        .bind(user)
+        .bind(stored)
+        .bind(Json(&encrypted))
+        .execute(pool)
+        .await
+        .map_err(|_| "credential storage write failed")?;
+    }
+    Ok(())
+}
+
+async fn remove(pool: &PgPool, provider: &str, scope: CredentialScope) -> Result<(), &'static str> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|_| "credential storage write failed")?;
+    let user = (scope == CredentialScope::User).then_some(LOCAL);
+    sqlx::query(
+        "DELETE FROM model_provider_credentials \
+         WHERE org_id = $1 AND provider = $2 AND user_id IS NOT DISTINCT FROM $3",
+    )
+    .bind(LOCAL)
+    .bind(get_auth_provider_id(provider))
+    .bind(user)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| "credential storage write failed")?;
+    match scope {
+        CredentialScope::User => {
+            sqlx::query(
+                "UPDATE user_custom_providers SET api_key = NULL, updated_at = now() \
+                 WHERE org_id = $1 AND user_id = $2 AND provider_id = $3",
+            )
+            .bind(LOCAL)
+            .bind(LOCAL)
+            .bind(provider)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| "credential storage write failed")?;
+        }
+        CredentialScope::Org => {
+            sqlx::query(
+                "UPDATE custom_providers SET api_key = NULL, updated_at = now() \
+                 WHERE org_id = $1 AND provider_id = $2",
+            )
+            .bind(LOCAL)
+            .bind(provider)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| "credential storage write failed")?;
+        }
+    }
+    tx.commit()
+        .await
+        .map_err(|_| "credential storage write failed")
+}
+
+async fn listed(pool: &PgPool, key: &SecretKey, provider: &str, headers: &HeaderMap) -> Response {
+    let catalog = match list_initialized_credentials(pool, LOCAL, LOCAL, key).await {
+        Ok(catalog) => catalog,
+        Err(_) => return failed(headers, "credential storage read failed"),
+    };
+    let custom = match super::factory_catalog_custom_reads::list_settings(
+        pool,
+        LOCAL,
+        LOCAL,
+        super::factory_custom_providers::hosted_on_platform(),
+        key,
+    )
+    .await
+    {
+        Ok(custom) => custom,
+        Err(_) => return failed(headers, "custom provider storage read failed"),
+    };
+    let listed = match super::factory_provider_listing::project_rows(&catalog, &custom, headers) {
+        Ok(listed) => listed,
+        Err(response) => return response,
+    };
+    let Some(info) = listed.into_iter().find(|info| info.provider == provider) else {
+        return native_json(StatusCode::OK, json!({"ok": true}), headers);
+    };
+    native_json(
+        StatusCode::OK,
+        json!({"ok": true, "provider": info}),
+        headers,
+    )
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        deployment_refusal, is_deployment_provider, parse_key, path_provider, query_scope,
+    };
+    use serde_json::Value;
+
+    
+
+    fn refusal(text: &str) -> (u16, Value) {
+        match parse_key(text) {
+            Ok(_) => panic!("accepted a refused body"),
+            Err((status, body)) => (status.as_u16(), body),
+        }
+    }
+
+    
+
+    
+
+    #[test]
+    fn key_is_trimmed_and_unknown_scope_falls_back_to_user() {
+        let key = parse_key("{\"key\":\"  sk-ant-one  \",\"envVar\":7,\"scope\":\"team\"}")
+            .expect("accepted");
+        assert_eq!(key.key, "sk-ant-one");
+        assert!(key.scope == super::CredentialScope::User);
+        let key =
+            parse_key("\u{feff}{\"key\":\"sk-ant-bom\",\"scope\":\"org\"}").expect("accepted");
+        assert_eq!(key.key, "sk-ant-bom");
+        assert!(key.scope == super::CredentialScope::Org);
+    }
+
+    #[test]
+    fn path_provider_decodes_the_segment_like_hono() {
+        assert_eq!(
+            path_provider("/web/config/providers/anthropic/key").as_deref(),
+            Some("anthropic")
+        );
+        assert_eq!(
+            path_provider("/web/config/providers/github%2Dcopilot/key").as_deref(),
+            Some("github-copilot")
+        );
+        assert_eq!(path_provider("/web/config/providers//key"), None);
+        assert_eq!(path_provider("/web/config/providers/a/b/key"), None);
+        assert_eq!(path_provider("/web/config/providers/anthropic"), None);
+    }
+
+    #[test]
+    fn scope_reads_the_first_query_value_like_hono() {
+        assert!(query_scope(None) == super::CredentialScope::User);
+        assert!(query_scope(Some("scope=org")) == super::CredentialScope::Org);
+        assert!(query_scope(Some("scope=user&scope=org")) == super::CredentialScope::User);
+        assert!(query_scope(Some("scope=team")) == super::CredentialScope::User);
+    }
+
+    #[test]
+    fn deployment_providers_are_the_two_gateway_ids() {
+        assert!(is_deployment_provider("amazon-bedrock"));
+        assert!(is_deployment_provider("google-vertex"));
+        assert!(!is_deployment_provider("anthropic"));
+    }
+}

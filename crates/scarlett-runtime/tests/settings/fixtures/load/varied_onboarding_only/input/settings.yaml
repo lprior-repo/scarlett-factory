@@ -1,0 +1,3 @@
+{
+  "raw": "{\n  \"onboarding\": {\n    \"modePackId\": \"varied\"\n  },\n  \"models\": {\n    \"modeDefaults\": {\n      \"plan\": \"keep\"\n    }\n  }\n}"
+}

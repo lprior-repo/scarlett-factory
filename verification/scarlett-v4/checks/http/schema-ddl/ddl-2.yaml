@@ -1,0 +1,319 @@
+# Scope: crates/scarlett-server/src/api/factory-intake-init.rs, factory-run-queue.rs,
+# factory-legacy-api-stored-extra.rs, factory-fresh-schema.rs (repo at 42db5275, read-only).
+# factory-run-queue.rs: its only DDL (CREATE TABLE at line 342) sits in the #[tokio::test] fn at line 330,
+#   inside `#[cfg(test)] mod tests` (line 316-317). No production path, so no entry.
+# factory-legacy-api-stored-agents.rs:87 executes CREATE_FAVORITES (defined in factory-legacy-api-stored-extra.rs:12)
+#   and is listed below because it runs DDL from this scope's file set.
+# Functions that only pass through (save_workflow_definition, delete_workflow_definition, get_agent_skill, ...)
+#   are shown as hops inside call_chain, not as separate entries.
+
+- ddl_function: crates/scarlett-server/src/api/factory-intake-init.rs:261 ensure_collection
+  runs: once_per_process
+  reached_from_startup: true
+  note: >-
+    Runs CREATE TABLE IF NOT EXISTS, ALTER TABLE ADD COLUMN and creates indexes through init. Guard: static READY
+    (factory-intake-init.rs:194) holds a OnceCell per database key, and ensure_intake_ready (:196-198) calls
+    initialize_once (:200-215). A failed init is retried on the next call. Startup reaches it through
+    run_boot_source_migrations (factory-intake-sources.rs:37-38, called at main.rs:500). The operations below are the
+    request paths that reach the same guarded init.
+  operations:
+  - id: get_web_intake_bindings
+    method: GET
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:1670 -> factory-intake-catalog.rs:8 handle -> factory-intake-catalog.rs:38 ensure_intake_ready -> factory-intake-init.rs:196-198 ensure_intake_ready -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection
+  - id: get_web_intake_config
+    method: GET
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:1671 -> factory-intake-catalog.rs:8 handle -> factory-intake-catalog.rs:38 ensure_intake_ready -> factory-intake-init.rs:196-198 ensure_intake_ready -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection
+  - id: get_web_intake_sources
+    method: GET
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:1676 -> factory-intake-catalog.rs:8 handle -> factory-intake-catalog.rs:38 ensure_intake_ready -> factory-intake-init.rs:196-198 ensure_intake_ready -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection
+    note: >-
+      operations.json lists the handler as factory-intake-reads.rs:80, but the router (factory-router.rs:1676) sends this
+      path to factory_intake_catalog::handle, and that handle runs ensure_intake_ready for every GET that is not an early-return arm.
+  - id: get_web_intake_items
+    method: GET
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:1677 -> factory-intake-catalog.rs:8 handle -> factory-intake-catalog.rs:38 ensure_intake_ready -> factory-intake-init.rs:196-198 ensure_intake_ready -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection
+    note: operations.json lists factory-intake-reads.rs:120; same router mismatch as get_web_intake_sources.
+  - id: get_web_gitlab_projects
+    method: GET
+    call_chain: operations.json handler factory-gitlab-projects.rs:22 handle -> factory-gitlab-projects.rs:42 factory_gitlab_identity_store::reconcile -> factory-gitlab-project-identity-store.rs:47 reconcile -> factory-gitlab-project-identity-store.rs:52 ensure_intake_ready -> factory-intake-init.rs:196-198 -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection
+    note: >-
+      Route registration for /web/gitlab/projects was not opened. The DDL is reached only after list_projects (remote
+      GitLab fetch, factory-gitlab-projects.rs:107) succeeds.
+  - id: post_web_github_webhook
+    method: POST
+    call_chain: operations.json handler factory-webhooks.rs:120 github -> factory-webhooks.rs:159 github_ingress (defined :212) -> factory-webhooks.rs:238 github_issues::opened -> factory-github-issue-intake.rs:56 ensure_intake_ready -> factory-intake-init.rs:196-198 -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection
+    note: >-
+      Conditional. Reaches DDL only for an issues event with action "opened" (factory-webhooks.rs:236-237) when linked
+      projects exist (factory-webhooks.rs:225-233 path) and the repository matches (factory-github-issue-intake.rs:52-54).
+      Route registration for /web/github/webhook was not opened.
+  - id: post_web_gitlab_webhook
+    method: POST
+    call_chain: operations.json handler factory-webhooks.rs:587 gitlab -> factory-webhooks.rs:615 gitlab_requires_original -> factory-webhooks.rs:807 gitlab_intake_requires_original (defined :1066) -> factory-webhooks.rs:1080 ensure_intake_ready -> factory-intake-init.rs:196-198 -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection
+    note: >-
+      Conditional. Reaches DDL only when the event has a repository (factory-webhooks.rs:1071-1072) and at least one linked
+      project comes back from linked_projects (:1073-1080). Route registration was not opened.
+
+- ddl_function: crates/scarlett-server/src/api/factory-intake-init.rs:318 drop_not_null
+  runs: once_per_process
+  reached_from_startup: true
+  note: >-
+    Runs ALTER TABLE ... DROP NOT NULL. Called from ensure_collection at factory-intake-init.rs:284 and :297, so it is
+    guarded by the same OnceCell as ensure_collection.
+  operations:
+  - id: get_web_intake_bindings
+    method: GET
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:1670 -> factory-intake-catalog.rs:8 handle -> factory-intake-catalog.rs:38 -> factory-intake-init.rs:196-198 -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection -> factory-intake-init.rs:284 drop_not_null
+  - id: get_web_intake_config
+    method: GET
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:1671 -> factory-intake-catalog.rs:8 handle -> factory-intake-catalog.rs:38 -> factory-intake-init.rs:196-198 -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection -> factory-intake-init.rs:284 drop_not_null
+  - id: get_web_intake_sources
+    method: GET
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:1676 -> factory-intake-catalog.rs:8 handle -> factory-intake-catalog.rs:38 -> factory-intake-init.rs:196-198 -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection -> factory-intake-init.rs:284 drop_not_null
+  - id: get_web_intake_items
+    method: GET
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:1677 -> factory-intake-catalog.rs:8 handle -> factory-intake-catalog.rs:38 -> factory-intake-init.rs:196-198 -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection -> factory-intake-init.rs:284 drop_not_null
+  - id: get_web_gitlab_projects
+    method: GET
+    call_chain: operations.json handler factory-gitlab-projects.rs:22 handle -> factory-gitlab-projects.rs:42 -> factory-gitlab-project-identity-store.rs:47 reconcile -> :52 ensure_intake_ready -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection -> factory-intake-init.rs:284 drop_not_null
+  - id: post_web_github_webhook
+    method: POST
+    call_chain: operations.json handler factory-webhooks.rs:120 github -> factory-webhooks.rs:159 github_ingress -> factory-webhooks.rs:238 github_issues::opened -> factory-github-issue-intake.rs:56 ensure_intake_ready -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection -> factory-intake-init.rs:284 drop_not_null
+    note: Conditional, same as ensure_collection entry.
+  - id: post_web_gitlab_webhook
+    method: POST
+    call_chain: operations.json handler factory-webhooks.rs:587 gitlab -> factory-webhooks.rs:615 -> factory-webhooks.rs:807 -> factory-webhooks.rs:1080 ensure_intake_ready -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection -> factory-intake-init.rs:284 drop_not_null
+    note: Conditional, same as ensure_collection entry.
+
+- ddl_function: crates/scarlett-server/src/api/factory-intake-init.rs:326 create_index
+  runs: once_per_process
+  reached_from_startup: true
+  note: >-
+    Runs CREATE UNIQUE INDEX / CREATE INDEX IF NOT EXISTS from ensure_collection (factory-intake-init.rs:300, :303).
+    Same OnceCell guard and same operation set as the ensure_collection entry.
+  operations:
+  - id: get_web_intake_bindings
+    method: GET
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:1670 -> factory-intake-catalog.rs:8 handle -> factory-intake-catalog.rs:38 -> factory-intake-init.rs:196-198 -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection -> factory-intake-init.rs:300-303 -> factory-intake-init.rs:326 create_index
+  - id: get_web_intake_config
+    method: GET
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:1671 -> factory-intake-catalog.rs:8 handle -> factory-intake-catalog.rs:38 -> factory-intake-init.rs:196-198 -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection -> factory-intake-init.rs:300-303 -> factory-intake-init.rs:326 create_index
+  - id: get_web_intake_sources
+    method: GET
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:1676 -> factory-intake-catalog.rs:8 handle -> factory-intake-catalog.rs:38 -> factory-intake-init.rs:196-198 -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection -> factory-intake-init.rs:300-303 -> factory-intake-init.rs:326 create_index
+  - id: get_web_intake_items
+    method: GET
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:1677 -> factory-intake-catalog.rs:8 handle -> factory-intake-catalog.rs:38 -> factory-intake-init.rs:196-198 -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection -> factory-intake-init.rs:300-303 -> factory-intake-init.rs:326 create_index
+  - id: get_web_gitlab_projects
+    method: GET
+    call_chain: operations.json handler factory-gitlab-projects.rs:22 handle -> factory-gitlab-projects.rs:42 -> factory-gitlab-project-identity-store.rs:47 reconcile -> :52 ensure_intake_ready -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection -> factory-intake-init.rs:300-303 -> factory-intake-init.rs:326 create_index
+  - id: post_web_github_webhook
+    method: POST
+    call_chain: operations.json handler factory-webhooks.rs:120 github -> factory-webhooks.rs:159 github_ingress -> factory-webhooks.rs:238 github_issues::opened -> factory-github-issue-intake.rs:56 ensure_intake_ready -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection -> factory-intake-init.rs:300-303 -> factory-intake-init.rs:326 create_index
+    note: Conditional, same as ensure_collection entry.
+  - id: post_web_gitlab_webhook
+    method: POST
+    call_chain: operations.json handler factory-webhooks.rs:587 gitlab -> factory-webhooks.rs:615 -> factory-webhooks.rs:807 -> factory-webhooks.rs:1080 ensure_intake_ready -> factory-intake-init.rs:229-231 init -> factory-intake-init.rs:261 ensure_collection -> factory-intake-init.rs:300-303 -> factory-intake-init.rs:326 create_index
+    note: Conditional, same as ensure_collection entry.
+
+- ddl_function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+  runs: once_per_process
+  reached_from_startup: false
+  note: >-
+    Runs the CREATE TABLE IF NOT EXISTS statements at factory-legacy-api-stored-extra.rs:21-30 (CREATE_FAVORITES at :29),
+    guarded by the OnceCell in struct Readiness (:15, get_or_try_init at :18-20). The Readiness instance is built once
+    in the router layer at factory-router.rs:2119. A failed init is retried. Startup was checked only through
+    main.rs:450-475 and :500, which do not call this function.
+    Other direct callers, all with the same guard: delete_workflow_definition (:268-273), save_workflow_definition
+    (factory-stored-workflow-write.rs:15-45), import_registry_skill (factory-editor-skill-import.rs:5-58),
+    get_agent_skill (factory-agent-skill-read.rs:11-54), resolve_read (factory-workflow-live-catalog.rs:6-20),
+    lookup (factory-workflow-dynamic-run.rs:313-320), run_new (factory-workflow-dynamic-run.rs:338-344),
+    execute_agent_tool (factory-legacy-api-agents.rs:1412), and workflows handle (factory-legacy-api-workflows.rs:501).
+    Not traced: factory-workflow-dynamic-run run_new callers other than workflow_management::run, and
+    factory-legacy-api-builder/planning.rs:243 (existing, impl at :241). Their operations are omitted.
+  operations:
+  # Router-registered /api/stored/* prefixes. Every non-OPTIONS, locally authorized request reaches ensure_tables at :433
+  # before the path-based dispatch at :436. The operations.json handler for each op is the sub-handler (listed in its
+  # comment), which runs after the ensure.
+  - id: get_api_stored_mcp_clients
+    method: GET
+    call_chain: factory-router.rs:1563-1564 (/api/stored/mcp-clients) -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler per operations.json: factory-stored-mcp.rs:97
+  - id: post_api_stored_mcp_clients
+    method: POST
+    call_chain: factory-router.rs:1563-1564 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-mcp.rs:165
+  - id: get_api_stored_mcp_clients_mcpClientId_versions
+    method: GET
+    call_chain: factory-router.rs:1567-1568 ({*path}) -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-mcp.rs:394
+  - id: post_api_stored_mcp_clients_mcpClientId_versions
+    method: POST
+    call_chain: factory-router.rs:1567-1568 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-mcp.rs:466
+  - id: get_api_stored_mcp_clients_mcpClientId_versions_compare
+    method: GET
+    call_chain: factory-router.rs:1567-1568 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-mcp.rs:366
+  - id: delete_api_stored_mcp_clients_mcpClientId_versions_versionId
+    method: DELETE
+    call_chain: factory-router.rs:1567-1568 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-mcp.rs:528
+  - id: get_api_stored_mcp_clients_mcpClientId_versions_versionId
+    method: GET
+    call_chain: factory-router.rs:1567-1568 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-mcp.rs:625
+  - id: post_api_stored_mcp_clients_mcpClientId_versions_versionId_activate
+    method: POST
+    call_chain: factory-router.rs:1567-1568 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-mcp.rs:568
+  - id: post_api_stored_mcp_clients_mcpClientId_versions_versionId_restore
+    method: POST
+    call_chain: factory-router.rs:1567-1568 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-mcp.rs:358
+  - id: delete_api_stored_mcp_clients_storedMCPClientId
+    method: DELETE
+    call_chain: factory-router.rs:1567-1568 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-mcp.rs:327
+  - id: get_api_stored_mcp_clients_storedMCPClientId
+    method: GET
+    call_chain: factory-router.rs:1567-1568 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-mcp.rs:631
+  - id: patch_api_stored_mcp_clients_storedMCPClientId
+    method: PATCH
+    call_chain: factory-router.rs:1567-1568 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-mcp.rs:260
+  - id: get_api_stored_skills
+    method: GET
+    call_chain: factory-router.rs:1587-1588 (/api/stored/skills) -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-skills.rs:83
+  - id: post_api_stored_skills
+    method: POST
+    call_chain: factory-router.rs:1587-1588 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-skills.rs:151
+  - id: get_api_stored_skills_storedSkillId
+    method: GET
+    call_chain: factory-router.rs:1591-1592 ({*path}) -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-skills.rs:820
+  - id: delete_api_stored_skills_storedSkillId
+    method: DELETE
+    call_chain: factory-router.rs:1591-1592 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-skills.rs:357
+  - id: patch_api_stored_skills_storedSkillId
+    method: PATCH
+    call_chain: factory-router.rs:1591-1592 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-skills.rs:253
+  - id: delete_api_stored_skills_storedSkillId_favorite
+    method: DELETE
+    call_chain: factory-router.rs:1591-1592 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-skills.rs:820
+  - id: put_api_stored_skills_storedSkillId_favorite
+    method: PUT
+    call_chain: factory-router.rs:1591-1592 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-skills.rs:820
+  - id: post_api_stored_skills_storedSkillId_publish
+    method: POST
+    call_chain: factory-router.rs:1591-1592 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-skills.rs:566
+  - id: get_api_stored_workflows
+    method: GET
+    call_chain: factory-router.rs:1595-1596 (/api/stored/workflows) -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler per operations.json: factory-legacy-api-stored-extra.rs:281 workflows
+  - id: post_api_stored_workflows
+    method: POST
+    call_chain: factory-router.rs:1595-1596 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Also direct: factory-stored-workflow-write.rs:15 save_workflow_definition -> :45 ensure_tables -> :17. Sub-handler per operations.json: factory-stored-workflow-write.rs:15
+  - id: delete_api_stored_workflows_dynamicWorkflowId
+    method: DELETE
+    call_chain: factory-router.rs:1599-1600 ({*path}) -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Also direct: factory-legacy-api-stored-extra.rs:268 delete_workflow_definition -> :273 ensure_tables -> :17 ensure_tables
+  - id: get_api_stored_workflows_dynamicWorkflowId
+    method: GET
+    call_chain: factory-router.rs:1599-1600 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-legacy-api-stored-extra.rs:281
+  - id: get_api_stored_workspaces
+    method: GET
+    call_chain: factory-router.rs:1603-1604 (/api/stored/workspaces) -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-workspaces.rs:82
+  - id: post_api_stored_workspaces
+    method: POST
+    call_chain: factory-router.rs:1603-1604 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-workspaces.rs:164
+  - id: delete_api_stored_workspaces_storedWorkspaceId
+    method: DELETE
+    call_chain: factory-router.rs:1607-1608 ({*path}) -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-workspaces.rs:353
+  - id: get_api_stored_workspaces_storedWorkspaceId
+    method: GET
+    call_chain: factory-router.rs:1607-1608 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-workspaces.rs:402
+  - id: patch_api_stored_workspaces_storedWorkspaceId
+    method: PATCH
+    call_chain: factory-router.rs:1607-1608 -> factory-legacy-api-stored-extra.rs:404 handle -> :433 ensure_tables -> :17 ensure_tables. Sub-handler: factory-stored-workspaces.rs:252
+  # Requests outside the /api/stored/* prefixes that reach this ensure_tables through other handlers:
+  - id: post_api_editor_builder_registries_registryId_install
+    method: POST
+    call_chain: factory-editor-skill-import.rs:5 import_registry_skill -> :58 ensure_tables -> factory-legacy-api-stored-extra.rs:17 ensure_tables
+    note: Reached after the Readiness extension lookup, before the skill install.
+  - id: get_api_agents_agentId_skills_skillName
+    method: GET
+    call_chain: factory-agent-skill-read.rs:11 get_agent_skill -> :53-54 ensure_tables (only when stored["skills"] is an object) -> factory-legacy-api-stored-extra.rs:17 ensure_tables
+    note: A second, separate DDL path for this op is in the stored-agents entry below (:48 published_agent -> :287).
+  - id: get_api_workflows
+    method: GET
+    call_chain: factory-legacy-api-workflows.rs:501 handle -> :565-566 catalog::resolve_read (GET only) -> factory-workflow-live-catalog.rs:6 resolve_read -> :13-14 ensure_tables (arm [] only) -> factory-legacy-api-stored-extra.rs:17 ensure_tables
+  - id: get_api_workflows_run_counts
+    method: GET
+    call_chain: factory-legacy-api-workflows.rs:501 handle -> :565-566 -> factory-workflow-live-catalog.rs:6 resolve_read -> :13-14 ensure_tables (arm ["run-counts"]) -> factory-legacy-api-stored-extra.rs:17 ensure_tables
+  - id: get_api_workflows_workflowId
+    method: GET
+    call_chain: factory-legacy-api-workflows.rs:501 handle -> :565-566 -> factory-workflow-live-catalog.rs:6 resolve_read -> :18-20 ensure_tables (only when the id is not in the registered map) -> factory-legacy-api-stored-extra.rs:17 ensure_tables
+  - id: delete_api_workflows_workflowId_runs_runId
+    method: DELETE
+    call_chain: factory-legacy-api-workflows.rs:501 handle -> :663-671 dynamic::lookup (non-GET, id not registered) -> factory-workflow-dynamic-run.rs:313 lookup -> :320 store::ensure_tables -> factory-legacy-api-stored-extra.rs:17 ensure_tables
+  - id: post_api_workflows_workflowId_time_travel_stream
+    method: POST
+    call_chain: factory-legacy-api-workflows.rs:501 handle -> :663-671 dynamic::lookup (non-GET, id not registered) -> factory-workflow-dynamic-run.rs:313 lookup -> :320 store::ensure_tables -> factory-legacy-api-stored-extra.rs:17 ensure_tables
+  - id: post_api_agents_agentId_tools_toolId_execute
+    method: POST
+    call_chain: factory-legacy-api-agents.rs:1412 execute_agent_tool -> :1500 workflow_management::run (factory-agent-workflow-management.rs:10 run) -> :43 dynamic::run_new -> factory-workflow-dynamic-run.rs:338 run_new -> :344 lookup -> :313 lookup -> :320 ensure_tables -> factory-legacy-api-stored-extra.rs:17 ensure_tables; and factory-legacy-api-agents.rs:1510 workflow_management::execute -> factory-agent-workflow-management.rs:58 execute -> :65 ensure_tables -> stored-extra:17
+    note: >-
+      Each branch runs only for its tool id. The tool-id conditions before :1500 and :1510 (lines 1494-1499 and
+      1505-1509) were read only in part. The workflow-management `run` path reaches the DDL only if the run route is taken.
+  untraced: >-
+    POST /__restart-active-workflow-runs (factory-legacy-api-workflows.rs:544-552) was not traced to the lookup
+    at :671, because the arm's return behaviour was not opened. The sub-handlers at factory-legacy-api-workflows.rs:158,
+    :249 and :290 were not confirmed to run after the :671 lookup. The routes that send each /api/stored/* prefix to
+    handle were checked in factory-router.rs:1563-1608 only.
+
+- ddl_function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+  runs: once_per_process
+  reached_from_startup: false
+  note: >-
+    Executes CREATE_AGENTS, then CREATE_FAVORITES (defined in factory-legacy-api-stored-extra.rs:12, used at
+    factory-legacy-api-stored-agents.rs:92), then CREATE_AGENT_VERSIONS. Guard: struct Readiness (:85, OnceCell) with
+    get_or_try_init (:88-90). This is a separate function from factory-legacy-api-stored-extra.rs:17 with its own readiness.
+  operations:
+  - id: get_api_agents
+    method: GET
+    call_chain: factory-legacy-api-agents.rs:777 list_agents -> :804 stored_agents::editor_agents -> factory-legacy-api-stored-agents.rs:256 editor_agents -> :260 ensure_tables -> :87 ensure_tables
+  - id: post_api_agents_agentId_model
+    method: POST
+    call_chain: factory-agent-model-selection.rs:143 handle -> :156-159 editor_agent (only when the agent is not registered) -> factory-legacy-api-stored-agents.rs:295 editor_agent -> :302 ensure_tables -> :87 ensure_tables
+  - id: post_api_agents_agentId_model_reset
+    method: POST
+    call_chain: factory-agent-model-selection.rs:143 handle -> :156-159 editor_agent (not-registered branch) -> factory-legacy-api-stored-agents.rs:295 -> :302 ensure_tables -> :87 ensure_tables
+  - id: post_api_agents_agentId_models_reorder
+    method: POST
+    call_chain: factory-agent-model-selection.rs:143 handle -> :156-159 editor_agent (not-registered branch) -> factory-legacy-api-stored-agents.rs:295 -> :302 ensure_tables -> :87 ensure_tables
+  - id: post_api_agents_agentId_models_modelConfigId
+    method: POST
+    call_chain: factory-agent-model-selection.rs:143 handle -> :156-159 editor_agent (not-registered branch) -> factory-legacy-api-stored-agents.rs:295 -> :302 ensure_tables -> :87 ensure_tables
+  - id: get_api_agents_agentId_skills_skillName
+    method: GET
+    call_chain: factory-agent-skill-read.rs:11 get_agent_skill -> :48 agents::published_agent -> factory-legacy-api-stored-agents.rs:282 published_agent -> :287 ensure_tables -> :87 ensure_tables
+    note: Branch condition around :48 was not opened.
+  - id: get_api_stored_agents_storedAgentId
+    method: GET
+    call_chain: factory-legacy-api-stored-agents.rs:1153 handle -> :1173 ensure_tables -> :87 ensure_tables
+
+- ddl_function: crates/scarlett-server/src/api/factory-fresh-schema.rs:39 ensure_public_schema
+  runs: every_call
+  reached_from_startup: true
+  note: >-
+    No per-process guard in the function. It runs under pg_advisory_xact_lock (factory-fresh-schema.rs:43, 151-159) and
+    branches on the missing table count. The only production caller is startup: main.rs:459. Other callers sit in
+    #[cfg(test)] code, for example factory-legacy-api-agent-controller-model.rs:212 (inside mod tests at :150-151) and
+    factory-legacy-api-agent-controller.rs:1226 (inside test_support at :1214). Startup-only, so no operations.
+  operations: []
+
+- ddl_function: crates/scarlett-server/src/api/factory-fresh-schema.rs:113 ensure_claim_generation_column
+  runs: every_call
+  reached_from_startup: true
+  note: Helper of ensure_public_schema, called at factory-fresh-schema.rs:82. Runs ALTER TABLE ADD COLUMN only when the column is absent (:117-132). Startup-only.
+  operations: []
+
+- ddl_function: crates/scarlett-server/src/api/factory-fresh-schema.rs:137 ensure_native_agent_index
+  runs: every_call
+  reached_from_startup: true
+  note: Helper of ensure_public_schema, called at factory-fresh-schema.rs:98. Runs CREATE INDEX only when absent (:138-147). Startup-only.
+  operations: []
+
+- ddl_function: crates/scarlett-server/src/api/factory-fresh-schema.rs:161 reconcile_legacy_tables
+  runs: every_call
+  reached_from_startup: true
+  note: >-
+    Calls pg_collection::ensure_collection (scarlett_runtime, not opened) for each legacy schema (:164-166). Production
+    caller is main.rs:467 only. The other call at factory-legacy-api-agent-controller-model.rs:213 is inside mod tests (:150-151).
+  operations: []
