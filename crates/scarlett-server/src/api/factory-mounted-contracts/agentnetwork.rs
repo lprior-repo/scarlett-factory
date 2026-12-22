@@ -182,14 +182,15 @@ async fn code_agent_network_uses_builtin_memory_and_runs() -> TestResult {
     let replay = String::from_utf8(replay.to_vec())?;
     assert!(replay.contains("\"type\":\"start\""), "{replay}");
     assert!(replay.contains("\"type\":\"finish\""), "{replay}");
-    let (status, _) = send(
+    let (status, missing) = send(
         &router,
         Method::POST,
         code_observe_path,
-        Some(json!({"runId":"code-network-run","offset":0})),
+        Some(json!({"runId":"missing-code-network-run","offset":0})),
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(missing["error"], "Run not found");
     Ok(())
 }
 
