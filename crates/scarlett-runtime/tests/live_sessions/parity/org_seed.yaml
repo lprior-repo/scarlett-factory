@@ -1,0 +1,95 @@
+---
+readOrg:
+- requestContextUser:
+  readOrgId:
+- requestContextUser:
+  readOrgId:
+- requestContextUser: x
+  readOrgId:
+- requestContextUser: {}
+  readOrgId:
+- requestContextUser:
+    organizationId: 7
+  readOrgId:
+- requestContextUser:
+    organizationId: "  "
+  readOrgId: "  "
+- requestContextUser:
+    organizationId: " org_1 "
+  readOrgId: " org_1 "
+- requestContextUser:
+    organizationId: org_2
+  readOrgId: org_2
+- requestContextUser: absent
+  readOrgId:
+hasResolved:
+- orgId: ''
+  hasResolved: false
+- orgId: " "
+  hasResolved: false
+- orgId: "\t\n"
+  hasResolved: false
+- orgId: a
+  hasResolved: true
+- orgId: " a "
+  hasResolved: true
+- orgId:
+  hasResolved: false
+- orgId: 5
+  hasResolved: false
+seed:
+- state: {}
+  orgId: org_1
+  sets:
+  - factoryOrgId: org_1
+- state: {}
+  orgId: "  org_1 "
+  sets:
+  - factoryOrgId: org_1
+- state: {}
+  orgId: ''
+  sets:
+  - factoryOrgUnresolved: true
+- state: {}
+  orgId: "   "
+  sets:
+  - factoryOrgUnresolved: true
+- state: {}
+  orgId:
+  sets:
+  - factoryOrgUnresolved: true
+- state:
+    factoryOrgId: org_1
+  orgId: org_1
+  sets: []
+- state:
+    factoryOrgId: old
+  orgId: org_1
+  sets:
+  - factoryOrgId: org_1
+- state:
+    factoryOrgUnresolved: true
+  orgId: org_1
+  sets:
+  - factoryOrgId: org_1
+    factoryOrgUnresolved: false
+- state:
+    factoryOrgUnresolved: true
+    factoryOrgId: org_1
+  orgId: org_1
+  sets:
+  - factoryOrgUnresolved: false
+- state:
+    factoryOrgUnresolved: true
+  orgId: ''
+  sets: []
+- state:
+    factoryOrgUnresolved: false
+  orgId:
+  sets:
+  - factoryOrgUnresolved: true
+- state:
+    factoryOrgId: org_1
+  orgId: "  "
+  sets:
+  - factoryOrgUnresolved: true
