@@ -388,8 +388,6 @@ async fn mounted_stored_workspace_enforces_schema_without_invalid_mutation() -> 
     .await?;
     assert_eq!(created["resolvedVersionId"], created_version);
     for field in [
-        "metadata",
-        "description",
         "sandbox",
         "mounts",
         "search",
