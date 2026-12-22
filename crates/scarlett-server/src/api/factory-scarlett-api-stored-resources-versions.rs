@@ -43,11 +43,11 @@ pub(super) async fn versions(
         };
         let parent_sql = match kind {
             Kind::Prompt => format!(
-                "SELECT id FROM {} WHERE id=$1 AND status='draft' AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text)) FOR UPDATE",
+                "SELECT id FROM {} WHERE id=$1 AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text)) FOR UPDATE",
                 kind.table()
             ),
             Kind::Scorer => format!(
-                "SELECT id FROM {} WHERE id=$1 AND status='draft' AND \"organizationId\"=$2 FOR UPDATE",
+                "SELECT id FROM {} WHERE id=$1 AND \"organizationId\"=$2 FOR UPDATE",
                 kind.table()
             ),
         };
@@ -183,7 +183,10 @@ pub(super) async fn versions(
                 .into_iter()
                 .filter(|(_, value)| value.is_none())
                 .map(|(field, _)| {
-                    json!({"field":field,"message":"Invalid input: expected string, received undefined"})
+                    json!({
+                        "field": field,
+                        "message": "Invalid input: expected string, received undefined"
+                    })
                 })
                 .collect::<Vec<_>>();
             return native_json(
@@ -310,11 +313,11 @@ pub(super) async fn versions(
         };
         let parent_sql = match kind {
             Kind::Prompt => format!(
-                "SELECT id FROM {} WHERE id=$1 AND status='draft' AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text)) FOR UPDATE",
+                "SELECT id FROM {} WHERE id=$1 AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text)) FOR UPDATE",
                 kind.table()
             ),
             Kind::Scorer => format!(
-                "SELECT id FROM {} WHERE id=$1 AND status='draft' AND \"organizationId\"=$2 FOR UPDATE",
+                "SELECT id FROM {} WHERE id=$1 AND \"organizationId\"=$2 FOR UPDATE",
                 kind.table()
             ),
         };

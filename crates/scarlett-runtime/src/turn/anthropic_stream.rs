@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::collections::BTreeMap;
 
 use rig_core::providers::anthropic::{
     streaming::{MessagesDecoder, MessagesEvent},
@@ -10,9 +10,7 @@ use serde_json::Value;
 use crate::turn::{complete_text::anthropic_content, FactoryError};
 
 pub fn classify(data: String) -> WireEvent<MessagesEvent> {
-    static DECODER: LazyLock<MessagesDecoder> =
-        LazyLock::new(|| MessagesDecoder::new(Quirks::anthropic()));
-    DECODER.classify(WireFrame::Text(data))
+    MessagesDecoder::new(Quirks::anthropic()).classify(WireFrame::Text(data))
 }
 
 #[derive(Default)]
@@ -55,7 +53,7 @@ impl Message {
                 let index = block_index(&event);
                 let delta = &event["delta"];
                 match delta["type"].as_str() {
-                    Some("text_delta") => {
+                    Some("text_delta") | None => {
                         if let Some(text) = delta["text"].as_str().filter(|text| !text.is_empty()) {
                             let block = self
                                 .blocks
@@ -103,11 +101,13 @@ impl Message {
                 }
             }
             Some("message_delta") if self.message.is_object() => {
-                if let Some(delta) = event.get_mut("delta").and_then(Value::as_object_mut) {
-                    for key in ["stop_reason", "stop_sequence"] {
-                        if let Some(value) = delta.remove(key) {
-                            self.message[key] = value;
-                        }
+                let mut delta = event.get_mut("delta").and_then(Value::as_object_mut);
+                for key in ["stop_reason", "stop_sequence"] {
+                    if let Some(value) = delta
+                        .as_deref_mut()
+                        .and_then(|delta| delta.remove(key))
+                    {
+                        self.message[key] = value;
                     }
                 }
                 if let Some(update) = event.get_mut("usage").and_then(Value::as_object_mut) {
@@ -129,9 +129,10 @@ impl Message {
                         block["input"] = input;
                     }
                 }
-                if !self.blocks.is_empty() {
-                    self.message["content"] = Value::Array(self.blocks.values().cloned().collect());
-                }
+                self.message["content"] = Value::Array(self.blocks.values().cloned().collect());
+                self.message
+                    .as_object_mut()
+                    .map(|message| message.entry("stop_sequence").or_insert(Value::Null));
                 let text = anthropic_content(&self.message);
                 return Ok(Some((self.message.take(), text)));
             }

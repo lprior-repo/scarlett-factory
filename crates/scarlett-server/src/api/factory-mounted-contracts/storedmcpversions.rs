@@ -67,8 +67,11 @@ async fn mounted_stored_mcp_versions_compare_activate_and_delete() -> TestResult
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{missing_to}");
     assert_eq!(
-        missing_to["error"],
-        "Missing required query parameters: from and to"
+        missing_to,
+        json!({
+            "error":"Invalid query parameters",
+            "issues":[{"field":"to","message":"Invalid input: expected string, received undefined"}]
+        })
     );
 
     let compare_path = format!("{base}/versions/compare?from={first_id}&to={second_id}");

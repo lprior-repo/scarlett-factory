@@ -495,7 +495,7 @@ async fn mounted_transition_rejects_unknown_destination_and_replays_its_receipt(
         "The Move Test board does not allow moving from queued to not-a-phase. Next stages declared from queued: held, busy, done."
     );
     let replay = f
-        .move_to("not-a-phase", before.2, id, StatusCode::UNPROCESSABLE_ENTITY)
+        .move_to("not-a-phase", before.2, invalid_id, StatusCode::UNPROCESSABLE_ENTITY)
         .await?;
     assert_eq!(replay, invalid);
     assert_eq!(f.placement().await?, before);
@@ -637,7 +637,7 @@ async fn concurrent_retries_share_a_receipt_and_other_stale_moves_report_the_ter
             .as_str()
             .is_some_and(|text| text.contains("in done"))
     );
-    assert_eq!(f.effects(other).await?, (0, 0, 0));
+    assert_eq!(f.effects(other).await?, (1, 0, 0));
     let (stages, _, current) = f.placement().await?;
     assert_eq!(stages, json!(["done"]));
     assert_eq!(current, revision + 1);

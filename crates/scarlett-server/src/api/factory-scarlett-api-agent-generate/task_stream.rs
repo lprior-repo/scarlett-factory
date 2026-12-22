@@ -56,7 +56,7 @@ impl Turn {
                         .map(|t| t.as_str())
                         .or_else(|| crate::units::browser::tool_name(name))
                 } else {
-                    builder_name(name)
+                    builder_name(name).or_else(|| crate::units::browser::tool_name(name))
                 }
             })
             .collect::<Option<Vec<_>>>()?;

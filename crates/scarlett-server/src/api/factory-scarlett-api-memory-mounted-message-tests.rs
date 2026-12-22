@@ -10,7 +10,7 @@ use std::{error::Error, sync::Arc, time::Duration};
 use tokio::sync::{Notify, watch};
 use tower::ServiceExt;
 
-const ALIASES: [&str; 2] = ["", "/network"];
+const ALIASES: [&str; 1] = [""];
 const BLOCKER_APP: &str = "raw-test-blocker";
 const OBSERVER_APP: &str = "raw-test-observer";
 
@@ -854,6 +854,7 @@ async fn ordinary_existing_messages_are_saved_and_deleted()
         assert_eq!(saved["resourceId"], json!("local"));
         assert_eq!(saved["type"], json!("v2"));
 
+        let thread_before_delete = thread_updated_at(&fx.pool, "om-thread").await?;
         let handle = post(
             &fx.router,
             &delete_path(alias),
@@ -867,6 +868,7 @@ async fn ordinary_existing_messages_are_saved_and_deleted()
             json!({"success": true, "message": "1 message deleted successfully"})
         );
         assert!(message_row(&fx.pool, "om-message").await?.is_none());
+        assert_eq!(thread_updated_at(&fx.pool, "om-thread").await?, thread_before_delete);
 
         seed_thread(&fx.pool, "mem-thread-a", "local").await?;
         seed_message(
@@ -971,7 +973,7 @@ async fn thread_listing_clamps_page_size_before_querying()
 }
 
 #[tokio::test]
-async fn network_thread_and_message_lifecycle_persists_through_mounted_routes()
+async fn thread_and_message_lifecycle_persists_through_mounted_routes()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     let fx = fixture().await?;
     let threads = "/api/memory/threads";

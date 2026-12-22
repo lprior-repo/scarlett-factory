@@ -59,22 +59,26 @@ async fn seed_run(pool: &PgPool, snapshot_type: &str, run_id: &str, state: &str)
         "status": state,
         "count": i32::from(state == "running")
     });
-    let insert = r#"INSERT INTO public.scarlett_workflow_snapshot
-        (workflow_name,run_id,snapshot) VALUES ($1,$2,$3)"#;
     if snapshot_type == "text" {
-        sqlx::query(insert)
-            .bind(WORKFLOW)
-            .bind(run_id)
-            .bind(snapshot.to_string())
-            .execute(pool)
-            .await?;
+        sqlx::query(
+            r#"INSERT INTO public.scarlett_workflow_snapshot
+            (workflow_name,run_id,snapshot) VALUES ($1,$2,$3::text)"#,
+        )
+        .bind(WORKFLOW)
+        .bind(run_id)
+        .bind(snapshot.to_string())
+        .execute(pool)
+        .await?;
     } else {
-        sqlx::query(insert)
-            .bind(WORKFLOW)
-            .bind(run_id)
-            .bind(sqlx::types::Json(snapshot))
-            .execute(pool)
-            .await?;
+        sqlx::query(
+            r#"INSERT INTO public.scarlett_workflow_snapshot
+            (workflow_name,run_id,snapshot) VALUES ($1,$2,$3::jsonb)"#,
+        )
+        .bind(WORKFLOW)
+        .bind(run_id)
+        .bind(sqlx::types::Json(snapshot))
+        .execute(pool)
+        .await?;
     }
     Ok(())
 }

@@ -311,6 +311,16 @@ pub(super) async fn dispatch(
         Ok(result) => result,
         Err(response) => return response,
     };
+    if action != "signals" && agent_id != "code-agent" {
+        let has_id = |key: &str| input.get(key).is_some_and(|value| !value.is_null());
+        if has_id("threadId") != has_id("resourceId") || has_id("threadid") || has_id("resourceid") {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Both threadId or resourceId must be provided"}),
+                &headers,
+            );
+        }
+    }
     let action = if pending.is_some() {
         "generate"
     } else {
@@ -407,6 +417,13 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             json!({"error": RESERVED_QUEUE_THREAD_ERROR}),
             &headers,
         );
+    }
+    if input.get("messages").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|message| message.get("content").and_then(Value::as_array))
+        .flatten()
+        .any(|part| part.get("type").and_then(Value::as_str) == Some("function_call"))
+    {
+        return native_unavailable(&headers);
     }
     let turns = match parse_turns(&input) {
         Turns::Native(turns) => turns,
@@ -628,6 +645,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             .await
             {
                 Ok(Some(memory)) => Some((memory, call)),
+                Ok(None) if agent_id == "code-agent" => None,
                 Ok(None) => return unavailable(&headers),
                 Err(response) => return response,
             }

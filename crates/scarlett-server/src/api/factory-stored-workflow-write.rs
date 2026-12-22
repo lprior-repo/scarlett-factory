@@ -76,7 +76,7 @@ const SAVE: &str = r#"INSERT INTO scarlett_workflow_definitions
     ON CONFLICT (id) DO UPDATE SET description=EXCLUDED.description, metadata=EXCLUDED.metadata,
         "inputSchema"=EXCLUDED."inputSchema", "outputSchema"=EXCLUDED."outputSchema",
         "stateSchema"=EXCLUDED."stateSchema", "requestContextSchema"=EXCLUDED."requestContextSchema",
-        graph=EXCLUDED.graph, schedule=EXCLUDED.schedule, "updatedAt"=now(), "updatedAtZ"=now()"#;
+        graph=EXCLUDED.graph, schedule=EXCLUDED.schedule, "updatedAt"=now()"#;
 
 async fn prepare(
     pool: &PgPool,

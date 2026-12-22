@@ -20,7 +20,7 @@ const RAW_THREAD: &str = "delete-race-raw";
 const CONTROLLER_THREAD: &str = "delete-race-controller";
 const CONTROLLER_SESSION: &str = "delete-race-session";
 const MSG: &str = "delete-race-message";
-const CONTENT: &str = r#"{"format":2,"parts":[{"type":"text","text":"committed"}]}"#;
+const CONTENT: &str = r#"{"format":2,"content":"committed","parts":[{"type":"text","text":"committed"}]}"#;
 const AT: &str = "2025-03-11T00:00:00.000Z";
 const CONTROLLER_PATH: &str =
     "/api/agent-controller/code/sessions/delete-race-session/threads/delete-race-controller";
@@ -206,8 +206,8 @@ async fn controller_delete_rechecks_scope_before_cleanup()
     assert_eq!(
         join_bounded(task).await?,
         (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"Thread not found: delete-race-controller"})
+            StatusCode::NOT_FOUND,
+            json!({"error":"Thread not found"})
         )
     );
     assert_eq!(message_row(&fx.pool, MSG).await?, Some(prior));

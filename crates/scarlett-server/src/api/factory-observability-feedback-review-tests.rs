@@ -133,12 +133,18 @@ async fn wait_for_blocked_feedback_patches(
     for _ in 0..100 {
         ticks.tick().await;
         let blocked: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity
-             WHERE state = 'active'
-               AND query LIKE '%SELECT payload FROM scarlett_observability_events%FOR UPDATE%'
-               AND $1 = ANY(pg_blocking_pids(pid))",
+            // The second waiter may queue behind the first waiter's tuple lock.
+            "WITH RECURSIVE blocked(pid) AS (
+                 SELECT $1::int
+                 UNION
+                 SELECT a.pid FROM pg_stat_activity a JOIN blocked b
+                   ON b.pid = ANY(pg_blocking_pids(a.pid))
+                 WHERE a.datname = current_database() AND a.state = 'active'
+                   AND a.query = $2
+             ) SELECT count(*) FROM blocked WHERE pid <> $1",
         )
         .bind(blocker_pid)
+        .bind(LOCKED_SQL)
         .fetch_one(pool)
         .await?;
         if blocked >= 2 {

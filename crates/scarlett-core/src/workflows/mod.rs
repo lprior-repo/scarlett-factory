@@ -153,6 +153,7 @@ fn parse_definition<'a>(value: &'a Value, prefix: &str) -> Result<Definition<'a>
                 "id",
                 "description",
                 "metadata",
+                "authorId",
                 "inputSchema",
                 "outputSchema",
                 "stateSchema",

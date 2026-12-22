@@ -24,7 +24,7 @@ async fn mounted_stored_workflow_crud_round_trips_and_filters_definitions() -> T
         Some(original),
     )
     .await?;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, json!({"ok": true, "id": "mounted-crud-workflow"}));
 
     let (status, detail) = send(

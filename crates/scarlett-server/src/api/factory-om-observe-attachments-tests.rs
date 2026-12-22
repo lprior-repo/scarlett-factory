@@ -658,12 +658,11 @@ async fn mounted_om_writes_do_not_require_a_gateway_environment_key() -> TestRes
         .write(json!({"factoryId":FACTORY,"value":false}), expected.clone())
         .await?;
     fixture.read(&factory_read, expected).await?;
+    let mut factory_row = row(FACTORY_OWNER, Some(json!(false)), Some(37_001));
+    factory_row.reflection_threshold = Some(1500);
     assert_eq!(
         fixture.rows().await?,
-        vec![
-            row(FACTORY_OWNER, Some(json!(false)), Some(37_001)),
-            row("local", None, Some(34_678)),
-        ],
+        vec![factory_row, row("local", None, Some(34_678))],
     );
     Ok(())
 }

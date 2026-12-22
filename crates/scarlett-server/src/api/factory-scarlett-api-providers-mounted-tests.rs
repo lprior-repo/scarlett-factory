@@ -438,8 +438,8 @@ async fn mounted_configured_provider_status_and_updates_require_native_authoriza
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, json!({"ok":true,"label":null}));
     let null_cleared_label: Option<String> = sqlx::query_scalar(
-        "SELECT label FROM scarlett_tool_provider_connections \\
-         WHERE \"authorId\" = 'local' AND \"providerId\" = 'sample-tools' \\
+        "SELECT label FROM scarlett_tool_provider_connections \
+         WHERE \"authorId\" = 'local' AND \"providerId\" = 'sample-tools' \
            AND \"connectionId\" = 'status-local'",
     )
     .fetch_one(&storage.pool)

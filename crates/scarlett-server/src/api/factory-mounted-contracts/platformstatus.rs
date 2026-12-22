@@ -29,7 +29,7 @@ async fn removed_platform_connect_tools_routes_are_not_found() -> TestResult<()>
         "/web/integrations/platform/connect-tools",
         "/web/integrations/platform/connect-tools/tools",
     ] {
-        let (status, _) = send(&router, Method::GET, path, None).await?;
+        let (status, _, _) = raw(&router, Method::GET, path, None).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
     Ok(())

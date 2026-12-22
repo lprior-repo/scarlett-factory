@@ -318,11 +318,11 @@ async fn create_version(
     let mut tx = pool.begin().await?;
     let parent_sql = match kind {
         Kind::Prompt => format!(
-            "SELECT id FROM {} WHERE id=$1 AND status='draft' AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text)) FOR UPDATE",
+            "SELECT id FROM {} WHERE id=$1 AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text)) FOR UPDATE",
             kind.table()
         ),
         Kind::Scorer => format!(
-            "SELECT id FROM {} WHERE id=$1 AND status='draft' AND \"organizationId\"=$2 FOR UPDATE",
+            "SELECT id FROM {} WHERE id=$1 AND \"organizationId\"=$2 FOR UPDATE",
             kind.table()
         ),
     };
@@ -684,17 +684,12 @@ async fn update(
     kind: Kind,
     id: &str,
     request: Request,
+    prompt_scope: Option<&str>,
+    scorer_org: Option<&str>,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    let prompt_scope = prompt_scope_for(kind, request.extensions());
-    let scorer_org = if matches!(kind, Kind::Scorer) {
-        match resolve_request_auth(&request) {
-            Ok(auth) => Some(auth.org_id),
-            Err(_) => return error(StatusCode::UNAUTHORIZED, "unauthorized", headers),
-        }
-    } else {
-        None
-    };
+    let prompt_scope = prompt_scope.map(str::to_owned);
+    let scorer_org = scorer_org.map(str::to_owned);
     let body = match read_body(request, headers).await {
         Ok(body) => body,
         Err(response) => return response,
@@ -711,11 +706,11 @@ async fn update(
     };
     let parent_sql = match kind {
         Kind::Prompt => format!(
-            "SELECT id FROM {} WHERE id=$1 AND status='draft' AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text)) FOR UPDATE",
+            "SELECT id FROM {} WHERE id=$1 AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text)) FOR UPDATE",
             kind.table()
         ),
         Kind::Scorer => format!(
-            "SELECT id FROM {} WHERE id=$1 AND status='draft' AND \"organizationId\"=$2 FOR UPDATE",
+            "SELECT id FROM {} WHERE id=$1 AND \"organizationId\"=$2 FOR UPDATE",
             kind.table()
         ),
     };
@@ -1076,7 +1071,26 @@ pub(super) async fn handle(
                     ),
                 }
             }
-            Method::PATCH => update(&storage.pool, kind, id, request, &headers).await,
+            Method::PATCH => {
+                let scorer_org = if matches!(kind, Kind::Scorer) {
+                    match resolve_request_auth(&request) {
+                        Ok(auth) => Some(auth.org_id),
+                        Err(_) => return error(StatusCode::UNAUTHORIZED, "unauthorized", &headers),
+                    }
+                } else {
+                    None
+                };
+                update(
+                    &storage.pool,
+                    kind,
+                    id,
+                    request,
+                    prompt_scope.as_deref(),
+                    scorer_org.as_deref(),
+                    &headers,
+                )
+                .await
+            },
             Method::DELETE => {
                 let prompt_scope =
                     matches!(kind, Kind::Prompt).then(|| scope(request.extensions()));
@@ -1197,17 +1211,13 @@ pub(super) async fn handle(
 }
 
 pub(super) fn compare_query_validation(query: Option<&str>) -> Option<Value> {
-    let missing = [
-        ("from", query_param(query, "from")),
-        ("to", query_param(query, "to")),
-    ];
-    let issues = missing
+    let issues = [("from", query_param(query, "from")), ("to", query_param(query, "to"))]
         .into_iter()
         .filter(|(_, value)| value.is_none())
         .map(|(field, _)| {
             json!({
-                "field":field,
-                "message":"Invalid input: expected string, received undefined"
+                "field": field,
+                "message": "Invalid input: expected string, received undefined"
             })
         })
         .collect::<Vec<_>>();

@@ -423,11 +423,16 @@ async fn prompt_delete_is_limited_to_the_active_resource_scope() -> TestResult<(
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
     let versions_path = format!("{PROMPTS}/{prompt_id}/versions");
-    assert_eq!(version_ids(&scoped, &versions_path).await?.len(), 1);
+    let version_id = created["resolvedVersionId"]
+        .as_str()
+        .ok_or("created version id missing")?;
+    let listed_versions = version_ids(&scoped, &versions_path).await?;
+    assert_eq!(listed_versions.len(), 1);
+    assert_eq!(listed_versions[0], version_id);
     let (status, retained_version) = send(
         &scoped,
         Method::GET,
-        &format!("{versions_path}/{}", created["resolvedVersionId"]),
+        &format!("{versions_path}/{version_id}"),
         None,
     )
     .await?;
