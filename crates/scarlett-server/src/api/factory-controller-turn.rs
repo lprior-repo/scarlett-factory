@@ -1788,12 +1788,18 @@ impl TurnRuntime {
                 .await
                 .map_err(|error| TurnStartError::Failed(error.to_string()))?
                 .map_err(|error| {
-                    if no_policy_manual_attempt.is_some() {
+                    // Only an unset toolchain may be reported as one; an invalid
+                    // sandbox limit has to name itself.
+                    let message = error.to_string();
+                    let toolchain_unset = ["SCARLETT_CARGO is not set", "SCARLETT_RUSTC is not set"]
+                        .contains(&message.as_str());
+                    if no_policy_manual_attempt.is_some() && toolchain_unset {
                         TurnStartError::SandboxToolchainUnavailable(
                             "Workspace toolchain is not configured: set SCARLETT_CARGO and SCARLETT_RUSTC on the server",
                         )
                     } else {
-                        TurnStartError::Failed(error.to_string())
+                        tracing::error!(%error, "controller sandbox is not usable");
+                        TurnStartError::Failed(message)
                     }
                 })?,
             )

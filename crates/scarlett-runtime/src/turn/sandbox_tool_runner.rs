@@ -13,7 +13,8 @@ use crate::turn::controller_chat::{CancelFlag, TurnFuture};
 
 use crate::sandbox::supervisor;
 use crate::sandbox::{
-    AllowedRoots, JobOutcome, JobRequest, JobSpec, JobStatus, SandboxError, Toolchain,
+    AllowedRoots, JobOutcome, JobRequest, JobSpec, JobStatus, ResourceLimits, SandboxError,
+    Toolchain,
 };
 use crate::turn::FactoryError;
 use crate::turn::controller_turn::AsyncToolRunner;
@@ -207,6 +208,7 @@ fn status_name(status: &JobStatus) -> &'static str {
         JobStatus::TimedOut => "timed_out",
         JobStatus::Cancelled => "cancelled",
         JobStatus::OutputLimit => "output_limit",
+        JobStatus::ResourceLimit => "resource_limit",
     }
 }
 
@@ -244,6 +246,7 @@ pub struct SandboxToolRunner {
     roots: AllowedRoots,
     toolchain: Toolchain,
     limits: RunnerLimits,
+    resources: ResourceLimits,
     cancel: CancelFlag,
     worker: Option<Worker>,
 }
@@ -259,10 +262,13 @@ impl SandboxToolRunner {
         cancel: CancelFlag,
     ) -> Result<Self, FactoryError> {
         let toolchain = toolchain_from_env()?;
+        let resources = ResourceLimits::from_environment()
+            .map_err(|error| FactoryError::new(error.to_string()))?;
         Ok(Self {
             roots,
             toolchain,
             limits,
+            resources,
             cancel,
             worker: None,
         })
@@ -302,6 +308,7 @@ impl AsyncToolRunner for SandboxToolRunner {
                 output_limit_bytes: self.limits.output_limit_bytes,
                 staging_limit_bytes: self.limits.staging_limit_bytes,
                 cpu_seconds: self.limits.cpu_seconds,
+                resources: self.resources,
             };
             if self.cancel.load(Ordering::Relaxed) {
                 return Err(FactoryError::new("controller turn cancelled"));
@@ -419,6 +426,7 @@ mod tests {
                 rustc: PathBuf::from("/unused/bin/rustc"),
             },
             limits: RunnerLimits::default(),
+            resources: ResourceLimits::default(),
             cancel,
             worker: Some(dying_worker()),
         };

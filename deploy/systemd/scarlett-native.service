@@ -1,6 +1,11 @@
 [Unit]
 Description=Scarlett native Rust server on 127.0.0.1:4112
 After=network-online.target
+# Ride out a database outage of at least 30 minutes, then stop a service that
+# never starts. Every start counts, also a manual one. The window has to hold 60
+# of the slowest cycles, a start that waits 130 s for readiness and then 30 s.
+StartLimitIntervalSec=10800
+StartLimitBurst=60
 
 [Service]
 Type=exec
@@ -21,8 +26,25 @@ ExecStart=%h/.local/lib/scarlett-native/current/scarlett-native
 ExecStartPost=/usr/bin/curl --disable --noproxy * --fail --silent --retry 120 --retry-connrefused --retry-delay 1 --retry-max-time 120 --max-time 4 --output /dev/null http://127.0.0.1:4112/ready
 TimeoutStartSec=130
 Restart=on-failure
-RestartSec=10
+RestartSec=30
 TimeoutStopSec=60
+# Never add RestrictSUIDSGID: its filter fails every openat2 call, which the
+# server needs to start and every workspace needs to be read. NoNewPrivileges
+# already stops setuid gain. Never add RestrictNamespaces, PrivateUsers or the
+# Protect*/Private* mount directives either: they break or change the user
+# namespaces that bubblewrap needs.
+NoNewPrivileges=yes
+RestrictRealtime=yes
+LockPersonality=yes
+LimitCORE=0
+# The sandbox limits each process; these cap the server and all jobs together.
+# Four concurrent jobs at the default 1024 tasks fit under TasksMax. Jobs mark
+# themselves as the first victims of an out-of-memory kill, and OOMPolicy keeps
+# such a kill from stopping the whole service.
+MemoryHigh=70%
+MemoryMax=80%
+TasksMax=6144
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target

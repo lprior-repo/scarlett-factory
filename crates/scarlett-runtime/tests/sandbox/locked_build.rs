@@ -5,7 +5,8 @@ use std::time::Duration;
 use scarlett_runtime::sandbox::paths::{Root, Scope};
 use scarlett_runtime::sandbox::supervisor;
 use scarlett_runtime::sandbox::{
-    AllowedRoots, JobOutcome, JobRequest, JobSpec, JobStatus, Probe, SandboxError, Toolchain,
+    AllowedRoots, JobOutcome, JobRequest, JobSpec, JobStatus, Probe, ResourceLimits, SandboxError,
+    Toolchain,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -34,6 +35,7 @@ fn spec(worktree: &Path, temp: &Path, request: JobRequest) -> Result<JobSpec, Bo
         output_limit_bytes: 1_048_576,
         staging_limit_bytes: scarlett_runtime::sandbox::DEFAULT_STAGING_LIMIT_BYTES,
         cpu_seconds: Some(60),
+        resources: ResourceLimits::default(),
     })
 }
 
@@ -295,6 +297,214 @@ async fn locked_cargo_test_runs_in_the_sandbox() -> TestResult {
         empty_outcome.stdout
     );
     assert_eq!(std::fs::read_dir(temp.path())?.count(), 0);
+    Ok(())
+}
+
+const MIB: u64 = 1_048_576;
+
+/// Runs one libtest function in a dependency-free crate under `resources`.
+async fn run_limited(
+    temp: &Path,
+    resources: ResourceLimits,
+    test: &str,
+) -> Result<JobOutcome, Box<dyn Error>> {
+    let worktree = tempfile::tempdir()?;
+    std::fs::write(
+        worktree.path().join("Cargo.toml"),
+        "[package]\nname = \"limited\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )?;
+    std::fs::write(
+        worktree.path().join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"limited\"\nversion = \"0.1.0\"\n",
+    )?;
+    std::fs::create_dir(worktree.path().join("src"))?;
+    std::fs::write(worktree.path().join("src/lib.rs"), test)?;
+    let mut job = spec(
+        worktree.path(),
+        temp,
+        JobRequest::CargoTest {
+            package: String::from("limited"),
+            filter: None,
+        },
+    )?;
+    job.resources = resources;
+    run(job).await
+}
+
+fn assert_nothing_left(outcome: &JobOutcome, temp: &Path) -> TestResult {
+    let pgid = outcome.process_group.ok_or("the job never started")?;
+    assert!(!has_process_group_member(pgid), "surviving pgid {pgid}");
+    assert_eq!(std::fs::read_dir(temp)?.count(), 0, "job scratch survived");
+    Ok(())
+}
+
+#[tokio::test]
+async fn limits_are_in_force_inside_the_job() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let outcome = run_limited(
+        temp.path(),
+        ResourceLimits::new(2048 * MIB, 96, 16 * MIB)?,
+        r#"
+#[test]
+fn limits() {
+    let limits = std::fs::read_to_string("/proc/self/limits").unwrap();
+    for (name, expected) in [
+        ("Max address space", "2147483648"),
+        ("Max processes", "96"),
+        ("Max core file size", "0"),
+    ] {
+        let line = limits.lines().find(|line| line.starts_with(name)).unwrap();
+        let values: Vec<&str> = line[name.len()..].split_whitespace().collect();
+        assert_eq!(&values[..2], [expected, expected], "{line}");
+    }
+    let score = std::fs::read_to_string("/proc/self/oom_score_adj").unwrap();
+    assert_eq!(score.trim(), "1000", "the job must be the preferred OOM victim");
+}
+
+#[test]
+fn memory_backed_mounts_are_bounded() {
+    let chunk = vec![1_u8; 17 * 1024 * 1024];
+    for path in ["/tmp/fill", "/dev/shm/fill"] {
+        let error = std::fs::write(path, &chunk).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::StorageFull, "{path}");
+        std::fs::remove_file(path).unwrap();
+    }
+    for path in ["/fill", "/dev/fill"] {
+        let error = std::fs::write(path, b"x").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::ReadOnlyFilesystem, "{path}");
+    }
+    std::fs::write("/dev/null", b"x").unwrap();
+}
+"#,
+    )
+    .await?;
+    assert_eq!(
+        outcome.status,
+        JobStatus::Succeeded,
+        "{}\n{}",
+        outcome.stdout,
+        outcome.stderr
+    );
+    assert!(outcome.stdout.contains("test result: ok. 2 passed;"));
+    assert_nothing_left(&outcome, temp.path())
+}
+
+#[tokio::test]
+async fn allocating_past_the_memory_limit_fails_the_job() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    // The reservation is never touched, so it costs nothing if the limit is missing.
+    let outcome = run_limited(
+        temp.path(),
+        ResourceLimits::new(2048 * MIB, 96, 16 * MIB)?,
+        r#"
+#[test]
+fn allocate() {
+    let block: Vec<u8> = Vec::with_capacity(3 << 30);
+    std::hint::black_box(&block);
+}
+"#,
+    )
+    .await?;
+    assert!(
+        matches!(outcome.status, JobStatus::Failed { code: Some(code) } if code != 0),
+        "{:?}",
+        outcome.status
+    );
+    assert!(
+        outcome.stderr.contains("memory allocation of 3221225472 bytes failed"),
+        "{}",
+        outcome.stderr
+    );
+    assert!(
+        outcome.stderr.contains("sandbox limits: 2147483648 bytes of memory per process"),
+        "{}",
+        outcome.stderr
+    );
+    assert_nothing_left(&outcome, temp.path())
+}
+
+#[tokio::test]
+async fn a_job_killed_by_sigkill_says_so() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let outcome = run_limited(
+        temp.path(),
+        ResourceLimits::new(2048 * MIB, 96, 16 * MIB)?,
+        r#"
+#[test]
+fn die() {
+    let pid = std::process::id().to_string();
+    std::process::Command::new("/usr/bin/kill").args(["-KILL", &pid]).status().unwrap();
+}
+"#,
+    )
+    .await?;
+    // Nobody ran out of memory, so this stays an ordinary failure with a reason.
+    assert_eq!(outcome.status, JobStatus::Failed { code: Some(101) }, "{}", outcome.stderr);
+    assert!(
+        outcome.stderr.contains("sandbox: a process of this job was killed by SIGKILL"),
+        "{}",
+        outcome.stderr
+    );
+    assert_nothing_left(&outcome, temp.path())
+}
+
+#[tokio::test]
+async fn a_fork_heavy_job_is_stopped() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    // At most 200 sleepers exist even if no limit applies.
+    let outcome = run_limited(
+        temp.path(),
+        ResourceLimits::new(2048 * MIB, 96, 16 * MIB)?,
+        r#"
+#[test]
+fn fork() {
+    let children: Vec<_> = (0..200)
+        .map(|_| std::process::Command::new("/usr/bin/sleep").arg("20").spawn())
+        .collect();
+    std::thread::sleep(std::time::Duration::from_secs(20));
+    drop(children);
+}
+"#,
+    )
+    .await?;
+    assert_eq!(outcome.status, JobStatus::ResourceLimit, "{}", outcome.stderr);
+    assert!(
+        outcome.stderr.contains("stopped at its limit of 96 processes and threads"),
+        "{}",
+        outcome.stderr
+    );
+    assert_nothing_left(&outcome, temp.path())
+}
+
+/// Runs itself again, because the limit has to come from the environment.
+#[test]
+fn an_invalid_limit_refuses_the_tool_runner() -> TestResult {
+    use scarlett_runtime::sandbox::limits::TASK_LIMIT_ENV;
+    use scarlett_runtime::turn::sandbox_tool_runner::SandboxToolRunner;
+
+    if std::env::var_os(TASK_LIMIT_ENV).is_none() {
+        for (value, refused) in [("unlimited", true), ("", true), ("0", true), ("128", false)] {
+            let output = std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", "--nocapture"])
+                .arg("locked_build::an_invalid_limit_refuses_the_tool_runner")
+                .env(TASK_LIMIT_ENV, value)
+                .env("SCARLETT_CARGO", "/unused/bin/cargo")
+                .env("SCARLETT_RUSTC", "/unused/bin/rustc")
+                .output()?;
+            assert!(output.status.success(), "{output:?}");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(stdout.contains(&format!("refused={refused}")), "{value:?}: {stdout}");
+        }
+        return Ok(());
+    }
+    let created = SandboxToolRunner::new_with_cancel(
+        roots(Path::new("/unused/worktree"), Path::new("/unused/temp")),
+        std::sync::Arc::default(),
+    );
+    if let Err(error) = &created {
+        assert!(error.to_string().contains(TASK_LIMIT_ENV), "{error}");
+    }
+    println!("refused={}", created.is_err());
     Ok(())
 }
 

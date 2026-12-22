@@ -3,10 +3,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::sandbox::paths::Scope;
-use crate::sandbox::{CURL, JobRequest, JobSpec, Probe, SLEEP, STAT, SandboxError};
+use crate::sandbox::{
+    CURL, JobRequest, JobSpec, Probe, ResourceLimits, SLEEP, STAT, SandboxError,
+};
 
 const BWRAP: &str = "/usr/bin/bwrap";
 const SH: &str = "/usr/bin/sh";
+const PRLIMIT: &str = "/usr/bin/prlimit";
+const CHOOM: &str = "/usr/bin/choom";
+const ALTERNATIVES: &str = "/etc/alternatives";
 const NAME_MAX_LEN: usize = 64;
 const ARGV_CAPACITY: usize = 64;
 const LIB64: &str = "/lib64";
@@ -58,10 +63,13 @@ impl BwrapPlan {
             None => PathBuf::from("/workspace"),
         };
         ensure_present(BWRAP)?;
+        ensure_present(PRLIMIT)?;
+        ensure_present(CHOOM)?;
         let mut argv = Vec::with_capacity(ARGV_CAPACITY);
         argv.push(OsString::from(BWRAP));
-        argv.extend(policy_ops(scope, &cwd, binding));
+        argv.extend(policy_ops(scope, &cwd, binding, &spec.resources));
         argv.push(OsString::from("--"));
+        argv.extend(limit_ops(&spec.resources));
         argv.extend(request_ops(&spec.request, scope)?);
         Ok(Self { argv, cwd })
     }
@@ -75,7 +83,12 @@ impl BwrapPlan {
     }
 }
 
-fn policy_ops(scope: &Scope, cwd: &Path, toolchain: ToolchainBinding<'_>) -> Vec<OsString> {
+fn policy_ops(
+    scope: &Scope,
+    cwd: &Path,
+    toolchain: ToolchainBinding<'_>,
+    limits: &ResourceLimits,
+) -> Vec<OsString> {
     let temp = scope.temp();
     let mut argv: Vec<OsString> = Vec::with_capacity(ARGV_CAPACITY);
     argv.extend(
@@ -89,14 +102,19 @@ fn policy_ops(scope: &Scope, cwd: &Path, toolchain: ToolchainBinding<'_>) -> Vec
         .map(OsString::from),
     );
     argv.extend(flag_value("--proc", Path::new("/proc")));
+    // Every tmpfs is host memory: the two writable ones have a size, and /dev
+    // and the root itself are made read-only once their mount points exist.
     argv.extend(flag_value("--dev", Path::new("/dev")));
-    argv.extend(flag_value("--tmpfs", Path::new("/tmp")));
+    argv.extend(tmpfs_ops(limits, Path::new("/dev/shm")));
+    argv.extend(flag_value("--remount-ro", Path::new("/dev")));
+    argv.extend(tmpfs_ops(limits, Path::new("/tmp")));
     argv.extend(bind_ops("--ro-bind", Path::new("/usr"), Path::new("/usr")));
     argv.extend(
         merged_usr_symlinks()
             .into_iter()
             .flat_map(|(target, link)| vec![OsString::from("--symlink"), target, link]),
     );
+    argv.extend(alternatives_ops(Path::new(ALTERNATIVES)));
     argv.extend(bind_ops(
         "--ro-bind",
         scope.worktree(),
@@ -119,6 +137,7 @@ fn policy_ops(scope: &Scope, cwd: &Path, toolchain: ToolchainBinding<'_>) -> Vec
         ]),
     }
     argv.extend(dir_ops(scope));
+    argv.extend(flag_value("--remount-ro", Path::new("/")));
     argv.extend(flag_value("--chdir", cwd));
     argv.extend(env_ops(scope));
     argv
@@ -145,6 +164,45 @@ fn merged_usr_symlinks() -> Vec<(OsString, OsString)> {
         ops.push((absolute_target(target), OsString::from(LIB64)));
     }
     ops
+}
+
+/// Debian and Ubuntu reach `cc` and `ld` through links in this directory.
+/// Nothing else from /etc is visible to a job.
+fn alternatives_ops(path: &Path) -> Vec<OsString> {
+    if path.is_dir() {
+        bind_ops("--ro-bind", path, path)
+    } else {
+        Vec::new()
+    }
+}
+
+fn tmpfs_ops(limits: &ResourceLimits, path: &Path) -> Vec<OsString> {
+    let mut ops = vec![
+        OsString::from("--size"),
+        OsString::from(limits.tmpfs_bytes().to_string()),
+    ];
+    ops.extend(flag_value("--tmpfs", path));
+    ops
+}
+
+/// Runs inside the jail on purpose. RLIMIT_NPROC is counted per uid *and* user
+/// namespace, so there it covers this job alone; set outside, it would count
+/// every process the service user owns and stop bwrap from starting. The kernel
+/// exempts host root, so the supervisor also counts the job's tasks itself.
+///
+/// The job shares the service's cgroup, so it also volunteers as the first
+/// victim of an out-of-memory kill. Raising the score needs no privilege.
+fn limit_ops(limits: &ResourceLimits) -> Vec<OsString> {
+    vec![
+        OsString::from(PRLIMIT),
+        OsString::from(format!("--as={}", limits.memory_bytes())),
+        OsString::from(format!("--nproc={}", limits.tasks())),
+        OsString::from("--core=0"),
+        OsString::from("--"),
+        OsString::from(CHOOM),
+        OsString::from("--adjust=1000"),
+        OsString::from("--"),
+    ]
 }
 
 fn absolute_target(target: PathBuf) -> OsString {
@@ -425,6 +483,7 @@ mod tests {
             output_limit_bytes: 1024,
             staging_limit_bytes: crate::sandbox::DEFAULT_STAGING_LIMIT_BYTES,
             cpu_seconds: None,
+            resources: crate::sandbox::ResourceLimits::default(),
         };
         let plan = BwrapPlan::build(&spec, &scope)?;
         Ok((plan, scope, worktree, temp))
@@ -456,6 +515,14 @@ mod tests {
             "/proc".into(),
             "--dev".into(),
             "/dev".into(),
+            "--size".into(),
+            "268435456".into(),
+            "--tmpfs".into(),
+            "/dev/shm".into(),
+            "--remount-ro".into(),
+            "/dev".into(),
+            "--size".into(),
+            "268435456".into(),
             "--tmpfs".into(),
             "/tmp".into(),
             "--ro-bind".into(),
@@ -469,6 +536,11 @@ mod tests {
             "/lib".into(),
         ];
         expected.extend(lib64_symlink_ops());
+        if Path::new("/etc/alternatives").is_dir() {
+            expected.extend(
+                ["--ro-bind", "/etc/alternatives", "/etc/alternatives"].map(OsString::from),
+            );
+        }
         expected.extend(vec![
             "--ro-bind".into(),
             scope.worktree().as_os_str().to_owned(),
@@ -488,6 +560,8 @@ mod tests {
             scope.temp().join("tmp").into_os_string(),
             "--dir".into(),
             scope.temp().join("cargo").into_os_string(),
+            "--remount-ro".into(),
+            "/".into(),
         ]);
         expected.extend(vec![
             "--chdir".into(),
@@ -518,6 +592,14 @@ mod tests {
             "--setenv".into(),
             "RUSTC".into(),
             PathBuf::from("/toolchain/bin/rustc").into_os_string(),
+            "--".into(),
+            "/usr/bin/prlimit".into(),
+            "--as=17179869184".into(),
+            "--nproc=1024".into(),
+            "--core=0".into(),
+            "--".into(),
+            "/usr/bin/choom".into(),
+            "--adjust=1000".into(),
             "--".into(),
             "cargo".into(),
             "check".into(),
@@ -553,6 +635,7 @@ mod tests {
             output_limit_bytes: 1024,
             staging_limit_bytes: crate::sandbox::DEFAULT_STAGING_LIMIT_BYTES,
             cpu_seconds: None,
+            resources: crate::sandbox::ResourceLimits::default(),
         };
         let plan = BwrapPlan::build_with_pinned_toolchain(&spec, &scope)?;
         let argv = plan.argv();
@@ -566,6 +649,25 @@ mod tests {
                 .iter()
                 .any(|arg| arg == &scope.temp().join("toolchain").into_os_string())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_alternatives_directory_is_bound_from_etc() -> Result<(), Box<dyn Error>> {
+        let host = TempDir::new()?;
+        let present = host.path().join("alternatives");
+        assert!(super::alternatives_ops(&present).is_empty());
+        std::fs::create_dir(&present)?;
+        assert_eq!(
+            super::alternatives_ops(&present),
+            [OsStr::new("--ro-bind"), present.as_os_str(), present.as_os_str()]
+        );
+        let (plan, _scope, _worktree, _temp) = build_with(JobRequest::CargoCheck {
+            package: "tiny".into(),
+        })?;
+        assert!(plan.argv().iter().all(|arg| {
+            !Path::new(arg).starts_with("/etc") || arg == OsStr::new("/etc/alternatives")
+        }));
         Ok(())
     }
 
@@ -590,6 +692,14 @@ mod tests {
         assert_eq!(
             tail,
             [
+                OsString::from("/usr/bin/prlimit"),
+                OsString::from("--as=17179869184"),
+                OsString::from("--nproc=1024"),
+                OsString::from("--core=0"),
+                OsString::from("--"),
+                OsString::from("/usr/bin/choom"),
+                OsString::from("--adjust=1000"),
+                OsString::from("--"),
                 OsString::from("cargo"),
                 OsString::from("test"),
                 OsString::from("--locked"),
@@ -627,6 +737,7 @@ mod tests {
             output_limit_bytes: 1024,
             staging_limit_bytes: crate::sandbox::DEFAULT_STAGING_LIMIT_BYTES,
             cpu_seconds: None,
+            resources: crate::sandbox::ResourceLimits::default(),
         };
         let long = "a".repeat(65);
         for bad in [
@@ -677,6 +788,7 @@ mod tests {
             output_limit_bytes: 1024,
             staging_limit_bytes: crate::sandbox::DEFAULT_STAGING_LIMIT_BYTES,
             cpu_seconds: None,
+            resources: crate::sandbox::ResourceLimits::default(),
         };
         let long = "a".repeat(65);
         for bad in [
@@ -726,6 +838,7 @@ mod tests {
             output_limit_bytes: 1024,
             staging_limit_bytes: crate::sandbox::DEFAULT_STAGING_LIMIT_BYTES,
             cpu_seconds: None,
+            resources: crate::sandbox::ResourceLimits::default(),
         };
         assert!(matches!(
             BwrapPlan::build(&spec, &scope),

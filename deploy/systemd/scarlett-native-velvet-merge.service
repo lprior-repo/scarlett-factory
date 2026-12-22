@@ -3,6 +3,10 @@ Description=Scarlett native Velvet merge worker
 After=network-online.target scarlett-native.service
 Requires=scarlett-native.service
 PartOf=scarlett-native.service
+# Retry for about an hour, then stop a service that never starts. Every start
+# counts, also a manual one or a restart that follows the server's.
+StartLimitIntervalSec=10800
+StartLimitBurst=60
 
 [Service]
 Type=simple
@@ -15,6 +19,21 @@ ExecStart=%h/.local/lib/scarlett-native/current/scarlett-velvet-merge merge
 Restart=on-failure
 RestartSec=60
 TimeoutStopSec=30
+# Never add RestrictSUIDSGID: its filter fails every openat2 call, which the
+# server needs to start and every workspace needs to be read. NoNewPrivileges
+# already stops setuid gain. Never add RestrictNamespaces, PrivateUsers or the
+# Protect*/Private* mount directives either: they break or change the user
+# namespaces that bubblewrap needs.
+NoNewPrivileges=yes
+RestrictRealtime=yes
+LockPersonality=yes
+LimitCORE=0
+# The merge gate is a full Rust build. An out-of-memory kill fails that gate,
+# not the worker.
+MemoryHigh=60%
+MemoryMax=70%
+TasksMax=4096
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target

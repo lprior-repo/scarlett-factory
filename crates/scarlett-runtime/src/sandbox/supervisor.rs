@@ -8,16 +8,20 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use rustix::process::{Pid, Signal, kill_process};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::{Semaphore, SemaphorePermit, watch};
 use tokio::task::JoinHandle;
 
+use crate::fleet_pressure::own_oom_kills;
 use crate::sandbox::bwrap::BwrapPlan;
 use crate::sandbox::compiler_image::{
     CompilerImageStore, PinnedToolchain, snapshot_workspace, toolchain_root,
 };
 use crate::sandbox::paths::Scope;
-use crate::sandbox::{JobOutcome, JobSpec, JobStatus, SandboxError, Toolchain};
+use crate::sandbox::{
+    JobOutcome, JobSpec, JobStatus, ResourceLimits, SandboxError, Toolchain,
+};
 
 // Bound concurrent staging and processes across all runner threads in this service.
 static JOB_SLOTS: Semaphore = Semaphore::const_new(4);
@@ -43,6 +47,10 @@ const REAP_ROUNDS: u32 = 100;
 const REAP_INTERVAL: Duration = Duration::from_millis(10);
 const RESWEEP_ROUNDS: u32 = 3;
 const RESWEEP_INTERVAL: Duration = Duration::from_millis(150);
+const STOP_ROUNDS: u32 = 100;
+const STOP_INTERVAL: Duration = Duration::from_millis(1);
+const MONITOR_EXIT_ROUNDS: u32 = 50;
+const TASK_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const DRAIN_READ_BUDGET: Duration = Duration::from_millis(500);
 const LEGACY_TOOLCHAIN_STAGING_ENV: &str = "SCARLETT_LEGACY_TOOLCHAIN_STAGING";
 
@@ -266,6 +274,7 @@ pub async fn run(
         .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    let oom_kills_before = own_oom_kills();
     let Some(mut child) = spawn_if_active(&mut command, &cancel)? else {
         return Ok(cancelled_outcome(started));
     };
@@ -298,6 +307,8 @@ pub async fn run(
     let timeout = tokio::time::sleep(spec.timeout);
     let readers = join_readers(stdout_task, stderr_task);
     tokio::pin!(timeout, readers);
+    let mut task_check = tokio::time::interval(TASK_CHECK_INTERVAL);
+    task_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut joined = None;
     let completion = {
         let child_wait = child.wait();
@@ -312,6 +323,11 @@ pub async fn run(
                 output = &mut readers, if joined.is_none() => joined = Some(output),
                 _ = timeout.as_mut() => break Completion::Killed(JobStatus::TimedOut),
                 _ = cancel_watched(&mut cancel) => break Completion::Killed(JobStatus::Cancelled),
+                _ = task_check.tick(), if waited.is_none() => {
+                    if job_tasks(pgid) >= spec.resources.tasks() {
+                        break Completion::Killed(JobStatus::ResourceLimit);
+                    }
+                }
             }
             if waited.is_some() && joined.is_some() {
                 let Some(waited) = waited.take() else {
@@ -333,7 +349,7 @@ pub async fn run(
             }
         }
     };
-    let (status, exit_code, stdout, stderr) = match completion {
+    let (status, exit_code, stdout, mut stderr) = match completion {
         Completion::Normal(status, exit_code, stdout, stderr) => {
             if overflow.load(Ordering::Relaxed) {
                 // The pumps already killed the tree on overflow; sweep again
@@ -361,6 +377,26 @@ pub async fn run(
             (status, exit_code, stdout, stderr)
         }
     };
+    let (status, note) = match status {
+        JobStatus::ResourceLimit => (
+            status,
+            Some(format!(
+                "sandbox: the job was stopped at its limit of {} processes and threads",
+                spec.resources.tasks()
+            )),
+        ),
+        JobStatus::Failed { .. } if was_sigkilled(exit_code, &stdout, &stderr) => {
+            sigkill_verdict(status, oom_kills_before, own_oom_kills())
+        }
+        JobStatus::Failed { .. } => {
+            let note = limit_note(&spec.resources, &stdout, &stderr);
+            (status, note)
+        }
+        _ => (status, None),
+    };
+    if let Some(note) = note {
+        stderr.extend_from_slice(format!("\n{note}\n").as_bytes());
+    }
     let duration_millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if let Some(cache) = target_cache.take() {
         cache.publish(status == JobStatus::Succeeded);
@@ -797,8 +833,53 @@ async fn pkill_group(pgid: u32) {
         .await;
 }
 
+/// Kill the root's children while it is stopped, then let it reap them and exit.
+///
+/// Until the sandbox init calls setsid it shares the bwrap monitor's process
+/// group. Killing that group at once can kill the monitor first, and its dead
+/// child then stays a member of the group until PID 1 gets round to reaping it.
+/// Stopping the monitor also keeps it from starting a child we did not see.
+async fn kill_children_before_root(root_pid: u32) {
+    let Some(root) = raw_pid(root_pid) else {
+        return;
+    };
+    let _ = kill_process(root, Signal::STOP);
+    for _ in 0..STOP_ROUNDS {
+        match process_stat(root_pid) {
+            Some(stat) if !matches!(stat.state, b'T' | b't' | b'Z' | b'X') => {
+                tokio::time::sleep(STOP_INTERVAL).await;
+            }
+            _ => break,
+        }
+    }
+    let children: Vec<Pid> = process_table()
+        .get(&root_pid)
+        .into_iter()
+        .flatten()
+        .filter_map(|child| raw_pid(child.pid))
+        .collect();
+    for child in &children {
+        let _ = kill_process(*child, Signal::KILL);
+    }
+    if children.is_empty() {
+        return;
+    }
+    let _ = kill_process(root, Signal::CONT);
+    for _ in 0..MONITOR_EXIT_ROUNDS {
+        if process_stat(root_pid).is_none_or(|stat| matches!(stat.state, b'Z' | b'X')) {
+            return;
+        }
+        tokio::time::sleep(REAP_INTERVAL).await;
+    }
+}
+
+fn raw_pid(pid: u32) -> Option<Pid> {
+    i32::try_from(pid).ok().and_then(Pid::from_raw)
+}
+
 async fn kill_process_tree(root_pid: u32) -> Vec<u32> {
     let process_groups = descendant_process_groups(root_pid);
+    kill_children_before_root(root_pid).await;
     for pgid in process_groups.iter().rev().copied() {
         pkill_group(pgid).await;
     }
@@ -828,36 +909,107 @@ async fn terminate_process_tree(root_pid: u32) -> Vec<u32> {
     groups
 }
 
-fn descendant_process_groups(root_pid: u32) -> Vec<u32> {
-    let entries = match fs::read_dir("/proc") {
-        Ok(entries) => entries,
-        Err(_) => return vec![root_pid],
-    };
-    let mut children: HashMap<u32, Vec<(u32, u32, u8)>> = HashMap::new();
-    for entry in entries.flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse().ok())
-        else {
-            continue;
-        };
-        let Some((state, parent, pgid)) = process_state_parent_group(&entry.path()) else {
-            continue;
-        };
-        children.entry(parent).or_default().push((pid, pgid, state));
+/// Nothing in the supervisor kills a job that is still reported as failed, so
+/// a SIGKILL there came from the kernel or from the job itself.
+fn was_sigkilled(exit_code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> bool {
+    const SIGKILL_EXIT: i32 = 128 + 9;
+    matches!(exit_code, None | Some(SIGKILL_EXIT))
+        || [stdout, stderr].into_iter().any(|output| {
+            let output = String::from_utf8_lossy(output);
+            // Cargo, the standard library and gcc each word it differently.
+            ["signal: 9, SIGKILL", "signal: 9 (SIGKILL)", "signal 9 [Killed]"]
+                .into_iter()
+                .any(|message| output.contains(message))
+        })
+}
+
+/// The kernel's own counter decides whether a SIGKILL was an out-of-memory
+/// kill. Jobs share the service's cgroup, so the counter covers all of them;
+/// it is only consulted for a job that also lost a process to SIGKILL.
+fn sigkill_verdict(
+    failed: JobStatus,
+    before: Option<u64>,
+    after: Option<u64>,
+) -> (JobStatus, Option<String>) {
+    match (before, after) {
+        (Some(before), Some(after)) if after > before => (
+            JobStatus::ResourceLimit,
+            Some(String::from(
+                "sandbox: the kernel killed a process of this job because the service ran out of memory",
+            )),
+        ),
+        (Some(_), Some(_)) => (
+            failed,
+            Some(String::from(
+                "sandbox: a process of this job was killed by SIGKILL; the kernel recorded no out-of-memory kill",
+            )),
+        ),
+        _ => (
+            failed,
+            Some(String::from(
+                "sandbox: a process of this job was killed by SIGKILL, possibly for lack of memory; the kernel's counter is not readable",
+            )),
+        ),
     }
+}
+
+/// A process that hits a limit only sees a failed call, so name the limits
+/// beside the job's own error. This never changes the job's status.
+fn limit_note(limits: &ResourceLimits, stdout: &[u8], stderr: &[u8]) -> Option<String> {
+    let refused = [stdout, stderr].into_iter().any(|output| {
+        let output = String::from_utf8_lossy(output);
+        [
+            "memory allocation of ",
+            "LLVM ERROR: out of memory",
+            "Cannot allocate memory",
+            "Resource temporarily unavailable",
+            "No space left on device",
+        ]
+        .into_iter()
+        .any(|message| output.contains(message))
+    });
+    refused.then(|| {
+        format!(
+            "sandbox limits: {} bytes of memory per process, {} processes and threads, {} bytes in /tmp",
+            limits.memory_bytes(),
+            limits.tasks(),
+            limits.tmpfs_bytes()
+        )
+    })
+}
+
+/// Processes and threads of the job below its bwrap monitor. Orphans stay in
+/// the job's pid namespace, so they remain descendants and are counted.
+fn job_tasks(root_pid: u32) -> u64 {
+    let table = process_table();
+    let mut pending = vec![root_pid];
+    let mut visited = HashSet::from([root_pid]);
+    let mut tasks = 0_u64;
+    while let Some(parent) = pending.pop() {
+        for child in table.get(&parent).into_iter().flatten() {
+            if visited.insert(child.pid) {
+                pending.push(child.pid);
+                tasks = tasks.saturating_add(child.threads.max(1));
+            }
+        }
+    }
+    tasks
+}
+
+fn descendant_process_groups(root_pid: u32) -> Vec<u32> {
+    let table = process_table();
     let mut pending = vec![root_pid];
     let mut visited = HashSet::from([root_pid]);
     let mut groups = vec![root_pid];
     while let Some(parent) = pending.pop() {
-        if let Some(descendants) = children.get(&parent) {
-            for &(pid, pgid, state) in descendants {
-                if visited.insert(pid) {
-                    pending.push(pid);
-                    if !matches!(state, b'Z' | b'X') && pgid != 0 && !groups.contains(&pgid) {
-                        groups.push(pgid);
-                    }
+        for child in table.get(&parent).into_iter().flatten() {
+            if visited.insert(child.pid) {
+                pending.push(child.pid);
+                if !matches!(child.state, b'Z' | b'X')
+                    && child.group != 0
+                    && !groups.contains(&child.group)
+                {
+                    groups.push(child.group);
                 }
             }
         }
@@ -879,21 +1031,53 @@ async fn wait_for_process_groups_reap(groups: &[u32], rounds_left: u32) {
 fn group_has_live_member(pgid: u32) -> bool {
     match fs::read_dir("/proc") {
         Ok(entries) => entries.flatten().any(|entry| {
-            process_state_parent_group(&entry.path())
-                .is_some_and(|(state, _, group)| group == pgid && !matches!(state, b'Z' | b'X'))
+            parse_stat(&entry.path())
+                .is_some_and(|stat| stat.group == pgid && !matches!(stat.state, b'Z' | b'X'))
         }),
         Err(_) => false,
     }
 }
 
-fn process_state_parent_group(process: &Path) -> Option<(u8, u32, u32)> {
+struct ProcessStat {
+    pid: u32,
+    state: u8,
+    parent: u32,
+    group: u32,
+    threads: u64,
+}
+
+/// Every visible process, keyed by its parent.
+fn process_table() -> HashMap<u32, Vec<ProcessStat>> {
+    let mut children: HashMap<u32, Vec<ProcessStat>> = HashMap::new();
+    if let Ok(entries) = fs::read_dir("/proc") {
+        for stat in entries.flatten().filter_map(|entry| parse_stat(&entry.path())) {
+            children.entry(stat.parent).or_default().push(stat);
+        }
+    }
+    children
+}
+
+fn process_stat(pid: u32) -> Option<ProcessStat> {
+    parse_stat(&Path::new("/proc").join(pid.to_string()))
+}
+
+fn parse_stat(process: &Path) -> Option<ProcessStat> {
+    let pid = process.file_name()?.to_str()?.parse().ok()?;
     let stat = fs::read_to_string(process.join("stat")).ok()?;
     let close = stat.rfind(')')?;
     let mut fields = stat[close + 1..].split_whitespace();
     let state = fields.next()?.as_bytes().first().copied()?;
     let parent = fields.next()?.parse().ok()?;
-    let pgid = fields.next()?.parse().ok()?;
-    Some((state, parent, pgid))
+    let group = fields.next()?.parse().ok()?;
+    // num_threads is field 20 of proc(5) stat; the group just read is field 5.
+    let threads = fields.nth(14)?.parse().ok()?;
+    Some(ProcessStat {
+        pid,
+        state,
+        parent,
+        group,
+        threads,
+    })
 }
 
 #[cfg(test)]
@@ -983,6 +1167,7 @@ mod tests {
             output_limit_bytes: 1024,
             staging_limit_bytes: 1024,
             cpu_seconds: None,
+            resources: crate::sandbox::ResourceLimits::default(),
         };
         let spawned = AtomicUsize::new(0);
         let result = select_job_toolchain(&spec, job.path(), Some(std::ffi::OsStr::new("0")), || {
@@ -1035,6 +1220,7 @@ mod tests {
                 output_limit_bytes: 1024,
                 staging_limit_bytes: 1024,
                 cpu_seconds: None,
+                resources: crate::sandbox::ResourceLimits::default(),
             },
             first_job.path(),
             Some(std::ffi::OsStr::new("1")),
@@ -1055,6 +1241,7 @@ mod tests {
                 output_limit_bytes: 1024,
                 staging_limit_bytes: 1024,
                 cpu_seconds: None,
+                resources: crate::sandbox::ResourceLimits::default(),
             },
             second_job.path(),
             Some(std::ffi::OsStr::new("1")),
@@ -1291,6 +1478,139 @@ mod tests {
         let next = waiting.await?.ok_or("sandbox unexpectedly cancelled")?;
         drop(next);
         assert!(slots.try_acquire().is_ok());
+        Ok(())
+    }
+
+    fn group_members(pgid: u32) -> Vec<(u32, char)> {
+        fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let stat = super::parse_stat(&entry.path())?;
+                (stat.group == pgid).then_some((stat.pid, char::from(stat.state)))
+            })
+            .collect()
+    }
+
+    /// Makes this process adopt orphans and never reap them, like a slow PID 1,
+    /// so an orphaned zombie stays visible instead of depending on the host.
+    /// The setting is process-wide, so tests that use it take turns.
+    struct AdoptOrphans(#[allow(dead_code)] tokio::sync::MutexGuard<'static, ()>);
+
+    impl AdoptOrphans {
+        async fn start() -> Result<Self, Box<dyn Error>> {
+            static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+            let turn = TURN.lock().await;
+            rustix::process::set_child_subreaper(Some(rustix::process::getpid()))?;
+            Ok(Self(turn))
+        }
+    }
+
+    impl Drop for AdoptOrphans {
+        fn drop(&mut self) {
+            let _ = rustix::process::set_child_subreaper(None);
+        }
+    }
+
+    #[tokio::test]
+    async fn termination_lets_the_parent_reap_its_child() -> Result<(), Box<dyn Error>> {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let _adopt = AdoptOrphans::start().await?;
+        let mut child = tokio::process::Command::new("/usr/bin/sh")
+            .args(["-c", "sleep 10 & echo ready; wait"])
+            .process_group(0)
+            .kill_on_drop(true)
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let root = child.id().ok_or("missing child")?;
+        let mut lines = BufReader::new(child.stdout.take().ok_or("missing stdout")?).lines();
+        tokio::time::timeout(Duration::from_secs(2), lines.next_line()).await??;
+        terminate_process_tree(root).await;
+        child.wait().await?;
+        assert_eq!(group_members(root), []);
+        Ok(())
+    }
+
+    /// Before the sandbox init calls setsid it shares its monitor's group.
+    #[tokio::test]
+    async fn termination_during_bwrap_startup_leaves_no_group_member() -> Result<(), Box<dyn Error>>
+    {
+        let _adopt = AdoptOrphans::start().await?;
+        for attempt in 0..120_u64 {
+            let mut child = tokio::process::Command::new("/usr/bin/bwrap")
+                .args(["--unshare-all", "--die-with-parent", "--new-session"])
+                .args(["--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib"])
+                .args(["--symlink", "usr/lib64", "/lib64", "--", "/usr/bin/sleep", "10"])
+                .process_group(0)
+                .kill_on_drop(true)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            let root = child.id().ok_or("missing child")?;
+            let delay = Duration::from_micros((attempt % 40) * 50);
+            std::thread::sleep(delay);
+            terminate_process_tree(root).await;
+            child.wait().await?;
+            assert_eq!(group_members(root), [], "killed after {delay:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn limit_note_is_added_only_to_resource_failures() {
+        let limits = crate::sandbox::ResourceLimits::default();
+        for output in [
+            "memory allocation of 4096 bytes failed",
+            "LLVM ERROR: out of memory",
+            "fork: Cannot allocate memory",
+            "Resource temporarily unavailable (os error 11)",
+            "No space left on device (os error 28)",
+        ] {
+            assert!(super::limit_note(&limits, b"", output.as_bytes()).is_some(), "{output}");
+            assert!(super::limit_note(&limits, output.as_bytes(), b"").is_some(), "{output}");
+        }
+        assert_eq!(super::limit_note(&limits, b"assertion failed", b"error[E0308]"), None);
+    }
+
+    #[test]
+    fn a_sigkill_is_a_resource_failure_only_when_the_kernel_counted_an_oom_kill() {
+        use crate::sandbox::JobStatus;
+        let failed = || JobStatus::Failed { code: Some(101) };
+        let cargo = b"process didn't exit successfully: `rustc` (signal: 9, SIGKILL: kill)";
+        assert!(super::was_sigkilled(Some(101), b"", cargo));
+        assert!(super::was_sigkilled(Some(101), b"exit status: signal: 9 (SIGKILL)", b""));
+        assert!(super::was_sigkilled(Some(101), b"", b"ld terminated with signal 9 [Killed]"));
+        assert!(super::was_sigkilled(Some(137), b"", b""));
+        assert!(super::was_sigkilled(None, b"", b""));
+        assert!(!super::was_sigkilled(Some(101), b"test result: FAILED", b"error[E0308]"));
+
+        let (status, note) = super::sigkill_verdict(failed(), Some(4), Some(5));
+        assert_eq!(status, JobStatus::ResourceLimit);
+        assert!(note.is_some_and(|note| note.contains("ran out of memory")));
+        for (before, after) in [(Some(4), Some(4)), (None, Some(5)), (Some(4), None)] {
+            let (status, note) = super::sigkill_verdict(failed(), before, after);
+            assert_eq!(status, failed(), "{before:?} {after:?}");
+            assert!(note.is_some_and(|note| note.contains("SIGKILL")));
+        }
+    }
+
+    #[tokio::test]
+    async fn job_tasks_count_every_descendant() -> Result<(), Box<dyn Error>> {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let mut child = tokio::process::Command::new("/usr/bin/sh")
+            .args(["-c", "sleep 10 & setsid sh -c 'sleep 10 & echo ready; wait' & wait"])
+            .process_group(0)
+            .kill_on_drop(true)
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let root = child.id().ok_or("missing child")?;
+        let mut lines = BufReader::new(child.stdout.take().ok_or("missing stdout")?).lines();
+        tokio::time::timeout(Duration::from_secs(2), lines.next_line()).await??;
+        // sleep, the setsid shell and its sleep; the root is the monitor, not the job.
+        assert_eq!(super::job_tasks(root), 3);
+        terminate_process_tree(root).await;
+        child.wait().await?;
         Ok(())
     }
 
