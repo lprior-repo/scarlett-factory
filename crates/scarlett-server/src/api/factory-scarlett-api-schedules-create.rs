@@ -318,7 +318,7 @@ async fn insert_schedule(
     .await;
     match result {
         Ok(Some(row)) => match transaction.commit().await {
-            Ok(()) => native_json(StatusCode::CREATED, schedule_response(row), headers),
+            Ok(()) => native_json(StatusCode::OK, schedule_response(row), headers),
             Err(_) => database_error(headers),
         },
         Ok(None) => native_json(

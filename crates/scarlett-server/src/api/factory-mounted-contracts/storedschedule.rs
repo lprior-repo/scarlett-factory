@@ -15,7 +15,7 @@ async fn production_router_creates_and_reads_normalized_workflow_schedule() -> T
 
     let (status, created) =
         send(&router, Method::POST, "/api/schedules", Some(body.clone())).await?;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(status, StatusCode::OK, "{created}");
     assert_eq!(created["id"], "schedule_route-evidence-schedule");
     assert_eq!(created["workflowId"], "code-agent-input-processor");
     assert_eq!(created["runAt"], run_at);
