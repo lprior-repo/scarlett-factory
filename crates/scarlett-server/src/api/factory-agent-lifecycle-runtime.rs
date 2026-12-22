@@ -25,6 +25,41 @@ pub(super) struct Journal {
     index: i32,
     bytes: usize,
     closed: bool,
+    truncated: bool,
+}
+
+pub(super) struct AppendPlan {
+    run_id: String,
+    owner: String,
+    agent_id: String,
+    base_index: i32,
+    base_bytes: usize,
+    next_index: i32,
+    next_bytes: usize,
+    events: Vec<Value>,
+    frame: String,
+    status: String,
+    truncated: bool,
+    noop: bool,
+}
+
+impl AppendPlan {
+    pub(super) fn frame(&self) -> &str {
+        &self.frame
+    }
+
+    pub(super) fn is_truncated(&self) -> bool {
+        self.truncated
+    }
+
+    pub(super) fn next_index(&self) -> i32 {
+        self.next_index
+    }
+
+    pub(super) fn status(&self) -> &str {
+        &self.status
+    }
+
 }
 
 impl Journal {
@@ -39,21 +74,31 @@ impl Journal {
     ) -> Result<Self, Response> {
         let (resource, thread) = scope.unzip();
         if resume {
-            let row = sqlx::query_as::<_,(i32,i64)>(r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=snapshot || '{"status":"running"}'::jsonb,"updatedAt"=now(),"updatedAtZ"=now()
+            let row = sqlx::query_as::<_,(i32,i64,bool)>(r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=snapshot || '{"status":"running"}'::jsonb,"updatedAt"=now(),"updatedAtZ"=now()
                 WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4
-                AND snapshot->>'status'='suspended' AND "resourceId" IS NOT DISTINCT FROM $5 AND snapshot->>'threadId' IS NOT DISTINCT FROM $6
-                RETURNING (snapshot->>'count')::int, (snapshot->>'bytes')::bigint"#)
+                AND snapshot->>'status'='suspended' AND COALESCE(snapshot->>'replayTruncated'='true',false)=false
+                AND (snapshot->>'count')::int BETWEEN 0 AND 65536
+                AND COALESCE((snapshot->>'bytes')::bigint,0) BETWEEN 0 AND 16777216
+                AND "resourceId" IS NOT DISTINCT FROM $5 AND snapshot->>'threadId' IS NOT DISTINCT FROM $6
+                RETURNING (snapshot->>'count')::int, (snapshot->>'bytes')::bigint, COALESCE(snapshot->>'replayTruncated'='true',false)"#)
                 .bind(WORKFLOW).bind(run_id).bind(owner).bind(agent_id).bind(resource).bind(thread).fetch_optional(pool).await;
             return match row {
-                Ok(Some((index, bytes))) => Ok(Self {
+                Ok(Some((index, bytes, truncated))) if (0..=MAX_EVENTS).contains(&index)
+                    && (0..=MAX_RUN_BYTES as i64).contains(&bytes) => Ok(Self {
                     pool: pool.clone(),
                     run_id: run_id.to_owned(),
                     owner: owner.to_owned(),
                     agent_id: agent_id.to_owned(),
                     index,
                     bytes: bytes as usize,
-                    closed: false,
+                    closed: truncated,
+                    truncated,
                 }),
+                Ok(Some(_)) => Err(native_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error":"Invalid agent stream journal limits"}),
+                    headers,
+                )),
                 Ok(None) => Err(native_json(
                     StatusCode::CONFLICT,
                     json!({"error":"Stream is not suspended"}),
@@ -90,6 +135,7 @@ impl Journal {
                 index: 0,
                 bytes: 0,
                 closed: false,
+                truncated: false,
             }),
             Ok(_) => Err(native_json(
                 StatusCode::CONFLICT,
@@ -107,43 +153,158 @@ impl Journal {
         }
     }
 
-    pub(super) async fn append(
-        &mut self,
-        chunk: &mut String,
+    pub(super) fn prepare_append(
+        &self,
+        chunk: &str,
         status: &str,
-    ) -> Result<(), sqlx::Error> {
-        if self.closed || (chunk.is_empty() && status == "running") {
-            return Ok(());
+    ) -> Result<AppendPlan, sqlx::Error> {
+        if self.closed {
+            return Err(sqlx::Error::Protocol("Agent event journal is closed".to_owned()));
+        }
+        if chunk.is_empty() && status == "running" {
+            return Ok(AppendPlan {
+                run_id: self.run_id.clone(),
+                owner: self.owner.clone(),
+                agent_id: self.agent_id.clone(),
+                base_index: self.index,
+                base_bytes: self.bytes,
+                next_index: self.index,
+                next_bytes: self.bytes,
+                events: Vec::new(),
+                frame: chunk.to_owned(),
+                status: status.to_owned(),
+                truncated: false,
+                noop: true,
+            });
         }
         let mut events = Vec::new();
-        let mut indexed = String::with_capacity(chunk.len());
+        let mut indexed = String::with_capacity(chunk.len().min(MAX_RUN_BYTES));
+        let mut truncated = false;
+        let mut saw_done = false;
         for frame in chunk.split("\n\n").filter(|frame| !frame.is_empty()) {
-            let Some(data) = frame
-                .strip_prefix("data: ")
-                .filter(|data| *data != "[DONE]")
-            else {
+            if frame == "data: [DONE]" {
+                saw_done = true;
+                continue;
+            }
+            if !frame.starts_with("data: ") && frame.len() > MAX_RUN_BYTES {
+                truncated = true;
+                break;
+            }
+            let Some(data) = frame.strip_prefix("data: ") else {
+                let frame_bytes = frame.len().checked_add(2);
+                if frame_bytes
+                    .and_then(|bytes| self.bytes.checked_add(indexed.len())?.checked_add(bytes))
+                    .is_none_or(|bytes| bytes > MAX_RUN_BYTES)
+                {
+                    truncated = true;
+                    break;
+                }
+                let old_len = indexed.len();
                 indexed.push_str(frame);
                 indexed.push_str("\n\n");
+                if self.exceeds_byte_limit(indexed.len()) {
+                    indexed.truncate(old_len);
+                    truncated = true;
+                    break;
+                }
                 continue;
             };
+            if data
+                .len()
+                .checked_add(32)
+                .and_then(|bytes| self.bytes.checked_add(indexed.len())?.checked_add(bytes))
+                .is_none_or(|bytes| bytes > MAX_RUN_BYTES)
+            {
+                truncated = true;
+                break;
+            }
             let mut event: Value =
                 serde_json::from_str(data).map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
-            if self.index + events.len() as i32 >= MAX_EVENTS
-                || self.bytes + indexed.len() + data.len() + 32 > MAX_RUN_BYTES
-            {
-                self.close("overflow").await?;
-                return Ok(());
+            let event_offset = i32::try_from(events.len())
+                .map_err(|_| sqlx::Error::Protocol("Agent event journal index overflow".to_owned()))?;
+            let Some(index) = self.index.checked_add(event_offset) else {
+                truncated = true;
+                break;
+            };
+            if index >= MAX_EVENTS {
+                truncated = true;
+                break;
             }
             if event["type"] != "abort" {
-                event["index"] = json!(self.index + events.len() as i32);
+                event["index"] = json!(index);
             }
+            let old_len = indexed.len();
             encode(&mut indexed, &event);
+            if self.exceeds_byte_limit(indexed.len()) {
+                indexed.truncate(old_len);
+                truncated = true;
+                break;
+            }
             events.push(event);
         }
-        let next = self.index + events.len() as i32;
+        let event_count = i32::try_from(events.len())
+            .map_err(|_| sqlx::Error::Protocol("Agent event journal index overflow".to_owned()))?;
+        let next_index = self.index.checked_add(event_count)
+            .ok_or_else(|| sqlx::Error::Protocol("Agent event journal index overflow".to_owned()))?;
+        if saw_done {
+            let done_bytes = "data: [DONE]\n\n";
+            if !truncated
+                && indexed
+                    .len()
+                    .checked_add(done_bytes.len())
+                    .is_some_and(|len| !self.exceeds_byte_limit(len))
+            {
+                indexed.push_str(done_bytes);
+            } else {
+                truncated = true;
+            }
+        }
+        let next_bytes = self.bytes.checked_add(indexed.len())
+            .filter(|bytes| *bytes <= MAX_RUN_BYTES)
+            .ok_or_else(|| sqlx::Error::Protocol("Agent event journal byte limit exceeded".to_owned()))?;
+        Ok(AppendPlan {
+            run_id: self.run_id.clone(),
+            owner: self.owner.clone(),
+            agent_id: self.agent_id.clone(),
+            base_index: self.index,
+            base_bytes: self.bytes,
+            next_index,
+            next_bytes,
+            events,
+            frame: indexed,
+            status: if truncated { "failed" } else { status }.to_owned(),
+            truncated,
+            noop: false,
+        })
+    }
+
+    fn exceeds_byte_limit(&self, appended_bytes: usize) -> bool {
+        self.bytes
+            .checked_add(appended_bytes)
+            .is_none_or(|total| total > MAX_RUN_BYTES)
+    }
+
+    pub(super) async fn append_in(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        plan: &AppendPlan,
+    ) -> Result<(), sqlx::Error> {
+        if plan.noop {
+            return Ok(());
+        }
+        if plan.run_id != self.run_id
+            || plan.owner != self.owner
+            || plan.agent_id != self.agent_id
+            || plan.base_index != self.index
+            || plan.base_bytes != self.bytes
+            || self.closed
+        {
+            return Err(sqlx::Error::Protocol("Agent event journal append plan is stale".to_owned()));
+        }
         let inserted: Option<i32> = sqlx::query_scalar(r#"WITH advanced AS (
             UPDATE public.scarlett_workflow_snapshot SET
-                snapshot=snapshot || jsonb_build_object('count',$6::int,'status',$7::text,'bytes',$9::bigint),
+                snapshot=snapshot || jsonb_build_object('count',$6::int,'status',$7::text,'bytes',$9::bigint)
+                    || CASE WHEN $10::boolean THEN '{"replayTruncated":true}'::jsonb ELSE '{}'::jsonb END,
                 "updatedAt"=now(),"updatedAtZ"=now()
             WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$4 AND snapshot->>'agentId'=$5
               AND snapshot->>'status'='running' AND (snapshot->>'count')::int=$3 RETURNING run_id
@@ -154,31 +315,70 @@ impl Journal {
         ) SELECT $6::int FROM advanced"#)
             .bind(WORKFLOW)
             .bind(&self.run_id)
-            .bind(self.index)
+            .bind(plan.base_index)
             .bind(&self.owner)
             .bind(&self.agent_id)
-            .bind(next)
-            .bind(status)
-            .bind(sqlx::types::Json(events))
-            .bind((self.bytes + indexed.len()) as i64)
-            .fetch_optional(&self.pool)
+            .bind(plan.next_index)
+            .bind(&plan.status)
+            .bind(sqlx::types::Json(&plan.events))
+            .bind(plan.next_bytes as i64)
+            .bind(plan.truncated)
+            .fetch_optional(&mut **tx)
             .await?;
-        let Some(inserted) = inserted else {
+        if inserted.is_none() {
             return Err(sqlx::Error::RowNotFound);
-        };
-        self.index = inserted;
-        self.bytes += indexed.len();
-        self.closed = status != "running";
-        *chunk = indexed;
+        }
         Ok(())
     }
 
-    async fn close(&mut self, status: &str) -> Result<(), sqlx::Error> {
-        close_run(&self.pool, &self.run_id, &self.owner, &self.agent_id, status).await?;
-        self.closed = true;
+    pub(super) fn commit_append(&mut self, plan: AppendPlan    ) -> Result<(), sqlx::Error> {
+        if plan.run_id != self.run_id
+            || plan.owner != self.owner
+            || plan.agent_id != self.agent_id
+            || plan.base_index != self.index
+            || plan.base_bytes != self.bytes
+            || self.closed
+        {
+            return Err(sqlx::Error::Protocol("Agent event journal append plan is stale".to_owned()));
+        }
+        self.index = plan.next_index;
+        self.bytes = plan.next_bytes;
+        self.closed = plan.status != "running";
+        self.truncated = plan.truncated;
         Ok(())
     }
+
+    pub(super) async fn append(
+        &mut self,
+        chunk: &mut String,
+        status: &str,
+    ) -> Result<(), sqlx::Error> {
+        if self.closed {
+            return if self.truncated {
+                Err(sqlx::Error::Protocol("Agent event journal limit exceeded".to_owned()))
+            } else {
+                Ok(())
+            };
+        }
+        let plan = self.prepare_append(chunk, status)?;
+        if plan.noop {
+            *chunk = plan.frame;
+            return Ok(());
+        }
+        let mut tx = self.pool.begin().await?;
+        self.append_in(&mut tx, &plan).await?;
+        tx.commit().await?;
+        let truncated = plan.is_truncated();
+        *chunk = plan.frame.clone();
+        self.commit_append(plan)?;
+        if truncated {
+            Err(sqlx::Error::Protocol("Agent event journal limit exceeded".to_owned()))
+        } else {
+            Ok(())
+        }
+    }
 }
+
 
 async fn close_run(
     pool: &PgPool,
@@ -235,13 +435,15 @@ struct Cursor {
     agent_id: String,
     offset: i32,
     idle: Instant,
+    truncation_reported: bool,
 }
 
 impl Cursor {
     async fn next(&mut self) -> Result<Option<String>, sqlx::Error> {
         loop {
-            let row: Option<(String, i32, Value)> = sqlx::query_as(
+            let row: Option<(String, i32, bool, Value)> = sqlx::query_as(
                 r#"SELECT (snapshot::jsonb)->>'status',((snapshot::jsonb)->>'count')::int,
+                COALESCE((snapshot::jsonb)->>'replayTruncated'='true',false),
                 COALESCE((SELECT jsonb_agg(page.payload ORDER BY page.seq) FROM (
                     SELECT seq,payload FROM public.scarlett_workflow_run_entries
                     WHERE workflow_name=$1 AND run_id=$2 AND seq >= $5 AND kind='agent-event'
@@ -256,7 +458,7 @@ impl Cursor {
             .bind(self.offset)
             .fetch_optional(&self.pool)
             .await?;
-            let Some((status, count, events)) = row else {
+            let Some((status, count, truncated, events)) = row else {
                 return Err(sqlx::Error::RowNotFound);
             };
             if let Some(events) = events.as_array().filter(|events| !events.is_empty()) {
@@ -266,6 +468,13 @@ impl Cursor {
                 }
                 self.offset += events.len() as i32;
                 self.idle = Instant::now() + IDLE_LIMIT;
+                return Ok(Some(output));
+            }
+            if truncated && self.offset >= count && !self.truncation_reported {
+                self.truncation_reported = true;
+                let event = json!({"type":"error","runId":self.run_id,"from":"AGENT","payload":{"error":"Agent event journal limit exceeded"}});
+                let mut output = String::new();
+                encode(&mut output, &event);
                 return Ok(Some(output));
             }
             if status != "running" || Instant::now() >= self.idle {
@@ -294,6 +503,7 @@ pub(super) fn observe(
         agent_id: agent_id.to_owned(),
         offset,
         idle: Instant::now() + IDLE_LIMIT,
+        truncation_reported: false,
     };
     let chunks = stream::try_unfold(cursor, |mut cursor| async move {
         let chunk = cursor.next().await.map_err(|error| {

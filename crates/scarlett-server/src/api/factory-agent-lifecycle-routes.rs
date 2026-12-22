@@ -5,7 +5,8 @@ use axum::response::Response;
 use serde_json::{Value, json};
 
 use super::{
-    ProjectReads, factory_agent_lifecycle_runtime as runtime, factory_scarlett_api_agents as agents,
+    ProjectReads, factory_agent_lifecycle_runtime as runtime,
+    factory_scarlett_api_agent_generate::approval, factory_scarlett_api_agents as agents,
     factory_request_auth::resolve_request_auth, native_json,
 };
 
@@ -67,7 +68,24 @@ pub(super) async fn handle(
     }
     match runtime::status(&storage.pool, &agent_id, &run_id, &auth.user_id).await {
         Ok(Some(_)) if recover => not_durable(headers),
-        Ok(Some(_)) => runtime::observe(&storage.pool, run_id, &auth.user_id, &agent_id, offset, headers),
+        Ok(Some(_)) => {
+            match approval::network_resume_pending(&storage.pool, &agent_id, &run_id, &auth.user_id).await {
+                Ok(false) => runtime::observe(&storage.pool, run_id, &auth.user_id, &agent_id, offset, headers),
+                Ok(true) => native_json(
+                    StatusCode::CONFLICT,
+                    json!({"error":approval::NETWORK_RESUME_UNCERTAIN}),
+                    headers,
+                ),
+                Err(error) => {
+                    tracing::warn!(%error, "Could not load network approval ownership");
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Error reading agent run"}),
+                        headers,
+                    )
+                }
+            }
+        }
         Ok(None) if !registered => native_json(
             StatusCode::NOT_FOUND,
             json!({"error":format!("Agent with id {agent_id} not found")}),

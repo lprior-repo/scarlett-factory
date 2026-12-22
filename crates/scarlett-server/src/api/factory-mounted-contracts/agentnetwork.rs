@@ -123,8 +123,8 @@ async fn code_agent_network_uses_builtin_memory_and_runs() -> TestResult {
     )
     .await?;
     assert_eq!(messages.len(), 2);
-    assert_eq!(messages[0]["content"]["content"], "task");
-    assert_eq!(messages[1]["content"]["content"], "Complete");
+    assert_eq!(messages[0]["content"]["parts"][0]["text"], "task");
+    assert_eq!(messages[1]["content"]["parts"][0]["text"], "Complete");
     let snapshot = sqlx::query_as::<_, (String, String, String, String, i32)>(
         "SELECT snapshot->>'agentId', snapshot->>'owner', snapshot->>'status', snapshot->>'threadId', (snapshot->>'count')::int FROM public.scarlett_workflow_snapshot WHERE workflow_name='native-agent-stream' AND run_id='code-network-run'",
     )
@@ -345,6 +345,11 @@ async fn stored_agent_network_routes_through_generation_and_emits_sse() -> TestR
         .map_err(|_| "provider request lock poisoned")?;
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0]["model"], "gpt-4o-mini");
+    assert!(
+        requests[0]["input"].to_string().contains("Handle the request"),
+        "{}",
+        requests[0]["input"]
+    );
     drop(requests);
     let message_count = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM scarlett_messages WHERE thread_id=$1 AND \"resourceId\"=$2",
@@ -417,8 +422,8 @@ async fn stored_agent_network_routes_through_generation_and_emits_sse() -> TestR
     )
     .await?;
     assert_eq!(scoped_messages.len(), 2);
-    assert_eq!(scoped_messages[0]["content"]["content"], "Handle the request");
-    assert_eq!(scoped_messages[1]["content"]["content"], "No additional action is needed.");
+    assert_eq!(scoped_messages[0]["content"]["parts"][0]["text"], "Handle the request");
+    assert_eq!(scoped_messages[1]["content"]["parts"][0]["text"], "No additional action is needed.");
     let observe_path = format!("/api/agents/{STORED_ROOT}/observe");
     let (status, headers, replay) = raw(
         &router,

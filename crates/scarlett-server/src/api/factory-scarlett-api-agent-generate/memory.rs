@@ -1153,14 +1153,7 @@ pub(super) async fn network_context(
     resource: &str,
     history_limit: i64,
 ) -> Result<Vec<Value>, scarlett_memory::MemoryError> {
-    let foreign: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS (SELECT 1 FROM scarlett_threads WHERE id=$1 AND "resourceId" IS DISTINCT FROM $2)"#,
-    )
-    .bind(thread)
-    .bind(resource)
-    .fetch_one(pool)
-    .await?;
-    if foreign {
+    if thread_owned_by_another_resource(pool, thread, resource).await? {
         return Err(scarlett_memory::MemoryError::ThreadNotFound(thread.to_owned()));
     }
     if history_limit == 0 {
@@ -1184,10 +1177,22 @@ pub(super) async fn append_network(
     if ensure_thread && !scarlett_memory::ensure_thread(pool, thread, resource).await? {
         return Err(scarlett_memory::MemoryError::ThreadNotFound(thread.to_owned()));
     }
+    let mut tx = pool.begin().await?;
+    append_network_in(&mut tx, thread, resource, role, text).await?;
+    Ok(tx.commit().await?)
+}
+
+pub(super) async fn append_network_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    thread: &str,
+    resource: &str,
+    role: &str,
+    text: &str,
+) -> Result<(), scarlett_memory::MemoryError> {
     let id = Uuid::new_v4().to_string();
     let content = json!({"format":2,"parts":[{"type":"text","text":text}]}).to_string();
-    scarlett_memory::append_turn(
-        pool,
+    scarlett_memory::append_turn_in(
+        tx,
         &[NewMessage {
             id: &id,
             thread_id: thread,

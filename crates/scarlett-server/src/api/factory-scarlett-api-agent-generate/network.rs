@@ -45,6 +45,10 @@ struct Network {
     prefetched: Option<String>,
     pending: Option<Value>,
     approval_claim: Option<String>,
+    approval_call_id: Option<String>,
+    execution_unresolved: bool,
+    pending_cursor: Option<super::approval::Cursor>,
+    terminal_memory: Option<String>,
     journal: Option<super::super::factory_agent_lifecycle_runtime::Journal>,
     finished: bool,
 }
@@ -100,6 +104,11 @@ pub(in crate::units) async fn decide(
         Ok(state) => resume(storage, auth, parts, state).await,
         Err(ClaimError::Database(error)) => super::approval::storage_error(error, &parts.headers),
         Err(ClaimError::Conflict) => native_json(StatusCode::CONFLICT, json!({"error":"Approval no longer pending"}), &parts.headers),
+        Err(ClaimError::NetworkResumeUncertain) => native_json(
+            StatusCode::CONFLICT,
+            json!({"error":super::approval::NETWORK_RESUME_UNCERTAIN}),
+            &parts.headers,
+        ),
         Err(_) => native_json(StatusCode::NOT_FOUND, json!({"error":"No suspended run"}), &parts.headers),
     }
 }
@@ -132,24 +141,39 @@ async fn run(
     resume: Option<super::approval::Cursor>,
 ) -> Response {
     let headers = &parts.headers;
+    let mut resume_cursor = resume;
+    macro_rules! return_after_recovery {
+        ($response:expr) => {{
+            if let Some(state) = resume_cursor.as_ref()
+                && let Err(error) = restore_claimed_cursor(&storage.pool, state).await
+            {
+                tracing::error!(%error, run_id = %state.run_id, "Could not restore claimed network approval");
+                return memory_error(headers);
+            }
+            return $response;
+        }};
+    }
     if input.get("memory").is_some()
         && input["memory"]["resource"]
             .as_str()
             .is_none_or(str::is_empty)
     {
-        return native_json(
+        return_after_recovery!(native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":RESOURCE_REQUIRED}),
             headers,
-        );
+        ));
+    }
+    if memory::semantic_recall_requested(&input["memory"]) {
+        return_after_recovery!(memory::semantic_recall_error(headers));
     }
     let registered = agents::agent_is_registered(&agent_id);
     if registered && agent_id != "code-agent" {
-        return native_json(
+        return_after_recovery!(native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":MEMORY_REQUIRED}),
             headers,
-        );
+        ));
     }
     let mut input = input;
     let explicit = input["requestContext"]["agentVersionId"]
@@ -166,7 +190,7 @@ async fn run(
     }
     let (mut root, stored_model, tool_policy) = if registered {
         let Some(mut root) = agents::rendered_agent("agents", &agent_id) else {
-            return agents::agent_not_found(&agent_id, headers);
+            return_after_recovery!(agents::agent_not_found(&agent_id, headers));
         };
         if agent_id == "code-agent" {
             root["memory"] = json!({});
@@ -177,11 +201,11 @@ async fn run(
             .get::<std::sync::Arc<Selections>>()
             .map(AsRef::as_ref);
         if input.get("model").is_some_and(|model| !model.is_string()) {
-            return native_json(
+            return_after_recovery!(native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":"Invalid model override"}),
                 headers,
-            );
+            ));
         }
         let configured = Selections::generation(selected, &agent_id, &root, false).await;
         let model = match input["model"].as_str() {
@@ -196,20 +220,20 @@ async fn run(
                 !provider.is_empty() && super::valid_model_id(id)
             }) => Some(requested.to_owned()),
             Some(_) => {
-                return native_json(
+                return_after_recovery!(native_json(
                     StatusCode::BAD_REQUEST,
                     json!({"error":"Unsupported model override"}),
                     headers,
-                );
+                ));
             }
             None => configured,
         };
         let Some(model) = model else {
-            return native_json(
+            return_after_recovery!(native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":super::NO_MODEL_ERROR}),
                 headers,
-            );
+            ));
         };
         (root, model, ToolPolicy::Unspecified)
     } else {
@@ -222,14 +246,14 @@ async fn run(
         .await
         {
             Ok(agent) => agent,
-            Err(error) => return stored::error_response(error, &agent_id, headers),
+            Err(error) => return_after_recovery!(stored::error_response(error, &agent_id, headers)),
         };
         if resolved.config["memory"].is_null() {
-            return native_json(
+            return_after_recovery!(native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":MEMORY_REQUIRED}),
                 headers,
-            );
+            ));
         }
         (resolved.config, resolved.model, resolved.tool_policy)
     };
@@ -242,29 +266,33 @@ async fn run(
             .and_then(|messages| messages.iter().rev().find(|m| m["role"] == "user"))
             .unwrap_or(&input["messages"]),
     ) else {
-        return native_json(
+        return_after_recovery!(native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"A user message is required"}),
             headers,
-        );
+        ));
     };
     let run_id = match super::request_run_id(&input) {
         Ok(id) if !id.is_empty() => id,
         _ => {
-            return native_json(
+            return_after_recovery!(native_json(
                 StatusCode::BAD_REQUEST,
                 json!({"error":"runId is required"}),
                 headers,
-            );
+            ));
         }
     };
-    let (thread, resource, read_only) = memory_ids(&input, &run_id, &auth.user_id);
+    if memory::semantic_recall_requested(&root["memory"]) {
+        return_after_recovery!(memory::semantic_recall_error(headers));
+    }
+    let (thread, resource, _) = memory_ids(&input, &run_id, &auth.user_id);
+    let read_only = memory::read_only_requested(&input["memory"], &root["memory"]);
     if super::queue_reserved(&thread) {
-        return native_json(
+        return_after_recovery!(native_json(
             StatusCode::CONFLICT,
             json!({"error":super::RESERVED_QUEUE_THREAD_ERROR}),
             headers,
-        );
+        ));
     }
     let options = root
         .pointer("/memory/config/options")
@@ -284,13 +312,13 @@ async fn run(
     {
         Ok(context) => context,
         Err(scarlett_runtime::pg::scarlett_memory::MemoryError::ThreadNotFound(_)) => {
-            return native_json(
+            return_after_recovery!(native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error":"Session not found"}),
                 headers,
-            );
+            ));
         }
-        Err(_) => return memory_error(headers),
+        Err(_) => return_after_recovery!(memory_error(headers)),
     };
     let context = context
         .into_iter()
@@ -310,8 +338,36 @@ async fn run(
     let events = VecDeque::from([
         json!({"type":"start","runId":run_id,"from":"NETWORK","payload":{"id":agent_id}}),
     ]);
+    if let Some(state) = resume_cursor.as_ref() {
+        let Some(saved) = state.network.as_ref() else {
+            return_after_recovery!(memory_error(headers));
+        };
+        let id = saved.decision["primitiveId"].as_str().unwrap_or_default();
+        if state.status != "resuming"
+            || state.claim.as_deref().is_none_or(str::is_empty)
+            || state.calls.len() != 1
+            || state.calls[0]["toolCallId"].as_str().is_none_or(str::is_empty)
+            || !state.calls[0]["approved"].is_boolean()
+            || state.calls[0]["toolName"] != saved.tool
+            || state.calls[0]
+                .get("executionResult")
+                .is_some_and(|result| !result["ok"].is_boolean())
+            || state.agent_id != agent_id
+            || state.owner != auth.user_id
+            || state.run_id != run_id
+            || primitives
+                .get(id)
+                .is_none_or(|primitive| primitive["type"] != "tool" || primitive["id"] != saved.tool)
+        {
+            return_after_recovery!(native_json(
+                StatusCode::CONFLICT,
+                json!({"error":"Network tool is no longer attached"}),
+                headers,
+            ));
+        }
+    }
     let journal = super::super::factory_agent_lifecycle_runtime::Journal::open(
-        resume.is_some(),
+        resume_cursor.is_some(),
         &storage.pool,
         &agent_id,
         &run_id,
@@ -320,7 +376,35 @@ async fn run(
         headers,
     )
     .await;
-    let approval_claim = resume.as_ref().and_then(|state| state.claim.clone());
+    let journal = match journal {
+        Ok(journal) => journal,
+        Err(response) => return_after_recovery!(response),
+    };
+    let resume = match resume_cursor.as_ref() {
+        Some(state) => match state.network.as_ref() {
+            Some(_) => true,
+            None => return_after_recovery!(memory_error(headers)),
+        },
+        None => false,
+    };
+    let mut resume_cursor = if resume {
+        resume_cursor.take()
+    } else {
+        None
+    };
+    let resume = match resume_cursor.take() {
+        Some(mut state) => match state.network.take() {
+            Some(saved) => Some((state, saved)),
+            None => return memory_error(headers),
+        },
+        None => None,
+    };
+    let approval_claim = resume
+        .as_ref()
+        .and_then(|(state, _)| state.claim.clone());
+    let approval_call_id = resume.as_ref().and_then(|(state, _)| {
+        state.calls.first()?.get("toolCallId")?.as_str().map(str::to_owned)
+    });
     let mut network = Network {
         storage,
         auth,
@@ -343,13 +427,14 @@ async fn run(
         prefetched: None,
         pending: None,
         approval_claim,
+        approval_call_id,
+        execution_unresolved: false,
+        pending_cursor: None,
+        terminal_memory: None,
         finished: false,
     };
     network.input["history"] = Value::Array(context);
-    network.journal = match journal {
-        Ok(journal) => Some(journal),
-        Err(response) => return response,
-    };
+    network.journal = Some(journal);
     if write_memory && resume.is_none()
         && let Err(error) = memory::append_network(
             &network.storage.pool,
@@ -361,6 +446,12 @@ async fn run(
         )
         .await
     {
+        if let Some(state) = resume_cursor.as_ref()
+            && let Err(recovery_error) = restore_claimed_cursor(&network.storage.pool, state).await
+        {
+            tracing::error!(%recovery_error, "Could not restore network approval after memory failure");
+            return memory_error(&network.parts.headers);
+        }
         return match error {
             scarlett_runtime::pg::scarlett_memory::MemoryError::ThreadNotFound(_) => native_json(
                 StatusCode::NOT_FOUND,
@@ -370,31 +461,31 @@ async fn run(
             _ => memory_error(&network.parts.headers),
         };
     }
-    let start = if let Some(state) = resume {
-        let Some(saved) = state.network else {
-            return memory_error(&network.parts.headers);
-        };
+    let start = if let Some((state, saved)) = resume {
         let id = saved.decision["primitiveId"].as_str().unwrap_or_default();
-        if network
-            .primitives
-            .get(id)
-            .is_none_or(|p| p["type"] != "tool" || p["id"] != saved.tool)
-        {
-            return native_json(
-                StatusCode::CONFLICT,
-                json!({"error":"Network tool is no longer attached"}),
-                &network.parts.headers,
-            );
-        }
+        let tool_name = state.calls[0]["toolName"].as_str().unwrap_or_default();
         network.results = saved.results;
         let call = &state.calls[0];
-        if call["approved"] == true {
-            network.event(
-                "tool-execution-start",
-                json!({"primitiveId":id,"iteration":network.results.len()}),
-            );
-            network.pending = Some(saved.decision);
-            network.advance().await
+        if call["approved"] == true && tool_name == saved.tool {
+            if let Some(executed) = call.get("executionResult") {
+                if executed["ok"] != true {
+                    Err(failure(
+                        executed["error"]
+                            .as_str()
+                            .unwrap_or("Tool execution failed"),
+                    ))
+                } else {
+                    network.approval_call_id = None;
+                    network.record(&saved.decision, executed["value"].clone()).await
+                }
+            } else {
+                network.event(
+                    "tool-execution-start",
+                    json!({"primitiveId":id,"iteration":network.results.len()}),
+                );
+                network.pending = Some(saved.decision);
+                network.advance().await
+            }
         } else {
             let reason = call["reason"]
                 .as_str()
@@ -415,17 +506,7 @@ async fn run(
                 return memory_error(&network.parts.headers);
             }
         };
-        if let Some(claim) = network.approval_claim.take() {
-            if let Err(error) = super::approval::release(
-                &network.storage.pool,
-                &network.run_id,
-                &claim,
-            )
-            .await
-            {
-                tracing::warn!(%error, "Could not release failed network approval");
-                return memory_error(&network.parts.headers);
-            }
+        if network.approval_claim.is_some() {
             return failed_resume_stream(frame, &network.parts.headers);
         }
         return native_json(status, body, &network.parts.headers);
@@ -437,6 +518,14 @@ async fn run(
             Ok(frame) => network.prefetched = Some(frame),
             Err(error) => {
                 tracing::warn!(%error, "Could not save suspended network events");
+                return memory_error(&network.parts.headers);
+            }
+        }
+    } else if network.finished {
+        match persist_events(&mut network, "success").await {
+            Ok(frame) => network.prefetched = Some(frame),
+            Err(error) => {
+                tracing::warn!(%error, "Could not save terminal network events");
                 return memory_error(&network.parts.headers);
             }
         }
@@ -457,15 +546,217 @@ async fn run(
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     response
 }
+async fn restore_claimed_cursor(
+    pool: &sqlx::PgPool,
+    state: &super::approval::Cursor,
+) -> Result<(), sqlx::Error> {
+    let Some(claim) = state.claim.as_deref() else {
+        return Ok(());
+    };
+    if state.status != "resuming" || state.network.is_none() || state.calls.len() != 1 {
+        return Err(sqlx::Error::Protocol(
+            "Claimed network approval has an invalid recovery snapshot".into(),
+        ));
+    }
+    let mut snapshot = serde_json::to_value(state)
+        .map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
+    let Some(call) = snapshot["calls"].as_array_mut().and_then(|calls| calls.first_mut()) else {
+        return Err(sqlx::Error::Protocol(
+            "Claimed network approval has no recoverable call".into(),
+        ));
+    };
+    if !call["approved"].is_boolean() {
+        return Err(sqlx::Error::Protocol(
+            "Claimed network approval has no decision to restore".into(),
+        ));
+    }
+    call["approved"] = Value::Null;
+    if let Some(call) = call.as_object_mut() {
+        call.remove("reason");
+    }
+    snapshot["status"] = Value::String("suspended".into());
+    snapshot["claim"] = Value::Null;
+    let mut tx = pool.begin().await?;
+    let changed = sqlx::query(
+        r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=$4,"updatedAt"=now(),"updatedAtZ"=now()
+           WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3
+             AND snapshot->>'status'='resuming'"#,
+    )
+    .bind(super::approval::WORKFLOW)
+    .bind(&state.run_id)
+    .bind(claim)
+    .bind(sqlx::types::Json(snapshot))
+    .execute(&mut *tx)
+    .await?;
+    if changed.rows_affected() != 1 {
+        return Err(sqlx::Error::Protocol(
+            "Claimed network approval changed before recovery".into(),
+        ));
+    }
+    let journal_changed = sqlx::query(
+        r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{status}','\"suspended\"'::jsonb),"updatedAt"=now(),"updatedAtZ"=now()
+           WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3
+             AND snapshot->>'agentId'=$4 AND snapshot->>'status' IN ('running','suspended','aborted')"#,
+    )
+    .bind("native-agent-stream")
+    .bind(&state.run_id)
+    .bind(&state.owner)
+    .bind(&state.agent_id)
+    .execute(&mut *tx)
+    .await?;
+    if journal_changed.rows_affected() != 1 {
+        return Err(sqlx::Error::Protocol(
+            "Network journal changed before approval recovery".into(),
+        ));
+    }
+    if let Err(error) = tx.commit().await {
+        let cursor_status = sqlx::query_scalar::<_, String>(
+            "SELECT snapshot->>'status' FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4",
+        )
+        .bind(super::approval::WORKFLOW)
+        .bind(&state.run_id)
+        .bind(&state.owner)
+        .bind(&state.agent_id)
+        .fetch_optional(pool)
+        .await?;
+        let journal_status = sqlx::query_scalar::<_, String>(
+            "SELECT snapshot->>'status' FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4",
+        )
+        .bind("native-agent-stream")
+        .bind(&state.run_id)
+        .bind(&state.owner)
+        .bind(&state.agent_id)
+        .fetch_optional(pool)
+        .await?;
+        if cursor_status.as_deref() != Some("suspended")
+            || journal_status.as_deref() != Some("suspended")
+        {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
 async fn persist_events(network: &mut Network, status: &str) -> Result<String, sqlx::Error> {
     let mut frame = String::new();
-    while let Some(event) = network.events.pop_front() {
-        stream::event(&mut frame, event);
+    for event in &network.events {
+        stream::event(&mut frame, event.clone());
     }
-    if let Some(journal) = &mut network.journal {
-        journal.append(&mut frame, status).await?;
+    persist_frame(network, &frame, status).await
+}
+
+async fn persist_frame(
+    network: &mut Network,
+    frame: &str,
+    status: &str,
+) -> Result<String, sqlx::Error> {
+    let Some(journal) = network.journal.as_ref() else {
+        return Ok(frame.to_owned());
+    };
+    let plan = journal.prepare_append(frame, status)?;
+    let saved_frame = plan.frame().to_owned();
+    let truncated = plan.is_truncated();
+    let mut tx = network.storage.pool.begin().await?;
+    journal.append_in(&mut tx, &plan).await?;
+    if !truncated
+        && let Some(cursor) = network.pending_cursor.as_ref()
+    {
+        cursor
+            .persist(&mut *tx, network.approval_claim.as_deref())
+            .await?;
     }
-    Ok(frame)
+    if !truncated
+        && let Some(text) = network.terminal_memory.as_deref()
+    {
+        memory::append_network_in(
+            &mut tx,
+            &network.thread,
+            &network.resource,
+            "assistant",
+            text,
+        )
+        .await
+        .map_err(|error| match error {
+            scarlett_runtime::pg::scarlett_memory::MemoryError::Database(error) => error,
+            other => sqlx::Error::Protocol(other.to_string()),
+        })?;
+    }
+    let persisted_status = if truncated { "failed" } else { status };
+    if let Some(claim) = network.approval_claim.as_deref()
+        && status != "running"
+        && (status != "suspended" || truncated)
+        && !network.execution_unresolved
+    {
+        super::approval::release(&mut *tx, &network.run_id, claim).await?;
+    }
+    if let Err(error) = tx.commit().await {
+        let committed = sqlx::query_as::<_, (String, i32)>(
+            "SELECT snapshot->>'status', (snapshot->>'count')::int FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4",
+        )
+        .bind("native-agent-stream")
+        .bind(&network.run_id)
+        .bind(&network.auth.user_id)
+        .bind(&network.agent_id)
+        .fetch_optional(&network.storage.pool)
+        .await?;
+        let journal_committed = committed.as_ref().is_some_and(|(saved_status, count)| {
+            saved_status == plan.status() && *count == plan.next_index()
+        });
+        let cursor_committed = if network.execution_unresolved
+            && let Some(claim) = network.approval_claim.as_deref()
+        {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3 AND snapshot->>'executionStarted'='true' AND snapshot->>'status'='resuming')",
+            )
+            .bind(super::approval::WORKFLOW)
+            .bind(&network.run_id)
+            .bind(claim)
+            .fetch_one(&network.storage.pool)
+            .await?
+        } else if status == "suspended" && !truncated {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4 AND snapshot->>'status'='suspended' AND snapshot->'network' IS NOT NULL)",
+            )
+            .bind(super::approval::WORKFLOW)
+            .bind(&network.run_id)
+            .bind(&network.auth.user_id)
+            .bind(&network.agent_id)
+            .fetch_one(&network.storage.pool)
+                .await?
+        } else if status != "running"
+            && let Some(claim) = network.approval_claim.as_deref()
+        {
+            !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'claim'=$3 AND snapshot->>'status'='resuming')",
+            )
+            .bind(super::approval::WORKFLOW)
+            .bind(&network.run_id)
+            .bind(claim)
+            .fetch_one(&network.storage.pool)
+            .await?
+        } else {
+            true
+        };
+        if !journal_committed || !cursor_committed {
+            return Err(error);
+        }
+    }
+    if let Some(journal) = network.journal.as_mut() {
+        journal.commit_append(plan)?;
+    }
+    if network.pending_cursor.take().is_some() || network.terminal_memory.is_some() {
+        network.terminal_memory = None;
+    }
+    if status != "running" && !network.execution_unresolved {
+        network.approval_claim = None;
+    }
+    network.events.clear();
+    if truncated {
+        return Err(sqlx::Error::Protocol(
+            "Agent event journal limit exceeded; event replay was truncated".into(),
+        ));
+    }
+    Ok(saved_frame)
 }
 fn next_event(
     mut network: Network,
@@ -486,7 +777,7 @@ fn next_event(
         }
         let mut chunk = String::new();
         let mut terminal = None;
-        while let Some(event) = network.events.pop_front() {
+        for event in &network.events {
             terminal = match event["type"].as_str() {
                 Some("error") => Some("failed"),
                 Some("finish") if event["payload"]["finishReason"] == "suspended" => {
@@ -495,21 +786,20 @@ fn next_event(
                 Some("finish") => Some("success"),
                 _ => terminal,
             };
-            stream::event(&mut chunk, event);
+            stream::event(&mut chunk, event.clone());
         }
-        if let Some(journal) = &mut network.journal
-            && let Err(error) = journal
-                .append(&mut chunk, terminal.unwrap_or("running"))
-                .await
-        {
-            tracing::error!(%error, "Network event journal append failed");
-            let mut failed = String::new();
-            stream::event(
-                &mut failed,
-                json!({"type":"error","runId":network.run_id,"from":"NETWORK","payload":{"error":"Agent run could not be saved"}}),
-            );
-            failed.push_str("data: [DONE]\n\n");
-            return Some((Ok(failed), None));
+        match persist_frame(&mut network, &chunk, terminal.unwrap_or("running")).await {
+            Ok(frame) => chunk = frame,
+            Err(error) => {
+                tracing::error!(%error, "Network event journal append failed");
+                let mut failed = String::new();
+                stream::event(
+                    &mut failed,
+                    json!({"type":"error","runId":network.run_id,"from":"NETWORK","payload":{"error":"Agent run could not be saved"}}),
+                );
+                failed.push_str("data: [DONE]\n\n");
+                return Some((Ok(failed), None));
+            }
         }
         Some((Ok(chunk), Some(network)))
     }
@@ -657,13 +947,7 @@ impl Network {
                 tool,
             }),
         };
-        state
-            .persist(&self.storage.pool, None)
-            .await
-            .map_err(|error| {
-                tracing::warn!(%error,"Network approval persistence failed");
-                failure("Could not suspend tool")
-            })?;
+        self.pending_cursor = Some(state);
         self.event("tool-call-approval", call);
         self.event("finish", json!({"finishReason":"suspended"}));
         self.finished = true;
@@ -676,6 +960,37 @@ impl Network {
         let id = decision["primitiveId"].as_str().unwrap_or_default();
         let primitive = &self.primitives[id];
         let prompt = decision["prompt"].as_str().unwrap_or_default();
+        if let (Some(claim), Some(call_id)) =
+            (self.approval_claim.as_deref(), self.approval_call_id.as_deref())
+        {
+            super::approval::mark_network_execution_started(
+                &self.storage.pool,
+                &self.run_id,
+                claim,
+            )
+            .await
+            .map_err(|error| failure(error.to_string()))?;
+            self.execution_unresolved = true;
+            let result = self.dispatch(primitive, prompt).await;
+            let saved = result
+                .as_ref()
+                .map(Clone::clone)
+                .map_err(|error| error.1["error"].as_str().unwrap_or("Tool execution failed").to_owned());
+            super::approval::persist_network_executed(
+                &self.storage.pool,
+                &self.run_id,
+                claim,
+                call_id,
+                primitive["id"].as_str().unwrap_or_default(),
+                &saved,
+            )
+            .await
+            .map_err(|_| failure(super::approval::NETWORK_RESUME_UNCERTAIN))?;
+            self.execution_unresolved = false;
+            self.approval_call_id = None;
+            let result = result?;
+            return self.record(&decision, result).await;
+        }
         let result = self.dispatch(primitive, prompt).await?;
         self.record(&decision, result).await
     }
@@ -779,26 +1094,7 @@ impl Network {
         }
     }
     async fn finish(&mut self, text: &str) -> Result<(), Failure> {
-        if self.write_memory {
-            memory::append_network(
-                &self.storage.pool,
-                &self.thread,
-                &self.resource,
-                "assistant",
-                text,
-                false,
-            )
-            .await
-            .map_err(|_| failure("Agent memory could not be saved"))?;
-        }
-        if let Some(token) = self.approval_claim.as_deref() {
-            super::approval::release(&self.storage.pool, &self.run_id, token)
-                .await
-                .map_err(|error| {
-                    failure(format!("Could not complete network approval: {error}"))
-                })?;
-            self.approval_claim = None;
-        }
+        self.terminal_memory = self.write_memory.then(|| text.to_owned());
         self.finished = true;
         let results = std::mem::take(&mut self.results);
         self.event("finish", json!({"text":text,"steps":results}));
