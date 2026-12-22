@@ -20,6 +20,20 @@ const OLD_SCHEMA: &str = include_str!("schema-42db5275.sql");
 
 const OLD_ROWS: &str = include_str!("rows-42db5275.sql");
 
+const RECENT_SCHEMA: &str = include_str!("schema-e68f152b.sql");
+
+const RECENT_ROWS: &str = include_str!("rows-e68f152b.sql");
+
+/// Rows for everything created since e68f152be, on top of `RECENT_ROWS`.
+const NEW_ROWS: &str = "
+    UPDATE factory_work_item_funding_tickets SET status = 'settled', actual_microusd = 100,
+        settled_reason = 'invoice' WHERE ticket_id = '00000000-0000-4000-8000-0000000000a3';
+    INSERT INTO factory_work_item_funding_reconciliations (ticket_id, reserved_microusd,
+            actual_microusd, true_microusd, previous_status, actor, reason)
+        VALUES ('00000000-0000-4000-8000-0000000000a3', 100, 100, 130, 'unknown', 'uid:0', 'invoice');
+    INSERT INTO scarlett_agent_model_selections (agent_id, version_id, model, model_list, updated_at)
+        VALUES ('agent', 'v1', 'openai/gpt', '[\"openai/gpt\"]', now())";
+
 const STEPS: [&str; 3] = [
     "0001-baseline",
     "0002-rename-mastra-tables",
@@ -168,6 +182,35 @@ async fn assert_old_rows_work(connection: &mut PgConnection) -> TestResult {
     Ok(())
 }
 
+/// `RECENT_ROWS` without the thread, whose name `OLD_ROWS` also uses.
+fn funded_rows() -> &'static str {
+    RECENT_ROWS
+        .find("INSERT INTO factory_projects")
+        .map_or("", |start| &RECENT_ROWS[start..])
+}
+
+/// Reads `NEW_ROWS` back, and proves that the append-only triggers came with them.
+async fn assert_new_rows_work(connection: &mut PgConnection) -> TestResult {
+    let rows: (i64, i64, String, String, serde_json::Value) = sqlx::query_as(
+        "SELECT c.actual_microusd, c.true_microusd, c.reason, t.settled_reason, s.model_list
+         FROM factory_work_item_funding_reconciliations c
+         JOIN factory_work_item_funding_tickets t USING (ticket_id),
+              scarlett_agent_model_selections s WHERE s.agent_id = 'agent'",
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    let models = serde_json::json!(["openai/gpt"]);
+    assert_eq!(rows, (100, 130, "invoice".to_owned(), "invoice".to_owned(), models));
+    for table in ["factory_work_item_funding_reconciliations", "scarlett_schema_upgrades"] {
+        let error = run(connection, &format!("DELETE FROM {table}"))
+            .await
+            .err()
+            .ok_or_else(|| format!("{table} let its rows be deleted"))?;
+        assert!(error.to_string().contains("append-only"), "{table}: {error}");
+    }
+    Ok(())
+}
+
 async fn assert_same_schema_as_fresh(
     server: &mut Server,
     upgraded: &mut PgConnection,
@@ -207,6 +250,68 @@ async fn upgrades_a_populated_database_from_before_the_table_rename() -> TestRes
     assert_eq!(catalog(&mut db).await?, before);
     assert_eq!(ledger(&mut db).await?, steps);
     assert_old_rows_work(&mut db).await?;
+    db.close().await?;
+    server.db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn upgrades_a_populated_database_from_before_the_upgrade_ledger() -> TestResult {
+    use scarlett_runtime::pg::work_item_funding::{hold_dead_lease_tickets, reconcile_ticket};
+
+    let mut server = Server::start().await?;
+    let mut db = server.database("recent").await?;
+    run(&mut db, RECENT_SCHEMA).await?;
+    run(&mut db, RECENT_ROWS).await?;
+    assert_eq!(
+        ensure_public_schema(&mut db).await?,
+        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
+    );
+    assert_same_schema_as_fresh(&mut server, &mut db).await?;
+    let steps = ledger(&mut db).await?;
+    assert_eq!(steps.iter().map(|step| step.1.as_str()).collect::<Vec<_>>(), STEPS);
+
+    let read = "SELECT m.content::jsonb #>> '{parts,0,text}', p.status, p.observed_parent,
+                       r.remaining_microusd, r.next_call_number,
+                       (SELECT string_agg(status, ',' ORDER BY call_number)
+                        FROM factory_work_item_funding_tickets)
+                FROM scarlett_messages m, factory_pending_starts p
+                JOIN factory_work_item_funding_reservations r ON r.pending_start_id = p.id";
+    let kept: (String, String, String, i64, i64, String) =
+        sqlx::query_as(read).fetch_one(&mut db).await?;
+    let wanted = ("hello".into(), "retry".into(), "a".repeat(40), 190, 4, "settled,held,unknown".into());
+    assert_eq!(kept, wanted);
+
+    // The old calls can be recovered and settled with the columns and the table that are new.
+    let pool = sqlx::PgPool::connect(&server.url("factory", "recent")).await?;
+    assert_eq!(hold_dead_lease_tickets(&pool, 10).await?, 1);
+    let ticket = "00000000-0000-4000-8000-0000000000a2";
+    reconcile_ticket(&pool, ticket, 40, None, "uid:0", "invoice").await?;
+    let funding: (i64, i64) =
+        sqlx::query_as("SELECT reserved_microusd, spent_microusd FROM factory_work_item_funding")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(funding, (350, 50));
+    pool.close().await;
+    db.close().await?;
+    server.db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restart_keeps_the_rows_of_the_tables_added_since() -> TestResult {
+    let mut server = Server::start().await?;
+    let mut db = server.database("newest").await?;
+    run(&mut db, RECENT_SCHEMA).await?;
+    run(&mut db, RECENT_ROWS).await?;
+    ensure_public_schema(&mut db).await?;
+    run(&mut db, NEW_ROWS).await?;
+    let before = (catalog(&mut db).await?, ledger(&mut db).await?);
+    for _ in 0..2 {
+        ensure_public_schema(&mut db).await?;
+        assert_eq!((catalog(&mut db).await?, ledger(&mut db).await?), before);
+        assert_new_rows_work(&mut db).await?;
+    }
     db.close().await?;
     server.db.stop().await?;
     Ok(())
@@ -640,6 +745,8 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
     run(&mut source, OLD_SCHEMA).await?;
     run(&mut source, OLD_ROWS).await?;
     ensure_public_schema(&mut source).await?;
+    run(&mut source, funded_rows()).await?;
+    run(&mut source, NEW_ROWS).await?;
     let wanted = without_parentheses(catalog(&mut source).await?);
     let wanted_ledger = ledger(&mut source).await?;
     source.close().await?;
@@ -690,7 +797,17 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
         .output()?;
     let backup_text = output_text(&backup);
     assert!(backup.status.success(), "{backup_text}");
-    assert!(backup_text.contains("FACTORY_CREDENTIAL_ENCRYPTION_KEY"));
+    // Everything the server keeps outside the database, by the names in its unit file.
+    for kept in [
+        "FACTORY_CREDENTIAL_ENCRYPTION_KEY",
+        "SCARLETT_ARTIFACT_STORE",
+        "SCARLETT_VERIFICATION_REQUESTS",
+        "SCARLETT_VERIFIED_RECEIPTS",
+        "SCARLETT_VERIFIER_PUBLIC_KEY",
+        "SCARLETT_VERIFIER_POLICY",
+    ] {
+        assert!(backup_text.contains(kept), "{kept} is not named: {backup_text}");
+    }
     assert!(!backup_text.contains("never-print-this"));
     assert!(!executed.exists());
     let mut files: Vec<PathBuf> = std::fs::read_dir(&work)?
@@ -729,6 +846,7 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
     assert_eq!(without_parentheses(catalog(&mut target).await?), wanted);
     assert_eq!(ledger(&mut target).await?, wanted_ledger);
     assert_old_rows_work(&mut target).await?;
+    assert_new_rows_work(&mut target).await?;
     ensure_public_schema(&mut target).await?;
     run(&mut target, "UPDATE scarlett_threads SET title = 'Changed'; CREATE TABLE later (id text)").await?;
 
@@ -751,6 +869,7 @@ async fn a_backup_restores_every_row_and_refuses_a_used_or_damaged_target() -> T
     let mut target = PgConnection::connect(&server.url(USERINFO, "target")).await?;
     assert_eq!(without_parentheses(catalog(&mut target).await?), wanted);
     assert_old_rows_work(&mut target).await?;
+    assert_new_rows_work(&mut target).await?;
     target.close().await?;
 
     let seen = std::fs::read_to_string(&arguments)?
