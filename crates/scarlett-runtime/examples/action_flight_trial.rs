@@ -251,6 +251,27 @@ async fn run_trial(pool: &PgPool, expected_schema: &str) -> TrialResult<()> {
         ClaimResult::Published { artifact_digest } if artifact_digest == digest
     ));
     assert_eq!(ledger.subscriber_count(&inputs).await?, 1);
+    let (first_content, second_content) = distinct_contents_in_same_artifact_shard()?;
+    let first_independent_inputs = inputs
+        .clone()
+        .generator(ActionIdentity::immutable(
+            "trial-independent-publication-one",
+        ));
+    let second_independent_inputs = inputs
+        .clone()
+        .generator(ActionIdentity::immutable(
+            "trial-independent-publication-two",
+        ));
+    race_distinct_action_publications(
+        pool,
+        &store,
+        &access,
+        &first_independent_inputs,
+        &second_independent_inputs,
+        &first_content,
+        &second_content,
+    )
+    .await?;
     Ok(())
 }
 
@@ -415,6 +436,101 @@ async fn assert_typed_stale_generation(
     }
 }
 
+
+async fn race_distinct_action_publications(
+    pool: &PgPool,
+    store: &Arc<ArtifactStore>,
+    access: &AuthorizedAccess,
+    first_inputs: &ActionInputs,
+    second_inputs: &ActionInputs,
+    first_content: &[u8],
+    second_content: &[u8],
+) -> TrialResult<()> {
+    let ledger = ActionFlightLedger::new(pool.clone());
+    let first_lease = claim_independent_lease(
+        &ledger,
+        first_inputs,
+        "trial-independent-worker-one",
+    )
+    .await?;
+    let second_lease = claim_independent_lease(
+        &ledger,
+        second_inputs,
+        "trial-independent-worker-two",
+    )
+    .await?;
+    let first_key = first_inputs
+        .digest()
+        .ok_or_else(|| io::Error::other("first independent inputs unexpectedly have no digest"))?;
+    let second_key = second_inputs
+        .digest()
+        .ok_or_else(|| io::Error::other("second independent inputs unexpectedly have no digest"))?;
+    assert_ne!(first_key, second_key);
+    assert_eq!(first_lease.action_key(), first_key);
+    assert_eq!(second_lease.action_key(), second_key);
+    assert_eq!(first_lease.generation(), 1);
+    assert_eq!(second_lease.generation(), 1);
+
+    let first_digest = store.put_scoped(access, first_content)?;
+    let second_digest = store.put_scoped(access, second_content)?;
+    assert_ne!(first_digest, second_digest);
+    assert_eq!(&first_digest[..2], &second_digest[..2]);
+    let barrier = Arc::new(Barrier::new(2));
+    let first_barrier = Arc::clone(&barrier);
+    let second_barrier = Arc::clone(&barrier);
+    let first_publish = async {
+        first_barrier.wait().await;
+        ledger.publish(&first_lease, &first_digest, store, access).await
+    };
+    let second_publish = async {
+        second_barrier.wait().await;
+        ledger.publish(&second_lease, &second_digest, store, access).await
+    };
+    let (first_accepted, second_accepted) = tokio::time::timeout(
+        Duration::from_secs(10),
+        async { tokio::join!(first_publish, second_publish) },
+    )
+    .await
+    .map_err(|_| io::Error::other("timed out racing independent action publications"))?;
+    let first_accepted = first_accepted?;
+    let second_accepted = second_accepted?;
+    assert!(first_accepted, "first independent action publication was rejected");
+    assert!(second_accepted, "second independent action publication was rejected");
+    assert_ne!(first_digest, second_digest);
+    assert_eq!(&first_digest[..2], &second_digest[..2]);
+    assert_eq!(
+        ledger.lookup(first_inputs, store, access).await?.as_ref(),
+        Some(&first_digest)
+    );
+    assert_eq!(
+        ledger.lookup(second_inputs, store, access).await?.as_ref(),
+        Some(&second_digest)
+    );
+    assert_eq!(
+        store.get_scoped(&first_digest, access)?.as_slice(),
+        first_content
+    );
+    assert_eq!(
+        store.get_scoped(&second_digest, access)?.as_slice(),
+        second_content
+    );
+    Ok(())
+}
+
+async fn claim_independent_lease(
+    ledger: &ActionFlightLedger,
+    inputs: &ActionInputs,
+    owner: &str,
+) -> TrialResult<ActionLease> {
+    match ledger.claim(inputs, owner, Duration::from_secs(30)).await? {
+        ClaimResult::Acquired(lease) => Ok(lease),
+        other => Err(io::Error::other(format!(
+            "expected independent lease for {owner}, got {other:?}"
+        ))
+        .into()),
+    }
+}
+
 async fn race_identical_publication(
     pool: &PgPool,
     store: &Arc<ArtifactStore>,
@@ -490,6 +606,26 @@ fn pinned_trial_inputs() -> TrialResult<ActionInputs> {
             "trial-payload-blake3",
             ActionIdentity::immutable(payload_identity),
         )?)
+}
+
+fn distinct_contents_in_same_artifact_shard() -> TrialResult<(Vec<u8>, Vec<u8>)> {
+    let mut seen = [None; 256];
+    for candidate in 0usize..=256 {
+        let content = format!("independent action artifact candidate {candidate}");
+        let shard = usize::from(blake3::hash(content.as_bytes()).as_bytes()[0]);
+        if let Some(previous) = seen[shard] {
+            let first = format!("independent action artifact candidate {previous}").into_bytes();
+            if blake3::hash(&first) == blake3::hash(content.as_bytes()) {
+                return Err(io::Error::other(
+                    "distinct shard vectors unexpectedly have identical digests",
+                )
+                .into());
+            }
+            return Ok((first, content.into_bytes()));
+        }
+        seen[shard] = Some(candidate);
+    }
+    Err(io::Error::other("bounded artifact shard search failed").into())
 }
 
 async fn race_identical_publish(

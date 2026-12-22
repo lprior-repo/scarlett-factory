@@ -544,8 +544,16 @@ impl ArtifactStore {
     }
 
     fn pin(&self, digest: &str) -> io::Result<ArtifactPin> {
+        self.pin_with_lock(digest, false)
+    }
+
+    fn pin_exclusive(&self, digest: &str) -> io::Result<ArtifactPin> {
+        self.pin_with_lock(digest, true)
+    }
+
+    fn pin_with_lock(&self, digest: &str, exclusive: bool) -> io::Result<ArtifactPin> {
         validate_digest(digest)?;
-        let reader = self.lock_shard(digest, false)?;
+        let reader = self.lock_shard(digest, exclusive)?;
         let index_path = self.index_path(digest);
         let index = match read_artifact_index(&index_path) {
             Ok(index) => index,
@@ -601,6 +609,7 @@ impl ArtifactStore {
             digest: digest.to_owned(),
             bytes,
             reader: Some(reader),
+            exclusive,
             completed: false,
         })
     }
@@ -677,9 +686,13 @@ impl ArtifactStore {
 
     /// Moves a corrupt index out of the live slot, preserving it as
     /// quarantine evidence under the same content address.
-    fn finish_pin(&self, digest: &str, reader: File) -> io::Result<()> {
-        drop(reader);
-        let _writer = self.lock_shard(digest, true)?;
+    fn finish_pin(&self, digest: &str, reader: File, exclusive: bool) -> io::Result<()> {
+        let _writer = if exclusive {
+            reader
+        } else {
+            drop(reader);
+            self.lock_shard(digest, true)?
+        };
         let index_path = self.index_path(digest);
         let index = match read_artifact_index(&index_path) {
             Ok(index) => index,
@@ -780,6 +793,7 @@ pub struct ArtifactPin {
     digest: String,
     bytes: Vec<u8>,
     reader: Option<File>,
+    exclusive: bool,
     completed: bool,
 }
 
@@ -834,7 +848,7 @@ impl ArtifactPin {
         let result = ArtifactStore {
             root: self.root.clone(),
         }
-        .finish_pin(&self.digest, reader);
+        .finish_pin(&self.digest, reader, self.exclusive);
         self.completed = true;
         result
     }
