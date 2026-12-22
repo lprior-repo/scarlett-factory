@@ -1,0 +1,84 @@
+- ddl_function: "crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables"
+  runs: once_per_process
+  reached_from_startup: false
+  note: "Guarded by Readiness(OnceCell) at stored-agents.rs:85 and get_or_try_init at :90, so the four CREATE statements run on the first request only. Readiness is an Extension layer built at crates/scarlett-server/src/api/factory-router.rs:2110; I did not confirm the router is built only once. Routes under /api/stored/agents go to handle (router lines 1555-1560). handle runs ensure_tables before dispatch, after the path check, the OPTIONS check and local_mutation_request. Operations that traced only through the registry-miss or not-registered branch are marked conditional. Seven /versions operations (get/post/compare/delete/activate/restore under /api/stored/agents/{agentId}/versions) are omitted: they go through handle, but I did not open the versions dispatch branch (stored-agents.rs past line 1275)."
+  operations:
+  - id: get_api_stored_agents
+    method: GET
+    call_chain: "handle (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1153) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87, called at :1173) -> collection (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1183 dispatch, fn at :321)"
+  - id: post_api_stored_agents
+    method: POST
+    call_chain: "handle (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1153) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87, called at :1173) -> mutations::create (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1184 dispatch; operations.json handler factory-legacy-api-stored-agents-mutations.rs:292 not opened)"
+  - id: post_api_stored_agents_preview_instructions
+    method: POST
+    call_chain: "handle (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1153) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87, called at :1173) -> preview_instructions (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1211 dispatch, fn at :970)"
+  - id: get_api_stored_agents_storedAgentId_dependents
+    method: GET
+    call_chain: "handle (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1153) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87, called at :1173) -> dependents (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1201 dispatch, fn at :472)"
+  - id: post_api_stored_agents_storedAgentId_export
+    method: POST
+    call_chain: "handle (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1153) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87, called at :1173) -> export (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1208 dispatch, fn at :619)"
+  - id: post_api_stored_agents_storedAgentId_change_request
+    method: POST
+    call_chain: "handle (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1153) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87, called at :1173) -> open_change_request (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1231 dispatch, fn at :826)"
+  - id: put_api_stored_agents_storedAgentId_favorite
+    method: PUT
+    call_chain: "handle (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1153) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87, called at :1173) -> favorite_agent (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1218 dispatch, fn at :910)"
+  - id: delete_api_stored_agents_storedAgentId_favorite
+    method: DELETE
+    call_chain: "handle (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1153) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87, called at :1173) -> favorite_agent (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1218 dispatch, fn at :910)"
+  - id: get_api_stored_agents_storedAgentId
+    method: GET
+    call_chain: "handle (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1153) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87, called at :1173) -> get_resolved inline (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1255)"
+  - id: patch_api_stored_agents_storedAgentId
+    method: PATCH
+    call_chain: "handle (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1153) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87, called at :1173) -> mutations::update (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1270 dispatch; operations.json handler factory-legacy-api-stored-agents-mutations.rs:339 not opened)"
+  - id: delete_api_stored_agents_storedAgentId
+    method: DELETE
+    call_chain: "handle (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1153) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87, called at :1173) -> mutations::agent_delete (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1271 dispatch; operations.json handler factory-legacy-api-stored-agents-mutations.rs:468 not opened)"
+  - id: get_api_agents
+    method: GET
+    call_chain: "list_agents (crates/scarlett-server/src/api/factory-legacy-api-agents.rs:777) -> editor_agents (crates/scarlett-server/src/api/factory-legacy-api-agents.rs:804 call) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:260 inside editor_agents at :256)"
+  - id: get_api_agents_agentId
+    method: GET
+    call_chain: "get_agent (crates/scarlett-server/src/api/factory-legacy-api-agents.rs:1315) -> agent_detail (crates/scarlett-server/src/api/factory-legacy-api-agents.rs:1341 call, fn at :1284) -> editor_agent (crates/scarlett-server/src/api/factory-legacy-api-agents.rs:1301 call) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:302 inside editor_agent at :295)"
+    note: "Conditional: agent_detail returns early when rendered_agent(agentDetails) hits (factory-legacy-api-agents.rs:1287-1289)."
+  - id: get_api_agents_agentId_plans_file
+    method: GET
+    call_chain: "get_agent_plan (crates/scarlett-server/src/api/factory-legacy-api-agents.rs:1538) -> agent_detail (crates/scarlett-server/src/api/factory-legacy-api-agents.rs:1573 call) -> editor_agent (crates/scarlett-server/src/api/factory-legacy-api-agents.rs:1301) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:302 inside editor_agent at :295)"
+    note: "Conditional on agent_detail's rendered_agent miss. Route wiring for this path not opened, only the operations.json handler entry."
+  - id: post_api_agents_agentId_model
+    method: POST
+    call_chain: "models::handle (crates/scarlett-server/src/api/factory-agent-model-selection.rs:143) -> editor_agent (crates/scarlett-server/src/api/factory-agent-model-selection.rs:159 call) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:302 inside editor_agent at :295)"
+    note: "Conditional: call at :159 runs only when agents::agent_is_registered(id) is false. Router wiring at factory-router.rs:957."
+  - id: post_api_agents_agentId_model_reset
+    method: POST
+    call_chain: "models::handle (crates/scarlett-server/src/api/factory-agent-model-selection.rs:143) -> editor_agent (crates/scarlett-server/src/api/factory-agent-model-selection.rs:159 call) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:302 inside editor_agent at :295)"
+    note: "Conditional on agent_is_registered being false. Router wiring at factory-router.rs:961."
+  - id: post_api_agents_agentId_models_reorder
+    method: POST
+    call_chain: "models::handle (crates/scarlett-server/src/api/factory-agent-model-selection.rs:143) -> editor_agent (crates/scarlett-server/src/api/factory-agent-model-selection.rs:159 call) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:302 inside editor_agent at :295)"
+    note: "Conditional on agent_is_registered being false. Router wiring at factory-router.rs:965."
+  - id: post_api_agents_agentId_models_modelConfigId
+    method: POST
+    call_chain: "models::handle (crates/scarlett-server/src/api/factory-agent-model-selection.rs:143) -> editor_agent (crates/scarlett-server/src/api/factory-agent-model-selection.rs:159 call) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:302 inside editor_agent at :295)"
+    note: "Conditional on agent_is_registered being false. Router wiring at factory-router.rs:969."
+  - id: get_api_agents_agentId_skills_skillName
+    method: GET
+    call_chain: "get_agent_skill (crates/scarlett-server/src/api/factory-agent-skill-read.rs:11) -> published_agent (crates/scarlett-server/src/api/factory-agent-skill-read.rs:48 call) -> ensure_tables (crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:287 inside published_agent at :282)"
+    note: "Conditional: reached only when registry['agents'] has no entry for the agent id (factory-agent-skill-read.rs:~26-47). Router wiring at factory-router.rs:1019 uses factory_legacy_api_agents::get_agent_skill; I did not open the re-export."
+- ddl_function: "crates/scarlett-server/src/api/factory-legacy-api-datasets-managed.rs:201 install"
+  runs: once_per_process
+  reached_from_startup: true
+  note: "Unguarded (no OnceCell or flag) but its only caller is ManagedDatasetRuntime::ensure_schema (datasets-managed.rs:46-48), called from crates/scarlett-server/src/main.rs:470 at boot. No handler path found; grep for install and ensure_schema across crates/ showed no request-path caller. Startup-only, not a finding."
+  operations: []
+- ddl_function: "crates/scarlett-server/src/api/factory-work-item-split-pass.rs:55 begin_split"
+  runs: once_per_process
+  reached_from_startup: true
+  note: "Executes STATE_DDL at factory-work-item-split-pass.rs:65. Unguarded. Only production caller of complete_legacy_split (factory-work-item-split-pass.rs:42) is crates/scarlett-server/src/main.rs:497 at boot; other callers are tests. Startup-only, not a finding."
+  operations: []
+- ddl_function: "crates/scarlett-server/src/api/factory-legacy-api-schedules.rs:205 ensure_schedule_storage"
+  runs: unknown
+  reached_from_startup: false
+  note: "Annotated #[cfg(test)] (schedules.rs:204), so it is compiled only for tests. Its CREATE INDEX statements at :209 and :214 are not in a production path. Callers found are test modules only. No finding."
+  operations: []
