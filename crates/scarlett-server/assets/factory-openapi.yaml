@@ -11993,7 +11993,7 @@ paths:
   /agents/{agentId}/plans/file:
     get:
       summary: Read a submitted agent plan
-      description: Returns a markdown plan when the agent exposes the core submit_plan capability and the path is under .scarlettcode/plans/.
+      description: Returns a markdown plan when the agent exposes the core submit_plan capability and the path is a markdown file under .artifacts/plans/, .legacycode/plans/, or .scarlettcode/plans/. Files under .artifacts/plans/ must be directly in that directory.
       tags:
       - Agents
       - Tools
@@ -12042,10 +12042,10 @@ paths:
       - name: path
         in: query
         required: true
-        description: Relative path to a markdown plan under .scarlettcode/plans/
+        description: Relative path to a markdown plan under .artifacts/plans/, .legacycode/plans/, or .scarlettcode/plans/. Files under .artifacts/plans/ must be directly in that directory.
         schema:
           type: string
-          description: Relative path to a markdown plan under .scarlettcode/plans/
+          description: Relative path to a markdown plan under .artifacts/plans/, .legacycode/plans/, or .scarlettcode/plans/. Files under .artifacts/plans/ must be directly in that directory.
   /agents/{agentId}/skills/{skillName}:
     get:
       summary: Get agent skill

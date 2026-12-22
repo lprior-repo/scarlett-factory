@@ -2,7 +2,9 @@ use super::*;
 use std::os::unix::fs::symlink;
 
 const FILE: &str = "/api/agents/planner/plans/file";
-const PLAN: &str = ".scarlettcode/plans/nested/example.md";
+const PLAN: &str = ".artifacts/plans/issue-42.md";
+const V4_PLAN: &str = ".legacycode/plans/nested/example.md";
+const COMPAT_PLAN: &str = ".scarlettcode/plans/example.md";
 
 async fn create_planner(fx: &Fixture, bound: bool) -> TestResult<Value> {
     let mut body = json!({"id":"planner","name":"Planner","instructions":"Plan",
@@ -47,14 +49,42 @@ async fn submitted_plan_uses_the_selected_version_and_registered_checkout() -> T
         .await?;
     assert_eq!(status, StatusCode::OK, "{updated}");
     assert_eq!(fx.request(Method::GET, &uri, None).await?, missing);
-    fs::create_dir_all(fx.checkout.join(".scarlettcode/plans/nested"))?;
+    fs::create_dir_all(fx.checkout.join(".artifacts/plans"))?;
     fs::write(fx.checkout.join(PLAN), "# Current plan\n")?;
+    fs::create_dir_all(fx.checkout.join(".legacycode/plans/nested"))?;
+    fs::write(fx.checkout.join(V4_PLAN), "# V4 plan\n")?;
+    fs::create_dir_all(fx.checkout.join(".scarlettcode/plans"))?;
+    fs::write(fx.checkout.join(COMPAT_PLAN), "# Compatible plan\n")?;
     fx.publish().await?;
     assert_eq!(
         fx.request(Method::GET, &uri, None).await?,
         (
             StatusCode::OK,
             json!({"path":PLAN,"content":"# Current plan\n"})
+        )
+    );
+    assert_eq!(
+        fx.request(
+            Method::GET,
+            &format!("{FILE}?path={V4_PLAN}"),
+            None
+        )
+        .await?,
+        (
+            StatusCode::OK,
+            json!({"path":V4_PLAN,"content":"# V4 plan\n"})
+        )
+    );
+    assert_eq!(
+        fx.request(
+            Method::GET,
+            &format!("{FILE}?path={COMPAT_PLAN}"),
+            None
+        )
+        .await?,
+        (
+            StatusCode::OK,
+            json!({"path":COMPAT_PLAN,"content":"# Compatible plan\n"})
         )
     );
     assert_eq!(
@@ -95,7 +125,7 @@ async fn plan_read_requires_capability_and_rejects_invalid_or_oversized_paths() 
     let fx = Fixture::new().await?;
     create_planner(&fx, true).await?;
     fx.publish().await?;
-    let plans = fx.checkout.join(".scarlettcode/plans");
+    let plans = fx.checkout.join(".artifacts/plans");
     fs::create_dir_all(&plans)?;
     fs::write(fx.checkout.join("private.md"), "not a plan")?;
     symlink("../../private.md", plans.join("escape.md"))?;
@@ -103,6 +133,16 @@ async fn plan_read_requires_capability_and_rejects_invalid_or_oversized_paths() 
     assert_eq!(
         fx.request(Method::GET, FILE, None).await?.0,
         StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        fx.request(
+            Method::GET,
+            &format!("{FILE}?path=.scarlettcode/plans/missing.md"),
+            None
+        )
+        .await?
+        .0,
+        StatusCode::NOT_FOUND
     );
     for (id, error) in [
         ("absent", "Agent with id absent not found"),
@@ -121,6 +161,7 @@ async fn plan_read_requires_capability_and_rejects_invalid_or_oversized_paths() 
         ("file.txt", StatusCode::BAD_REQUEST),
         ("file%5cname.md", StatusCode::BAD_REQUEST),
         ("file%00.md", StatusCode::BAD_REQUEST),
+        ("nested/issue-42.md", StatusCode::BAD_REQUEST),
         ("missing.md", StatusCode::NOT_FOUND),
         ("escape.md", StatusCode::FORBIDDEN),
         ("large.md", StatusCode::PAYLOAD_TOO_LARGE),
@@ -128,7 +169,7 @@ async fn plan_read_requires_capability_and_rejects_invalid_or_oversized_paths() 
         let (status, body) = fx
             .request(
                 Method::GET,
-                &format!("{FILE}?path=.scarlettcode/plans/{tail}"),
+                &format!("{FILE}?path=.artifacts/plans/{tail}"),
                 None,
             )
             .await?;
