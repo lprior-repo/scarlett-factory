@@ -1,0 +1,104 @@
+- id: post_api_observability_traces_query
+  verdict: agree
+  field_issues: []
+  note: "Query runs inside BEGIN READ ONLY (crates/scarlett-server/src/api/factory-observability-trace-query/read.rs:48-50) and nothing else in the path writes."
+- id: patch_api_agents_agentId_threads_threadId_objective
+  verdict: disagree
+  field_issues:
+  - field: mutates
+    claimed: "true"
+    actual: "Writes only when a valid goal row already exists. With no goal, update_goal commits an empty transaction and returns None, so a successful call changes nothing and the response is an empty object."
+    evidence: "crates/scarlett-server/src/api/factory-controller-goal-view-glm-mutations.rs:269-271 returns early after commit when no valid goal is stored; crates/scarlett-server/src/api/factory-agent-reads.rs:60-62 returns {} for no goal."
+  note: "The UPDATE and store_update effect apply only when a goal exists; the claim should be conditional."
+- id: post_api_observability_threads_query
+  verdict: agree
+  field_issues: []
+  note: "Read-only query inside BEGIN READ ONLY (crates/scarlett-server/src/api/factory-observability-thread-query.rs:569); the local-store gate is the local flag checked at line 100, not an environment variable read in this handler."
+- id: get_api_workspaces_workspaceId_skills_skillName
+  verdict: agree
+  field_issues: []
+  note: "Reads the skill from a checkout (crates/scarlett-server/src/api/factory-legacy-api-workspace-skills.rs:405-412); the checkout is an in-memory read escrow (crates/scarlett-runtime/src/session_runtime/workspace_registration.rs:139-147), not a durable write."
+- id: get_web_config_features
+  verdict: agree
+  field_issues: []
+  note: "Handler only reads MCP configuration flags and checks a plain loopback request (crates/scarlett-server/src/api/factory-router.rs:872-883), so the public gate is the one the handler itself documents."
+- id: get_api_memory_threads_threadId_messages
+  verdict: agree
+  field_issues: []
+  note: "Page read of messages with SELECT-only helpers (crates/scarlett-server/src/api/factory-legacy-api-memory.rs:326-372); no INSERT, UPDATE or DELETE in the file's read path."
+- id: post_api_stored_prompt_blocks
+  verdict: agree
+  field_issues: []
+  note: "Insert uses ON CONFLICT DO NOTHING and a duplicate returns 409 (crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:575-594). The row insert and the initial version are separate statements with no shared transaction, so a failed version write leaves a draft row behind (factory-legacy-api-stored-resources.rs:608-615)."
+- id: put_api_agents_agentId_threads_threadId_objective
+  verdict: disagree
+  field_issues:
+  - field: idempotency
+    claimed: idempotent
+    actual: "Each PUT builds a new goal with a fresh uuid id, runsUsed 0 and a new startedAt, then upserts it over the existing row. A repeated PUT therefore does not leave the same state."
+    evidence: "crates/scarlett-server/src/api/factory-controller-goal-view-glm-mutations.rs:214-226 builds the goal with a new uuid, runsUsed 0 and startedAt set to now."
+  - field: effects
+    claimed: store_update
+    actual: "The write is INSERT ... ON CONFLICT DO UPDATE on legacy_thread_state, so it also inserts a row when no goal exists yet."
+    evidence: "crates/scarlett-server/src/api/factory-controller-goal-view-glm-mutations.rs:20-23 is the upsert SQL used by set_goal."
+  note: "Set goal writes are an upsert, not a pure update; the goal id and run count reset on every call."
+- id: get_api_datasets_datasetId_items_itemId_history
+  verdict: agree
+  field_issues: []
+  note: "History is a single SELECT over legacy_dataset_items (crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:1081-1090)."
+- id: post_api_observability_feedback_percentiles
+  verdict: agree
+  field_issues: []
+  note: "Percentile query runs inside BEGIN READ ONLY (crates/scarlett-server/src/api/factory-observability-feedback-percentiles.rs:410) with an in-memory admission permit only."
+- id: post_web_factory_projects_id_runs_start
+  verdict: agree
+  field_issues: []
+  note: "Preflight seeds factory_boards and definition-version rows when the work definition is not ready (crates/scarlett-server/src/api/factory-manual-run-preflight.rs:172-178; crates/scarlett-server/src/api/factory-intake-registry.rs:371), and kickoffKey dedupe is at crates/scarlett-server/src/api/factory-manual-run-start.rs:567; the store_create, store_update and store_delete categories cover these writes."
+- id: post_api_tools_toolId_execute
+  verdict: disagree
+  field_issues:
+  - field: mutates
+    claimed: "true"
+    actual: "Depends on the tool. Most tool ids fall through to a 501 native_route_unavailable reply or a tool-not-found reply with no write, listing tools only read, and only specific tools write."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-agents.rs:1118-1143 dispatches by tool id and returns NOT_IMPLEMENTED for tools without a native route."
+  - field: effects
+    claimed: "store_create, store_update"
+    actual: "Also includes DDL: the list-available-workflows path calls ensure_tables, which runs CREATE TABLE IF NOT EXISTS for several tables, and the notification-inbox path can run an UPDATE setting status to seen on legacy_notifications."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17-22 holds the CREATE TABLE IF NOT EXISTS statements; crates/scarlett-server/src/api/factory-agent-direct-inbox.rs:362 holds the UPDATE on legacy_notifications."
+  - field: idempotency
+    claimed: none
+    actual: "Not uniform across the endpoint: listing and 501 paths have no side effects, so repeats are safe there, and the none label applies only to the tools that write."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-agents.rs:1118-1143 shows the read-only and unimplemented branches."
+  note: "The endpoint is a dispatcher, so mutates, effects and idempotency must be stated per tool rather than once for the route."
+- id: post_api_vector_vectorName_upsert
+  verdict: agree
+  field_issues: []
+  note: "Rows are written with INSERT ... ON CONFLICT (namespace, vector_id) DO UPDATE (crates/scarlett-server/src/api/factory-legacy-api-vector-pg.rs:707-710), inside one transaction that commits at line 651; the response echoes batch ids (line 653)."
+- id: get_api_stored_mcp_clients_mcpClientId_versions_compare
+  verdict: agree
+  field_issues: []
+  note: "Compare reads two version rows via SELECT and returns field diffs for name, description and servers without writing (crates/scarlett-server/src/api/factory-stored-mcp.rs:83-85 and 420-440)."
+- id: get_api_agent_builder_actionId_runs
+  verdict: agree
+  field_issues: []
+  note: "List reads runs through begin_read_snapshot (crates/scarlett-runtime/src/pg/workflow_run_list.rs:215) and the handler only pages and shapes the response (crates/scarlett-server/src/api/factory-legacy-api-builder-run-list.rs:282-290)."
+- id: get_web_intake_items
+  verdict: agree
+  field_issues: []
+  note: "Items come from a config read that is SELECT-only (crates/scarlett-server/src/api/factory-intake-config.rs:23-38) and the handler returns sources and failures without writing (crates/scarlett-server/src/api/factory-intake-reads.rs:120-130)."
+- id: post_api_observability_traces_aggregate
+  verdict: agree
+  field_issues: []
+  note: "Aggregate runs inside BEGIN READ ONLY (crates/scarlett-server/src/api/factory-observability-trace-aggregate.rs:71)."
+- id: get_api_observability_traces_traceId
+  verdict: agree
+  field_issues: []
+  note: "Trace lookup is a single SELECT over legacy_ai_spans returning all spans, and an empty result gives 404 (crates/scarlett-server/src/api/factory-observability-traces.rs:88-98)."
+- id: get_api_agent_controller_controllerId_sessions_sessionId_goal
+  verdict: agree
+  field_issues: []
+  note: "Handler resolves the thread and runs one SELECT for the goal state, returning an empty body when none is stored (crates/scarlett-server/src/api/factory-controller-goal-view-glm.rs:29-47 and 89-100)."
+- id: post_api_observability_feedback_timeseries
+  verdict: agree
+  field_issues: []
+  note: "Timeseries runs through the shared limits helper, which opens BEGIN READ ONLY (crates/scarlett-server/src/api/factory-observability-feedback-timeseries.rs:87-89; crates/scarlett-server/src/api/factory-observability-analytics/mod.rs:595)."

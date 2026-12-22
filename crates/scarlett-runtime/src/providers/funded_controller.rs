@@ -1,0 +1,484 @@
+use std::sync::Arc;
+use std::task::{Context, Poll};
+
+use futures::Stream;
+use serde_json::Value;
+use sqlx::PgPool;
+use thiserror::Error;
+
+use crate::funding_policy::FundingAuthorization;
+use crate::pg::work_item_funding::{
+    AttemptIdentity, CallTicket, FundingError, mark_unknown, reserve_next_call, settle_call_in,
+};
+use crate::turn::controller_chat::{
+    AsyncChatProvider, AsyncChatReply, CancelFlag, ChatChunkStream, TurnFuture,
+};
+use crate::turn::FactoryError;
+
+use super::provider_usage::{FundableAsyncChatProvider, ProviderUsageOutcome, UsageHandle};
+use super::CompletedUsage;
+
+#[derive(Debug, Error)]
+pub enum FundedProviderError {
+    #[error("funding authorization does not match the attempt identity")]
+    AuthorizationMismatch,
+    #[error("funding identity values are invalid")]
+    InvalidIdentity,
+    #[error("funding amount exceeds supported ledger range")]
+    InvalidAmount,
+    #[error(transparent)]
+    Ledger(#[from] FundingError),
+}
+
+pub struct FundedControllerProvider {
+    inner: Arc<dyn FundableAsyncChatProvider>,
+    pool: PgPool,
+    identity: AttemptIdentity,
+    authorization: FundingAuthorization,
+    logical_turn_id: String,
+    provider: String,
+    model: String,
+    observe_settlement: Option<Arc<dyn Fn(&str, &CompletedUsage) + Send + Sync>>,
+}
+
+impl FundedControllerProvider {
+    pub fn new(
+        inner: Arc<dyn FundableAsyncChatProvider>,
+        pool: PgPool,
+        identity: AttemptIdentity,
+        authorization: FundingAuthorization,
+        logical_turn_id: impl Into<String>,
+        provider: impl Into<String>,
+        model: impl Into<String>,
+        provider_funding_scope: impl Into<String>,
+    ) -> Result<Self, FundedProviderError> {
+        identity.validate()?;
+        let logical_turn_id = logical_turn_id.into();
+        let provider = provider.into();
+        let model = model.into();
+        let provider_funding_scope = provider_funding_scope.into();
+        if authorization.org_id() != identity.org_id
+            || authorization.project_id() != identity.factory_project_id
+            || authorization.work_item_id() != identity.work_item_id
+            || authorization.logical_turn_id() != logical_turn_id
+            || authorization.limit_microusd() == 0
+            || authorization.per_call_max_microusd() == 0
+            || authorization.per_call_max_microusd() > authorization.limit_microusd()
+            || authorization.provider_funding_scope() != provider_funding_scope
+        {
+            return Err(FundedProviderError::AuthorizationMismatch);
+        }
+        if logical_turn_id.trim().is_empty()
+            || provider.trim().is_empty()
+            || model.trim().is_empty()
+            || provider_funding_scope.trim().is_empty()
+        {
+            return Err(FundedProviderError::InvalidIdentity);
+        }
+        let max = i64::try_from(authorization.per_call_max_microusd())
+            .map_err(|_| FundedProviderError::InvalidAmount)?;
+        if max <= 0 {
+            return Err(FundedProviderError::InvalidAmount);
+        }
+        Ok(Self {
+            inner,
+            pool,
+            identity,
+            authorization,
+            logical_turn_id,
+            provider,
+            model,
+            observe_settlement: None,
+        })
+    }
+
+    pub fn logical_turn_id(&self) -> &str {
+        &self.logical_turn_id
+    }
+
+    pub fn observe_settlements(
+        mut self,
+        observe: impl Fn(&str, &CompletedUsage) + Send + Sync + 'static,
+    ) -> Self {
+        self.observe_settlement = Some(Arc::new(observe));
+        self
+    }
+}
+
+impl AsyncChatProvider for FundedControllerProvider {
+    fn stream<'a>(
+        &'a self,
+        body: &'a Value,
+        cancel: &'a CancelFlag,
+    ) -> TurnFuture<'a, Result<AsyncChatReply, FactoryError>> {
+        Box::pin(async move {
+            if body.get("model").and_then(Value::as_str) != Some(self.model.as_str()) {
+                return Err(FactoryError::new("funded provider model mismatch"));
+            }
+            let max = i64::try_from(self.authorization.per_call_max_microusd())
+                .map_err(|_| FactoryError::new("invalid call funding maximum"))?;
+            let ticket = reserve_next_call(
+                &self.pool,
+                &self.identity,
+                max,
+                &self.provider,
+                &self.model,
+                self.authorization.provider_funding_scope(),
+            )
+            .await
+            .map_err(|error| FactoryError::new(error.to_string()))?;
+
+            let (reply, usage) = match self.inner.stream_with_usage(body, cancel).await {
+                Ok(result) => result,
+                Err(error) => {
+                    mark_unknown_best_effort(&self.pool, &ticket).await;
+                    return Err(error);
+                }
+            };
+            match reply {
+                AsyncChatReply::Stream(stream) => Ok(AsyncChatReply::Stream(Box::pin(
+                    FundedStream::new(
+                        stream,
+                        usage,
+                        self.pool.clone(),
+                        ticket,
+                        self.observe_settlement.clone(),
+                    ),
+                ))),
+                status @ AsyncChatReply::Status { .. } => {
+                    mark_unknown_best_effort(&self.pool, &ticket).await;
+                    Ok(status)
+                }
+            }
+        })
+    }
+}
+
+struct FundedStream {
+    inner: ChatChunkStream,
+    usage: UsageHandle,
+    pool: PgPool,
+    ticket: Option<CallTicket>,
+    ended: bool,
+    finalizing: Option<TurnFuture<'static, bool>>,
+    pending_error: Option<FactoryError>,
+    settle_observer: Option<Arc<dyn Fn(&str, &CompletedUsage) + Send + Sync>>,
+}
+
+impl FundedStream {
+    fn new(
+        inner: ChatChunkStream,
+        usage: UsageHandle,
+        pool: PgPool,
+        ticket: CallTicket,
+        settle_observer: Option<Arc<dyn Fn(&str, &CompletedUsage) + Send + Sync>>,
+    ) -> Self {
+        Self {
+            inner,
+            usage,
+            pool,
+            ticket: Some(ticket),
+            ended: false,
+            finalizing: None,
+            pending_error: None,
+            settle_observer,
+        }
+    }
+
+    fn finalize(&mut self, settlement: Option<(CompletedUsage, i64)>) {
+        let Some(ticket) = self.ticket.as_ref().cloned() else {
+            return;
+        };
+        let pool = self.pool.clone();
+        let observer = self.settle_observer.clone();
+        self.finalizing = Some(Box::pin(async move {
+            if let Some((usage, actual)) = settlement {
+                let result = async {
+                    let mut tx = pool.begin().await?;
+                    let settled = settle_call_in(
+                        &mut tx,
+                        &ticket.ticket_id,
+                        actual,
+                    )
+                    .await?;
+                    tx.commit().await?;
+                    Ok::<_, FundingError>(settled)
+                }
+                .await;
+                match result {
+                    Ok(_) => {
+                        if let Some(observer) = observer {
+                            observer(&ticket.ticket_id, &usage);
+                        }
+                        true
+                    }
+                    Err(_) => mark_unknown(&pool, &ticket.ticket_id).await.is_ok(),
+                }
+            } else {
+                mark_unknown(&pool, &ticket.ticket_id).await.is_ok()
+            }
+        }));
+    }
+}
+
+impl Stream for FundedStream {
+    type Item = Result<Value, FactoryError>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Self::Item>> {
+        if let Some(finalizing) = &mut self.finalizing {
+            let recovered = match finalizing.as_mut().poll(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(recovered) => recovered,
+            };
+            self.finalizing = None;
+            if recovered {
+                self.ticket = None;
+            }
+            if let Some(error) = self.pending_error.take() {
+                return Poll::Ready(Some(Err(error)));
+            }
+            return Poll::Ready(None);
+        }
+        if self.ended {
+            return Poll::Ready(None);
+        }
+        match self.inner.as_mut().poll_next(cx) {
+            Poll::Ready(Some(Ok(item))) => Poll::Ready(Some(Ok(item))),
+            Poll::Ready(Some(Err(error))) => {
+                self.ended = true;
+                self.pending_error = Some(error);
+                self.finalize(None);
+                let recovered = match self
+                    .finalizing
+                    .as_mut()
+                    .map(|future| future.as_mut().poll(cx))
+                {
+                    Some(Poll::Pending) => return Poll::Pending,
+                    Some(Poll::Ready(recovered)) => recovered,
+                    None => false,
+                };
+                self.finalizing = None;
+                if recovered {
+                    self.ticket = None;
+                }
+                self.pending_error
+                    .take()
+                    .map_or(Poll::Ready(None), |error| Poll::Ready(Some(Err(error))))
+            }
+            Poll::Ready(None) => {
+                self.ended = true;
+                let settlement = self
+                    .ticket
+                    .as_ref()
+                    .and_then(|ticket| terminal_charge(self.usage.take_terminal(), ticket));
+                self.finalize(settlement);
+                let recovered = match self
+                    .finalizing
+                    .as_mut()
+                    .map(|future| future.as_mut().poll(cx))
+                {
+                    Some(Poll::Pending) => return Poll::Pending,
+                    Some(Poll::Ready(recovered)) => recovered,
+                    None => false,
+                };
+                self.finalizing = None;
+                if recovered {
+                    self.ticket = None;
+                }
+                Poll::Ready(None)
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+impl Drop for FundedStream {
+    fn drop(&mut self) {
+        if let Some(ticket) = self.ticket.take() {
+            let pool = self.pool.clone();
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    mark_unknown_best_effort(&pool, &ticket).await;
+                });
+            }
+        }
+    }
+}
+
+async fn mark_unknown_best_effort(pool: &PgPool, ticket: &CallTicket) {
+    let _ = mark_unknown(pool, &ticket.ticket_id).await;
+}
+
+fn terminal_charge(
+    outcome: Option<ProviderUsageOutcome>,
+    ticket: &CallTicket,
+) -> Option<(CompletedUsage, i64)> {
+    let Some(ProviderUsageOutcome::Completed(usage)) = outcome else {
+        return None;
+    };
+    let amount = exact_charge(&usage, ticket)?;
+    Some((usage, amount))
+}
+
+fn exact_charge(usage: &CompletedUsage, ticket: &CallTicket) -> Option<i64> {
+    if usage.provider.as_deref() != Some(ticket.provider.as_str())
+        || usage.model.as_deref() != Some(ticket.model.as_str())
+    {
+        return None;
+    }
+    let cost = usage.provider_reported_cost.as_deref()?;
+    decimal_microusd(cost).filter(|amount| *amount <= ticket.reserved_microusd)
+}
+
+fn decimal_microusd(value: &str) -> Option<i64> {
+    if value.is_empty()
+        || value.len() > 20
+        || value.starts_with('-')
+        || value.starts_with('+')
+    {
+        return None;
+    }
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    if whole.is_empty()
+        || !whole.bytes().all(|byte| byte.is_ascii_digit())
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+        || fraction.len() > 6
+    {
+        return None;
+    }
+    let whole = whole.parse::<i64>().ok()?;
+    let fractional = if fraction.is_empty() {
+        0
+    } else {
+        let digits = fraction.parse::<i64>().ok()?;
+        let scale = [1_000_000, 100_000, 10_000, 1_000, 100, 10, 1]
+            .get(fraction.len())?;
+        digits.checked_mul(*scale)?
+    };
+    whole.checked_mul(1_000_000)?.checked_add(fractional)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cancellation_recovery_stays_armed_until_finalization_completes() {
+        let pool = PgPool::connect_lazy("postgres://postgres:postgres@localhost/funding_test")
+            .expect("lazy pool configuration is valid");
+        let ticket = CallTicket {
+            ticket_id: "ticket".to_owned(),
+            identity: AttemptIdentity {
+                pending_start_id: "00000000-0000-4000-8000-000000000001".to_owned(),
+                org_id: "org".to_owned(),
+                factory_project_id: "project".to_owned(),
+                work_item_id: "item".to_owned(),
+                work_item_generation: 1,
+                attempt_ordinal: 1,
+                parent: None,
+                lease_owner: "owner".to_owned(),
+                claim_generation: 1,
+            },
+            call_number: 1,
+            provider: "provider".to_owned(),
+            model: "model".to_owned(),
+            scope: "scope".to_owned(),
+            reserved_microusd: 100,
+            actual_microusd: None,
+            status: crate::pg::work_item_funding::CallStatus::Held,
+        };
+        let mut stream = FundedStream::new(
+            Box::pin(futures::stream::empty()),
+            UsageHandle::default(),
+            pool,
+            ticket,
+            None,
+        );
+        stream.finalizing = Some(Box::pin(std::future::pending()));
+        let waker = futures::task::noop_waker();
+        let mut cx = Context::from_waker(&waker);
+        assert!(std::pin::Pin::new(&mut stream).poll_next(&mut cx).is_pending());
+        assert!(stream.ticket.is_some());
+
+        stream.finalizing = Some(Box::pin(async { false }));
+        assert!(matches!(
+            std::pin::Pin::new(&mut stream).poll_next(&mut cx),
+            Poll::Ready(None)
+        ));
+        assert!(stream.ticket.is_some());
+
+        stream.finalizing = Some(Box::pin(async { true }));
+        assert!(matches!(
+            std::pin::Pin::new(&mut stream).poll_next(&mut cx),
+            Poll::Ready(None)
+        ));
+        assert!(stream.ticket.is_none());
+    }
+
+    #[test]
+    fn charge_ignores_catalog_estimate_and_requires_exact_attribution_and_ticket_bound() {
+        let ticket = CallTicket {
+            ticket_id: "ticket".to_owned(),
+            identity: AttemptIdentity {
+                pending_start_id: "00000000-0000-4000-8000-000000000001".to_owned(),
+                org_id: "org".to_owned(),
+                factory_project_id: "project".to_owned(),
+                work_item_id: "item".to_owned(),
+                work_item_generation: 1,
+                attempt_ordinal: 1,
+                parent: None,
+                lease_owner: "owner".to_owned(),
+                claim_generation: 1,
+            },
+            call_number: 1,
+            provider: "provider".to_owned(),
+            model: "model".to_owned(),
+            scope: "scope".to_owned(),
+            reserved_microusd: 300_000,
+            actual_microusd: None,
+            status: crate::pg::work_item_funding::CallStatus::Held,
+        };
+        let mut usage = CompletedUsage {
+            provider: Some(Arc::from("provider")),
+            model: Some("model".to_owned()),
+            started_at: std::time::SystemTime::UNIX_EPOCH,
+            ended_at: std::time::SystemTime::UNIX_EPOCH,
+            provider_reported_cost: None,
+            usage: rig_core::completion::Usage::default(),
+        };
+        assert_eq!(exact_charge(&usage, &ticket), None);
+        assert_eq!(terminal_charge(Some(ProviderUsageOutcome::Missing), &ticket), None);
+        assert_eq!(terminal_charge(Some(ProviderUsageOutcome::Pending), &ticket), None);
+        let partial = super::super::PartialUsage {
+            provider: Some(Arc::from("provider")),
+            model: Some("model".to_owned()),
+            started_at: std::time::SystemTime::UNIX_EPOCH,
+            interrupted_at: std::time::SystemTime::UNIX_EPOCH,
+            usage: rig_core::completion::Usage::default(),
+        };
+        assert_eq!(
+            terminal_charge(Some(ProviderUsageOutcome::Partial(partial)), &ticket),
+            None
+        );
+        usage.usage.cost = Some(rig_core::completion::Cost::from_total(0.0));
+        assert_eq!(exact_charge(&usage, &ticket), None);
+        usage.provider_reported_cost = Some("0.000001".to_owned());
+        assert_eq!(exact_charge(&usage, &ticket), Some(1));
+        usage.provider_reported_cost = Some("0.300001".to_owned());
+        assert_eq!(exact_charge(&usage, &ticket), None);
+        usage.provider_reported_cost = Some("0".to_owned());
+        usage.model = Some("other-model".to_owned());
+        assert_eq!(exact_charge(&usage, &ticket), None);
+        usage.model = Some("model".to_owned());
+        assert_eq!(exact_charge(&usage, &ticket), Some(0));
+        assert_eq!(decimal_microusd("1.234567"), Some(1_234_567));
+        assert_eq!(decimal_microusd("1."), Some(1_000_000));
+        assert_eq!(decimal_microusd("0.0000001"), None);
+        assert_eq!(decimal_microusd("-1"), None);
+        assert_eq!(decimal_microusd(" 1"), None);
+        assert_eq!(decimal_microusd("9223372036854.775808"), None);
+    }
+}
