@@ -1,0 +1,139 @@
+- id: post_api_agent_builder_actionId_create_run
+  claimed: natural_key
+  actual: natural_key
+  key: public.legacy_workflow_runs (workflow_name, run_id)
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-builder.rs:502-517 - under a checkpoint lock the handler checks whether (workflow_name, run_id) exists and inserts a row only when it does not, then returns the same runId."
+  note: "Applies only when a runId is supplied; without one the handler generates a new UUID (factory-legacy-api-builder.rs:458-460), so each call adds a row."
+
+- id: post_api_agent_builder_actionId_resume
+  claimed: request_id
+  actual: natural_key
+  key: public.legacy_workflow_runs (workflow_name, run_id) with status required to be 'suspended'
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-builder/actions.rs:136-140 - a repeat finds the run no longer suspended and returns CONFLICT before any execution."
+  note: "The repeat is rejected with 409 by the run's status rather than returning a stored result for a request ID, so request_id does not hold; concurrent calls are serialised by the run lease (actions.rs:334-340)."
+
+- id: post_api_agent_builder_actionId_resume_async
+  claimed: request_id
+  actual: natural_key
+  key: public.legacy_workflow_runs (workflow_name, run_id) with status required to be 'suspended'
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-builder/actions.rs:136-140 - a repeat finds the run no longer suspended and returns CONFLICT before any execution."
+  note: "Same shared handler and guard as resume; a repeat is rejected with 409 rather than replayed."
+
+- id: post_api_agent_builder_actionId_resume_no_wait
+  claimed: request_id
+  actual: natural_key
+  key: public.legacy_workflow_runs (workflow_name, run_id) with status required to be 'suspended'
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-builder/actions.rs:136-140 - a repeat finds the run no longer suspended and returns CONFLICT before any execution."
+  note: "Same shared handler and guard as resume; the spawned task is not started on a repeat because prepare fails first (actions.rs:324-343)."
+
+- id: post_api_agent_builder_actionId_resume_stream
+  claimed: request_id
+  actual: natural_key
+  key: public.legacy_workflow_runs (workflow_name, run_id) with status required to be 'suspended'
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-builder/actions.rs:136-140 - a repeat finds the run no longer suspended and returns CONFLICT before any execution."
+  note: "Same shared handler and guard as resume; the stream is refused with 409 rather than replayed."
+
+- id: post_api_agent_builder_actionId_start
+  claimed: request_id
+  actual: natural_key
+  key: public.legacy_workflow_runs (workflow_name, run_id) with status required to be 'pending'
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-builder/actions.rs:169-172 - a run that is not pending returns CONFLICT, so a repeat start after the first start is rejected."
+  note: "Rejection is by status guard, not by a stored result for the request ID."
+
+- id: post_api_agent_builder_actionId_stream
+  claimed: request_id
+  actual: natural_key
+  key: public.legacy_workflow_runs (workflow_name, run_id) from the required runId query
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-builder/actions.rs:169-172 - an existing run that is not pending returns CONFLICT, so a repeat with the same runId is rejected instead of creating a second run."
+  note: "runId is mandatory for this route (actions.rs:422-425), so the key is always present; a repeat while the first run is still pending would be admitted, but that state is transient under the lease."
+
+- id: post_api_agent_builder_actionId_stream_legacy
+  claimed: request_id
+  actual: natural_key
+  key: public.legacy_workflow_runs (workflow_name, run_id) from the required runId query
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-builder/actions.rs:169-172 - an existing run that is not pending returns CONFLICT, so a repeat with the same runId is rejected instead of creating a second run."
+  note: "Same handler and key as stream; only the frame format differs."
+
+- id: post_api_agent_controller_controllerId_sessions
+  claimed: natural_key
+  actual: natural_key
+  key: legacy_threads id (the session's thread, matched by id within resourceId)
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-agent-controller-lifecycle.rs:818-845 - attach_thread looks up the requested thread for the resource and binds it, creating a thread only when no candidate is found."
+  note: "Without a sessionId, thread id, or factory project the lookup falls back to the latest thread for the resource (lifecycle.rs:830-832), so the key is only the session id in some paths; the insert is ON CONFLICT (id) DO NOTHING (factory-controller-thread-storage.rs:66)."
+
+- id: post_api_agent_controller_controllerId_sessions_sessionId_notifications
+  claimed: natural_key
+  actual: natural_key
+  key: legacy_notifications (threadId, resourceId, agentId, source, kind, dedupeKey or coalesceKey) with status 'pending'
+  evidence: "crates/scarlett-runtime/src/pg/notifications.rs:24-61 - when a dedupeKey or coalesceKey is present, the code first updates and returns a matching pending notification instead of inserting."
+  note: "The key is optional: it applies only when dedupeKey or coalesceKey is non-empty; without one each repeat inserts a new row (notifications.rs:62-77), and a key whose earlier row is already delivered also inserts a new row."
+
+- id: post_api_agents_agentId_approve_network_tool_call
+  claimed: natural_key
+  actual: natural_key
+  key: public.legacy_workflow_snapshot (workflow_name, run_id) with status 'suspended', matched by runId and threadId or resourceId
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-tool-approval.rs:234-240 - when the claim finds the approval no longer claimable, the handler returns 409 'Tool call is not pending approval'."
+  note: "The claim query (crates/scarlett-server/src/api/factory-legacy-api-agent-generate/approval.rs:299-304) selects only suspended snapshots, so after the first claim a repeat matches nothing and is rejected with 500 at tool-approval.rs:251-256 rather than 409."
+
+- id: post_api_agents_agentId_approve_tool_call
+  claimed: natural_key
+  actual: natural_key
+  key: public.legacy_workflow_snapshot (workflow_name, run_id, toolCallId) with status 'suspended'
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-tool-approval.rs:234-240 - when the claim finds the approval no longer claimable, the handler returns 409 'Tool call is not pending approval'."
+  note: "A repeat matches no suspended row (approval.rs:299-304) and is rejected with 500 at tool-approval.rs:251-256 rather than 409; no second effect is written."
+
+- id: post_api_agents_agentId_approve_tool_call_generate
+  claimed: natural_key
+  actual: natural_key
+  key: public.legacy_workflow_snapshot (workflow_name, run_id, toolCallId) with status 'suspended'
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-tool-approval.rs:234-240 - when the claim finds the approval no longer claimable, the handler returns 409 'Tool call is not pending approval'."
+  note: "Same claim as approve-tool-call; a repeat is rejected with 500 at tool-approval.rs:251-256 and writes nothing."
+
+- id: post_api_agents_agentId_clone
+  claimed: natural_key
+  actual: natural_key
+  key: legacy_agents.id (newId, or the id derived from the name when newId is absent)
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-stored-agents-mutations.rs:144-156 - the insert is ON CONFLICT (id) DO NOTHING and returns DuplicateAgent when no row is inserted, which maps to 409 (mutations.rs:101-104)."
+  note: "The clone body's newId-to-id mapping was only partly traced (factory-agent-clone.rs:144); the derived id path is mutations.rs:304-310."
+
+- id: post_api_agents_agentId_decline_network_tool_call
+  claimed: natural_key
+  actual: natural_key
+  key: public.legacy_workflow_snapshot (workflow_name, run_id) with status 'suspended', matched by runId and threadId or resourceId
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-tool-approval.rs:234-240 - when the claim finds the approval no longer claimable, the handler returns 409 'Tool call is not pending approval'."
+  note: "Same claim as approve-network-tool-call; a repeat is rejected with 500 at tool-approval.rs:251-256 and does not continue the network."
+
+- id: post_api_agents_agentId_decline_tool_call
+  claimed: natural_key
+  actual: natural_key
+  key: public.legacy_workflow_snapshot (workflow_name, run_id, toolCallId) with status 'suspended'
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-tool-approval.rs:234-240 - when the claim finds the approval no longer claimable, the handler returns 409 'Tool call is not pending approval'."
+  note: "A repeat matches no suspended row (approval.rs:299-304) and is rejected with 500 at tool-approval.rs:251-256 rather than 409; no second effect is written."
+
+- id: post_api_agents_agentId_decline_tool_call_generate
+  claimed: natural_key
+  actual: natural_key
+  key: public.legacy_workflow_snapshot (workflow_name, run_id, toolCallId) with status 'suspended'
+  evidence: "crates/scarlett-server/src/api/factory-legacy-api-tool-approval.rs:234-240 - when the claim finds the approval no longer claimable, the handler returns 409 'Tool call is not pending approval'."
+  note: "Same claim as decline-tool-call; a repeat is rejected with 500 at tool-approval.rs:251-256 and writes nothing."
+
+- id: post_api_agents_agentId_generate
+  claimed: request_id
+  actual: none
+  key: none
+  evidence: "crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:225-231 - a duplicate runId is rejected only while that run is the active run or is queued, and complete() clears the active run (factory-agent-thread-handoff.rs:334)."
+  note: "Once the first run finishes the same runId is admitted again and a second run with model_inference executes; no stored key or result replay was found, and the standalone (no-thread) admission path was not traced."
+
+- id: post_api_agents_agentId_generate_legacy
+  claimed: request_id
+  actual: none
+  key: none
+  evidence: "crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:225-231 - a duplicate runId is rejected only while that run is the active run or is queued, and complete() clears the active run (factory-agent-thread-handoff.rs:334)."
+  note: "Same handler and check as generate; the legacy format does not change the dedupe behaviour."
+
+- id: post_api_agents_agentId_generate_vnext
+  claimed: request_id
+  actual: none
+  key: none
+  evidence: "crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:225-231 - a duplicate runId is rejected only while that run is the active run or is queued, and complete() clears the active run (factory-agent-thread-handoff.rs:334)."
+  note: "Same handler and check as generate; a repeat after completion starts a second run."

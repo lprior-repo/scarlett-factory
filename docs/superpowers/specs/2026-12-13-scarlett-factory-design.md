@@ -1,14 +1,14 @@
 # Scarlett Factory: Output to Outcome Operating System
 
-> Design spec, exported on 2026-12-13 from the live doc at https://claude.ai/artifact/SLcePhKxSKSNinaK5V4NEN (revision 111).
-> The live doc is the working copy. Re-export after it changes. Section numbers were added to the headings in this copy so that "Section N" references resolve. Two diagrams are not included.
-> Sections 19 and 22 were rewritten in this copy on 2026-12-15 to match the Rust port on `main`; the live doc still has the old text there.
+> Design spec, exported on 2026-12-13 (revision 111).
+> The exported document is the reference copy. Section numbers were added to the headings in this copy so that "Section N" references resolve. Two diagrams are not included.
+> Sections 19 and 22 were rewritten in this copy on 2026-12-15 to match the Rust implementation.
 
 ## 1. Purpose
 
 Machine-verified, and matching what the user specified. The Output to Outcome principles are how it gets there: the spec is the input, the code is only output, and the outcome is spec clauses proven within budget (Section 17).
 
-**Scope.** The design of the loops, cycles, metrics, controls and build order for Scarlett (the self-hosted Mastra Factory in `lprior-repo/scarlett-factory`) and the Rust code its lanes write. It does not change Scarlett's code. Code changes follow the build plan near the end.
+**Scope.** The design of the loops, cycles, metrics, controls and build order for Scarlett (a self-hosted software factory) and the Rust code its lanes write. It does not change Scarlett's code. Code changes follow the build plan near the end.
 
 **How to read it.**
 
@@ -558,7 +558,7 @@ Cheap models usually fail by drifting from what was asked, not by producing brok
 - Each month, refit the difficulty-to-starting-tier mapping per task type and repo area from those records.
 - The target metric is **cost per unit of outcome change**, not cost per bead. A cheap model that needs 6 tries plus 2 reviews can cost more than one smart-tier pass.
 
-**Fit with today's code.** Factory's `contextModels` (in `src/mastra/index.ts`) already accepts one model per runner context: `triage`, `work`, `review`, `run`, `session`. So the mid tier for triage and review is a config change. Lanes are projects pinned to a model, so lanes become tiers, and the feeder routes and escalates by moving a bead to a higher-tier lane along with its failure history.
+**Fit with today's code.** The reference implementation accepts one model per runner context: `triage`, `work`, `review`, `run`, `session`. So the mid tier for triage and review is a config change. Lanes are projects pinned to a model, so lanes become tiers, and the feeder routes and escalates by moving a bead to a higher-tier lane along with its failure history.
 
 **In the Rust version.** The same mapping is one table in `factory.yaml`, from station to model. No other code names a model.
 
@@ -915,7 +915,7 @@ Retrying an agent is one response, and Scarlett meets many kinds of failure. Eac
 | Performance regression | Revert, or fix forward within budget | A benchmark and a budget |
 | Lewis steps in repeatedly | Propose a deterministic rule | A gate rule or a config entry |
 
-**Near-miss accounting.** When an expensive station (Loom, Miri, fuzzing, holdout) catches a defect, two facts are logged: the check worked, and the process produced a dangerous change. The weekly Pareto (Section 11) counts near misses by cause. A cause that repeats gets an upstream fix: a type, a contract template or a skill.
+**Near-miss accounting.** When an expensive station (Loom, Miri, fuzzing, holdout) catches a defect, two facts are logged: the check worked, and the process produced a dangerous change. The weekly Pareto (Section 11) counts near misses by cause. A cause that repeats gets an implementation fix: a type, a contract template or a skill.
 
 **A recurring defect means the last fix was incomplete.**
 
@@ -1009,21 +1009,21 @@ A model earns a place here only if it changes something that gets built.
 
 ## 19. Scarlett today: what exists, broken links, target architecture
 
-*Rewritten in this repository copy on 2026-12-15 to match `main`. The first version described Scarlett before the Rust port was found. The roadmap (`docs/superpowers/plans/2026-12-13-scarlett-rust-00-roadmap.md`) is the working plan and wins where the two disagree.*
+*Rewritten in this repository copy on 2026-12-15 to match the current Rust implementation. The first version described Scarlett before the existing implementation was identified. The roadmap (`docs/superpowers/plans/2026-12-13-scarlett-rust-00-roadmap.md`) is the working plan and wins where the two disagree.*
 
-Scarlett runs as two implementations side by side. The Node Factory is still the production reference. A Rust port under `rust/` (about 60 standalone crates, each with its own `Cargo.lock`) reproduces it and is checked against recorded output from the Node original. The outcome layer in this design is new capability on top of the port, not a rewrite.
+The existing software factory is the production reference, and its Rust implementation under `rust/` (about 60 standalone crates, each with its own `Cargo.lock`) reproduces its behavior and is checked against captured reference cases. The outcome layer in this design is new capability on top of the Rust implementation, not a rewrite.
 
 **What exists (from the repo)**
 
 | Part | Where | What it does |
 | --- | --- | --- |
-| Node Factory (reference) | `src/mastra/index.ts` | Mastra Factory, local auth on loopback, Postgres storage, sandbox per session, GitHub and GitLab, dispatcher lanes |
-| Native app | `rust/app` (binary `dev`) | Loopback candidate for the Node-free cutover. Unported routes answer `501 native_route_unavailable`. |
+| Reference implementation | — | software factory, local auth on loopback, Postgres storage, sandbox per session, GitHub and GitLab, dispatcher lanes |
+| Native app | `rust/app` (binary `dev`) | Loopback candidate for the standalone runtime cutover. Unported routes answer `501 native_route_unavailable`. |
 | Boards and phases | `factory_board_phases`, `rust/factory-boards` | Phases are per-board data. The Work board is `intake` (resting), `triage`, `planning`, `execute`, `pr-review` (working), `done`, `canceled` (terminal). |
 | Stage history | `factory_board_items.stage_history` | Every card stores `{stage, enteredAt, exitedAt, by}` for each stay |
 | Run start and end | `factory_open_runs`, written in `rust/parity/factory-dispatch-runtime.rs` | One choke point opens and closes every kickoff run. Rows are deleted 24 hours after they close. |
-| Work-in-progress limits | `rust/factory-dispatcher`, `rust/mastra-contracts` | Dispatcher lanes with caps (interactive, automated, bookkeeping) |
-| Model choice | `rust/mastra-contracts`, `rust/mastra-settings-core` | Per project and per mode pack, with a fallback chain |
+| Work-in-progress limits | `rust/factory-dispatcher`, `rust/scarlett-contracts` | Dispatcher lanes with caps (interactive, automated, bookkeeping) |
+| Model choice | `rust/scarlett-contracts`, `rust/scarlett-settings-core` | Per project and per mode pack, with a fallback chain |
 | Feeder and merger | `rust/velvet-feeder-rs`, `rust/velvet-merge-rs` | Native workers for claiming beads and merging approved pull requests |
 | Sandbox | `rust/factory-sandbox` | Bubblewrap around Cargo checks and tests |
 | Audit trail | `audit_events` | Append-only, human moves only |
@@ -1048,8 +1048,8 @@ Scarlett runs as two implementations side by side. The Node Factory is still the
 The roadmap splits the remaining work into three tracks:
 
 - **Track A, the outcome layer (new code):** A1 flow report, A2 outcome events, A3 goals and key results, A4 tiered routing, A5 contracts and holdout checks, A6 daily scoreboard, A7 improvement engine. Each plan ships something that works alone.
-- **Track B, no shell and no program starts:** an inventory of `Command::new` in the port and the library that replaces each (gix for Git, the `cargo` library, hakoniwa for isolation).
-- **Track C, cutover to Node-free:** owned by the port slices in `AGENTS.md`, not by this design.
+- **Track B, no shell and no program starts:** an inventory of `Command::new` in the Rust implementation and the library that replaces each (gix for Git, the `cargo` library, hakoniwa for isolation).
+- **Track C, standalone runtime cutover:** owned by the Rust implementation slices in `AGENTS.md`, not by this design.
 
 The pieces the first version asked for map onto these plans:
 
@@ -1244,11 +1244,11 @@ Each review shows inputs, outputs and outcomes per goal, each number with its ch
 
 ## 22. Build plan, in order
 
-*Rewritten in this repository copy on 2026-12-15. The first version planned a Rust rewrite from nothing; the port already exists, so the plan is now the roadmap's Track A. The roadmap holds the detail and the status.*
+*Rewritten in this repository copy on 2026-12-15. The first version planned a Rust rewrite from nothing; the Rust implementation already exists, so the plan is now the roadmap's Track A. The roadmap holds the detail and the status.*
 
 Record first, then protect the rules, then align spec and code, then close the outcome loop, then control and optimize. Each plan ships something that works alone, and is written in full just before it runs.
 
-**Phase 0: Decisions (Lewis).** Answer the open decisions in Section 25 and in the roadmap (push without the `git` program, `moon ci` in the merge worker, `bd` in the feeder, the ported shell tools, when Track B starts).
+**Phase 0: Decisions (Lewis).** Answer the open decisions in Section 25 and in the roadmap (push without the `git` program, `moon ci` in the merge worker, `bd` in the feeder, the shell compatibility tools, when Track B starts).
 
 **A1: Flow report. Done.** `rust/scarlett-flow-rs` reads `stage_history` and reports flow time, velocity, load, dwell per phase, flow efficiency (an upper bound) and the constraint. Merged in pull request 23, with a follow-up in pull request 29.
 
@@ -1371,7 +1371,7 @@ These answers unlock Phase 0. Each has a recommended default so work can start e
 * [ ] **Exploring share.** *Default:* 5% of beads routed to a cheaper or newer configuration.
 
 - [ ] **Who builds the Rust factory.** *Default:* the current factory builds it lane by lane as its first Rust product, and is deleted at cutover.
-- [ ] **Web UI.** Mastra's web UI goes away with Mastra. *Default:* the daily report and the `scarlett` command line only.
+- [ ] **Web UI.** The reference implementation's web UI is removed at cutover. *Default:* the daily report and the `scarlett` command line only.
 
 * [ ] **Sandbox backend.** *Default:* `hakoniwa` first, libkrun microVM second, behind one trait.
 * [ ] **Durable execution.** Restate, or `tower` stations over Postgres only? *Default:* a one-day Restate spike before the scheduler is planned. Adopt it if a killed worker resumes a bead with no duplicate events.
