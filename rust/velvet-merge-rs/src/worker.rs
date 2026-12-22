@@ -10,10 +10,13 @@ use tokio::fs;
 
 use crate::cli::FetchFailure;
 use crate::config::{FleetConfig, Lane, Publication};
-use crate::model::{Board, Candidate, MainHealth, PendingMerge, PullRequest, State};
+use crate::model::{Board, Candidate, MainHealth, PendingMerge, PullRequest, Reviewer, State};
+use crate::pause::PauseSwitch;
 use crate::process::{self, Failed};
+use crate::receipt::{Binding, Receipts};
 
 const FACTORY_DEFAULT: &str = "http://127.0.0.1:4111";
+const LEGACY_OPT_IN: &str = "SCARLETT_VELVET_LEGACY_TARGET";
 const REPOSITORY: &str = "lprior-repo/velvet-ballistics";
 const PROJECTS: [&str; 2] = [
     "25f2524e-439f-4a78-b524-c13801228534",
@@ -46,6 +49,9 @@ pub struct Worker {
     state_file: PathBuf,
     targets: Vec<Target>,
     configured: bool,
+    pause: PauseSwitch,
+    /// Present when any target sets `requireSignedReceipt`.
+    receipts: Option<Receipts>,
 }
 
 struct Target {
@@ -55,6 +61,8 @@ struct Target {
     project_name: String,
     owner_id: String,
     base: String,
+    require_reviewer_identity: bool,
+    require_signed_receipt: bool,
     coordination: PathBuf,
     workspace: PathBuf,
     scratch: PathBuf,
@@ -86,6 +94,8 @@ impl Target {
             project_name: lane.project_name.clone(),
             owner_id: lane.owner_id.clone(),
             base: publication.base.clone(),
+            require_reviewer_identity: publication.require_reviewer_identity,
+            require_signed_receipt: publication.require_signed_receipt,
             coordination: lane.checkout.clone(),
             workspace: workspace.clone(),
             scratch: workspace.join("target/t"),
@@ -137,8 +147,31 @@ impl TargetLock {
 enum MergeOutcome {
     Merged,
     Moved(String),
+    /// Nothing was published or recorded; the next pass starts over.
+    Held(String),
+    /// Every bounded attempt on this base failed to publish.
+    Exhausted { main: String },
     Conflict(String),
     GateFailed { reason: String, main: String },
+}
+
+/// Why an approval may not merge, judged only by who recorded it.
+fn identity_refusal(reviewer: Reviewer, required: bool) -> Option<&'static str> {
+    match reviewer {
+        Reviewer::Author => Some("refused, the approval was recorded by a session that worked on the change"),
+        Reviewer::Unknown if required => {
+            Some("deferred, the approval does not identify an independent reviewer and requireReviewerIdentity is set")
+        }
+        Reviewer::Unknown | Reviewer::Independent => None,
+    }
+}
+
+fn warn_unidentified(key: &str, reviewer: Reviewer) {
+    if reviewer == Reviewer::Unknown {
+        log(format_args!(
+            "{key}: warning, the approval does not identify an independent reviewer; merging anyway because requireReviewerIdentity is not set"
+        ));
+    }
 }
 
 impl Worker {
@@ -147,6 +180,20 @@ impl Worker {
         let workspace = home.join("src/isoloated/vb-automerge");
         let fleet = FleetConfig::from_env().await?;
         let configured = fleet.is_some();
+        if !configured && env::var_os(LEGACY_OPT_IN).is_none_or(|value| value != "1") {
+            return Err(anyhow!(
+                "no merge target is configured. Set SCARLETT_FLEET_CONFIG to a fleet config with a publication target, or set {LEGACY_OPT_IN}=1 to merge approved pull requests of {REPOSITORY} into main"
+            ));
+        }
+        let receipts = match &fleet {
+            Some(config) if config.lanes().iter().filter_map(|lane| lane.publication.as_ref()).any(|publication| publication.require_signed_receipt) => {
+                let builder_roots: Vec<_> = config.lanes().iter()
+                    .flat_map(|lane| [lane.checkout.as_path(), lane.workspace_root.as_path()])
+                    .collect();
+                Some(Receipts::from_env(&builder_roots)?)
+            }
+            _ => None,
+        };
         let targets = match fleet {
             Some(config) => config
                 .lanes()
@@ -173,6 +220,8 @@ impl Worker {
             state_file: home.join(".local/state/scarlett/velvet-merge.json"),
             targets,
             configured,
+            pause: PauseSwitch::from_env()?,
+            receipts,
         })
     }
 
@@ -233,7 +282,7 @@ impl Worker {
         process::run("gh", args, cwd, &self.scratch, COMMAND_TIMEOUT).await
     }
 
-    async fn ensure_target_repo(&self, target: &Target) -> Result<()> {
+    async fn ensure_target_repo(&self, target: &Target, interrupted: bool) -> Result<()> {
         let checkout = fs::canonicalize(&target.coordination).await.context("resolve configured checkout")?;
         fs::create_dir_all(&target.scratch).await.context("create target scratch directory")?;
         let git_root = self.git_target(target, &target.coordination, &["rev-parse", "--show-toplevel"]).await?;
@@ -263,6 +312,11 @@ impl Worker {
         )?;
         if Path::new(&git_root) != target.workspace || Path::new(&jj_root) != target.workspace {
             return Err(root_mismatch(&git_root, &jj_root, &target.workspace));
+        }
+        if interrupted {
+            // Only this worker writes here, and it holds the target lock. A merge
+            // or gate cut short by a crash leaves edits that nobody will finish.
+            self.git_target(target, &target.workspace, &["reset", "--hard"]).await?;
         }
         let status = self.git_target(
             target,
@@ -336,6 +390,9 @@ impl Worker {
         if head != sha {
             return Ok(MergeOutcome::Moved(format!("head moved to {} before merging", short_sha(&head))));
         }
+        if let Some(reason) = self.receipt_refusal(target, sha, branch).await? {
+            return Ok(MergeOutcome::Held(reason));
+        }
         let main = self.checkout_base(target).await?;
         let base_sha = main.clone();
         let attempts = state
@@ -349,7 +406,7 @@ impl Worker {
             })
             .map_or(0, |pending| pending.attempts);
         if attempts >= MAX_RECOVERY_ATTEMPTS {
-            return Ok(MergeOutcome::Moved("bounded recovery exhausted".to_owned()));
+            return Ok(MergeOutcome::Exhausted { main });
         }
         state.pending = Some(PendingMerge {
             number: number.to_owned(),
@@ -379,6 +436,12 @@ impl Worker {
             return Ok(MergeOutcome::Conflict(reason));
         }
         let tested_merge = self.git_target(target, &target.workspace, &["rev-parse", "--verify", "HEAD^{commit}"]).await?.to_lowercase();
+        if tested_merge == main {
+            // GitHub can report a pull request as open after its head landed.
+            state.pending = None;
+            state.save(&target.state_file).await?;
+            return Ok(MergeOutcome::Held(format!("skipped, {} already contains this head", target.base)));
+        }
         if let Err(error) = self.gate_target(target).await {
             let reason = format!("fails `moon ci` merged onto {}:\n{}", target.base, error.report_tail());
             state.pending = None;
@@ -401,6 +464,7 @@ impl Worker {
         let candidate = Candidate {
             number: number.parse().context("invalid pull request number")?,
             head: sha.to_owned(),
+            reviewer: Reviewer::Unknown,
         };
         let pr_text = match self.gh_target(target, &target.coordination, &["pr", "view", number, "-R", &target.repository, "--json", "state,headRefOid,headRefName,baseRefName"]).await {
             Ok(text) => text,
@@ -426,7 +490,11 @@ impl Worker {
                 return Err(error).context("revalidate review approval after gate");
             }
         };
-        if !refreshed.iter().any(|approved| approved.number == candidate.number && approved.head == sha) {
+        if !refreshed.iter().any(|approved| {
+            approved.number == candidate.number
+                && approved.head == sha
+                && identity_refusal(approved.reviewer, target.require_reviewer_identity).is_none()
+        }) {
             if let Some(pending) = state.pending.as_mut() {
                 pending.stale = true;
             }
@@ -444,10 +512,20 @@ impl Worker {
         if !self.merge_parents_match(target, &tested_merge, &main, sha).await? {
             return Err(anyhow!("staged merge does not have the exact tested base and approved head as ordered parents"));
         }
+        if let Some(reason) = self.receipt_refusal(target, sha, branch).await? {
+            state.pending = None;
+            state.save(&target.state_file).await?;
+            return Ok(MergeOutcome::Held(reason));
+        }
         if let Some(pending) = state.pending.as_mut() {
             pending.merge_sha = tested_merge.clone();
         }
         state.save(&target.state_file).await?;
+        if self.pause.engaged() {
+            state.pending = None;
+            state.save(&target.state_file).await?;
+            return Ok(MergeOutcome::Held("held, merging was paused before the push".to_owned()));
+        }
         let destination = format!("refs/heads/{}", target.base);
         let lease = format!("--force-with-lease={destination}:{main}");
         match self.git_target(target, &target.workspace, &["push", "origin", &lease, &format!("{tested_merge}:{destination}")]).await {
@@ -459,9 +537,10 @@ impl Worker {
                 Ok(MergeOutcome::Merged)
             }
             Err(error) => {
-                let remote = self.git_target(target, &target.workspace, &["ls-remote", "origin", &format!("refs/heads/{}", target.base)]).await?;
-                if remote.split_whitespace().next().is_some_and(|sha| sha.eq_ignore_ascii_case(&tested_merge)) {
-                    let pending = state.pending.clone().context("accepted push has no pending merge")?;
+                // The push can fail after the remote accepted it. Unless it
+                // landed, the saved merge SHA stays for the next pass to settle.
+                let pending = state.pending.clone().context("failed push has no pending merge")?;
+                if self.has_landed(target, &pending).await? {
                     self.record_verified(target, state, &pending).await?;
                     state.pending = None;
                     state.save(&target.state_file).await?;
@@ -471,6 +550,43 @@ impl Worker {
                 }
             }
         }
+    }
+
+    /// Why the head may not merge under `requireSignedReceipt`. The head must
+    /// already be fetched into the target workspace.
+    async fn receipt_refusal(&self, target: &Target, head: &str, branch: &str) -> Result<Option<String>> {
+        if !target.require_signed_receipt {
+            return Ok(None);
+        }
+        let receipts = self.receipts.as_ref().context("signed receipts are required but no verifier is configured")?;
+        let tree = self.git_target(target, &target.workspace, &["rev-parse", "--verify", &format!("{head}^{{tree}}")]).await?;
+        let origin = self.git_target(target, &target.workspace, &["remote", "get-url", "origin"]).await?;
+        let binding = Binding { tree: &tree, branch, target: &target.repository, origin: &origin };
+        let base = match receipts.verified_base(&binding) {
+            Ok(base) => base,
+            Err(reason) => return Ok(Some(format!("deferred, {reason}"))),
+        };
+        // The same tree on unrelated history could merge into something else.
+        if self.git_target(target, &target.workspace, &["merge-base", "--is-ancestor", &base, head]).await.is_err() {
+            return Ok(Some("deferred, the receipt was verified against a base this head does not contain".to_owned()));
+        }
+        Ok(None)
+    }
+
+    /// Re-reads the remote base and looks for exactly the pending merge: the
+    /// tested commit with the tested base and approved head as its parents.
+    async fn has_landed(&self, target: &Target, pending: &PendingMerge) -> Result<bool> {
+        let remote_ref = format!("refs/remotes/scarlett/recovery/{}", pending.base);
+        let source_ref = format!("+refs/heads/{}:{remote_ref}", pending.base);
+        self.git_target(target, &target.workspace, &["fetch", "origin", &source_ref])
+            .await
+            .context("re-read the remote base to settle a pending merge")?;
+        let merges = self.git_target(target, &target.workspace, &["rev-list", "--merges", "--parents", &remote_ref, "--"]).await?;
+        Ok(merges.lines().any(|line| {
+            line.split_whitespace()
+                .map(str::to_lowercase)
+                .eq([&pending.merge_sha, &pending.base_sha, &pending.head].map(|sha| sha.to_lowercase()))
+        }))
     }
 
     async fn ensure_workspace(&self) -> Result<()> {
@@ -530,6 +646,7 @@ impl Worker {
         let candidate = Candidate {
             number: number.parse().context("invalid pull request number")?,
             head: sha.to_owned(),
+            reviewer: Reviewer::Unknown,
         };
         let pr_text = match self.gh(
             &self.coordination,
@@ -542,7 +659,9 @@ impl Worker {
             .context("decode current pull request after gate")?;
         let approved = self.approved_cards(&PROJECTS.iter().map(|project| (*project).to_owned()).collect::<Vec<_>>()).await?;
         if current_main != main || current_head != sha || !pr.is_current(&candidate, "main")
-            || !approved.iter().any(|item| item.number == candidate.number && item.head == sha)
+            || !approved.iter().any(|item| {
+                item.number == candidate.number && item.head == sha && identity_refusal(item.reviewer, false).is_none()
+            })
         {
             return Ok(MergeOutcome::Moved("approval or base changed while checks ran".to_owned()));
         }
@@ -555,6 +674,9 @@ impl Worker {
             && fields.next().is_none();
         if !parent_match {
             return Err(anyhow!("staged merge does not have the exact tested base and approved head as ordered parents"));
+        }
+        if self.pause.engaged() {
+            return Ok(MergeOutcome::Held("held, merging was paused before the push".to_owned()));
         }
         let lease = format!("--force-with-lease=refs/heads/main:{main}");
         self.git(&self.workspace, &["push", "origin", &lease, &format!("{tested_merge}:refs/heads/main")]).await?;
@@ -593,6 +715,10 @@ impl Worker {
         sha: &str,
         reason: &str,
     ) -> Result<()> {
+        if self.pause.engaged() {
+            log(format_args!("{key}: held, merging was paused before the verdict was written"));
+            return Ok(());
+        }
         let summary = reason.split_once('\n').map_or(reason, |(line, _)| line);
         state.refused.insert(key.clone(), summary.to_owned());
         state.save(&self.state_file).await?;
@@ -616,62 +742,38 @@ impl Worker {
             None => return Ok(()),
         };
         let mut state = State::load(&target.state_file).await?;
-        if state.pending.as_ref().is_some_and(|pending| !pending.stale && !pending.merge_sha.is_empty()) {
-            self.ensure_target_repo(target).await?;
-        }
-        if let Some(pending) = state.pending.clone() {
-            if pending.stale {
+        if let Some(pending) = state.pending.clone().filter(|pending| !pending.merge_sha.is_empty()) {
+            self.ensure_target_repo(target, true).await?;
+            if self.has_landed(target, &pending).await? {
+                self.record_verified(target, &mut state, &pending).await?;
+                state.pending = None;
+                state.save(&target.state_file).await?;
+                log(format_args!("{}: recovered verified merge", pending.merge_sha));
                 return Ok(());
             }
-            if pending.attempts > MAX_RECOVERY_ATTEMPTS {
-                return Err(anyhow!("pending merge recovery exceeded its bounded attempts"));
+            // The push never landed. Drop the merge and evaluate the approval
+            // again; the entry stays only to keep the attempts bounded. Should the
+            // lost push still arrive, the lease on the base rejects a second merge.
+            log(format_args!("{}: pending merge is not on the remote {}; starting over", pending.merge_sha, pending.base));
+            if let Some(pending) = state.pending.as_mut() {
+                pending.merge_sha.clear();
+                pending.stale = false;
             }
-            if !pending.merge_sha.is_empty() {
-                let remote_ref = format!("refs/remotes/scarlett/recovery/{}", pending.base);
-                let source_ref = format!("+refs/heads/{}:{remote_ref}", pending.base);
-                if self.git_target(target, &target.workspace, &["fetch", "origin", &source_ref]).await.is_ok() {
-                    let tip = self.git_target(target, &target.workspace, &["rev-parse", "--verify", &format!("{remote_ref}^{{commit}}")]).await?.to_lowercase();
-                    if self.git_target(target, &target.workspace, &["merge-base", "--is-ancestor", &pending.merge_sha, &tip]).await.is_ok()
-                        && self.merge_parents_match(target, &pending.merge_sha, &pending.base_sha, &pending.head).await?
-                    {
-                        self.record_verified(target, &mut state, &pending).await?;
-                        state.pending = None;
-                        state.save(&target.state_file).await?;
-                        log(format_args!("{}: recovered verified merge", pending.merge_sha));
-                        return Ok(());
-                    }
-                }
-            }
-            if !pending.merge_sha.is_empty() {
-                return Err(anyhow!("pending publication is not present on the remote base"));
-            }
-            if pending.attempts >= MAX_RECOVERY_ATTEMPTS {
-                return Err(anyhow!("pending merge recovery attempts exhausted"));
-            }
+            state.save(&target.state_file).await?;
         }
         self.validate_project(target, &target.project_name).await?;
         let approved = self.approved_cards(std::slice::from_ref(&target.project_id)).await?;
         if approved.is_empty() {
             return Ok(());
         }
-        self.ensure_target_repo(target).await?;
+        self.ensure_target_repo(target, state.pending.is_some()).await?;
         let remote_ref = format!("refs/heads/{}", target.base);
         let remote_refs = self.git_target(target, &target.workspace, &["ls-remote", "origin", &remote_ref]).await?;
         let live_base = remote_refs.split_whitespace().next().map_or_else(String::new, str::to_lowercase);
         for candidate in approved {
             let number = candidate.number.to_string();
-            if state.pending.as_ref().is_some_and(|pending| {
-                pending.merge_sha.is_empty()
-                    && pending.number == number
-                    && pending.base == target.base
-                    && !pending.head.eq_ignore_ascii_case(&candidate.head)
-            }) {
-                if let Some(pending) = state.pending.as_mut() {
-                    pending.stale = true;
-                }
-                state.save(&target.state_file).await?;
-                log(format_args!("{}#{number}: pending approval became stale; waiting for operator review", target.repository));
-                continue;
+            if self.pause.engaged() {
+                return Ok(());
             }
             let key = format!("{}#{number}@{}", target.repository, candidate.head);
             if state.refused.get(&key).is_some_and(|reason| !reason.is_empty())
@@ -684,7 +786,16 @@ impl Worker {
             if !pr.is_current(&candidate, &target.base) {
                 continue;
             }
+            if let Some(reason) = identity_refusal(candidate.reviewer, target.require_reviewer_identity) {
+                log(format_args!("{key}: {reason}"));
+                continue;
+            }
+            warn_unidentified(&key, candidate.reviewer);
             let outcome = self.merge_one_target(target, &number, &candidate.head, &pr.head_ref_name, &mut state).await?;
+            if let MergeOutcome::Held(reason) = outcome {
+                log(format_args!("{key}: {reason}"));
+                continue;
+            }
             self.handle_target_outcome(target, &mut state, key, &number, &candidate.head, outcome).await?;
             return Ok(());
         }
@@ -734,8 +845,22 @@ impl Worker {
     ) -> Result<()> {
         match outcome {
             MergeOutcome::Moved(reason) => log(format_args!("{key}: {reason}; waits for its review")),
+            MergeOutcome::Held(reason) => log(format_args!("{key}: {reason}")),
+            MergeOutcome::Exhausted { main } => {
+                state.pending = None;
+                state.deferred.insert(key.clone(), main);
+                state.save(&target.state_file).await?;
+                log(format_args!(
+                    "{key}: not published after {MAX_RECOVERY_ATTEMPTS} attempts; retried once {} moves",
+                    target.base
+                ));
+            }
             MergeOutcome::Merged => log(format_args!("{key}: merged into {}", target.base)),
             MergeOutcome::Conflict(reason) => {
+                if self.pause.engaged() {
+                    log(format_args!("{key}: held, merging was paused before the verdict was written"));
+                    return Ok(());
+                }
                 state.refused.insert(key.clone(), reason.clone());
                 state.save(&target.state_file).await?;
                 let body = format!("Approved head {} was not merged: {}", short_sha(sha), reason);
@@ -775,14 +900,23 @@ impl Worker {
                 }
             }
             MergeOutcome::Moved(reason) => log(format_args!("{key}: {reason}; waits for its review")),
+            MergeOutcome::Held(reason) => log(format_args!("{key}: {reason}")),
+            // Only configured targets count their attempts.
+            MergeOutcome::Exhausted { main } => log(format_args!("{key}: not published on main {}", short_sha(&main))),
             MergeOutcome::Merged => log(format_args!("{key}: merged into main")),
         }
         Ok(())
     }
 
     pub async fn pass(&self, state: &mut State) -> Result<()> {
+        if self.pause.engaged() {
+            return Ok(());
+        }
         if self.configured {
             for target in &self.targets {
+                if self.pause.engaged() {
+                    return Ok(());
+                }
                 self.configured_pass(target).await?;
             }
             return Ok(());
@@ -833,6 +967,11 @@ impl Worker {
             if !pr.is_current(&candidate, "main") {
                 continue;
             }
+            if let Some(reason) = identity_refusal(candidate.reviewer, false) {
+                log(format_args!("{key}: {reason}"));
+                continue;
+            }
+            warn_unidentified(&key, candidate.reviewer);
             self.ensure_workspace().await?;
             log(format_args!(
                 "{key}: approved, merging onto main and running moon ci"
@@ -945,6 +1084,8 @@ mod error_recording_tests {
             state_file: PathBuf::new(),
             targets: Vec::new(),
             configured: false,
+            pause: Default::default(),
+            receipts: None,
         };
         let error =
             worker.approved_cards(&["project".to_owned()]).await.err().ok_or_else(|| {

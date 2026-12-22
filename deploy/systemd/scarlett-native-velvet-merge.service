@@ -14,6 +14,8 @@ UMask=0077
 ExecStart=%h/.local/lib/scarlett-native/current/scarlett-velvet-merge merge
 Restart=on-failure
 RestartSec=60
+# 78: the configuration is missing or invalid; restarting cannot fix it.
+RestartPreventExitStatus=78
 TimeoutStopSec=30
 
 [Install]

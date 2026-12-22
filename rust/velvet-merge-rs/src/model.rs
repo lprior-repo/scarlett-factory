@@ -20,6 +20,9 @@ pub struct Board {
 pub struct Card {
     stages: Vec<String>,
     metadata: Option<Review>,
+    /// Sessions the Factory started on this card, by board role.
+    #[serde(default)]
+    sessions: Value,
 }
 
 #[derive(Deserialize)]
@@ -30,11 +33,58 @@ struct Review {
     review_verdict: Option<String>,
     reviewed_head_sha: Option<String>,
     reviewed_pull_request_number: Option<f64>,
+    /// Who recorded the verdict. Kept loose so that one malformed card reads as
+    /// "no identity" instead of failing the whole board.
+    #[serde(default)]
+    reviewer_session_id: Value,
+    #[serde(default)]
+    reviewer_thread_id: Value,
 }
 
 pub struct Candidate {
     pub number: f64,
     pub head: String,
+    pub reviewer: Reviewer,
+}
+
+/// How the recorded reviewer relates to the sessions that worked on the card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reviewer {
+    Independent,
+    Author,
+    /// The verdict names no reviewer, or the card names no author.
+    Unknown,
+}
+
+const REVIEW_ROLE: &str = "review";
+
+fn identities<'a>(values: impl IntoIterator<Item = Option<&'a Value>>) -> Vec<&'a str> {
+    values
+        .into_iter()
+        .filter_map(|value| value?.as_str().map(str::trim))
+        .filter(|value| !value.is_empty())
+        .collect()
+}
+
+/// Every session outside the review role counts as an author: a reviewer that
+/// also planned or built the change is not independent of it.
+fn classify_reviewer(session: &Value, thread: &Value, sessions: &Value) -> Reviewer {
+    let reviewer = identities([Some(session), Some(thread)]);
+    let authors = identities(
+        sessions
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(role, _)| role.as_str() != REVIEW_ROLE)
+            .flat_map(|(_, session)| [session.get("sessionId"), session.get("threadId")]),
+    );
+    if reviewer.is_empty() || authors.is_empty() {
+        Reviewer::Unknown
+    } else if reviewer.iter().any(|id| authors.iter().any(|author| author.eq_ignore_ascii_case(id))) {
+        Reviewer::Author
+    } else {
+        Reviewer::Independent
+    }
 }
 
 impl Card {
@@ -48,6 +98,11 @@ impl Card {
         ) else {
             return Ok(None);
         };
+        let reviewer = classify_reviewer(
+            &review.reviewer_session_id,
+            &review.reviewer_thread_id,
+            &self.sessions,
+        );
         let approved = approves_current_head(
             review.review_verdict,
             Some(number),
@@ -60,6 +115,7 @@ impl Card {
         Ok(approved.then(|| Candidate {
             number,
             head: head.to_lowercase(),
+            reviewer,
         }))
     }
 }
