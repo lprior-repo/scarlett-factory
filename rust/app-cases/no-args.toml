@@ -1,4 +1,0 @@
-bin.name = "scarlett"
-args = []
-status.code = 0
-fs.sandbox = true
