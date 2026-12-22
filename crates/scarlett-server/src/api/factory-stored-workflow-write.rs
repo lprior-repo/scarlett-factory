@@ -88,9 +88,8 @@ async fn prepare(
         Some(Value::Array(values)) => values.as_slice(),
         Some(_) => return Err(err(StatusCode::BAD_REQUEST, "Invalid request body")),
     };
-    if strict_structure
-        && (!definition_valid(config, true)
-            || dependencies.iter().any(|definition| !definition_valid(definition, false)))
+    if !definition_valid(config, true)
+        || dependencies.iter().any(|definition| !definition_valid(definition, false))
     {
         return Err(err(StatusCode::BAD_REQUEST, "Invalid request body"));
     }
@@ -108,15 +107,7 @@ async fn prepare(
             return Err(err(StatusCode::BAD_REQUEST, "Invalid request body"));
         }
         if graph.is_empty() {
-            if strict_structure {
-                return Err(err(StatusCode::BAD_REQUEST, "Invalid request body"));
-            }
-            return Err(err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!(
-                    "Dynamic workflow \"{id}\" failed validation with 1 issue(s):\n- [empty-graph] graph: Workflow graph must contain at least one step."
-                ),
-            ));
+            return Err(err(StatusCode::BAD_REQUEST, "Invalid request body"));
         }
         if strict_structure
             && !scarlett_core::contracts::workflow_structure::validate_workflow_structure(id, graph)
