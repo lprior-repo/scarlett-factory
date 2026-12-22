@@ -21,6 +21,14 @@ pub(super) async fn compare_experiments(
         Ok(parsed) => parsed,
         Err(response) => return response,
     };
+    let allowed = if body.get("experimentIds").is_some() {
+        &["experimentIds", "baselineId"][..]
+    } else {
+        &["experimentIdA", "experimentIdB"][..]
+    };
+    if let Some(response) = reject_unknown_fields(&body, allowed, &headers) {
+        return response;
+    }
     let (submitted_ids, submitted_baseline) =
         if let Some(ids) = body.get("experimentIds").and_then(Value::as_array) {
             if ids.len() > 10 {
@@ -453,6 +461,11 @@ pub(super) async fn cluster_failures(request: Request) -> Response {
         }
     };
     let mut issues = Vec::new();
+    if let Some(object) = value.as_object() {
+        for key in object.keys().filter(|key| !["modelId", "items", "availableTags", "prompt"].contains(&key.as_str())) {
+            issues.push(json!({"field":key,"message":"Unrecognized key"}));
+        }
+    }
     if let Some(issue) = validation_issue(&value, "modelId", "string") {
         issues.push(issue);
     }
@@ -464,6 +477,11 @@ pub(super) async fn cluster_failures(request: Request) -> Response {
             if !item.is_object() {
                 issues.push(json!({"field":prefix,"message":format!("Invalid input: expected object, received {}", json_type_name(Some(item)))}));
                 continue;
+            }
+            if let Some(object) = item.as_object() {
+                for key in object.keys().filter(|key| !["id", "input", "output", "error", "scores", "existingTags"].contains(&key.as_str())) {
+                    issues.push(json!({"field":format!("{prefix}.{key}"),"message":"Unrecognized key"}));
+                }
             }
             if let Some(issue) = validation_issue(item, "id", "string") {
                 issues.push(json!({"field":format!("{prefix}.id"),"message":issue["message"]}));

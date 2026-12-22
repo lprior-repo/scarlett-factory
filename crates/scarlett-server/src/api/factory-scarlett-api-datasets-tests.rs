@@ -290,6 +290,11 @@ async fn failed_batch_delete_preserves_current_item_and_history() -> Result<(), 
         StatusCode::NOT_FOUND
     );
     assert_eq!(counts(pool).await?, (3, 3, 3));
+    assert_eq!(
+        request(&router, Method::DELETE, "/batch", json!({"itemIds":["unknown-item"]})).await?,
+        (StatusCode::OK, json!({"success":true,"deletedCount":0}))
+    );
+    assert_eq!(counts(pool).await?, (3, 3, 3));
     Ok(())
 }
 
@@ -315,7 +320,10 @@ async fn dataset_listing_clamps_page_size_and_preserves_invalid_query_errors()
 
     let (status, minimum) = list("perPage=0").await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(minimum["pagination"]["perPage"], 1);
+    assert_eq!(minimum["pagination"]["perPage"], false);
+    assert_eq!(minimum["pagination"]["total"], 1);
+    assert_eq!(minimum["pagination"]["hasMore"], true);
+    assert_eq!(minimum["datasets"], json!([]));
     let (status, maximum) = list("perPage=101").await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(maximum["pagination"]["perPage"], 100);
@@ -646,7 +654,7 @@ async fn purged_item_cannot_be_restored_by_patch() -> Result<(), Box<dyn Error>>
     assert_eq!(
         request(&router, Method::PATCH, &item, restore).await?,
         (
-            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::CONFLICT,
             json!({"error":format!("Purged dataset item cannot be updated: {id}")}),
         )
     );

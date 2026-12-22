@@ -56,6 +56,9 @@ async fn seed_result(
 #[tokio::test]
 async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state() -> TestResult {
     let fx = fixture().await?;
+    crate::units::factory_scarlett_api_datasets::ensure_schema(&fx.pool)
+        .await
+        .map_err(|error| -> Box<dyn std::error::Error> { error })?;
     let router = router_for(&fx).await?;
     seed_dataset(&fx.pool, "dataset-experiments").await?;
     seed_dataset(&fx.pool, "other-dataset-experiments").await?;
@@ -217,7 +220,8 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
     assert_eq!(detail["name"], json!("Delete target"));
     assert_eq!(detail["description"], json!("description for exp-delete"));
     assert_eq!(detail["metadata"], json!({"source":"mounted-route-test"}));
-    assert_eq!(detail["projectId"], json!("project-a"));
+    assert!(detail.get("projectId").is_none());
+    assert!(detail.get("organizationId").is_none());
 
     let (status, review_summary) = send(
         &router,

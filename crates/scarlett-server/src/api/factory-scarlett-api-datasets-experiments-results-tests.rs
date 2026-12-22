@@ -249,7 +249,7 @@ async fn dataset_experiment_result_submit_upsert_review_and_run_contracts()
         )
     );
 
-    // result belonging to another experiment on the same dataset -> update misses -> 500.
+    // result belonging to another experiment on the same dataset -> update misses -> 404.
     seed_result(
         pool,
         "r-other",
@@ -273,8 +273,27 @@ async fn dataset_experiment_result_submit_upsert_review_and_run_contracts()
         )
         .await?,
         (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"Error updating experiment result"})
+            StatusCode::NOT_FOUND,
+            json!({"error":"Experiment result not found: r-other"})
+        )
+    );
+    let other_review: (Option<String>, Option<Value>, Option<String>) = sqlx::query_as(
+        "SELECT status,tags,comment FROM scarlett_experiment_results WHERE id='r-other'",
+    )
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(other_review, (None, None, None));
+    assert_eq!(
+        path_request(
+            &router,
+            Method::PATCH,
+            &format!("/api/datasets/ds/experiments/{e_up}/results/no-such-result"),
+            json!({"comment":"missing"})
+        )
+        .await?,
+        (
+            StatusCode::NOT_FOUND,
+            json!({"error":"Experiment result not found: no-such-result"})
         )
     );
     // cross-dataset result patch rejected at the experiment lookup.
@@ -582,6 +601,11 @@ async fn dataset_experiment_results_list_echoes_persisted_target_type() -> Resul
         Some(0),
     )
     .await?;
+    sqlx::query(
+        "UPDATE scarlett_experiment_results SET \"organizationId\"='org-private',\"projectId\"='project-private' WHERE id='r-wf'",
+    )
+    .execute(pool)
+    .await?;
     let (status, wf) = path_request(
         &router,
         Method::GET,
@@ -594,6 +618,8 @@ async fn dataset_experiment_results_list_echoes_persisted_target_type() -> Resul
     assert_eq!(wf["results"][0]["id"], json!("r-wf"));
     assert_eq!(wf["results"][0]["experimentId"], json!("e-wf"));
     assert_eq!(wf["results"][0]["targetType"], json!("workflow"));
+    assert!(wf["results"][0].get("organizationId").is_none());
+    assert!(wf["results"][0].get("projectId").is_none());
     let (_, agent) = path_request(
         &router,
         Method::GET,

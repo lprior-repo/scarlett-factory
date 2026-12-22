@@ -12,7 +12,7 @@ use input::{create_experiment_version, missing_scorer_ids, target_exists};
 use targeted_scoring::ScoringRuntime;
 
 const SETTLED_RESULT_ECHO_ROW_LIMIT: i64 = 512;
-const EXPERIMENT_JSON_PROJECTION: &str = "(to_jsonb(e)-'createdAtZ'-'updatedAtZ'-'startedAtZ'-'completedAtZ'-'description'-'metadata'-'name') || CASE WHEN e.name IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('name',e.name) END || CASE WHEN e.description IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('description',e.description) END || CASE WHEN e.metadata IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('metadata',e.metadata) END";
+const EXPERIMENT_JSON_PROJECTION: &str = "jsonb_build_object('id',e.id,'datasetId',e.\"datasetId\",'datasetVersion',e.\"datasetVersion\",'agentVersion',e.\"agentVersion\",'targetType',e.\"targetType\",'targetId',e.\"targetId\",'scorerIds',e.\"scorerIds\",'scorerVersions',e.\"scorerVersions\",'provenance',e.provenance,'runnerAttestation',e.\"runnerAttestation\",'experimentSetId',e.\"experimentSetId\",'comparisonId',e.\"comparisonId\",'variantId',e.\"variantId\",'trialIndex',e.\"trialIndex\",'status',e.status,'totalItems',e.\"totalItems\",'succeededCount',e.\"succeededCount\",'failedCount',e.\"failedCount\",'skippedCount',e.\"skippedCount\",'startedAt',e.\"startedAt\",'completedAt',e.\"completedAt\",'createdAt',e.\"createdAt\",'updatedAt',e.\"updatedAt\") || CASE WHEN e.name IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('name',e.name) END || CASE WHEN e.description IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('description',e.description) END || CASE WHEN e.metadata IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('metadata',e.metadata) END";
 
 async fn explicit_id_result_echo(
     pool: &PgPool,
@@ -732,43 +732,79 @@ pub(super) async fn list_experiments(
             headers,
         );
     }
-    let page = query_value(query, "page")
-        .and_then(|value| value.parse::<i64>().ok())
-        .map_or(0, |value| value)
-        .max(0);
-    let per_page = query_value(query, "perPage")
-        .and_then(|value| value.parse::<i64>().ok())
-        .map_or(default_per_page, |value| value)
-        .max(1);
+    let parse_nonnegative = |key: &str, default: Option<i64>| -> Result<Option<i64>, Response> {
+        let Some(value) = query_value(query, key) else {
+            return Ok(default);
+        };
+        match value.parse::<i64>() {
+            Ok(number) if (0..=9_007_199_254_740_991).contains(&number) => Ok(Some(number)),
+            _ => Err(native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid query parameters","issues":[{"field":key,"message":"Invalid input: expected nonnegative safe integer"}]}),
+                headers,
+            )),
+        }
+    };
+    let page = match parse_nonnegative("page", Some(0)) {
+        Ok(Some(page)) => page,
+        Ok(None) => unreachable!(),
+        Err(response) => return response,
+    };
+    let per_page = match parse_nonnegative("perPage", Some(default_per_page)) {
+        Ok(Some(per_page)) => per_page,
+        Ok(None) => unreachable!(),
+        Err(response) => return response,
+    };
+    let trial_index = match parse_nonnegative("trialIndex", None) {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let target_type = query_value(query, "targetType");
+    if target_type.as_deref().is_some_and(|value| !["agent", "workflow", "scorer", "processor"].contains(&value)) {
+        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"targetType","message":"Invalid option"}]}), headers);
+    }
+    let raw_order_field = query_value(query, "orderBy[field]");
+    let raw_order_direction = query_value(query, "orderBy[direction]");
+    if raw_order_field.is_some() != raw_order_direction.is_some() {
+        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"orderBy","message":"Invalid input"}]}), headers);
+    }
+    let order_field = raw_order_field.unwrap_or_else(|| "createdAt".to_owned());
+    let order_direction = raw_order_direction.unwrap_or_else(|| "DESC".to_owned());
+    let sort_column = match order_field.as_str() {
+        "createdAt" => "e.\"createdAt\"",
+        "status" => "e.status",
+        _ => return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.field","message":"Invalid option"}]}), headers),
+    };
+    if !["ASC", "DESC"].contains(&order_direction.as_str()) {
+        return native_json(StatusCode::BAD_REQUEST, json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.direction","message":"Invalid option"}]}), headers);
+    }
     let offset = page.saturating_mul(per_page);
+    let empty_page = per_page == 0;
+    let experiment_set_id = query_value(query, "experimentSetId");
+    let comparison_id = query_value(query, "comparisonId");
+    let variant_id = query_value(query, "variantId");
+    let target_id = query_value(query, "targetId");
     let projection = EXPERIMENT_JSON_PROJECTION;
-    let sql = if dataset_id.is_some() {
-        format!(
-            "SELECT COALESCE(jsonb_agg(({projection}) ORDER BY e.\"createdAt\" DESC,e.id ASC),'[]'::jsonb),(SELECT count(*) FROM scarlett_experiments WHERE \"datasetId\"=$1) FROM (SELECT * FROM scarlett_experiments WHERE \"datasetId\"=$1 ORDER BY \"createdAt\" DESC,id ASC LIMIT $2 OFFSET $3) e"
-        )
-    } else {
-        format!(
-            "SELECT COALESCE(jsonb_agg(({projection}) ORDER BY e.\"createdAt\" DESC,e.id ASC),'[]'::jsonb),(SELECT count(*) FROM scarlett_experiments) FROM (SELECT * FROM scarlett_experiments ORDER BY \"createdAt\" DESC,id ASC LIMIT $1 OFFSET $2) e"
-        )
-    };
-    let result = if let Some(dataset_id) = dataset_id {
-        sqlx::query_as::<_, (Value, i64)>(&sql)
-            .bind(dataset_id)
-            .bind(per_page)
-            .bind(offset)
-            .fetch_one(pool)
-            .await
-    } else {
-        sqlx::query_as::<_, (Value, i64)>(&sql)
-            .bind(per_page)
-            .bind(offset)
-            .fetch_one(pool)
-            .await
-    };
+    let order = format!("{sort_column} {order_direction},e.id ASC");
+    let sql = format!(
+        "WITH filtered AS (SELECT * FROM scarlett_experiments e WHERE ($1::text IS NULL OR e.\"datasetId\"=$1) AND ($2::text IS NULL OR e.\"experimentSetId\"=$2) AND ($3::text IS NULL OR e.\"comparisonId\"=$3) AND ($4::text IS NULL OR e.\"variantId\"=$4) AND ($5::bigint IS NULL OR e.\"trialIndex\"=$5) AND ($6::text IS NULL OR e.\"targetType\"=$6) AND ($7::text IS NULL OR e.\"targetId\"=$7)) SELECT COALESCE((SELECT jsonb_agg(({projection}) ORDER BY {order}) FROM (SELECT * FROM filtered e ORDER BY {order} LIMIT $8 OFFSET $9) e),'[]'::jsonb),(SELECT count(*) FROM filtered)"
+    );
+    let result = sqlx::query_as::<_, (Value, i64)>(&sql)
+        .bind(dataset_id)
+        .bind(experiment_set_id)
+        .bind(comparison_id)
+        .bind(variant_id)
+        .bind(trial_index)
+        .bind(target_type)
+        .bind(target_id)
+        .bind(per_page)
+        .bind(offset)
+        .fetch_one(pool)
+        .await;
     match result {
         Ok((experiments, total)) => native_json(
             StatusCode::OK,
-            json!({"experiments":experiments,"pagination":{"total":total,"page":page,"perPage":per_page,"hasMore":offset.saturating_add(per_page)<total}}),
+            json!({"experiments":experiments,"pagination":{"total":total,"page":page,"perPage":if empty_page { Value::Bool(false) } else { json!(per_page) },"hasMore":if empty_page { total>0 } else { offset.saturating_add(per_page)<total}}}),
             headers,
         ),
         Err(_) => native_json(
@@ -1121,7 +1157,7 @@ async fn upsert_result(
                 0,$3::bigint::integer,$10,$11,$12,now(),now()
             WHERE NOT EXISTS(SELECT 1 FROM existing) RETURNING *
         )
-        SELECT (to_jsonb(r)-'startedAtZ'-'completedAtZ'-'createdAtZ'-'attempt')
+        SELECT (to_jsonb(r)-'startedAtZ'-'completedAtZ'-'createdAtZ'-'attempt'-'organizationId'-'projectId')
             || jsonb_build_object('attempt',COALESCE(r.attempt,0),'targetType',NULL::text)
         FROM (SELECT * FROM updated UNION ALL SELECT * FROM inserted) r"#,
     )
@@ -1202,11 +1238,19 @@ pub(super) async fn update_experiment_result(
     experiment_id: &str,
     result_id: &str,
 ) -> Response {
+    let auth = match resolve_request_auth(&request) {
+        Ok(auth) => auth,
+        Err(_) => return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), request.headers()),
+    };
     match sqlx::query_scalar::<_, i32>(
-        "SELECT 1 FROM scarlett_experiments WHERE id=$1 AND \"datasetId\"=$2",
+        "SELECT 1 FROM scarlett_experiments e JOIN scarlett_datasets d ON d.id=e.\"datasetId\"
+         WHERE e.id=$1 AND e.\"datasetId\"=$2
+         AND (e.\"organizationId\" IS NULL OR e.\"organizationId\"=$3)
+         AND (d.\"organizationId\" IS NULL OR d.\"organizationId\"=$3)",
     )
     .bind(experiment_id)
     .bind(dataset_id)
+    .bind(&auth.org_id)
     .fetch_optional(pool)
     .await
     {
@@ -1249,16 +1293,22 @@ pub(super) async fn update_experiment_result(
             &headers,
         );
     }
-    let result =
-        result_review::persist_result_review(pool, dataset_id, experiment_id, result_id, &patch)
-            .await;
+    let result = result_review::persist_result_review(
+        pool,
+        dataset_id,
+        experiment_id,
+        result_id,
+        &auth.org_id,
+        &patch,
+    )
+    .await;
     match result {
         Ok(result_review::ReviewMutation::Updated(result)) => {
             native_json(StatusCode::OK, result, &headers)
         }
         Ok(result_review::ReviewMutation::Missing) => native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error":"Error updating experiment result"}),
+            StatusCode::NOT_FOUND,
+            json!({"error":format!("Experiment result not found: {result_id}")}),
             &headers,
         ),
         Ok(result_review::ReviewMutation::Managed) => native_json(
