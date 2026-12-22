@@ -112,24 +112,19 @@ const TEXT_COLUMNS: &[&str] = &[
     "thread_id",
     "resource_id",
     "run_id",
-    r#""ownerId""#,
 ];
-const JSONB_COLUMNS: &[&str] = &["args", "result", "error", "suspend_payload", "metadata"];
+const JSONB_COLUMNS: &[&str] = &["args", "result", "error", "suspend_payload"];
 const PROJECTION: &str = r#"id, status, tool_name, tool_call_id, args, agent_id,
     thread_id, resource_id, run_id, result, error, retry_count, max_retries, timeout_ms,
-    suspend_payload, "ownerId" AS owner_id, metadata,
+    suspend_payload,
     pg_catalog.timestamptz_send("createdAtZ") AS mirror_created_at,
     pg_catalog.timestamptz_send("startedAtZ") AS mirror_started_at,
     pg_catalog.timestamptz_send("completedAtZ") AS mirror_completed_at,
     pg_catalog.timestamptz_send("suspendedAtZ") AS mirror_suspended_at,
-    pg_catalog.timestamptz_send("leaseExpiresAtZ") AS mirror_lease_expires_at,
-    CASE WHEN "expiresAt" IS NOT NULL THEN pg_catalog.timestamptz_send("expiresAtZ") END AS mirror_expires_at,
     CASE WHEN "createdAtZ" IS NULL THEN pg_catalog.timestamp_send("createdAt") END AS legacy_created_at,
     CASE WHEN "startedAtZ" IS NULL THEN pg_catalog.timestamp_send("startedAt") END AS legacy_started_at,
     CASE WHEN "completedAtZ" IS NULL THEN pg_catalog.timestamp_send("completedAt") END AS legacy_completed_at,
-    CASE WHEN "suspendedAtZ" IS NULL THEN pg_catalog.timestamp_send("suspendedAt") END AS legacy_suspended_at,
-    CASE WHEN "leaseExpiresAtZ" IS NULL THEN pg_catalog.timestamp_send("leaseExpiresAt") END AS legacy_lease_expires_at,
-    CASE WHEN "expiresAtZ" IS NULL THEN pg_catalog.timestamp_send("expiresAt") END AS legacy_expires_at"#;
+    CASE WHEN "suspendedAtZ" IS NULL THEN pg_catalog.timestamp_send("suspendedAt") END AS legacy_suspended_at"#;
 
 #[derive(Default)]
 struct Filters {
@@ -386,11 +381,6 @@ struct Task {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[sqlx(json(nullable))]
     suspend_payload: Option<Box<RawValue>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    owner_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[sqlx(json(nullable))]
-    metadata: Option<Box<RawValue>>,
     #[serde(flatten)]
     #[sqlx(skip)]
     dates: TaskDates,
@@ -412,10 +402,6 @@ struct TaskDates {
     completed_at: WireDate,
     #[serde(skip_serializing_if = "Option::is_none")]
     suspended_at: WireDate,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    lease_expires_at: WireDate,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    expires_at: WireDate,
 }
 
 #[derive(sqlx::FromRow)]
@@ -424,14 +410,10 @@ struct StoredDates {
     mirror_started_at: PgTimestamp,
     mirror_completed_at: PgTimestamp,
     mirror_suspended_at: PgTimestamp,
-    mirror_lease_expires_at: PgTimestamp,
-    mirror_expires_at: PgTimestamp,
     legacy_created_at: PgTimestamp,
     legacy_started_at: PgTimestamp,
     legacy_completed_at: PgTimestamp,
     legacy_suspended_at: PgTimestamp,
-    legacy_lease_expires_at: PgTimestamp,
-    legacy_expires_at: PgTimestamp,
 }
 
 fn task_date(mirror: PgTimestamp, legacy: PgTimestamp) -> WireDate {
@@ -531,7 +513,6 @@ impl Task {
             &mut self.result,
             &mut self.error,
             &mut self.suspend_payload,
-            &mut self.metadata,
         ] {
             *field = field.take().map(decode_task_json).transpose()?;
         }
@@ -541,11 +522,6 @@ impl Task {
             started_at: task_date(stored.mirror_started_at, stored.legacy_started_at),
             completed_at: task_date(stored.mirror_completed_at, stored.legacy_completed_at),
             suspended_at: task_date(stored.mirror_suspended_at, stored.legacy_suspended_at),
-            lease_expires_at: task_date(
-                stored.mirror_lease_expires_at,
-                stored.legacy_lease_expires_at,
-            ),
-            expires_at: task_date(stored.mirror_expires_at, stored.legacy_expires_at),
         };
         Ok(())
     }
