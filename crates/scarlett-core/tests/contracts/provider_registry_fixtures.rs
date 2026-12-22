@@ -4,6 +4,9 @@ use sha2::{Digest, Sha256};
 use std::error::Error;
 use std::path::Path;
 
+#[path = "../../../scarlett-runtime/tests/fixture_yaml.rs"]
+mod fixture_yaml;
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 const FIXTURES: &str = concat!(
@@ -11,50 +14,54 @@ const FIXTURES: &str = concat!(
     "/tests/contracts/fixtures/provider_registry"
 );
 
-fn read_fixture(relative: &str) -> Result<String, Box<dyn Error>> {
-    Ok(std::fs::read_to_string(Path::new(FIXTURES).join(relative))?)
-}
-
 fn parse(relative: &str) -> Result<Value, Box<dyn Error>> {
-    Ok(serde_json::from_str(&read_fixture(relative)?)?)
+    fixture_yaml::read(Path::new(FIXTURES).join(relative))
 }
 
-#[test]
-fn registry_json_files_match_original_bytes() -> TestResult {
-    let registry = refresh(
-        &parse("models-dev-api.json")?,
-        &parse("netlify-providers.json")?,
-    )?;
-    assert_eq!(
-        render::registry_json(&registry, true),
-        read_fixture("expected/global-provider-registry.json")?
-    );
-    assert_eq!(
-        render::registry_json(&registry, false),
-        read_fixture("expected/dist-provider-registry.json")?
-    );
+fn assert_json_matches_fixture(actual: &str, fixture: &str) -> TestResult {
+    let actual: Value = serde_json::from_str(actual)?;
+    let expected: Value = parse(fixture)?;
+    assert_eq!(serde_json::to_string(&actual)?, serde_json::to_string(&expected)?);
     Ok(())
 }
 
 #[test]
-fn types_file_matches_original_bytes() -> TestResult {
+fn registry_json_files_match_original_values() -> TestResult {
     let registry = refresh(
-        &parse("models-dev-api.json")?,
-        &parse("netlify-providers.json")?,
+        &parse("models-dev-api.yaml")?,
+        &parse("netlify-providers.yaml")?,
+    )?;
+    assert_json_matches_fixture(
+        &render::registry_json(&registry, true),
+        "expected/global-provider-registry.yaml",
+    )?;
+    assert_json_matches_fixture(
+        &render::registry_json(&registry, false),
+        "expected/dist-provider-registry.yaml",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn types_file_matches_original_digest() -> TestResult {
+    let registry = refresh(
+        &parse("models-dev-api.yaml")?,
+        &parse("netlify-providers.yaml")?,
     )?;
     let digest = Sha256::digest(types::types_content(&registry.models));
     assert_eq!(
         format!("{digest:x}"),
-        read_fixture("expected/provider-types.sha256")?.trim_end()
+        std::fs::read_to_string(Path::new(FIXTURES).join("expected/provider-types.sha256"))?
+            .trim_end()
     );
     Ok(())
 }
 
 #[test]
-fn capability_files_match_original_bytes() -> TestResult {
+fn capability_files_match_original_values() -> TestResult {
     let registry = refresh(
-        &parse("models-dev-api.json")?,
-        &parse("netlify-providers.json")?,
+        &parse("models-dev-api.yaml")?,
+        &parse("netlify-providers.yaml")?,
     )?;
     let files = render::capability_files(&registry.capabilities)
         .into_iter()
@@ -63,11 +70,10 @@ fn capability_files_match_original_bytes() -> TestResult {
     names.sort_unstable();
     assert_eq!(names, ["netlify.json", "zeta.json"]);
     for (name, body) in &files {
-        assert_eq!(
+        assert_json_matches_fixture(
             body,
-            &read_fixture(&format!("expected/capabilities/{name}"))?,
-            "capability file {name}"
-        );
+            &format!("expected/capabilities/{}.yaml", name.trim_end_matches(".json")),
+        )?;
     }
     Ok(())
 }

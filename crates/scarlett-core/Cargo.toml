@@ -22,5 +22,8 @@ url = "2.5"
 saphyr = "=0.0.6"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 
+[dev-dependencies]
+saphyr = "=0.0.6"
+
 [lints]
 workspace = true
