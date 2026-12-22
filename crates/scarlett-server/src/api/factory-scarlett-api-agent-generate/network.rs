@@ -117,10 +117,10 @@ async fn resume(
     storage: ProjectReads,
     auth: RequestAuth,
     parts: Parts,
-    mut state: super::approval::Cursor,
+    state: super::approval::Cursor,
 ) -> Response {
-    let agent_id = std::mem::take(&mut state.agent_id);
-    let input = state.input.take();
+    let agent_id = state.agent_id.clone();
+    let input = state.input.clone();
     run(
         storage,
         auth,
