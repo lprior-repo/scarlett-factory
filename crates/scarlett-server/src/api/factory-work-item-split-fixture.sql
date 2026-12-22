@@ -2,7 +2,7 @@ CREATE TABLE work_items (
     id uuid PRIMARY KEY, org_id text NOT NULL, factory_project_id text NOT NULL, board text,
     title text NOT NULL, external_source jsonb, stages jsonb NOT NULL, stage_history jsonb NOT NULL,
     sessions jsonb NOT NULL, created_by text NOT NULL, revision integer NOT NULL,
-    created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL
+    created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL, metadata jsonb
 );
 CREATE TABLE factory_work_item_split_state (
     id text PRIMARY KEY, legacy_updated_at timestamptz, legacy_id text, completed_at timestamptz NOT NULL

@@ -26,7 +26,12 @@ const CARDS: &str = "SELECT b.id::text, b.work_item_id, b.board, b.stages, w.id 
         s.created_at, s.id LIMIT 1) source ON true \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id::text = ANY($3) \
     ORDER BY b.created_at ASC, b.id ASC";
-const LEGACY_CARDS: &str = "SELECT l.id::text, l.board, l.stages, l.title, l.external_source, l.metadata \
+const LEGACY_CARDS_POSSIBLE: &str = "SELECT to_regclass('work_items') IS NOT NULL AND EXISTS ( \
+    SELECT 1 FROM unnest($1::text[]) missing(id) \
+    WHERE NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id::text = missing.id) \
+    AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id::text = missing.id))";
+const LEGACY_CARDS: &str = "SELECT l.id::text, l.board, l.stages, l.title, \
+    coalesce(l.external_source, 'null'::jsonb) AS external_source, coalesce(l.metadata, 'null'::jsonb) AS metadata \
     FROM work_items l \
     WHERE l.org_id = $1 AND l.factory_project_id = $2 AND l.id::text = ANY($3) \
     AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id = l.id) \
@@ -365,7 +370,8 @@ pub(super) async fn read(
             cards.insert(id, card);
         }
         if missing
-            && sqlx::query_scalar::<_, bool>("SELECT to_regclass('work_items') IS NOT NULL")
+            && sqlx::query_scalar::<_, bool>(LEGACY_CARDS_POSSIBLE)
+                .bind(&ids)
                 .fetch_one(&mut *tx)
                 .await?
         {
