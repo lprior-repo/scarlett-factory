@@ -33,6 +33,12 @@ const RELEASE_BINS: [&str; 3] = [
     "scarlett-velvet-merge",
 ];
 
+/// The independent verifier. Releases made before it shipped have neither file.
+const VERIFIER_BIN: &str = "scarlett-verify";
+const VERIFIER_UNIT: &str = "scarlett-native-verifier.service";
+const VERIFIER_PRIVATE_KEY: &str = "verifier.pk8";
+const VERIFIER_PUBLIC_KEY: &str = "verifier.pub";
+
 const FLEET_CONTROL_MANIFEST: &str = "crates/scarlett-runtime/Cargo.toml";
 const FLEET_CONTROL_BIN: &str = "scarlett-fleet-control";
 
@@ -52,6 +58,8 @@ pub struct Paths {
     pub root: PathBuf,
     pub unit_dir: PathBuf,
     pub native_env: PathBuf,
+    pub verifier_dir: PathBuf,
+    pub state_dir: PathBuf,
 }
 
 impl Paths {
@@ -65,6 +73,8 @@ impl Paths {
             root: home.join(".local").join("lib").join("scarlett-native"),
             unit_dir: home.join(".config").join("systemd").join("user"),
             native_env: home.join(".config").join("scarlett").join("native.env"),
+            verifier_dir: home.join(".config").join("scarlett").join("verifier"),
+            state_dir: home.join(".local").join("state").join("scarlett"),
         })
     }
 }
@@ -143,6 +153,8 @@ pub fn execute(paths: &Paths, action: &Action) -> Result<(), String> {
         root: canonical_root,
         unit_dir: paths.unit_dir.clone(),
         native_env: paths.native_env.clone(),
+        verifier_dir: paths.verifier_dir.clone(),
+        state_dir: paths.state_dir.clone(),
     };
 
     let staged = match action {
@@ -512,6 +524,22 @@ fn release_build_command(
     cargo_target_dir: &Path,
     manifest_rel: &str,
 ) -> Result<Command, String> {
+    let bin = if manifest_rel == BUILD_MANIFESTS[0] {
+        Some("dev")
+    } else if manifest_rel == FLEET_CONTROL_MANIFEST {
+        Some(FLEET_CONTROL_BIN)
+    } else {
+        None
+    };
+    build_command(repo_root, cargo_target_dir, manifest_rel, bin)
+}
+
+fn build_command(
+    repo_root: &Path,
+    cargo_target_dir: &Path,
+    manifest_rel: &str,
+    bin: Option<&str>,
+) -> Result<Command, String> {
     let manifest = repo_root.join(manifest_rel);
     if !manifest.is_file() {
         return Err(format!("Missing manifest {}", manifest.display()));
@@ -523,10 +551,8 @@ fn release_build_command(
         .arg("--release")
         .arg("--manifest-path")
         .arg(manifest);
-    if manifest_rel == BUILD_MANIFESTS[0] {
-        command.arg("--bin").arg("dev");
-    } else if manifest_rel == FLEET_CONTROL_MANIFEST {
-        command.arg("--bin").arg(FLEET_CONTROL_BIN);
+    if let Some(bin) = bin {
+        command.arg("--bin").arg(bin);
     }
     command
         .current_dir(repo_root)
@@ -550,6 +576,19 @@ fn stage_with_fleet_control(paths: &Paths, fleet_control: bool) -> Result<PathBu
                 "cargo build failed for {manifest_rel} with status {status}"
             ));
         }
+    }
+    let status = build_command(
+        &paths.repo_root,
+        &cargo_target_dir,
+        FLEET_CONTROL_MANIFEST,
+        Some(VERIFIER_BIN),
+    )?
+    .status()
+    .map_err(|err| format!("Failed to run cargo build for {VERIFIER_BIN}: {err}"))?;
+    if !status.success() {
+        return Err(format!(
+            "cargo build failed for {VERIFIER_BIN} with status {status}"
+        ));
     }
     if fleet_control {
         let mut command = release_build_command(
@@ -576,12 +615,17 @@ fn stage_with_fleet_control(paths: &Paths, fleet_control: bool) -> Result<PathBu
     for (src_bin, dst_bin) in BIN_MAPPINGS {
         install_file(&release_target.join(src_bin), &release.join(dst_bin), 0o755)?;
     }
+    install_file(
+        &release_target.join(VERIFIER_BIN),
+        &release.join(VERIFIER_BIN),
+        0o755,
+    )?;
     install_optional_fleet_control(&release_target, &release, fleet_control)?;
 
     let release_systemd = release.join("systemd");
     fs::create_dir(&release_systemd)
         .map_err(|err| format!("Failed to create {}: {err}", release_systemd.display()))?;
-    for unit in UNITS {
+    for unit in UNITS.into_iter().chain([VERIFIER_UNIT]) {
         install_file(
             &paths.repo_root.join("deploy").join("systemd").join(unit),
             &release_systemd.join(unit),
@@ -637,7 +681,8 @@ fn validate_release(release: &Path) -> Result<(), String> {
         return Err(String::from("Missing release UI"));
     }
 
-    for unit in UNITS {
+    let verifier = ships_verifier(release)?;
+    for unit in UNITS.into_iter().chain(verifier.then_some(VERIFIER_UNIT)) {
         let path = release.join("systemd").join(unit);
         let ok = fs::symlink_metadata(&path)
             .map(|m| !m.file_type().is_symlink() && m.is_file() && m.len() > 0)
@@ -648,6 +693,113 @@ fn validate_release(release: &Path) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Whether the release carries the verifier. An older release has neither the
+/// binary nor the unit; one without the other is a damaged release.
+fn ships_verifier(release: &Path) -> Result<bool, String> {
+    let binary = fs::symlink_metadata(release.join(VERIFIER_BIN));
+    let unit = fs::symlink_metadata(release.join("systemd").join(VERIFIER_UNIT));
+    let absent = |result: &io::Result<fs::Metadata>| {
+        matches!(result, Err(err) if err.kind() == io::ErrorKind::NotFound)
+    };
+    if absent(&binary) && absent(&unit) {
+        return Ok(false);
+    }
+    match binary {
+        Ok(meta) if meta.is_file() && is_executable(&meta) => Ok(true),
+        _ => Err(format!("Missing executable {VERIFIER_BIN}")),
+    }
+}
+
+fn create_private_dir(path: &Path) -> Result<(), String> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(path)
+        .map_err(|err| format!("Failed to create {}: {err}", path.display()))
+}
+
+/// Creates the directories shared by the server and the verifier. Existing
+/// ones keep their mode, so a separate verifier account can be granted access.
+fn prepare_verifier_state(state_dir: &Path) -> Result<(), String> {
+    for name in [
+        "artifacts",
+        "verification/requests",
+        "verification/receipts",
+        "verification/scratch",
+    ] {
+        create_private_dir(&state_dir.join(name))?;
+    }
+    Ok(())
+}
+
+/// Generates the verifier key pair once. Never replaces or prints a key.
+fn ensure_verifier_key(verifier_bin: &Path, verifier_dir: &Path) -> Result<(), String> {
+    create_private_dir(verifier_dir)?;
+    set_mode(verifier_dir, 0o700)?;
+    let private_key = verifier_dir.join(VERIFIER_PRIVATE_KEY);
+    let public_key = verifier_dir.join(VERIFIER_PUBLIC_KEY);
+    let present = |path: &Path| match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(format!("Failed to inspect {}: {err}", path.display())),
+    };
+    match (present(&private_key)?, present(&public_key)?) {
+        (false, false) => {
+            let status = Command::new(verifier_bin)
+                .arg("keygen")
+                .arg("--private-key")
+                .arg(&private_key)
+                .arg("--public-key")
+                .arg(&public_key)
+                .env_clear()
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .status()
+                .map_err(|err| format!("Failed to run {VERIFIER_BIN} keygen: {err}"))?;
+            if !status.success() {
+                return Err(format!("{VERIFIER_BIN} keygen failed with status {status}"));
+            }
+            println!("Created the verifier key pair in {}", verifier_dir.display());
+        }
+        (true, false) => {
+            return Err(format!(
+                "{} exists without {}. Restore the public key, or move the private key away to generate a new pair.",
+                private_key.display(),
+                public_key.display()
+            ));
+        }
+        // Only the public key: another account holds the signing key.
+        (false, true) => return Ok(()),
+        (true, true) => {}
+    }
+    let meta = fs::symlink_metadata(&private_key)
+        .map_err(|err| format!("Failed to inspect {}: {err}", private_key.display()))?;
+    if !meta.is_file() || !is_private(&meta) {
+        return Err(format!(
+            "{} must be a regular file with mode 0600. If others could read it, move both key files away to generate a new pair.",
+            private_key.display()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn is_private(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    meta.permissions().mode() & 0o077 == 0
+}
+
+#[cfg(not(unix))]
+fn is_private(_meta: &fs::Metadata) -> bool {
+    true
 }
 
 #[cfg(unix)]
@@ -772,6 +924,21 @@ impl RestoreGuard {
         Ok(())
     }
 
+    fn remove_link(&mut self, path: &Path) -> Result<(), String> {
+        if fs::symlink_metadata(path).is_err() {
+            return Ok(());
+        }
+        let name = path
+            .file_name()
+            .ok_or_else(|| format!("Invalid link path {}", path.display()))?;
+        let backup_entry = self.backup_dir.join(name);
+        backup_existing(path, &backup_entry)?;
+        fs::remove_file(path)
+            .map_err(|err| format!("Failed to remove {}: {err}", path.display()))?;
+        self.changed.push((path.to_path_buf(), backup_entry));
+        Ok(())
+    }
+
     fn disarm_and_cleanup(&mut self) {
         self.armed = false;
         let _ = fs::remove_dir_all(&self.backup_dir);
@@ -844,17 +1011,25 @@ pub fn activate(
     };
 
     validate_release(&release)?;
+    let verifier = ships_verifier(&release)?;
+    if verifier {
+        prepare_verifier_state(&paths.state_dir)?;
+        ensure_verifier_key(&release.join(VERIFIER_BIN), &paths.verifier_dir)?;
+    }
 
     fs::create_dir_all(&paths.unit_dir)
         .map_err(|err| format!("Failed to create {}: {err}", paths.unit_dir.display()))?;
     let backup = create_temp_dir(&paths.root, ".activate.")?;
     let mut guard = RestoreGuard::new(backup);
 
-    for unit in UNITS {
+    for unit in UNITS.into_iter().chain(verifier.then_some(VERIFIER_UNIT)) {
         guard.link_release(
             &current.join("systemd").join(unit),
             &paths.unit_dir.join(unit),
         )?;
+    }
+    if !verifier {
+        guard.remove_link(&paths.unit_dir.join(VERIFIER_UNIT))?;
     }
     if let Some(old_path) = &old
         && old_path != &release
@@ -875,7 +1050,7 @@ pub fn activate(
 mod tests {
     use super::{
         Action, BUILD_MANIFESTS, FLEET_CONTROL_BIN, FLEET_CONTROL_MANIFEST, Paths, RELEASE_BINS,
-        UNITS, activate, execute, extract_dx_client_path, install_optional_fleet_control,
+        UNITS, VERIFIER_BIN, VERIFIER_UNIT, activate, build_command, ensure_verifier_key, execute, extract_dx_client_path, install_optional_fleet_control,
         is_valid_release_name, parse_args, release_build_command, resolve_cargo_target_dir_from,
         set_mode, stage_web_bundle, validate_release,
     };
@@ -972,6 +1147,8 @@ mod tests {
             root: base.join("root"),
             unit_dir: base.join("units"),
             native_env: base.join("missing.env"),
+            verifier_dir: base.join("verifier"),
+            state_dir: base.join("state"),
         };
         let err = execute(&paths, &Action::Rollback)
             .err()
@@ -1002,6 +1179,8 @@ mod tests {
             root: canonical_root.clone(),
             unit_dir: unit_dir.clone(),
             native_env,
+            verifier_dir: base.join("verifier"),
+            state_dir: base.join("state"),
         };
 
         let activated1 = activate(&paths, &Action::Activate(rel1.clone()), None)?;
@@ -1032,6 +1211,184 @@ mod tests {
         assert!(!canonical_root.join("current").join(FLEET_CONTROL_BIN).exists());
 
         let _ = fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    /// Stands in for `scarlett-verify`: its keygen writes both files once.
+    fn add_verifier(release: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let binary = release.join(VERIFIER_BIN);
+        fs::write(
+            &binary,
+            "#!/bin/sh\nset -eC\n[ \"$1 $2 $4\" = 'keygen --private-key --public-key' ]\numask 077\necho secret-material\necho private-$$ > \"$3\"\necho public-$$ > \"$5\"\n",
+        )?;
+        set_mode(&binary, 0o755)?;
+        fs::write(release.join("systemd").join(VERIFIER_UNIT), "[Unit]\n")?;
+        Ok(binary)
+    }
+
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> Result<u32, Box<dyn std::error::Error>> {
+        use std::os::unix::fs::PermissionsExt;
+        Ok(fs::metadata(path)?.permissions().mode() & 0o777)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verifier_ships_with_a_release_and_rolls_back_to_one_without_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let base = temp_test_dir("verifier-rollback")?;
+        let root = base.join("root");
+        fs::create_dir_all(&root)?;
+        let root = fs::canonicalize(&root)?;
+        let paths = Paths {
+            repo_root: base.join("repo"),
+            root: root.clone(),
+            unit_dir: base.join("units"),
+            native_env: base.join("native.env"),
+            verifier_dir: base.join("config/verifier"),
+            state_dir: base.join("state"),
+        };
+        let old = make_valid_release(&root, "AAAA1111")?;
+        let new = make_valid_release(&root, "BBBB2222")?;
+        add_verifier(&new)?;
+        let unit = paths.unit_dir.join(VERIFIER_UNIT);
+
+        activate(&paths, &Action::Activate(old.clone()), None)?;
+        assert!(fs::symlink_metadata(&unit).is_err());
+        assert!(!paths.verifier_dir.exists());
+
+        activate(&paths, &Action::Activate(new.clone()), None)?;
+        assert_eq!(
+            fs::read_link(&unit)?,
+            root.join("current/systemd").join(VERIFIER_UNIT)
+        );
+        assert_eq!(mode_of(&paths.verifier_dir)?, 0o700);
+        assert_eq!(mode_of(&paths.verifier_dir.join("verifier.pk8"))?, 0o600);
+        for name in ["artifacts", "verification/requests", "verification/receipts", "verification/scratch"] {
+            assert_eq!(mode_of(&paths.state_dir.join(name))?, 0o700, "{name}");
+        }
+        let key = fs::read(paths.verifier_dir.join("verifier.pk8"))?;
+
+        assert_eq!(activate(&paths, &Action::Rollback, None)?, old);
+        assert!(fs::symlink_metadata(&unit).is_err(), "a dangling unit must not stay");
+        assert_eq!(activate(&paths, &Action::Rollback, None)?, new);
+        assert!(unit.is_file());
+        assert_eq!(fs::read(paths.verifier_dir.join("verifier.pk8"))?, key);
+        fs::remove_dir_all(base)?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn removed_unit_links_are_restored_when_activation_fails()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let base = temp_test_dir("unit-restore")?;
+        let backup = base.join("backup");
+        fs::create_dir(&backup)?;
+        let unit = base.join(VERIFIER_UNIT);
+        std::os::unix::fs::symlink("/release/unit", &unit)?;
+        let mut guard = super::RestoreGuard::new(backup.clone());
+        guard.remove_link(&unit)?;
+        assert!(fs::symlink_metadata(&unit).is_err());
+        drop(guard);
+        assert_eq!(fs::read_link(&unit)?, Path::new("/release/unit"));
+        assert!(!backup.exists());
+        fs::remove_dir_all(base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn half_a_verifier_is_a_damaged_release() -> Result<(), Box<dyn std::error::Error>> {
+        let base = temp_test_dir("verifier-partial")?;
+        let release = make_valid_release(&base, "AAAA1111")?;
+        let binary = add_verifier(&release)?;
+        validate_release(&release)?;
+        set_mode(&binary, 0o644)?;
+        assert!(validate_release(&release).is_err());
+        fs::remove_file(&binary)?;
+        assert!(validate_release(&release).is_err());
+        let binary = add_verifier(&release)?;
+        fs::remove_file(release.join("systemd").join(VERIFIER_UNIT))?;
+        assert!(binary.is_file() && validate_release(&release).is_err());
+        fs::remove_dir_all(base)?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verifier_key_is_created_once_and_never_replaced() -> Result<(), Box<dyn std::error::Error>> {
+        let base = temp_test_dir("verifier-key")?;
+        let release = make_valid_release(&base, "AAAA1111")?;
+        let binary = add_verifier(&release)?;
+        let dir = base.join("verifier");
+        let (private, public) = (dir.join("verifier.pk8"), dir.join("verifier.pub"));
+        fs::create_dir(&dir)?;
+        set_mode(&dir, 0o755)?;
+
+        ensure_verifier_key(&binary, &dir)?;
+        assert_eq!((mode_of(&dir)?, mode_of(&private)?), (0o700, 0o600));
+        let pair = (fs::read(&private)?, fs::read(&public)?);
+        ensure_verifier_key(&binary, &dir)?;
+        assert_eq!((fs::read(&private)?, fs::read(&public)?), pair);
+
+        set_mode(&private, 0o640)?;
+        let error = ensure_verifier_key(&binary, &dir).err().ok_or("exposed key was accepted")?;
+        assert!(error.contains("0600"));
+        assert_eq!(fs::read(&private)?, pair.0);
+        set_mode(&private, 0o600)?;
+
+        fs::rename(&public, base.join("moved.pub"))?;
+        assert!(ensure_verifier_key(&binary, &dir).is_err());
+        assert_eq!(fs::read(&private)?, pair.0);
+
+        // The signing key may live with a separate verifier account.
+        fs::rename(base.join("moved.pub"), &public)?;
+        fs::remove_file(&private)?;
+        ensure_verifier_key(&binary, &dir)?;
+        assert!(!private.exists());
+        assert_eq!(fs::read(&public)?, pair.1);
+        fs::remove_dir_all(base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_verifier_unit_names_the_signing_key() {
+        let server = include_str!("../../../deploy/systemd/scarlett-native.service");
+        let verifier = include_str!("../../../deploy/systemd/scarlett-native-verifier.service");
+        assert!(!server.contains("SIGNING_KEY") && !server.contains("verifier.pk8"));
+        assert!(verifier.contains(
+            "Environment=SCARLETT_VERIFIER_SIGNING_KEY=%h/.config/scarlett/verifier/verifier.pk8"
+        ));
+        // The verifier must not receive the server's database URL or tokens.
+        assert!(!verifier.contains("native.env") && !verifier.contains("fleet.env"));
+        assert!(verifier.contains(
+            "ExecStart=%h/.local/lib/scarlett-native/current/scarlett-verify serve"
+        ));
+        for shared in [
+            "SCARLETT_ARTIFACT_STORE=%h/.local/state/scarlett/artifacts",
+            "SCARLETT_VERIFICATION_REQUESTS=%h/.local/state/scarlett/verification/requests",
+            "SCARLETT_VERIFIED_RECEIPTS=%h/.local/state/scarlett/verification/receipts",
+        ] {
+            assert!(server.contains(shared) && verifier.contains(shared), "{shared}");
+        }
+    }
+
+    #[test]
+    fn verifier_build_selects_only_its_binary() -> Result<(), Box<dyn std::error::Error>> {
+        let root = temp_test_dir("verifier-build")?;
+        let manifest = root.join(FLEET_CONTROL_MANIFEST);
+        fs::create_dir_all(manifest.parent().ok_or("manifest has no parent")?)?;
+        fs::write(&manifest, "[package]\n")?;
+        let command = build_command(
+            &root,
+            &root.join("target"),
+            FLEET_CONTROL_MANIFEST,
+            Some(VERIFIER_BIN),
+        )?;
+        let args: Vec<_> = command.get_args().collect();
+        assert!(args.contains(&OsStr::new("--locked")));
+        assert!(args.ends_with(&[OsStr::new("--bin"), OsStr::new(VERIFIER_BIN)]));
+        fs::remove_dir_all(root)?;
         Ok(())
     }
 

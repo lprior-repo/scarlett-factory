@@ -1,0 +1,32 @@
+[Unit]
+Description=Scarlett independent verifier
+PartOf=scarlett-native.service
+ConditionPathExists=%h/.config/scarlett/verifier/verifier.env
+ConditionPathExists=%h/.config/scarlett/verifier/policy.json
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=exec
+WorkingDirectory=%h
+# Separate from the server's settings: no database URL or token belongs here.
+EnvironmentFile=%h/.config/scarlett/verifier/verifier.env
+Environment=SCARLETT_VERIFIER_SIGNING_KEY=%h/.config/scarlett/verifier/verifier.pk8
+Environment=SCARLETT_VERIFIER_POLICY=%h/.config/scarlett/verifier/policy.json
+Environment=SCARLETT_ARTIFACT_STORE=%h/.local/state/scarlett/artifacts
+Environment=SCARLETT_VERIFICATION_REQUESTS=%h/.local/state/scarlett/verification/requests
+Environment=SCARLETT_VERIFIED_RECEIPTS=%h/.local/state/scarlett/verification/receipts
+Environment=SCARLETT_VERIFIER_SCRATCH=%h/.local/state/scarlett/verification/scratch
+Environment=SCARLETT_COMPILER_IMAGE_DIR=%h/.cache/scarlett/verifier-images
+UMask=0077
+# A core file could contain the signing key. Unprivileged bwrap needs user
+# namespaces, so do not add RestrictNamespaces or PrivateUsers here.
+LimitCORE=0
+NoNewPrivileges=yes
+ExecStart=%h/.local/lib/scarlett-native/current/scarlett-verify serve
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target scarlett-native.service
