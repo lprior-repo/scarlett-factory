@@ -1,0 +1,118 @@
+use std::error::Error;
+
+use sqlx::PgPool;
+
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub(crate) struct BootError(#[from] Box<dyn Error + Send + Sync>);
+
+fn boot_error<E>(error: E) -> BootError
+where
+    E: Into<Box<dyn Error + Send + Sync>>,
+{
+    BootError(error.into())
+}
+
+pub(crate) async fn initialize(pool: &PgPool) -> Result<(), BootError> {
+    crate::units::factory_custom_provider_readiness::ensure_schema(pool)
+        .await
+        .map_err(boot_error)?;
+    crate::units::factory_model_credential_readiness::ensure_schema(pool)
+        .await
+        .map_err(boot_error)?;
+    crate::units::factory_model_preferences::ensure_schema(pool)
+        .await
+        .map_err(boot_error)?;
+    crate::units::factory_web_voice::ensure_schema(pool)
+        .await
+        .map_err(boot_error)?;
+    crate::units::factory_status_voice::ensure_schema(pool)
+        .await
+        .map_err(boot_error)?;
+    crate::units::factory_intake_init::ensure_schema(pool)
+        .await
+        .map_err(boot_error)?;
+    crate::units::factory_scarlett_api_datasets::ensure_schema(pool)
+        .await
+        .map_err(boot_error)?;
+    crate::units::factory_scarlett_api_stored_resources::ensure_schema(pool)
+        .await
+        .map_err(boot_error)?;
+    #[cfg(target_os = "linux")]
+    crate::units::factory_router::ensure_github_project_schema(pool)
+        .await
+        .map_err(boot_error)?;
+    crate::units::factory_intake_sources::run_boot_source_migrations(pool).await;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use replay_db_rs::{ReplayDb, ToolPaths};
+    use std::error::Error;
+
+    const CATALOG_TABLES: &[&str] = &[
+        #[cfg(target_os = "linux")]
+        "scarlett_session_pull_receipts",
+        "custom_providers",
+        "user_custom_providers",
+        "model_provider_credentials",
+        "oauth_login_sessions",
+        "user_default_models",
+        "voice_settings",
+        "voice_live_mint_quota",
+        "voice_live_mint_quota_slots",
+        "source_control_installations",
+        "intake_source_subscriptions",
+        "intake_org_settings",
+        "intake_data_migrations",
+        "scarlett_datasets",
+        "scarlett_dataset_items",
+        "scarlett_dataset_versions",
+        "scarlett_experiments",
+        "scarlett_experiment_results",
+        "scarlett_experiment_scorer_jobs",
+        "scarlett_dataset_run_jobs",
+        "scarlett_agents",
+        "scarlett_agent_versions",
+        "scarlett_favorites",
+        "scarlett_mcp_clients",
+        "scarlett_mcp_client_versions",
+        "scarlett_workspaces",
+        "scarlett_workspace_versions",
+        "scarlett_skills",
+        "scarlett_skill_versions",
+        "scarlett_skill_blobs",
+        "scarlett_scorer_definitions",
+        "scarlett_workflow_definitions",
+        "scarlett_scorer_definition_versions",
+    ];
+
+    #[tokio::test]
+    async fn startup_catalog_installs_application_schemas() -> Result<(), Box<dyn Error + Send + Sync>> {
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let pool = sqlx::PgPool::connect(&db.url()).await?;
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        for table in CATALOG_TABLES {
+            sqlx::query(&format!("DROP TABLE IF EXISTS {table} CASCADE"))
+                .execute(&pool)
+                .await?;
+        }
+
+        initialize(&pool).await?;
+        let mut tables: Vec<String> = sqlx::query_scalar(
+            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename = ANY($1)",
+        )
+        .bind(CATALOG_TABLES)
+        .fetch_all(&pool)
+        .await?;
+        tables.sort();
+        let mut expected: Vec<String> = CATALOG_TABLES.iter().map(|table| (*table).to_owned()).collect();
+        expected.sort();
+        assert_eq!(tables, expected);
+
+        initialize(&pool).await?;
+        Ok(())
+    }
+}

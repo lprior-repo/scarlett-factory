@@ -1,0 +1,397 @@
+use super::*;
+use axum::{
+    Json,
+    extract::{Query, State},
+    http::HeaderMap,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use std::process::Stdio;
+use std::{collections::HashMap, io::Write as _};
+use tokio::io::AsyncWriteExt;
+
+async fn receive(
+    State(root): State<PathBuf>,
+    request: Request<Body>,
+) -> Result<Response, StatusCode> {
+    if !request
+        .headers()
+        .get("authorization")
+        .is_some_and(|v| v.as_bytes().starts_with(b"Basic "))
+    {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let advertise = request.method() == Method::GET;
+    if advertise && request.uri().query() != Some("service=git-receive-pack") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let body = to_bytes(request.into_body(), 1024 * 1024)
+        .await
+        .map_err(|_| StatusCode::PAYLOAD_TOO_LARGE)?;
+    let mut command = tokio::process::Command::new("/usr/bin/git");
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["receive-pack", "--stateless-rpc"]);
+    if advertise {
+        command.arg("--advertise-refs");
+    }
+    let mut child = command
+        .arg(root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    stdin
+        .write_all(&body)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    drop(stdin);
+    let output = child
+        .wait_with_output()
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if !output.status.success() {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+    let (content_type, body) = if advertise {
+        let mut bytes = b"001f# service=git-receive-pack\n0000".to_vec();
+        bytes.extend(output.stdout);
+        ("application/x-git-receive-pack-advertisement", bytes)
+    } else {
+        ("application/x-git-receive-pack-result", output.stdout)
+    };
+    Ok(([("content-type", content_type)], body).into_response())
+}
+
+async fn create(
+    State(root): State<PathBuf>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, StatusCode> {
+    if headers.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer fixture-token") {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    if body != json!({"head":"work","base":"main","title":"Review changes","body":"Please review"})
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let oid = git(&root, &["rev-parse", "work"]).map_err(|_| StatusCode::BAD_GATEWAY)?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("post-log"))
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .write_all(b"post\n")
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    fs::File::create_new(root.join("one-post")).map_err(|_| StatusCode::CONFLICT)?;
+    if !root.join("lose-response").exists() {
+        return Ok(Json(
+            json!({"head":{"sha":oid},"number":43,"html_url":"https://github.com/example/replay-repo/pull/43"}),
+        ));
+    }
+    // The provider accepts the request, but its response is lost.
+    fs::write(root.join("accepted-head"), oid).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Err(StatusCode::BAD_GATEWAY)
+}
+
+async fn existing_pulls(
+    State(root): State<PathBuf>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Json<Value>, StatusCode> {
+    let requested_state = query.get("state").map(String::as_str);
+    if requested_state != Some("open") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let oid = fs::read_to_string(root.join("accepted-head")).map_err(|_| StatusCode::NOT_FOUND)?;
+    let pulls = [
+        json!({"number":43, "state":"open",
+            "html_url":"https://github.com/example/replay-repo/pull/43",
+            "head":{"ref":"work","sha":oid,"repo":{"full_name":"example/replay-repo"}},
+            "base":{"ref":"main"}}),
+        json!({"number":44, "state":"open",
+            "html_url":"https://github.com/example/replay-repo/pull/44",
+            "head":{"ref":"work","sha":oid,"repo":{"full_name":"example/replay-repo"}},
+            "base":{"ref":"release"}}),
+        json!({"number":45, "state":"open",
+            "html_url":"https://github.com/example/replay-repo/pull/45",
+            "head":{"ref":"preview","sha":oid,"repo":{"full_name":"example/replay-repo"}},
+            "base":{"ref":"main"}}),
+        json!({"number":46, "state":"closed",
+            "html_url":"https://github.com/example/replay-repo/pull/46",
+            "head":{"ref":"work","sha":oid,"repo":{"full_name":"example/replay-repo"}},
+            "base":{"ref":"main"}}),
+    ];
+    let pulls = pulls
+        .into_iter()
+        .filter(|pull| {
+            let head_matches = query.get("head").is_none_or(|head| {
+                let repository = pull["head"]["repo"]["full_name"]
+                    .as_str()
+                    .unwrap_or_default();
+                let owner = repository.split_once('/').map_or(repository, |(owner, _)| owner);
+                let branch = pull["head"]["ref"].as_str().unwrap_or_default();
+                head == &format!("{owner}:{branch}")
+            });
+            let base_matches = query
+                .get("base")
+                .is_none_or(|base| pull["base"]["ref"].as_str() == Some(base.as_str()));
+            head_matches && base_matches && pull["state"] == "open"
+        })
+        .collect::<Vec<_>>();
+    Ok(Json(json!(pulls)))
+}
+
+#[tokio::test]
+async fn pull_receipt_boot_migration_preserves_existing_receipts() -> TestResult {
+    let native = Native::new().await?;
+    sqlx::query("DROP TABLE scarlett_session_pull_receipts")
+        .execute(&native.storage.pool)
+        .await?;
+    sqlx::query(
+        "CREATE TABLE scarlett_session_pull_receipts (
+            identity_key jsonb PRIMARY KEY,
+            audit_id uuid NOT NULL DEFAULT gen_random_uuid(),
+            result jsonb,
+            completed boolean NOT NULL DEFAULT false
+        )",
+    )
+    .execute(&native.storage.pool)
+    .await?;
+    let key = json!(["org", "user", "link", "session", "owner/repo", "branch", "main", "oid"]);
+    sqlx::query(
+        "INSERT INTO scarlett_session_pull_receipts(identity_key, result, completed)
+         VALUES($1, $2, true)",
+    )
+    .bind(&key)
+    .bind(json!({"url":"https://example.test/pull/43","number":43}))
+    .execute(&native.storage.pool)
+    .await?;
+    crate::units::factory_router::ensure_github_project_schema(&native.storage.pool)
+        .await
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+
+    let (result, completed): (Option<Value>, bool) = sqlx::query_as(
+        "SELECT result, completed FROM scarlett_session_pull_receipts WHERE identity_key=$1",
+    )
+    .bind(&key)
+    .fetch_one(&native.storage.pool)
+    .await?;
+    assert_eq!(
+        result,
+        Some(json!({"url":"https://example.test/pull/43","number":43}))
+    );
+    assert!(completed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_github_owned_session_commits_pushes_opens_and_subscribes() -> TestResult {
+    publish_session(false, false).await
+}
+
+#[tokio::test]
+async fn lost_pr_response_then_failed_audit_reconciles_without_reposting() -> TestResult {
+    publish_session(true, false).await
+}
+
+#[tokio::test]
+async fn failed_subscription_after_pr_reconciles_without_reposting() -> TestResult {
+    publish_session(false, true).await
+}
+
+async fn publish_session(lose_response: bool, break_subscription: bool) -> TestResult {
+    let mut native = Native::new().await?;
+    let (mirror, pin) = seed_git(native.temp.path())?;
+    sqlx::query(
+        "UPDATE source_control_repositories SET slug='example/replay-repo' WHERE id=$1::uuid",
+    )
+    .bind(REPOSITORY)
+    .execute(&native.storage.pool)
+    .await?;
+    native.mapping_repo(&mirror, &pin, ROW, "example/replay-repo")?;
+    let remote = native.temp.path().join("remote.git");
+    git(
+        native.temp.path(),
+        &["init", "--bare", "--template=", "remote.git"],
+    )?;
+    if lose_response {
+        fs::File::create_new(remote.join("lose-response"))?;
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    native.storage.github_token = Some(Arc::new(
+        crate::units::github_collaborator::GithubTokenAuth::loopback_fixture(
+            listener.local_addr()?,
+        )?,
+    ));
+    let upstream = Router::new()
+        .route("/example/replay-repo.git/info/refs", get(receive))
+        .route("/example/replay-repo.git/git-receive-pack", post(receive))
+        .route("/repos/example/replay-repo/pulls", post(create))
+        .route("/repos/example/replay-repo/pulls", get(existing_pulls))
+        .with_state(remote.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await });
+    let router = native.router();
+    let post = async |op: &str, body: Value| {
+        request(
+            &router,
+            Method::POST,
+            &format!("/web/github/projects/{LINK}/{op}"),
+            Some(body),
+        )
+        .await
+    };
+    let commit = json!({"sessionId":PUBLIC,"message":"Commit session files"});
+    let push = json!({"sessionId":PUBLIC,"branch":"work"});
+    let pr =
+        json!({"sessionId":PUBLIC,"branch":"work","title":"Review changes","body":"Please review"});
+    for (op, body) in [("commit", &commit), ("push", &push), ("pr", &pr)] {
+        assert_eq!(
+            post(op, body.clone()).await?,
+            (
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid sessionId"})
+            )
+        );
+    }
+    assert_eq!(
+        start(&router).await?,
+        (StatusCode::OK, json!({"started":true}))
+    );
+    let root = native.checkout();
+    assert_eq!(
+        post("commit", commit.clone()).await?,
+        (StatusCode::OK, json!({"committed":false}))
+    );
+    assert_eq!(
+        post("commit", json!({"sessionId":PUBLIC,"message":"  "})).await?,
+        (StatusCode::BAD_REQUEST, json!({"error":"Invalid message"}))
+    );
+    fs::write(root.join("proof/text.txt"), "session changed\n")?;
+    fs::write(root.join("proof/new.txt"), "also included\n")?;
+    assert_eq!(
+        post("commit", commit).await?,
+        (StatusCode::OK, json!({"committed":true}))
+    );
+    assert_eq!(git(&root, &["rev-parse", "HEAD^"])?, pin);
+    assert_eq!(
+        git(&root, &["log", "-1", "--format=%s"])?,
+        "Commit session files"
+    );
+    for branch in ["main", "../x", "-wrong"] {
+        assert_eq!(
+            post("push", json!({"sessionId":PUBLIC,"branch":branch})).await?,
+            (StatusCode::BAD_REQUEST, json!({"error":"Invalid branch"}))
+        );
+    }
+    assert_eq!(
+        post("push", push).await?,
+        (StatusCode::OK, json!({"pushed":true,"branch":"work"}))
+    );
+    assert_eq!(
+        git(&remote, &["show", "work:proof/new.txt"])?,
+        "also included"
+    );
+    assert_eq!(
+        git(&remote, &["show", "work:proof/text.txt"])?,
+        "session changed"
+    );
+    assert_eq!(git(&root, &["remote"])?, "");
+    // Interrupt local recording after GitHub accepts the POST, then repair by retry.
+    if lose_response {
+        sqlx::query("ALTER TABLE audit_events ADD CONSTRAINT fixture_break_audit CHECK (action <> 'factory.git.pr_opened') NOT VALID")
+            .execute(&native.storage.pool).await?;
+        assert_eq!(post("pr", pr.clone()).await?.0, StatusCode::BAD_GATEWAY);
+        assert!(remote.join("one-post").exists());
+        let saved: Option<Value> =
+            sqlx::query_scalar("SELECT result FROM scarlett_session_pull_receipts")
+                .fetch_one(&native.storage.pool)
+                .await?;
+        assert_eq!(saved.ok_or("missing reconciled result")?["number"], 43);
+        sqlx::query("ALTER TABLE audit_events DROP CONSTRAINT fixture_break_audit")
+            .execute(&native.storage.pool)
+            .await?;
+    } else if break_subscription {
+        // GitHub accepted the POST and the audit recorded, but the subscription write
+        // failed. Retry must repair the subscription without reposting the PR.
+        sqlx::query("ALTER TABLE integration_subscriptions ADD CONSTRAINT fixture_break_subscription CHECK (data->>'source' <> 'factory-pr-create') NOT VALID")
+            .execute(&native.storage.pool).await?;
+        assert_eq!(
+            post("pr", pr.clone()).await?,
+            (
+                StatusCode::BAD_GATEWAY,
+                json!({"error":"github_pr_reconciliation_pending","message":"PR state unresolved. Retry the same session, branch and base to reconcile."})
+            )
+        );
+        assert!(remote.join("one-post").exists());
+        let saved: Option<Value> =
+            sqlx::query_scalar("SELECT result FROM scarlett_session_pull_receipts")
+                .fetch_one(&native.storage.pool)
+                .await?;
+        assert_eq!(saved.ok_or("missing reconciled result")?["number"], 43);
+        let completed: bool =
+            sqlx::query_scalar("SELECT completed FROM scarlett_session_pull_receipts")
+                .fetch_one(&native.storage.pool)
+                .await?;
+        assert!(!completed);
+        let subscribed: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM integration_subscriptions WHERE org_id='local' AND integration_id='github' AND session_id=$1 AND thread_id=$1 AND resource_id=$2 AND data->>'changeRequestId'='43'",
+        )
+        .bind(PUBLIC)
+        .bind(PROJECT)
+        .fetch_one(&native.storage.pool)
+        .await?;
+        assert_eq!(subscribed, 0);
+        sqlx::query(
+            "ALTER TABLE integration_subscriptions DROP CONSTRAINT fixture_break_subscription",
+        )
+        .execute(&native.storage.pool)
+        .await?;
+    }
+    assert_eq!(
+        post("pr", pr.clone()).await?,
+        (
+            StatusCode::OK,
+            json!({"url":"https://github.com/example/replay-repo/pull/43"})
+        )
+    );
+    // Replaying after a local response loss reuses the same PR and audit id.
+    assert_eq!(post("pr", pr.clone()).await?.0, StatusCode::OK);
+    let count:i64=sqlx::query_scalar("SELECT count(*) FROM integration_subscriptions WHERE org_id='local' AND integration_id='github' AND session_id=$1 AND thread_id=$1 AND resource_id=$2 AND status='open' AND data->>'changeRequestId'='43' AND data->>'source'='factory-pr-create'").bind(PUBLIC).bind(PROJECT).fetch_one(&native.storage.pool).await?;
+    assert_eq!(count, 1);
+    let actions:Vec<String>=sqlx::query_scalar("SELECT action FROM audit_events WHERE factory_project_id=$1 AND project_repository_id=$2 AND action LIKE 'factory.git.%' ORDER BY action").bind(PROJECT).bind(LINK).fetch_all(&native.storage.pool).await?;
+    assert_eq!(
+        actions,
+        [
+            "factory.git.commit",
+            "factory.git.pr_opened",
+            "factory.git.push"
+        ]
+    );
+    let posts = fs::read_to_string(remote.join("post-log"))?
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count();
+    assert_eq!(posts, 1);
+    sqlx::query(
+        "UPDATE source_control_sessions SET user_id='peer',visibility='org' WHERE session_id=$1",
+    )
+    .bind(PUBLIC)
+    .execute(&native.storage.pool)
+    .await?;
+    assert_eq!(
+        post("pr", pr).await?,
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid sessionId"})
+        )
+    );
+    server.abort();
+    Ok(())
+}

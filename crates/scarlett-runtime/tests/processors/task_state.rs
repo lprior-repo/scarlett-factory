@@ -1,0 +1,85 @@
+use scarlett_runtime::processors::js::{length_prefixed, number_to_string};
+use scarlett_runtime::processors::process_input::{ProcessInputError, process_input};
+use scarlett_runtime::processors::task_state::{TaskSignal, TaskSignalInput, compute_signal};
+use serde_json::{Value, json};
+
+
+
+
+fn signal_json(signal: &TaskSignal) -> Value {
+    let (cache_key, mode, contents) = match signal {
+        TaskSignal::Snapshot {
+            cache_key,
+            contents,
+            ..
+        } => (cache_key, "snapshot", contents),
+        TaskSignal::Delta {
+            cache_key,
+            contents,
+            ..
+        } => (cache_key, "delta", contents),
+    };
+    json!({
+        "cacheKey": cache_key,
+        "mode": mode,
+        "contents": contents,
+        "metadata": signal.metadata(),
+    })
+}
+
+fn run_vector(input: &Value) -> Value {
+    let deltas = input
+        .get("deltas")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let last_snapshot = input.get("snapshot").filter(|value| !value.is_null());
+    let signal = compute_signal(&TaskSignalInput {
+        last_snapshot,
+        deltas_since_snapshot: &deltas,
+        carried: input.get("carried"),
+        stored: input.get("store"),
+        context_has_snapshot: input["hasSnapshot"].as_bool() == Some(true),
+    });
+    match signal {
+        Ok(None) => Value::Null,
+        Ok(Some(signal)) => signal_json(&signal),
+        Err(_) => json!({"error": "TypeError"}),
+    }
+}
+
+
+
+
+
+#[test]
+fn input_phase_fails_closed_on_non_empty_messages() {
+    let input = json!({"phase": "input", "messages": [{"role": "user"}], "systemMessages": []});
+    assert_eq!(
+        process_input(&input),
+        Err(ProcessInputError::NonEmptyMessages)
+    );
+}
+
+#[test]
+fn cache_key_counts_utf16_units_not_bytes() -> Result<(), String> {
+    assert_eq!(
+        length_prefixed(Some(&json!("\u{1F600}"))).map_err(|error| error.0.to_owned())?,
+        "2:\u{1F600}"
+    );
+    Ok(())
+}
+
+#[test]
+fn js_number_strings_match_number_to_string() {
+    assert_eq!(number_to_string(7.0), "7");
+    assert_eq!(number_to_string(-0.0), "0");
+    assert_eq!(number_to_string(1.5), "1.5");
+    assert_eq!(number_to_string(0.000001), "0.000001");
+    assert_eq!(number_to_string(1e-7), "1e-7");
+    assert_eq!(number_to_string(1e21), "1e+21");
+    assert_eq!(
+        number_to_string(123456789012345680000.0),
+        "123456789012345680000"
+    );
+}
