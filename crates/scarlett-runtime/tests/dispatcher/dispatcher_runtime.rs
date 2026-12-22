@@ -77,7 +77,11 @@ fn disposable_test_url(opt_in: Option<&str>, url: Option<&str>) -> Result<String
     )?;
     let options = url.parse::<sqlx::postgres::PgConnectOptions>()?;
     let host = options.get_host();
-    if host != "localhost" && !host.parse::<IpAddr>()?.is_loopback() {
+    let address = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host);
+    if address != "localhost" && !address.parse::<IpAddr>()?.is_loopback() {
         return Err("dispatcher PostgreSQL tests require a loopback URL".into());
     }
     Ok(url.to_owned())
@@ -114,10 +118,6 @@ impl SchemaCleanup {
         self.pool = Some(pool);
     }
 
-    fn take_pool(&mut self) -> Option<PgPool> {
-        self.pool.take()
-    }
-
     fn disarm(&mut self) {
         self.armed = false;
     }
@@ -134,17 +134,13 @@ impl Drop for SchemaCleanup {
         let worker = std::thread::Builder::new()
             .name("dispatcher-schema-cleanup".to_owned())
             .spawn(move || {
+                drop(pool);
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build();
                 match runtime {
                     Ok(runtime) => {
-                        if let Err(error) = runtime.block_on(async move {
-                            if let Some(pool) = pool {
-                                pool.close().await;
-                            }
-                            remove_schema(&url, &schema).await
-                        }) {
+                        if let Err(error) = runtime.block_on(remove_schema(&url, &schema)) {
                             eprintln!("failed to clean up dispatcher schema: {error}");
                         }
                     }
@@ -154,10 +150,11 @@ impl Drop for SchemaCleanup {
                 }
             });
         match worker {
-            Ok(worker) if worker.join().is_err() => {
-                eprintln!("dispatcher schema cleanup worker panicked")
+            Ok(worker) => {
+                if worker.join().is_err() {
+                    eprintln!("dispatcher schema cleanup worker panicked");
+                }
             }
-            Ok(_) => {}
             Err(error) => eprintln!("failed to start dispatcher schema cleanup: {error}"),
         }
     }
@@ -335,8 +332,8 @@ fn dispatcher_postgres_accepts_parsed_loopback_urls() {
         "postgres://[::1]/db",
     ] {
         assert_eq!(
-            disposable_test_url(Some("yes"), Some(url)).as_deref(),
-            Ok(url)
+            disposable_test_url(Some("yes"), Some(url)).as_deref().ok(),
+            Some(url)
         );
     }
 }
@@ -655,9 +652,23 @@ async fn kill_restart_recovers_expired_lease() -> TestResult {
     let claims = first.run_cycle(T0).await?;
     assert_eq!(claimed_ids(&claims), vec![id.clone()]);
     assert_eq!(claims.slots.run, 1);
+    let retry_now_ms: i64 = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint - $1",
+    )
+    .bind(LEASE)
+    .fetch_one(&pool)
+    .await?;
+    sqlx::query(
+        "UPDATE factory_deferred_decisions \
+         SET lease_expires_at = clock_timestamp() - interval '1 second' \
+         WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(&pool)
+    .await?;
 
     let mut second = Dispatcher::new("owner-b", pool.clone());
-    let reclaimed = second.run_cycle(T0 + LEASE).await?;
+    let reclaimed = second.run_cycle(retry_now_ms).await?;
     assert_eq!(claimed_ids(&reclaimed), vec![id.clone()]);
     assert_eq!(reclaimed.decisions[0].row.attempts, 2);
     let owner = reclaimed.decisions[0]
@@ -677,7 +688,7 @@ async fn kill_restart_recovers_expired_lease() -> TestResult {
         .lease_owner
         .as_deref()
         .ok_or("stale token missing")?;
-    let fenced = complete_deferred_decision(&pool, identity(&id, stale), T0 + LEASE).await?;
+    let fenced = complete_deferred_decision(&pool, identity(&id, stale), retry_now_ms).await?;
     assert!(
         fenced.is_none(),
         "the dead owner must not settle a reclaimed lease"
@@ -724,13 +735,27 @@ async fn shutdown_restart_recovers_an_expired_pending_start_lease() -> TestResul
             .as_deref()
             .is_some_and(|owner| owner.starts_with("owner-a:"))
     );
+    let retry_now_ms: i64 = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint - $1",
+    )
+    .bind(LEASE)
+    .fetch_one(&pool)
+    .await?;
+    sqlx::query(
+        "UPDATE factory_pending_starts \
+         SET lease_expires_at = clock_timestamp() - interval '1 second' \
+         WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(&pool)
+    .await?;
 
     let restarted = claim_pending_starts(
         &pool,
         LeaseClaim {
             owner_id: "owner-b",
-            now_ms: T0 + LEASE,
-            lease_expires_at_ms: T0 + 2 * LEASE,
+            now_ms: retry_now_ms,
+            lease_expires_at_ms: retry_now_ms + LEASE,
             limit: 1,
         },
     )
@@ -748,7 +773,7 @@ async fn shutdown_restart_recovers_an_expired_pending_start_lease() -> TestResul
                     .as_deref()
                     .ok_or("first owner claim token missing")?
             ),
-            T0 + LEASE
+            retry_now_ms
         )
         .await?
         .is_none()
@@ -779,7 +804,7 @@ async fn shutdown_restart_recovers_an_expired_pending_start_lease() -> TestResul
         Some(2)
     );
     assert!(
-        complete_pending_start(&pool, identity(&id, stale), T0 + LEASE)
+        complete_pending_start(&pool, identity(&id, stale), retry_now_ms)
             .await?
             .is_none()
     );
