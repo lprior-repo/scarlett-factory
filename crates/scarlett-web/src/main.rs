@@ -190,11 +190,12 @@ enum Route {
     SettingsEnvironment { project_id: String },
     #[route("/factories/:project_id/settings/:section")]
     Settings { project_id: String, section: String },
-    #[route("/factories/:project_id/workspaces/:workspace_id/threads/:thread_id")]
+    #[route("/factories/:project_id/workspaces/:workspace_id/threads/:thread_id?:sessionId")]
     WorkspaceSession {
         project_id: String,
         workspace_id: String,
         thread_id: String,
+        sessionId: Option<String>,
     },
     #[route("/factories/:project_id/user/threads/:thread_id")]
     UserSession {
@@ -215,8 +216,11 @@ enum Route {
         #[allow(non_snake_case)]
         returnTo: Option<String>,
     },
-    #[route("/threads/:thread_id")]
-    ChannelThread { thread_id: String },
+    #[route("/threads/:thread_id?:sessionId")]
+    ChannelThread {
+        thread_id: String,
+        sessionId: Option<String>,
+    },
     #[route("/factories/:project_id/new")]
     NewSession { project_id: String },
     #[route("/factories/:project_id/user/new/:draft_session_id")]
@@ -647,7 +651,7 @@ fn RuleDecisions(project_id: String, group: Option<String>, fragment: String) ->
 
 #[component]
 fn Activity(project_id: String) -> Element {
-    rsx! { FactoryHome { project_id } }
+    rsx! { Redirect { to: Route::FactoryHome { project_id } } }
 }
 
 #[component]
@@ -830,7 +834,7 @@ fn FirstFactoryConnections() -> Element {
 }
 
 #[component]
-fn ChannelThread(thread_id: String) -> Element {
+fn ChannelThread(thread_id: String, sessionId: Option<String>) -> Element {
     let projects = use_resource(api::projects);
     match &*projects.read() {
         Some(Ok(list)) => match list.first() {
@@ -838,6 +842,7 @@ fn ChannelThread(thread_id: String) -> Element {
                 project_id: project.id.clone(),
                 workspace_id: "channel".into(),
                 thread_id,
+                sessionId,
             } } },
             None => rsx! { Redirect { to: Route::Onboarding {} } },
         },
@@ -852,8 +857,8 @@ fn Settings(project_id: String, section: String) -> Element {
 }
 
 #[component]
-fn WorkspaceSession(project_id: String, workspace_id: String, thread_id: String) -> Element {
-    let child = rsx! { sessions::SessionPage { key: "{project_id}/{workspace_id}/{thread_id}", project_id: project_id.clone(), workspace_id: Some(workspace_id), thread_id } };
+fn WorkspaceSession(project_id: String, workspace_id: String, thread_id: String, sessionId: Option<String>) -> Element {
+    let child = rsx! { sessions::SessionPage { key: "{project_id}/{workspace_id}/{thread_id}/{sessionId:?}", project_id: project_id.clone(), workspace_id: Some(workspace_id), session_id_override: sessionId, thread_id } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
@@ -1062,7 +1067,15 @@ mod tests {
         ));
         assert!(matches!(
             route("/threads/abc"),
-            Route::ChannelThread { thread_id } if thread_id == "abc"
+            Route::ChannelThread { thread_id, sessionId: None } if thread_id == "abc"
+        ));
+        assert!(matches!(
+            route("/threads/abc?sessionId=session-1"),
+            Route::ChannelThread { thread_id, sessionId } if thread_id == "abc" && sessionId.as_deref() == Some("session-1")
+        ));
+        assert!(matches!(
+            route("/factories/f1/workspaces/ws/threads/thread?sessionId=session-1"),
+            Route::WorkspaceSession { sessionId, .. } if sessionId.as_deref() == Some("session-1")
         ));
         assert_eq!(route("/stored-agents"), Route::StoredAgents {});
         for page in ["activity", "metrics", "audit"] {

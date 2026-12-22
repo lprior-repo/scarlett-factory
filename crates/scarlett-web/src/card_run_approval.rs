@@ -149,7 +149,12 @@ pub(super) fn CardRunApproval(
     let destination = if session_id == thread_id {
         Route::UserSession { project_id, thread_id }
     } else {
-        Route::WorkspaceSession { project_id, workspace_id: session_id, thread_id }
+        Route::WorkspaceSession {
+            project_id,
+            workspace_id: session_id,
+            thread_id,
+            sessionId: None,
+        }
     };
 
     rsx! {
