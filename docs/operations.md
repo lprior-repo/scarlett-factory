@@ -61,7 +61,7 @@ Requirements:
 - moon 2.6.10 or newer, unless you run the script yourself. `.moon/workspace.yml` sets this.
 - A normal user. The gate refuses root, because `initdb` and several tests do.
 - bubblewrap and util-linux, as in section 1.
-- PostgreSQL 16 server and client programs on `PATH`, with pgvector. On Ubuntu they are in `/usr/lib/postgresql/16/bin`.
+- PostgreSQL 16 or newer server and client programs on `PATH`, with pgvector. On Ubuntu they are in `/usr/lib/postgresql/16/bin`.
 - Chromium as `chromium` on `PATH`. One server test drives a browser.
 - `SCARLETT_EMBED_ORT_DYLIB` set to an ONNX Runtime library (`libonnxruntime.so`), and the `fast-bge-small-en-v1.5` model in `~/.cache/scarlett/fastembed-models/` or in the directory that `SCARLETT_EMBED_MODEL_DIR` names. One test compares local embeddings with recorded ones.
 - The `wasm32-unknown-unknown` target.
@@ -319,6 +319,9 @@ Rules the server checks:
 - Money is in micro-USD. One USD is 1,000,000 micro-USD.
 - `limitMicrousd` and `perCallMaxMicrousd` must be above zero. `perCallMaxMicrousd` must not exceed `limitMicrousd`.
 - `retryPolicy.reservationMicrousd` must be at least `perCallMaxMicrousd` and at most `limitMicrousd`. It is the budget for each attempt, including the first.
+- `retryPolicy.generationCap` limits the attempts of one start that called a provider. An attempt that ended before any call does not count.
+- An automatic retry gets its own grant. Calls of the earlier attempt with an unknown charge stay reserved, so `limitMicrousd` must cover them and the new grant. If the cap or the budget does not allow another attempt, the start fails at once and the card says why.
+- The server refuses to start when the policy cannot be used. The message begins with `SCARLETT_FUNDING_POLICY cannot be used`.
 - `credentialScope` must be `system`, `user` or `environment`.
 - `owner` and `endpoint` are optional.
 - Unknown keys are refused.
@@ -455,7 +458,8 @@ While the file exists:
 - No new factory run starts. That includes manual starts, route-again filing and GitLab-triggered replies. They wait.
 - Running work continues. So do lease renewal, and settling or recovering runs that already executed.
 - If the path cannot be checked, work is held and the reason is logged.
-- After you remove the file, claims resume within about one second. Held GitLab notifications resume within about a minute.
+- After you remove the file, claims resume within about one second. Held GitLab notifications resume within about a minute, each one on its own.
+- A merge-request comment that was held is delivered even if its card changed meanwhile. If the card's run or branch is gone, the comment's decision fails with a message on the card, and you can retry it after you start the work again. A completion check that no longer fits the card is dropped with a log line.
 
 The dispatch pause does not cover schedules, scheduled agents, managed dataset runs, experiment scoring, or anything sent in a chat or through the API. Those can still call models while dispatch is paused.
 
@@ -479,7 +483,7 @@ Use the card's **Stop run** button. It appears while the session has a live run.
 After you stop a run:
 
 - The run closes with no known outcome. It is not recorded as interrupted, because the provider may already have charged for it. Check the card's decision and the funding ticket.
-- A card can then be moved. A move into a resting or terminal stage cancels a start that is still queued.
+- A card can then be moved. A move into a resting or terminal stage cancels a start that is still queued, and one whose worker died before its run opened. The start's unused budget is free again at once.
 - A move while a run is open answers `409 work_item_run_active`. Stop the run or wait for it to finish.
 - Stop does nothing in the short window after a worker claims a start and before the turn registers. The move answers 409. Press Stop again.
 - If the server dies during a run, the card answers 409 until the restarted dispatcher reclaims the start and closes the run.
@@ -510,7 +514,7 @@ Set the log filter with `SCARLETT_LOG` in `native.env`, then restart the server.
 - Set the variable in the process environment, as the unit does through `native.env`. Setting it only in a `.env` file is not enough.
 - Dependencies that can log provider replies, headers, URLs or connection strings stay limited under every filter, `trace` included.
 - Naming one of those dependencies lifts its limit. `rig_core=warn` prints raw provider errors, which can contain keys or prompts. Do not share such a log.
-- The turn log keeps a fixed failure kind and the HTTP status for a failed provider call. It does not keep the provider's text.
+- The turn log keeps a fixed failure `kind`. Where they apply it adds the HTTP `status`, the PostgreSQL `sqlstate`, and `transport`: DNS, TLS, refused, reset, timed out or unreachable. It does not keep the provider's or the database's text.
 
 ## 11. Backup and restore
 
@@ -672,7 +676,6 @@ Money:
 - A reported total that is not input plus output makes the charge unknown.
 - A stopped run has no known outcome. The provider may have charged for it.
 - Without a funding policy, Fleet dispatch is refused. Other work-item runs need a consent for each attempt. This guide found no budget check for other turns.
-- A policy file that cannot be read or parsed makes the turn controller panic when it is built. Check the journal after a start.
 
 Sandbox:
 
@@ -720,7 +723,7 @@ Merge worker:
 
 Logs:
 
-- Provider error text is not kept for the operator. Only a fixed failure kind and the HTTP status are logged.
+- Provider and database error text is not kept for the operator. Only a fixed failure kind and codes are logged.
 - A filter that names a dependency lifts its limit. `rig_core=warn` prints raw provider errors.
 
 Release gate:

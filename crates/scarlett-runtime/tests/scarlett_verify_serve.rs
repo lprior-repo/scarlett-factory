@@ -416,6 +416,7 @@ async fn leased_checkout(
             worker_id: "worker:1".into(),
             pool: pool.clone(),
         }),
+        None,
     )
     .await?
     .ok_or("no checkout was provisioned")?;
