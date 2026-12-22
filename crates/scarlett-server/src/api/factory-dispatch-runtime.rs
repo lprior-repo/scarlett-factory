@@ -639,10 +639,7 @@ impl Effects {
                     reason = "nonretryable_setup_failure",
                     "Factory kickoff dispatch rejected"
                 );
-                return Err(StartError::failed(
-                    FailureCode::RunConfigurationInvalid,
-                    "controller turn configuration unavailable",
-                ));
+                return reject_nonretryable_setup(&attempt, pool).await;
             }
             Err(FleetPrepareError::Provider(disposition)) => (TurnMeter::default(), disposition),
             Err(FleetPrepareError::Workspace(error)) => {
@@ -692,6 +689,27 @@ impl Effects {
             Ok(Recovery::Start) => Err(StartError::unknown("Kickoff receipt not found")),
             Err(error) => settlement_failure(attempt.record, error),
         }
+    }
+}
+
+async fn reject_nonretryable_setup(
+    attempt: &Attempt<'_>,
+    pool: &PgPool,
+) -> Result<PendingStartDisposition, StartError> {
+    let meter = TurnMeter::default();
+    let end = metered_end(&meter, RunOutcome::Error);
+    match attempt
+        .refuse_before_provider(
+            pool,
+            SystemClock::now_ms(),
+            &end,
+            FailureCode::RunConfigurationInvalid,
+            "controller turn configuration unavailable",
+        )
+        .await
+    {
+        Ok(()) => Ok(PendingStartDisposition::Settled),
+        Err(error) => settlement_failure(attempt.record, error),
     }
 }
 

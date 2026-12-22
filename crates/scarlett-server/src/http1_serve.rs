@@ -4,15 +4,18 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use axum::body::Body;
 use axum::extract::Request;
+use axum::http::header::CONTENT_TYPE;
 use axum::response::Response;
+use futures_util::{future::BoxFuture, StreamExt};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper_util::rt::TokioIo;
 use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tower::Service;
+use tower::{Service, ServiceExt};
 
 use crate::http1_front::{self, HEADERS_TIMEOUT, Verdict};
 
@@ -60,7 +63,7 @@ where
                         };
                         let connection = http1::Builder::new().serve_connection(
                             TokioIo::new(PrefixedIo::new(head, stream)),
-                            TowerToHyperService::new(service),
+                            TowerToHyperService::new(close_streams_on_shutdown(service, watcher.clone())),
                         ).with_upgrades();
                         tokio::pin!(connection);
                         tokio::select! {
@@ -197,6 +200,50 @@ impl AsyncWrite for PrefixedIo {
     }
 }
 
+fn close_streams_on_shutdown<S>(
+    service: S,
+    shutdown: tokio::sync::watch::Receiver<()>,
+) -> impl Service<
+    Request<Incoming>,
+    Response = Response,
+    Error = Infallible,
+    Future = BoxFuture<'static, Result<Response, Infallible>>,
+> + Clone
+where
+    S: Service<Request<Incoming>, Response = Response, Error = Infallible> + Clone + Send + 'static,
+    S::Future: Send + 'static,
+{
+    tower::service_fn(move |request: Request<Incoming>| {
+        let service = service.clone();
+        let shutdown = shutdown.clone();
+        let response: BoxFuture<'static, Result<Response, Infallible>> = Box::pin(async move {
+            let response = service.oneshot(request).await?;
+            if response
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| value.starts_with("text/event-stream"))
+            {
+                let (parts, body) = response.into_parts();
+                let body_stream = futures_util::stream::unfold(
+                    (body.into_data_stream(), shutdown),
+                    |(mut body, mut shutdown)| async move {
+                        tokio::select! {
+                            biased;
+                            _ = shutdown.changed() => None,
+                            item = body.next() => item.map(|item| (item, (body, shutdown))),
+                        }
+                    },
+                );
+                Ok(Response::from_parts(parts, Body::from_stream(body_stream)))
+            } else {
+                Ok(response)
+            }
+        });
+        response
+    })
+}
+
 async fn answer_and_drain(stream: &mut TcpStream, response: &[u8]) {
     if stream.write_all(response).await.is_err() || stream.shutdown().await.is_err() {
         return;
@@ -206,4 +253,107 @@ async fn answer_and_drain(stream: &mut TcpStream, response: &[u8]) {
         while matches!(stream.read(&mut sink).await, Ok(read) if read > 0) {}
     })
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use futures_util::{future::BoxFuture, stream, StreamExt};
+    use tokio::sync::{watch, Notify};
+    use tower::service_fn;
+
+    fn app(
+        work_started: std::sync::Arc<Notify>,
+    ) -> impl Service<
+             Request<Incoming>,
+             Response = Response,
+             Error = Infallible,
+             Future = BoxFuture<'static, Result<Response, Infallible>>,
+         > + Clone {
+        service_fn(move |request: Request<Incoming>| {
+            let path = request.uri().path().to_owned();
+            let work_started = work_started.clone();
+            let response: BoxFuture<'static, Result<Response, Infallible>> = Box::pin(async move {
+                let response = match path.as_str() {
+                    "/stream" => Response::builder()
+                        .status(StatusCode::OK)
+                        .header("content-type", "text/event-stream")
+                        .body(Body::from_stream(
+                            stream::iter([Ok::<_, Infallible>("data: ready\n\n".to_owned())])
+                                .chain(stream::pending::<Result<String, Infallible>>()),
+                        ))
+                        .unwrap(),
+                    _ => {
+                        work_started.notify_one();
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        Response::new(Body::from("done"))
+                    }
+                };
+                Ok::<_, Infallible>(response)
+            });
+            response
+        })
+    }
+
+    #[tokio::test]
+    async fn shutdown_closes_live_streams_and_finishes_in_flight_requests() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (stop, _) = watch::channel(false);
+        let mut shutdown = stop.subscribe();
+        let work_started = std::sync::Arc::new(Notify::new());
+        let serving = tokio::spawn(serve(listener, app(work_started.clone()), async move {
+            drop(shutdown.wait_for(|stopped| *stopped).await);
+        }));
+
+        let mut stream_io = TcpStream::connect(address).await.unwrap();
+        stream_io
+            .write_all(b"GET /stream HTTP/1.1\r\nhost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        let mut buffer = [0_u8; 4096];
+        let mut received = Vec::new();
+        loop {
+            let read = tokio::time::timeout(Duration::from_secs(5), stream_io.read(&mut buffer))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(read > 0, "stream closed before its first chunk");
+            received.extend_from_slice(&buffer[..read]);
+            if received
+                .windows(b"data: ready".len())
+                .any(|window| window == b"data: ready")
+            {
+                break;
+            }
+        }
+
+        let mut work_io = TcpStream::connect(address).await.unwrap();
+        work_io
+            .write_all(b"GET /work HTTP/1.1\r\nhost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), work_started.notified())
+            .await
+            .unwrap();
+
+        stop.send_replace(true);
+        tokio::time::timeout(Duration::from_secs(10), serving)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+
+        let mut response = Vec::new();
+        work_io.read_to_end(&mut response).await.unwrap();
+        assert!(String::from_utf8_lossy(&response).contains("done"));
+
+        let mut rest = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), stream_io.read_to_end(&mut rest))
+            .await
+            .unwrap()
+            .unwrap();
+    }
 }
