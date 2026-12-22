@@ -65,7 +65,11 @@ fn run_verifier(
         .spawn()?;
     let mut input = binding;
     input.extend_from_slice(patch);
-    child.stdin.take().ok_or("verifier stdin unavailable")?.write_all(&input)?;
+    // A verifier that refuses the caller's key exits without reading its input.
+    match child.stdin.take().ok_or("verifier stdin unavailable")?.write_all(&input) {
+        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => return Err(error.into()),
+        _ => {}
+    }
     Ok(child.wait_with_output()?)
 }
 

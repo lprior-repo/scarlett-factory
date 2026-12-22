@@ -24,6 +24,8 @@ const DEFAULT_WAIT_SECONDS: u64 = 300;
 /// own error instead of an unexplained turn timeout.
 pub const MAX_WAIT_SECONDS: u64 = 540;
 const POLL: Duration = Duration::from_secs(1);
+/// Kept free after the wait for the remote probe and the push.
+const PUBLISH_RESERVE: Duration = Duration::from_secs(30);
 const MAX_MESSAGE_BYTES: u64 = 16 * 1024;
 const MAX_POLICY_BYTES: u64 = 256 * 1024;
 const MAX_DETAIL_BYTES: usize = 200;
@@ -250,13 +252,15 @@ impl Checkout {
     ///
     /// Does nothing when no request directory is configured. Success means only
     /// that waiting is over: the caller must still pass `require_receipt`.
-    /// `active` is polled so a cancelled turn or a lost lease ends the wait.
+    /// `active` is polled so a cancelled turn or a lost lease ends the wait,
+    /// and the wait always ends before `turn_ends`.
     pub async fn await_independent_receipt<F, Fut>(
         &self,
         tree: &str,
         branch: &str,
         package: &str,
         passed: u64,
+        turn_ends: tokio::time::Instant,
         mut active: F,
     ) -> Result<(), String>
     where
@@ -272,7 +276,15 @@ impl Checkout {
             Err(std::env::VarError::NotPresent) => None,
             Err(std::env::VarError::NotUnicode(_)) => Some(String::new()),
         };
-        let seconds = wait_limit(configured_wait.as_deref())?;
+        let limit = wait_limit(configured_wait.as_deref())?;
+        let remaining = turn_ends
+            .saturating_duration_since(tokio::time::Instant::now())
+            .saturating_sub(PUBLISH_RESERVE)
+            .as_secs();
+        if remaining == 0 {
+            return Err("Too little time is left in this turn for independent verification".into());
+        }
+        let seconds = limit.min(remaining);
         let root = private_directory(Path::new(&requests), REQUESTS_ENV)?;
         let receipts = self.receipt_directory()?;
         if paths_overlap(&root, &self.roots.worktree)
@@ -351,8 +363,13 @@ impl Checkout {
                 return Err("Independent verification stopped because this run is no longer active".into());
             }
             if tokio::time::Instant::now() >= deadline {
+                let advice = if seconds < limit {
+                    "This turn has no time left to wait longer".to_owned()
+                } else {
+                    format!("Check that the scarlett-verify service is running, or raise {WAIT_ENV}")
+                };
                 return Err(format!(
-                    "No answer from the independent verifier within {seconds} seconds. Check that the scarlett-verify service is running, or raise {WAIT_ENV}"
+                    "No answer from the independent verifier within {seconds} seconds. {advice}"
                 ));
             }
             tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + POLL)).await;
@@ -385,6 +402,10 @@ pub struct VerifiedRepository {
 pub struct VerifiedPackage {
     pub name: String,
     pub required_tests: Vec<String>,
+    /// Must be set to accept a package without required tests. Any passing
+    /// test then counts, including one the candidate wrote.
+    #[serde(default)]
+    allow_no_required_tests: bool,
 }
 
 impl VerifierPolicy {
@@ -426,6 +447,14 @@ impl VerifierPolicy {
                     .all(|package| !package.name.is_empty() && packages.insert(&package.name))
             {
                 return Err("verifier policy needs unique package names for each repository".into());
+            }
+            if let Some(package) = repository.packages.iter().find(|package| {
+                package.required_tests.is_empty() && !package.allow_no_required_tests
+            }) {
+                return Err(format!(
+                    "verifier policy names no required_tests for package {:?}; list them, or set allow_no_required_tests to true",
+                    package.name
+                ));
             }
             repository.artifact_scope()?;
         }
@@ -597,12 +626,22 @@ mod tests {
             ("trusted_ref", serde_json::json!("main")),
             ("mirror_path", serde_json::json!("repo.git")),
             ("packages", serde_json::json!([])),
+            ("packages", serde_json::json!([{"name": "fixture", "required_tests": []}])),
+            (
+                "packages",
+                serde_json::json!([{"name": "fixture", "required_tests": [], "allow_no_required_tests": false}]),
+            ),
             ("extra", serde_json::json!(true)),
         ] {
             let mut changed = entry.clone();
             changed[key] = value;
             assert!(load(serde_json::json!({"repositories": [changed]}), 0o600)?.is_err(), "{key}");
         }
+        let mut opted_out = entry.clone();
+        opted_out["packages"] = serde_json::json!([
+            {"name": "fixture", "required_tests": [], "allow_no_required_tests": true}
+        ]);
+        assert!(load(serde_json::json!({"repositories": [opted_out]}), 0o600)?.is_ok());
         Ok(())
     }
 }
