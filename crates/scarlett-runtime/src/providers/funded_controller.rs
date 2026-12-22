@@ -9,6 +9,7 @@ use thiserror::Error;
 use crate::funding_policy::{FundingAuthorization, ModelPricing};
 use crate::pg::work_item_funding::{
     AttemptIdentity, CallTicket, FundingError, mark_unknown_because, reserve_next_call, settle_call,
+    settle_call_because,
 };
 use crate::turn::controller_chat::{
     AsyncChatProvider, AsyncChatReply, CancelFlag, ChatChunkStream, TurnFuture,
@@ -148,8 +149,7 @@ impl AsyncChatProvider for FundedControllerProvider {
                     Ok(AsyncChatReply::Stream(Box::pin(funded)))
                 }
                 reply @ AsyncChatReply::Status { status, .. } => {
-                    let reason = format!("the provider answered with HTTP status {status}");
-                    hold_unknown(&self.pool, &ticket, &reason).await;
+                    finish_http_failure(&self.pool, &ticket, status).await;
                     Ok(reply)
                 }
             }
@@ -197,8 +197,22 @@ impl FundedStream {
 
     fn finalization(&self) -> Option<TurnFuture<'static, bool>> {
         let ticket = self.ticket.clone()?;
-        let charge = resolve_charge(self.usage.take_terminal(), &ticket, self.pricing.as_ref());
         let pool = self.pool.clone();
+        let outcome = self.usage.take_terminal();
+        match outcome {
+            Some(ProviderUsageOutcome::HttpFailure(status)) => {
+                return Some(Box::pin(async move {
+                    finish_http_failure(&pool, &ticket, status).await
+                }));
+            }
+            Some(ProviderUsageOutcome::NotSent) => {
+                return Some(Box::pin(async move {
+                    settle_free(&pool, &ticket, "the call was cancelled before it was sent").await
+                }));
+            }
+            _ => {}
+        }
+        let charge = resolve_charge(outcome, &ticket, self.pricing.as_ref());
         let observer = self.settle_observer.clone();
         Some(Box::pin(async move {
             let (usage, actual) = match charge {
@@ -314,6 +328,27 @@ async fn hold_unknown(pool: &PgPool, ticket: &CallTicket, reason: &str) -> bool 
     }
 }
 
+/// A provider does not bill a request it rejected with a 4xx status. After any
+/// other failure status it may have done billable work.
+async fn finish_http_failure(pool: &PgPool, ticket: &CallTicket, status: u16) -> bool {
+    if (400..500).contains(&status) {
+        let reason = format!("the provider rejected the request with HTTP status {status}");
+        settle_free(pool, ticket, &reason).await
+    } else {
+        let reason = format!("the provider answered with HTTP status {status}");
+        hold_unknown(pool, ticket, &reason).await
+    }
+}
+
+async fn settle_free(pool: &PgPool, ticket: &CallTicket, reason: &str) -> bool {
+    match settle_call_because(pool, &ticket.ticket_id, 0, reason).await {
+        Ok(_) => true,
+        Err(error) => {
+            hold_unknown(pool, ticket, &format!("settling at zero failed: {error}")).await
+        }
+    }
+}
+
 /// The exact charge for a finished call, or why it cannot be known.
 fn resolve_charge(
     outcome: Option<ProviderUsageOutcome>,
@@ -327,6 +362,9 @@ fn resolve_charge(
         Some(ProviderUsageOutcome::Completed(usage)) => usage,
         Some(ProviderUsageOutcome::Partial(_)) => {
             return Err("the call was interrupted before its usage was complete".to_owned());
+        }
+        Some(ProviderUsageOutcome::HttpFailure(_) | ProviderUsageOutcome::NotSent) => {
+            return Err("the provider produced no completion".to_owned());
         }
         Some(ProviderUsageOutcome::Missing | ProviderUsageOutcome::Pending) | None => {
             return Err("the call ended without provider usage".to_owned());

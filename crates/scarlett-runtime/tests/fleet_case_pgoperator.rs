@@ -363,6 +363,10 @@ async fn control_cli_lists_and_settles_funding_tickets() -> TestResult {
         assert!(!settle("25", &confirm("24"))?.status.success(), "confirmation binds the amount");
         assert!(!settle("61", &confirm("61"))?.status.success(), "above the reservation");
         assert!(!settle("-1", &confirm("-1"))?.status.success(), "negative");
+        let overrun = ["funding-settle", "--ticket", TICKET, "--amount-microusd", "60",
+            "--true-amount-microusd", "61", "--reason", "invoice", "--confirm", &confirm("60")];
+        let refused = fleet_control(&[&base[..], &overrun].concat())?;
+        assert!(!refused.status.success(), "confirmation binds the true cost");
         let first = settle("25", &confirm("25"))?;
         assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
         assert!(output_text(&first).contains("settled: chargedMicrousd=25 releasedMicrousd=35 actor=uid:"));
@@ -385,6 +389,25 @@ async fn control_cli_lists_and_settles_funding_tickets() -> TestResult {
         .fetch_all(&pool)
         .await?;
         assert_eq!(audit, [(25, "provider invoice".to_owned())]);
+
+        let second = "00000000-0000-4000-8000-000000000003";
+        sqlx::raw_sql(&format!(
+            "INSERT INTO factory_work_item_funding_tickets (ticket_id, pending_start_id, org_id,
+                 factory_project_id, work_item_id, work_item_generation, attempt_ordinal, lease_owner,
+                 claim_generation, call_number, provider, model, scope, reserved_microusd, status)
+             VALUES ('{second}', '{START}', 'org', 'project', 'item', 1, 1, 'owner', 1, 2, 'gateway',
+                 'model', 'scope', 20, 'unknown');
+             UPDATE factory_work_item_funding_reservations SET remaining_microusd = remaining_microusd - 20;"
+        ))
+        .execute(&pool)
+        .await?;
+        let confirm = format!("SETTLE FUNDING TICKET {second} AT 20 MICROUSD OF TRUE COST 33");
+        let overrun = ["funding-settle", "--ticket", second, "--amount-microusd", "20",
+            "--true-amount-microusd", "33", "--reason", "invoice", "--confirm", &confirm];
+        let settled = fleet_control(&[&base[..], &overrun].concat())?;
+        assert!(settled.status.success(), "{}", String::from_utf8_lossy(&settled.stderr));
+        let listed = output_text(&list()?);
+        assert!(listed.contains(&format!("overrun ticket={second} chargedMicrousd=20 trueMicrousd=33")), "{listed}");
         Ok(())
     }
     .await;

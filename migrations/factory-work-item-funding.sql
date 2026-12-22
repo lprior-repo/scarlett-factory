@@ -94,18 +94,22 @@ WHERE r.pending_start_id = calls.pending_start_id
   AND r.next_call_number < calls.next_call_number;
 
 ALTER TABLE factory_work_item_funding_tickets
-    ADD COLUMN IF NOT EXISTS unknown_reason text;
+    ADD COLUMN IF NOT EXISTS unknown_reason text,
+    ADD COLUMN IF NOT EXISTS settled_reason text;
 
 CREATE TABLE IF NOT EXISTS factory_work_item_funding_reconciliations (
     ticket_id uuid PRIMARY KEY REFERENCES factory_work_item_funding_tickets (ticket_id),
     reserved_microusd bigint NOT NULL,
     actual_microusd bigint NOT NULL,
+    true_microusd bigint,
     previous_status text NOT NULL,
     actor text NOT NULL,
     reason text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT factory_work_item_funding_reconciliation_amounts_check CHECK (
         actual_microusd BETWEEN 0 AND reserved_microusd
+        AND (true_microusd IS NULL
+             OR (true_microusd > reserved_microusd AND actual_microusd = reserved_microusd))
     ),
     CONSTRAINT factory_work_item_funding_reconciliation_text_check CHECK (actor <> '' AND reason <> '')
 );

@@ -5,9 +5,13 @@ use std::{error::Error, sync::Arc};
 use futures::StreamExt;
 use scarlett_runtime::{
     funding_policy::{FundingAuthorization, FundingPolicy},
+    pg::factory_dispatch_leases::{
+        LeaseIdentity, PendingClaimUpdate, PendingStartFailure, complete_pending_start,
+        fail_pending_start, update_pending_claim,
+    },
     pg::work_item_funding::{
-        AttemptIdentity, FundingError, hold_dead_lease_tickets, reconcile_ticket,
-        reserve_initial_attempt, reserve_next_call, settle_call, unsettled_tickets,
+        AttemptIdentity, FundingError, hold_dead_lease_tickets, mark_unknown, overruns, reconcile_ticket,
+        release_ended_attempts, reserve_initial_attempt, reserve_next_call, settle_call, unsettled_tickets,
     },
     providers::{RigChatProvider, funded_controller::FundedControllerProvider},
     turn::controller_chat::{AsyncChatProvider, AsyncChatReply, CancelFlag},
@@ -68,6 +72,15 @@ fn ten_microusd() -> Value {
         "prompt_tokens_details":{"cached_tokens":2}})
 }
 
+fn http_error(status: u16) -> String {
+    let body = r#"{"error":{"message":"scripted failure"}}"#;
+    format!(
+        "HTTP/1.1 {status} Scripted\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// Serves one reply per connection: an SSE body, or a whole HTTP response.
 async fn scripted_endpoint(replies: Vec<String>) -> Result<String, Box<dyn Error>> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/v1", listener.local_addr()?);
@@ -89,6 +102,11 @@ async fn scripted_endpoint(replies: Vec<String>) -> Result<String, Box<dyn Error
                 if read == 0 || body.len() >= length {
                     break;
                 }
+            }
+            if reply.starts_with("HTTP/1.1") {
+                let _ = socket.write_all(reply.as_bytes()).await;
+                let _ = socket.shutdown().await;
+                continue;
             }
             let head = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -199,11 +217,18 @@ async fn charges_that_cannot_be_known_stay_held_with_a_reason() -> TestResult {
     let over = json!({"prompt_tokens":101,"completion_tokens":0,"total_tokens":101,
         "prompt_tokens_details":{"cached_tokens":0}});
     let no_cache_count = json!({"prompt_tokens":6,"completion_tokens":5,"total_tokens":11});
+    let hidden_reasoning = json!({"prompt_tokens":10,"completion_tokens":2,"total_tokens":92,
+        "prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":80}});
     let truncated = completion("model", None).split("data: [DONE]").next().unwrap_or("").replace("\"stop\"", "null");
     for (name, pricing, reply, reason) in [
         ("no pricing", None, completion("model", Some(ten_microusd())), "no pricing"),
         ("no usage", Some(unit_pricing()), completion("model", None), "not reported"),
-        ("no cache count", Some(unit_pricing()), completion("model", Some(no_cache_count)), "cached input"),
+        ("no cache count", Some(unit_pricing()), completion("model", Some(no_cache_count.clone())), "cached input"),
+        ("free but unreported cache", Some(json!({
+            "inputMicrousdPerMillion": 1_000_000, "outputMicrousdPerMillion": 1_000_000,
+            "cachedInputReadMicrousdPerMillion": 0, "cacheWriteMicrousdPerMillion": 0
+        })), completion("model", Some(no_cache_count.clone())), "cached input"),
+        ("reasoning outside output", Some(unit_pricing()), completion("model", Some(hidden_reasoning)), "input plus output"),
         ("other model", Some(unit_pricing()), completion("model-2026", Some(ten_microusd())), "model-2026"),
         ("over reservation", Some(unit_pricing()), completion("model", Some(over)), "101 micro-USD exceeds the 100 reserved"),
         ("interrupted", Some(unit_pricing()), truncated, "interrupted"),
@@ -353,32 +378,32 @@ async fn operator_settles_an_unknown_charge_once_and_unblocks_the_attempt() -> T
         let id = ticket.ticket_id.as_str();
 
         assert!(matches!(
-            reconcile_ticket(&pool, id, 81, "uid:0", "invoice").await,
+            reconcile_ticket(&pool, id, 81, None, "uid:0", "invoice").await,
             Err(FundingError::ChargeAboveReservation { actual_microusd: 81, reserved_microusd: 80 })
         ));
         for (actor, reason) in [("uid:0", " "), ("", "invoice"), ("uid:0", "two\nlines")] {
             assert!(matches!(
-                reconcile_ticket(&pool, id, 12, actor, reason).await,
+                reconcile_ticket(&pool, id, 12, None, actor, reason).await,
                 Err(FundingError::InvalidOperatorText)
             ));
         }
         for missing in ["not-a-uuid", "00000000-0000-4000-8000-0000000000ff"] {
             assert!(matches!(
-                reconcile_ticket(&pool, missing, 12, "uid:0", "invoice").await,
+                reconcile_ticket(&pool, missing, 12, None, "uid:0", "invoice").await,
                 Err(FundingError::MissingTicket)
             ));
         }
         assert_eq!(ledger(&pool).await?, (100, 0, 20), "refusals change nothing");
 
-        let settled = reconcile_ticket(&pool, id, 12, "uid:0", "invoice").await?;
+        let settled = reconcile_ticket(&pool, id, 12, None, "uid:0", "invoice").await?;
         assert_eq!(settled.settlement.refunded_microusd, 68);
         assert!(!settled.already_settled);
         assert_eq!(ledger(&pool).await?, (88, 12, 88));
-        let repeated = reconcile_ticket(&pool, id, 12, "uid:0", "again").await?;
+        let repeated = reconcile_ticket(&pool, id, 12, None, "uid:0", "again").await?;
         assert!(repeated.already_settled);
         assert_eq!(repeated.settlement, settled.settlement);
         assert!(matches!(
-            reconcile_ticket(&pool, id, 13, "uid:0", "invoice").await,
+            reconcile_ticket(&pool, id, 13, None, "uid:0", "invoice").await,
             Err(FundingError::SettlementConflict)
         ));
         assert_eq!(ledger(&pool).await?, (88, 12, 88));
@@ -416,14 +441,261 @@ async fn operator_cannot_settle_a_call_that_may_still_be_running() -> TestResult
         reserve_initial_attempt(&pool, &identity, GRANT).await?;
         let ticket = reserve_next_call(&pool, &identity, 40, "gateway", "model", "s").await?;
         assert!(matches!(
-            reconcile_ticket(&pool, &ticket.ticket_id, 1, "uid:0", "invoice").await,
+            reconcile_ticket(&pool, &ticket.ticket_id, 1, None, "uid:0", "invoice").await,
             Err(FundingError::CallInProgress)
         ));
         sqlx::query("UPDATE factory_pending_starts SET lease_expires_at = now() - interval '1 second'")
             .execute(&pool)
             .await?;
-        let settled = reconcile_ticket(&pool, &ticket.ticket_id, 1, "uid:0", "invoice").await?;
+        let settled = reconcile_ticket(&pool, &ticket.ticket_id, 1, None, "uid:0", "invoice").await?;
         assert_eq!(settled.settlement.refunded_microusd, 39);
+        Ok(())
+    })
+    .await
+}
+
+/// Leases the start under a real worker token, which ending an attempt needs.
+async fn setup_leased(pool: &PgPool) -> Result<AttemptIdentity, Box<dyn Error>> {
+    let mut identity = setup(pool, 1, GRANT).await?;
+    identity.lease_owner = "worker:1:7:00000000-0000-4000-8000-00000000abcd".into();
+    sqlx::query("UPDATE factory_pending_starts SET lease_owner = $1")
+        .bind(&identity.lease_owner)
+        .execute(pool)
+        .await?;
+    reserve_initial_attempt(pool, &identity, GRANT).await?;
+    Ok(identity)
+}
+
+fn lease(identity: &AttemptIdentity) -> LeaseIdentity<'_> {
+    LeaseIdentity {
+        id: &identity.pending_start_id,
+        org_id: ORG,
+        factory_project_id: PROJECT,
+        owner_id: &identity.lease_owner,
+    }
+}
+
+fn failure(terminal: bool) -> PendingStartFailure<'static> {
+    PendingStartFailure {
+        terminal,
+        available_at_ms: 0,
+        failure_code: "code",
+        last_error: "error",
+        now_ms: 0,
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
+async fn a_rejected_request_costs_nothing_and_a_server_error_stays_held() -> TestResult {
+    for status in [400_u16, 401, 404, 429, 500, 503] {
+        factory_schema::with_factory_pool("http", |pool, _| async move {
+            schema_setup(&pool).await?;
+            let identity = setup(&pool, 1, GRANT).await?;
+            reserve_initial_attempt(&pool, &identity, GRANT).await?;
+            // Unpriced: a rejection needs no price.
+            let provider = funded(&pool, &identity, 80, None, vec![http_error(status)]).await?;
+            assert!(call(&provider).await.is_some(), "{status}");
+            let (state, actual, settled_reason): (String, Option<i64>, Option<String>) = sqlx::query_as(
+                "SELECT status, actual_microusd, settled_reason FROM factory_work_item_funding_tickets",
+            )
+            .fetch_one(&pool)
+            .await?;
+            if status < 500 {
+                assert_eq!((state.as_str(), actual), ("settled", Some(0)), "{status}");
+                assert!(settled_reason.is_some_and(|why| why.contains(&status.to_string())));
+                assert_eq!(ledger(&pool).await?, (100, 0, 100), "{status}");
+            } else {
+                assert_eq!((state.as_str(), actual), ("unknown", None), "{status}");
+                assert_eq!(settled_reason, None);
+                assert_eq!(ledger(&pool).await?, (100, 0, 20), "{status}");
+            }
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
+async fn a_call_cancelled_before_it_is_sent_costs_nothing() -> TestResult {
+    factory_schema::with_factory_pool("unsnt", |pool, _| async move {
+        schema_setup(&pool).await?;
+        let identity = setup(&pool, 1, GRANT).await?;
+        reserve_initial_attempt(&pool, &identity, GRANT).await?;
+        let provider = funded(&pool, &identity, 80, None, vec![]).await?;
+        let cancel = CancelFlag::default();
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        let body = json!({"model":"model","messages":[{"role":"user","content":"hello"}]});
+        let AsyncChatReply::Stream(mut stream) = provider.stream(&body, &cancel).await? else {
+            panic!("expected a stream");
+        };
+        assert!(stream.next().await.is_none());
+        assert_eq!(ledger(&pool).await?, (100, 0, 100));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
+async fn a_late_result_and_an_operator_never_both_settle() -> TestResult {
+    factory_schema::with_factory_pool("race", |pool, _| async move {
+        schema_setup(&pool).await?;
+        let identity = setup_leased(&pool).await?;
+        let mut spent = 0;
+        for _ in 0..20 {
+            let ticket = reserve_next_call(&pool, &identity, 5, "gateway", "model", "s").await?;
+            mark_unknown(&pool, &ticket.ticket_id).await?;
+            let (late, operator) = tokio::join!(
+                settle_call(&pool, &ticket.ticket_id, 1),
+                reconcile_ticket(&pool, &ticket.ticket_id, 2, None, "uid:0", "invoice"),
+            );
+            spent += match (late, operator) {
+                (Ok(_), Err(FundingError::SettlementConflict)) => 1,
+                (Err(FundingError::SettlementConflict), Ok(_)) => 2,
+                other => panic!("exactly one settlement must win: {other:?}"),
+            };
+            assert_eq!(ledger(&pool).await?, (100 - spent, spent, 100 - spent));
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
+async fn an_overrun_charges_the_reservation_and_records_the_true_cost() -> TestResult {
+    factory_schema::with_factory_pool("overr", |pool, _| async move {
+        schema_setup(&pool).await?;
+        let identity = setup_leased(&pool).await?;
+        let ticket = reserve_next_call(&pool, &identity, 40, "gateway", "model", "s").await?;
+        mark_unknown(&pool, &ticket.ticket_id).await?;
+        let id = ticket.ticket_id.as_str();
+        for (charge, cost) in [(39, 90), (40, 40), (40, 0)] {
+            assert!(matches!(
+                reconcile_ticket(&pool, id, charge, Some(cost), "uid:0", "invoice").await,
+                Err(FundingError::InvalidOverrun)
+            ));
+        }
+        assert!(overruns(&pool, 10).await?.is_empty());
+        for already_settled in [false, true] {
+            let result = reconcile_ticket(&pool, id, 40, Some(90), "uid:0", "invoice").await?;
+            assert_eq!(result.already_settled, already_settled);
+        }
+        assert!(matches!(
+            reconcile_ticket(&pool, id, 40, Some(91), "uid:0", "invoice").await,
+            Err(FundingError::SettlementConflict)
+        ));
+        assert_eq!(ledger(&pool).await?, (60, 40, 60));
+        let [overrun] = &overruns(&pool, 10).await?[..] else {
+            panic!("expected one overrun");
+        };
+        assert_eq!((overrun.ticket_id.as_str(), overrun.charged_microusd, overrun.true_microusd), (id, 40, 90));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
+async fn ending_an_attempt_returns_only_its_unused_grant_and_only_once() -> TestResult {
+    for ending in ["complete", "fail", "claim complete", "claim fail"] {
+        factory_schema::with_factory_pool("ended", |pool, _| async move {
+            schema_setup(&pool).await?;
+            let identity = setup_leased(&pool).await?;
+            let reserve = |amount| reserve_next_call(&pool, &identity, amount, "gateway", "model", "s");
+            let settled = reserve(10).await?;
+            settle_call(&pool, &settled.ticket_id, 4).await?;
+            let held = reserve(20).await?;
+            let unknown = reserve(30).await?;
+            mark_unknown(&pool, &unknown.ticket_id).await?;
+            assert_eq!(ledger(&pool).await?, (96, 4, 46));
+
+            // Ends the attempt twice, as a worker that lost the reply would.
+            for expected in [true, false] {
+                let ended = match ending {
+                    "complete" => complete_pending_start(&pool, lease(&identity), 0).await?.is_some(),
+                    "fail" => fail_pending_start(&pool, lease(&identity), failure(true)).await?.is_some(),
+                    claim => {
+                        let update = if claim == "claim complete" {
+                            PendingClaimUpdate::Complete
+                        } else {
+                            PendingClaimUpdate::Fail {
+                                terminal: true, retry_at_ms: 0, run_attempt: 1,
+                                failure_code: "code", last_error: "error",
+                            }
+                        };
+                        let binding: String = sqlx::query_scalar("SELECT binding_id FROM factory_pending_starts")
+                            .fetch_one(&pool)
+                            .await?;
+                        if expected {
+                            // A crash before the commit ends nothing and returns nothing.
+                            let mut lost = pool.begin().await?;
+                            assert!(update_pending_claim(&mut lost, lease(&identity), &binding, 1, update).await?);
+                            lost.rollback().await?;
+                            assert_eq!(ledger(&pool).await?, (96, 4, 46), "{ending}");
+                        }
+                        let mut tx = pool.begin().await?;
+                        let ended = update_pending_claim(&mut tx, lease(&identity), &binding, 1, update).await?;
+                        tx.commit().await?;
+                        ended
+                    }
+                };
+                assert_eq!(ended, expected, "{ending}");
+                assert_eq!(ledger(&pool).await?, (50, 4, 0), "{ending}: 20 held and 30 unknown remain");
+            }
+
+            // The held call's late result, then the operator, settle what is left.
+            settle_call(&pool, &held.ticket_id, 5).await?;
+            settle_call(&pool, &held.ticket_id, 5).await?;
+            assert_eq!(ledger(&pool).await?, (30, 9, 0), "{ending}");
+            for already_settled in [false, true] {
+                let result = reconcile_ticket(&pool, &unknown.ticket_id, 12, None, "uid:0", "invoice").await?;
+                assert_eq!(result.already_settled, already_settled);
+                assert_eq!(result.settlement.refunded_microusd, 18);
+                assert_eq!(ledger(&pool).await?, (0, 21, 0), "{ending}");
+            }
+            assert!(matches!(
+                settle_call(&pool, &unknown.ticket_id, 13).await,
+                Err(FundingError::SettlementConflict)
+            ));
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
+async fn a_retried_attempt_keeps_its_grant() -> TestResult {
+    factory_schema::with_factory_pool("retry", |pool, _| async move {
+        schema_setup(&pool).await?;
+        let identity = setup_leased(&pool).await?;
+        assert!(fail_pending_start(&pool, lease(&identity), failure(false)).await?.is_some());
+        assert_eq!(release_ended_attempts(&pool, 10).await?, 0);
+        assert_eq!(ledger(&pool).await?, (100, 0, 100));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
+async fn grants_of_attempts_that_ended_before_the_upgrade_are_swept_once() -> TestResult {
+    factory_schema::with_factory_pool("sweep", |pool, _| async move {
+        schema_setup(&pool).await?;
+        let identity = setup_leased(&pool).await?;
+        reserve_next_call(&pool, &identity, 30, "gateway", "model", "s").await?;
+        sqlx::query("UPDATE factory_pending_starts SET status = 'sent', lease_owner = NULL, lease_expires_at = NULL")
+            .execute(&pool)
+            .await?;
+        assert_eq!(release_ended_attempts(&pool, 10).await?, 1);
+        assert_eq!(ledger(&pool).await?, (30, 0, 0));
+        assert_eq!(release_ended_attempts(&pool, 10).await?, 0);
+        assert_eq!(ledger(&pool).await?, (30, 0, 0));
         Ok(())
     })
     .await

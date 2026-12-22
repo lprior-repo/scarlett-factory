@@ -8,7 +8,7 @@ use scarlett_runtime::pg::fleet::{
     intake_pause, policy, reconcile, set_intake_paused, set_policy, ObservedWorker,
     ReconcileRequest,
 };
-use scarlett_runtime::pg::work_item_funding::{reconcile_ticket, unsettled_tickets};
+use scarlett_runtime::pg::work_item_funding::{overruns, reconcile_ticket, unsettled_tickets};
 use sqlx::postgres::PgPoolOptions;
 
 const SCOPE: &str = "fleet400-global";
@@ -39,7 +39,7 @@ enum Command {
     SetPolicy(SetPolicyArgs),
     #[command(about = "Ingest a bounded provider census from stdin")]
     Reconcile(ReconcileArgs),
-    #[command(about = "List provider calls whose charge is not settled, oldest first")]
+    #[command(about = "List provider calls whose charge is not settled, and settled ones that overran")]
     FundingUnsettled,
     #[command(about = "Settle one provider call at an exact charge")]
     FundingSettle(FundingSettleArgs),
@@ -51,9 +51,18 @@ struct FundingSettleArgs {
     ticket: String,
     #[arg(long, value_parser = clap::value_parser!(i64).range(0..), help = "Exact charge in micro-USD")]
     amount_microusd: i64,
+    #[arg(
+        long,
+        value_parser = clap::value_parser!(i64).range(0..),
+        help = "Real cost above the reservation; requires the whole reservation as --amount-microusd"
+    )]
+    true_amount_microusd: Option<i64>,
     #[arg(long, help = "Audited operator reason")]
     reason: String,
-    #[arg(long, help = "Exact confirmation: SETTLE FUNDING TICKET <ticket> AT <amount> MICROUSD")]
+    #[arg(
+        long,
+        help = "Exact confirmation: SETTLE FUNDING TICKET <ticket> AT <amount> MICROUSD, then OF TRUE COST <amount> if one is given"
+    )]
     confirm: String,
 }
 
@@ -199,12 +208,15 @@ fn validate_funding_settle(args: &FundingSettleArgs) -> Result<(), &'static str>
     {
         return Err("reason must be non-empty, control-free and at most 1024 bytes");
     }
-    let confirmation = format!(
+    let mut confirmation = format!(
         "SETTLE FUNDING TICKET {} AT {} MICROUSD",
         args.ticket, args.amount_microusd
     );
+    if let Some(cost) = args.true_amount_microusd {
+        confirmation.push_str(&format!(" OF TRUE COST {cost}"));
+    }
     if args.confirm != confirmation {
-        return Err("confirmation must match the ticket and amount");
+        return Err("confirmation must match the ticket and amounts");
     }
     Ok(())
 }
@@ -458,6 +470,22 @@ async fn run(cli: Cli) -> Result<(), Box<dyn Error + Send + Sync>> {
                     ticket.unknown_reason.as_deref().unwrap_or("none")
                 );
             }
+            let overruns = overruns(&pool, UNSETTLED_LIST_LIMIT).await?;
+            for overrun in &overruns {
+                println!(
+                    "overrun ticket={} chargedMicrousd={} trueMicrousd={} workItem={:?} project={:?} org={:?} actor={:?} settledAt={} reason={:?}",
+                    overrun.ticket_id,
+                    overrun.charged_microusd,
+                    overrun.true_microusd,
+                    overrun.work_item_id,
+                    overrun.factory_project_id,
+                    overrun.org_id,
+                    overrun.actor,
+                    overrun.created_at.to_rfc3339(),
+                    overrun.reason
+                );
+            }
+            println!("Settled calls that cost more than was charged: {}", overruns.len());
             println!(
                 "Unsettled provider calls: {}{}",
                 tickets.len(),
@@ -475,6 +503,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn Error + Send + Sync>> {
                 &pool,
                 &args.ticket,
                 args.amount_microusd,
+                args.true_amount_microusd,
                 &actor,
                 &args.reason,
             )

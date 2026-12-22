@@ -746,7 +746,7 @@ impl FundableAsyncChatProvider for RigChatProvider {
         Box::pin(async move {
             if cancel.load(Ordering::Relaxed) {
                 let handle = UsageHandle::default();
-                handle.missing();
+                handle.not_sent();
                 return Ok((AsyncChatReply::Stream(Box::pin(futures::stream::empty())), handle));
             }
             let (request, model_name) = rig_request(body)?;
@@ -1194,6 +1194,13 @@ impl futures::Stream for RigAsyncChatStream {
                     self.finishing = Some(Box::pin(streamed.finish()));
                 }
                 std::task::Poll::Ready(Some(Err(error))) => {
+                    // The transport's own status, never a code from the body.
+                    // Outcomes are set once, so this outranks partial usage.
+                    if let Some(status) = error.provider_response_status()
+                        && !status.is_success()
+                    {
+                        self.usage.http_failure(status.as_u16());
+                    }
                     let mut partial = self.streamed.as_ref().map(CompletionStream::partial);
                     if let Some(partial) = partial.as_mut() {
                         apply_captured_response(partial, &self.reported_model);

@@ -81,6 +81,20 @@ pub struct UnsettledTicket {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
+/// A call an operator settled at its whole reservation although it cost more.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct Overrun {
+    pub ticket_id: String,
+    pub org_id: String,
+    pub factory_project_id: String,
+    pub work_item_id: String,
+    pub charged_microusd: i64,
+    pub true_microusd: i64,
+    pub actor: String,
+    pub reason: String,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reconciliation {
     pub settlement: Settlement,
@@ -124,6 +138,8 @@ pub enum FundingError {
         actual_microusd: i64,
         reserved_microusd: i64,
     },
+    #[error("A true amount is only recorded above the reservation, with the whole reservation charged")]
+    InvalidOverrun,
     #[error("The ticket's call may still be running under a live lease")]
     CallInProgress,
     #[error("Operator actor and reason must be non-empty, control-free and at most 1024 bytes")]
@@ -669,6 +685,28 @@ pub async fn settle_call(
     Ok(settlement)
 }
 
+/// Settles a call whose charge follows from something other than its usage,
+/// recording what.
+pub async fn settle_call_because(
+    pool: &PgPool,
+    ticket_id: &str,
+    actual_microusd: i64,
+    reason: &str,
+) -> Result<Settlement, FundingError> {
+    let mut tx = pool.begin().await?;
+    let settlement = settle_call_in(&mut tx, ticket_id, actual_microusd).await?;
+    sqlx::query(
+        "UPDATE factory_work_item_funding_tickets SET settled_reason = $2 \
+         WHERE ticket_id = $1::uuid AND settled_reason IS NULL",
+    )
+    .bind(ticket_id)
+    .bind(reason)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(settlement)
+}
+
 pub async fn settle_call_in(
     tx: &mut Transaction<'_, Postgres>,
     ticket_id: &str,
@@ -711,18 +749,12 @@ async fn settle_call_in_inner(
     if !same_attempt_lineage(&reservation.identity, &ticket.identity) {
         return Err(FundingError::ReservationConflict);
     }
-    if reservation.status != ReservationStatus::Reserved {
-        return Err(FundingError::ReservationConflict);
-    }
     if let Some(stored) = ticket.actual_microusd {
         if stored == actual_microusd {
-            if reservation.status == ReservationStatus::Reserved {
-                return Ok(Settlement {
-                    actual_microusd,
-                    refunded_microusd: ticket.reserved_microusd - actual_microusd,
-                });
-            }
-            return Err(FundingError::ReservationConflict);
+            return Ok(Settlement {
+                actual_microusd,
+                refunded_microusd: ticket.reserved_microusd - actual_microusd,
+            });
         }
         return Err(FundingError::SettlementConflict);
     }
@@ -732,25 +764,32 @@ async fn settle_call_in_inner(
         return Err(FundingError::SettlementConflict);
     }
     let refunded_microusd = ticket.reserved_microusd - actual_microusd;
-    let reservation_updated = sqlx::query(
-        "UPDATE factory_work_item_funding_reservations \
-         SET remaining_microusd = remaining_microusd + $4, updated_at = clock_timestamp() \
-         WHERE pending_start_id = $1::uuid AND work_item_generation = $2 \
-         AND attempt_ordinal = $3 AND status = 'reserved' \
-         AND granted_microusd - remaining_microusd >= $4",
-    )
-    .bind(&ticket.identity.pending_start_id)
-    .bind(ticket.identity.work_item_generation)
-    .bind(ticket.identity.attempt_ordinal)
-    .bind(refunded_microusd)
-    .bind(&reservation.identity.lease_owner)
-    .bind(reservation.identity.claim_generation)
-    .execute(&mut **tx)
-    .await?
-    .rows_affected();
-    if reservation_updated != 1 {
-        return Err(FundingError::ReservationConflict);
-    }
+    // While the attempt runs, the rest returns to its grant and stays reserved
+    // on the work item. After it ended, the rest returns to the work item.
+    let unreserved_microusd = if reservation.status == ReservationStatus::Reserved {
+        let reservation_updated = sqlx::query(
+            "UPDATE factory_work_item_funding_reservations \
+             SET remaining_microusd = remaining_microusd + $4, updated_at = clock_timestamp() \
+             WHERE pending_start_id = $1::uuid AND work_item_generation = $2 \
+             AND attempt_ordinal = $3 AND status = 'reserved' \
+             AND granted_microusd - remaining_microusd >= $4",
+        )
+        .bind(&ticket.identity.pending_start_id)
+        .bind(ticket.identity.work_item_generation)
+        .bind(ticket.identity.attempt_ordinal)
+        .bind(refunded_microusd)
+        .bind(&reservation.identity.lease_owner)
+        .bind(reservation.identity.claim_generation)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+        if reservation_updated != 1 {
+            return Err(FundingError::ReservationConflict);
+        }
+        actual_microusd
+    } else {
+        ticket.reserved_microusd
+    };
     let changed = sqlx::query(
         "UPDATE factory_work_item_funding SET reserved_microusd = reserved_microusd - $4, \
          spent_microusd = spent_microusd + $5, updated_at = clock_timestamp() \
@@ -760,7 +799,7 @@ async fn settle_call_in_inner(
     .bind(&ticket.identity.org_id)
     .bind(&ticket.identity.factory_project_id)
     .bind(&ticket.identity.work_item_id)
-    .bind(actual_microusd)
+    .bind(unreserved_microusd)
     .bind(actual_microusd)
     .execute(&mut **tx)
     .await?
@@ -858,6 +897,87 @@ pub async fn hold_dead_lease_tickets(pool: &PgPool, limit: u16) -> Result<u64, F
     Ok(marked.rows_affected())
 }
 
+/// Returns the unused grant of a pending start's attempts to their work item.
+/// Call this in the transaction that ends the start, after that update. Held
+/// and unknown calls keep their share reserved until each is settled.
+/// Returns how many attempts were released; a repeat releases none.
+pub(crate) async fn end_attempts_in(
+    tx: &mut Transaction<'_, Postgres>,
+    pending_start_id: &str,
+) -> Result<u64, sqlx::Error> {
+    // Dispatch can run on a schema that never had funding.
+    let funded: bool = sqlx::query_scalar(
+        "SELECT to_regclass('factory_work_item_funding_reservations') IS NOT NULL",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if !funded {
+        return Ok(0);
+    }
+    let rows = sqlx::query(
+        "SELECT org_id, factory_project_id, work_item_id, work_item_generation, attempt_ordinal, \
+         remaining_microusd FROM factory_work_item_funding_reservations \
+         WHERE pending_start_id = $1::uuid AND status = 'reserved' \
+         ORDER BY work_item_generation, attempt_ordinal FOR UPDATE",
+    )
+    .bind(pending_start_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut ended = 0;
+    for row in rows {
+        sqlx::query(
+            "UPDATE factory_work_item_funding_reservations SET status = 'released', \
+             remaining_microusd = 0, updated_at = clock_timestamp() \
+             WHERE pending_start_id = $1::uuid AND work_item_generation = $2 AND attempt_ordinal = $3",
+        )
+        .bind(pending_start_id)
+        .bind(row.try_get::<i64, _>("work_item_generation")?)
+        .bind(row.try_get::<i64, _>("attempt_ordinal")?)
+        .execute(&mut **tx)
+        .await?;
+        let returned = sqlx::query(
+            "UPDATE factory_work_item_funding SET reserved_microusd = reserved_microusd - $4, \
+             updated_at = clock_timestamp() WHERE org_id = $1 AND factory_project_id = $2 \
+             AND work_item_id = $3",
+        )
+        .bind(row.try_get::<String, _>("org_id")?)
+        .bind(row.try_get::<String, _>("factory_project_id")?)
+        .bind(row.try_get::<String, _>("work_item_id")?)
+        .bind(row.try_get::<i64, _>("remaining_microusd")?)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+        if returned != 1 {
+            return Err(sqlx::Error::Protocol(
+                "attempt reservation has no work-item funding row".into(),
+            ));
+        }
+        ended += 1;
+    }
+    Ok(ended)
+}
+
+/// Releases up to `limit` starts that ended without returning their grant, such
+/// as those that ended before grants were returned at all.
+pub async fn release_ended_attempts(pool: &PgPool, limit: u16) -> Result<u64, FundingError> {
+    let starts: Vec<String> = sqlx::query_scalar(
+        "SELECT p.id::text FROM factory_pending_starts p WHERE p.status IN ('sent', 'failed') \
+         AND EXISTS (SELECT 1 FROM factory_work_item_funding_reservations r \
+                     WHERE r.pending_start_id = p.id AND r.status = 'reserved') \
+         ORDER BY p.id LIMIT $1",
+    )
+    .bind(i64::from(limit))
+    .fetch_all(pool)
+    .await?;
+    let mut released = 0;
+    for start in starts {
+        let mut tx = pool.begin().await?;
+        released += end_attempts_in(&mut tx, &start).await?;
+        tx.commit().await?;
+    }
+    Ok(released)
+}
+
 /// The oldest `limit` tickets whose charge is not settled.
 pub async fn unsettled_tickets(
     pool: &PgPool,
@@ -875,12 +995,29 @@ pub async fn unsettled_tickets(
     .await?)
 }
 
+/// The newest `limit` operator settlements whose true amount exceeded the
+/// reservation, so the work item's recorded spend is too low by the difference.
+pub async fn overruns(pool: &PgPool, limit: u16) -> Result<Vec<Overrun>, FundingError> {
+    Ok(sqlx::query_as(
+        "SELECT t.ticket_id::text, t.org_id, t.factory_project_id, t.work_item_id, \
+         c.actual_microusd AS charged_microusd, c.true_microusd, c.actor, c.reason, c.created_at \
+         FROM factory_work_item_funding_reconciliations c \
+         JOIN factory_work_item_funding_tickets t USING (ticket_id) \
+         WHERE c.true_microusd IS NOT NULL ORDER BY c.created_at DESC, t.ticket_id LIMIT $1",
+    )
+    .bind(i64::from(limit))
+    .fetch_all(pool)
+    .await?)
+}
+
 /// Settles one ticket at an amount an operator established outside this
-/// system, and appends who did it and why.
+/// system, and appends who did it and why. A cost above the reservation is
+/// charged as the whole reservation with the cost in `true_microusd`.
 pub async fn reconcile_ticket(
     pool: &PgPool,
     ticket_id: &str,
     actual_microusd: i64,
+    true_microusd: Option<i64>,
     actor: &str,
     reason: &str,
 ) -> Result<Reconciliation, FundingError> {
@@ -909,7 +1046,15 @@ pub async fn reconcile_ticket(
         .await?
         .ok_or(FundingError::MissingTicket)?;
     if let Some(stored) = ticket.actual_microusd {
-        if stored != actual_microusd {
+        let recorded: Option<i64> = sqlx::query_scalar(
+            "SELECT true_microusd FROM factory_work_item_funding_reconciliations \
+             WHERE ticket_id = $1::uuid",
+        )
+        .bind(ticket_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten();
+        if stored != actual_microusd || (true_microusd.is_some() && true_microusd != recorded) {
             return Err(FundingError::SettlementConflict);
         }
         return Ok(Reconciliation {
@@ -926,6 +1071,11 @@ pub async fn reconcile_ticket(
             reserved_microusd: ticket.reserved_microusd,
         });
     }
+    if true_microusd.is_some_and(|cost| {
+        cost <= ticket.reserved_microusd || actual_microusd != ticket.reserved_microusd
+    }) {
+        return Err(FundingError::InvalidOverrun);
+    }
     let lease_live: bool = sqlx::query_scalar(&format!(
         "SELECT {LEASE_IS_LIVE} FROM factory_work_item_funding_tickets t WHERE t.ticket_id = $1::uuid"
     ))
@@ -938,8 +1088,8 @@ pub async fn reconcile_ticket(
     let settlement = settle_call_in(&mut tx, ticket_id, actual_microusd).await?;
     sqlx::query(
         "INSERT INTO factory_work_item_funding_reconciliations \
-         (ticket_id, reserved_microusd, actual_microusd, previous_status, actor, reason) \
-         VALUES ($1::uuid, $2, $3, $4, $5, $6)",
+         (ticket_id, reserved_microusd, actual_microusd, previous_status, actor, reason, true_microusd) \
+         VALUES ($1::uuid, $2, $3, $4, $5, $6, $7)",
     )
     .bind(ticket_id)
     .bind(ticket.reserved_microusd)
@@ -947,6 +1097,7 @@ pub async fn reconcile_ticket(
     .bind(if ticket.status == CallStatus::Held { "held" } else { "unknown" })
     .bind(actor)
     .bind(reason)
+    .bind(true_microusd)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
