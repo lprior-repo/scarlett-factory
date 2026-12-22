@@ -130,6 +130,10 @@ pub(super) async fn read_body(
         .map_err(|error| super::factory_scarlett_api_agents::malformed_json(&bytes, &error, headers))
 }
 
+fn empty_model(value: &Value) -> bool {
+    value.as_object().is_some_and(serde_json::Map::is_empty)
+}
+
 fn merged(parent: &mut Value, version: Option<&Value>) {
     let Some(record) = parent.as_object_mut() else {
         return;
@@ -141,7 +145,9 @@ fn merged(parent: &mut Value, version: Option<&Value>) {
                 config
                     .get(*field)
                     .filter(|value| {
-                        !value.is_null() || *field == "description" || *field == "skillsFormat"
+                        (!value.is_null() && (*field != "model" || !empty_model(value)))
+                            || *field == "description"
+                            || *field == "skillsFormat"
                     })
                     .map(|value| ((*field).to_owned(), value.clone()))
             })
@@ -362,7 +368,10 @@ fn parsed_version(mut version: Value) -> Value {
             .filter(|field| *field != "description" && *field != "skillsFormat")
             .chain(["changedFields", "changeMessage"])
         {
-            if record.get(field).is_some_and(Value::is_null) {
+            if record
+                .get(field)
+                .is_some_and(|value| value.is_null() || (field == "model" && empty_model(value)))
+            {
                 record.remove(field);
             }
         }

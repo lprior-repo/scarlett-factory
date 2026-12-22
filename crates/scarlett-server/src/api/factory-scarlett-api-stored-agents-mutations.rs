@@ -258,9 +258,6 @@ impl<'a> AgentWrite<'a> {
             .filter(|field| latest.get(**field) != config.get(**field))
             .map(|field| json!(field))
             .collect();
-        if config.get("model").is_none_or(Value::is_null) {
-            return Err(WriteError::InvalidSnapshot);
-        }
         let mut config = parsed_version(config);
         if let Some(record) = config.as_object_mut() {
             if record.get("description").is_some_and(Value::is_null) {

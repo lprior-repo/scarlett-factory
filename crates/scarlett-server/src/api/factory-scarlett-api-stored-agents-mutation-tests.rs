@@ -943,6 +943,61 @@ async fn restore_accepts_valid_legacy_and_fresh_snapshots() -> Result<(), TestEr
 }
 
 #[tokio::test]
+async fn restore_preserves_absent_model_from_initial_snapshot() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    let (status, created) = app
+        .send(
+            Method::POST,
+            AGENTS,
+            Some(json!({
+                "id": "no-model-restore",
+                "name": "No model",
+                "instructions": "initial instructions"
+            })),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert!(created.get("model").is_none());
+    let initial = created["activeVersionId"]
+        .as_str()
+        .ok_or("missing initial version")?;
+    let initial_snapshot = sqlx::query_scalar::<_, Value>(
+        r#"SELECT to_jsonb(v) FROM scarlett_agent_versions v WHERE id=$1"#,
+    )
+    .bind(initial)
+    .fetch_one(&app.pool)
+    .await?;
+    assert_eq!(initial_snapshot["model"], json!({}));
+
+    let restore = format!("{AGENTS}/no-model-restore/versions/{initial}/restore");
+    let (status, restored) = app.send(Method::POST, &restore, None).await?;
+    assert_eq!(status, StatusCode::OK, "{restored}");
+    assert!(restored.get("model").is_none());
+    assert_eq!(restored["instructions"], "initial instructions");
+    assert_eq!(restored["changeMessage"], "Restored from version 1");
+
+    let (_, versions) = snapshot(&app.pool, "no-model-restore").await?;
+    assert_eq!(versions.len(), 2);
+    let restored_version = versions
+        .iter()
+        .find(|version| version["id"] == restored["id"])
+        .ok_or("restored version was not persisted")?;
+    assert_eq!(restored_version["versionNumber"], 2);
+    assert_eq!(restored_version["model"], initial_snapshot["model"]);
+
+    let (status, readback) = app
+        .send(
+            Method::GET,
+            "/api/stored/agents/no-model-restore",
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{readback}");
+    assert!(readback.get("model").is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn restore_rejects_invalid_persisted_snapshot_without_appending_version() -> Result<(), TestError> {
     let app = Mounted::start().await?;
     let version = app.seed_agent().await?;
