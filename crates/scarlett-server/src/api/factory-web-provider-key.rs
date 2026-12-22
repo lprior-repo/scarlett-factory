@@ -12,8 +12,8 @@ use sqlx::{PgPool, types::Json};
 
 use super::{
     CustomProviders, ProjectReads, factory_health,
-    factory_model_credential_reads::{CredentialCatalog, list_initialized_credentials},
-    factory_model_projection::{CredentialKind, CredentialScope, get_auth_provider_id},
+    factory_model_credential_reads::list_initialized_credentials,
+    factory_model_projection::{CredentialScope, get_auth_provider_id},
     factory_request_gate,
     factory_sandbox_env_input::SecretKey,
     native_json,
@@ -244,6 +244,10 @@ async fn store(
 }
 
 async fn remove(pool: &PgPool, provider: &str, scope: CredentialScope) -> Result<(), &'static str> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|_| "credential storage write failed")?;
     let user = (scope == CredentialScope::User).then_some(LOCAL);
     sqlx::query(
         "DELETE FROM model_provider_credentials \
@@ -252,10 +256,37 @@ async fn remove(pool: &PgPool, provider: &str, scope: CredentialScope) -> Result
     .bind(LOCAL)
     .bind(get_auth_provider_id(provider))
     .bind(user)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(|_| "credential storage write failed")?;
-    Ok(())
+    match scope {
+        CredentialScope::User => {
+            sqlx::query(
+                "UPDATE user_custom_providers SET api_key = NULL, updated_at = now() \
+                 WHERE org_id = $1 AND user_id = $2 AND provider_id = $3",
+            )
+            .bind(LOCAL)
+            .bind(LOCAL)
+            .bind(provider)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| "credential storage write failed")?;
+        }
+        CredentialScope::Org => {
+            sqlx::query(
+                "UPDATE custom_providers SET api_key = NULL, updated_at = now() \
+                 WHERE org_id = $1 AND provider_id = $2",
+            )
+            .bind(LOCAL)
+            .bind(provider)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| "credential storage write failed")?;
+        }
+    }
+    tx.commit()
+        .await
+        .map_err(|_| "credential storage write failed")
 }
 
 async fn listed(pool: &PgPool, key: &SecretKey, provider: &str, headers: &HeaderMap) -> Response {
@@ -263,16 +294,24 @@ async fn listed(pool: &PgPool, key: &SecretKey, provider: &str, headers: &Header
         Ok(catalog) => catalog,
         Err(_) => return failed(headers, "credential storage read failed"),
     };
-    let custom = match custom_provider_ids(pool, key).await {
+    let custom = match super::factory_catalog_custom_reads::list_settings(
+        pool,
+        LOCAL,
+        LOCAL,
+        super::factory_custom_providers::hosted_on_platform(),
+        key,
+    )
+    .await
+    {
         Ok(custom) => custom,
         Err(_) => return failed(headers, "custom provider storage read failed"),
     };
-    let Some(info) = provider_info(&catalog, provider, &custom) else {
-        return native_json(StatusCode::OK, json!({"ok": true}), headers);
+    let listed = match super::factory_provider_listing::project_rows(&catalog, &custom, headers) {
+        Ok(listed) => listed,
+        Err(response) => return response,
     };
-    let info = match info {
-        Ok(info) => info,
-        Err(message) => return failed(headers, message),
+    let Some(info) = listed.into_iter().find(|info| info.provider == provider) else {
+        return native_json(StatusCode::OK, json!({"ok": true}), headers);
     };
     native_json(
         StatusCode::OK,
@@ -281,120 +320,6 @@ async fn listed(pool: &PgPool, key: &SecretKey, provider: &str, headers: &Header
     )
 }
 
-fn provider_info(
-    catalog: &CredentialCatalog,
-    provider: &str,
-    custom_ids: &[String],
-) -> Option<Result<Value, &'static str>> {
-    let builtin = scarlett_core::catalog::provider(provider);
-    if builtin.is_none() && !custom_ids.iter().any(|id| id == provider) {
-        return None;
-    }
-    let auth_provider = get_auth_provider_id(provider);
-    let user = catalog
-        .status
-        .iter()
-        .find(|status| status.provider == auth_provider && status.scope == CredentialScope::User);
-    let org = catalog
-        .status
-        .iter()
-        .find(|status| status.provider == auth_provider && status.scope == CredentialScope::Org);
-    let credential_type =
-        |status: Option<&super::factory_model_credential_reads::CredentialStatus>| {
-            status
-                .and_then(|status| status.kind)
-                .map(|kind| match kind {
-                    CredentialKind::ApiKey => "api_key",
-                    CredentialKind::Oauth => "oauth",
-                })
-        };
-    let source = match credential_type(user) {
-        Some("oauth") => "oauth-user",
-        Some(_) => "stored-user",
-        None => match credential_type(org) {
-            Some("oauth") => "oauth-org",
-            Some(_) => "stored-org",
-            None => "none",
-        },
-    };
-    let flow = match provider {
-        "anthropic" => Some("paste-code"),
-        "openai" | "github-copilot" | "xai" => Some("device-code"),
-        _ => None,
-    };
-    let listed = ListedProvider {
-        provider: provider.to_owned(),
-        env_var: builtin
-            .and_then(|entry| entry["apiKeyEnvVar"].as_str())
-            .map(str::to_owned),
-        source: source.to_owned(),
-        org_key: Some(org.is_some()),
-        user_credential: credential_type(user).map(str::to_owned),
-        user_credential_expired: user
-            .is_some_and(|status| status.refresh_failed)
-            .then_some(true),
-        org_credential: credential_type(org).map(str::to_owned),
-        org_credential_expired: org
-            .is_some_and(|status| status.refresh_failed)
-            .then_some(true),
-        oauth: flow.map(|mode| ListedOAuth {
-            supported: true,
-            modes: vec![mode.to_owned()],
-        }),
-        custom: builtin.is_none().then_some(true),
-    };
-    Some(serde_json::to_value(listed).map_err(|_| "provider listing could not be serialized"))
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ListedProvider {
-    provider: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    env_var: Option<String>,
-    source: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    org_key: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    user_credential: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    user_credential_expired: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    org_credential: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    org_credential_expired: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    oauth: Option<ListedOAuth>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    custom: Option<bool>,
-}
-
-#[derive(serde::Serialize)]
-struct ListedOAuth {
-    supported: bool,
-    modes: Vec<String>,
-}
-
-async fn custom_provider_ids(pool: &PgPool, key: &SecretKey) -> Result<Vec<String>, sqlx::Error> {
-    let customs = super::factory_catalog_custom_reads::list_settings(
-        pool,
-        LOCAL,
-        LOCAL,
-        super::factory_custom_providers::hosted_on_platform(),
-        key,
-    )
-    .await
-    .map_err(|_| sqlx::Error::Protocol("custom provider storage read failed".to_owned()))?;
-    let customs =
-        serde_json::to_value(customs).map_err(|_| sqlx::Error::Protocol(String::new()))?;
-    Ok(customs
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|custom| custom.get("id").and_then(Value::as_str))
-        .map(str::to_owned)
-        .collect())
-}
 
 #[cfg(test)]
 mod tests {

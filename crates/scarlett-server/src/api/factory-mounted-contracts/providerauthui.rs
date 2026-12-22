@@ -3,15 +3,85 @@ use super::*;
 #[path = "oauthgrants.rs"]
 mod oauthgrants;
 
+async fn custom_provider_request(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Value,
+) -> TestResult<Value> {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(serde_json::to_vec(&body)?))?;
+    let response = router.clone().oneshot(request).await?;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 65_536).await?;
+    let value: Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    Ok(value)
+}
+
+async fn custom_provider_settings(router: &Router) -> TestResult<Value> {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri("/web/config/custom-providers")
+        .header(header::HOST, "localhost")
+        .header(header::ORIGIN, "http://localhost")
+        .body(Body::empty())?;
+    let response = router.clone().oneshot(request).await?;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 65_536).await?;
+    let body: Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    Ok(body)
+}
+
 #[tokio::test]
 async fn provider_key_put_and_delete_mutate_only_requested_credential_scopes() -> TestResult {
     let fx = fixture().await?;
+    crate::units::factory_custom_provider_readiness::ensure_schema(&fx.pool).await?;
     let router = catalog_router(&fx);
     sqlx::query(
         "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'key-fixture', 'Key fixture', 'http://127.0.0.1:9/not-called', NULL, NULL, $2::jsonb, now(), now())",
     )
     .bind("00000000-0000-4000-8000-0000000000a1")
     .bind(json!(["synthetic-model"]))
+    .execute(&fx.pool)
+    .await?;
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
+    let user_key = storage.sandbox_env_key.encrypt(&"synthetic embedded user key")?;
+    let other_user_key = storage
+        .sandbox_env_key
+        .encrypt(&"synthetic embedded other-user key")?;
+    let org_key = storage.sandbox_env_key.encrypt(&"synthetic embedded org key")?;
+    let headers = storage.sandbox_env_key.encrypt(&json!([
+        {"name":"X-Fixture","value":"synthetic-header","secret":true}
+    ]))?;
+    sqlx::query(
+        "INSERT INTO user_custom_providers (id, org_id, user_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) \
+         VALUES ($1::uuid, 'local', 'local', 'local', 'key-fixture', 'Personal key fixture', 'http://127.0.0.1:9/not-called', $2, $3, $4::jsonb, now(), now()), \
+                ($5::uuid, 'local', 'other-fixture-user', 'other-fixture-user', 'key-fixture', 'Other user key fixture', 'http://127.0.0.1:9/not-called', $6, $3, $4::jsonb, now(), now())",
+    )
+    .bind("00000000-0000-4000-8000-0000000000a2")
+    .bind(&user_key)
+    .bind(&headers)
+    .bind(json!(["personal-model", "preserved-models"]))
+    .bind("00000000-0000-4000-8000-0000000000a3")
+    .bind(&other_user_key)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "UPDATE custom_providers SET api_key = $2, headers = $3, models = $4::jsonb \
+         WHERE org_id = 'local' AND provider_id = 'key-fixture'",
+    )
+    .bind("key-fixture")
+    .bind(&org_key)
+    .bind(&headers)
+    .bind(json!(["org-model", "preserved-models"]))
     .execute(&fx.pool)
     .await?;
 
@@ -31,11 +101,7 @@ async fn provider_key_put_and_delete_mutate_only_requested_credential_scopes() -
         assert_eq!(body["provider"]["provider"], "key-fixture");
         assert_eq!(body["provider"]["source"], "stored-user");
         assert_eq!(body["provider"]["userCredential"], "api_key");
-        if scope == "org" {
-            assert_eq!(body["provider"]["orgCredential"], "api_key");
-        } else {
-            assert!(body["provider"]["orgCredential"].is_null());
-        }
+        assert_eq!(body["provider"]["orgCredential"], "api_key");
         assert!(!body.to_string().contains(marker));
     }
 
@@ -50,6 +116,15 @@ async fn provider_key_put_and_delete_mutate_only_requested_credential_scopes() -
     assert_eq!(body["provider"]["source"], "stored-org");
     assert!(body["provider"]["userCredential"].is_null());
     assert_eq!(body["provider"]["orgCredential"], "api_key");
+    let (status, listing) = send(&router, Method::GET, "/web/config/providers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{listing}");
+    let listed = listing["providers"]
+        .as_array()
+        .and_then(|providers| providers.iter().find(|provider| provider["provider"] == "key-fixture"))
+        .ok_or("provider key listing omitted custom provider")?;
+    assert_eq!(listed["source"], body["provider"]["source"]);
+    assert_eq!(listed["userCredential"], body["provider"]["userCredential"]);
+    assert_eq!(listed["orgCredential"], body["provider"]["orgCredential"]);
     let user_rows: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM model_provider_credentials \
          WHERE org_id = 'local' AND provider = 'key-fixture' AND user_id = 'local'",
@@ -64,6 +139,41 @@ async fn provider_key_put_and_delete_mutate_only_requested_credential_scopes() -
     .await?;
     assert_eq!(user_rows, 0);
     assert_eq!(org_rows, 1);
+    let providers = custom_provider_settings(&router).await?;
+    let providers = providers["providers"]
+        .as_array()
+        .ok_or("custom provider settings omitted providers")?;
+    let personal = providers
+        .iter()
+        .find(|entry| entry["id"] == "key-fixture" && entry["scope"] == "user")
+        .ok_or("personal custom provider row was removed")?;
+    let shared = providers
+        .iter()
+        .find(|entry| entry["id"] == "key-fixture" && entry["scope"] == "org")
+        .ok_or("organization custom provider row was removed")?;
+    assert_eq!(personal["hasApiKey"], false);
+    assert_eq!(personal["headers"][0]["name"], "X-Fixture");
+    assert_eq!(personal["models"], json!(["personal-model", "preserved-models"]));
+    assert_eq!(shared["hasApiKey"], true);
+    assert_eq!(shared["models"], json!(["org-model", "preserved-models"]));
+    let other_user_secret: Option<String> = sqlx::query_scalar(
+        "SELECT api_key FROM user_custom_providers WHERE org_id = 'local' AND user_id = 'other-fixture-user' AND provider_id = 'key-fixture'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(other_user_secret.as_deref(), Some(other_user_key.as_str()));
+    let personal_secret: Option<String> = sqlx::query_scalar(
+        "SELECT api_key FROM user_custom_providers WHERE org_id = 'local' AND user_id = 'local' AND provider_id = 'key-fixture'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(personal_secret, None);
+    let shared_secret: Option<String> = sqlx::query_scalar(
+        "SELECT api_key FROM custom_providers WHERE org_id = 'local' AND provider_id = 'key-fixture'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(shared_secret.as_deref(), Some(org_key.as_str()));
 
     let (status, body) = send(
         &router,
@@ -81,6 +191,244 @@ async fn provider_key_put_and_delete_mutate_only_requested_credential_scopes() -
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(remaining, 0);
+    let (status, listing) = send(&router, Method::GET, "/web/config/providers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{listing}");
+    let listed = listing["providers"]
+        .as_array()
+        .and_then(|providers| providers.iter().find(|provider| provider["provider"] == "key-fixture"))
+        .ok_or("provider key listing omitted custom provider")?;
+    assert_eq!(listed["source"], body["provider"]["source"]);
+    assert_eq!(listed["userCredential"], body["provider"]["userCredential"]);
+    assert_eq!(listed["orgCredential"], body["provider"]["orgCredential"]);
+    let providers = custom_provider_settings(&router).await?;
+    let providers = providers["providers"]
+        .as_array()
+        .ok_or("custom provider settings omitted providers")?;
+    for (scope, models) in [
+        ("user", json!(["personal-model", "preserved-models"])),
+        ("org", json!(["org-model", "preserved-models"])),
+    ] {
+        let provider = providers
+            .iter()
+            .find(|entry| entry["id"] == "key-fixture" && entry["scope"] == scope)
+            .ok_or("custom provider row was removed")?;
+        assert_eq!(provider["hasApiKey"], false);
+        assert_eq!(provider["models"], models);
+        assert_eq!(provider["headers"][0]["name"], "X-Fixture");
+    }
+    let other_user_secret: Option<String> = sqlx::query_scalar(
+        "SELECT api_key FROM user_custom_providers WHERE org_id = 'local' AND user_id = 'other-fixture-user' AND provider_id = 'key-fixture'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(other_user_secret.as_deref(), Some(other_user_key.as_str()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn provider_key_delete_reports_embedded_org_key_after_user_revoke() -> TestResult {
+    let fx = fixture().await?;
+    crate::units::factory_custom_provider_readiness::ensure_schema(&fx.pool).await?;
+    let router = catalog_router(&fx);
+    let saved = custom_provider_request(
+        &router,
+        Method::POST,
+        "/web/config/custom-providers",
+        json!({
+            "name":"Mixed key fixture",
+            "url":"https://fixture.example.invalid/v1",
+            "apiKey":"synthetic-user-key",
+            "models":["synthetic-model"],
+            "check":false
+        }),
+    )
+    .await?;
+    let provider_id = saved["provider"]["id"]
+        .as_str()
+        .ok_or("custom provider save omitted provider id")?;
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
+    let org_key = storage
+        .sandbox_env_key
+        .encrypt(&"synthetic-org-only-key")?;
+    sqlx::query(
+        "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', $2, 'Mixed key fixture', 'https://fixture.example.invalid/v1', $3, NULL, $4::jsonb, now(), now())",
+    )
+    .bind("00000000-0000-4000-8000-0000000000b1")
+    .bind(provider_id)
+    .bind(&org_key)
+    .bind(json!(["synthetic-model"]))
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, deleted) = send(
+        &router,
+        Method::DELETE,
+        &format!("/web/config/providers/{provider_id}/key?scope=user"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert_eq!(deleted["provider"]["source"], "stored-org");
+    assert!(deleted["provider"]["userCredential"].is_null());
+    assert_eq!(deleted["provider"]["orgCredential"], "api_key");
+
+    let (status, listing) = send(&router, Method::GET, "/web/config/providers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{listing}");
+    let listed = listing["providers"]
+        .as_array()
+        .and_then(|providers| providers.iter().find(|provider| provider["provider"] == provider_id))
+        .ok_or("provider listing omitted mixed-scope provider")?;
+    assert_eq!(listed["source"], deleted["provider"]["source"]);
+    assert_eq!(listed["userCredential"], deleted["provider"]["userCredential"]);
+    assert_eq!(listed["orgCredential"], deleted["provider"]["orgCredential"]);
+    let org_secret_before_user_update: Option<String> = sqlx::query_scalar(
+        "SELECT api_key FROM custom_providers WHERE org_id = 'local' AND provider_id = $1",
+    )
+    .bind(provider_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(org_secret_before_user_update.as_deref(), Some(org_key.as_str()));
+    let saved_user = custom_provider_request(
+        &router,
+        Method::POST,
+        "/web/config/custom-providers",
+        json!({
+            "name":"Mixed key fixture",
+            "url":"https://fixture.example.invalid/v1",
+            "previousId":provider_id,
+            "apiKey":"synthetic-recreated-user-key",
+            "models":["synthetic-model"],
+            "check":false
+        }),
+    )
+    .await?;
+    assert_eq!(saved_user["provider"]["id"], provider_id);
+    assert_eq!(saved_user["provider"]["hasApiKey"], true);
+    let user_secret_before_org_revoke: Option<String> = sqlx::query_scalar(
+        "SELECT api_key FROM user_custom_providers WHERE org_id = 'local' AND user_id = 'local' AND provider_id = $1",
+    )
+    .bind(provider_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert!(user_secret_before_org_revoke.is_some());
+    let (status, deleted_org) = send(
+        &router,
+        Method::DELETE,
+        &format!("/web/config/providers/{provider_id}/key?scope=org"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{deleted_org}");
+    assert_eq!(deleted_org["provider"]["source"], "stored-user");
+    assert_eq!(deleted_org["provider"]["userCredential"], "api_key");
+    assert!(deleted_org["provider"]["orgCredential"].is_null());
+    let user_secret_after_org_revoke: Option<String> = sqlx::query_scalar(
+        "SELECT api_key FROM user_custom_providers WHERE org_id = 'local' AND user_id = 'local' AND provider_id = $1",
+    )
+    .bind(provider_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(user_secret_after_org_revoke, user_secret_before_org_revoke);
+    let org_secret_after_revoke: Option<String> = sqlx::query_scalar(
+        "SELECT api_key FROM custom_providers WHERE org_id = 'local' AND provider_id = $1",
+    )
+    .bind(provider_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(org_secret_after_revoke, None);
+    let (status, listing) = send(&router, Method::GET, "/web/config/providers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{listing}");
+    let listed = listing["providers"]
+        .as_array()
+        .and_then(|providers| providers.iter().find(|provider| provider["provider"] == provider_id))
+        .ok_or("provider listing omitted user-only provider")?;
+    assert_eq!(listed["source"], deleted_org["provider"]["source"]);
+    assert_eq!(listed["userCredential"], deleted_org["provider"]["userCredential"]);
+    assert_eq!(listed["orgCredential"], deleted_org["provider"]["orgCredential"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn provider_key_delete_clears_posted_user_only_embedded_credential() -> TestResult {
+    let fx = fixture().await?;
+    crate::units::factory_custom_provider_readiness::ensure_schema(&fx.pool).await?;
+    let router = catalog_router(&fx);
+    let saved = custom_provider_request(
+        &router,
+        Method::POST,
+        "/web/config/custom-providers",
+        json!({
+            "name":"Key only fixture",
+            "url":"https://fixture.example.invalid/v1",
+            "apiKey":"synthetic-key-only-provider-secret",
+            "models":["synthetic-model"],
+            "check":false
+        }),
+    )
+    .await?;
+    let provider_id = saved["provider"]["id"]
+        .as_str()
+        .ok_or("custom provider save omitted provider id")?;
+    assert_eq!(provider_id, "key-only-fixture");
+    let credential_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM model_provider_credentials WHERE org_id = 'local' AND provider = $1",
+    )
+    .bind(provider_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(credential_rows, 0);
+
+    let (status, before) = send(&router, Method::GET, "/web/config/providers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{before}");
+    let before = before["providers"]
+        .as_array()
+        .and_then(|providers| providers.iter().find(|provider| provider["provider"] == provider_id))
+        .ok_or("provider listing omitted saved provider")?;
+    assert_eq!(before["source"], "stored-user");
+    assert_eq!(before["userCredential"], "api_key");
+    let settings = custom_provider_settings(&router).await?;
+    let before_settings = settings["providers"]
+        .as_array()
+        .and_then(|providers| providers.iter().find(|provider| provider["id"] == provider_id))
+        .ok_or("custom provider settings omitted saved provider")?;
+    assert_eq!(before_settings["hasApiKey"], true);
+
+    let (status, deleted) = send(
+        &router,
+        Method::DELETE,
+        &format!("/web/config/providers/{provider_id}/key?scope=user"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{deleted}");
+    assert_eq!(deleted["provider"]["source"], "none");
+    assert!(deleted["provider"]["userCredential"].is_null());
+
+    let embedded_key: Option<String> = sqlx::query_scalar(
+        "SELECT api_key FROM user_custom_providers WHERE org_id = 'local' AND user_id = 'local' AND provider_id = $1",
+    )
+    .bind(provider_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(embedded_key, None);
+
+    let (status, listing) = send(&router, Method::GET, "/web/config/providers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{listing}");
+    let listed = listing["providers"]
+        .as_array()
+        .and_then(|providers| providers.iter().find(|provider| provider["provider"] == provider_id))
+        .ok_or("provider listing omitted custom provider")?;
+    assert_eq!(listed["source"], "none");
+    assert!(listed["userCredential"].is_null());
+
+    let settings = custom_provider_settings(&router).await?;
+    let settings = settings["providers"]
+        .as_array()
+        .and_then(|providers| providers.iter().find(|provider| provider["id"] == provider_id))
+        .ok_or("custom provider settings omitted saved provider")?;
+    assert_eq!(settings["hasApiKey"], false);
+    assert_eq!(settings["models"], json!(["synthetic-model"]));
     Ok(())
 }
 

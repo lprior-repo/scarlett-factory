@@ -42,6 +42,12 @@ pub(crate) struct LocalCredentialDescriptors {
 pub(crate) struct CustomProviderDescriptor {
     pub provider_id: String,
     pub scope: CredentialScope,
+    #[serde(default = "default_custom_has_api_key")]
+    pub has_api_key: bool,
+}
+
+fn default_custom_has_api_key() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -88,8 +94,6 @@ pub(crate) struct ProviderInfo {
     pub oauth: Option<OAuthInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom: Option<bool>,
-    #[serde(flatten)]
-    custom_credentials: serde_json::Map<String, serde_json::Value>,
 }
 
 pub(crate) fn project(
@@ -254,16 +258,21 @@ fn custom_info(provider: &str) -> ProviderInfo {
 }
 
 fn apply_custom_scope(tenant: bool, custom: &CustomProviderDescriptor, info: &mut ProviderInfo) {
+    if !custom.has_api_key {
+        return;
+    }
     if !tenant {
         info.source = "stored".to_owned();
     } else if custom.scope == CredentialScope::User {
-        info.custom_credentials
-            .insert("userCredential".into(), "api_key".into());
-        info.source = "stored-user".to_owned();
+        if info.user_credential.is_none() {
+            info.user_credential = Some("api_key".to_owned());
+            info.source = "stored-user".to_owned();
+        }
     } else {
-        info.custom_credentials
-            .insert("orgCredential".into(), "api_key".into());
-        info.custom_credentials.insert("orgKey".into(), true.into());
+        info.org_key = Some(true);
+        if info.org_credential.is_none() {
+            info.org_credential = Some("api_key".to_owned());
+        }
         if info.source == "none" {
             info.source = "stored-org".to_owned();
         }
@@ -275,6 +284,59 @@ mod tests {
     use serde_json::Value;
 
     use super::{ProviderProjectionInput, project};
+
+    #[test]
+    fn embedded_custom_keys_follow_storage_and_preserve_oauth() {
+        use super::{
+            CatalogCandidate, CredentialDescriptor, CustomProviderDescriptor, CredentialScope,
+        };
+
+        let oauth_credential_type = "oauth";
+        let input = ProviderProjectionInput {
+            models: ["custom-only", "anthropic"]
+                .into_iter()
+                .map(|provider| CatalogCandidate {
+                    provider: provider.to_owned(),
+                    api_key_env_var: None,
+                    has_api_key: false,
+                    environment_key_present: false,
+                })
+                .collect(),
+            tenant_credentials: Some(vec![CredentialDescriptor {
+                provider: "anthropic".to_owned(),
+                scope: CredentialScope::User,
+                credential_type: oauth_credential_type.to_owned(),
+                refresh_failed: false,
+            }]),
+            custom_providers: vec![
+                CustomProviderDescriptor {
+                    provider_id: "custom-only".to_owned(),
+                    scope: CredentialScope::User,
+                    has_api_key: false,
+                },
+                CustomProviderDescriptor {
+                    provider_id: "anthropic".to_owned(),
+                    scope: CredentialScope::User,
+                    has_api_key: true,
+                },
+            ],
+            ..Default::default()
+        };
+        let providers = project(&input).expect("synthetic projection");
+        let provider = |name: &str| {
+            providers
+                .iter()
+                .find(|provider| provider.provider == name)
+                .expect("provider exists")
+        };
+        assert_eq!(provider("custom-only").source, "none");
+        assert_eq!(provider("custom-only").user_credential, None);
+        assert_eq!(provider("anthropic").source, "oauth-user");
+        assert_eq!(
+            provider("anthropic").user_credential.as_deref(),
+            Some("oauth")
+        );
+    }
 
     #[test]
     fn provider_settings_match_original_receipts() {

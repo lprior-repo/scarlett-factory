@@ -65,6 +65,10 @@ pub(super) struct ProviderInfo {
 }
 
 impl ProviderInfo {
+    pub(super) fn has_api_key(&self) -> bool {
+        self.has_api_key
+    }
+
     pub(super) fn is_callable(&self) -> bool {
         self.url_problem.is_none()
     }
