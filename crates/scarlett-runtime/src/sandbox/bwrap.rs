@@ -7,6 +7,7 @@ use crate::sandbox::{CURL, JobRequest, JobSpec, Probe, SLEEP, STAT, SandboxError
 
 const BWRAP: &str = "/usr/bin/bwrap";
 const SH: &str = "/usr/bin/sh";
+const ALTERNATIVES: &str = "/etc/alternatives";
 const NAME_MAX_LEN: usize = 64;
 const ARGV_CAPACITY: usize = 64;
 const LIB64: &str = "/lib64";
@@ -97,6 +98,7 @@ fn policy_ops(scope: &Scope, cwd: &Path, toolchain: ToolchainBinding<'_>) -> Vec
             .into_iter()
             .flat_map(|(target, link)| vec![OsString::from("--symlink"), target, link]),
     );
+    argv.extend(alternatives_ops(Path::new(ALTERNATIVES)));
     argv.extend(bind_ops(
         "--ro-bind",
         scope.worktree(),
@@ -145,6 +147,16 @@ fn merged_usr_symlinks() -> Vec<(OsString, OsString)> {
         ops.push((absolute_target(target), OsString::from(LIB64)));
     }
     ops
+}
+
+/// Debian and Ubuntu reach `cc` and `ld` through links in this directory.
+/// Nothing else from /etc is visible to a job.
+fn alternatives_ops(path: &Path) -> Vec<OsString> {
+    if path.is_dir() {
+        bind_ops("--ro-bind", path, path)
+    } else {
+        Vec::new()
+    }
 }
 
 fn absolute_target(target: PathBuf) -> OsString {
@@ -469,6 +481,11 @@ mod tests {
             "/lib".into(),
         ];
         expected.extend(lib64_symlink_ops());
+        if Path::new("/etc/alternatives").is_dir() {
+            expected.extend(
+                ["--ro-bind", "/etc/alternatives", "/etc/alternatives"].map(OsString::from),
+            );
+        }
         expected.extend(vec![
             "--ro-bind".into(),
             scope.worktree().as_os_str().to_owned(),
@@ -566,6 +583,25 @@ mod tests {
                 .iter()
                 .any(|arg| arg == &scope.temp().join("toolchain").into_os_string())
         );
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_alternatives_directory_is_bound_from_etc() -> Result<(), Box<dyn Error>> {
+        let host = TempDir::new()?;
+        let present = host.path().join("alternatives");
+        assert!(super::alternatives_ops(&present).is_empty());
+        std::fs::create_dir(&present)?;
+        assert_eq!(
+            super::alternatives_ops(&present),
+            [OsStr::new("--ro-bind"), present.as_os_str(), present.as_os_str()]
+        );
+        let (plan, _scope, _worktree, _temp) = build_with(JobRequest::CargoCheck {
+            package: "tiny".into(),
+        })?;
+        assert!(plan.argv().iter().all(|arg| {
+            !Path::new(arg).starts_with("/etc") || arg == OsStr::new("/etc/alternatives")
+        }));
         Ok(())
     }
 
