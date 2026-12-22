@@ -155,7 +155,7 @@ fn bind_ops(kind: &str, src: &Path, dest: &Path) -> Vec<OsString> {
     ]
 }
 
-fn merged_usr_symlinks() -> Vec<(OsString, OsString)> {
+pub(crate) fn merged_usr_symlinks() -> Vec<(OsString, OsString)> {
     let mut ops = vec![
         (OsString::from("/usr/bin"), OsString::from("/bin")),
         (OsString::from("/usr/lib"), OsString::from("/lib")),
@@ -250,7 +250,25 @@ fn env_ops(scope: &Scope) -> Vec<OsString> {
         "RUSTC",
         staged_bin.join("rustc").into_os_string(),
     );
+    // These win over any Cargo configuration in the workspace. Tests must run
+    // as they were built, not through a program that configuration names.
+    push_setenv(
+        &mut argv,
+        "RUSTDOC",
+        staged_bin.join("rustdoc").into_os_string(),
+    );
+    push_setenv(&mut argv, "RUSTC_WRAPPER", OsString::new());
+    push_setenv(&mut argv, "RUSTC_WORKSPACE_WRAPPER", OsString::new());
+    for runner in runner_variables() {
+        push_setenv(&mut argv, &runner, OsString::from("/usr/bin/env"));
+    }
     argv
+}
+
+/// `env PROGRAM ARGS` runs the program unchanged. Cargo rejects an empty runner.
+fn runner_variables() -> [String; 2] {
+    let arch = std::env::consts::ARCH.to_ascii_uppercase();
+    ["GNU", "MUSL"].map(|libc| format!("CARGO_TARGET_{arch}_UNKNOWN_LINUX_{libc}_RUNNER"))
 }
 
 fn push_setenv(argv: &mut Vec<OsString>, name: &str, value: OsString) {
@@ -592,6 +610,20 @@ mod tests {
             "--setenv".into(),
             "RUSTC".into(),
             PathBuf::from("/toolchain/bin/rustc").into_os_string(),
+            "--setenv".into(),
+            "RUSTDOC".into(),
+            PathBuf::from("/toolchain/bin/rustdoc").into_os_string(),
+            "--setenv".into(),
+            "RUSTC_WRAPPER".into(),
+            "".into(),
+            "--setenv".into(),
+            "RUSTC_WORKSPACE_WRAPPER".into(),
+            "".into(),
+        ]);
+        for runner in super::runner_variables() {
+            expected.extend(["--setenv".into(), runner.into(), "/usr/bin/env".into()]);
+        }
+        expected.extend(vec![
             "--".into(),
             "/usr/bin/prlimit".into(),
             "--as=17179869184".into(),

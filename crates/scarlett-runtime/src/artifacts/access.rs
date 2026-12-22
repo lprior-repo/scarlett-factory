@@ -46,6 +46,11 @@ impl TrustedCallerScope {
         Self { scope }
     }
 
+    /// For a scope read from the verifier operator's own policy file.
+    pub(crate) fn from_operator_scope(scope: ArtifactAccessScope) -> Self {
+        Self { scope }
+    }
+
     #[cfg(test)]
     pub(crate) fn from_signed_binding(
         tenant: impl Into<String>,

@@ -21,6 +21,11 @@ Environment=PORT=4112
 Environment=SCARLETT_LISTEN_ADDRESS=127.0.0.1
 Environment=SCARLETT_UI_DIST=ui
 Environment=SCARLETT_DIOXUS_UI_DIST=ui
+Environment=SCARLETT_ARTIFACT_STORE=%h/.local/state/scarlett/artifacts
+Environment=SCARLETT_VERIFICATION_REQUESTS=%h/.local/state/scarlett/verification/requests
+Environment=SCARLETT_VERIFIED_RECEIPTS=%h/.local/state/scarlett/verification/receipts
+Environment=SCARLETT_VERIFIER_PUBLIC_KEY=%h/.config/scarlett/verifier/verifier.pub
+Environment=SCARLETT_VERIFIER_POLICY=%h/.config/scarlett/verifier/policy.json
 UMask=0077
 ExecStart=%h/.local/lib/scarlett-native/current/scarlett-native
 ExecStartPost=/usr/bin/curl --disable --noproxy * --fail --silent --retry 120 --retry-connrefused --retry-delay 1 --retry-max-time 120 --max-time 4 --output /dev/null http://127.0.0.1:4112/ready

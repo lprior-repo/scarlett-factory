@@ -13,29 +13,27 @@ use ring::{
     rand::SystemRandom,
     signature::{Ed25519KeyPair, KeyPair},
 };
-use scarlett_core::verification::passed_tests;
+use scarlett_core::verification::complete_harness_runs;
 use scarlett_runtime::artifacts::{
     ArtifactStore, MAX_ARTIFACT_BYTES, VerificationCache, VerificationInputs,
+    access::AuthorizedAccess,
     rejection::{RejectionCode, RejectionHistory, VerificationRejection},
 };
+use scarlett_runtime::run_start::checkout::candidate::{EditRules, FixedPaths, TrustedBuild};
 use scarlett_runtime::sandbox::{
     AllowedRoots, DEFAULT_STAGING_LIMIT_BYTES, JobRequest, JobSpec, JobStatus, ResourceLimits,
     Toolchain, supervisor,
 };
 use serde_json::json;
 
+#[path = "scarlett_verify/serve.rs"]
+mod serve;
+
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
 const MAX_REQUIRED_TESTS: usize = 32;
 const MAX_REQUIRED_TEST_NAME_BYTES: usize = 128;
 const TRUSTED_POLICY_FILE: &str = ".scarlett-verification-policy.json";
-const PROTECTED_PATHS: [&str; 4] = [
-    ":(glob)**/tests/**",
-    ":(glob)**/Cargo.toml",
-    ":(glob)**/Cargo.lock",
-    ":(glob)**/.scarlett-verification-policy.json",
-];
-
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct TrustedPolicy {
@@ -66,6 +64,10 @@ struct Verification {
     /// unfiltered Cargo output. Repeatable. Absent keeps generic verification.
     #[arg(long = "require-test")]
     require_tests: Vec<String>,
+    /// Path pattern that the candidate may change. Repeatable. Without it: the
+    /// `*.rs` files in the `src` directory of the package.
+    #[arg(long)]
+    editable: Vec<String>,
     #[arg(long, env = "SCARLETT_VERIFIER_SIGNING_KEY")]
     signing_key: Option<PathBuf>,
     #[arg(long)]
@@ -94,6 +96,8 @@ struct Cli {
 enum Operation {
     Verify(Verification),
     Keygen(Keygen),
+    /// Answer verification requests until stopped.
+    Serve(serve::Serve),
 }
 
 #[derive(Args)]
@@ -184,21 +188,25 @@ fn check_required_tests(stdout: &str, required: &[String]) -> Result<(), Rejecti
     Ok(())
 }
 
+fn run_git(directory: &Path, args: &[&str]) -> Result<String> {
+    let output = Command::new("/usr/bin/git")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .current_dir(directory)
+        .args(["-c", "core.hooksPath=/dev/null"])
+        .args(args)
+        .output()?;
+    if !output.status.success() {
+        return Err("independent Git check failed".into());
+    }
+    Ok(String::from_utf8(output.stdout)?.trim_end().to_owned())
+}
+
 impl Verification {
     fn git(&self, args: &[&str]) -> Result<String> {
-        let output = Command::new("/usr/bin/git")
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .current_dir(&self.checkout)
-            .args(["-c", "core.hooksPath=/dev/null"])
-            .args(args)
-            .output()?;
-        if !output.status.success() {
-            return Err("independent Git check failed".into());
-        }
-        Ok(String::from_utf8(output.stdout)?.trim_end().to_owned())
+        run_git(&self.checkout, args)
     }
 
     fn check(&self, tree: &str) -> Result<()> {
@@ -213,36 +221,35 @@ impl Verification {
         Ok(())
     }
 
-    /// Keeps tests, Cargo manifests/locks, and verification policy byte-identical
-    /// to the trusted base before any candidate test process is started.
-    fn policy_review(&self) -> Result<(), RejectionCode> {
-        let mut command = Command::new("/usr/bin/git");
-        command
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .current_dir(&self.checkout)
-            .args(["-c", "core.hooksPath=/dev/null", "diff", "--quiet"])
-            .args([
+    /// Reads the edit rules from the trusted base, before the patch is applied.
+    async fn edit_rules(&self, scratch: &Path) -> Result<EditRules> {
+        let fixed = FixedPaths::read(&self.checkout, &self.git(&["ls-files", "-s", "-z"])?)?;
+        let build = TrustedBuild::read(&self.checkout, fixed, &self.cargo, &self.rustc, scratch).await?;
+        Ok(build.rules(&self.package, &self.editable)?)
+    }
+
+    /// Checks the applied candidate before any of its code is built or run.
+    fn policy_review(&self, rules: &EditRules) -> Result<(), (RejectionCode, Option<String>)> {
+        let changes = self
+            .git(&[
+                "diff",
+                "--raw",
+                "-z",
                 "--no-ext-diff",
                 "--no-renames",
+                "--ignore-submodules=none",
                 &self.base,
                 &self.tree,
                 "--",
             ])
-            .args(PROTECTED_PATHS);
-        let output = command.output().map_err(|_| RejectionCode::ManifestPolicy)?;
-        match output.status.code() {
-            Some(0) => {}
-            Some(1) => {
-                return Err(RejectionCode::ManifestPolicy);
-            }
-            _ => {
-                return Err(RejectionCode::ManifestPolicy);
-            }
-        }
+            .map_err(|_| (RejectionCode::ManifestPolicy, None))?;
+        rules
+            .check(&changes)
+            .map_err(|error| (RejectionCode::ManifestPolicy, Some(error)))?;
+        self.repository_policy().map_err(|code| (code, None))
+    }
 
+    fn repository_policy(&self) -> Result<(), RejectionCode> {
         let names = self
             .git(&[
                 "ls-tree",
@@ -295,7 +302,7 @@ fn parse_cli() -> Result<Cli> {
     let first = args.next();
     let mut normalized = vec![program.clone()];
     match first.as_deref() {
-        Some(value) if value == "keygen" || value == "verify" => {
+        Some(value) if value == "keygen" || value == "verify" || value == "serve" => {
             normalized.push(first.ok_or("missing verifier operation")?);
         }
         Some(value) if value == "--help" || value == "-h" || value == "--version" || value == "-V" => {
@@ -357,16 +364,44 @@ fn generate_key(keygen: Keygen) -> Result<()> {
     Ok(())
 }
 
-fn report_rejection(store: &Path, rejection: VerificationRejection) -> Box<dyn Error> {
-    let message = format!("{}: {}", rejection.code(), rejection.message());
-    match RejectionHistory::open(store).and_then(|history| history.record(rejection)) {
-        Ok(_) => message.into(),
-        Err(error) => format!("{message}; could not persist rejection: {error}").into(),
+/// A rejection whose code survives the trip through `Box<dyn Error>`.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+struct Rejected {
+    code: RejectionCode,
+    message: String,
+    /// What the server may pass on to the agent.
+    detail: Option<String>,
+}
+
+impl Rejected {
+    fn code(&self) -> RejectionCode {
+        self.code
     }
 }
 
+fn report_rejection(store: &Path, code: RejectionCode) -> Box<dyn Error> {
+    report_detailed_rejection(store, code, None)
+}
+
+fn report_detailed_rejection(
+    store: &Path,
+    code: RejectionCode,
+    detail: Option<String>,
+) -> Box<dyn Error> {
+    let rejection = VerificationRejection::new(code);
+    let mut message = format!("{}: {}", rejection.code(), rejection.message());
+    if let Some(detail) = &detail {
+        message = format!("{message}: {detail}");
+    }
+    if let Err(error) = RejectionHistory::open(store).and_then(|history| history.record(rejection)) {
+        message = format!("{message}; could not persist rejection: {error}");
+    }
+    Rejected { code, message, detail }.into()
+}
+
 fn reject<T>(store: &Path, code: RejectionCode) -> Result<T> {
-    Err(report_rejection(store, VerificationRejection::new(code)))
+    Err(report_rejection(store, code))
 }
 
 fn validate_signing_inputs(v: &Verification) -> Result<()> {
@@ -400,6 +435,18 @@ fn validate_signing_inputs(v: &Verification) -> Result<()> {
     Ok(())
 }
 
+fn load_signing_key(path: &Path) -> Result<Ed25519KeyPair> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_file() || metadata.permissions().mode() & 0o077 != 0 {
+        return Err("signing key must be a private regular file with mode 0600 or stricter".into());
+    }
+    let mut key_bytes = fs::read(path)?;
+    let pair = Ed25519KeyPair::from_pkcs8(&key_bytes)
+        .map_err(|error| io::Error::other(format!("could not parse verifier signing key: {error}")));
+    key_bytes.fill(0);
+    Ok(pair?)
+}
+
 fn issue_receipt(v: &Verification, source_checkout: &Path, temp_root: &Path, evidence: &mut serde_json::Value) -> Result<()> {
     let Some(key_path) = v.signing_key.as_ref() else {
         return Ok(());
@@ -407,10 +454,7 @@ fn issue_receipt(v: &Verification, source_checkout: &Path, temp_root: &Path, evi
     let receipt_dir = v.receipt_dir.as_ref().ok_or("missing receipt destination")?;
     let receipt_root = receipt_dir.canonicalize()?;
     let temp_root = temp_root.canonicalize()?;
-    let key_meta = fs::symlink_metadata(key_path)?;
-    if !key_meta.is_file() || key_meta.permissions().mode() & 0o077 != 0 {
-        return Err("signing key must be a private regular file with mode 0600 or stricter".into());
-    }
+    let pair = load_signing_key(key_path)?;
     let key_path = key_path.canonicalize()?;
     let checkout = v.checkout.canonicalize()?;
     let store = v.store.canonicalize()?;
@@ -428,11 +472,6 @@ fn issue_receipt(v: &Verification, source_checkout: &Path, temp_root: &Path, evi
     {
         return Err("signing key must be outside checkout, artifact store, cache, and receipts".into());
     }
-    let mut key_bytes = fs::read(&key_path)?;
-    let pair = Ed25519KeyPair::from_pkcs8(&key_bytes)
-        .map_err(|error| io::Error::other(format!("could not parse verifier signing key: {error}")));
-    key_bytes.fill(0);
-    let pair = pair?;
     let reviewer_id = format!("ed25519:{}", blake3::hash(pair.public_key().as_ref()).to_hex());
     evidence["task_id"] = serde_json::Value::String(
         v.task_id.clone().ok_or("missing task identity")?,
@@ -526,9 +565,10 @@ fn read_caller_binding(reader: &mut impl Read) -> Result<Vec<u8>> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    let mut v = match parse_cli()?.command {
+    let v = match parse_cli()?.command {
         Operation::Verify(verification) => verification,
         Operation::Keygen(keygen) => return generate_key(keygen),
+        Operation::Serve(options) => return serve::run(options).await,
     };
     let public_key_path = std::env::var_os("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY")
         .map(PathBuf::from)
@@ -542,7 +582,7 @@ async fn main() -> Result<()> {
     let binding = read_caller_binding(&mut io::stdin().lock())?;
     let access = store.authorize_signed_binding(&binding)?;
     validate_required_tests(&v.require_tests).map_err(|code| {
-        report_rejection(&v.store, VerificationRejection::new(code))
+        report_rejection(&v.store, code)
     })?;
     if validate_signing_inputs(&v).is_err() {
         return reject(&v.store, RejectionCode::MissingBinding);
@@ -558,16 +598,74 @@ async fn main() -> Result<()> {
     if store.get_scoped(&artifact, &access)? != approved {
         return reject(&v.store, RejectionCode::Mismatch);
     }
+    let temp = tempfile::tempdir()?;
+    let (_cancel, cancel) = tokio::sync::watch::channel(false);
+    let bytes = verify_patch(
+        v,
+        Candidate {
+            patch: approved,
+            access: &access,
+            expected_passed: None,
+            cache_authority: Some(&public_key),
+        },
+        temp.path(),
+        cancel,
+    )
+    .await?;
+    io::stdout().write_all(&bytes)?;
+    Ok(())
+}
+
+/// Shows the operator why a build failed. Candidate code can write this text,
+/// so it is bounded and control characters are escaped.
+fn log_tail(stderr: &str) {
+    let lines: Vec<_> = stderr.lines().rev().take(20).collect();
+    for line in lines.iter().rev() {
+        let line: String = line.chars().take(300).collect();
+        eprintln!("  | {}", line.escape_debug());
+    }
+}
+
+/// Exact patch bytes already read from the artifact store by digest.
+struct Candidate<'a> {
+    patch: Vec<u8>,
+    access: &'a AuthorizedAccess,
+    /// Test count the builder claims, when the receipt must match it.
+    expected_passed: Option<u64>,
+    /// Pins the evidence cache. Absent when no evidence cache is kept.
+    cache_authority: Option<&'a [u8]>,
+}
+
+/// Rebuilds the candidate from the pinned inputs, runs the tests in the
+/// sandbox, and issues the receipt when signing was requested.
+async fn verify_patch(
+    mut v: Verification,
+    candidate: Candidate<'_>,
+    temp: &Path,
+    cancel: tokio::sync::watch::Receiver<bool>,
+) -> Result<Vec<u8>> {
+    let approved = candidate.patch;
+    let artifact = blake3::hash(&approved).to_hex().to_string();
     let source_checkout = v.checkout.canonicalize()?;
     v.check(&v.git(&["rev-parse", "HEAD^{tree}"])?)?;
-    let temp = tempfile::tempdir()?;
-    let private_checkout = temp.path().join("checkout");
+    let private_checkout = temp.join("checkout");
     v.clone_private(&private_checkout)?;
     v.checkout = private_checkout;
     let base = v.base.clone();
     v.git(&["checkout", "--detach", &base])?;
     v.check(&v.git(&["rev-parse", "HEAD^{tree}"])?)?;
-    let patch = temp.path().join("change.patch");
+    let rules = match v.edit_rules(temp).await {
+        Ok(rules) => rules,
+        Err(error) => {
+            eprintln!("Could not work out what the candidate may change: {error}");
+            return Err(report_detailed_rejection(
+                &v.store,
+                RejectionCode::ManifestPolicy,
+                Some("the packages of the trusted base could not be read, so nothing can be approved; the operator finds the reason in the verifier log".into()),
+            ));
+        }
+    };
+    let patch = temp.join("change.patch");
     let mut file = std::fs::File::create_new(&patch)?;
     file.write_all(&approved)?;
     if !approved.ends_with(b"\n") {
@@ -581,10 +679,12 @@ async fn main() -> Result<()> {
         "--",
         patch.to_str().ok_or("non-UTF8 path")?,
     ])?;
+    if v.git(&["write-tree"])? != v.tree {
+        return reject(&v.store, RejectionCode::Tree);
+    }
     v.check(&v.tree)?;
-    v.policy_review().map_err(|code| {
-        report_rejection(&v.store, VerificationRejection::new(code))
-    })?;
+    v.policy_review(&rules)
+        .map_err(|(code, detail)| report_detailed_rejection(&v.store, code, detail))?;
     let version = Command::new(&v.rustc).arg("-Vv").output()?;
     if !version.status.success() {
         return Err("could not identify compiler".into());
@@ -622,12 +722,11 @@ async fn main() -> Result<()> {
     let inputs = VerificationInputs::new(&v.tree, toolchain, "scarlett-cargo-v1", inputs)?;
     // The evidence cache is written only after today's independent run passes;
     // it never skips verification or decides whether verified output is emitted.
-    let (_cancel, rx) = tokio::sync::watch::channel(false);
     let outcome = supervisor::run(
         JobSpec {
             roots: AllowedRoots {
                 worktree: v.checkout.canonicalize()?,
-                temp: temp.path().to_owned(),
+                temp: temp.to_owned(),
             },
             toolchain: Toolchain {
                 cargo: v.cargo.clone(),
@@ -644,18 +743,26 @@ async fn main() -> Result<()> {
             cpu_seconds: Some(300),
             resources: ResourceLimits::from_environment()?,
         },
-        rx,
+        cancel,
     )
     .await?;
+    if outcome.status == JobStatus::Cancelled {
+        return Err("verification was cancelled".into());
+    }
     if outcome.status != JobStatus::Succeeded || outcome.exit_code != Some(0) {
+        eprintln!("Sandboxed tests ended with {:?}", outcome.status);
+        log_tail(&outcome.stderr);
         return reject(&v.store, RejectionCode::VerificationFailed);
     }
-    let passed = match passed_tests(&outcome.stdout) {
+    let passed = match complete_harness_runs(&outcome.stdout) {
         Some(passed) => passed,
         None => return reject(&v.store, RejectionCode::VerificationFailed),
     };
+    if candidate.expected_passed.is_some_and(|expected| expected != passed) {
+        return reject(&v.store, RejectionCode::Mismatch);
+    }
     check_required_tests(&outcome.stdout, &v.require_tests).map_err(|code| {
-        report_rejection(&v.store, VerificationRejection::new(code))
+        report_rejection(&v.store, code)
     })?;
     v.check(&v.tree)?;
     let mut evidence = json!({"tree":v.tree, "base":v.base, "toolchain":toolchain, "policy":"scarlett-cargo-v1",
@@ -665,23 +772,24 @@ async fn main() -> Result<()> {
     }
     fs::create_dir_all(&v.cache)?;
 
-    if let Err(error) = issue_receipt(&v, &source_checkout, temp.path(), &mut evidence) {
-        let _ = report_rejection(
-            &v.store,
-            VerificationRejection::new(RejectionCode::ReceiptIssueFailed),
-        );
+    if let Err(error) = issue_receipt(&v, &source_checkout, temp, &mut evidence) {
+        let _ = report_rejection(&v.store, RejectionCode::ReceiptIssueFailed);
         return Err(error);
     }
     let bytes = serde_json::to_vec(&evidence)?;
-    if let Err(error) = VerificationCache::open_with_trusted_caller_authority(
-        &v.cache, &public_key,
-    )
-    .and_then(|cache| cache.record_after_verification(&inputs, &bytes, &access).map(|_| ()))
+    if let Some(public_key) = candidate.cache_authority
+        && let Err(error) = VerificationCache::open_with_trusted_caller_authority(
+            &v.cache, public_key,
+        )
+        .and_then(|cache| {
+            cache
+                .record_after_verification(&inputs, &bytes, candidate.access)
+                .map(|_| ())
+        })
     {
         eprintln!("could not update verification evidence cache: {error}");
     }
-    io::stdout().write_all(&bytes)?;
-    Ok(())
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -692,9 +800,7 @@ mod tests {
         validate_signing_inputs,
     };
     use ring::signature::{ED25519, KeyPair, UnparsedPublicKey};
-    use scarlett_runtime::artifacts::rejection::{
-        RejectionCode, RejectionHistory, VerificationRejection,
-    };
+    use scarlett_runtime::artifacts::rejection::{RejectionCode, RejectionHistory};
     use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
     fn green_stdout() -> String {
@@ -793,7 +899,7 @@ mod tests {
             .expect_err("malformed manifest must be rejected");
         assert_eq!(error, RejectionCode::InvalidManifest);
         let history = RejectionHistory::open(&store)?;
-        let returned_error = report_rejection(&store, VerificationRejection::new(error));
+        let returned_error = report_rejection(&store, error);
         assert!(returned_error.to_string().contains(error.as_str()));
         let records = history.records()?;
         assert_eq!(records.len(), 1);
@@ -843,6 +949,7 @@ mod tests {
             cargo: "/usr/bin/cargo".into(),
             rustc: "/usr/bin/rustc".into(),
             require_tests: Vec::new(),
+            editable: Vec::new(),
             signing_key: Some(private_key),
             receipt_dir: Some(receipts),
             task_id: Some("task".into()),

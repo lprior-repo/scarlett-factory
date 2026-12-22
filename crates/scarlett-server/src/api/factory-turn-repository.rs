@@ -33,6 +33,7 @@ pub(super) struct Repository {
     attempt: AttemptIdentity,
     funding_identity: Option<FundingAttemptIdentity>,
     funding_authorization: Option<FundingAuthorization>,
+    turn_ends: tokio::time::Instant,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -72,6 +73,7 @@ impl Repository {
         attempt: AttemptIdentity,
         funding_identity: Option<FundingAttemptIdentity>,
         funding_authorization: Option<FundingAuthorization>,
+        turn_ends: tokio::time::Instant,
     ) -> Self {
         Self {
             checkout,
@@ -83,6 +85,7 @@ impl Repository {
             attempt,
             funding_identity,
             funding_authorization,
+            turn_ends,
         }
     }
 
@@ -95,6 +98,22 @@ impl Repository {
         protected_target: Option<&str>,
         message: &str,
     ) -> Result<TrustedPublicationAuthorization, FactoryError> {
+        self.checkout
+            .await_independent_receipt(
+                tree,
+                self.checkout.publish_branch().ok_or_else(|| FactoryError::new("Missing candidate branch"))?,
+                package,
+                passed,
+                self.turn_ends,
+                || async {
+                    matches!(
+                        tokio::time::timeout(Duration::from_secs(2), self.writable()).await,
+                        Ok(Ok(true))
+                    )
+                },
+            )
+            .await
+            .map_err(FactoryError::new)?;
         let protected = if let Some(target) = protected_target {
             Some(
                 self.checkout
@@ -247,7 +266,7 @@ impl Repository {
             json!({"path":{"type":"string"}}),
         ));
         if self.writable().await? {
-            tools.push(tool(APPLY,"Apply a unified diff to tracked files. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
+            tools.push(tool(APPLY,"Apply a unified diff that adds, edits or deletes ordinary files. The independent verifier accepts only paths that its operator allows, by default the .rs files in the src directory of the verified package. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
             if self.checkout.publish_branch().is_some_and(is_candidate_branch) {
                 tools.push(tool(PUBLISH,"Publish to the configured scarlett/ candidate namespace after the independent verifier's trusted signed receipt is accepted, or integrate to a protected ref only with a separate trusted release-owner authorization.",json!({
                     "repository":{"type":"string","enum":[self.checkout.remote_url()]},
@@ -319,6 +338,7 @@ impl Repository {
             let tree = self
                 .checkout
                 .apply_patch(argument("patch")?)
+                .await
                 .map_err(FactoryError::new)?;
             self.checked_tree = None;
             return Ok(
@@ -933,6 +953,276 @@ mod tests {
         ] {
             assert!(read_file(dir, path).is_err(), "{path}");
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod publication_wait_tests {
+    use super::*;
+    use scarlett_runtime::artifacts::rejection::RejectionCode;
+    use scarlett_runtime::run_start::checkout::{PublicationLease, exchange, provision};
+    use scarlett_runtime::run_start::session::RunBinding;
+    use scarlett_runtime::sandbox::AllowedRoots;
+    use std::fs;
+    use std::process::Command;
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    const CHILD: &str = "SCARLETT_PUBLICATION_WAIT_CHILD";
+    const NAME: &str = "publishing_asks_the_independent_verifier_and_obeys_its_answer";
+    const REMOTE: &str = "https://example.invalid/fixture.git";
+    const BRANCH: &str = "scarlett/fixture";
+    const PATCH: &str =
+        "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-// wrong\n+// right\n";
+
+    fn git(directory: &Path, args: &[&str]) -> TestResult<String> {
+        let output = Command::new("/usr/bin/git")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .current_dir(directory)
+            .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"])
+            .args(args)
+            .output()?;
+        assert!(output.status.success(), "git {args:?}");
+        Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+    }
+
+    /// Prepares the files and runs this test again with the server's settings.
+    fn run_as_server() -> TestResult {
+        let root = tempfile::tempdir()?;
+        let dir = root.path().canonicalize()?;
+        for name in ["requests", "receipts", "artifacts", "sandbox", "seed", "seed/src", "seed/tests"] {
+            fs::create_dir(dir.join(name))?;
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o700))?;
+        }
+        let seed = dir.join("seed");
+        fs::write(seed.join("src/lib.rs"), "// wrong\n")?;
+        fs::write(seed.join("tests/lib.rs"), "// wrong\n")?;
+        fs::write(
+            seed.join("Cargo.toml"),
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )?;
+        fs::write(
+            seed.join("Cargo.lock"),
+            "version = 4\n\n[[package]]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
+        )?;
+        git(&seed, &["init", "-q", "-b", "main"])?;
+        git(&seed, &["add", "."])?;
+        git(&seed, &["commit", "-qm", "base"])?;
+        git(&dir, &["clone", "-q", "--bare", "seed", "mirror.git"])?;
+        fs::write(
+            dir.join("repositories.json"),
+            json!([{
+                "org_id": "local", "factory_project_id": "project",
+                "mirror_path": dir.join("mirror.git"), "remote_url": REMOTE,
+                "publish_branch": BRANCH, "revision": git(&seed, &["rev-parse", "HEAD"])?
+            }])
+            .to_string(),
+        )?;
+        fs::write(
+            dir.join("policy.json"),
+            json!({"repositories": [{
+                "org_id": "local", "factory_project_id": "project", "repository": REMOTE,
+                "mirror_path": dir.join("mirror.git"), "trusted_ref": "refs/heads/main",
+                "packages": [{"name": "fixture", "required_tests": ["example"]}]
+            }]})
+            .to_string(),
+        )?;
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(dir.join("policy.json"), fs::Permissions::from_mode(0o600))?;
+        }
+        fs::write(dir.join("verifier.pub"), [7; 32])?;
+        let test = format!("{}::{NAME}", module_path!());
+        let test = test.split_once("::").ok_or("test path")?.1;
+        let status = Command::new(std::env::current_exe()?)
+            .args([test, "--exact", "--nocapture"])
+            .env(CHILD, &dir)
+            .env("SCARLETT_LOCAL_REPOSITORY_MAP", dir.join("repositories.json"))
+            .env("SCARLETT_VERIFICATION_REQUESTS", dir.join("requests"))
+            .env("SCARLETT_VERIFICATION_WAIT_SECONDS", "60")
+            .env("SCARLETT_VERIFIED_RECEIPTS", dir.join("receipts"))
+            .env("SCARLETT_ARTIFACT_STORE", dir.join("artifacts"))
+            .env("SCARLETT_VERIFIER_PUBLIC_KEY", dir.join("verifier.pub"))
+            .env("SCARLETT_VERIFIED_TOOLCHAIN", "fixture toolchain")
+            .env("SCARLETT_VERIFIER_POLICY", dir.join("policy.json"))
+            .env("SCARLETT_CARGO", env!("CARGO"))
+            .env("SCARLETT_RUSTC", Path::new(env!("CARGO")).with_file_name("rustc"))
+            .status()?;
+        assert!(status.success(), "publication failed as the server");
+        Ok(())
+    }
+
+    async fn leased_pool(schema: &str, task: &str, binding: &str) -> TestResult<PgPool> {
+        let url = std::env::var("SCARLETT_PG_TEST_URL")
+            .map_err(|_| "SCARLETT_PG_TEST_URL must name a disposable loopback database")?;
+        let options: sqlx::postgres::PgConnectOptions = url.parse()?;
+        assert!(matches!(options.get_host(), "127.0.0.1" | "localhost" | "::1"));
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(4)
+            .connect_with(options.options([("search_path", schema)]))
+            .await?;
+        sqlx::raw_sql(&format!(
+            "CREATE SCHEMA {schema};
+             CREATE TABLE factory_run_bindings (id uuid, org_id text, factory_project_id text,
+                 session_id text, resource_id text, thread_id text, status text, role text,
+                 work_item_id text, stop_requested_at timestamptz);
+             CREATE TABLE scarlett_threads (id text, \"resourceId\" text, metadata jsonb);
+             CREATE TABLE source_control_sessions (session_id text, org_id text,
+                 factory_project_id text, project_repository_id text);
+             CREATE TABLE factory_project_repositories (id uuid, connection_id text);
+             CREATE TABLE factory_project_source_control_connections (id uuid,
+                 factory_project_id text);
+             CREATE TABLE factory_open_runs (kickoff_id text, binding_id text, org_id text,
+                 factory_project_id text, work_item_id text, thread_id text, session_id text,
+                 started_by text, role text, ended_at bigint, closed_at bigint);
+             CREATE TABLE factory_pending_starts (id uuid, claim_generation bigint,
+                 lease_owner text, status text, lease_expires_at timestamptz);
+             INSERT INTO factory_run_bindings VALUES ('{binding}', 'local', 'project', 'session',
+                 'project', 'thread', 'active', 'work', 'item', NULL);
+             INSERT INTO scarlett_threads VALUES ('thread', 'project', '{{}}');
+             INSERT INTO factory_open_runs VALUES ('run', '{binding}', 'local', 'project', 'item',
+                 'thread', 'session', 'local', 'work', NULL, NULL);
+             INSERT INTO factory_pending_starts VALUES
+                 ('{task}', 3, 'worker:1', 'leased', now() + interval '10 minutes');"
+        ))
+        .execute(&pool)
+        .await?;
+        Ok(pool)
+    }
+
+    /// Plays the verifier: waits for one request, checks it and answers it.
+    async fn answer(requests: &Path, tree: &str, reply: exchange::VerificationAnswer) -> TestResult {
+        let id = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let found = fs::read_dir(requests)?.find_map(|entry| {
+                    let name = entry.ok()?.file_name();
+                    exchange::request_id(name.to_str()?).map(str::to_owned)
+                });
+                if let Some(id) = found {
+                    return Ok::<_, std::io::Error>(id);
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .map_err(|_| "publishing never asked the independent verifier")??;
+        let request = exchange::read_request(requests, &id, chrono::Utc::now().timestamp())
+            .map_err(|code| format!("the server wrote an invalid request: {code:?}"))?;
+        assert_eq!(
+            (request.tree.as_str(), request.package.as_str(), request.passed, request.generation),
+            (tree, "fixture", 1, 3)
+        );
+        assert_eq!((request.repository.as_str(), request.branch.as_str()), (REMOTE, BRANCH));
+        Ok(exchange::finish_request(requests, &id, &reply)?)
+    }
+
+    #[tokio::test]
+    async fn publishing_asks_the_independent_verifier_and_obeys_its_answer() -> TestResult {
+        let Some(dir) = std::env::var_os(CHILD).map(std::path::PathBuf::from) else {
+            return run_as_server();
+        };
+        let schema = format!("publication_wait_{}", uuid::Uuid::new_v4().simple());
+        let task = uuid::Uuid::new_v4().to_string();
+        let binding = uuid::Uuid::new_v4().to_string();
+        let pool = leased_pool(&schema, &task, &binding).await?;
+        let checkout = provision(
+            &pool,
+            &RunBinding {
+                id: binding.clone(),
+                session_id: "session".into(),
+                resource_id: "project".into(),
+                thread_id: "thread".into(),
+            },
+            &AllowedRoots { worktree: dir.join("sandbox"), temp: dir.join("sandbox") },
+            Some(PublicationLease {
+                task_id: task.clone(),
+                generation: 3,
+                worker_id: "worker:1".into(),
+                pool: pool.clone(),
+            }),
+        )
+        .await?
+        .ok_or("no checkout was provisioned")?;
+        let mut repository = Repository::new(
+            checkout,
+            pool.clone(),
+            "run",
+            Arc::new(AtomicBool::new(false)),
+            AttemptIdentity {
+                pending_start_id: task,
+                run_id: "run".into(),
+                org_id: "local".into(),
+                factory_project_id: "project".into(),
+                binding_id: binding,
+                work_item_id: "item".into(),
+                role: "work".into(),
+                session_id: "session".into(),
+                thread_id: "thread".into(),
+                resource_id: "project".into(),
+                logical_turn_id: "turn".into(),
+                lease_owner: "worker:1".into(),
+                attempt_ordinal: 1,
+                claim_generation: 3,
+            },
+            None,
+            None,
+            tokio::time::Instant::now() + Duration::from_secs(600),
+        );
+        // With the policy at hand, the server gives the verifier's reasons early.
+        for (path, authority) in
+            [("tests/lib.rs", "Only the operator"), ("build.rs", "no verifier policy")]
+        {
+            let patch = if path == "build.rs" {
+                "--- /dev/null\n+++ b/build.rs\n@@ -0,0 +1 @@\n+fn main() {}\n".to_owned()
+            } else {
+                PATCH.replace("src/lib.rs", path)
+            };
+            let error = repository
+                .run(APPLY, &json!({"patch": patch}))
+                .await
+                .err()
+                .ok_or("a protected file was changed")?;
+            assert!(error.0.contains(path) && error.0.contains(authority), "{error}");
+        }
+
+        let applied = repository.run(APPLY, &json!({"patch": PATCH})).await?;
+        let tree = applied["tree"].as_str().ok_or("no tree")?.to_owned();
+        repository.record_build(
+            RUN_CARGO_TEST,
+            &json!({"package": "fixture"}),
+            &Ok(json!({"status": "succeeded", "exit_code": 0, "stdout": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"})),
+        );
+        let publish = json!({"repository": REMOTE, "branch": BRANCH, "tree": tree, "message": "Fix"});
+        let requests = dir.join("requests");
+
+        let rejected = exchange::VerificationAnswer::Rejected {
+            code: RejectionCode::RequiredTestMissing,
+            detail: "fixture detail".into(),
+        };
+        let (published, answered) =
+            tokio::join!(repository.run(PUBLISH, &publish), answer(&requests, &tree, rejected));
+        answered?;
+        let error = published.err().ok_or("a rejected candidate was published")?;
+        assert!(error.0.contains("required_test_missing") && error.0.contains("fixture detail"), "{error}");
+
+        // An answer without a receipt ends the wait and grants nothing.
+        let (published, answered) = tokio::join!(
+            repository.run(PUBLISH, &publish),
+            answer(&requests, &tree, exchange::VerificationAnswer::Issued)
+        );
+        answered?;
+        assert_eq!(published, Err(FactoryError::new("Missing independent tree receipt")));
+
+        repository.turn_ends = tokio::time::Instant::now();
+        let error = repository.run(PUBLISH, &publish).await.err().ok_or("published late")?;
+        assert!(error.0.contains("Too little time"), "{error}");
+        assert_eq!(fs::read_dir(&requests)?.count(), 0);
+
+        sqlx::raw_sql(&format!("DROP SCHEMA {schema} CASCADE")).execute(&pool).await?;
+        pool.close().await;
         Ok(())
     }
 }

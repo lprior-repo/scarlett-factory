@@ -582,7 +582,7 @@ impl Drop for StagingDir {
 
 /// Restores owner access on every directory of a tree so it can be deleted.
 /// Best effort: the tree is being discarded and the caller already reports why.
-fn make_removable(path: &Path) {
+pub fn make_removable(path: &Path) {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return;
     };

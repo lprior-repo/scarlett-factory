@@ -55,12 +55,88 @@ pub fn passed_tests(stdout: &str) -> Option<u64> {
     (count > 0).then_some(count)
 }
 
+/// Accepts output only when it is a plain sequence of complete libtest runs:
+/// each announces its size, lists exactly that many distinct passing tests and
+/// ends with a matching summary. Result lines anywhere else reject the run.
+///
+/// Tests share the harness's stdout, so this stops result lines that were added
+/// or doctored. It cannot expose a process that replaces the whole output.
+pub fn complete_harness_runs(stdout: &str) -> Option<u64> {
+    let total = passed_tests(stdout)?;
+    let mut listed = 0u64;
+    let mut open: Option<(u64, std::collections::BTreeSet<&str>)> = None;
+    for line in stdout.lines().map(str::trim) {
+        if let Some(size) = line
+            .strip_prefix("running ")
+            .and_then(|rest| rest.strip_suffix(" tests").or_else(|| rest.strip_suffix(" test")))
+            .and_then(|size| size.parse().ok())
+        {
+            if open.is_some() {
+                return None;
+            }
+            open = Some((size, std::collections::BTreeSet::new()));
+        } else if let Some(summary) = line.strip_prefix("test result: ") {
+            let (size, names) = open.take()?;
+            let passed = summary
+                .strip_prefix("ok. ")?
+                .split_once(" passed;")?
+                .0
+                .parse::<u64>()
+                .ok()?;
+            if passed != size || u64::try_from(names.len()).ok()? != size {
+                return None;
+            }
+            listed = listed.checked_add(size)?;
+        } else if let Some((name, _)) = line
+            .strip_prefix("test ")
+            .and_then(|rest| rest.split_once(" ... "))
+        {
+            let (_, names) = open.as_mut()?;
+            if !line.ends_with(" ... ok") || !names.insert(name) {
+                return None;
+            }
+        }
+    }
+    (open.is_none() && listed == total).then_some(total)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::passed_tests;
+    use super::{complete_harness_runs, passed_tests};
 
     const CLEAN: &str = "running 2 tests\ntest a ... ok\ntest b ... ok\n\n\
         test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+
+    #[test]
+    fn complete_runs_are_counted_and_other_output_is_ignored() {
+        let empty = "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+        let panics = "\nrunning 1 test\nhello from a child process\ntest slow has been running for over 60 seconds\ntest slow - should panic ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nall doctests ran in 0.37s; merged doctests compilation took 0.37s\n";
+        assert_eq!(complete_harness_runs(&format!("{empty}{CLEAN}{panics}{CLEAN}")), Some(5));
+    }
+
+    #[test]
+    fn added_or_inconsistent_result_lines_are_rejected() {
+        let summary = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+        let nested = format!("running 1 test\ntest forged ... ok\n\n{summary}");
+        for forged in [
+            // A line added inside a run, before one, and after one.
+            CLEAN.replace("test b ... ok\n", "test b ... ok\ntest forged ... ok\n"),
+            format!("test forged ... ok\n{CLEAN}"),
+            format!("{CLEAN}test forged ... ok\n"),
+            // A repeated name in place of a real one.
+            CLEAN.replace("test b ", "test a "),
+            // A complete run printed by a test, inside the real one.
+            CLEAN.replace("test b ... ok\n", &format!("{nested}test b ... ok\n")),
+            // A summary alone, a run without its summary, a missing line.
+            format!("{CLEAN}{summary}"),
+            format!("{CLEAN}running 1 test\ntest forged ... ok\n"),
+            CLEAN.replace("test b ... ok\n", ""),
+            // A failure hidden behind a green summary.
+            CLEAN.replace("test b ... ok", "test b ... FAILED"),
+        ] {
+            assert_eq!(complete_harness_runs(&forged), None, "{forged}");
+        }
+    }
 
     #[test]
     fn clean_harnesses_sum_passed_counts() {

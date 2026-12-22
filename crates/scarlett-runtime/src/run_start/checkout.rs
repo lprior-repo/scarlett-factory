@@ -16,6 +16,8 @@ use serde_json::Value;
 use sqlx::PgPool;
 use tempfile::TempDir;
 
+pub mod candidate;
+pub mod exchange;
 mod publication;
 mod source_overlay;
 pub use publication::PublishError;
@@ -228,7 +230,7 @@ impl Checkout {
         Ok(active == Some(true))
     }
 
-    pub fn apply_patch(&mut self, patch: &str) -> Result<String, String> {
+    pub async fn apply_patch(&mut self, patch: &str) -> Result<String, String> {
         if patch.is_empty() || patch.len() > 2 * 1024 * 1024 || patch.contains('\0') {
             return Err(
                 "patch must be nonempty, at most 2 MiB, and contain no NUL bytes".to_owned(),
@@ -236,12 +238,12 @@ impl Checkout {
         }
         let mut git = Git::new(self.workspace.path(), &self.roots.worktree)?;
         let base = self.applied_tree.as_deref().unwrap_or("HEAD");
-        if !git.local(&["diff", "--name-only", "--"])?.is_empty()
+        if !git.local(&["diff", "--name-only", "--ignore-submodules=none", "--"])?.is_empty()
             || !git
                 .local(&["ls-files", "--others", "--exclude-standard", "-z"])?
                 .is_empty()
             || !git
-                .local(&["diff", "--cached", "--name-only", base, "--"])?
+                .local(&["diff", "--cached", "--name-only", "--ignore-submodules=none", base, "--"])?
                 .is_empty()
         {
             return Err("checkout changed before patch application".into());
@@ -257,7 +259,13 @@ impl Checkout {
         git.index = Some(scratch.path().join("index"));
         git.local(&["read-tree", base])?;
         git.local(&["apply", "--cached", "--whitespace=error", "--", input])?;
-        validate_staged_edits(&git.local(&["diff", "--cached", "--raw", "-z", base, "--"])?)?;
+        // The verifier judges everything since the pinned base, so repairs are
+        // compared with that as well and not with the tree before them.
+        let tracked = git.local(&["ls-tree", "-r", "-z", "HEAD"])?;
+        let changes = git.local(&[
+            "diff", "--cached", "--raw", "-z", "--no-renames", "--ignore-submodules=none", "HEAD", "--",
+        ])?;
+        self.check_edits(&tracked, &changes, scratch.path()).await?;
         let tree = git.local(&["write-tree"])?;
         let combined;
         let artifact = if self.applied_tree.is_some() {
@@ -291,6 +299,49 @@ impl Checkout {
         self.applied_artifact = artifact_id;
         self.applied_tree = Some(tree.clone());
         Ok(tree)
+    }
+
+    /// Tells an agent early what the independent verifier would refuse. The
+    /// verifier decides with its own policy; what this server cannot know, it
+    /// lets pass.
+    async fn check_edits(
+        &self,
+        tracked: &str,
+        changes: &str,
+        scratch: &Path,
+    ) -> Result<(), String> {
+        let fixed = candidate::FixedPaths::read(&self.roots.worktree, tracked)?;
+        fixed.check(changes)?;
+        let environment = |name| std::env::var_os(name).map(PathBuf::from);
+        let (Some(policy), Some(cargo), Some(rustc)) = (
+            environment(exchange::POLICY_ENV),
+            environment("SCARLETT_CARGO"),
+            environment("SCARLETT_RUSTC"),
+        ) else {
+            return Ok(());
+        };
+        let Ok(policy) = exchange::VerifierPolicy::load(&policy) else {
+            return Ok(());
+        };
+        let Some(repository) = self.remote_url().and_then(|url| policy.repository(url)) else {
+            return Ok(());
+        };
+        let build =
+            candidate::TrustedBuild::read(&self.roots.worktree, fixed, &cargo, &rustc, scratch);
+        let Ok(build) = build.await else {
+            return Ok(());
+        };
+        let mut refusal = Ok(());
+        for package in repository.packages() {
+            let Ok(rules) = build.rules(&package.name, package.editable()) else {
+                return Ok(());
+            };
+            match rules.check(changes) {
+                Ok(()) => return Ok(()),
+                error => refusal = refusal.and(error),
+            }
+        }
+        refusal
     }
 
     pub async fn authorize_protected_integration(
@@ -469,21 +520,39 @@ impl Checkout {
             .publication_lease
             .as_ref()
             .ok_or("Automated publication requires a durable worker lease")?;
-        let root = self
-            .receipt_root
-            .as_ref()
-            .filter(|path| path.is_absolute())
-            .ok_or("Missing SCARLETT_VERIFIED_RECEIPTS directory")?
-            .canonicalize()
-            .map_err(|_| "Receipt directory unavailable")?;
-        if paths_overlap(&root, &self.roots.worktree)
-            || paths_overlap(&root, self.workspace.path())
-            || paths_overlap(&root, &self.roots.temp)
-        {
-            return Err(
-                "Verification receipts must live outside checkout and temporary roots".into(),
-            );
+        if let Err(rejection) = self.inspect_receipt(tree, branch, package, passed)? {
+            let code = RejectionCode::parse(rejection.code())
+                .ok_or_else(|| "Receipt rejection code is not registered".to_owned())?;
+            VerificationRejection::new(code)
+                .record_pg(
+                    &lease.pool,
+                    RejectionContext {
+                        task_id: &lease.task_id,
+                        generation: lease.generation,
+                        worker_id: &lease.worker_id,
+                        tree,
+                    },
+                )
+                .await
+                .map_err(|_| "Could not persist typed receipt rejection".to_owned())?;
+            return Err(format!("{}: {}", rejection.code(), rejection.message()));
         }
+        Ok(())
+    }
+
+    /// Runs every receipt check without recording the outcome.
+    fn inspect_receipt(
+        &self,
+        tree: &str,
+        branch: &str,
+        package: &str,
+        passed: u64,
+    ) -> Result<Result<(), publication::ReceiptRejection>, String> {
+        let lease = self
+            .publication_lease
+            .as_ref()
+            .ok_or("Automated publication requires a durable worker lease")?;
+        let root = self.receipt_directory()?;
         let artifact_id = self
             .applied_artifact
             .as_deref()
@@ -503,24 +572,7 @@ impl Checkout {
             return Err("Invalid receipt file".into());
         }
         let receipt_bytes = fs::read(receipt_path).map_err(|_| "Receipt read failed")?;
-        let key_path = std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .ok_or("SCARLETT_VERIFIER_PUBLIC_KEY must be an absolute raw Ed25519 public-key path")?
-            .canonicalize()
-            .map_err(|_| "Independent verifier public key is unavailable")?;
-        if paths_overlap(&key_path, &self.roots.worktree)
-            || paths_overlap(&key_path, self.workspace.path())
-            || paths_overlap(&key_path, &self.roots.temp)
-            || paths_overlap(&key_path, &root)
-        {
-            return Err("Verifier public key must live outside checkout, workspace, temp roots, and receipts".into());
-        }
-        let public_key =
-            fs::read(key_path).map_err(|_| "Independent verifier public key is unavailable")?;
-        if public_key.len() != 32 {
-            return Err("Independent verifier public key must contain exactly 32 raw bytes".into());
-        }
+        let public_key = self.verifier_public_key(&root)?;
         let signature_path = root.join(format!("{tree}.sig"));
         let signature_meta = fs::symlink_metadata(&signature_path)
             .map_err(|_| "Missing independent receipt signature")?;
@@ -528,11 +580,8 @@ impl Checkout {
             return Err("Invalid independent receipt signature".into());
         }
         let signature = fs::read(signature_path).map_err(|_| "Receipt signature read failed")?;
-        let toolchain = std::env::var("SCARLETT_VERIFIED_TOOLCHAIN")
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-            .ok_or("Missing SCARLETT_VERIFIED_TOOLCHAIN policy")?;
-        if let Err(rejection) = publication::verify_receipt(
+        let toolchain = verified_toolchain()?;
+        Ok(publication::verify_receipt(
             &receipt_bytes,
             publication::ReceiptBinding {
                 task_id: &lease.task_id,
@@ -552,24 +601,48 @@ impl Checkout {
                 signature: &signature,
                 now: chrono::Utc::now().timestamp(),
             },
-        ) {
-            let code = RejectionCode::parse(rejection.code())
-                .ok_or_else(|| "Receipt rejection code is not registered".to_owned())?;
-            VerificationRejection::new(code)
-                .record_pg(
-                    &lease.pool,
-                    RejectionContext {
-                        task_id: &lease.task_id,
-                        generation: lease.generation,
-                        worker_id: &lease.worker_id,
-                        tree,
-                    },
-                )
-                .await
-                .map_err(|_| "Could not persist typed receipt rejection".to_owned())?;
-            return Err(format!("{}: {}", rejection.code(), rejection.message()));
+        ))
+    }
+
+    fn receipt_directory(&self) -> Result<PathBuf, String> {
+        let root = self
+            .receipt_root
+            .as_ref()
+            .filter(|path| path.is_absolute())
+            .ok_or("Missing SCARLETT_VERIFIED_RECEIPTS directory")?
+            .canonicalize()
+            .map_err(|_| "Receipt directory unavailable")?;
+        if paths_overlap(&root, &self.roots.worktree)
+            || paths_overlap(&root, self.workspace.path())
+            || paths_overlap(&root, &self.roots.temp)
+        {
+            return Err(
+                "Verification receipts must live outside checkout and temporary roots".into(),
+            );
         }
-        Ok(())
+        Ok(root)
+    }
+
+    fn verifier_public_key(&self, root: &Path) -> Result<Vec<u8>, String> {
+        let key_path = std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or("SCARLETT_VERIFIER_PUBLIC_KEY must be an absolute raw Ed25519 public-key path")?
+            .canonicalize()
+            .map_err(|_| "Independent verifier public key is unavailable")?;
+        if paths_overlap(&key_path, &self.roots.worktree)
+            || paths_overlap(&key_path, self.workspace.path())
+            || paths_overlap(&key_path, &self.roots.temp)
+            || paths_overlap(&key_path, root)
+        {
+            return Err("Verifier public key must live outside checkout, workspace, temp roots, and receipts".into());
+        }
+        let public_key =
+            fs::read(key_path).map_err(|_| "Independent verifier public key is unavailable")?;
+        if public_key.len() != 32 {
+            return Err("Independent verifier public key must contain exactly 32 raw bytes".into());
+        }
+        Ok(public_key)
     }
 
     async fn prepare_protected_effect(
@@ -1105,10 +1178,9 @@ fn provision_workspace(
     validate_revision(&mapping.revision)?;
     validate_mapping_source(&mapping)?;
     let tenant = mapping.org_id.clone();
-    let resource = format!(
-        "project:{}:repository:{}",
-        mapping.factory_project_id,
-        mapping.project_repository_id.as_deref().unwrap_or("unlinked")
+    let resource = artifact_resource(
+        &mapping.factory_project_id,
+        mapping.project_repository_id.as_deref(),
     );
     let artifact_scope = ArtifactAccessScope::new(tenant, resource)
         .map_err(|_| "trusted artifact resource scope is invalid")?;
@@ -1213,6 +1285,22 @@ fn provision_workspace(
     })
 }
 
+fn verified_toolchain() -> Result<String, String> {
+    std::env::var("SCARLETT_VERIFIED_TOOLCHAIN")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| "Missing SCARLETT_VERIFIED_TOOLCHAIN policy".to_owned())
+}
+
+/// Names the artifact scope of one project repository. The independent
+/// verifier derives the same name from its own operator policy.
+fn artifact_resource(project: &str, repository: Option<&str>) -> String {
+    format!(
+        "project:{project}:repository:{}",
+        repository.unwrap_or("unlinked")
+    )
+}
+
 fn validate_mapping_source(mapping: &Mapping) -> Result<(), String> {
     if let Some(path) = &mapping.mirror_path
         && !path.is_absolute()
@@ -1287,31 +1375,6 @@ fn make_git_auth(remote_url: &str, secret: String) -> GitAuth {
         key: format!("http.{remote_url}.extraHeader"),
         header: format!("Authorization: Basic {encoded}"),
     }
-}
-
-fn validate_staged_edits(raw: &str) -> Result<(), String> {
-    let mut fields = raw.split('\0');
-    let mut changes = 0;
-    while let Some(record) = fields.next().filter(|record| !record.is_empty()) {
-        let columns: Vec<_> = record.split_whitespace().collect();
-        if columns.len() != 5 || !columns[0].starts_with(':') {
-            return Err("patch staged an unsupported Git change".to_owned());
-        }
-        let old_mode = columns[0].trim_start_matches(':');
-        let new_mode = columns[1];
-        if columns[4] != "M"
-            || old_mode != new_mode
-            || !matches!(old_mode, "100644" | "100755")
-            || fields.next().is_none_or(str::is_empty)
-        {
-            return Err("patch may modify tracked regular files only".to_owned());
-        }
-        changes += 1;
-    }
-    if changes == 0 {
-        return Err("patch did not modify tracked files".to_owned());
-    }
-    Ok(())
 }
 
 pub(super) fn paths_overlap(a: &Path, b: &Path) -> bool {
@@ -1411,6 +1474,7 @@ impl<'a> Git<'a> {
             "--binary",
             "--no-ext-diff",
             "--no-textconv",
+            "--ignore-submodules=none",
             "--output",
             output,
             "HEAD",
@@ -1680,15 +1744,6 @@ mod tests {
     }
 
     #[test]
-    fn patch_can_only_stage_tracked_regular_file_edits() {
-        assert!(validate_staged_edits(":100644 100644 aaaaaaa bbbbbbb M\0src/lib.rs\0").is_ok());
-        assert!(validate_staged_edits(":000000 100644 0000000 bbbbbbb A\0new.rs\0").is_err());
-        assert!(validate_staged_edits(":100644 000000 aaaaaaa 0000000 D\0gone.rs\0").is_err());
-        assert!(validate_staged_edits(":100644 120000 aaaaaaa bbbbbbb M\0link\0").is_err());
-        assert!(validate_staged_edits(":100644 100755 aaaaaaa bbbbbbb M\0mode.rs\0").is_err());
-    }
-
-    #[test]
     fn only_one_exact_repository_scope_can_match() -> Result<(), Box<dyn Error>> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("map.json");
@@ -1710,8 +1765,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn local_clone_retries_after_rejected_patch() -> Result<(), Box<dyn Error>> {
+    #[tokio::test]
+    async fn local_clone_retries_after_rejected_patch() -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
         let seed = temp.path().join("seed");
         let mirror = temp.path().join("trusted.git");
@@ -1769,11 +1824,17 @@ mod tests {
             fs::read_to_string(checkout.roots.worktree.join("value.txt"))?,
             "pinned\n"
         );
-        let rejected_patch = "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 100644\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+throwaway\n";
-        assert_eq!(
-            checkout.apply_patch(rejected_patch),
-            Err("patch may modify tracked regular files only".into())
-        );
+        for rejected_patch in [
+            "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 100755\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+throwaway\n",
+            "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 120000\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+value.txt\n\\ No newline at end of file\n",
+        ] {
+            let error = checkout.apply_patch(rejected_patch).await.err().ok_or("accepted")?;
+            assert!(error.contains("throwaway.txt") && error.contains("ordinary files"), "{error}");
+        }
+        // Without a verifier policy the server names only what no policy allows.
+        let configuration = "diff --git a/.cargo/config.toml b/.cargo/config.toml\nnew file mode 100644\n--- /dev/null\n+++ b/.cargo/config.toml\n@@ -0,0 +1 @@\n+[build]\n";
+        let error = checkout.apply_patch(configuration).await.err().ok_or("accepted")?;
+        assert!(error.contains(".cargo/config.toml") && error.contains("no verifier policy"), "{error}");
         assert!(!checkout.roots.worktree.join("throwaway.txt").exists());
         let git = Git::new(temp.path(), &checkout.roots.worktree)?;
         assert!(
@@ -1781,7 +1842,7 @@ mod tests {
                 .is_empty()
         );
         let patch = "diff --git a/value.txt b/value.txt\n--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-pinned\n+patched\n";
-        let tree = checkout.apply_patch(patch)?;
+        let tree = checkout.apply_patch(patch).await?;
         assert_eq!(checkout.applied_tree(), Some(tree.as_str()));
         let artifact_id = checkout.artifact_id().ok_or("patch artifact missing")?;
         assert_eq!(
@@ -1792,14 +1853,14 @@ mod tests {
             fs::read_to_string(checkout.roots.worktree.join("value.txt"))?,
             "patched\n"
         );
-        assert!(checkout.apply_patch(patch).is_err());
+        assert!(checkout.apply_patch(patch).await.is_err());
         let repair = "--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-patched\n+fixed\n--- a/second.txt\n+++ b/second.txt\n@@ -1 +1 @@\n-original\n+updated\n";
         let second = checkout.roots.worktree.join("second.txt");
         fs::write(&second, "externally changed\n")?;
-        assert!(checkout.apply_patch(repair).is_err());
+        assert!(checkout.apply_patch(repair).await.is_err());
         assert_eq!(fs::read_to_string(&second)?, "externally changed\n");
         fs::write(&second, "original\n")?;
-        let repaired = checkout.apply_patch(repair)?;
+        let repaired = checkout.apply_patch(repair).await?;
         assert_ne!(tree, repaired);
         assert_eq!(fs::read_to_string(&second)?, "updated\n");
         assert_eq!(
@@ -1811,7 +1872,7 @@ mod tests {
             &checkout.artifact_access,
         )?;
         let mut fresh = provision_workspace(mapping.clone(), workspaces.clone(), None, None)?;
-        assert_eq!(fresh.apply_patch(std::str::from_utf8(&stored)?)?, repaired);
+        assert_eq!(fresh.apply_patch(std::str::from_utf8(&stored)?).await?, repaired);
         drop(fresh);
         drop(checkout);
         assert_eq!(fs::read_dir(&workspaces)?.count(), 0);

@@ -1886,6 +1886,8 @@ impl TurnRuntime {
                 server_attempt,
                 funding_identity,
                 funding_authorization,
+                // Slightly early: the turn's own limit starts just after setup.
+                tokio::time::Instant::now() + TURN_TIMEOUT,
             )),
             (Some(_), None) => return Err(TurnStartError::Failed("repository checkout requires a validated dispatch attempt".to_owned())),
             (None, _) => None,
