@@ -117,6 +117,12 @@ pub(crate) fn StartWork(
                     session_id: session.session_id.to_owned(),
                     thread_id: session.thread_id.to_owned(),
                 }
+                StopRun {
+                    key: "stop/{session.role}/{session.session_id}/{session.thread_id}",
+                    session_id: session.session_id.to_owned(),
+                    thread_id: session.thread_id.to_owned(),
+                    refresh,
+                }
             }
             if choices.is_empty() {
                 p { class: "muted", "No runnable roles or skills are configured for this work item." }
@@ -235,6 +241,58 @@ pub(crate) fn StartWork(
     }
 }
 
+/// Shown only while the session has a live run; uses the session's own abort route.
+#[component]
+fn StopRun(session_id: String, thread_id: String, refresh: u64) -> Element {
+    let mut state = use_signal(|| StopState::Ready);
+    let mut running = use_resource(use_reactive!(|(thread_id, refresh)| async move {
+        let _ = refresh;
+        api::active_threads()
+            .await
+            .map(|active| active.may_run(&thread_id))
+    }));
+    // A later run in the same session starts with a fresh control.
+    use_effect(move || {
+        if matches!(&*running.read(), Some(Ok(false))) {
+            state.set(StopState::Ready);
+        }
+    });
+    if matches!(&*running.read(), None | Some(Ok(false))) {
+        return rsx! {};
+    }
+    rsx! {
+        button {
+            r#type: "button", "data-testid": "stop-run",
+            disabled: matches!(state(), StopState::Sending),
+            onclick: move |_| {
+                let session_id = session_id.clone();
+                state.set(StopState::Sending);
+                spawn(async move {
+                    match api::stop_session(&session_id).await {
+                        Ok(()) => state.set(StopState::Requested),
+                        Err(error) => state.set(StopState::Failed(error.to_string())),
+                    }
+                    running.restart();
+                });
+            },
+            "Stop run"
+        }
+        match state() {
+            StopState::Requested => rsx! { p { role: "status", "Stop requested. You can move the work item once the run has ended." } },
+            StopState::Failed(message) => rsx! { ErrorNotice { message } },
+            StopState::Ready | StopState::Sending => rsx! {},
+        }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+enum StopState {
+    Ready,
+    Sending,
+    Requested,
+    Failed(String),
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -274,6 +332,17 @@ mod tests {
                 format!("generated-{}", generated.get()),
             );
         }
+    }
+
+    #[test]
+    fn stop_is_offered_for_a_running_thread_or_a_cut_off_list() {
+        let active = |body: serde_json::Value| {
+            serde_json::from_value::<crate::api::ActiveThreads>(body).unwrap()
+        };
+        let running = active(serde_json::json!({"runs":[{"runId":"r","threadId":"mine"}]}));
+        assert!(running.may_run("mine"));
+        assert!(!running.may_run("other"));
+        assert!(active(serde_json::json!({"runs":[],"truncated":true})).may_run("mine"));
     }
 
     #[test]

@@ -314,20 +314,27 @@ fn move_targets(board_id: &str, board: &api::Board, stages: &[String]) -> Vec<ap
     let Some(from) = board.phases.iter().find(|phase| phase.key == *stage) else {
         return Vec::new();
     };
-    board
-        .phases
-        .iter()
+    // Mirrors `allowed` in the server's factory-work-item-transition.rs: only a resting card can be
+    // sent into a working phase, and a working phase with no other way out opens every exit.
+    let targets = board.phases.iter().filter(|target| {
+        target.key != *stage
+            && (from.kind == api::PhaseKind::Resting || target.kind != api::PhaseKind::Working)
+    });
+    let declared: Vec<_> = targets
+        .clone()
         .filter(|target| {
-            target.key != *stage
-                && from
-                    .next_phases
-                    .as_ref()
-                    .map_or(from.kind != api::PhaseKind::Terminal, |next| {
-                        next.contains(&target.key)
-                    })
+            from.next_phases
+                .as_ref()
+                .map_or(from.kind != api::PhaseKind::Terminal, |next| {
+                    next.contains(&target.key)
+                })
         })
         .cloned()
-        .collect()
+        .collect();
+    if declared.is_empty() && from.kind == api::PhaseKind::Working {
+        return targets.cloned().collect();
+    }
+    declared
 }
 
 #[component]
@@ -807,6 +814,37 @@ mod tests {
                 retry.and_then(|(_, is_disabled)| is_disabled),
                 Some(disabled)
             );
+        }
+    }
+
+    #[test]
+    fn move_targets_offer_only_the_moves_the_server_accepts() {
+        let targets = |kind: &str, next: serde_json::Value| {
+            let board: crate::api::Board = from_value(json!({
+                "name": "Work", "problems": [], "source": "builtin", "phases": [
+                    { "key": "from", "name": "From", "kind": kind, "nextPhases": next },
+                    { "key": "intake", "name": "Intake", "kind": "resting" },
+                    { "key": "execute", "name": "Building", "kind": "working" },
+                    { "key": "done", "name": "Done", "kind": "terminal" }
+                ]
+            }))
+            .unwrap();
+            super::move_targets("work", &board, &["from".to_owned()])
+                .into_iter()
+                .map(|phase| phase.key)
+                .collect::<Vec<_>>()
+        };
+        for (kind, next, expected) in [
+            ("resting", json!(["execute", "done"]), vec!["execute", "done"]),
+            ("resting", json!([]), vec![]),
+            ("working", json!(["execute", "done"]), vec!["done"]),
+            ("working", json!(["execute"]), vec!["intake", "done"]),
+            ("working", json!([]), vec!["intake", "done"]),
+            ("working", json!(null), vec!["intake", "done"]),
+            ("terminal", json!(["intake", "execute"]), vec!["intake"]),
+            ("terminal", json!(null), vec![]),
+        ] {
+            assert_eq!(targets(kind, next.clone()), expected, "{kind} {next}");
         }
     }
 

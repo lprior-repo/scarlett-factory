@@ -50,6 +50,59 @@ async fn kickoff_telemetry_mounted_approval_settlement_and_retry() -> TestResult
     }
 }
 
+#[tokio::test]
+async fn stopping_a_factory_run_from_its_card_frees_the_card() -> TestResult {
+    match std::env::var(CHILD).as_deref() {
+        Ok("stopped") => mounted("stopped").await,
+        _ => child_with_provider("stopped").await,
+    }
+}
+
+async fn assert_stop_frees_the_card(pool: &PgPool, app: &Router) -> TestResult {
+    const CARD: &str = "a1000000-0000-4000-8000-000000000006";
+    sqlx::query("UPDATE factory_board_items SET stages = '[\"planning\"]' WHERE id = $1::uuid")
+        .bind(CARD)
+        .execute(pool)
+        .await?;
+    // Session creation always records an owner; the shared fixture thread leaves it out.
+    sqlx::query(
+        r#"UPDATE scarlett_threads SET metadata = metadata::jsonb || '{"ownerId":"scarlett-code"}'::jsonb
+           WHERE id = 'fixture-session'"#,
+    )
+    .execute(pool)
+    .await?;
+    let running = request(app, Method::GET, "/api/agent-controller/code/active-runs", None).await?;
+    assert_eq!(running["runs"][0]["threadId"], "fixture-session", "{running}");
+    request(
+        app,
+        Method::POST,
+        "/api/agent-controller/code/sessions/fixture-session/abort",
+        None,
+    )
+    .await?;
+    // The provider may already have charged for the call, so the run closes with no known outcome.
+    until(pool, "SELECT EXISTS (
+        SELECT 1 FROM factory_pending_starts s
+        JOIN factory_open_runs r ON r.kickoff_id='factory-kickoff:' || s.id::text || ':1'
+        WHERE s.kickoff_key='decision:' || $1::uuid::text || ':0' AND s.status='failed'
+          AND r.closed_at IS NOT NULL)").await?;
+    let revision: i32 =
+        sqlx::query_scalar("SELECT revision FROM factory_board_items WHERE id = $1::uuid")
+            .bind(CARD)
+            .fetch_one(pool)
+            .await?;
+    let moved = request(
+        app,
+        Method::POST,
+        &format!("/web/factory/projects/{PROJECT}/work-items/{CARD}/transition"),
+        Some(json!({"board":"work","stage":"canceled","expectedRevision":revision,
+            "requestId":"a1000000-0000-4000-8000-00000000000a","cause":"Stopped by a person"})),
+    )
+    .await?;
+    assert_eq!(moved["result"]["stage"], "canceled");
+    Ok(())
+}
+
 async fn child_with_provider(mode: &str) -> TestResult {
     let hits = Arc::new(Mutex::new(Vec::new()));
     let capture = hits.clone();
@@ -214,6 +267,7 @@ async fn mounted(mode: &str) -> TestResult {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let mut storage = storage_at(&db.url());
     storage.integrations = &["github"];
+    storage.native_features |= mode == "stopped";
     let pool = &storage.pool;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     crate::fresh_schema::reconcile_scarlett_tables(pool).await?;
@@ -269,6 +323,33 @@ async fn mounted(mode: &str) -> TestResult {
     worker.spawn(runtime.clone().run(storage.clone(), feed.clone(), shutdown));
     if let Err(error) = provider_control("GET", "/test/wait").await {
         return Err(format!("{error}: {}", settlement_facts(pool).await?).into());
+    }
+    if mode == "stopped" {
+        assert_stop_frees_the_card(pool, &app).await?;
+        stop.send(true)?;
+        join_dispatcher(&mut worker, mode).await?;
+        const NEXT: &str = "a1000000-0000-4000-8000-00000000000b";
+        sqlx::query(
+            "INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, work_item_id,
+                 evaluation_id, idempotency_key, causal_chain, actor, decision, status, attempts,
+                 available_at, created_at, updated_at)
+             SELECT $2::uuid, org_id, factory_project_id, work_item_id, evaluation_id, 'next', '[]',
+                 actor, decision, 'proposed', 0, now(), now(), now()
+             FROM factory_deferred_decisions WHERE id = $1::uuid",
+        )
+        .bind(DECISION)
+        .bind(NEXT)
+        .execute(pool)
+        .await?;
+        let next = request(
+            &app,
+            Method::POST,
+            &format!("/web/factory/projects/{PROJECT}/decisions/{NEXT}/approve"),
+            None,
+        )
+        .await?;
+        assert_eq!(next["decision"]["status"], "pending", "a stopped run must not block the next one");
+        return Ok(());
     }
     for _ in 0..32 {
         runtime.wake.notify_one();

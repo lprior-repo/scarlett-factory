@@ -18,7 +18,7 @@ use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::factory_work_item_transition_store::supported_runner;
 use super::factory_work_item_transition_store::{
-    Allowance, Move, Outcome, commit, replay_fingerprint, request_fingerprint,
+    Allowance, Blocked, Move, Outcome, commit, replay_fingerprint, request_fingerprint,
 };
 use super::{Feed, ProjectReads, native_json};
 
@@ -186,7 +186,6 @@ pub(super) async fn handle(
             .iter()
             .find_map(|(phase, kind)| (phase == stage).then_some(kind.as_str()))
     };
-    let is_resting = |stage: &str| phase_kind(stage) == Some("resting");
     let runner = match phase_kind(input.stage) {
         Some("working") if input.board == "work" => {
             let Some(runner) = board.definition["phases"]
@@ -236,9 +235,9 @@ pub(super) async fn handle(
         runner,
     };
     match commit(pool, &request, |from| {
-        phase_kind(from).map(|_| {
-            if !is_resting(from) {
-                Allowance::Outside
+        phase_kind(from).map(|kind| {
+            if kind != "resting" && phase_kind(input.stage) == Some("working") {
+                Allowance::Blocked(Blocked::WorkingStage)
             } else if allowed(&compiled, from, input.stage) {
                 Allowance::Allowed
             } else {
@@ -248,9 +247,19 @@ pub(super) async fn handle(
     })
     .await
     {
-        Ok(Outcome::OutsideContract) => error(
-            StatusCode::NOT_IMPLEMENTED,
-            "native_route_unavailable",
+        Ok(Outcome::Blocked(Blocked::RunActive)) => conflict(
+            "work_item_run_active",
+            "An agent run is open or starting for this work item. Choose Stop run on the work item, or wait for the run to finish, then move the work item.",
+            headers,
+        ),
+        Ok(Outcome::Blocked(Blocked::WorkingStage)) => conflict(
+            "working_stage_move",
+            "Only a work item in a resting stage can be moved into a working stage by hand. Move it to a resting stage first.",
+            headers,
+        ),
+        Ok(Outcome::OutsideContract) => conflict(
+            "work_item_move_unavailable",
+            "Factory could not move this work item by hand. Reload the board and try again. If it still fails, use Start work on the work item to run it in a working stage.",
             headers,
         ),
         Ok(Outcome::Missing) => error(StatusCode::NOT_FOUND, "Work item not found", headers),
@@ -287,11 +296,22 @@ pub(super) async fn handle(
     }
 }
 
+/// `move_targets` in scarlett-web/src/board.rs offers the same moves.
 fn allowed(compiled: &CompiledBoard, from: &str, to: &str) -> bool {
     if from == to {
         return true;
     }
-    human_edges(compiled, from).is_some_and(|exits| exits.iter().any(|target| target == to))
+    let exits = human_edges(compiled, from).unwrap_or_default();
+    let kind = |stage: &str| {
+        compiled
+            .phases
+            .iter()
+            .find_map(|(phase, kind)| (phase == stage).then_some(kind.as_str()))
+    };
+    let parks = |stage: &str| matches!(kind(stage), Some("resting" | "terminal"));
+    // A person can always take a card out of a working phase, even when the board declares no way.
+    exits.iter().any(|target| target == to)
+        || (kind(from) == Some("working") && parks(to) && !exits.iter().any(|exit| parks(exit)))
 }
 
 pub(super) fn allows_destination(phase: &Value, to: &str) -> bool {
@@ -387,6 +407,14 @@ fn respond(result: Value, headers: &HeaderMap) -> Response {
 
 fn error(status: StatusCode, message: &str, headers: &HeaderMap) -> Response {
     native_json(status, json!({"error":message}), headers)
+}
+
+fn conflict(code: &str, message: &str, headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::CONFLICT,
+        json!({"error":code, "message":message}),
+        headers,
+    )
 }
 
 fn internal(failure: impl std::fmt::Display, headers: &HeaderMap) -> Response {

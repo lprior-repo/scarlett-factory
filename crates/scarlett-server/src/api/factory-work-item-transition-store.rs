@@ -1,8 +1,10 @@
+use axum::http::HeaderMap;
 use chrono::{DateTime, SecondsFormat, Utc};
 use scarlett_runtime::pg::factory_dispatch_leases::begin_claim_transaction;
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
 
+use super::factory_audit_write::{self, Event};
 use super::factory_feed_events::bump_board_version;
 
 const INGRESS_CONSTRAINT: &str = "factory_rule_ingress_tenant_identity_unique";
@@ -10,32 +12,49 @@ const RECEIPT: &str = "SELECT result FROM factory_rule_ingress
     WHERE org_id = $1 AND factory_project_id = $2 AND identity = $3";
 const REQUEST_FINGERPRINT: &str = "_requestFingerprint";
 const MISSING_ITEM: &str = "_missingItem";
+const CANCELED_START: &str = "Canceled because a person moved the work item.";
 const CANONICAL_PHASE_REASON: &str =
     "The work item does not have one canonical phase on the requested board.";
 
+/// A run is open for card `b`, or a start is queued that would open one.
+macro_rules! run_active {
+    () => {
+        "(EXISTS (SELECT 1 FROM factory_run_bindings rb WHERE rb.org_id = b.org_id
+               AND rb.factory_project_id = b.factory_project_id AND rb.work_item_id = b.id::text
+               AND rb.status = 'active'
+               AND (EXISTS (SELECT 1 FROM factory_open_runs r WHERE r.binding_id = rb.id::text
+                       AND r.closed_at IS NULL)
+                   OR EXISTS (SELECT 1 FROM factory_pending_starts p WHERE p.binding_id = rb.id::text
+                       AND p.status IN ('pending', 'retry', 'leased'))))
+            OR EXISTS (SELECT 1 FROM factory_deferred_decisions d WHERE d.org_id = b.org_id
+               AND d.factory_project_id = b.factory_project_id AND d.work_item_id = b.id::text
+               AND d.decision->>'type' = 'invokeSkill'
+               AND d.status IN ('pending', 'retry', 'leased')))"
+    };
+}
+
+/// `$5` is the reporting run's binding, `$6` whether the move starts a run. A person's move that
+/// starts no run only needs the card; `commit_once` settles its queued starts itself.
 macro_rules! card_query {
     ($columns:literal $(, $lock:literal)?) => {
         concat!("SELECT ", $columns, "
          FROM factory_board_items b JOIN factory_work_items w ON w.id::text = b.work_item_id
               AND w.org_id = b.org_id AND w.factory_project_id = b.factory_project_id
          WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id = $3::uuid AND b.board = $4
-           AND NOT EXISTS (SELECT 1 FROM factory_work_item_sources s WHERE s.org_id = b.org_id
+           AND (($5::text IS NULL AND NOT $6) OR (
+             NOT EXISTS (SELECT 1 FROM factory_work_item_sources s WHERE s.org_id = b.org_id
                AND s.factory_project_id = b.factory_project_id AND s.work_item_id = b.work_item_id
                HAVING count(*) > 1 OR count(*) <> count(*) FILTER (WHERE
                    s.provider = 'beads' AND s.integration_id = 'beads' AND s.source_type = 'issue'
                    AND s.role = 'origin' AND s.external_id LIKE 'issue:beads:%'
                    AND s.workspace_id IS NULL AND s.url IS NULL))
-           AND NOT EXISTS (SELECT 1 FROM factory_run_bindings rb WHERE rb.org_id = b.org_id
+             AND NOT EXISTS (SELECT 1 FROM factory_run_bindings rb WHERE rb.org_id = b.org_id
                AND rb.factory_project_id = b.factory_project_id AND rb.work_item_id = b.id::text
-               AND rb.status = 'active' AND ($5::text IS NULL OR rb.id::text <> $5)
-               AND ($5::text IS NOT NULL OR $6
-                   OR EXISTS (SELECT 1 FROM factory_open_runs r WHERE r.binding_id = rb.id::text
-                       AND r.closed_at IS NULL)
-                   OR EXISTS (SELECT 1 FROM factory_pending_starts p WHERE p.binding_id = rb.id::text
-                       AND p.status IN ('pending', 'retry', 'leased'))))
-           AND NOT EXISTS (SELECT 1 FROM factory_work_item_subscriptions s WHERE s.org_id = b.org_id
+               AND rb.status = 'active' AND ($5::text IS NULL OR rb.id::text <> $5))
+             AND ($5::text IS NOT NULL OR NOT ", run_active!(), ")
+             AND NOT EXISTS (SELECT 1 FROM factory_work_item_subscriptions s WHERE s.org_id = b.org_id
                AND s.work_item_id = b.id::text)
-           AND NOT coalesce(b.metadata ? 'phaseGoal', false)", $($lock)?)
+             AND NOT coalesce(b.metadata ? 'phaseGoal', false)))", $($lock)?)
     };
 }
 
@@ -65,8 +84,16 @@ struct Card {
     armed: bool,
 }
 
+/// Why a person cannot move the card right now. Nothing is recorded for these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Blocked {
+    RunActive,
+    WorkingStage,
+}
+
 pub(super) enum Outcome {
     OutsideContract,
+    Blocked(Blocked),
     Missing,
     Replay(Value),
     Evaluated {
@@ -82,6 +109,7 @@ pub(super) enum Outcome {
 pub(super) enum Allowance {
     Allowed,
     Refused(String),
+    Blocked(Blocked),
     Outside,
 }
 
@@ -241,18 +269,7 @@ async fn commit_once(
             .fetch_optional(&mut *tx)
             .await?;
     let Some((title, stages, snapshot_revision)) = snapshot else {
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM factory_board_items WHERE org_id = $1 AND factory_project_id = $2 AND id = $3::uuid)",
-        )
-        .bind(org)
-        .bind(project)
-        .bind(request.card)
-        .fetch_one(&mut *tx)
-        .await?;
-        if exists {
-            return Ok(Outcome::OutsideContract);
-        }
-        return refuse_absent(tx, request).await;
+        return unmovable(tx, request, binding_id).await;
     };
     let Some(from) = stage(&stages) else {
         return refuse(tx, request, title, None, CANONICAL_PHASE_REASON).await;
@@ -260,11 +277,24 @@ async fn commit_once(
     if binding_id.is_none() && i64::from(snapshot_revision) != request.expected {
         return replay_or_stale(tx, request, title, from, snapshot_revision).await;
     }
-    match verdict(from, allows) {
-        Ok(()) => {}
-        Err(None) => return Ok(Outcome::OutsideContract),
-        Err(Some(reason)) => return refuse(tx, request, title, Some(from), &reason).await,
+    match allows(from) {
+        Some(Allowance::Allowed) => {}
+        Some(Allowance::Outside) => return Ok(Outcome::OutsideContract),
+        Some(Allowance::Blocked(blocked)) => return Ok(Outcome::Blocked(blocked)),
+        Some(Allowance::Refused(reason)) => {
+            return refuse(tx, request, title, Some(from), &reason).await;
+        }
+        None => return refuse(tx, request, title, Some(from), CANONICAL_PHASE_REASON).await,
     }
+    let parks = binding_id.is_none() && request.runner.is_none() && from != request.stage;
+    let starts = if parks {
+        let Some(starts) = lock_queued_starts(&mut tx, request).await? else {
+            return Ok(Outcome::Blocked(Blocked::RunActive));
+        };
+        starts
+    } else {
+        QueuedStarts::default()
+    };
     if !lock_board(&mut tx, request).await? {
         return Ok(Outcome::OutsideContract);
     }
@@ -289,6 +319,10 @@ async fn commit_once(
         armed,
     }) = card
     else {
+        // A start can commit after the snapshot; a person's move must not be recorded as a missing card.
+        if binding_id.is_none() {
+            return unmovable(tx, request, binding_id).await;
+        }
         return refuse_absent(tx, request).await;
     };
     let Some(current) = stage(&stages) else {
@@ -304,6 +338,13 @@ async fn commit_once(
     .await?;
     if current != from {
         return Ok(Outcome::OutsideContract);
+    }
+    if binding_id.is_none() {
+        starts.cancel(&mut tx, request, &transition, &title, now).await?;
+        // An approval or start can commit while this waits for the card, so look again under its lock.
+        if run_active(&mut tx, request).await? == Some(true) {
+            return Ok(Outcome::Blocked(Blocked::RunActive));
+        }
     }
 
     let moved = from != request.stage;
@@ -396,12 +437,142 @@ async fn lock_active_binding(
     Ok(active.is_some())
 }
 
-fn verdict(from: &str, allows: &impl Fn(&str) -> Option<Allowance>) -> Result<(), Option<String>> {
-    match allows(from) {
-        Some(Allowance::Allowed) => Ok(()),
-        Some(Allowance::Outside) => Err(None),
-        Some(Allowance::Refused(reason)) => Err(Some(reason)),
-        None => Err(Some(CANONICAL_PHASE_REASON.to_owned())),
+/// `None` when the card does not exist.
+async fn run_active(
+    connection: &mut PgConnection,
+    request: &Move<'_>,
+) -> Result<Option<bool>, sqlx::Error> {
+    sqlx::query_scalar(concat!(
+        "SELECT ",
+        run_active!(),
+        " FROM factory_board_items b
+         WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id = $3::uuid"
+    ))
+    .bind(request.org)
+    .bind(request.project)
+    .bind(request.card)
+    .fetch_optional(connection)
+    .await
+}
+
+#[derive(Default)]
+struct QueuedStarts {
+    decisions: Vec<String>,
+    starts: Vec<String>,
+}
+
+/// Locks the starts queued for the card, or returns `None` when a worker already holds one.
+/// Decisions, then starts, then the card is the order approvals and the dispatcher lock in. Claims
+/// skip locked rows, so a claim either committed first and shows as leased here, or finds nothing.
+async fn lock_queued_starts(
+    connection: &mut PgConnection,
+    request: &Move<'_>,
+) -> Result<Option<QueuedStarts>, sqlx::Error> {
+    let decisions: Vec<(String, String)> = sqlx::query_as(
+        "SELECT d.id::text, d.status FROM factory_deferred_decisions d
+         WHERE d.org_id = $1 AND d.factory_project_id = $2 AND d.work_item_id = $3
+           AND d.status IN ('pending', 'retry', 'leased')
+           AND (d.decision->>'type' = 'invokeSkill' OR EXISTS (
+               SELECT 1 FROM factory_pending_starts p WHERE p.org_id = d.org_id
+                 AND p.factory_project_id = d.factory_project_id
+                 AND p.status IN ('pending', 'retry', 'leased')
+                 AND p.kickoff_key = 'decision:' || d.id::text || ':'
+                     || COALESCE(d.delivery_generation, 0)::text))
+         ORDER BY d.id FOR UPDATE OF d",
+    )
+    .bind(request.org)
+    .bind(request.project)
+    .bind(request.card)
+    .fetch_all(&mut *connection)
+    .await?;
+    let starts: Vec<(String, String)> = sqlx::query_as(
+        "SELECT p.id::text, p.status FROM factory_pending_starts p
+         JOIN factory_run_bindings rb ON rb.id::text = p.binding_id AND rb.org_id = p.org_id
+              AND rb.factory_project_id = p.factory_project_id
+         WHERE p.org_id = $1 AND p.factory_project_id = $2 AND rb.work_item_id = $3
+           AND rb.status = 'active' AND p.status IN ('pending', 'retry', 'leased')
+         ORDER BY p.id FOR UPDATE OF p",
+    )
+    .bind(request.org)
+    .bind(request.project)
+    .bind(request.card)
+    .fetch_all(connection)
+    .await?;
+    if decisions.iter().chain(&starts).any(|(_, status)| status == "leased") {
+        return Ok(None);
+    }
+    let ids = |rows: Vec<(String, String)>| rows.into_iter().map(|(id, _)| id).collect();
+    Ok(Some(QueuedStarts {
+        decisions: ids(decisions),
+        starts: ids(starts),
+    }))
+}
+
+impl QueuedStarts {
+    async fn cancel(
+        &self,
+        connection: &mut PgConnection,
+        request: &Move<'_>,
+        transition: &str,
+        title: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(), sqlx::Error> {
+        if self.decisions.is_empty() && self.starts.is_empty() {
+            return Ok(());
+        }
+        sqlx::query(
+            "UPDATE factory_pending_starts SET status = 'failed', failure_code = NULL, last_error = $2,
+                 updated_at = $3 WHERE id = ANY($1::text[]::uuid[])",
+        )
+        .bind(&self.starts)
+        .bind(CANCELED_START)
+        .bind(now)
+        .execute(&mut *connection)
+        .await?;
+        sqlx::query(
+            "UPDATE factory_deferred_decisions SET status = 'superseded', failure_code = NULL,
+                 last_error = $2, completed_at = $3, updated_at = $3
+             WHERE id = ANY($1::text[]::uuid[])",
+        )
+        .bind(&self.decisions)
+        .bind(CANCELED_START)
+        .bind(now)
+        .execute(&mut *connection)
+        .await?;
+        let event = Event {
+            org: request.org,
+            actor: request.actor,
+            project: request.project,
+            action: "factory.run.dismissed",
+            targets: json!([{"type":"work_item", "id":request.card, "name":title}]),
+            metadata: json!({"transitionId":transition, "reason":CANCELED_START,
+                "decisions":self.decisions, "starts":self.starts}),
+        };
+        // The move's own audit event carries the request context under the same transition ID.
+        factory_audit_write::record_tx(connection, event, &HeaderMap::new())
+            .await
+            .map_err(|failure| match failure {
+                factory_audit_write::Error::Store(failure) => failure,
+                factory_audit_write::Error::Serialize(failure) => {
+                    sqlx::Error::Encode(Box::new(failure))
+                }
+            })
+    }
+}
+
+/// Explains why `card_query!` returned no card for this move.
+async fn unmovable(
+    mut tx: Transaction<'_, Postgres>,
+    request: &Move<'_>,
+    binding_id: Option<&str>,
+) -> Result<Outcome, sqlx::Error> {
+    if let Some(outcome) = replay_request(&mut tx, request).await? {
+        return Ok(outcome);
+    }
+    match run_active(&mut tx, request).await? {
+        None => refuse_absent(tx, request).await,
+        Some(true) if binding_id.is_none() => Ok(Outcome::Blocked(Blocked::RunActive)),
+        Some(_) => Ok(Outcome::OutsideContract),
     }
 }
 
@@ -515,15 +686,20 @@ async fn settle(
     now: DateTime<Utc>,
     changed: bool,
 ) -> Result<Outcome, sqlx::Error> {
-    let queued = result["decisions"].get(0).is_some();
     let evaluation = record_evaluation(&mut tx, request, &result, now).await?;
-    if queued {
-        let decision = &result["decisions"][0];
+    let mut queued = false;
+    if let Some(decision) = result["decisions"].get(0) {
+        // A person's move is only accepted while no run is open or queued, so its stage message has
+        // no reader: keep it as a settled record instead of leaving the card in the run queue.
+        queued = decision["type"] != "sendMessage";
         sqlx::query(
             "INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id,
                  work_item_id, idempotency_key, causal_chain, decision, status, attempts,
-                 delivery_generation, failure_occurrence, available_at, created_at, updated_at)
-             VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, '[]'::jsonb, $6, 'pending', 0, 0, 0, $7, $7, $7)",
+                 delivery_generation, failure_occurrence, available_at, created_at, updated_at,
+                 completed_at)
+             VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, '[]'::jsonb, $6,
+                 CASE WHEN $8 THEN 'pending' ELSE 'succeeded' END, 0, 0, 0, $7, $7, $7,
+                 CASE WHEN NOT $8 THEN $7 END)",
         )
         .bind(request.org)
         .bind(request.project)
@@ -532,6 +708,7 @@ async fn settle(
         .bind(decision["idempotencyKey"].as_str())
         .bind(decision)
         .bind(now)
+        .bind(queued)
         .execute(&mut *tx)
         .await?;
     }
@@ -784,8 +961,20 @@ mod tests {
         request: &Move<'_>,
         allows: impl Fn(&str) -> Option<Allowance>,
     ) -> Result<(), Box<dyn Error>> {
+        assert_unrecorded(lab, request, allows, |outcome| {
+            matches!(outcome, Outcome::OutsideContract)
+        })
+        .await
+    }
+
+    async fn assert_unrecorded(
+        lab: Lab,
+        request: &Move<'_>,
+        allows: impl Fn(&str) -> Option<Allowance>,
+        expected: impl Fn(&Outcome) -> bool,
+    ) -> Result<(), Box<dyn Error>> {
         let outcome = commit(&lab.pool, request, allows).await?;
-        assert!(matches!(outcome, Outcome::OutsideContract));
+        assert!(expected(&outcome));
         let receipts: i64 =
             sqlx::query_scalar("SELECT count(*) FROM factory_rule_ingress WHERE identity = $1")
                 .bind(request.ingress)
@@ -793,6 +982,22 @@ mod tests {
                 .await?;
         assert_eq!(receipts, 0);
         lab.finish().await
+    }
+
+    async fn wait_for_blocked(pool: &PgPool) -> Result<(), sqlx::Error> {
+        for _ in 0..500 {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                     AND wait_event_type = 'Lock' AND state = 'active')",
+            )
+            .fetch_one(pool)
+            .await?;
+            if waiting {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        Err(sqlx::Error::PoolTimedOut)
     }
 
     async fn bind_run(pool: &PgPool, closed: bool, start: &str) -> Result<(), sqlx::Error> {
@@ -839,9 +1044,12 @@ mod tests {
         };
         seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
         bind_run(&lab.pool, false, "sent").await?;
-        assert_outside(lab, &request("barrier-open-run", 1, 3), |_| {
-            Some(Allowance::Allowed)
-        })
+        assert_unrecorded(
+            lab,
+            &request("barrier-open-run", 1, 3),
+            |_| Some(Allowance::Allowed),
+            |outcome| matches!(outcome, Outcome::Blocked(Blocked::RunActive)),
+        )
         .await
     }
 
@@ -853,9 +1061,12 @@ mod tests {
         };
         seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
         bind_run(&lab.pool, true, "leased").await?;
-        assert_outside(lab, &request("barrier-queued-start", 1, 3), |_| {
-            Some(Allowance::Allowed)
-        })
+        assert_unrecorded(
+            lab,
+            &request("barrier-queued-start", 1, 3),
+            |_| Some(Allowance::Allowed),
+            |outcome| matches!(outcome, Outcome::Blocked(Blocked::RunActive)),
+        )
         .await
     }
 
@@ -932,7 +1143,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
-    async fn card_with_a_phase_goal_is_outside_the_local_card_subset() -> Result<(), Box<dyn Error>>
+    async fn legacy_goal_and_subscription_block_only_a_move_that_starts_a_run() -> Result<(), Box<dyn Error>>
     {
         let Some(lab) = Lab::open("transition_phase_goal").await? else {
             return Ok(());
@@ -944,8 +1155,39 @@ mod tests {
             3,
         )
         .await?;
-        let ingress = "barrier-phase-goal";
-        assert_outside(lab, &request(ingress, 1, 3), |_| Some(Allowance::Allowed)).await
+        let runner = json!({"skill": "factory-plan", "context": "work"});
+        let starting = Move {
+            runner: Some(&runner),
+            ..request("legacy-goal-starts", 1, 3)
+        };
+        assert!(matches!(
+            commit(&lab.pool, &starting, |_| Some(Allowance::Allowed)).await?,
+            Outcome::OutsideContract
+        ));
+        sqlx::query(
+            "INSERT INTO factory_work_item_subscriptions (id, org_id, factory_project_id,
+                 work_item_id, session_id, thread_id, resource_id, user_id, reason, created_at)
+             VALUES (gen_random_uuid(), 'local', $1, $2, 'session', 'thread', 'resource', 'local',
+                 'manual', now())",
+        )
+        .bind(PROJECT)
+        .bind(CARD)
+        .execute(&lab.pool)
+        .await?;
+        assert!(matches!(
+            commit(&lab.pool, &request("legacy-parks", 1, 3), |_| Some(Allowance::Allowed)).await?,
+            Outcome::Evaluated { result, changed: true, .. } if result["status"] == "accepted"
+        ));
+        sqlx::query("UPDATE factory_board_items SET metadata = NULL WHERE id = $1::uuid")
+            .bind(CARD)
+            .execute(&lab.pool)
+            .await?;
+        let starting = Move {
+            stage: "queued",
+            runner: Some(&runner),
+            ..request("legacy-subscription-starts", 1, 4)
+        };
+        assert_outside(lab, &starting, |_| Some(Allowance::Allowed)).await
     }
 
     #[tokio::test]
@@ -1246,6 +1488,40 @@ mod tests {
             commit(&lab.pool, &request, |_| Some(Allowance::Allowed)).await?,
             Outcome::Replay(replayed) if replayed == result
         ));
+        lab.finish().await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn a_start_between_the_snapshot_and_the_lock_is_not_a_missing_card()
+    -> Result<(), Box<dyn Error>> {
+        let Some(lab) = Lab::open("transition_start_race").await? else {
+            return Ok(());
+        };
+        seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
+        let mut gate = lab.pool.begin().await?;
+        sqlx::query("SELECT id FROM factory_boards WHERE id = $1::uuid FOR UPDATE")
+            .bind(BOARD)
+            .fetch_one(&mut *gate)
+            .await?;
+        let runner = json!({"skill": "factory-plan", "context": "work"});
+        let request = Move {
+            runner: Some(&runner),
+            ..request("start-race", 1, 3)
+        };
+        let start = async {
+            wait_for_blocked(&lab.pool).await?;
+            bind_run(&lab.pool, false, "leased").await?;
+            gate.commit().await
+        };
+        let (outcome, started) =
+            tokio::join!(commit(&lab.pool, &request, |_| Some(Allowance::Allowed)), start);
+        started?;
+        assert!(matches!(outcome?, Outcome::Blocked(Blocked::RunActive)));
+        let receipts: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_rule_ingress")
+            .fetch_one(&lab.pool)
+            .await?;
+        assert_eq!(receipts, 0);
         lab.finish().await
     }
 }
