@@ -810,7 +810,10 @@ pub(super) async fn list_agents(
         {
             browser::add_tools(request.extensions(), "code-agent", agent);
         }
-        models.project_all(agents).await;
+        if let Err(error) = models.project_all(agents).await {
+            tracing::error!(%error, "agent model selection read failed");
+            return snapshot_unavailable(&request);
+        }
     }
     native_json(StatusCode::OK, agents, request.headers())
 }
@@ -974,7 +977,14 @@ pub(super) async fn enhance_instructions(
     };
     use super::factory_scarlett_api_agent_generate::{NO_MODEL_ERROR, enhance};
     use super::factory_scarlett_api_stored_agents::models::Selections;
-    let Some(model) = Selections::generation(Some(&models), &agent_id, &agent, false).await else {
+    let model = match Selections::generation(Some(&models), &agent_id, &agent, false).await {
+        Ok(model) => model,
+        Err(error) => {
+            tracing::error!(%error, "agent model selection read failed");
+            return snapshot_unavailable(&request);
+        }
+    };
+    let Some(model) = model else {
         return native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error":NO_MODEL_ERROR}),
@@ -1362,7 +1372,10 @@ pub(super) async fn get_agent(
         Ok(Some(mut agent)) => {
             let pinned = query.contains_key("versionId") || query.contains_key("status");
             browser::add_tools(request.extensions(), &agent_id, &mut agent);
-            models.project(&agent_id, &mut agent, pinned).await;
+            if let Err(error) = models.project(&agent_id, &mut agent, pinned).await {
+                tracing::error!(%error, "agent model selection read failed");
+                return snapshot_unavailable(&request);
+            }
             native_json(StatusCode::OK, agent, request.headers())
         }
         Ok(None) => not_found(format!("Agent with id {agent_id} not found"), &request),

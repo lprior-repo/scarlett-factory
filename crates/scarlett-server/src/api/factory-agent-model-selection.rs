@@ -6,13 +6,18 @@ use axum::{
     response::Response,
 };
 use serde_json::{Map, Value, json};
+use sqlx::PgPool;
 use std::{collections::HashMap, sync::Arc};
-use tokio::sync::RwLock;
+use tokio::sync::{OnceCell, RwLock};
 
-#[derive(Default)]
-pub(in crate::units) struct Selections(RwLock<HashMap<String, Selection>>);
+/// The model choices made through this API. The table is the record of them; the map is this
+/// process's copy, read from the table on first use and changed only after the table was.
+pub(in crate::units) struct Selections {
+    pool: PgPool,
+    map: OnceCell<RwLock<HashMap<String, Selection>>>,
+}
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Selection {
     version: Option<String>,
     model: Option<String>,
@@ -88,49 +93,119 @@ fn current<'a>(
         .filter(|s| s.version.as_deref() == version(agent))
 }
 
+async fn load(pool: &PgPool) -> Result<RwLock<HashMap<String, Selection>>, sqlx::Error> {
+    let rows = sqlx::query_as::<_, (String, Option<String>, Option<String>, Option<Value>)>(
+        "SELECT agent_id, version_id, model, model_list FROM public.scarlett_agent_model_selections",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(RwLock::new(
+        rows.into_iter()
+            .map(|(id, version, model, list)| (id, Selection { version, model, list }))
+            .collect(),
+    ))
+}
+
+async fn save(pool: &PgPool, id: &str, selection: &Selection) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO public.scarlett_agent_model_selections \
+             (agent_id, version_id, model, model_list, updated_at) VALUES ($1, $2, $3, $4, now()) \
+         ON CONFLICT (agent_id) DO UPDATE SET version_id = EXCLUDED.version_id, \
+             model = EXCLUDED.model, model_list = EXCLUDED.model_list, updated_at = now()",
+    )
+    .bind(id)
+    .bind(&selection.version)
+    .bind(&selection.model)
+    .bind(&selection.list)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+fn storage_failure(error: sqlx::Error, headers: &HeaderMap) -> Response {
+    tracing::error!(%error, "agent model selection storage failed");
+    response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Internal Server Error",
+        headers,
+    )
+}
+
 impl Selections {
-    pub(in crate::units) async fn project_all(&self, agents: &mut Map<String, Value>) {
-        let map = self.0.read().await;
+    pub(in crate::units) fn new(pool: PgPool) -> Self {
+        Self {
+            pool,
+            map: OnceCell::new(),
+        }
+    }
+    async fn map(&self) -> Result<&RwLock<HashMap<String, Selection>>, sqlx::Error> {
+        self.map.get_or_try_init(|| load(&self.pool)).await
+    }
+    pub(in crate::units) async fn project_all(
+        &self,
+        agents: &mut Map<String, Value>,
+    ) -> Result<(), sqlx::Error> {
+        let map = self.map().await?.read().await;
         for (id, agent) in agents {
             project(current(&map, id, agent), agent);
         }
+        Ok(())
     }
-    pub(in crate::units) async fn project(&self, id: &str, agent: &mut Value, pinned: bool) {
+    pub(in crate::units) async fn project(
+        &self,
+        id: &str,
+        agent: &mut Value,
+        pinned: bool,
+    ) -> Result<(), sqlx::Error> {
         if pinned {
             project(None, agent);
-            return;
+            return Ok(());
         }
-        let map = self.0.read().await;
+        let map = self.map().await?.read().await;
         project(current(&map, id, agent), agent);
+        Ok(())
     }
     pub(in crate::units) async fn generation(
         state: Option<&Self>,
         id: &str,
         agent: &Value,
         pinned: bool,
-    ) -> Option<String> {
+    ) -> Result<Option<String>, sqlx::Error> {
         let map = match state {
-            Some(state) if !pinned => Some(state.0.read().await),
+            Some(state) if !pinned => Some(state.map().await?.read().await),
             _ => None,
         };
         let selection = map.as_ref().and_then(|map| current(map, id, agent));
-        effective(selection, agent).map(|(provider, id)| format!("{provider}/{id}"))
+        Ok(effective(selection, agent).map(|(provider, id)| format!("{provider}/{id}")))
     }
     async fn change(
         &self,
         id: String,
         version: Option<String>,
         change: impl FnOnce(&mut Selection),
-    ) {
-        let mut map = self.0.write().await;
-        let entry = map.entry(id).or_default();
-        if entry.version != version {
-            *entry = Selection {
+    ) -> Result<(), sqlx::Error> {
+        let mut map = self.map().await?.write().await;
+        let mut entry = map
+            .get(&id)
+            .filter(|entry| entry.version == version)
+            .cloned()
+            .unwrap_or_else(|| Selection {
                 version,
                 ..Selection::default()
-            };
-        }
-        change(entry);
+            });
+        change(&mut entry);
+        save(&self.pool, &id, &entry).await?;
+        map.insert(id, entry);
+        Ok(())
+    }
+    async fn reset(&self, id: &str) -> Result<(), sqlx::Error> {
+        let mut map = self.map().await?.write().await;
+        sqlx::query("DELETE FROM public.scarlett_agent_model_selections WHERE agent_id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        map.remove(id);
+        Ok(())
     }
 }
 
@@ -175,7 +250,9 @@ pub(in crate::units) async fn handle(
     };
     let path = request.uri().path();
     if path.ends_with("/model/reset") {
-        selections.0.write().await.remove(&id);
+        if let Err(error) = selections.reset(&id).await {
+            return storage_failure(error, &headers);
+        }
         return message("Agent model reset to original", &headers);
     }
     let select = params.model_config_id.is_none() && path.ends_with("/model");
@@ -198,11 +275,14 @@ pub(in crate::units) async fn handle(
         else {
             return response(StatusCode::BAD_REQUEST, "Invalid model", &headers);
         };
-        selections
+        if let Err(error) = selections
             .change(id, version, |entry| {
                 entry.model = Some(format!("{provider}/{name}"))
             })
-            .await;
+            .await
+        {
+            return storage_failure(error, &headers);
+        }
         return message("Agent model updated", &headers);
     }
     let edit = match ListEdit::parse(params.model_config_id.as_deref(), body, &headers) {
@@ -218,7 +298,10 @@ pub(in crate::units) async fn handle(
                 &headers,
             );
         }
-        let mut map = selections.0.write().await;
+        let mut map = match selections.map().await {
+            Ok(map) => map.write().await,
+            Err(error) => return storage_failure(error, &headers),
+        };
         let mut list = map
             .get(&id)
             .and_then(|s| s.list.clone())
@@ -233,13 +316,14 @@ pub(in crate::units) async fn handle(
         if let Err(error) = edit.apply(entries, &headers) {
             return error;
         }
-        map.insert(
-            id,
-            Selection {
-                list: Some(list),
-                ..Selection::default()
-            },
-        );
+        let selection = Selection {
+            list: Some(list),
+            ..Selection::default()
+        };
+        if let Err(error) = save(&selections.pool, &id, &selection).await {
+            return storage_failure(error, &headers);
+        }
+        map.insert(id, selection);
         return message(edit.message(), &headers);
     }
     match mutations::edit_model_list(&storage.pool, &id, &headers, |list| {
@@ -248,13 +332,16 @@ pub(in crate::units) async fn handle(
     .await
     {
         Ok((active, list)) => {
-            selections
+            let saved = selections
                 .change(id, active, |entry| {
                     entry.list = Some(list);
                     entry.model = None;
                 })
                 .await;
-            message(edit.message(), &headers)
+            match saved {
+                Ok(()) => message(edit.message(), &headers),
+                Err(error) => storage_failure(error, &headers),
+            }
         }
         Err(error) => error,
     }

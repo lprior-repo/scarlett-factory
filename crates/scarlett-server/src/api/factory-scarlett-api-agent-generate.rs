@@ -344,7 +344,10 @@ pub(super) async fn dispatch(
                 .extensions
                 .get::<std::sync::Arc<Selections>>()
                 .map(AsRef::as_ref);
-            let model = Selections::generation(selections, agent_id, &agent, false).await;
+            let model = match Selections::generation(selections, agent_id, &agent, false).await {
+                Ok(model) => model,
+                Err(error) => return selection_unavailable(&error, &headers),
+            };
             (agent, model, ToolPolicy::Unspecified)
         }
         None => match stored::resolve(
@@ -1012,6 +1015,15 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
         _ = cancelled => native_json(StatusCode::CONFLICT, json!({"error":"Run aborted","runId":run_id}), &headers),
         response = work => response,
     }
+}
+
+fn selection_unavailable(error: &sqlx::Error, headers: &HeaderMap) -> Response {
+    tracing::error!(%error, "agent model selection read failed");
+    native_json(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"error":"Error reading the agent model selection"}),
+        headers,
+    )
 }
 
 fn provider_status_error(status: u16, headers: &axum::http::HeaderMap) -> Response {

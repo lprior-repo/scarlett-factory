@@ -103,6 +103,7 @@ fn installed_tables(mut base: Vec<String>) -> Vec<String> {
         "scarlett_response_members".to_owned(),
         "scarlett_controller_turn_budgets".to_owned(),
         "scarlett_provider_accounts".to_owned(),
+        "scarlett_agent_model_selections".to_owned(),
         "factory_manual_run_consents".to_owned(),
     ]);
     base.sort_unstable();

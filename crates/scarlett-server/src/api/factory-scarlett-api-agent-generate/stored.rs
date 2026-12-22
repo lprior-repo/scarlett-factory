@@ -153,6 +153,10 @@ pub(super) async fn resolve(
     check_config(&config, options.prompt.is_some(), options.network)?;
     let model = Selections::generation(options.selections, agent_id, &config, pinned)
         .await
+        .map_err(|error| {
+            tracing::error!(%error, "stored agent model selection read failed");
+            StoredAgentError::Internal
+        })?
         .ok_or(StoredAgentError::Unsupported("configured model"))?;
     let (provider, _) = model
         .split_once('/')

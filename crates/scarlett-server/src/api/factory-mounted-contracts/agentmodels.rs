@@ -331,3 +331,113 @@ async fn mounted_model_selection_rejects_blank_provider_or_model_without_replaci
     assert_eq!(draft["modelList"][0]["maxRetries"], 3);
     Ok(())
 }
+
+#[tokio::test]
+async fn model_selections_survive_a_restart_until_they_are_reset() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    seed_agent(&router).await?;
+    let select = |router: Router, agent: &'static str, model: &'static str| async move {
+        send(
+            &router,
+            Method::POST,
+            &format!("/api/agents/{agent}/model"),
+            Some(json!({"provider":"openai","modelId":model})),
+        )
+        .await
+    };
+    for (agent, model) in [(AGENT, "gpt-4.1"), ("code-agent", "gpt-4o"), ("code-agent", "gpt-4o")] {
+        let (status, updated) = select(router.clone(), agent, model).await?;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+    }
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_agent_model_selections")
+        .fetch_one(&fx.pool)
+        .await?;
+    assert_eq!(rows, 2, "a repeated selection keeps one row per agent");
+
+    let restarted = router_for(&fx).await?;
+    let (status, list) = send(&restarted, Method::GET, "/api/agents", None).await?;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list[AGENT]["modelId"], "gpt-4.1");
+    assert_eq!(list["code-agent"]["modelId"], "gpt-4o");
+    let (_, detail) = send(&restarted, Method::GET, &format!("/api/agents/{AGENT}"), None).await?;
+    assert_eq!(detail["modelId"], "gpt-4.1");
+
+    let (status, edited) = send(
+        &restarted,
+        Method::POST,
+        &format!("/api/agents/{AGENT}/models/reorder"),
+        Some(json!({"reorderedModelIds":["backup","primary"]})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    let (_, expected) = send(&restarted, Method::GET, &format!("/api/agents/{AGENT}"), None).await?;
+    assert_eq!(expected["modelList"][0]["id"], "backup");
+    let restarted = router_for(&fx).await?;
+    let (_, detail) = send(&restarted, Method::GET, &format!("/api/agents/{AGENT}"), None).await?;
+    assert_eq!(detail, expected);
+
+    for agent in [AGENT, "code-agent"] {
+        let (status, reset) = send(
+            &restarted,
+            Method::POST,
+            &format!("/api/agents/{agent}/model/reset"),
+            None,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{reset}");
+    }
+    let restarted = router_for(&fx).await?;
+    let (_, detail) = send(&restarted, Method::GET, &format!("/api/agents/{AGENT}"), None).await?;
+    assert_eq!(detail["modelId"], "gpt-4o-mini");
+    assert_eq!(detail["modelList"][0]["id"], "primary");
+    let (_, code_agent) = send(&restarted, Method::GET, "/api/agents/code-agent", None).await?;
+    assert_ne!(code_agent["modelId"], "gpt-4o");
+    Ok(())
+}
+
+#[tokio::test]
+async fn unreadable_model_selections_never_run_the_original_model() -> TestResult {
+    let fx = fixture().await?;
+    let captured = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let provider = Router::new()
+        .route("/v1/responses", post(capture_model))
+        .with_state(Arc::clone(&captured));
+    let server = tokio::spawn(async move { axum::serve(listener, provider).await });
+    seed_agent(&router_for(&fx).await?).await?;
+    let router = router_for(&fx).await?.layer(axum::Extension(
+        crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride {
+            base,
+            key: "agent-model-selection-test".to_owned(),
+        },
+    ));
+    sqlx::query("ALTER TABLE scarlett_agent_model_selections RENAME TO hidden_model_selections")
+        .execute(&fx.pool)
+        .await?;
+    let generate = format!("/api/agents/{AGENT}/generate");
+    let body = json!({"messages":"Say hello"});
+    let (status, failed) = send(&router, Method::POST, &generate, Some(body.clone())).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{failed}");
+    let (status, failed) = send(
+        &router,
+        Method::POST,
+        &format!("/api/agents/{AGENT}/model"),
+        Some(json!({"provider":"openai","modelId":"gpt-4.1"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{failed}");
+    assert!(captured.lock().map_err(|_| "provider capture lock poisoned")?.is_empty());
+
+    sqlx::query("ALTER TABLE hidden_model_selections RENAME TO scarlett_agent_model_selections")
+        .execute(&fx.pool)
+        .await?;
+    let (status, generated) = send(&router, Method::POST, &generate, Some(body)).await?;
+    assert_eq!(status, StatusCode::OK, "{generated}");
+    let requests = captured.lock().map_err(|_| "provider capture lock poisoned")?;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["model"], "gpt-4o-mini");
+    server.abort();
+    Ok(())
+}

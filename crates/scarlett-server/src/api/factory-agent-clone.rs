@@ -49,7 +49,14 @@ pub(in crate::units) async fn handle(
             );
         }
     };
-    models.project(&agent_id, &mut source, false).await;
+    if let Err(error) = models.project(&agent_id, &mut source, false).await {
+        tracing::error!(%error, "agent clone model selection read failed");
+        return response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            &headers,
+        );
+    }
     let model_list = supported_model_list(&source);
     let clone = match clone_body(&source, fields, &agent_id, model_list.as_ref()) {
         Ok(clone) if snapshot_config_issues(&clone).is_empty() => clone,
