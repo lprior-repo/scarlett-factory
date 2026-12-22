@@ -583,6 +583,7 @@ fn AttentionRow(
                         to: Route::RuleDecisions {
                             project_id: project_id.clone(),
                             group: None,
+                            fragment: String::new(),
                         },
                         "Review project rules"
                     }
