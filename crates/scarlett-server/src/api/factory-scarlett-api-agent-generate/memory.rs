@@ -1737,6 +1737,7 @@ mod ordered_tool_tests {
             estimated: false,
             task_steps: vec![step],
             incoming: None,
+            read_only: false,
         }
     }
 
