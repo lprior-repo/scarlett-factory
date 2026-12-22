@@ -145,6 +145,7 @@ fn project_workspace(mut workspace: Value, runtime_registered: bool) -> Result<V
         "id",
         "status",
         "activeVersionId",
+        "resolvedVersionId",
         "authorId",
         "metadata",
         "createdAt",
@@ -165,10 +166,7 @@ fn project_workspace(mut workspace: Value, runtime_registered: bool) -> Result<V
     };
     object.retain(|field, _| FIELDS.contains(&field.as_str()));
     strip_nulls(&mut workspace, &[
-        "activeVersionId",
-        "authorId",
         "metadata",
-        "description",
         "filesystem",
         "sandbox",
         "mounts",
@@ -185,10 +183,15 @@ fn project_workspace(mut workspace: Value, runtime_registered: bool) -> Result<V
         || !workspace.get("createdAt").is_some_and(valid_datetime)
         || !workspace.get("updatedAt").is_some_and(valid_datetime)
         || !workspace.get("name").is_some_and(Value::is_string)
-        || workspace.get("activeVersionId").is_some_and(|value| !value.is_string())
-        || workspace.get("authorId").is_some_and(|value| !value.is_string())
+        || workspace.get("activeVersionId").is_some_and(|value| !value.is_null() && !value.is_string())
+        || workspace.get("resolvedVersionId").is_some_and(|value| !value.is_string())
+        || workspace.get("authorId").is_some_and(|value| !value.is_null() && !value.is_string())
         || workspace.get("metadata").is_some_and(|value| !value.is_object())
-        || !workspace_fields_valid(&workspace)
+        || !WORKSPACE_CONFIG_FIELDS.iter().all(|field| {
+            workspace.get(*field).is_none_or(|value| {
+                (field == &"description" && value.is_null()) || workspace_field_valid(field, value)
+            })
+        })
     {
         return Err(());
     }
@@ -203,18 +206,18 @@ fn valid_datetime(value: &Value) -> bool {
 }
 
 const WORKSPACE_TIMESTAMP_PROJECTION: &str = "jsonb_set(jsonb_set(to_jsonb(w),'{createdAt}',to_jsonb(to_char(w.\"createdAt\",'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'))),'{updatedAt}',to_jsonb(to_char(w.\"updatedAt\",'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')))";
+const WORKSPACE_VERSION_JOIN: &str = "LEFT JOIN scarlett_workspace_versions active_version ON active_version.id=w.\"activeVersionId\" AND active_version.\"workspaceId\"=w.id LEFT JOIN scarlett_workspace_versions v ON v.id=COALESCE(active_version.id,(SELECT x.id FROM scarlett_workspace_versions x WHERE x.\"workspaceId\"=w.id ORDER BY x.\"versionNumber\" DESC LIMIT 1))";
 
 async fn resolved_workspace<'e, E>(executor: E, id: &str) -> Result<Option<Value>, sqlx::Error>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
-    let query = format!("SELECT {WORKSPACE_TIMESTAMP_PROJECTION} AS parent,to_jsonb(v) AS version FROM scarlett_workspaces w LEFT JOIN scarlett_workspace_versions v ON v.id=COALESCE(w.\"activeVersionId\",(SELECT x.id FROM scarlett_workspace_versions x WHERE x.\"workspaceId\"=w.id ORDER BY x.\"versionNumber\" DESC LIMIT 1)) WHERE w.id=$1");
+    let query = format!("SELECT {WORKSPACE_TIMESTAMP_PROJECTION} AS parent,to_jsonb(v) AS version FROM scarlett_workspaces w {WORKSPACE_VERSION_JOIN} WHERE w.id=$1");
     let row = sqlx::query(&query).bind(id).fetch_optional(executor).await?;
     Ok(row.map(|row| {
         let mut parent = value(&row, "parent");
         let version = value(&row, "version");
         merge_workspace_record(&mut parent, &version);
-        copy_nullable(&mut parent, &version, "description");
         strip_nulls(&mut parent, &["metadata"]);
         parent
     }))
@@ -238,6 +241,8 @@ fn merge_workspace_record(parent: &mut Value, version: &Value) {
         ],
     );
     strip(parent, &["createdAtZ", "updatedAtZ"]);
+    set_resolved_version_id(parent, version);
+    copy_nullable(parent, version, "description");
     if parent.get("autoSync").is_none_or(Value::is_null) {
         parent["autoSync"] = json!(false);
     }
@@ -287,7 +292,7 @@ async fn collection_workspace(
     let page = super::query_num(uri, "page", 0).max(0);
     let per_page = super::query_num(uri, "perPage", 100).clamp(0, 9_007_199_254_740_991);
     let sql = format!(
-        "SELECT {WORKSPACE_TIMESTAMP_PROJECTION} AS parent,to_jsonb(v) AS version FROM scarlett_workspaces w LEFT JOIN scarlett_workspace_versions v ON v.id=COALESCE(w.\"activeVersionId\",(SELECT x.id FROM scarlett_workspace_versions x WHERE x.\"workspaceId\"=w.id ORDER BY x.\"versionNumber\" DESC LIMIT 1)) WHERE (NOT $1::boolean OR w.\"authorId\"=$2) AND ($3::jsonb IS NULL OR w.metadata @> $3) ORDER BY w.\"{order_column}\" {direction} OFFSET $4 LIMIT $5"
+        "SELECT {WORKSPACE_TIMESTAMP_PROJECTION} AS parent,to_jsonb(v) AS version FROM scarlett_workspaces w {WORKSPACE_VERSION_JOIN} WHERE (NOT $1::boolean OR w.\"authorId\"=$2) AND ($3::jsonb IS NULL OR w.metadata @> $3) ORDER BY w.\"{order_column}\" {direction} OFFSET $4 LIMIT $5"
     );
     let rows = match sqlx::query(&sql)
         .bind(author_filter_present)
