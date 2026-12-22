@@ -1,0 +1,119 @@
+- id: get_api_scores_run_runId
+  verdict: agree
+  field_issues: []
+  note: "list_scoped runs its SELECTs inside a READ ONLY transaction, so the run score list is a pure read."
+
+- id: post_web_gitlab_webhook
+  verdict: disagree
+  field_issues:
+  - field: postconditions
+    claimed: "Supported events are dispatched into intake and subscription records"
+    actual: "Events whose project is bound to intake are not dispatched natively. gitlab_requires_original returning true is forwarded through route_to_ingress, which answers 501 native_route_unavailable. Only the subscription and thread delivery path (delivery::dispatch) runs natively."
+    evidence: "crates/scarlett-server/src/api/factory-webhooks.rs:616 and factory-webhooks.rs:641-650 (route_to_ingress to proxy_or_unavailable returns NOT_IMPLEMENTED)"
+  note: "Effects (store writes, message append, wake) and the request_id dedupe via identity and idempotencyKey are plausible, and the 10 MiB limit (factory-webhooks.rs:46) and the 202 ignored response (factory-webhooks.rs:628-632) match."
+
+- id: post_api_stored_mcp_clients_mcpClientId_versions_versionId_activate
+  verdict: agree
+  field_issues: []
+  note: "The activate branch only runs UPDATE legacy_mcp_clients (status published, activeVersionId). The same handler also serves a restore branch on the same path shape that inserts a new version (factory-stored-mcp.rs:583-616), which this route does not use."
+
+- id: post_api_observability_scores_percentiles
+  verdict: agree
+  field_issues: []
+  note: "Only a SELECT percentile_cont query runs (factory-observability-score-percentiles.rs:315). The ADMISSION semaphore is in-memory and not durable."
+
+- id: post_api_observability_metrics_breakdown
+  verdict: agree
+  field_issues: []
+  note: "The breakdown reads inside BEGIN READ ONLY (factory-observability-metric-breakdown.rs:476-501). The local flag comes from observability_store::enabled() (factory-legacy-api-observability.rs:537), which reads SCARLETT_LOCAL_OBSERVABILITY as 1 or true (factory-observability-store.rs:31-36)."
+
+- id: get_api_channels_platforms
+  verdict: agree
+  field_issues: []
+  note: "The handler returns a constant empty JSON array after the local mutation gate, with no writes."
+
+- id: put_web_user_sessions_sessionId_title
+  verdict: agree
+  field_issues: []
+  note: "For PUT the title is read and normalized by read_title, so no model call happens and the thread and session rows get the normalized title (factory-session-title.rs:265-269, 230-252). The shared POST branch on the same handler is different: it generates a title through a model call (factory-session-title.rs:220) and is not covered by this PUT entry."
+
+- id: get_api_stored_prompt_blocks_storedPromptBlockId
+  verdict: agree
+  field_issues: []
+  note: "get_resolved is a SELECT (factory-legacy-api-stored-resources.rs:293-312), and status is validated to draft, published or archived (factory-legacy-api-stored-resources.rs:135-145)."
+
+- id: post_api_agent_builder_actionId_runs_runId_cancel
+  verdict: agree
+  field_issues: []
+  note: "A repeated cancel of a run already in a terminal status, including canceled, returns Preserved, which the handler maps to the same 200 message (scarlett-runtime/src/pg/workflow_lifecycle.rs:10-12 and 119-121; factory-legacy-api-builder.rs:546-552). The first cancel also invalidates the owner fence, which is a durable write."
+
+- id: patch_api_memory_network_threads_threadId
+  verdict: agree
+  field_issues: []
+  note: "The UPDATE rewrites the same title and metadata on repeat, but updatedAt is set to NOW() on every call (factory-memory-threads.rs:88-93), so the timestamp changes even though the content does not."
+
+- id: post_api_observability_traces_score
+  verdict: agree
+  field_issues: []
+  note: "The handler returns 200 with the trace count before scoring (factory-observability-trace-score.rs:101-112), then spawns scoring. Scoring calls the model (factory-stored-judge-runtime.rs:437) and persists each score under a new UUID (factory-stored-judge-runtime.rs:447-452), so a repeat creates new rows and idempotency none is correct."
+
+- id: post_api_agents_agentId_resume_stream_until_idle
+  verdict: agree
+  field_issues: []
+  note: "approval::claim (factory-legacy-api-tool-approval.rs:162) precedes the resumed generate dispatch, and approval::release runs afterward (factory-legacy-api-tool-approval.rs:196). A call with no claim token replays stored output, which fits idempotent."
+
+- id: post_api_agent_controller_controllerId_sessions_sessionId_abort
+  verdict: agree
+  field_issues: []
+  note: "The handler does not abort anything. It only checks resumability in the in-memory registry and then the database (factory-controller-abort-glm.rs:59-70) and returns ok true (factory-controller-abort-glm.rs:41-42). The name suggests an abort that is never performed, so mutates false and effects none are correct."
+
+- id: delete_web_user_sessions_sessionId
+  verdict: agree
+  field_issues: []
+  note: "The effects are present. retire_session updates board items, deletes repository links and deletes the session row (factory-session-mutations.rs:320-342). The workspace checkout is then removed from disk (scarlett-runtime/src/session_runtime/workspace_registration.rs:609, snapshot.remove), which is file removal, so file_write is the closest listed label. A repeat DELETE returns 404 after the first success, which is the same state but not the same response."
+
+- id: post_api_agents_agentId_stream
+  verdict: disagree
+  field_issues:
+  - field: idempotency
+    claimed: request_id
+    actual: "none. runId is used as given or replaced by a new UUID (factory-legacy-api-agent-generate.rs:168-177). begin_thread_run rejects a run only while another run is active on the same thread (factory-agent-thread-handoff.rs:139-143). No dedupe by runId after completion was found, so a repeat with the same runId runs the model again."
+    evidence: "crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:139-143 (AlreadyActive only while a run is active)"
+  note: "Effects (model_inference, store_create, stream_open) match the code; the run id only prevents concurrent runs, not repeats."
+
+- id: get_web_channel_accounts
+  verdict: agree
+  field_issues: []
+  note: "The handler returns a static body, {accounts: [], canConnect: false, reason: not_registered}, for GET only (factory-router.rs:886-901; scarlett-core/src/domain/disabled_integrations.rs:8-10). The handler documents no exposure different from public, so the public gate is correct."
+
+- id: get_web_factory_projects_id_intake_not_routed
+  verdict: agree
+  field_issues: []
+  note: "The route checks project existence and then calls history::not_routed (factory-intake-history-routes.rs:73), which only runs a SELECT with outcome not_routed (scarlett-runtime/src/adapters/intake_history.rs:40-60)."
+
+- id: get_web_config_providers
+  verdict: disagree
+  field_issues:
+  - field: mutates
+    claimed: "false"
+    actual: "The local path calls model_catalog_data, which calls ensure_model_catalog_ready and ensure_ready_soft on every call. That runs schema DDL inside a transaction, so a local call can change schema state. It is idempotent after the first run, but it is not read-only."
+    evidence: "crates/scarlett-server/src/api/factory-catalog-routes.rs:125-132 (ensure_model_catalog_ready calls ensure_ready_soft) and crates/scarlett-server/src/api/factory-model-credential-readiness.rs:71-76 (ensure_ready opens a transaction and runs ensure_schemas)"
+  - field: effects
+    claimed: "none"
+    actual: "DDL: CREATE TABLE IF NOT EXISTS for model_provider_credentials, custom_providers and user_custom_providers, plus advisory locks and collection initialization, all on the local path."
+    evidence: "crates/scarlett-server/src/api/factory-model-credential-readiness.rs:95 and crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:84-93"
+  - field: idempotency
+    claimed: safe
+    actual: "idempotent. The DDL uses IF NOT EXISTS, so repeated calls leave the same schema, but the call is not side-effect free."
+    evidence: "crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:84-86"
+  note: "Non-local callers get an empty credential catalog and no readiness call (factory-provider-listing.rs:43-45), so the DDL effect applies only to local callers. The orgKeyAdmin postcondition for local callers matches (factory-provider-listing.rs:51-53)."
+
+- id: delete_api_stored_prompt_blocks_storedPromptBlockId
+  verdict: agree
+  field_issues: []
+  note: "delete_resource checks existence first and returns 404 (factory-legacy-api-stored-resources.rs:799-820). The parent row and its versions are deleted in one transaction (factory-legacy-api-stored-resources.rs:830-868). The local-request gate is applied to every method (factory-legacy-api-stored-resources.rs:908; factory-units.rs:777-780)."
+
+- id: get_api_editor_builder_models_available
+  verdict: agree
+  field_issues: []
+  note: "response_for returns the constant body {providers: []} for this GET path with no state change (factory-legacy-api-builder.rs:438-440)."

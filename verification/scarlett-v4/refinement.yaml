@@ -1,0 +1,571 @@
+schema_version: 4
+status: proposed
+baseline_commit: 42db5275b5b7662dad856f82d5b56b9e70ce7832
+verified_against_rust: false
+purpose: Proposed cross-view contract and evidence adapter for correlating one accepted automation request through
+  scheduler ownership, candidate verification, publication intent, external effect, and reconciliation. This file
+  asserts no production execution or Rust conformance.
+source_references:
+  formal_model: ScarlettFactory.tla
+  pinned_rust:
+    automation_ingress: crates/scarlett-runtime/src/adapters/automation_ingress.rs:21-105
+    automation_replay: crates/scarlett-server/src/api/factory-automation-runs.rs:219-283
+    independent_receipt: crates/scarlett-runtime/src/run_start/checkout.rs:242-336
+    new_branch_publish: crates/scarlett-runtime/src/run_start/checkout.rs:338-400
+    manual_git: crates/scarlett-server/src/api/factory-github-project-git.rs:191-300
+    automation_validation: crates/scarlett-server/src/api/factory-automation-runs.rs:54-82
+    lease_claim: crates/scarlett-runtime/src/pg/factory_dispatch_leases.rs:225-304
+    workspace_advisory: crates/scarlett-server/src/api/factory-verification.rs:147-221
+    whitespace: crates/scarlett-core/src/domain/js_text.rs:3-5
+    receipt_to_publish: crates/scarlett-server/src/api/factory-turn-repository.rs:140-184
+identity:
+  intake_key:
+    fields:
+    - organization_id
+    - project_id
+    - request_id
+    scope: unique durable ingress decision within this namespace
+  normalized_request:
+    fields:
+    - card_id
+    - role
+    - skill_name
+    - arguments
+    normalization: Trim requestId, role, skillName and optional arguments using factory_js_text::is_whitespace. Preserve
+      internal spaces and omission. The stored item is compared when present. Match invokeSkill and its scoped idempotency
+      key. Current access and item preflight still apply.
+    expected_revision: Require a positive safe integer on every submission. Check the current revision only for first
+      admission. A stored result is checked before comparing the current revision. Replay matching excludes expectedRevision.
+  run_attempt_identity:
+    fields:
+    - intake_key
+    - job_id
+    - owner_epoch
+    - generation
+    - parent_oid
+    rule: Intake identity is stable over retries. Each grant fixes the job, epoch, generation and parent. Stale epochs
+      and generations cannot authorize later work even when content is identical.
+  evidence_identity:
+    fields:
+    - run_attempt_identity
+    - candidate_tree
+    - policy_digest
+    - receipt_digest
+    rule: Add the candidate after materialization and the receipt after review. Bind the receipt to the intended effect,
+      base, repository, destination and scope.
+  effect_identity:
+    fields:
+    - run_attempt_identity
+    - effect_kind
+    - repository
+    - destination
+    - expected_previous
+    - candidate_commit_or_tree
+    rule: retry of an uncertain effect reuses the same effect identity and reconciles before issuing another write.
+timing:
+- point: ingress_commit
+  durable_before: accepted response or replay response
+- point: reservation_commit
+  durable_before: worker/provider may begin billable inference
+- point: call_outcome
+  durable_before: Record confirmed usage before settlement. Retain the hold and recover the original bill if the result
+    is unknown.
+- point: settlement
+  durable_before: Atomically charge the original ticket once and release its unused balance before authorizing another
+    call.
+- point: candidate_materialization
+  durable_before: verification receipt can be requested
+- point: verification_receipt
+  durable_before: Bind tree, base, branch, package, policy, toolchain, expiry and issuer before sealing the intent.
+- point: publication_intent
+  durable_before: Order cancellation and authority checks with the intent before writing. Recheck authority, validity,
+    content and expected destination at delivery.
+- point: external_effect
+  durable_before: report success only after observed destination state is correlated
+- point: reconciliation
+  durable_before: Read the exact destination and match the approved effect before any retry. Repair audit and subscription
+    after an already successful effect.
+cross_view_correlation:
+  required_join:
+  - intake_key
+  - job_id
+  - owner_epoch
+  - generation
+  - parent_oid
+  - reservation_id
+  - call_id
+  - provider
+  - model
+  - scope
+  - candidate_tree
+  - policy_digest
+  - receipt_digest
+  - repository
+  - destination
+  - effect_kind
+  - expected_previous
+  - intent_id
+  - effect_id
+  views:
+    ingress:
+    - intake_key
+    - request
+    - expected_revision
+    - result
+    scheduler:
+    - intake_key
+    - job_id
+    - owner_epoch
+    - generation
+    - parent_oid
+    - reservation_id
+    - reserved_units
+    - terminal_reason
+    - call_id
+    - provider
+    - model
+    - scope
+    inference:
+    - intake_key
+    - job_id
+    - owner_epoch
+    - generation
+    - parent_oid
+    - call_id
+    - provider_request_id
+    - response_digest
+    - billed_units
+    - reservation_id
+    - provider
+    - model
+    - released_units
+    - unknown_units
+    - scope
+    verification:
+    - job_id
+    - owner_epoch
+    - generation
+    - parent_oid
+    - candidate_tree
+    - policy_digest
+    - receipt_digest
+    - issuer
+    - expires_at
+    - executed_checks
+    - intake_key
+    - base_oid
+    - call_id
+    - reviewer
+    - author
+    - destination
+    - valid
+    - repository
+    - scope
+    - effect_kind
+    - expected_previous
+    publication:
+    - job_id
+    - owner_epoch
+    - generation
+    - parent_oid
+    - candidate_tree
+    - effect_id
+    - effect_kind
+    - repository
+    - destination
+    - expected_previous
+    - authorized_principal
+    - intake_key
+    - policy_digest
+    - receipt_digest
+    - approved_commit
+    - intent_id
+    - observed_before
+    - authorized
+    - scope
+    observation:
+    - job_id
+    - owner_epoch
+    - generation
+    - candidate_tree
+    - effect_id
+    - observed_destination_oid
+    - audit_id
+    - unique_effect_count
+    - outcome
+    - intake_key
+    - parent_oid
+    - policy_digest
+    - receipt_digest
+    - repository
+    - destination
+    - reconciled_at
+    - write_count
+    - intent_id
+    - effect_kind
+  reject_if:
+  - any join key is absent, mismatched, or taken from a different attempt
+  - receipt is stale, revoked, wrong tree/base/policy/branch, or wrong issuer
+  - destination state no longer equals expected_previous before effect
+  - effect outcome is unknown and a second write is attempted without reconciliation
+  - a ticket is reused, a call is settled twice, units do not balance or usage remains unknown at successful completion
+  - the author reviews their own work or the mandatory executed check set differs from the approved manifest
+  - the effect lacks current authorization or the observation disagrees with its intent, destination or approved commit
+  - an accepted new branch has more than one write or the observed effect count differs from one
+  rule: Use required_join progressively. Compare each shared identity field wherever the views declare it. Verify
+    base_oid equals parent_oid and observed_before equals expected_previous. Require the observed destination OID
+    to equal the approved commit. The scheduler projection includes its eventual terminal reason. The receipt binds
+    the planned effect tuple. Publication and observation share its opaque effect ID.
+effect_kinds:
+- kind: verified_new_branch
+  source_behavior: Pinned checkout requires an operator-approved new non-default branch, absent remote destination,
+    receipt bound to tree/base/branch, and a force-with-lease requiring absence. The adapter expands the approved
+    branch name to its full refs/heads/ destination.
+  expected_previous: absent
+  reconcile: read remote branch and match the uniquely attributable commit/tree before retry.
+  principal: Operator-authorized checkout worker
+  destination: Approved remote topic ref
+  effect_id: Stable opaque ID bound to effect_identity, principal and exact intent. Preserve across retries.
+- kind: manual_session_commit
+  source_behavior: local commit may succeed while audit write fails.
+  expected_previous: session HEAD before commit
+  reconcile: inspect session commit and repair audit before retry.
+  principal: Authorized session operator
+  destination: Session checkout HEAD
+  effect_id: Stable opaque ID bound to effect_identity, principal and exact intent. Preserve across retries.
+- kind: manual_branch_push
+  source_behavior: push may succeed while audit write fails.
+  expected_previous: remote branch OID before push
+  reconcile: read remote branch OID and audit state before retry.
+  principal: Authorized session operator
+  destination: Project remote and authorized branch
+  effect_id: Stable opaque ID bound to effect_identity, principal and exact intent. Preserve across retries.
+- kind: pull_request_creation
+  source_behavior: An unresolved provider result returns reconciliation-pending. Retry the same session, branch and
+    base.
+  expected_previous: no matching PR for this effect identity
+  reconcile: query provider for matching PR before create retry.
+  principal: Authorized session operator
+  destination: Provider project, head and base
+  effect_id: Stable opaque ID bound to effect_identity, principal and exact intent. Preserve across retries.
+- kind: protected_integration
+  source_behavior: Proposed effect outside the pinned new-branch checkout operation.
+  expected_previous: exact protected head OID
+  reconcile: Read the protected ref and effect record. A moved head before delivery requires new candidate verification
+    and intent.
+  principal: Independent release service
+  destination: Protected target ref
+  effect_id: Stable opaque ID bound to effect_identity, principal and exact intent. Preserve across retries.
+synthetic_trace:
+  label: illustrative_correlated_fixture_not_runtime_evidence
+  baseline_commit: 42db5275b5b7662dad856f82d5b56b9e70ce7832
+  events:
+  - view: ingress
+    intake_key:
+    - org-A
+    - project-P
+    - 50000000-0000-4000-8000-000000000001
+    request:
+    - card-C
+    - work
+    - skill-S
+    - a.rs
+    expected_revision: 7
+    result: committed
+  - view: scheduler
+    intake_key:
+    - org-A
+    - project-P
+    - 50000000-0000-4000-8000-000000000001
+    job_id: job-J
+    owner_epoch: 4
+    generation: 1
+    parent_oid: oid-P
+    reservation_id: res-V
+    reserved_units: 2
+    terminal_reason: accepted
+    call_id: call-Q
+    provider: rig-live
+    model: pinned-model
+    scope: current
+  - view: inference
+    intake_key:
+    - org-A
+    - project-P
+    - 50000000-0000-4000-8000-000000000001
+    job_id: job-J
+    owner_epoch: 4
+    generation: 1
+    parent_oid: oid-P
+    call_id: call-Q
+    provider_request_id: provider-X
+    response_digest: sha256:synthetic-response
+    billed_units: 1
+    reservation_id: res-V
+    provider: rig-live
+    model: pinned-model
+    released_units: 1
+    unknown_units: 0
+    scope: current
+  - view: verification
+    job_id: job-J
+    owner_epoch: 4
+    generation: 1
+    parent_oid: oid-P
+    candidate_tree: tree-T
+    policy_digest: sha256:policy
+    receipt_digest: sha256:receipt
+    issuer: independent-verifier
+    expires_at: synthetic-future
+    executed_checks:
+    - build
+    - unit
+    - protected
+    intake_key:
+    - org-A
+    - project-P
+    - 50000000-0000-4000-8000-000000000001
+    base_oid: oid-P
+    call_id: call-Q
+    reviewer: independent-review
+    author: builder
+    destination: refs/heads/topic-R
+    valid: true
+    repository: repo-Z
+    scope: current
+    effect_kind: verified_new_branch
+    expected_previous: absent
+  - view: publication
+    job_id: job-J
+    owner_epoch: 4
+    generation: 1
+    parent_oid: oid-P
+    candidate_tree: tree-T
+    effect_id: effect-E
+    effect_kind: verified_new_branch
+    repository: repo-Z
+    destination: refs/heads/topic-R
+    expected_previous: absent
+    authorized_principal: checkout-worker
+    intake_key:
+    - org-A
+    - project-P
+    - 50000000-0000-4000-8000-000000000001
+    policy_digest: sha256:policy
+    receipt_digest: sha256:receipt
+    approved_commit: commit-K
+    intent_id: intent-I
+    observed_before: absent
+    authorized: true
+    scope: current
+  - view: observation
+    job_id: job-J
+    owner_epoch: 4
+    generation: 1
+    candidate_tree: tree-T
+    effect_id: effect-E
+    observed_destination_oid: commit-K
+    audit_id: audit-L
+    unique_effect_count: 1
+    outcome: reconciled_success
+    intake_key:
+    - org-A
+    - project-P
+    - 50000000-0000-4000-8000-000000000001
+    parent_oid: oid-P
+    policy_digest: sha256:policy
+    receipt_digest: sha256:receipt
+    repository: repo-Z
+    destination: refs/heads/topic-R
+    reconciled_at: synthetic-t6
+    write_count: 1
+    intent_id: intent-I
+    effect_kind: verified_new_branch
+  mutations:
+  - view: verification
+    field: generation
+    value: 2
+    reject: attempt
+  - view: verification
+    field: candidate_tree
+    value: tree-X
+    reject: tree
+  - view: verification
+    field: valid
+    value: false
+    reject: evidence
+  - view: publication
+    field: observed_before
+    value: other
+    reject: destination
+  - view: observation
+    field: write_count
+    value: 2
+    reject: duplicate
+  - view: inference
+    field: released_units
+    value: 2
+    reject: settlement
+  - view: observation
+    field: effect_id
+    value: other
+    reject: effect
+  - view: verification
+    field: reviewer
+    value: builder
+    reject: review
+life_model_mapping:
+- contract: normalized intake and replay outcomes
+  operators:
+  - Key
+  - EffectInput
+  - Intake
+  - Accept
+  - Repeat
+  - Conflict
+  - RetryInput
+  drivers:
+  - A01
+  - StaleFirst
+- contract: owner epoch, generation, reservation and terminal retry
+  operators:
+  - RunKey
+  - CanRetry
+  - Reserve
+  - Grant
+  - Claim
+  - RetryOrFinish
+  - Finish
+  - Seal
+  - Deliver
+  drivers:
+  - Parallel
+  - CapRace
+  - Denied
+  - A11
+  - A13
+- contract: receipt binding and mandatory check evidence
+  operators:
+  - Tree
+  - Receipt
+  - Presented
+  - EvidenceError
+  - ReviewVerdict
+  - Verify
+  - DeliveryCheck
+  - ReleaseSafe
+  drivers:
+  - A07
+  - A08
+  - A09
+  - Authority
+- contract: effect-kind identity, expected previous state and observation
+  operators:
+  - EffectKind
+  - Destination
+  - Before
+  - EffectKey
+  - ReleaseDecision
+  - Deliver
+  - Acknowledge
+  - Rediscover
+  - Audit
+  - Matched
+  - Recovered
+  - ReleaseSafe
+  drivers:
+  - Feature
+  - A15
+  - LostReply
+  - A16
+- contract: terminal lifecycle and positive completion assertion
+  operators:
+  - Complete
+  - CatalogOK
+  - ThreeSpec
+  - Outcome
+  - Progress
+  drivers:
+  - Parallel
+  - CapRace
+  - Denied
+- contract: per-call reservation, unresolved bill and one settlement
+  operators:
+  - Ticket
+  - Fund
+  - Send
+  - RecoverBill
+  - Charge
+  - Settle
+  - BudgetSafe
+  drivers:
+  - LostBill
+  - A03
+  - A10
+adapter_requirements:
+- Emit append-only, typed events from authoritative durable records. Do not derive missing events from logs or fabricate
+  runtime observations.
+- Preserve source commit, source tree, module/config hashes, checker version, and log digest alongside each model
+  result.
+- Encode identifiers and digests in canonical forms. Reject duplicate event IDs, missing fields, unknown enum values,
+  and impossible timestamp order.
+- Join by the declared identity tuple and report each missing or mismatched edge. No fuzzy matching by timestamps
+  or candidate content alone.
+- Ingest receipt contents from the independent receipt store and verify all pinned Rust constraints. Model receipt
+  presence separately from authenticity.
+- Reconcile effect state by querying the authoritative Git/provider destination and preserve read evidence with effect
+  ID.
+- Record reservation, billed, released, and unknown units as distinct values. Enforce one settlement per call and
+  attempt.
+- Treat this YAML as proposal data until a versioned schema and executable adapter validate it. Never label a synthetic
+  fixture as an observed run.
+- Map verified_new_branch to create-branch, pull_request_creation to create-pr and protected_integration to integrate.
+  Manual session commits and branch pushes have no lifecycle driver.
+- Treat the six fixture rows as projections with symbolic IDs, digests and times. They exercise joins only. Validate
+  real receipt contents, trust and expiry independently. The workspace advisory certificate cannot replace an independent
+  candidate receipt.
+acceptance:
+- Synthetic correlated fixture passes structural joins and designated negative mutations fail for the stated reason.
+- Three contender exhaustion reaches an explicit terminal outcome with no leaked reservation and a positive completion
+  predicate in the model.
+- Lost response reconciliation proves one unique effect and prevents duplicate writes.
+- Changed expected revision on prior replay follows the documented pinned behavior. Changed normalized decision fields
+  conflict.
+settlement:
+  owner: Proposed durable budget ledger
+  unique_key:
+  - run_attempt_identity
+  - call_id
+  - reservation_id
+  conservation: reserved_units = billed_units + released_units + unknown_units. Unknown usage retains its hold. Enforce
+    one reservation_id per attempt and call, including recovery.
+  scope: Ticket binds the attempt, call, provider, model, scope and reserved units. The model keeps a per-job ledger
+    and bills one unit per confirmed call. A durable shared ledger and explicit reservation IDs remain adapter obligations.
+replay_examples:
+- trial: prior_same
+  expected_revision: 7
+  args: a.rs
+  expect: replay
+- trial: prior_revision
+  expected_revision: 8
+  args: a.rs
+  expect: replay
+- trial: prior_space
+  expected_revision: 7
+  args: ' a.rs '
+  expect: replay
+- trial: prior_changed
+  expected_revision: 7
+  args: b.rs
+  expect: conflict
+- trial: first_stale
+  expected_revision: 6
+  args: a.rs
+  expect: stale
+
+client_preconditions:
+  manual_approval: >-
+    New automation decisions enter pending. Call approve only on proposed decisions.
+    Approval returns a decision to pending. Confirm the later start and binding independently.
+  pull_request_receipt: [organization, user, project_repository_link, session, repository_slug, branch, base, head_oid]
+  changed_head: A new HEAD selects a different receipt. Reconcile the original effect first.
