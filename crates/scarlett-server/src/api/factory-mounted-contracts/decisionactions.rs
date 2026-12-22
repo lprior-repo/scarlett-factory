@@ -6,6 +6,71 @@ const APPROVE_ID: &str = "a9200000-0000-4000-8000-000000000001";
 const DISMISS_ID: &str = "a9200000-0000-4000-8000-000000000002";
 const RETRY_ID: &str = "a9200000-0000-4000-8000-000000000003";
 const FAILED_ID: &str = "a9200000-0000-4000-8000-000000000004";
+const WORK_ITEM: &str = "a9300000-0000-4000-8000-000000000001";
+
+#[tokio::test]
+async fn deferred_manual_consent_survives_decision_postpone_but_not_stale_or_consumed_claim() -> TestResult<()> {
+    use sqlx::Row;
+
+    let fx = fixture().await?;
+    let project = "a9300000-0000-4000-8000-000000000011";
+    let decision = "a9300000-0000-4000-8000-000000000012";
+    let work_item = "a9300000-0000-4000-8000-000000000013";
+    let binding = "a9300000-0000-4000-8000-000000000014";
+    let pending = "a9300000-0000-4000-8000-000000000015";
+    let card = "a9300000-0000-4000-8000-000000000016";
+    let owner = "pending:1:1:550e8400-e29b-41d4-a716-446655440001";
+    let run_id = format!("factory-kickoff:{pending}:1");
+    sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Manual consent', now(), now())")
+        .bind(project).execute(&fx.pool).await?;
+    sqlx::query("INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at) VALUES ($1::uuid, 'local', $2, 'Consent card', now(), now())")
+        .bind(work_item).bind(project).execute(&fx.pool).await?;
+    sqlx::query("INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, metadata, revision, autonomy_armed_at, created_by, created_at, updated_at, changed_at) VALUES ($1::uuid, 'local', $2, $3, 'work', '[\"planning\"]', '[]', '{}', '{}', 1, now(), 'local', now(), now(), now())")
+        .bind(card).bind(project).bind(work_item).execute(&fx.pool).await?;
+    sqlx::query("INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key, causal_chain, decision, status, attempts, claim_generation, delivery_generation, failure_occurrence, approved_by, available_at, created_at, updated_at) VALUES ($1::uuid, 'local', $2, 'manual-consent-eval', $3, 'manual-consent-key', '[]', '{\"type\":\"sendMessage\"}', 'pending', 0, 1, 0, 0, 'local', now(), now(), now())")
+        .bind(decision).bind(project).bind(card).execute(&fx.pool).await?;
+    sqlx::query("INSERT INTO factory_manual_run_consents (org_id, factory_project_id, decision_id, delivery_generation, actor_id, authorized_revision) VALUES ('local', $1, $2::uuid, 0, 'local', 1)")
+        .bind(project).bind(decision).execute(&fx.pool).await?;
+    sqlx::query("INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id, session_id, branch, status, created_at) VALUES ($1::uuid, 'local', $2, $3, 'work', 'consent-thread', 'consent-resource', 'consent-session', 'main', 'active', now())")
+        .bind(binding).bind(project).bind(card).execute(&fx.pool).await?;
+    sqlx::query("INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at, work_item_generation) VALUES ($1::uuid, 'local', $2, $3::uuid, $4, 'message', 'leased', 1, 1, now(), $5, now() + interval '5 minutes', now(), now(), 1)")
+        .bind(pending).bind(project).bind(binding).bind(format!("decision:{decision}:0")).bind(owner).execute(&fx.pool).await?;
+    sqlx::query("INSERT INTO factory_open_runs (kickoff_id, binding_id, role, started_by, org_id, factory_project_id, work_item_id, session_id, thread_id, branch, owner_id, created_at) VALUES ($1, $2::uuid, 'work', 'local', 'local', $3, $4, 'consent-session', 'consent-thread', 'main', $5, now())")
+        .bind(&run_id).bind(binding).bind(project).bind(card).bind(owner).execute(&fx.pool).await?;
+
+    let attempt = super::super::factory_run_outcome::AttemptIdentity {
+        pending_start_id: pending.to_owned(), run_id, org_id: "local".to_owned(),
+        factory_project_id: project.to_owned(), binding_id: binding.to_owned(),
+        work_item_id: card.to_owned(), role: "work".to_owned(),
+        session_id: "consent-session".to_owned(), thread_id: "consent-thread".to_owned(),
+        resource_id: "consent-resource".to_owned(), logical_turn_id: format!("factory-kickoff:{pending}"),
+        lease_owner: owner.to_owned(), attempt_ordinal: 1, claim_generation: 1,
+    };
+    sqlx::query("UPDATE factory_board_items SET revision = 2 WHERE id = $1::uuid")
+        .bind(card).execute(&fx.pool).await?;
+    assert!(matches!(super::super::factory_manual_run_consent::consume(&fx.pool, &attempt).await, Err(sqlx::Error::RowNotFound)));
+    let mut preparation = fx.pool.begin().await?;
+    super::super::factory_manual_run_consent::attach_prepared_revision(
+        &mut preparation, project, &format!("decision:{decision}:0"), card, 2, 3,
+    ).await?;
+    preparation.commit().await?;
+    assert!(matches!(super::super::factory_manual_run_consent::consume(&fx.pool, &attempt).await, Err(sqlx::Error::RowNotFound)));
+    let mut preparation = fx.pool.begin().await?;
+    super::super::factory_manual_run_consent::attach_prepared_revision(
+        &mut preparation, project, &format!("decision:{decision}:0"), card, 1, 2,
+    ).await?;
+    preparation.commit().await?;
+    let mut stale = attempt.clone();
+    stale.claim_generation += 1;
+    assert!(matches!(super::super::factory_manual_run_consent::consume(&fx.pool, &stale).await, Err(sqlx::Error::RowNotFound)));
+    super::super::factory_manual_run_consent::consume(&fx.pool, &attempt).await?;
+    let consumed = sqlx::query("SELECT consumed_at IS NOT NULL, consumed_pending_start_id::text FROM factory_manual_run_consents WHERE decision_id = $1::uuid")
+        .bind(decision).fetch_one(&fx.pool).await?;
+    assert!(consumed.try_get::<bool, _>(0)?);
+    assert_eq!(consumed.try_get::<String, _>(1)?, pending);
+    assert!(matches!(super::super::factory_manual_run_consent::consume(&fx.pool, &attempt).await, Err(sqlx::Error::RowNotFound)));
+    Ok(())
+}
 
 async fn mutation_snapshot(pool: &sqlx::PgPool) -> TestResult<Value> {
     Ok(sqlx::query_scalar(
@@ -120,20 +185,50 @@ async fn project_decisions_and_attention_routes_preserve_action_state() -> TestR
     crate::units::factory_intake_registry::seed_new_project(&fx.pool, "local", PEER_PROJECT)
         .await?;
     sqlx::query(
+        "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at) \
+         VALUES ($1::uuid, 'local', $2, 'Decision action card', now(), now())",
+    )
+    .bind(WORK_ITEM)
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_board_items \
+         (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, \
+          metadata, revision, created_by, created_at, updated_at, changed_at) \
+         VALUES ($1::uuid, 'local', $2, $1, 'work', '[\"planning\"]'::jsonb, '[]'::jsonb, \
+                 '{}'::jsonb, '{}'::jsonb, 1, 'local', now(), now(), now())",
+    )
+    .bind(WORK_ITEM)
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    let approval_evaluation: String = sqlx::query_scalar(
+        "WITH receipt AS (INSERT INTO factory_rule_ingress \
+         (id, org_id, factory_project_id, identity, result, created_at) \
+         VALUES (gen_random_uuid(), 'local', $1, 'approve-fixture', $2, now()) RETURNING id) \
+         INSERT INTO factory_rule_evaluations (id, ingress_id, created_at) \
+         SELECT gen_random_uuid(), id::text, now() FROM receipt RETURNING id::text",
+    )
+    .bind(PROJECT)
+    .bind(json!({"itemId":WORK_ITEM,"revision":1,"decisions":[{"type":"sendMessage","role":"work"}]}))
+    .fetch_one(&fx.pool)
+    .await?;
+    sqlx::query(
         "INSERT INTO factory_deferred_decisions \
-         (id, org_id, factory_project_id, evaluation_id, idempotency_key, causal_chain, \
+         (id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key, causal_chain, \
           decision, status, attempts, failure_occurrence, failure_code, last_error, \
           available_at, created_at, updated_at) VALUES \
-          ($1::uuid, 'local', $5, 'eval-approve', 'decision-actions-approve', '[]', \
+          ($1::uuid, 'local', $5, $7, $6, 'decision-actions-approve', '[]', \
           '{\"type\":\"sendMessage\",\"role\":\"work\"}', 'proposed', 3, 0, NULL, NULL, now(), \
           '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'), \
-          ($2::uuid, 'local', $5, 'eval-dismiss', 'decision-actions-dismiss', '[]', \
+          ($2::uuid, 'local', $5, 'eval-dismiss', NULL, 'decision-actions-dismiss', '[]', \
           '{\"type\":\"transition\",\"board\":\"work\",\"stage\":\"execute\"}', 'proposed', 1, 0, NULL, NULL, now(), \
           '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z'), \
-          ($3::uuid, 'local', $5, 'eval-retry', 'decision-actions-retry', '[]', \
+          ($3::uuid, 'local', $5, 'eval-retry', NULL, 'decision-actions-retry', '[]', \
           '{\"type\":\"sendMessage\"}', 'failed', 4, 2, 'run_failed', 'retry this failure', now(), \
           '2026-01-03T00:00:00Z', '2026-01-03T00:00:00Z'), \
-          ($4::uuid, 'local', $5, 'eval-failed', 'decision-actions-failed', '[]', \
+          ($4::uuid, 'local', $5, 'eval-failed', $6, 'decision-actions-failed', '[]', \
           '{\"type\":\"invokeSkill\",\"role\":\"work\",\"skillName\":\"factory-plan\"}', \
           'failed', 2, 1, 'run_failed', 'visible failure detail', now(), \
           '2026-01-04T00:00:00Z', '2026-01-04T00:00:00Z')",
@@ -143,6 +238,8 @@ async fn project_decisions_and_attention_routes_preserve_action_state() -> TestR
     .bind(RETRY_ID)
     .bind(FAILED_ID)
     .bind(PROJECT)
+    .bind(WORK_ITEM)
+    .bind(approval_evaluation)
     .execute(&fx.pool)
     .await?;
     sqlx::query(
@@ -272,6 +369,40 @@ async fn project_decisions_and_attention_routes_preserve_action_state() -> TestR
         assert_eq!(body["decision"]["id"], id);
         assert_eq!(body["decision"]["status"], expected_status);
     }
+    let (status, duplicate_approval) = send(
+        &router,
+        Method::POST,
+        &format!("/web/factory/projects/{PROJECT}/decisions/{APPROVE_ID}/approve"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{duplicate_approval}");
+    let (status, duplicate_retry) = send(
+        &router,
+        Method::POST,
+        &format!("/web/factory/projects/{PROJECT}/decisions/{RETRY_ID}/retry"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{duplicate_retry}");
+    let (status, paid_retry) = send(
+        &router,
+        Method::POST,
+        &format!("/web/factory/projects/{PROJECT}/decisions/{FAILED_ID}/retry"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{paid_retry}");
+    assert_eq!(paid_retry["error"], "spending_policy_required");
+    let consents: Vec<(String, i32, String, i64)> = sqlx::query_as(
+        "SELECT decision_id::text, delivery_generation, actor_id, authorized_revision \
+         FROM factory_manual_run_consents WHERE org_id = 'local' AND factory_project_id = $1 \
+         ORDER BY decision_id",
+    )
+    .bind(PROJECT)
+    .fetch_all(&fx.pool)
+    .await?;
+    assert_eq!(consents, vec![(APPROVE_ID.to_owned(), 0, "local".to_owned(), 1)]);
 
     let (status, decisions) = send(
         &router,

@@ -104,10 +104,34 @@ async fn autostart_automation_run_with_a_seated_role_persists_one_system_dispatc
     .await?;
     assert_eq!(after_wrong_methods, before_wrong_methods);
 
+    let mut unsupported = request.clone();
+    unsupported["role"] = json!("plan");
+    let (status, rejected) = send(&router, Method::POST, &path, Some(unsupported)).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    assert_eq!(rejected["error"], "invalid_automation_run_request");
+
     let (status, accepted) = send(&router, Method::POST, &path, Some(request.clone())).await?;
     assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
     assert_eq!(accepted["status"], "committed");
     assert_eq!(accepted["requestId"], AUTOMATION_REQUEST);
+    let (status, selected) = send(
+        &router,
+        Method::GET,
+        &format!("/web/factory/projects/{AUTOMATION_PROJECT}/decisions?automationRequestId={AUTOMATION_REQUEST}"),
+        None,
+    ).await?;
+    assert_eq!(status, StatusCode::OK, "{selected}");
+    let rows = selected["decisions"].as_array().ok_or("Expected decisions")?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["workItemId"], AUTOMATION_CARD);
+    let (status, missing) = send(
+        &router,
+        Method::GET,
+        &format!("/web/factory/projects/{AUTOMATION_PROJECT}/decisions?automationRequestId={AUTOMATION_CARD}"),
+        None,
+    ).await?;
+    assert_eq!(status, StatusCode::OK, "{missing}");
+    assert_eq!(missing["decisions"], json!([]));
 
     let ingress: Value = sqlx::query_scalar(
         "SELECT result FROM factory_rule_ingress \

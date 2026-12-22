@@ -33,6 +33,7 @@ pub(super) async fn retry(
     org: &str,
     project: &str,
     decision_id: &str,
+    funding_policy_configured: bool,
 ) -> Result<Result<Decision, Refusal>, ReadError> {
     let Some(current) = sqlx::query_as::<_, Decision>(&LOCK_DECISION)
         .bind(org)
@@ -45,6 +46,9 @@ pub(super) async fn retry(
     };
     if !current.retryable_failure() {
         return Ok(Err(Refusal::NotApplicable));
+    }
+    if !funding_policy_configured && current.requires_work_item_funding() {
+        return Ok(Err(Refusal::SpendingPolicyRequired));
     }
     match retry_phase_overtaken(connection, org, project, &current).await? {
         None => return Ok(Err(Refusal::NeedsMigration)),

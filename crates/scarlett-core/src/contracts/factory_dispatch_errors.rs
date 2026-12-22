@@ -33,8 +33,9 @@ pub enum FailureCode {
     RunConfigurationInvalid,
     RunCredentialsUnavailable,
     RunUserUnauthenticated,
-    FactoryOrgKeyMissing,
-    RunFailed,
+     FactoryOrgKeyMissing,
+     ManualApprovalRequired,
+     RunFailed,
     Unknown,
     PlanAwaitingApproval,
     RunAwaitingInput,
@@ -48,7 +49,7 @@ pub struct FailureMetadata {
 }
 
 impl FailureCode {
-    pub const ALL: [FailureCode; 28] = [
+    pub const ALL: [FailureCode; 29] = [
         Self::SessionUnavailable,
         Self::SourceControlMissing,
         Self::SourceRepositoryMissing,
@@ -72,8 +73,9 @@ impl FailureCode {
         Self::RunConfigurationInvalid,
         Self::RunCredentialsUnavailable,
         Self::RunUserUnauthenticated,
-        Self::FactoryOrgKeyMissing,
-        Self::RunFailed,
+         Self::FactoryOrgKeyMissing,
+         Self::ManualApprovalRequired,
+         Self::RunFailed,
         Self::Unknown,
         Self::PlanAwaitingApproval,
         Self::RunAwaitingInput,
@@ -104,8 +106,9 @@ impl FailureCode {
             Self::RunConfigurationInvalid => "run_configuration_invalid",
             Self::RunCredentialsUnavailable => "run_credentials_unavailable",
             Self::RunUserUnauthenticated => "run_user_unauthenticated",
-            Self::FactoryOrgKeyMissing => "factory_org_key_missing",
-            Self::RunFailed => "run_failed",
+             Self::FactoryOrgKeyMissing => "factory_org_key_missing",
+             Self::ManualApprovalRequired => "manual_approval_required",
+             Self::RunFailed => "run_failed",
             Self::Unknown => "unknown",
             Self::PlanAwaitingApproval => "plan_awaiting_approval",
             Self::RunAwaitingInput => "run_awaiting_input",
@@ -152,12 +155,17 @@ impl FailureCode {
             RunConfigurationInvalid => (false, None, "Run configuration rejected by provider"),
             RunCredentialsUnavailable => (true, None, "Model credentials unavailable for the run"),
             RunUserUnauthenticated => (false, None, "Run started without an authenticated user"),
-            FactoryOrgKeyMissing => (
-                true,
-                Some(false),
-                "Add an organization model key to run this automatically",
-            ),
-            RunFailed => (true, None, "Agent run ended in error"),
+             FactoryOrgKeyMissing => (
+                 true,
+                 Some(false),
+                 "Add an organization model key to run this automatically",
+             ),
+             ManualApprovalRequired => (
+                 true,
+                 Some(false),
+                 "Manual approval is required to authorize work-item spending",
+             ),
+             RunFailed => (true, None, "Agent run ended in error"),
             Unknown => (true, None, "Factory automation failed"),
             PlanAwaitingApproval => (false, None, "Plan waiting for review"),
             RunAwaitingInput => (false, None, "Agent is waiting for an answer"),
@@ -297,7 +305,7 @@ mod tests {
         assert_eq!(org_key.auto_retry, Some(false));
         assert!(org_key.can_retry);
         assert!(!FailureCode::RunOverdue.metadata().can_retry);
-        assert_eq!(FailureCode::ALL.len(), 28);
+        assert_eq!(FailureCode::ALL.len(), 29);
         for code in FailureCode::ALL {
             assert_eq!(FailureCode::parse(code.as_str()), Some(code));
         }

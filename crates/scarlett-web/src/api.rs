@@ -238,6 +238,14 @@ pub(super) struct Phase {
     pub name: String,
     pub kind: PhaseKind,
     pub next_phases: Option<Vec<String>>,
+    pub runner: Option<PhaseRunner>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct PhaseRunner {
+    pub context: Option<String>,
+    pub skill: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -260,6 +268,9 @@ pub(super) async fn board(id: &str, key: &str) -> Result<Board, ApiError> {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub(super) struct Card {
     pub id: String,
+    #[serde(rename = "workItemId")]
+    pub work_item_id: Option<String>,
+    pub board: Option<String>,
     pub title: String,
     pub description: Option<String>,
     pub stages: Vec<String>,
@@ -320,6 +331,121 @@ pub(super) async fn board_view(
     .await
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AutomationRunResult {
+    pub status: String,
+    pub request_id: String,
+    pub code: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StartAutomationRun<'a> {
+    request_id: String,
+    expected_revision: u64,
+    role: &'a str,
+    skill_name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    arguments: Option<&'a str>,
+}
+
+pub(super) fn automation_request_id() -> Result<String, ApiError> {
+    web_sys::window()
+        .and_then(|window| window.crypto().ok())
+        .map(|crypto| crypto.random_uuid())
+        .ok_or(ApiError::RandomId)
+}
+
+fn automation_run_request<'a>(
+    project: &str,
+    work_item: &str,
+    request_id: String,
+    revision: u64,
+    role: &'a str,
+    skill: &'a str,
+    arguments: &'a str,
+) -> (String, StartAutomationRun<'a>) {
+    (
+        format!("{}/work-items/{}/automation-runs", project_path(project), encode(work_item)),
+        StartAutomationRun {
+            request_id,
+            expected_revision: revision,
+            role,
+            skill_name: skill,
+            arguments: (!arguments.is_empty()).then_some(arguments),
+        },
+    )
+}
+
+pub(super) async fn start_automation_run(
+    project: &str,
+    work_item: &str,
+    request_id: String,
+    revision: u64,
+    role: &str,
+    skill: &str,
+    arguments: &str,
+) -> Result<AutomationRunResult, ApiError> {
+    let (path, body) = automation_run_request(project, work_item, request_id, revision, role, skill, arguments);
+    post(&path, &body).await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DecisionStatus {
+    pub id: String,
+    pub work_item_id: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub role: Option<String>,
+    pub status: String,
+    pub failure_code: Option<String>,
+    pub last_error: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DecisionPage {
+    decisions: Vec<DecisionStatus>,
+    next_cursor: Option<String>,
+}
+
+pub(super) async fn latest_work_item_decision(
+    project: &str,
+    work_item_id: &str,
+    automation_request_id: Option<&str>,
+) -> Result<Option<DecisionStatus>, ApiError> {
+    let path = format!("{}/decisions", project_path(project));
+    let matches_card = |row: &DecisionStatus| {
+        row.work_item_id.as_deref() == Some(work_item_id) && row.kind == "invokeSkill"
+    };
+    if let Some(request_id) = automation_request_id {
+        let response = Request::get(&path)
+            .query([("automationRequestId", request_id), ("limit", "1")])
+            .header("accept", "application/json")
+            .send().await?;
+        return Ok(decode::<DecisionPage>(response).await?.decisions.into_iter().find(matches_card));
+    }
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut request = Request::get(&path)
+            .query([("statuses", "pending,proposed,retry,leased,succeeded,failed,dismissed,superseded"), ("limit", "50")]);
+        if let Some(value) = &cursor {
+            request = request.query([("before", value.as_str())]);
+        }
+        let page = decode::<DecisionPage>(request.header("accept", "application/json").send().await?).await?;
+        if let Some(decision) = page.decisions.into_iter().find(matches_card) {
+            return Ok(Some(decision));
+        }
+        let Some(next) = page.next_cursor.filter(|value| !value.is_empty()) else {
+            return Ok(None);
+        };
+        cursor = Some(next);
+    }
+}
 #[derive(Serialize)]
 struct CreateCard<'a> {
     title: &'a str,
@@ -331,6 +457,70 @@ struct CreateCard<'a> {
 struct CardResponse {
     #[serde(rename = "workItem")]
     work_item: Card,
+}
+
+#[derive(Deserialize)]
+struct WorkItemsResponse {
+    #[serde(rename = "workItems")]
+    work_items: Vec<Card>,
+}
+
+fn find_work_item_card(work_items: Vec<Card>, id: &str) -> Option<Card> {
+    work_items
+        .into_iter()
+        .find(|card| card.id == id || card.work_item_id.as_deref() == Some(id))
+}
+
+pub(super) async fn card_for_route(project: &str, id: &str) -> Result<Card, ApiError> {
+    let path = format!("{}/work-items", project_path(project));
+    let filtered = get::<WorkItemsResponse>(&format!("{path}?workItemId={}", encode(id))).await?;
+    if let Some(card) = find_work_item_card(filtered.work_items, id) {
+        return Ok(card);
+    }
+    let all = get::<WorkItemsResponse>(&path).await?;
+    if let Some(card) = find_work_item_card(all.work_items, id) {
+        return Ok(card);
+    }
+    Err(ApiError::Http {
+        status: 404,
+        message: Some("Work item not found".to_owned()),
+    })
+}
+#[cfg(test)]
+mod work_item_response_tests {
+    use super::{DecisionPage, WorkItemsResponse, find_work_item_card};
+
+    #[test]
+    fn decision_page_deserializes_the_server_cursor_for_following_pages() {
+        let page: DecisionPage = serde_json::from_value(serde_json::json!({
+            "decisions": [],
+            "nextCursor": "2026-12-21T00:00:00Z"
+        }))
+        .unwrap();
+
+        assert_eq!(page.next_cursor.as_deref(), Some("2026-12-21T00:00:00Z"));
+    }
+
+    #[test]
+    fn card_response_keeps_work_item_id_with_card_when_resolving_route_alias() {
+        let response: WorkItemsResponse = serde_json::from_value(serde_json::json!({
+            "workItems": [{
+                "id": "legacy-alias",
+                "workItemId": "37000000-0000-4000-8000-000000000001",
+                "board": "default",
+                "title": "Example",
+                "description": "Description",
+                "stages": ["todo"],
+                "revision": 4
+            }]
+        }))
+        .unwrap();
+
+        let resolved = find_work_item_card(response.work_items, "legacy-alias").unwrap();
+
+        assert_eq!(resolved.id, "legacy-alias");
+        assert_eq!(resolved.work_item_id.as_deref(), Some("37000000-0000-4000-8000-000000000001"));
+    }
 }
 
 pub(super) async fn create_card(
@@ -453,6 +643,50 @@ pub(super) async fn create_session(
         },
     )
     .await
+}
+
+#[cfg(test)]
+mod start_automation_run_tests {
+    use super::automation_run_request;
+
+    #[test]
+    fn retry_request_serializes_stable_identity_and_encodes_work_item_route() {
+        let (path, body) = automation_run_request(
+            "project-id", "work/item ?", "stable-request-id".to_owned(), 12,
+            "work", "factory-implement", "--safe",
+        );
+
+        assert_eq!(path, "/web/factory/projects/project-id/work-items/work%2Fitem%20%3F/automation-runs");
+        assert_eq!(
+            serde_json::to_value(body).unwrap(),
+            serde_json::json!({
+                "requestId": "stable-request-id",
+                "expectedRevision": 12,
+                "role": "work",
+                "skillName": "factory-implement",
+                "arguments": "--safe"
+            })
+        );
+    }
+
+    #[test]
+    fn retry_request_omits_empty_arguments_from_the_same_run_contract() {
+        let (path, body) = automation_run_request(
+            "project-id", "card-id", "stable-request-id".to_owned(), 12,
+            "work", "factory-implement", "",
+        );
+
+        assert_eq!(path, "/web/factory/projects/project-id/work-items/card-id/automation-runs");
+        assert_eq!(
+            serde_json::to_value(body).unwrap(),
+            serde_json::json!({
+                "requestId": "stable-request-id",
+                "expectedRevision": 12,
+                "role": "work",
+                "skillName": "factory-implement"
+            })
+        );
+    }
 }
 
 #[cfg(test)]

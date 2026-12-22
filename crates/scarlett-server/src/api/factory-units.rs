@@ -115,6 +115,8 @@ mod factory_decision_list;
 mod factory_decision_query;
 #[path = "factory-decision-retry.rs"]
 mod factory_decision_retry;
+#[path = "factory-manual-run-consent.rs"]
+mod factory_manual_run_consent;
 
 #[path = "factory-dispatch-runtime.rs"]
 mod factory_dispatch_runtime;

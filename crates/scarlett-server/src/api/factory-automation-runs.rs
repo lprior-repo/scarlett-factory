@@ -104,15 +104,17 @@ async fn prepare(
             work_item_id: card_row.work_item_id,
         });
     };
+    if !matches!(role, "work" | "review") {
+        return Ok(Prepared::InvalidRole);
+    }
     let seated = if card_row.board == "work" {
         if !work_board_ready(&mut connection, LOCAL, project).await? {
             return Ok(Prepared::Unavailable);
         }
-        matches!(role, "triage" | "plan" | "work" | "review")
-            || work_roles(&mut connection, LOCAL, project)
-                .await?
-                .values()
-                .any(|context| context == role)
+        work_roles(&mut connection, LOCAL, project)
+            .await?
+            .values()
+            .any(|context| context == role)
     } else {
         stored_contexts(&mut connection, project, &card_row.board)
             .await?

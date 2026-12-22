@@ -105,10 +105,11 @@ enum Route {
     },
     #[route("/factories/:project_id/new-board")]
     CreateBoard { project_id: String },
-    #[route("/factories/:project_id/rules?:group")]
+    #[route("/factories/:project_id/rules?:group#:fragment")]
     RuleDecisions {
         project_id: String,
         group: Option<String>,
+        fragment: String,
     },
     #[route("/factories/:project_id/activity")]
     Activity { project_id: String },
@@ -635,9 +636,9 @@ fn Knowledge(project_id: String) -> Element {
 }
 
 #[component]
-fn RuleDecisions(project_id: String, group: Option<String>) -> Element {
+fn RuleDecisions(project_id: String, group: Option<String>, fragment: String) -> Element {
     let child =
-        rsx! { rule_decisions::RuleDecisionsPage { project_id: project_id.clone(), group } };
+        rsx! { rule_decisions::RuleDecisionsPage { project_id: project_id.clone(), group, fragment } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 

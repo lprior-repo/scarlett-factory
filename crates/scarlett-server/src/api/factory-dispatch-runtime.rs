@@ -241,10 +241,14 @@ impl Effects {
     async fn registered_child(
         &self,
         row: &DeferredDecisionRow,
-    ) -> Result<Option<String>, AttemptError> {
-        sqlx::query_scalar(
-            "SELECT status FROM factory_pending_starts
-             WHERE org_id=$1 AND factory_project_id=$2 AND kickoff_key=$3",
+    ) -> Result<Option<(String, Option<String>, Option<String>, bool)>, AttemptError> {
+        sqlx::query_as(
+            "SELECT s.status, s.failure_code, s.last_error,
+                    EXISTS (SELECT 1 FROM factory_manual_run_consents c
+                            WHERE c.org_id = s.org_id AND c.factory_project_id = s.factory_project_id
+                              AND c.consumed_pending_start_id = s.id AND c.consumed_at IS NOT NULL)
+             FROM factory_pending_starts s
+             WHERE s.org_id=$1 AND s.factory_project_id=$2 AND s.kickoff_key=$3",
         )
         .bind(&row.org_id)
         .bind(&row.factory_project_id)
@@ -290,13 +294,25 @@ impl DecisionEffects for Effects {
             return authoring::retry(&self.storage, row).await;
         }
         let status = self.registered_child(row).await?;
-        match status.as_deref() {
+        match status.as_ref().map(|(status, _, _, _)| status.as_str()) {
             Some("sent") => return Ok(()),
             Some("failed") => {
+                let (_, code, message, manual) = status.as_ref().ok_or_else(||
+                    AttemptError::plain("Factory failed kickoff row disappeared")
+                )?;
+                let typed_code = code.as_deref().and_then(FailureCode::parse)
+                    .unwrap_or(FailureCode::RunFailed);
+                let safe_message = if *manual {
+                    message.as_deref().unwrap_or(typed_code.metadata().label).to_owned()
+                } else if typed_code == FailureCode::ManualApprovalRequired {
+                    typed_code.metadata().label.to_owned()
+                } else {
+                    "Factory provider run exhausted its retries".to_owned()
+                };
                 return Err(AttemptError::Failed {
-                    code: FailureCode::RunFailed,
+                    code: typed_code,
                     rule_rejected_settled: true,
-                    message: "Factory provider run exhausted its retries".to_owned(),
+                    message: safe_message,
                 });
             }
             None if !super::factory_decision_kickoff::enqueue(&self.storage, &self.feed, row)
@@ -593,6 +609,25 @@ impl Effects {
             }
             Err(FleetPrepareError::Setup(super::factory_scarlett_api_agent_controller::TurnStartError::Conflict(_))) => {
                 return Ok(defer_kickoff(attempt.record, "setup_run_conflict"));
+            }
+            Err(FleetPrepareError::Setup(error @ (
+                super::factory_scarlett_api_agent_controller::TurnStartError::SpendingPolicyRequired(_)
+                | super::factory_scarlett_api_agent_controller::TurnStartError::SandboxToolchainUnavailable(_)
+            ))) => {
+                let (code, message) = if let super::factory_scarlett_api_agent_controller::TurnStartError::SandboxToolchainUnavailable(message) = error {
+                    (FailureCode::RunConfigurationInvalid, message)
+                } else {
+                    let code = FailureCode::ManualApprovalRequired;
+                    (code, code.metadata().label)
+                };
+                let meter = TurnMeter::default();
+                let end = metered_end(&meter, RunOutcome::Error);
+                return match attempt.refuse_before_provider(
+                    pool, SystemClock::now_ms(), &end, code, message,
+                ).await {
+                    Ok(()) => Ok(PendingStartDisposition::Settled),
+                    Err(error) => settlement_failure(attempt.record, error),
+                };
             }
             Err(FleetPrepareError::Setup(_)) => {
                 tracing::warn!(

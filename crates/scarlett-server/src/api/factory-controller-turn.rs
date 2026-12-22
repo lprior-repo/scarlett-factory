@@ -775,6 +775,10 @@ impl Drop for CancellationRegistration {
 }
 
 impl TurnRuntime {
+    pub(in crate::units) fn has_funding_policy(&self) -> bool {
+        self.funding_policy.is_some()
+    }
+
     pub(in crate::units) fn from_env(
         pool: PgPool,
         live_runs: Arc<LiveRunRegistry>,
@@ -1171,6 +1175,9 @@ impl TurnRuntime {
                     release_reserved_turn(&self.pool, "public", reserved)
                         .await
                         .map_err(FleetPrepareError::Ledger)?;
+                    return Err(FleetPrepareError::Setup(error));
+                }
+                if matches!(error, TurnStartError::SpendingPolicyRequired(_) | TurnStartError::SandboxToolchainUnavailable(_)) {
                     return Err(FleetPrepareError::Setup(error));
                 }
                 if error.environment() {
@@ -1616,6 +1623,30 @@ impl TurnRuntime {
             .as_ref()
             .and_then(|job| job.fleet_plan.as_ref())
             .map(|plan| plan.route.clone());
+        let no_policy_manual_attempt = if let Some(job) = dispatch.as_ref() {
+            if self.funding_policy.is_none() {
+                let attempt = job.claim.try_attempt_identity(job.run, job.binding)
+                    .map_err(|error| TurnStartError::Failed(error.to_string()))?;
+                if fleet_route.is_some() {
+                    return Err(TurnStartError::SpendingPolicyRequired(
+                        "spending policy is required for Fleet work-item dispatch",
+                    ));
+                }
+                 match crate::units::factory_manual_run_consent::consume(&self.pool, &attempt).await {
+                    Ok(()) => Some(attempt),
+                    Err(sqlx::Error::RowNotFound) => {
+                        return Err(TurnStartError::SpendingPolicyRequired(
+                            "work-item dispatch requires spending policy authorization or unused authenticated manual approval consent",
+                        ));
+                    }
+                    Err(error) => return Err(TurnStartError::Failed(error.to_string())),
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let (thread, resource, events, hub, reservation, route_session, route, cancel, cancellation_registration) = {
             let mut sessions = registry.shard(session_id).lock().await;
             let session = resume_session(&mut sessions, storage, session_id)
@@ -1773,7 +1804,15 @@ impl TurnRuntime {
                 })
                 .await
                 .map_err(|error| TurnStartError::Failed(error.to_string()))?
-                .map_err(|error| TurnStartError::Failed(error.to_string()))?,
+                .map_err(|error| {
+                    if no_policy_manual_attempt.is_some() {
+                        TurnStartError::SandboxToolchainUnavailable(
+                            "Workspace toolchain is not configured: set SCARLETT_CARGO and SCARLETT_RUSTC on the server",
+                        )
+                    } else {
+                        TurnStartError::Failed(error.to_string())
+                    }
+                })?,
             )
         } else {
             None
@@ -1832,7 +1871,15 @@ impl TurnRuntime {
                     provider_funding_scope: scope,
                 })
             }
-            (Some(_), None, _) => return Err(TurnStartError::Failed("work-item funding policy is required for dispatch".to_owned())),
+            (Some(_), None, _) if !is_fleet_dispatch => {
+                if no_policy_manual_attempt.is_none() {
+                    return Err(TurnStartError::SpendingPolicyRequired(
+                        "spending policy is required for automatic work-item dispatch",
+                    ));
+                }
+                None
+            }
+            (Some(_), None, _) => return Err(TurnStartError::SpendingPolicyRequired("spending policy is required for automatic work-item dispatch")),
             (Some(_), Some(_), None) => return Err(TurnStartError::Failed("funded dispatch requires a durable attempt".to_owned())),
             _ => None,
         };
@@ -2314,6 +2361,10 @@ pub(in crate::units) enum TurnStartError {
     Conflict(String),
     #[error("controller role configuration is invalid")]
     InvalidRoleConfig,
+    #[error("{0}")]
+    SpendingPolicyRequired(&'static str),
+    #[error("{0}")]
+    SandboxToolchainUnavailable(&'static str),
     #[error("{0}")]
     Failed(String),
 }
