@@ -499,7 +499,7 @@ async fn run(
     };
     if let Err((status, body)) = start {
         network.event("error", body.clone());
-        let mut frame = match persist_events(&mut network, "failed").await {
+        let frame = match persist_events(&mut network, "failed").await {
             Ok(frame) => frame,
             Err(error) => {
                 tracing::warn!(%error, "Could not save failed network event");
@@ -681,7 +681,6 @@ async fn persist_frame(
             other => sqlx::Error::Protocol(other.to_string()),
         })?;
     }
-    let persisted_status = if truncated { "failed" } else { status };
     if let Some(claim) = network.approval_claim.as_deref()
         && status != "running"
         && (status != "suspended" || truncated)
