@@ -63,7 +63,12 @@ fn board_block(board: &BoardFlow) -> String {
     ));
     let efficiency = board.efficiency.map_or_else(
         || "n/a".to_owned(),
-        |e| format!("{}% (upper bound)", (e * 100.0).round() as i64),
+        |e| {
+            format!(
+                "{} (upper bound)",
+                scarlett_core::flow::efficiency_upper_bound_percent(e)
+            )
+        },
     );
     out.push_str(&format!("{:<13}{}\n", "efficiency", efficiency));
     let constraint = board

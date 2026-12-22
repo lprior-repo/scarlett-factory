@@ -424,3 +424,27 @@ mod unknown_cutoff {
         );
     }
 }
+
+pub fn efficiency_upper_bound_percent(value: f64) -> String {
+    format!("{:.1}%", (value * 1000.0).ceil() / 10.0)
+}
+
+#[cfg(test)]
+mod efficiency_display_tests {
+    use super::efficiency_upper_bound_percent;
+
+    #[test]
+    fn preserves_fractional_upper_bounds() {
+        assert_eq!(efficiency_upper_bound_percent(0.0), "0.0%");
+        assert_eq!(efficiency_upper_bound_percent(0.004), "0.4%");
+        assert_eq!(efficiency_upper_bound_percent(0.00001), "0.1%");
+        assert_eq!(efficiency_upper_bound_percent(0.00401), "0.5%");
+        assert_eq!(efficiency_upper_bound_percent(1.0), "100.0%");
+        for n in 0..=10000 {
+            let fraction = f64::from(n) / 10000.0;
+            let text = efficiency_upper_bound_percent(fraction);
+            let displayed: f64 = text.trim_end_matches('%').parse().unwrap();
+            assert!(displayed + 1e-10 >= fraction * 100.0);
+        }
+    }
+}
