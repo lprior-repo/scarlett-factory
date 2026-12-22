@@ -7,3 +7,4 @@
 {"name":"run-queue-invalid-id","method":"GET","path":"/web/factory/projects/not-a-uuid/run-queue","headers":{"Accept":"application/json"}}
 {"name":"run-queue-query-ignored","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/run-queue?statuses=unrecognized&limit=1","headers":{"Accept":"application/json"}}
 {"name":"run-queue-uppercase-project","method":"GET","path":"/web/factory/projects/A1000000-0000-4000-8000-000000000001/run-queue","headers":{"Accept":"application/json"}}
+{"name":"run-queue-legacy-mixed","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000008/run-queue","headers":{"Accept":"application/json"}}
