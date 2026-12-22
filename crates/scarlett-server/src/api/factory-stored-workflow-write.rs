@@ -41,7 +41,7 @@ const ROOT_FIELDS: &[&str] = &[
     "stateSchema", "requestContextSchema", "graph", "schedule", "dependencies",
 ];
 const DEPENDENCY_FIELDS: &[&str] = &[
-    "id", "description", "metadata", "inputSchema", "outputSchema", "stateSchema",
+    "id", "authorId", "description", "metadata", "inputSchema", "outputSchema", "stateSchema",
     "requestContextSchema", "graph",
 ];
 
@@ -56,7 +56,7 @@ fn definition_valid(definition: &Value, root: bool) -> bool {
     let fields = if root { ROOT_FIELDS } else { DEPENDENCY_FIELDS };
     object.keys().all(|key| fields.contains(&key.as_str()))
         && definition["id"].as_str().is_some_and(workflow_id_valid)
-        && (!root || definition.get("authorId").is_none_or(Value::is_string))
+        && definition.get("authorId").is_none_or(Value::is_string)
         && definition.get("description").is_none_or(Value::is_string)
         && definition.get("metadata").is_none_or(Value::is_object)
         && definition["inputSchema"].is_object()
@@ -100,12 +100,6 @@ async fn prepare(
         ) else {
             return Err(err(StatusCode::BAD_REQUEST, "Invalid request body"));
         };
-        if id.is_empty()
-            || !definition["inputSchema"].is_object()
-            || !definition["outputSchema"].is_object()
-        {
-            return Err(err(StatusCode::BAD_REQUEST, "Invalid request body"));
-        }
         if graph.is_empty() {
             return Err(err(StatusCode::BAD_REQUEST, "Invalid request body"));
         }

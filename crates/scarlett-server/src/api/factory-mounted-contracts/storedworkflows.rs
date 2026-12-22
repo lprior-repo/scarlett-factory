@@ -72,6 +72,33 @@ async fn mounted_stored_workflow_crud_round_trips_and_filters_definitions() -> T
         assert!(!exists);
     }
 
+    let (status, invalid_dependency) = send(
+        &router,
+        Method::POST,
+        "/api/stored/workflows",
+        Some(json!({
+            "id": "mounted-invalid-bundle",
+            "inputSchema": {},
+            "outputSchema": {},
+            "graph": [{"type": "sleep", "id": "pause", "duration": 1}],
+            "dependencies": [{
+                "id": "mounted-invalid-helper",
+                "inputSchema": {},
+                "outputSchema": {},
+                "graph": [{"type": "sleep", "id": "pause", "duration": 1}],
+                "metadata": []
+            }]
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid_dependency}");
+    let invalid_bundle_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM scarlett_workflow_definitions WHERE id IN ('mounted-invalid-bundle', 'mounted-invalid-helper')",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(invalid_bundle_count, 0);
+
     let original = json!({
         "id": "mounted-crud-workflow",
         "description": "Initial stored workflow",
