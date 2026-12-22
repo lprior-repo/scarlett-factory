@@ -8,6 +8,7 @@ use tokio::sync::Mutex;
 use scarlett_runtime::dispatcher::effects::SystemClock;
 use scarlett_runtime::fleet_metrics::{has_events_before_in_tx, prune_before_in_tx};
 use scarlett_runtime::pg::fleet::recover_expired;
+use scarlett_runtime::pg::work_item_funding::hold_dead_lease_tickets;
 
 const METRICS_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
 const METRICS_RETENTION_BATCH: u32 = 10_000;
@@ -15,6 +16,8 @@ const METRICS_RETENTION_INTERVAL_MS: i64 = 5 * 60 * 1_000;
 const METRICS_HOUR_MS: i64 = 60 * 60 * 1_000;
 const FLEET_RECOVERY_BATCH: u16 = 128;
 const FLEET_RECOVERY_INTERVAL_MS: i64 = 5 * 60 * 1_000;
+const FUNDING_RECOVERY_BATCH: u16 = 128;
+const FUNDING_RECOVERY_INTERVAL_MS: i64 = 60 * 1_000;
 
 #[derive(Default)]
 struct RetentionProgress {
@@ -34,6 +37,7 @@ pub(super) struct Maintenance {
     route_scan: Arc<Mutex<super::super::factory_intake_route_again_worker::RouteScan>>,
     metrics_retention: Arc<Mutex<RetentionProgress>>,
     fleet_recovery: Arc<Mutex<RecoveryProgress>>,
+    funding_recovery: Arc<Mutex<RecoveryProgress>>,
 }
 
 impl Maintenance {
@@ -46,6 +50,7 @@ impl Maintenance {
             )),
             metrics_retention: Arc::new(Mutex::new(RetentionProgress::default())),
             fleet_recovery: Arc::new(Mutex::new(RecoveryProgress::default())),
+            funding_recovery: Arc::new(Mutex::new(RecoveryProgress::default())),
         }
     }
 }
@@ -75,6 +80,31 @@ impl Maintenance {
         progress.last_recovery_ms = Some(now_ms);
         if recovered > 0 {
             tracing::info!(recovered, "Expired fleet reservations recovered");
+        }
+        Ok(())
+    }
+}
+
+impl Maintenance {
+    /// Not gated on fleet configuration: ordinary funded dispatch holds
+    /// tickets too.
+    async fn hold_dead_funding_if_due(&self) -> Result<(), String> {
+        let now_ms = SystemClock::now_ms();
+        let mut progress = self.funding_recovery.lock().await;
+        if progress.last_recovery_ms.is_some_and(|last| {
+            now_ms.saturating_sub(last) < FUNDING_RECOVERY_INTERVAL_MS
+        }) {
+            return Ok(());
+        }
+        let held = hold_dead_lease_tickets(&self.effects.storage.pool, FUNDING_RECOVERY_BATCH)
+            .await
+            .map_err(|error| error.to_string())?;
+        // A full batch may leave more behind; continue on the next step.
+        if held < u64::from(FUNDING_RECOVERY_BATCH) {
+            progress.last_recovery_ms = Some(now_ms);
+        }
+        if held > 0 {
+            tracing::warn!(held, "Provider call charges left by dead leases need reconciliation");
         }
         Ok(())
     }
@@ -152,6 +182,7 @@ impl MaintenanceHandler for Maintenance {
                         &self.effects.feed,
                     )
                     .await?;
+                    self.hold_dead_funding_if_due().await?;
                     self.recover_expired_fleet_if_due().await?;
                     self.prune_metrics_if_due().await?;
                     Ok(completed)
