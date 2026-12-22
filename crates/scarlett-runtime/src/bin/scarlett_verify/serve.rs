@@ -1,5 +1,5 @@
 //! Long-running mode: answers verification requests from a private directory.
-use std::ffi::OsString;
+use std::collections::BinaryHeap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -12,6 +12,7 @@ use scarlett_runtime::run_start::checkout::exchange::{
     finish_request, is_leftover_name, is_request_name, private_directory, read_request, request_id,
     request_pending,
 };
+use scarlett_runtime::sandbox::compiler_image::make_removable;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::watch;
 
@@ -23,7 +24,6 @@ use super::{
 const POLL: Duration = Duration::from_secs(1);
 /// Requests kept waiting. Later arrivals are refused instead of piling up.
 const MAX_QUEUED: usize = 64;
-const MAX_SCANNED: usize = 4096;
 /// Answers outlive the longest server wait, then count as uncollected.
 const LEFTOVER_AGE: Duration = Duration::from_secs(3600);
 const JOB_PREFIX: &str = "verify-";
@@ -160,35 +160,34 @@ impl Verifier {
         })
     }
 
+    /// Clears what an earlier process left behind. A job that cannot be cleared
+    /// costs disk space, not service.
     async fn remove_old_jobs(&self) -> io::Result<()> {
         for entry in fs::read_dir(&self.scratch)? {
             let entry = entry?;
-            if !entry.file_name().to_string_lossy().starts_with(JOB_PREFIX)
-                || !entry.file_type()?.is_dir()
-            {
+            if !entry.file_name().to_string_lossy().starts_with(JOB_PREFIX) {
                 continue;
             }
             // Sandbox processes of a killed verifier may still be exiting and
             // writing here, which makes the first removal fail.
-            let mut attempts = 0;
-            while let Err(error) = fs::remove_dir_all(entry.path()) {
-                attempts += 1;
-                if error.kind() == io::ErrorKind::NotFound {
-                    break;
+            for _ in 0..25 {
+                match discard(&entry.path()) {
+                    Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                    }
+                    _ => break,
                 }
-                if attempts == 50 {
-                    return Err(error);
-                }
-                tokio::time::sleep(Duration::from_millis(200)).await;
             }
+            report_leftover(&entry.path());
         }
         Ok(())
     }
 
     /// Returns the oldest request, after clearing unusable or excess files.
     fn next_request(&self) -> Result<Option<String>> {
-        let mut queue: Vec<(SystemTime, OsString)> = Vec::new();
-        for entry in fs::read_dir(&self.requests)?.take(MAX_SCANNED) {
+        // Holds the oldest requests; the newest of them is on top.
+        let mut queue: BinaryHeap<(SystemTime, String)> = BinaryHeap::new();
+        for entry in fs::read_dir(&self.requests)? {
             let entry = entry?;
             let name = entry.file_name();
             let text = name.to_string_lossy();
@@ -196,40 +195,38 @@ impl Verifier {
             let Ok(metadata) = entry.metadata() else {
                 continue;
             };
-            let modified = metadata.modified()?;
             if metadata.is_dir() {
                 continue;
             }
+            let modified = metadata.modified()?;
             if is_leftover_name(&text) {
                 if modified.elapsed().is_ok_and(|age| age > LEFTOVER_AGE) {
                     remove(&entry.path())?;
                 }
-            } else if is_request_name(&text) {
-                queue.push((modified, name));
+                continue;
+            }
+            if !is_request_name(&text) {
+                continue;
+            }
+            let Some(id) = request_id(&text) else {
+                eprintln!("Removed a request with an invalid name");
+                remove(&entry.path())?;
+                continue;
+            };
+            queue.push((modified, id.to_owned()));
+            if queue.len() > MAX_QUEUED
+                && let Some((_, newest)) = queue.pop()
+            {
+                self.answer(
+                    &newest,
+                    Err(Refusal {
+                        code: RejectionCode::VerificationFailed,
+                        detail: "the verification queue is full",
+                    }),
+                )?;
             }
         }
-        queue.sort();
-        let mut ids = Vec::new();
-        for (_, name) in queue {
-            let text = name.to_string_lossy();
-            match request_id(&text) {
-                Some(id) => ids.push(id.to_owned()),
-                None => {
-                    eprintln!("Removed a request with an invalid name");
-                    remove(&self.requests.join(&name))?;
-                }
-            }
-        }
-        for id in ids.iter().skip(MAX_QUEUED) {
-            self.answer(
-                id,
-                Err(Refusal {
-                    code: RejectionCode::VerificationFailed,
-                    detail: "the verification queue is full",
-                }),
-            )?;
-        }
-        Ok(ids.into_iter().next())
+        Ok(queue.into_iter().min().map(|(_, id)| id))
     }
 
     fn answer(&self, id: &str, result: Result<(), Refusal>) -> Result<()> {
@@ -370,12 +367,15 @@ impl Verifier {
         patch: Vec<u8>,
         cancel: watch::Receiver<bool>,
     ) -> Result<()> {
-        let job = tempfile::Builder::new()
-            .prefix(JOB_PREFIX)
-            .tempdir_in(&self.scratch)?;
-        let checkout = job.path().join("source");
-        let work = job.path().join("work");
-        let cache = job.path().join("evidence");
+        let job = Job(
+            tempfile::Builder::new()
+                .prefix(JOB_PREFIX)
+                .tempdir_in(&self.scratch)?
+                .keep(),
+        );
+        let checkout = job.0.join("source");
+        let work = job.0.join("work");
+        let cache = job.0.join("evidence");
         fs::create_dir(&work)?;
         clone_base(approved.repository.mirror_path(), &checkout, &request.base)?;
         // An older receipt for the same tree belongs to another lease.
@@ -426,6 +426,28 @@ fn clone_base(mirror: &Path, checkout: &Path, base: &str) -> Result<()> {
     )?;
     run_git(checkout, &["checkout", "--detach", base])?;
     Ok(())
+}
+
+/// Scratch space of one request. Tests may leave directories in it that even
+/// their owner cannot delete without changing the mode first.
+struct Job(PathBuf);
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        let _ = discard(&self.0);
+        report_leftover(&self.0);
+    }
+}
+
+fn discard(path: &Path) -> io::Result<()> {
+    make_removable(path);
+    fs::remove_dir_all(path)
+}
+
+fn report_leftover(path: &Path) {
+    if fs::symlink_metadata(path).is_ok() {
+        eprintln!("Could not remove {}; delete it by hand", path.display());
+    }
 }
 
 fn remove(path: &Path) -> io::Result<()> {
