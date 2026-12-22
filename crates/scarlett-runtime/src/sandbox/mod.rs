@@ -1,10 +1,13 @@
 pub mod bwrap;
 pub mod compiler_image;
+pub mod limits;
 pub mod paths;
 pub mod supervisor;
 
 use std::path::PathBuf;
 use std::time::Duration;
+
+pub use limits::ResourceLimits;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AllowedRoots {
@@ -47,6 +50,7 @@ pub struct JobSpec {
     pub output_limit_bytes: usize,
     pub staging_limit_bytes: u64,
     pub cpu_seconds: Option<u64>,
+    pub resources: ResourceLimits,
 }
 
 pub const DEFAULT_STAGING_LIMIT_BYTES: u64 = 2_147_483_648;
@@ -58,6 +62,8 @@ pub enum JobStatus {
     TimedOut,
     Cancelled,
     OutputLimit,
+    /// The job reached its process and thread cap and was killed.
+    ResourceLimit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +92,12 @@ pub enum SandboxError {
     Staging { message: String },
     #[error("sandbox isolation check failed: {message}")]
     Isolation { message: String },
+    #[error("{name} must be a whole number from {min} to {max}")]
+    InvalidLimit {
+        name: &'static str,
+        min: u64,
+        max: u64,
+    },
 }
 
 pub const STAT: &str = "/usr/bin/stat";

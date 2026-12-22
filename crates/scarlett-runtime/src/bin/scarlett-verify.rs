@@ -19,8 +19,8 @@ use scarlett_runtime::artifacts::{
     rejection::{RejectionCode, RejectionHistory, VerificationRejection},
 };
 use scarlett_runtime::sandbox::{
-    AllowedRoots, DEFAULT_STAGING_LIMIT_BYTES, JobRequest, JobSpec, JobStatus, Toolchain,
-    supervisor,
+    AllowedRoots, DEFAULT_STAGING_LIMIT_BYTES, JobRequest, JobSpec, JobStatus, ResourceLimits,
+    Toolchain, supervisor,
 };
 use serde_json::json;
 
@@ -642,6 +642,7 @@ async fn main() -> Result<()> {
             output_limit_bytes: 1_048_576,
             staging_limit_bytes: DEFAULT_STAGING_LIMIT_BYTES,
             cpu_seconds: Some(300),
+            resources: ResourceLimits::from_environment()?,
         },
         rx,
     )
