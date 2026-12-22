@@ -443,6 +443,8 @@ fn CardDetails(
         }
     });
     let submitting = matches!(status(), MoveStatus::Sending | MoveStatus::Waiting(_));
+    let navigator = use_navigator();
+    let destination = board_route(&project_id, &board_id, None);
     rsx! {
         article { class: "card-detail", "data-testid": "card-detail",
             Link { to: board_route(&project_id, &board_id, None), "Back to board" }
@@ -451,7 +453,11 @@ fn CardDetails(
             if let Some(description) = &card.read().description { p { class: "description", "{description}" } }
             CardMetadataEditor {
                 project_id: project_id.clone(), work_item_id: card.read().id.clone(),
-                refresh: card_refresh, on_saved: move |_| on_refresh.call(()), on_item: move |_| {}
+                refresh: card_refresh, on_saved: move |_| on_refresh.call(()), on_item: move |_| {},
+                on_deleted: move |_| {
+                    on_refresh.call(());
+                    navigator.replace(destination.clone());
+                },
             }
             if card.read().stages.len() != 1 {
                 p { class: "muted", "Moving a work item requires a single active stage." }

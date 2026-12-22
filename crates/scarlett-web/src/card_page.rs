@@ -4,6 +4,7 @@ use crate::card_metadata::{CardMetadataEditor, Item};
 
 #[component]
 pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
+    let navigator = use_navigator();
     let mut card_refresh = use_signal(|| 0_u64);
     let mut header = use_signal(|| None::<Item>);
     let heading = header
@@ -29,6 +30,7 @@ pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
                     card_refresh.set(card_refresh() + 1);
                 },
                 on_item: move |item| header.set(Some(item)),
+                on_deleted: move |_| { navigator.replace("/"); },
             }
         }
     }

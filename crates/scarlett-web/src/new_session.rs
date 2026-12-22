@@ -1,6 +1,112 @@
+use std::fmt::{self, Display};
+
 use dioxus::prelude::*;
+use gloo_net::http::Request;
+use serde::Deserialize;
 
 use crate::{ErrorNotice, FactoryShell, Redirect, Route, api, settings};
+
+#[derive(Deserialize)]
+struct WorkItemsResponse {
+    #[serde(rename = "workItems")]
+    work_items: Vec<WorkItemIdentity>,
+}
+
+#[derive(Deserialize)]
+struct WorkItemIdentity {
+    id: String,
+    #[serde(rename = "workItemId")]
+    work_item_id: Option<String>,
+}
+
+impl WorkItemsResponse {
+    fn work_item_id_for_card(&self, card_id: &str) -> Option<String> {
+        self.work_items
+            .iter()
+            .find(|item| item.id == card_id)
+            .and_then(|item| item.work_item_id.clone())
+    }
+}
+
+#[derive(Debug)]
+enum StartError {
+    Account(String),
+    Api(api::ApiError),
+}
+
+impl Display for StartError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Account(message) => formatter.write_str(message),
+            Self::Api(error) => Display::fmt(error, formatter),
+        }
+    }
+}
+
+impl StartError {
+    fn requires_repository_link(&self) -> bool {
+        matches!(
+            self,
+            Self::Api(api::ApiError::Http {
+                status: 404,
+                message: Some(message),
+            }) if message == "Factory project has no source-control repository"
+        )
+    }
+}
+
+async fn resolve_work_item_id(project_id: &str, card_id: &str) -> Result<String, StartError> {
+    let path = format!("{}/{}/work-items", api::PROJECTS, api::encode(project_id));
+    let response = Request::get(&path)
+        .query([("workItemId", card_id)])
+        .header("accept", "application/json")
+        .send()
+        .await
+        .map_err(|error| StartError::Api(api::ApiError::from(error)))?;
+    let response: WorkItemsResponse = api::decode(response).await.map_err(StartError::Api)?;
+    response
+        .work_item_id_for_card(card_id)
+        .ok_or_else(|| {
+            StartError::Api(api::ApiError::Http {
+                status: 404,
+                message: Some("Work item not found".to_owned()),
+            })
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{StartError, WorkItemsResponse};
+    use crate::api;
+
+    #[test]
+    fn card_identity_resolves_to_the_underlying_work_item_id() {
+        let response: WorkItemsResponse = serde_json::from_value(serde_json::json!({
+            "workItems": [{"id": "board-card", "workItemId": "work-item"}]
+        }))
+        .expect("valid card projection");
+        assert_eq!(
+            response.work_item_id_for_card("board-card").as_deref(),
+            Some("work-item")
+        );
+        assert_eq!(response.work_item_id_for_card("other-card"), None);
+    }
+
+    #[test]
+    fn only_the_missing_repository_404_is_given_repository_guidance() {
+        let missing_repository = StartError::Api(api::ApiError::Http {
+            status: 404,
+            message: Some("Factory project has no source-control repository".to_owned()),
+        });
+        let missing_session = StartError::Api(api::ApiError::Http {
+            status: 404,
+            message: Some("Session not found".to_owned()),
+        });
+
+        assert!(missing_repository.requires_repository_link());
+        assert!(!missing_session.requires_repository_link());
+    }
+}
 
 fn draft_id() -> String {
     format!(
@@ -26,16 +132,22 @@ fn DraftSession(
     let request_card = work_item_id.clone();
     let mut created = use_resource(use_reactive!(
         |(request_project, draft_session_id, request_card)| async move {
-            let resource = settings::draft_resource_id().await?;
+            let resource = settings::draft_resource_id()
+                .await
+                .map_err(StartError::Account)?;
+            let request_item = match request_card {
+                Some(card_id) => Some(resolve_work_item_id(&request_project, &card_id).await?),
+                None => None,
+            };
             api::create_session(
                 &draft_session_id,
                 &draft_session_id,
                 resource.as_deref(),
                 Some(&request_project),
-                request_card.as_deref(),
+                request_item.as_deref(),
             )
             .await
-            .map_err(|error| error.to_string())
+            .map_err(StartError::Api)
         }
     ));
 
@@ -49,6 +161,15 @@ fn DraftSession(
         },
         Some(Err(err)) => rsx! {
             ErrorNotice { message: err.to_string() }
+            if err.requires_repository_link() {
+                p {
+                    "Link a source-control repository before starting a Factory session; a working directory alone is not enough. "
+                    Link {
+                        to: Route::Settings { project_id: project_id.clone(), section: "repositories".to_owned() },
+                        "Open repository settings"
+                    }
+                }
+            }
             button {
                 r#type: "button",
                 "data-testid": "retry-session-start",
