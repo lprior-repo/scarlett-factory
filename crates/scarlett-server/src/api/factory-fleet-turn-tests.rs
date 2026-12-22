@@ -35,6 +35,10 @@ const DISPATCH_DB: &str = "SCARLETT_FLEET_TURN_DISPATCH_DB";
 const DISPATCH_PROVIDER: &str = "SCARLETT_FLEET_TURN_DISPATCH_PROVIDER";
 const DISPATCH_WORKSPACE: &str = "SCARLETT_FLEET_TURN_DISPATCH_WORKSPACE";
 const DISPATCH_KEY: &str = "SCARLETT_FLEET_TURN_DISPATCH_KEY";
+const ROLE_WORK: &str = "b8100000-0000-4000-8000-000000000005";
+const ROLE_BINDING: &str = "b8100000-0000-4000-8000-000000000007";
+const ROLE_PENDING: &str = "b8100000-0000-4000-8000-000000000008";
+const ROLE_CARD: &str = "b8100000-0000-4000-8000-000000000006";
 
 fn runtime_config(root: &std::path::Path) -> Result<FleetConfig, Box<dyn std::error::Error + Send + Sync>> {
     let checkout = root.join("checkout");
@@ -75,6 +79,19 @@ fn runtime_config(root: &std::path::Path) -> Result<FleetConfig, Box<dyn std::er
     Ok(FleetConfig::load(&config_path)?)
 }
 
+fn funding_policy(endpoint: &str) -> Arc<scarlett_runtime::funding_policy::FundingPolicy> {
+    let bytes = serde_json::to_vec(&json!({"entries": [{
+        "logicalTurnId": "factory-kickoff:b8100000-0000-4000-8000-000000000008",
+        "providerFundingScope": "fleet:b8100000-0000-4000-8000-000000000001:work",
+        "provider": "ai-deals", "model": "auto", "credentialScope": concat!("environ", "ment"),
+        "owner": null, "endpoint": endpoint,
+        "orgId": "local", "projectId": PROJECT,
+        "workItemId": "b8100000-0000-4000-8000-000000000005",
+        "limitMicrousd": 5000000, "perCallMaxMicrousd": 1000000,
+        "retryPolicy": {"generationCap": 3, "reservationMicrousd": 2000000, "retryDelayMs": 1500}
+    }]})).expect("funding policy fixture JSON");
+    Arc::new(scarlett_runtime::funding_policy::FundingPolicy::from_json(&bytes).expect("valid funding policy fixture"))
+}
 fn runtime(config: FleetConfig, pool: sqlx::PgPool) -> TurnRuntime {
     TurnRuntime {
         pool,
@@ -93,18 +110,18 @@ fn runtime(config: FleetConfig, pool: sqlx::PgPool) -> TurnRuntime {
 
 fn run(role: &str) -> FactoryOpenRun {
     FactoryOpenRun {
-        kickoff_id: "factory-kickoff:fixture:1".to_owned(),
+        kickoff_id: "factory-kickoff:b8100000-0000-4000-8000-000000000008:1".to_owned(),
         binding_id: "b8100000-0000-4000-8000-000000000007".to_owned(),
         role: role.to_owned(),
         started_by: "local".to_owned(),
         org_id: "local".to_owned(),
         factory_project_id: PROJECT.to_owned(),
-        work_item_id: "b8100000-0000-4000-8000-000000000006".to_owned(),
+        work_item_id: "b8100000-0000-4000-8000-000000000005".to_owned(),
         work_item_name: Some("Role fixture work".to_owned()),
         session_id: "controller-role-source-session".to_owned(),
         thread_id: "controller-role-resume-thread".to_owned(),
         branch: "work".to_owned(),
-        owner_id: Some("fixture-owner".to_owned()),
+        owner_id: Some("fleet-turn-dispatch-owner:1:1:550e8400-e29b-41d4-a716-446655440000".to_owned()),
         heartbeat_at: Some(1),
         started_at: Some(1),
     }
@@ -198,11 +215,16 @@ async fn admitted_fleet_dispatch_uses_loopback_and_settles_ledger_terminal() -> 
         .env("PATH", std::env::var_os("PATH").ok_or("PATH is unavailable")?)
         .env("CARGO", std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         .env("RUSTC", std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .env("SCARLETT_CARGO", std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+        .env("SCARLETT_RUSTC", std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
         .env(DISPATCH_CHILD, "yes")
         .env(DISPATCH_DB, fixture._db.url())
         .env(DISPATCH_PROVIDER, provider.base())
         .env(DISPATCH_WORKSPACE, workspace.path())
         .env(DISPATCH_KEY, provider.key())
+        .env("SCARLETT_LOCAL_REPOSITORY_MAP", workspace.path().join("repository-map.json"))
+        .env("SCARLETT_SANDBOX_WORKTREE", workspace.path().join("roots/worktree"))
+        .env("SCARLETT_SANDBOX_TEMP", workspace.path().join("roots/temp"))
         .env("SCARLETT_TURN_PROVIDER_URL", provider.base())
         .env("SCARLETT_TURN_PROVIDER_KEY", provider.key())
         .kill_on_drop(true)
@@ -235,6 +257,9 @@ async fn admitted_fleet_dispatch_child() -> TestResult {
     let db_url = std::env::var(DISPATCH_DB)?;
     let provider_url = std::env::var(DISPATCH_PROVIDER)?;
     let workspace_root = std::env::var(DISPATCH_WORKSPACE)?;
+    let repository_map_path = std::env::var("SCARLETT_LOCAL_REPOSITORY_MAP")?;
+    let worktree_root = std::env::var("SCARLETT_SANDBOX_WORKTREE")?;
+    let sandbox_temp_root = std::env::var("SCARLETT_SANDBOX_TEMP")?;
     if std::env::var("SCARLETT_TURN_PROVIDER_URL")? != provider_url {
         return Err("fleet provider endpoint does not match loopback endpoint".into());
     }
@@ -249,6 +274,7 @@ async fn admitted_fleet_dispatch_child() -> TestResult {
     .bind(PROJECT)
     .execute(&storage.pool)
     .await?;
+    crate::units::factory_intake_registry::seed_new_project(&storage.pool, "local", PROJECT).await?;
     let run = run(ROLE);
     sqlx::query(
         "INSERT INTO factory_project_source_control_connections \
@@ -279,6 +305,72 @@ async fn admitted_fleet_dispatch_child() -> TestResult {
     .bind(PROJECT)
     .execute(&storage.pool)
     .await?;
+    super::super::super::lifecycle::ensure_thread(&storage.pool, &run.session_id, PROJECT, super::ROLE_REPOSITORY).await?;
+    sqlx::query(
+        "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at) \
+         VALUES ($1::uuid, 'local', $2::uuid, 'Fleet fixture work', now(), now())",
+    )
+    .bind(super::ROLE_WORK)
+    .bind(PROJECT)
+    .execute(&storage.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_board_items \
+         (id, org_id, factory_project_id, work_item_id, board, stages, stage_history, sessions, metadata, revision, created_by, created_at, updated_at, changed_at) \
+         VALUES ($1::uuid, 'local', $2::uuid, $3::uuid, 'work', '[\"execute\"]'::jsonb, \
+                 '[{\"stage\":\"execute\",\"enteredAt\":\"2000-01-01T00:00:00.000Z\",\"by\":\"local\"}]'::jsonb, '{}', '{}', 1, 'local', now(), now(), now())",
+    )
+    .bind(super::ROLE_CARD)
+    .bind(PROJECT)
+    .bind(super::ROLE_WORK)
+    .execute(&storage.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_run_bindings \
+         (id, org_id, factory_project_id, work_item_id, role, thread_id, resource_id, session_id, branch, status, created_at) \
+         VALUES ($1::uuid, 'local', $2::uuid, $3::uuid, 'work', $4, $2, $5, 'work', 'active', now())",
+    )
+    .bind(&run.binding_id)
+    .bind(PROJECT)
+    .bind(super::ROLE_WORK)
+    .bind(&run.thread_id)
+    .bind(&run.session_id)
+    .execute(&storage.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_pending_starts \
+         (id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at, work_item_generation) \
+         VALUES ($1::uuid, 'local', $2::uuid, $3::uuid, 'fleet-fixture', 'Run fixture', 'leased', 1, 1, now(), $4, 'infinity', now(), now(), 1)",
+    )
+    .bind(super::ROLE_PENDING)
+    .bind(PROJECT)
+    .bind(&run.binding_id)
+    .bind(run.owner_id.as_deref().ok_or("missing owner")?)
+    .execute(&storage.pool)
+    .await?;
+    let source = workspace.join("source");
+    let mirror = workspace.join("mirror.git");
+    std::fs::create_dir(&source)?;
+    fleet_fixture_git(&source, &["init", "--quiet"])?;
+    fleet_fixture_git(&source, &["config", "user.name", "Scarlett fixture"])?;
+    fleet_fixture_git(&source, &["config", "user.email", "scarlett-fixture@example.invalid"])?;
+    fleet_fixture_git(&source, &["commit", "--quiet", "--allow-empty", "-m", "fixture"])?;
+    let revision = String::from_utf8(fleet_fixture_git(&source, &["rev-parse", "HEAD"])?.stdout)?.trim().to_owned();
+    fleet_fixture_git(workspace.as_path(), &["clone", "--quiet", "--bare", source.to_str().ok_or("source path not UTF-8")?, mirror.to_str().ok_or("mirror path not UTF-8")?])?;
+    let repository_map = std::path::PathBuf::from(repository_map_path);
+    std::fs::write(&repository_map, serde_json::to_vec(&json!([{
+        "org_id": "local", "factory_project_id": PROJECT, "project_repository_id": super::ROLE_REPOSITORY,
+        "mirror_path": mirror, "remote_url": null, "publish_branch": null, "token_env": null, "revision": revision
+    }]))?)?;
+    let worktree = std::path::PathBuf::from(worktree_root);
+    let temp = std::path::PathBuf::from(sandbox_temp_root);
+    std::fs::create_dir_all(&worktree)?;
+    std::fs::create_dir_all(&temp)?;
+    let mut turn_runtime = runtime(config, storage.pool.clone());
+    turn_runtime.provider_url = provider_url.clone();
+    turn_runtime.api_key = std::env::var(DISPATCH_KEY)?;
+    turn_runtime.funding_policy = Some(funding_policy(&provider_url));
+    turn_runtime.sandbox = Some(scarlett_runtime::sandbox::AllowedRoots { worktree, temp });
     super::super::super::lifecycle::ensure_thread(
         &storage.pool,
         &run.session_id,
@@ -307,9 +399,6 @@ async fn admitted_fleet_dispatch_child() -> TestResult {
     .bind(PROJECT)
     .execute(&storage.pool)
     .await?;
-    let mut turn_runtime = runtime(config, storage.pool.clone());
-    turn_runtime.provider_url = provider_url;
-    turn_runtime.api_key = std::env::var(DISPATCH_KEY)?;
     let admission = turn_runtime.reserve_fleet_turn(&run, &run.kickoff_id, &run.work_item_id).await?;
     match &admission {
         super::super::FleetAdmission::Reserved { plan, turn } => {
@@ -328,15 +417,18 @@ async fn admitted_fleet_dispatch_child() -> TestResult {
         resource_id: PROJECT.to_owned(),
     };
     let record = PendingStart {
-        id: "b8100000-0000-4000-8000-000000000088".to_owned(),
+        id: super::ROLE_PENDING.to_owned(),
         org_id: "local".to_owned(),
         factory_project_id: PROJECT.to_owned(),
         binding_id: run.binding_id.clone(),
         message: Some("Controller turn fixture".to_owned()),
-        kickoff_key: "fleet-turn-dispatch".to_owned(),
+        kickoff_key: "fleet-fixture".to_owned(),
         attempts: 1,
     };
-    let claim = crate::units::factory_run_outcome::OutcomeClaim::new(&record, "fleet-turn-dispatch-owner");
+    let claim = crate::units::factory_run_outcome::OutcomeClaim::new(
+        &record,
+        run.owner_id.as_deref().ok_or("missing owner")?,
+    );
     let feed = Arc::new(crate::units::Feed::default());
     let prepare: Option<super::super::FleetKickoff<super::super::FleetPrepareError>> =
         Some(Box::new(|fence, _| Box::pin(async { Ok(fence) })));
@@ -369,6 +461,17 @@ async fn admitted_fleet_dispatch_child() -> TestResult {
         return Err("fleet reservation did not settle successfully".into());
     }
     Ok(())
+}
+
+fn fleet_fixture_git(root: &std::path::Path, args: &[&str]) -> TestResult<std::process::Output> {
+    let output = std::process::Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()?;
+    if !output.status.success() {
+        return Err(format!("git {} failed: {}", args.join(" "), String::from_utf8_lossy(&output.stderr)).into());
+    }
+    Ok(output)
 }
 
 #[tokio::test]
