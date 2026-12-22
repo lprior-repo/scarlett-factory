@@ -930,6 +930,9 @@ async fn an_ordinary_owner_restores_a_database_with_pgvector() -> TestResult {
     source.close().await?;
 
     let directory = tempfile::tempdir()?;
+    // The backup script refuses a directory other users can read; tempfile
+    // hands out one that inherits the process umask.
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
     let backup = on("source").run("backup-native.sh", &[directory.path().as_os_str()])?;
     assert!(backup.status.success(), "{}", output_text(&backup));
     let dump = std::fs::read_dir(directory.path())?

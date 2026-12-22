@@ -172,10 +172,16 @@ impl Verifier {
                 continue;
             }
             // Sandbox processes of a killed verifier may still be exiting and
-            // writing here, which makes the first removal fail.
-            for _ in 0..25 {
+            // writing here, which makes the first removal fail. A loaded host
+            // can keep them exiting far longer than a fixed count of tries,
+            // so keep retrying against a deadline instead.
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+            loop {
                 match discard(&entry.path()) {
                     Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {
+                        if tokio::time::Instant::now() >= deadline {
+                            break;
+                        }
                         tokio::time::sleep(Duration::from_millis(200)).await;
                     }
                     _ => break,

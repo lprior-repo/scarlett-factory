@@ -555,14 +555,16 @@ fn forged_requests_are_rejected_without_a_receipt_and_do_not_stop_the_loop() -> 
             VerificationAnswer::Rejected { code, .. } => assert_eq!(code, *expected),
             VerificationAnswer::Issued => return Err(format!("{expected:?} was approved").into()),
         }
-        assert!(!request_pending(&requests, &request.request_id));
+        // The answer is published before the request file is retired; wait for
+        // the retirement instead of racing it on a loaded host.
+        wait_retired(&requests, &request.request_id)?;
     }
     for id in [&malformed, &linked] {
         assert!(matches!(
             read_answer(&requests, id)?,
             Some(VerificationAnswer::Rejected { code: RejectionCode::InvalidManifest, .. })
         ));
-        assert!(!request_pending(&requests, id));
+        wait_retired(&requests, id)?;
     }
     assert!(!requests.join("not-an-id.request.json").exists());
     assert!(lab.file("keys/verifier.pk8").is_file());
@@ -594,7 +596,23 @@ fn a_killed_verifier_repeats_the_unfinished_request() -> TestResult {
     let _serve = lab.serve()?;
     assert_eq!(lab.answer(&request)?, VerificationAnswer::Issued);
     assert_eq!(lab.receipts()?, 2);
-    assert_eq!(fs::read_dir(lab.file("scratch"))?.count(), 0);
+    // The killed run's job directory is cleared at startup; wait it out.
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while fs::read_dir(lab.file("scratch"))?.count() != 0 {
+        assert!(Instant::now() < deadline, "scratch was never cleared");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+fn wait_retired(root: &Path, id: &str) -> TestResult {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while request_pending(root, id) {
+        if Instant::now() > deadline {
+            return Err(format!("request {id} was never retired").into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     Ok(())
 }
 
