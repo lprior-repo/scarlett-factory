@@ -32,7 +32,20 @@ async fn seed(pool: &PgPool, count: i32) -> Result<(), TestError> {
 }
 
 async fn listing(pool: &PgPool) -> Result<Value, TestError> {
-    let response = collection(pool, &HeaderMap::new()).await;
+    listing_response(collection(pool, None, &HeaderMap::new()).await).await
+}
+
+async fn listing_query(pool: &PgPool, query: &str) -> Result<Value, TestError> {
+    listing_response(collection(pool, Some(query), &HeaderMap::new()).await).await
+}
+
+async fn bad_listing_query(pool: &PgPool, query: &str) -> Result<(), TestError> {
+    let response = collection(pool, Some(query), &HeaderMap::new()).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{query}");
+    Ok(())
+}
+
+async fn listing_response(response: axum::response::Response) -> Result<Value, TestError> {
     assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), 1_048_576).await?;
     Ok(serde_json::from_slice(&body)?)
@@ -65,5 +78,27 @@ async fn stored_agent_list_is_bounded_ordered_and_counts_only_eligible_agents() 
     assert_eq!(over_page["agents"][0]["id"], "stored-list-101");
     assert_eq!(over_page["agents"][99]["id"], "stored-list-002");
     assert_eq!(over_page["hasMore"], true);
+
+    let first_page = listing_query(&pool, "page=0&perPage=2").await?;
+    assert_eq!(first_page["total"], 101);
+    assert_eq!(first_page["page"], 0);
+    assert_eq!(first_page["perPage"], 2);
+    assert_eq!(first_page["hasMore"], true);
+    assert_eq!(first_page["agents"].as_array().map(Vec::len), Some(2));
+    assert_eq!(first_page["agents"][0]["id"], "stored-list-101");
+    assert_eq!(first_page["agents"][1]["id"], "stored-list-100");
+
+    let second_page = listing_query(&pool, "page=1&perPage=2").await?;
+    assert_eq!(second_page["total"], 101);
+    assert_eq!(second_page["page"], 1);
+    assert_eq!(second_page["perPage"], 2);
+    assert_eq!(second_page["hasMore"], true);
+    assert_eq!(second_page["agents"].as_array().map(Vec::len), Some(2));
+    assert_eq!(second_page["agents"][0]["id"], "stored-list-099");
+    assert_eq!(second_page["agents"][1]["id"], "stored-list-098");
+
+    for query in ["page=not-int", "perPage=0", "page=-1"] {
+        bad_listing_query(&pool, query).await?;
+    }
     Ok(())
 }

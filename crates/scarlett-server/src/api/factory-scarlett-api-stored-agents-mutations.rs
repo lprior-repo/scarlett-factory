@@ -60,6 +60,8 @@ enum WriteError {
     ActiveVersion,
     #[error("agent already exists")]
     DuplicateAgent,
+    #[error("stored version configuration is invalid")]
+    InvalidSnapshot,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
@@ -101,6 +103,10 @@ impl Target {
             WriteError::DuplicateAgent => (
                 StatusCode::CONFLICT,
                 format!("Agent with id {id} already exists"),
+            ),
+            WriteError::InvalidSnapshot => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Stored version configuration is invalid".into(),
             ),
             WriteError::Database(_) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -247,6 +253,12 @@ impl<'a> AgentWrite<'a> {
         .fetch_optional(&mut *self.tx)
         .await?;
         let (number, config, latest) = self.version_result(version_id, source).await?;
+        let valid_config = config
+            .as_object()
+            .is_some_and(|config| super::snapshot_config_issues(config).is_empty());
+        if !valid_config {
+            return Err(WriteError::InvalidSnapshot);
+        }
         let changed = super::SNAPSHOT_CONFIG_FIELDS
             .iter()
             .filter(|field| latest.get(**field) != config.get(**field))
@@ -306,6 +318,13 @@ pub(super) async fn create_from_body(pool: &PgPool, body: &Value, headers: &Head
     let Some(name) = body.get("name").and_then(Value::as_str) else {
         return super::invalid_body(headers);
     };
+    let Some(object) = body.as_object() else {
+        return super::invalid_body(headers);
+    };
+    let issues = super::snapshot_config_issues(object);
+    if !issues.is_empty() {
+        return super::invalid_issues(issues, headers);
+    }
     let id = body.get("id").and_then(Value::as_str).map_or_else(
         || {
             name.to_lowercase()
