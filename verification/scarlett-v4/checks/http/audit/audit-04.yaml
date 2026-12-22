@@ -1,0 +1,143 @@
+- id: delete_api_v1_responses_responseId
+  verdict: agree
+  field_issues: []
+  note: "Delete removes the legacy_messages row and the lineage rows cascade from it (responses_lineage.sql:2,16-17); when the caller cannot see the agent the transaction returns None before commit and is rolled back (storage.rs:291-293)."
+
+- id: get_api_agent_builder
+  verdict: agree
+  field_issues: []
+  note: "Returns a static JSON document embedded with include_str (factory-legacy-api-builder.rs:429-432) with no storage access; the 'list' kind is acceptable for a static catalogue."
+
+- id: put_web_config_providers_provider_key
+  verdict: disagree
+  field_issues:
+  - field: idempotency
+    claimed: "idempotent"
+    actual: "natural_key: store() runs an UPDATE keyed by (org, provider, user scope) and falls back to an INSERT when no row matched, so the endpoint is an upsert keyed by provider and scope."
+    evidence: "crates/scarlett-server/src/api/factory-web-provider-key.rs:221-236"
+  note: "The UPDATE and INSERT run as separate statements with no transaction in this file, so two concurrent first PUTs could both insert; I did not check the table schema for a unique index."
+
+- id: post_web_factory_projects_id_boards
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "[store_create, audit_write]"
+    actual: "store_create plus store_update: insert_custom_board calls bump_definition_version (factory-intake-registry.rs:396); the review-key path also runs release_review_rows and replace_locked_board (factory-board-create.rs:308-314). audit_write is best-effort, and a failed record is only logged."
+    evidence: "crates/scarlett-server/src/api/factory-board-create.rs:203-205"
+  note: "The postcondition 'Board creation is audited' holds only when the audit write succeeds."
+
+- id: patch_api_stored_prompt_blocks_storedPromptBlockId
+  verdict: disagree
+  field_issues:
+  - field: postconditions
+    claimed: "A version is appended when a config field changes"
+    actual: "A version is appended whenever any config field is absent from the PATCH body or differs from the latest version, because the comparison uses body.get(field) and a missing field is None. A metadata-only PATCH therefore appends a version even though config is unchanged."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:711-718"
+  - field: idempotency
+    claimed: "idempotent"
+    actual: "Repeating a full PATCH with identical config appends no version, but repeating a partial PATCH appends a new version each time, so the version history is not stable under repeats."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:757-767"
+  note: "Metadata and authorId are updated in place with updatedAt refreshed (factory-legacy-api-stored-resources.rs:732-735)."
+
+- id: get_web_linear_status
+  verdict: agree
+  field_issues: []
+  note: "The handler returns the static disabled body only when platform keys are unset or the path is channel-accounts (factory-router.rs:890-901); otherwise it returns native_route_unavailable. The body is in crates/scarlett-core/src/domain/disabled_integrations.rs:5-7. The public gate is taken as given."
+
+- id: delete_api_datasets_datasetId_items_itemId
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "[store_delete, store_update]"
+    actual: "store_update plus store_create. The item is not deleted: record_deletions bumps the dataset version, closes the live row by setting validTo, and inserts a tombstone row with isDeleted=true, then inserts a version row."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:781-796"
+  note: "The version-row insert is at factory-legacy-api-datasets.rs:809-811; the claimed postconditions (tombstone at a new version, history kept) are correct."
+
+- id: post_api_datasets_datasetId_experiments_experimentId_finalize
+  verdict: disagree
+  field_issues:
+  - field: preconditions
+    claimed: "Experiment is not completed or failed"
+    actual: "This is not enforced. The UPDATE carries status NOT IN ('completed','failed'), so an already completed or failed experiment is left unchanged and the handler still returns the experiment with 200."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:1170"
+  note: "The managed-experiment check (lines 1165-1169) is enforced with a 409. The idempotent classification holds because a repeat call changes nothing."
+
+- id: post_api_editor_workflow_builder_stream
+  verdict: unsure
+  field_issues: []
+  note: "The handler rewrites the path to /api/agents/workflow-builder/stream and delegates to agent_generate::handle (factory-legacy-api-builder.rs:647-661). That path begins the run in an in-process registry (factory-legacy-api-agent-generate/queue.rs:103-120). I did not confirm that a durable workflow snapshot is written on this path, so the store_update effect and the snapshot postcondition are unverified. The request_id dedupe applies only when the client supplies runId; otherwise a random UUID is generated (factory-legacy-api-agent-generate.rs:168-175)."
+
+- id: delete_api_stored_agents_storedAgentId_favorite
+  verdict: agree
+  field_issues: []
+  note: "toggle_favorite deletes the legacy_favorites row and recounts favoriteCount; updatedAt changes only when a row was removed (factory-legacy-api-stored-extra.rs:73-91)."
+
+- id: delete_api_datasets_datasetId_items_itemId_purge
+  verdict: disagree
+  field_issues:
+  - field: postconditions
+    claimed: "Linked experiment results are scrubbed and pending scorer jobs removed"
+    actual: "discard deletes every matching scorer job regardless of status, and also deletes the legacy_scorers rows named by those jobs' scoreIds."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-datasets-targeted-scoring.rs:322-324"
+  note: "The purge is called at factory-legacy-api-datasets.rs:1021. Effects are correct as claimed. The purgedAt timestamp (line 1015) changes on every call, so 'idempotent' holds only loosely."
+
+- id: get_web_factory_projects_id_boards_boardKey_phases
+  verdict: agree
+  field_issues: []
+  note: "The handler reads board and card data through factory_board_phases::get, which only reads (crates/scarlett-server/src/api/factory-board-phases.rs:109-162) and is reached after the plain loopback check (factory-board-routes.rs:256)."
+
+- id: post_api_workflows_workflowId_start_async
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "[store_update, model_inference]"
+    actual: "store_update only. The processor path runs deterministic message-shape steps (processor_output), not a model call, and then writes the checkpoint."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-workflows-execution.rs:264-266 and factory-legacy-api-workflows.rs:411-424"
+  - field: preconditions
+    claimed: "Run id is new or refers to a pending run"
+    actual: "A run already in a final status (success, failed, canceled, tripwire, bailed, skipped) is not rejected. It falls through the match and is re-executed and re-checkpointed. Only non-final, non-pending states are refused with StartState."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-workflows-execution.rs:305-321"
+  note: "The checkpoint write is at lines 333-343. Because the processor run is awaited inline, the 'async' name does not match the synchronous response; the postcondition about the returned result is correct."
+
+- id: put_api_agent_controller_controllerId_sessions_sessionId_goal
+  verdict: agree
+  field_issues: []
+  note: "If no valid goal exists, update_goal returns None and the handler replies 200 with an empty object without an error (factory-controller-goal-view-glm-mutations.rs:269-272 and :102). The precondition therefore describes a silent no-op, not a rejection."
+
+- id: post_api_agents_agentId_send_message
+  verdict: agree
+  field_issues: []
+  note: "store_create happens only for Persist routing of a non-transient signal (signal_route.rs:113-122). Delivery to an active run and the queued run are in-process registry operations (queue.rs:103-120), so 'enqueue' is not durable. The effect list is correct but conditional."
+
+- id: get_api_tool_providers_providerId_tools_toolSlug_schema
+  verdict: agree
+  field_issues: []
+  note: "The generic path reads the configured registry file and returns the schema with no writes (factory-legacy-api-providers.rs:117-123, 535-660). For providerId composio with a composio route, the request goes to an external client read (factory-legacy-api-providers.rs:599-609), which 'effects: none' does not mention; I did not trace that client."
+
+- id: get_api_agents_agentId_suspended_runs
+  verdict: agree
+  field_issues: []
+  note: "read_suspended issues only a SELECT-style WITH query (factory-agent-reads.rs:257-268), and the handler performs no writes."
+
+- id: get_api_agents_agentId_skills_skillName
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "none"
+    actual: "On the stored-agent branch with skills, the handler calls store::ensure_tables, which runs CREATE TABLE IF NOT EXISTS DDL for several tables (including legacy_favorites and legacy_skill_blobs) on the first call per process."
+    evidence: "crates/scarlett-server/src/api/factory-agent-skill-read.rs:53-59 and crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17-37"
+  - field: mutates
+    claimed: "false"
+    actual: "true in the DDL sense: the first call can create tables. Row data is not changed, and later calls are no-ops because the DDL is guarded by a OnceCell readiness check."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17-32"
+  note: "The workspace registration read at factory-agent-skill-read.rs:81-84 was not traced."
+
+- id: get_api_agent_controller_controllerId_sessions_sessionId_om
+  verdict: agree
+  field_issues: []
+  note: "The chain (session resource lookup, authority check, and a SELECT on the thread:<thread> lookup key) performs reads only (factory-controller-om-read-glm.rs:392-414 and :423-432; check_authority in factory-session-model-policy.rs:132-151 has no write statements)."
+
+- id: patch_api_datasets_datasetId_experiments_experimentId
+  verdict: agree
+  field_issues: []
+  note: "A single COALESCE UPDATE runs after the managed-experiment check, which returns 409 (factory-legacy-api-datasets-experiments.rs:804-809 and :822-826). updatedAt is refreshed on every call even when the values do not change, which does not alter the 'idempotent' classification."

@@ -1,0 +1,567 @@
+format_version: "4.0"
+product: Scarlett Factory
+contract_baseline: 42db5275b5b7662dad856f82d5b56b9e70ce7832
+implementation_baseline: 42db5275b5b7662dad856f82d5b56b9e70ce7832
+implementation_tree: 528b663c9b083db09ad58cd988830f122a76389c
+assessed_on: "2026-12-19"
+scope: >-
+  How far the Rust at the implementation baseline satisfies the v4 contract. The contract, its
+  TLA+ modules and their TLC results are bound to the same revision. This file makes no model claim. Every status rests on a read-only review of source
+  and tests. Nothing was built, run or deployed for this assessment, so a cited test may still fail.
+method:
+  reviewed_by: Four read-only audit passes plus direct confirmation of each load-bearing finding.
+  built: false
+  tests_executed: false
+  model_rerun: false
+  citations_checked: Cited test function names and files are resolved at the implementation baseline by validate_v4.py; this checks citation existence only, not whether a test asserts the stated behavior.
+status_vocabulary:
+  done: The exit condition is evident in code and a test or acceptance step asserts it.
+  partial: Some of the rule is implemented or tested. The remaining work is named.
+  not_started: No implementation found at the implementation baseline.
+coverage_vocabulary:
+  covered: A test asserts the required observable outcome.
+  partial: The behavior exists, but the test covers only part of the stimulus or outcome.
+  missing: No test exercises the stimulus.
+runs_under_vocabulary:
+  cargo_test: Runs in an ordinary cargo test invocation.
+  cargo_test_pg: Ignored by default. Requires SCARLETT_PG_TEST_URL and --ignored. See IMP-001.
+  acceptance_example: Runs only in the live acceptance binary crates/scarlett-server/examples/acceptance.rs.
+  example_binary: A standalone example. Not wired into tests or CI.
+
+summary:
+  milestones: {done: 0, partial: 7, not_started: 2}
+  acceptance_cases: {covered: 9, partial: 11, missing: 0}
+  estimate: >-
+    About half of the single-host verified loop (M0 to M4 plus A01 to A20) and about a third of
+    the full specification. Cross-host execution, measured performance and self-improvement
+    have not started. These percentages are reviewer judgement, not a computed metric.
+  headline_risks:
+    - IMP-001
+    - IMP-002
+    - IMP-003
+    - IMP-004
+    - IMP-011
+
+repository:
+  tracked_files: 3547
+  rust_files: 2375
+  cargo_manifests: 41
+  workspace_members: [crates/scarlett-core, crates/scarlett-runtime, crates/scarlett-server, crates/scarlett-web]
+  workspace_excludes: [rust, verification, crates/scarlett-web/proofs]
+  rust_lines_by_area:
+    crates/scarlett-core: 63366
+    crates/scarlett-runtime: 216345
+    crates/scarlett-server: 292548
+    crates/scarlett-web: 20677
+    rust: 74070
+  unsafe_code: forbid
+  toolchain: 1.97.1
+  since_contract_baseline:
+    commits: 44
+    files_changed: 2997
+    insertions: 61005
+    deletions: 98900
+    consolidation_commit: 1f953cc9
+    consolidation_effect: >-
+      Merged the separately versioned packages under rust/ into four workspace crates.
+      Rename-aware net change about minus 48,000 lines, with 2,626 renamed files.
+
+http_inventory:
+  previous_contract_declarations: 560
+  implementation_declarations: 559
+  removed:
+    - method: GET
+      template: /web/jira/status
+      removed_in: 1f953cc9
+      note: Retired deliberately with the Jira integration. The v4 contract retires it too.
+  relocation_file: HTTP-coverage-42db5275.csv
+  relocation_results:
+    declared_at: {shifted: 559, removed: 1}
+    mount_source: {shifted: 554, template_match: 5, removed: 1}
+    handler_source: {shifted: 171, approx: 5, file_only: 1, removed: 1, not_applicable: 382}
+  route_syntax_change: Router templates moved from :param to {snake_case} placeholders. Registry templates are unchanged.
+
+milestones:
+  M0:
+    status: partial
+    estimate_percent: 60
+    evidence:
+      - {kind: code, ref: rust-toolchain.toml}
+      - {kind: code, ref: crates/scarlett-server/examples/acceptance.rs, note: "Records source head and a BLAKE3 digest of Cargo.lock."}
+      - {kind: code, ref: crates/scarlett-server/examples/acceptance/witness.rs, note: "Live and scripted tool providers must match the requested execution mode."}
+    remaining:
+      - Reproduce the witness, scope and receipt on a fresh host and archive the record.
+  M1:
+    status: partial
+    estimate_percent: 80
+    evidence:
+      - {kind: code, ref: crates/scarlett-server/examples/acceptance.rs, note: "One Rust driver emits a machine-readable verdict with phase timings."}
+      - {kind: commit, ref: 42db5275, note: "scripts/verified-one.sh reduced to a 14-line launcher."}
+    remaining:
+      - Fold the compiler and namespace checks from scripts/with-compiler.sh into the Rust driver so a missing tool fails closed in one place.
+  M2:
+    status: partial
+    estimate_percent: 85
+    evidence:
+      - {kind: test, file: crates/scarlett-runtime/src/sandbox/compiler_image.rs, name: compiler_image_rechecks_under_persistent_lock}
+      - {kind: test, file: crates/scarlett-runtime/src/sandbox/supervisor.rs, name: queued_cancel_does_not_consume_the_next_slot}
+      - {kind: test, file: crates/scarlett-runtime/tests/sandbox/locked_build.rs, name: cancellation_while_queued_never_starts_the_child}
+      - {kind: commit, ref: b9944bb9, note: "Sandbox workers start on first use."}
+    remaining:
+      - Add the explicitly selected legacy per-job staging mode the contract requires as a fallback.
+      - Add a test that a corrupt configured compiler image fails verification before any execution.
+  M3:
+    status: partial
+    estimate_percent: 35
+    evidence:
+      - {kind: code, ref: crates/scarlett-runtime/src/turn/round_driver.rs, note: "Shared bounded round driver used by three turn loops."}
+      - {kind: test, file: crates/scarlett-runtime/tests/turn/replay_controller_turn.rs, name: replays_every_captured_turn}
+    remaining:
+      - Replace the three loops (controller_turn.rs, turn_loop.rs, responses_tool_loop.rs) with one transition function. See IMP-003.
+  M4:
+    status: partial
+    estimate_percent: 30
+    evidence:
+      - {kind: test, file: crates/scarlett-runtime/src/run_start/checkout/publication.rs, name: receipt_binds_tree_base_worker_generation_and_artifact_bytes}
+      - {kind: code, ref: crates/scarlett-runtime/src/run_start/checkout.rs, note: "Receipts verify against an external Ed25519 public key named by SCARLETT_VERIFIER_PUBLIC_KEY."}
+      - {kind: commit, ref: 3b4ef116, note: "Ambiguous pull request creation is reconciled."}
+    remaining:
+      - A standalone verifier that owns the signing key. See IMP-002.
+      - Per-call funding tickets and settlement. See IMP-005.
+      - Effect identity records and the protected release owner.
+  M5:
+    status: partial
+    estimate_percent: 25
+    evidence:
+      - {kind: code, ref: crates/scarlett-runtime/src/artifacts.rs, note: "BLAKE3 store, re-hash on read, atomic publish and quarantine."}
+      - {kind: commit, ref: e77a2550a, note: "Updated crates/scarlett-runtime/src/artifacts/flight.rs: PostgreSQL action-key claims use fenced generations; bounded stable subscriber identities cancel independently, and published artifacts require a matching scoped access grant authorized by a store-pinned caller key."}
+      - {kind: commit, ref: adb937750, note: "Updated crates/scarlett-runtime/src/artifacts/flight.rs with tests cancelling_unknown_subscriber_does_not_create_action_row, cancelling_one_subscriber_preserves_shared_work_and_other_subscribers, lost_leader_lease_is_reclaimed_and_old_generation_is_fenced, and concurrent_subscriber_admission_is_serialized_at_limit; added crates/scarlett-runtime/examples/action_flight_trial.rs, a disposable PostgreSQL trial exercising authorized artifact access, subscriber independence across producer loss, and stale-generation fencing."}
+      - {kind: test, file: crates/scarlett-runtime/src/sandbox/compiler_image.rs, name: target_cache_only_reuses_verified_successful_builds}
+    remaining:
+      - Per-host source mirror and private source overlays.
+      - Versioned canonical tree encoding and per-access authorization from the BLAKE3 object contract.
+  M6:
+    status: partial
+    estimate_percent: 15
+    evidence:
+      - {kind: commit, ref: 7dfddbeca, note: "Introduced crates/scarlett-runtime/src/pg/fleet/ledger.rs: durable PostgreSQL reservations with generations and lease-fenced promotion, renewal, release and recovery."}
+      - {kind: commit, ref: 628826b87, note: "Added the bounded host selector in crates/scarlett-core/src/contracts/factory_dispatch_policy/placement.rs; locality test locality_is_used_only_when_saved_time_exceeds_added_queue_delay checks the saved-time versus extra-queue threshold, and rejects_each_host_that_fails_eligibility_capability_privacy_or_capacity checks constraints."}
+      - {kind: commit, ref: 939cb2b73, note: "Added crates/scarlett-server/src/bin/worker-gateway.rs and worker_gateway/access.rs: bounded mutual-TLS gateway, certificate-bound grants and scoped artifact access. Integration test worker_gateway_requires_verified_identity_and_live_fenced_reservation covers certificate identity and live reservation fencing."}
+      - {kind: commit, ref: d6421b093, note: "Added reservation-to-preparation ordering coverage in crates/scarlett-server/src/api/factory-fleet-turn-tests.rs, test preparation_runs_after_reservation_and_before_provider_with_terminal_cleanup."}
+      - {kind: commit, ref: a09e70d32, note: "Added worker-stage client in crates/scarlett-server/src/bin/worker-stage.rs and worker_stage/transport.rs. It authenticates over mutual TLS, checks the live grant, reservation identity, lease and BLAKE3 digest, then stages authorized input without clobbering an existing output; this is input staging only, not worker execution."}
+      - {kind: code, ref: crates/scarlett-core/examples/local_worker_trial.rs, note: "Baseline rehearsal is explicitly single-host and does not measure durable dispatch."}
+    remaining:
+      - No end-to-end execution connects durable reservation, host placement, gateway delivery and a worker running on a distinct host; the a09e70d32 client stages verified inputs but does not execute work.
+      - No fixed or scaled hardware matrix or cross-host throughput, cost and latency measurements.
+  M7:
+    status: not_started
+    estimate_percent: 0
+    evidence: []
+    remaining: ["Representative codec and index trials, release-profile comparison."]
+  M8:
+    status: not_started
+    estimate_percent: 0
+    evidence:
+      - {kind: code, ref: crates/scarlett-core/examples/rollback_trial.rs, note: "Offline rollback rehearsal with no remote writes."}
+    remaining: ["Shadow scheduler, independent approval, measured outcome and live rollback rehearsal."]
+
+requirements:
+  LLM-001:
+    status: partial
+    implemented: The acceptance witness separates live and scripted providers and makes a real inference call before tools.
+    remaining: No automated test stages a provider that lists models but refuses inference.
+  SCH-001:
+    status: partial
+    implemented: Atomic PostgreSQL claims with delivery generations and fenced reclaim.
+    remaining: Requeue has no generation-exhausted or budget-exhausted terminal path (IMP-004). Safety tests can pass without a database (IMP-001).
+  CAS-001:
+    status: partial
+    implemented: Immutable BLAKE3 artifacts with quarantine. Workspace scope is rechecked on read and write.
+    remaining: No reader pin or lease. No authorization per logical artifact access. No credential-scope test before effects.
+  VER-001:
+    status: partial
+    implemented: Receipts bind tree, base, generation, artifact, toolchain, branch and expiry. Named Cargo test evidence is required.
+    remaining: Signing happens only in the acceptance harness (IMP-002). No author and reviewer distinctness check (IMP-006). Rejections carry no typed reason (IMP-007).
+  PUB-001:
+    status: partial
+    implemented: Automated checkout creates an absent topic ref under an empty Git lease. Lost pull request responses reconcile without reposting.
+    remaining: Protected integration, its release owner and the effect identity record are absent. A moved-target loser is rejected but never rebased and reverified.
+  BUD-001:
+    status: partial
+    implemented: Turn rounds and cumulative input estimates stop with budget_exhausted.
+    remaining: No work-item ledger, per-call ticket, unknown-bill hold or settlement (IMP-005).
+  CACHE-001:
+    status: partial
+    implemented: >-
+      Compiler and target caches use locked single producers with verified reuse. The PostgreSQL action-flight ledger provides stable subscriber fan-out, independent cancellation, immutable result publication, and generation-fenced producer recovery. Evidence includes the tests cancelling_one_subscriber_preserves_shared_work_and_other_subscribers and lost_leader_lease_is_reclaimed_and_old_generation_is_fenced in crates/scarlett-runtime/src/artifacts/flight.rs.
+    remaining: No cross-tenant client isolation test.
+  TURN-001:
+    status: partial
+    implemented: Approvals bind to the exact tool and arguments. A shared round driver bounds every loop.
+    remaining: Three loops remain and the controller blocks on async work (IMP-003).
+  FORM-001:
+    status: partial
+    implemented: TLA+, Veil and Kani bounded results are recorded in verification/.
+    remaining: No differential replay of traces against the production adapters. No saved failing-seed corpus.
+  API-001:
+    status: partial
+    implemented: >-
+      Every /api and native route passes one router gate that admits a loopback Host with a loopback or
+      absent Origin, except a short public allowlist. The application listener binds loopback only.
+    remaining: >-
+      Six public routes mutate without the gate (IMP-011). 149 operations run schema DDL while serving a
+      request; 65 of them otherwise change nothing, 5 of those on public routes (IMP-012). Deleting OAuth credentials leaves pending OAuth
+      flows able to restore them (IMP-013). Manual run start and the GitLab webhook keep a request key only while
+      the earlier effect is active (IMP-015).
+  SELF-001:
+    status: not_started
+    implemented: An offline rollback rehearsal exists as an example binary.
+    remaining: Independent evaluator control, shadow run and live rollback.
+
+contract_rules:
+  - rule: 1 Admit one decision
+    status: partial
+    note: Fields are trimmed with the handler whitespace predicate. Concurrent-insert winner and durable count are asserted only in the live acceptance example.
+  - rule: 2 Apply revision only to the first insertion
+    status: partial
+    note: Replay and conflict are tested at the core and HTTP layers. The changed-revision replay under v3 wording needs its own cargo test.
+  - rule: 3 Fund the exact call
+    status: not_started
+    note: See IMP-005.
+  - rule: 4 Verify an immutable candidate
+    status: partial
+    note: Receipt binding exists. Author and reviewer distinctness and delivery-time digest recheck are absent.
+  - rule: 5 Handle a moved parent at either boundary
+    status: not_started
+    note: A moved target is rejected at publication. No archive, terminal reason or funded retry follows. See IMP-004.
+  - rule: 6 Reconcile before resending
+    status: partial
+    note: Pull request reconciliation is tested. Intent ordering against cancellation is not.
+
+effect_kinds:
+  - {effect: Automated checkout, status: done, ref: crates/scarlett-runtime/src/run_start/checkout/publication.rs}
+  - {effect: Manual commit, status: done, ref: crates/scarlett-server/src/api/factory-github-project-git.rs}
+  - {effect: Manual push, status: done, ref: crates/scarlett-server/src/api/factory-github-project-git.rs}
+  - {effect: PR creation, status: done, ref: crates/scarlett-server/src/api/factory-mounted-contracts/githubpublish.rs}
+  - {effect: Protected integration, status: not_started, ref: none}
+
+acceptance_cases:
+  A01:
+    coverage: covered
+    runs_under: [cargo_test, acceptance_example]
+    tests:
+      - {file: crates/scarlett-core/tests/decisions/automation_replay.rs, name: replay_replay_matches_request}
+      - {file: crates/scarlett-server/src/api/factory-legacy-api-datasets-idempotency-tests.rs, name: single_replay_payload_mismatch_is_conflict_without_bump}
+    gap: The automation-run conflict over HTTP is asserted only in the acceptance example.
+  A02:
+    coverage: partial
+    runs_under: [cargo_test, acceptance_example]
+    tests:
+      - {file: crates/scarlett-runtime/tests/turn/replay_controller_turn.rs, name: interrupted_provider_stream_persists_user_and_redacted_error_not_partial_reply}
+    gap: No test with a provider that lists models but refuses inference.
+  A03:
+    coverage: partial
+    runs_under: [cargo_test]
+    tests:
+      - {file: crates/scarlett-runtime/src/turn/controller_turn/budget_tests.rs, name: cumulative_budget_exhausts_early_with_approvals}
+      - {file: crates/scarlett-runtime/src/turn/controller_turn/budget_tests.rs, name: exhausted_budget_never_consults_gate_in_yolo}
+    gap: No test that resume preserves the durable budget after exhaustion.
+  A04:
+    coverage: covered
+    runs_under: [cargo_test]
+    tests:
+      - {file: crates/scarlett-runtime/tests/turn/approval_park.rs, name: exact_rearm_deduplicates_and_keeps_queued_decision}
+      - {file: crates/scarlett-runtime/tests/turn/approval_park.rs, name: redecide_with_changed_args_parks_again_instead_of_inheriting}
+      - {file: crates/scarlett-runtime/tests/turn/resume_parked_turn.rs, name: approved_parked_call_runs_and_the_model_is_asked_again}
+    gap: A duplicate approval arriving after execution is not tested.
+  A05:
+    coverage: covered
+    runs_under: [cargo_test]
+    tests:
+      - {file: crates/scarlett-runtime/tests/turn/thread_history.rs, name: prompt_window_never_starts_with_an_orphan_tool_result}
+    gap: The 128-row SQL projection cap has no test.
+  A06:
+    coverage: covered
+    runs_under: [cargo_test]
+    tests:
+      - {file: crates/scarlett-runtime/tests/sandbox/locked_build.rs, name: cancellation_while_queued_never_starts_the_child}
+      - {file: crates/scarlett-runtime/tests/turn/sandbox_runner_cancel.rs, name: cancel_stops_a_running_tool_call}
+      - {file: crates/scarlett-runtime/src/dispatcher/serve/tests.rs, name: shutdown_aborts_a_blocked_handler_and_releases_its_owned_slot}
+    gap: Draining readers have no direct test.
+  A07:
+    coverage: covered
+    runs_under: [cargo_test]
+    tests:
+      - {file: crates/scarlett-server/src/api/factory-verification.rs, name: malformed_output_never_yields_a_verdict}
+      - {file: crates/scarlett-server/src/api/factory-verification.rs, name: handles_disabled_busy_and_failed_runs}
+      - {file: crates/scarlett-web/src/settings/verification.rs, name: approval_requires_unanimous_complete_clean_certificate}
+    gap: Server and web certificate rules are separate copies with no agreement test.
+  A08:
+    coverage: covered
+    runs_under: [cargo_test]
+    tests:
+      - {file: crates/scarlett-core/src/verification.rs, name: clean_harness_mixed_with_filtered_harness_is_rejected}
+      - {file: crates/scarlett-runtime/src/bin/scarlett-verify.rs, name: missing_required_test_is_rejected}
+      - {file: crates/scarlett-runtime/src/bin/scarlett-verify.rs, name: ignored_required_test_is_rejected}
+    gap: Tests assert rejection only, never the recorded reason. See IMP-007.
+  A09:
+    coverage: partial
+    runs_under: [cargo_test, acceptance_example]
+    tests:
+      - {file: crates/scarlett-runtime/src/run_start/checkout/publication.rs, name: receipt_binds_tree_base_worker_generation_and_artifact_bytes}
+      - {file: crates/scarlett-runtime/src/run_start/checkout/publication.rs, name: receipt_requires_fresh_approval_and_exact_schema}
+    gap: No typed reason. Wrong policy has no unit test. Wrong authority is tested only as an all-zero key.
+  A10:
+    coverage: partial
+    runs_under: []
+    tests: []
+    gap: The final-iteration guard in rust/verified-factory/crates/factory-cli/src/main.rs has no test, and nothing checks the reported tree equals the last checked tree.
+  A11:
+    coverage: partial
+    runs_under: [cargo_test_pg]
+    tests:
+      - {file: crates/scarlett-runtime/tests/pg/factory_dispatch_leases.rs, name: expired_lease_is_reclaimed_and_old_owner_is_fenced}
+      - {file: crates/scarlett-runtime/tests/pg/factory_dispatch_leases.rs, name: two_owners_never_claim_the_same_decision}
+    gap: No two-worker same-result case. Matching content is not asserted.
+  A12:
+    coverage: partial
+    runs_under: [cargo_test]
+    tests:
+      - {file: crates/scarlett-runtime/src/artifacts.rs, name: concurrent_readers_never_receive_mutated_bytes}
+      - {file: crates/scarlett-runtime/src/artifacts.rs, name: quarantines_corrupt_objects_and_preserves_evidence}
+    gap: No pin exists, so nothing is changed while pinned. Dependent work is not invalidated.
+  A13:
+    coverage: covered
+    runs_under: [cargo_test_pg]
+    tests:
+      - {file: crates/scarlett-runtime/tests/pg/factory_dispatch_leases.rs, name: expired_lease_is_reclaimed_and_old_owner_is_fenced}
+    gap: Acknowledgment loss is modelled as lease expiry, not a process kill.
+  A14:
+    coverage: partial
+    runs_under: [cargo_test_pg]
+    tests:
+      - {file: crates/scarlett-runtime/tests/pg/dispatch_latency.rs, name: committed_wakes_and_batch_sizes}
+    gap: Lease renewal under dropped notifications is not asserted.
+  A15:
+    coverage: partial
+    runs_under: [cargo_test]
+    tests:
+      - {file: crates/scarlett-runtime/src/run_start/checkout/publication.rs, name: publish_race_rejects_moved_target_and_requires_reverification}
+    gap: The loser is rejected but never rebased or reverified.
+  A16:
+    coverage: covered
+    runs_under: [cargo_test]
+    tests:
+      - {file: crates/scarlett-server/src/api/factory-mounted-contracts/githubpublish.rs, name: lost_pr_response_then_failed_audit_reconciles_without_reposting}
+    gap: Provider is a loopback stub.
+  A17:
+    coverage: covered
+    runs_under: [cargo_test]
+    tests:
+      - {file: crates/scarlett-server/src/api/factory-mounted-contracts/workspacesession.rs, name: missing_comparison_base_is_not_a_clean_branch}
+      - {file: crates/scarlett-server/src/api/factory-mounted-contracts/workspacesession.rs, name: failed_git_diff_listing_is_explicit_not_clean}
+    gap: The scope=uncommitted fallback is untested.
+  A18:
+    coverage: partial
+    runs_under: [cargo_test]
+    tests:
+      - {file: crates/scarlett-server/src/api/factory-legacy-api-workspace-tests.rs, name: mounted_workspace_revalidates_persisted_scope}
+    gap: Covers HTTP workspace scope only. No credential or model-client scope change before a run effect.
+  A19:
+    coverage: partial
+    runs_under: [cargo_test]
+    tests:
+      - {file: rust/skill-tools-rs/tests/redqueen.rs, name: test_weakening_is_blocked_for_test_and_tests_directories}
+    gap: The guard is a separate tool, not the Scarlett evaluator. No candidate edit of a protected test is rejected end to end.
+  A20:
+    coverage: partial
+    runs_under: [example_binary]
+    tests: []
+    gap: crates/scarlett-core/examples/rollback_trial.rs rehearses in process with injected regressions and retains no evidence.
+
+seams:
+  - seam: One turn transition function
+    status: partial
+    remaining: Three loops share a round driver. See IMP-003.
+  - seam: Provider gateway with scoped connection pools
+    status: partial
+    remaining: A new HTTP client is built per call in crates/scarlett-runtime/src/turn/rig_http.rs.
+  - seam: One bounded supervisor per host
+    status: partial
+    remaining: The job bound is per process and each tool runner owns a worker thread.
+  - seam: Async orchestration and fenced transcript writer
+    status: partial
+    remaining: The fenced writer exists but blocks on a runtime handle in crates/scarlett-runtime/src/turn_pg/sink.rs.
+  - seam: Pure decision core with differential replay
+    status: partial
+    remaining: The pure dispatch cycle is shared, but no differential replay against the adapter or the Verified Factory engine exists.
+  - seam: One intent and receipt model for manual and automated writes
+    status: partial
+    remaining: Automated publication and manual Git keep separate records.
+  - seam: One Rust acceptance driver with thin launchers
+    status: done
+    remaining: The external kit launcher stays outside the repository.
+
+implementation_obligations:
+  IMP-001:
+    title: Database-backed safety tests must fail when the database is absent
+    severity: high
+    relates_to: [SCH-001, A11, A13, A14]
+    finding: >-
+      Tests that use fresh_factory_pool return success after printing a skip notice when
+      SCARLETT_PG_TEST_URL is unset. Running them with --ignored and no database reports them as passed.
+    evidence:
+      - {kind: code, ref: "crates/scarlett-runtime/tests/pg/support/factory_schema.rs:52-55"}
+    exit: The helper fails when the URL is missing. CI runs the ignored PostgreSQL tests against a disposable database.
+  IMP-002:
+    title: Move receipt signing into a standalone verifier
+    severity: high
+    relates_to: [VER-001, M4]
+    finding: >-
+      The runtime verifies receipts against an external public key, but the only signer is the
+      acceptance harness, which generates its key in the same process that drives the builder.
+    evidence:
+      - {kind: code, ref: "crates/scarlett-server/examples/acceptance/lab.rs:84-90"}
+      - {kind: code, ref: crates/scarlett-runtime/src/run_start/checkout/publication.rs}
+    exit: A separately authorized verifier process holds the key, rebuilds the candidate from immutable inputs and issues the receipt. The builder never holds the key.
+  IMP-003:
+    title: One asynchronous turn engine
+    severity: high
+    relates_to: [TURN-001, M3]
+    finding: The controller turn and the transcript writer block on async work inside synchronous code.
+    evidence:
+      - {kind: code, ref: "crates/scarlett-runtime/src/turn/controller_turn.rs:364"}
+      - {kind: code, ref: "crates/scarlett-runtime/src/turn_pg/sink.rs:45"}
+    exit: One transition function drives streaming, approval, resume and cancellation. Captured traces replay to identical persisted rows and terminal reasons.
+  IMP-004:
+    title: Terminal outcomes on requeue
+    severity: high
+    relates_to: [SCH-001, PUB-001, A15]
+    finding: Rust rejects a moved target but has no generation-exhausted or budget-exhausted outcome and does not archive the retired attempt.
+    evidence:
+      - {kind: test, file: crates/scarlett-runtime/src/run_start/checkout/publication.rs, name: publish_race_rejects_moved_target_and_requires_reverification}
+    exit: Implement v3 rule 5 at both seal and delivery and replay the three-competitor trace from checks/Three.log against the adapter.
+  IMP-005:
+    title: Work-item ledger and per-call funding tickets
+    severity: medium
+    relates_to: [BUD-001, M4]
+    finding: Only slot reservation exists. No call ticket, unknown-bill hold or settlement record was found.
+    evidence: []
+    exit: v3 rule 3 holds against real provider usage, including restart and late results.
+  IMP-006:
+    title: Author and reviewer must differ
+    severity: medium
+    relates_to: [VER-001]
+    finding: No check in the verification path compares the reviewer with the candidate author.
+    evidence: []
+    exit: A self-authored review blocks publication with a typed reason.
+  IMP-007:
+    title: Typed rejection reasons for receipts and manifests
+    severity: medium
+    relates_to: [A08, A09]
+    finding: Receipt and manifest tests assert only that validation fails.
+    evidence:
+      - {kind: test, file: crates/scarlett-runtime/src/run_start/checkout/publication.rs, name: receipt_requires_fresh_approval_and_exact_schema}
+    exit: Each rejection returns and records a stable reason code, and each test asserts the code.
+  IMP-009:
+    title: Remove the shared route-registration hotspot
+    severity: medium
+    relates_to: [M1, rollout]
+    finding: >-
+      Over 2026-12-18 and 2026-12-19, 150 commits landed. The parity registry files were edited
+      repeatedly (factory-mounted-contracts.rs 29 times, factory-router.rs 22, factory-units.rs 17)
+      and nine reaper commits rescued work from abandoned agent worktrees.
+    evidence:
+      - {kind: commit, ref: 3180bb44, note: "Reaper rescue of staged changes."}
+    exit: Each API domain registers its routes in its own module so parallel ports do not edit a shared file. Rescued work passes the same gates as ordinary commits.
+  IMP-010:
+    title: Legacy staging fallback and corrupt-image test
+    severity: low
+    relates_to: [M2]
+    finding: The explicitly selected per-job staging mode and the corrupt-image failure test required by M2 were not found.
+    evidence: []
+    exit: Both exist and are tested.
+
+  IMP-011:
+    title: Gate the six public routes that mutate
+    severity: high
+    relates_to: [API-001]
+    finding: >-
+      POST /web/config/custom-providers, PUT /web/config/default-model, PUT /web/config/model-packs and
+      POST, PUT and DELETE on /web/factory/projects/{id}/skills[/{name}] are public in the native gate
+      (auth_mode returns None), so they skip the loopback Host and Origin check that protects every other
+      mutating route. A page in the user's browser can target them across origins.
+    evidence:
+      - {kind: code, ref: "crates/scarlett-server/src/api/factory-request-gate.rs:205-232"}
+    exit: Each route passes the local-caller gate, and HMutationsGated holds in as-built mode.
+  IMP-012:
+    title: Move schema setup out of request handlers
+    severity: medium
+    relates_to: [API-001]
+    finding: >-
+      149 operations reach CREATE TABLE, CREATE INDEX or ALTER TABLE while serving a request, through 14 lazy
+      schema functions. 65 of them otherwise change nothing (58 are GETs), so as built a read can change the
+      schema; five of those are public routes
+      (GET /web/github/status, /web/config/providers, /web/config/models, /web/config/custom-providers and
+      /web/config/default-model), which any origin can trigger. Some ensure functions run once per process, others on
+      every call (GitHub status, model credentials, datasets). Lazy DDL also takes table locks inside request
+      latency and hides a missing migration until first use. The list is in Endpoint-contract.yaml
+      (as_built_schema_ddl) and checks/http/ddl-operations.yaml.
+    evidence:
+      - {kind: code, ref: "crates/scarlett-server/src/api/factory-status-voice.rs:132-133"}
+      - {kind: code, ref: "crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91"}
+      - {kind: code, ref: "crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:33"}
+    exit: >-
+      All schema comes from startup migrations, no handler issues DDL, and HReadsPure holds in as-built mode for
+      every family.
+  IMP-013:
+    title: Cancel pending OAuth flows when credentials are deleted
+    severity: medium
+    relates_to: [API-001]
+    finding: >-
+      delete_oauth removes the stored credential but leaves the provider's pending OAuth sessions, so a device
+      flow already in progress can complete later and write the credential back.
+    evidence:
+      - {kind: code, ref: "crates/scarlett-server/src/api/factory-oauth-routes.rs:613-649"}
+    exit: Deleting a provider's credential cancels its pending sessions, and HNoOrphans holds in as-built mode.
+  IMP-014:
+    title: Keep the listener loopback-only
+    severity: low
+    relates_to: [API-001]
+    finding: >-
+      local_request decides locality from the Host and Origin headers, not the peer address. That is sound
+      because the application listener binds 127.0.0.1. A reverse proxy that forwards remote traffic with a
+      loopback Host would bypass the gate.
+    evidence:
+      - {kind: code, ref: "crates/scarlett-server/src/api/factory-request-gate.rs:252-269"}
+      - {kind: code, ref: "crates/scarlett-server/src/main.rs:509"}
+    exit: A startup check refuses a non-loopback bind, and deployment docs forbid forwarding with a loopback Host.
+  IMP-015:
+    title: Keep request keys after the effect completes
+    severity: medium
+    relates_to: [API-001, A01]
+    finding: >-
+      POST /web/factory/projects/{id}/runs/start replays a repeated kickoffKey only while the bound run is
+      active. After the run ends, prepare deletes the pending start and the same key starts a second run, so a
+      late client retry repeats the effect. The GitLab webhook deduplicates intake events by delivery ID, but its
+      notification path coalesces only while the notification is pending, so a redelivery adds a second one.
+    evidence:
+      - {kind: code, ref: "crates/scarlett-server/src/api/factory-manual-run-start.rs:557-608"}
+      - {kind: code, ref: "crates/scarlett-server/src/api/factory-gitlab-delivery.rs:86-166"}
+    exit: >-
+      A repeated key returns the stored result for as long as the key is retained, and HRequestIdOnce holds in
+      as-built mode.
+
+next_work:
+  - {order: 1, item: IMP-011, why: "Closes a cross-origin write path to provider configuration and skills."}
+  - {order: 2, item: IMP-013, why: "A deleted credential must stay deleted."}
+  - {order: 3, item: IMP-001, why: "Every other database result depends on it, and it is small."}
+  - {order: 4, item: IMP-002, why: "It is the trust boundary in the definition of done."}
+  - {order: 5, item: IMP-007, why: "Small, and it completes A08 and A09."}
+  - {order: 6, item: IMP-004, why: "The model already shows the terminal behavior. Rust must match it."}
+  - {order: 7, item: IMP-003, why: "Unblocks the fenced asynchronous writer and differential turn replay."}
+  - {order: 8, item: IMP-005, why: "Required before any cost claim."}
+  - {order: 9, item: IMP-009, why: "Reduces swarm contention before more parity work."}
+  - {order: 10, item: IMP-015, why: "A01 requires one durable decision per request key."}
+  - {order: 11, item: IMP-012, why: "Mechanical: collect the ensure functions into startup migrations."}
+  - {order: 12, item: IMP-014, why: "A guard that keeps the access model sound."}
