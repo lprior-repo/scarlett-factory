@@ -1,8 +1,0 @@
-{"name":"resources_setup_live_session","method":"POST","path":"/api/agent-controller/code/sessions","headers":{"content-type":"application/json"},"body":"{\"resourceId\":\"local\",\"sessionId\":\"res-view-live\",\"threadId\":\"res-view-live\"}","expect_status":200}
-{"name":"resources_cold","method":"GET","path":"/api/agent-controller/code/sessions/res-view-cold/resources"}
-{"name":"resources_live","method":"GET","path":"/api/agent-controller/code/sessions/res-view-live/resources"}
-{"name":"resources_never","method":"GET","path":"/api/agent-controller/code/sessions/res-view-never/resources"}
-{"name":"resources_foreign","method":"GET","path":"/api/agent-controller/code/sessions/res-view-foreign/resources"}
-{"name":"resources_unknown_controller","method":"GET","path":"/api/agent-controller/unknown/sessions/res-view-cold/resources"}
-{"name":"resources_removed_scope","method":"GET","path":"/api/agent-controller/code/sessions/res-view-cold/resources?sessionScope=retired"}
-{"name":"resources_bad_origin","method":"GET","path":"/api/agent-controller/code/sessions/res-view-cold/resources","headers":{"origin":"http://evil.example"}}

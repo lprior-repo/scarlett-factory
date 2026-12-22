@@ -1,5 +1,0 @@
-[profile.default]
-fail-fast = false
-
-[profile.spec]
-default-filter = 'test(/spec_\d{3}_/)'

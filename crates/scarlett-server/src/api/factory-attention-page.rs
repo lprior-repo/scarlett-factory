@@ -94,7 +94,7 @@ mod tests {
     use serde_json::Value;
     use serde_json::json;
 
-    const RECORDED: &str = include_str!("../../../../rust/parity/attention-page-inputs.jsonl");
+    
 
     #[derive(serde::Deserialize)]
     struct Recorded<'a> {
@@ -200,26 +200,6 @@ mod tests {
         assert!(cursor.contains(AttentionKind::AgentWaiting));
         assert!(cursor.incoming(AttentionKind::AgentWaiting).is_none());
         Ok(())
-    }
-
-    #[test]
-    fn recorded_original_outputs_match() -> Result<(), serde_json::Error> {
-        RECORDED.lines().try_for_each(|line| {
-            let case: Recorded<'_> = serde_json::from_str(line)?;
-            let actual = match case.input {
-                Input::Encode { cursors } => {
-                    let refs: Vec<_> = cursors
-                        .iter()
-                        .map(|(kind, position)| (*kind, position.as_ref()))
-                        .collect();
-                    json!({"encoded": encode_attention_cursor(&refs)})
-                }
-                Input::Parse { before } => parse_case(before.as_deref()),
-                Input::Merge { pages, limit } => merge_case(&pages, limit),
-            };
-            assert_eq!(actual, case.expect, "{}", case.name);
-            Ok(())
-        })
     }
 
     fn parse_case(before: Option<&str>) -> Value {

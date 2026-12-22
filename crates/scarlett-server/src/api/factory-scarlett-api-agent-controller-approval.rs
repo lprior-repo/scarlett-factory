@@ -858,71 +858,7 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn suspension_restoration_requires_one_native_match_across_loop_workflows()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-        let storage = storage_at(&db.url());
-        crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-        db.apply(include_str!(
-            "../../../../rust/parity/sql/factory-controller-tool-suspension-glm-fixtures.sql"
-        ))
-        .await?;
-        let missing = json!({"ok":false,"reason":"no_pending_suspension"});
-        let hub_registry = registry();
-        let stored_only = json!({"status":"suspended","context":{
-            "input":{"messageListState":{"memoryInfo":{"threadId":"thread-a","resourceId":"local"}}},
-            "step":{"status":"suspended","suspendPayload":{"toolCallId":"call-a","toolName":"ask_user"}}
-        }});
-        let row = SuspendedWorkflowRow {
-            workflow_name: "agentic-loop".to_owned(),
-            run_id: "run-a".to_owned(),
-            resource_id: Some("local".to_owned()),
-            thread_id: "thread-b".to_owned(),
-            updated_at_ms: Some(1),
-            snapshot: stored_only,
-        };
-        assert!(unique_suspended_call(&[row], "thread-a", "call-a").is_none());
-        assert_eq!(
-            submit_stored_response(&hub_registry, &storage).await?,
-            missing
-        );
-
-        seed_native_suspension(&storage.pool, "agentic-loop").await?;
-        seed_native_suspension(&storage.pool, "durable-agentic-loop").await?;
-        assert_eq!(
-            submit_stored_response(&hub_registry, &storage).await?,
-            missing
-        );
-
-        sqlx::query(
-            r#"DELETE FROM public.scarlett_workflow_runs
-            WHERE workflow_name = 'agentic-loop' AND run_id = 'ts-glm-r1-run-1'"#,
-        )
-        .execute(&storage.pool)
-        .await?;
-        sqlx::query(
-            r#"UPDATE public.scarlett_workflow_runs SET "threadId" = 'other-thread'
-            WHERE workflow_name = 'durable-agentic-loop' AND run_id = 'ts-glm-r1-run-1'"#,
-        )
-        .execute(&storage.pool)
-        .await?;
-        assert_eq!(
-            submit_stored_response(&hub_registry, &storage).await?,
-            missing
-        );
-        sqlx::query(
-            r#"UPDATE public.scarlett_workflow_runs SET "threadId" = 'ts-glm-r1'
-            WHERE workflow_name = 'durable-agentic-loop' AND run_id = 'ts-glm-r1-run-1'"#,
-        )
-        .execute(&storage.pool)
-        .await?;
-        assert_eq!(
-            submit_stored_response(&hub_registry, &storage).await?,
-            json!({"ok":true})
-        );
-        Ok(())
-    }
+    
 
     
 

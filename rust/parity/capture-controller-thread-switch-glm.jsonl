@@ -1,9 +1,0 @@
-{"name":"switch_success","method":"POST","path":"/api/agent-controller/code/sessions/switch-glm-session/thread","headers":{"content-type":"application/json"},"body":"{\"threadId\":\"switch-glm-target\"}"}
-{"name":"switch_already_bound","method":"POST","path":"/api/agent-controller/code/sessions/switch-glm-session/thread","headers":{"content-type":"application/json"},"body":"{\"threadId\":\"switch-glm-target\"}"}
-{"name":"switch_foreign_thread","method":"POST","path":"/api/agent-controller/code/sessions/switch-glm-session/thread","headers":{"content-type":"application/json"},"body":"{\"threadId\":\"switch-glm-foreign\"}"}
-{"name":"switch_unknown_thread","method":"POST","path":"/api/agent-controller/code/sessions/switch-glm-session/thread","headers":{"content-type":"application/json"},"body":"{\"threadId\":\"switch-glm-unknown\"}"}
-{"name":"switch_never_started","method":"POST","path":"/api/agent-controller/code/sessions/switch-glm-never/thread","headers":{"content-type":"application/json"},"body":"{\"threadId\":\"switch-glm-target\"}"}
-{"name":"switch_unknown_controller","method":"POST","path":"/api/agent-controller/unknown/sessions/switch-glm-session/thread","headers":{"content-type":"application/json"},"body":"{\"threadId\":\"switch-glm-target\"}"}
-{"name":"switch_malformed_body","method":"POST","path":"/api/agent-controller/code/sessions/switch-glm-session/thread","headers":{"content-type":"application/json"},"body":"{"}
-{"name":"switch_removed_scope","method":"POST","path":"/api/agent-controller/code/sessions/switch-glm-session/thread?sessionScope=retired","headers":{"content-type":"application/json"},"body":"{\"threadId\":\"switch-glm-target\"}"}
-{"name":"switch_remote_origin","method":"POST","path":"/api/agent-controller/code/sessions/switch-glm-session/thread","headers":{"content-type":"application/json","origin":"http://evil.example"},"body":"{\"threadId\":\"switch-glm-target\"}"}

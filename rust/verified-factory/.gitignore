@@ -1,7 +1,0 @@
-/target
-/verify/flux-check/target
-/verify/verus-check/target
-mutants.out
-mutants.out.old
-*.log
-.DS_Store

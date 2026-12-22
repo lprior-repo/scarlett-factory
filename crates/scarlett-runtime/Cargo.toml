@@ -62,7 +62,7 @@ assert_cmd = "2"
 bytes = "1"
 futures-executor = "0.3"
 proptest = "1"
-scarlett-types = { path = "../../rust/outcome/types" }
+scarlett-types = { path = "../scarlett-types" }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 saphyr = "=0.0.6"
 sha2 = "0.10"

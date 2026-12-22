@@ -1,2 +1,0 @@
-{"name":"restarted_put_tool_cold","method":"PUT","path":"/api/agent-controller/code/sessions/perm-write-cold/permissions/tool","body":{"toolName":"gamma_tool","policy":"ask"},"headers":{"content-type":"application/json","origin":"http://127.0.0.1:4127"}}
-{"name":"restarted_get_after_cold","method":"GET","path":"/api/agent-controller/code/sessions/perm-write-cold/permissions","headers":{}}

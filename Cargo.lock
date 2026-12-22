@@ -4619,11 +4619,11 @@ name = "scarlett-core"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "saphyr",
  "chrono",
  "indexmap",
  "regex",
  "ryu-js",
+ "saphyr",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4637,7 +4637,6 @@ name = "scarlett-runtime"
 version = "0.1.0"
 dependencies = [
  "assert_cmd",
- "saphyr",
  "async-trait",
  "axum",
  "base64 0.22.1",
@@ -4672,6 +4671,7 @@ dependencies = [
  "rkyv",
  "rustix",
  "ryu-js",
+ "saphyr",
  "scarlett-core",
  "scarlett-types",
  "serde",
@@ -4700,7 +4700,6 @@ name = "scarlett-server"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
- "saphyr",
  "anyhow",
  "axum",
  "base64 0.22.1",
@@ -4754,6 +4753,7 @@ version = "0.1.0"
 dependencies = [
  "bon",
  "jiff",
+ "proptest",
  "schemars",
  "serde",
  "serde_json",
