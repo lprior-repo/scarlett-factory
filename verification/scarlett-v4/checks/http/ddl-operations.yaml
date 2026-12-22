@@ -1,0 +1,684 @@
+operations:
+  delete_api_datasets_datasetId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  delete_api_datasets_datasetId_experiments_experimentId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  delete_api_datasets_datasetId_items_batch:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  delete_api_datasets_datasetId_items_itemId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  delete_api_datasets_datasetId_items_itemId_purge:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  delete_api_experiments_experimentId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  delete_api_stored_agents_storedAgentId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  delete_api_stored_agents_storedAgentId_favorite:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  delete_api_stored_mcp_clients_mcpClientId_versions_versionId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  delete_api_stored_mcp_clients_storedMCPClientId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  delete_api_stored_prompt_blocks_promptBlockId_versions_versionId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  delete_api_stored_prompt_blocks_storedPromptBlockId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  delete_api_stored_scorers_scorerId_versions_versionId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  delete_api_stored_scorers_storedScorerId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  delete_api_stored_skills_storedSkillId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  delete_api_stored_skills_storedSkillId_favorite:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  delete_api_stored_workflows_dynamicWorkflowId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  delete_api_stored_workspaces_storedWorkspaceId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  delete_api_workflows_workflowId_runs_runId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  delete_web_config_providers_provider_key:
+  - function: crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91 ensure_schemas
+    runs: every_call
+    source: ddl-3.yaml
+  delete_web_config_providers_provider_oauth:
+  - function: crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91 ensure_schemas
+    runs: every_call
+    source: ddl-3.yaml
+  delete_web_config_providers_provider_oauth_session_sessionId:
+  - function: crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91 ensure_schemas
+    runs: every_call
+    source: ddl-3.yaml
+  get_api_agents:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  get_api_agents_agentId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  get_api_agents_agentId_plans_file:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  get_api_agents_agentId_skills_skillName:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  get_api_agents_agentId_voice_listener:
+  - function: crates/scarlett-server/src/api/factory-web-voice.rs:343 ensure_schema
+    runs: every_call
+    source: ddl-1.yaml
+  get_api_datasets:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  get_api_datasets_datasetId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  get_api_datasets_datasetId_experiments:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  get_api_datasets_datasetId_experiments_experimentId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  get_api_datasets_datasetId_experiments_experimentId_results:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  get_api_datasets_datasetId_items:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  get_api_datasets_datasetId_items_itemId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  get_api_datasets_datasetId_items_itemId_history:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  get_api_datasets_datasetId_items_itemId_versions_datasetVersion:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  get_api_datasets_datasetId_versions:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  get_api_experiments:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  get_api_experiments_experimentId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  get_api_experiments_review_summary:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  get_api_stored_agents:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  get_api_stored_agents_storedAgentId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  get_api_stored_agents_storedAgentId_dependents:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  get_api_stored_mcp_clients:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_api_stored_mcp_clients_mcpClientId_versions:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_api_stored_mcp_clients_mcpClientId_versions_compare:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_api_stored_mcp_clients_mcpClientId_versions_versionId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_api_stored_mcp_clients_storedMCPClientId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_api_stored_prompt_blocks:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  get_api_stored_prompt_blocks_promptBlockId_versions:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  get_api_stored_prompt_blocks_promptBlockId_versions_compare:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  get_api_stored_prompt_blocks_promptBlockId_versions_versionId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  get_api_stored_prompt_blocks_storedPromptBlockId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  get_api_stored_scorers:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  get_api_stored_scorers_scorerId_versions:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  get_api_stored_scorers_scorerId_versions_compare:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  get_api_stored_scorers_scorerId_versions_versionId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  get_api_stored_scorers_storedScorerId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  get_api_stored_skills:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_api_stored_skills_storedSkillId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_api_stored_workflows:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_api_stored_workflows_dynamicWorkflowId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_api_stored_workspaces:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_api_stored_workspaces_storedWorkspaceId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_api_workflows:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_api_workflows_run_counts:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_api_workflows_workflowId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_web_config_custom_providers:
+  - function: crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:82 ensure_schemas
+    runs: once_per_process
+    source: ddl-1.yaml
+  get_web_config_default_model:
+  - function: crates/scarlett-runtime/src/pg/collection.rs:190 ensure_collection
+    runs: once_per_process
+    source: ddl-7.yaml
+  get_web_config_models:
+  - function: crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:82 ensure_schemas
+    runs: once_per_process
+    source: ddl-1.yaml
+  - function: crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91 ensure_schemas
+    runs: every_call
+    source: ddl-3.yaml
+  get_web_config_om:
+  - function: crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:82 ensure_schemas
+    runs: once_per_process
+    source: ddl-1.yaml
+  - function: crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91 ensure_schemas
+    runs: every_call
+    source: ddl-3.yaml
+  get_web_config_providers:
+  - function: crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:82 ensure_schemas
+    runs: once_per_process
+    source: ddl-1.yaml
+  - function: crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91 ensure_schemas
+    runs: every_call
+    source: ddl-3.yaml
+  get_web_config_providers_legacy_credits:
+  - function: crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91 ensure_schemas
+    runs: every_call
+    source: ddl-3.yaml
+  get_web_factory_projects_id_intake_routes_routeId:
+  - function: board registry prepare() seeds boards and migrates (audit batch 07)
+    runs: unknown
+    source: audit
+  get_web_github_status:
+  - function: crates/scarlett-server/src/api/factory-status-voice.rs:132 ensure_installation_schema
+    runs: every_call
+    source: ddl-1.yaml
+  get_web_gitlab_projects:
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:261 ensure_collection
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:318 drop_not_null
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:326 create_index
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_web_intake_bindings:
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:261 ensure_collection
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:318 drop_not_null
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:326 create_index
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_web_intake_config:
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:261 ensure_collection
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:318 drop_not_null
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:326 create_index
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_web_intake_items:
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:261 ensure_collection
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:318 drop_not_null
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:326 create_index
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_web_intake_sources:
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:261 ensure_collection
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:318 drop_not_null
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:326 create_index
+    runs: once_per_process
+    source: ddl-2.yaml
+  get_web_voice_settings:
+  - function: crates/scarlett-server/src/api/factory-web-voice.rs:343 ensure_schema
+    runs: every_call
+    source: ddl-1.yaml
+  patch_api_datasets_datasetId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  patch_api_datasets_datasetId_experiments_experimentId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  patch_api_datasets_datasetId_experiments_experimentId_results_resultId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  patch_api_datasets_datasetId_items_itemId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  patch_api_stored_agents_storedAgentId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  patch_api_stored_mcp_clients_storedMCPClientId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  patch_api_stored_prompt_blocks_storedPromptBlockId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  patch_api_stored_scorers_storedScorerId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  patch_api_stored_skills_storedSkillId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  patch_api_stored_workspaces_storedWorkspaceId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  post_api_agents_agentId_listen:
+  - function: crates/scarlett-server/src/api/factory-web-voice.rs:343 ensure_schema
+    runs: every_call
+    source: ddl-1.yaml
+  post_api_agents_agentId_model:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  post_api_agents_agentId_model_reset:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  post_api_agents_agentId_models_modelConfigId:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  post_api_agents_agentId_models_reorder:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  post_api_agents_agentId_tools_toolId_execute:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  post_api_agents_agentId_voice_listen:
+  - function: crates/scarlett-server/src/api/factory-web-voice.rs:343 ensure_schema
+    runs: every_call
+    source: ddl-1.yaml
+  post_api_datasets:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  post_api_datasets_cluster_failures:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  post_api_datasets_datasetId_compare:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  post_api_datasets_datasetId_experiments:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  post_api_datasets_datasetId_experiments_experimentId_finalize:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  post_api_datasets_datasetId_experiments_experimentId_items_itemId_run:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  post_api_datasets_datasetId_experiments_experimentId_results:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  post_api_datasets_datasetId_generate_items:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  post_api_datasets_datasetId_items:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  post_api_datasets_datasetId_items_batch:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage
+    runs: every_call
+    source: ddl-3.yaml
+  post_api_editor_builder_registries_registryId_install:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  post_api_stored_agents:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  post_api_stored_agents_preview_instructions:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  post_api_stored_agents_storedAgentId_change_request:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  post_api_stored_agents_storedAgentId_export:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  post_api_stored_mcp_clients:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  post_api_stored_mcp_clients_mcpClientId_versions:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  post_api_stored_mcp_clients_mcpClientId_versions_versionId_activate:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  post_api_stored_mcp_clients_mcpClientId_versions_versionId_restore:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  post_api_stored_prompt_blocks:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  post_api_stored_prompt_blocks_promptBlockId_versions:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  post_api_stored_prompt_blocks_promptBlockId_versions_versionId_activate:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  post_api_stored_prompt_blocks_promptBlockId_versions_versionId_restore:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  post_api_stored_scorers:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  post_api_stored_scorers_scorerId_versions:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  post_api_stored_scorers_scorerId_versions_versionId_activate:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  post_api_stored_scorers_scorerId_versions_versionId_restore:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables
+    runs: once_per_process
+    source: ddl-3.yaml
+  post_api_stored_skills:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  post_api_stored_skills_storedSkillId_publish:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  post_api_stored_workflows:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  post_api_stored_workspaces:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  post_api_workflows_workflowId_time_travel_stream:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  post_web_config_providers_legacy_connect:
+  - function: crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91 ensure_schemas
+    runs: every_call
+    source: ddl-3.yaml
+  post_web_config_providers_provider_oauth_complete:
+  - function: crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91 ensure_schemas
+    runs: every_call
+    source: ddl-3.yaml
+  post_web_config_providers_provider_oauth_poll:
+  - function: crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91 ensure_schemas
+    runs: every_call
+    source: ddl-3.yaml
+  post_web_config_providers_provider_oauth_start:
+  - function: crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91 ensure_schemas
+    runs: every_call
+    source: ddl-3.yaml
+  post_web_github_projects_id_pr:
+  - function: crates/scarlett-server/src/api/factory-github-project-git.rs:304 publish_pull
+    runs: every_call
+    source: ddl-6.yaml
+  post_web_github_webhook:
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:261 ensure_collection
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:318 drop_not_null
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:326 create_index
+    runs: once_per_process
+    source: ddl-2.yaml
+  post_web_gitlab_webhook:
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:261 ensure_collection
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:318 drop_not_null
+    runs: once_per_process
+    source: ddl-2.yaml
+  - function: crates/scarlett-server/src/api/factory-intake-init.rs:326 create_index
+    runs: once_per_process
+    source: ddl-2.yaml
+  post_web_voice_live_session:
+  - function: crates/scarlett-server/src/api/factory-web-voice.rs:343 ensure_schema
+    runs: every_call
+    source: ddl-1.yaml
+  post_web_voice_transcribe:
+  - function: crates/scarlett-server/src/api/factory-web-voice.rs:343 ensure_schema
+    runs: every_call
+    source: ddl-1.yaml
+  put_api_stored_agents_storedAgentId_favorite:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:87 ensure_tables
+    runs: once_per_process
+    source: ddl-5.yaml
+  put_api_stored_skills_storedSkillId_favorite:
+  - function: crates/scarlett-server/src/api/factory-legacy-api-stored-extra.rs:17 ensure_tables
+    runs: once_per_process
+    source: ddl-2.yaml
+  put_web_config_default_model:
+  - function: crates/scarlett-runtime/src/pg/collection.rs:190 ensure_collection
+    runs: once_per_process
+    source: ddl-7.yaml
+  put_web_config_model_packs:
+  - function: crates/scarlett-runtime/src/pg/collection.rs:190 ensure_collection
+    runs: once_per_process
+    source: ddl-7.yaml
+  put_web_config_om_observe_attachments:
+  - function: crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:82 ensure_schemas
+    runs: once_per_process
+    source: ddl-1.yaml
+  - function: crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91 ensure_schemas
+    runs: every_call
+    source: ddl-3.yaml
+  put_web_config_om_role_model:
+  - function: crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:82 ensure_schemas
+    runs: once_per_process
+    source: ddl-1.yaml
+  - function: crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91 ensure_schemas
+    runs: every_call
+    source: ddl-3.yaml
+  put_web_config_om_thresholds:
+  - function: crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:82 ensure_schemas
+    runs: once_per_process
+    source: ddl-1.yaml
+  - function: crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91 ensure_schemas
+    runs: every_call
+    source: ddl-3.yaml
+  put_web_config_providers_provider_key:
+  - function: crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91 ensure_schemas
+    runs: every_call
+    source: ddl-3.yaml
+  put_web_config_session_model:
+  - function: crates/scarlett-runtime/src/pg/collection.rs:190 ensure_collection
+    runs: once_per_process
+    source: ddl-7.yaml
+  put_web_voice_settings:
+  - function: crates/scarlett-server/src/api/factory-web-voice.rs:343 ensure_schema
+    runs: every_call
+    source: ddl-1.yaml
