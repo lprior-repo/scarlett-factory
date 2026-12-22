@@ -166,7 +166,7 @@ mod tests {
         registry.shard(&session_id).lock().await.insert(session_id.clone(), live_session);
         let live_runs = Arc::new(scarlett_runtime::live_sessions::live_runs::LiveRunRegistry::default());
         let runtime =
-            super::super::TurnRuntime::from_env(storage.pool.clone(), Arc::clone(&live_runs), None);
+            super::super::TurnRuntime::from_env(storage.pool.clone(), Arc::clone(&live_runs), None, None);
         let cancel = Arc::new(AtomicBool::new(false));
         let hub = Arc::new(scarlett_runtime::turn::approval_park::ApprovalHub::default());
         let call_id = "controller-abort-approval";

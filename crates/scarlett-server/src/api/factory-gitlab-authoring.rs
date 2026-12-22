@@ -240,20 +240,53 @@ impl Active {
     }
 }
 
+/// Endings of the two follow-ups' idempotency keys.
+pub(in crate::units) const COMMENT: &str = ":address-merge-request-comment";
+const ASSESSMENT: &str = ":assess-work-completion";
+
 pub(in crate::units) fn is_follow_up(row: &DeferredDecisionRow) -> bool {
     row.decision["type"] == "sendMessage"
         && row.idempotency_key.starts_with("gitlab:")
-        && (row
-            .idempotency_key
-            .ends_with(":address-merge-request-comment")
-            || row.idempotency_key.ends_with(":assess-work-completion"))
+        && [COMMENT, ASSESSMENT]
+            .iter()
+            .any(|ending| row.idempotency_key.ends_with(ending))
         && row
             .actor
             .as_ref()
             .is_some_and(|actor| actor["type"] == "gitlab")
 }
 
+/// Delivers a queued follow-up. A comment that can no longer be delivered
+/// fails, where a person sees it and can retry it: GitLab will not send it
+/// again. An assessment that no longer fits the card is dropped.
 pub(in crate::units) async fn retry(
+    storage: &ProjectReads,
+    row: &DeferredDecisionRow,
+) -> Result<(), AttemptError> {
+    match deliver_follow_up(storage, row).await {
+        Err(AttemptError::Superseded) => {}
+        outcome => return outcome,
+    }
+    let comment = row.idempotency_key.ends_with(COMMENT);
+    tracing::warn!(
+        decision_id = %row.id,
+        work_item_id = row.work_item_id.as_deref(),
+        "GitLab {} not delivered: its card, branch or session changed",
+        if comment { "comment" } else { "merge assessment" }
+    );
+    if !comment {
+        return Err(AttemptError::Superseded);
+    }
+    Err(AttemptError::Failed {
+        code: FailureCode::SessionUnavailable,
+        rule_rejected_settled: true,
+        message: "A GitLab comment was not delivered because the card's run or branch changed. \
+                  Read it in GitLab, or start the card's work again and retry."
+            .into(),
+    })
+}
+
+async fn deliver_follow_up(
     storage: &ProjectReads,
     row: &DeferredDecisionRow,
 ) -> Result<(), AttemptError> {
@@ -261,7 +294,7 @@ pub(in crate::units) async fn retry(
     let role = row.decision["role"]
         .as_str()
         .ok_or(AttemptError::Superseded)?;
-    let assessment = row.idempotency_key.ends_with(":assess-work-completion");
+    let assessment = row.idempotency_key.ends_with(ASSESSMENT);
     let priority_matches = if assessment {
         row.decision
             .get("priority")
@@ -281,6 +314,9 @@ pub(in crate::units) async fn retry(
     let project = &row.factory_project_id;
     let failed = |err: sqlx::Error| AttemptError::plain(err.to_string());
     let mut tx = storage.pool.begin().await.map_err(failed)?;
+    // A comment stays worth reading after the card changes, for example by a
+    // push, so only an assessment needs the exact revision. The binding, branch
+    // and role are checked for both.
     let Some((id, branch)) = sqlx::query_as::<_, (String,String)>(
         "SELECT b.id::text,b.sessions->$4::text->>'branch'
          FROM factory_deferred_decisions d
@@ -292,8 +328,7 @@ pub(in crate::units) async fn retry(
            AND i.result->>'itemId'=d.work_item_id
            AND ((d.idempotency_key LIKE 'gitlab:%:assess-work-completion'
                  AND i.result->'revision'=to_jsonb(b.revision-1))
-             OR (d.idempotency_key NOT LIKE 'gitlab:%:assess-work-completion'
-                 AND i.result->'revision'=to_jsonb(b.revision)))
+             OR d.idempotency_key NOT LIKE 'gitlab:%:assess-work-completion')
            AND i.result->'decisions'->0=d.decision AND b.sessions->$4::text->>'branch' IS NOT NULL
          FOR UPDATE OF b,d"
     ).bind(&row.id).bind(org).bind(project).bind(role).bind(&row.lease_owner).bind(row.attempts)
@@ -305,7 +340,8 @@ pub(in crate::units) async fn retry(
         .map_err(failed)?;
     let active = match target {
         Some(Target::Active(active)) => active,
-        Some(Target::Inactive) => return Ok(()),
+        Some(Target::Inactive) if assessment => return Ok(()),
+        Some(Target::Inactive) => return Err(AttemptError::Superseded),
         Some(Target::Offline) => {
             return Err(AttemptError::Failed {
                 code: FailureCode::SessionUnavailable,

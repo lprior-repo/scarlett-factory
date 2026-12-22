@@ -18,6 +18,7 @@ use scarlett_runtime::fleet_turn_lease::{
 };
 use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
 use scarlett_runtime::pg::controller_turn_messages::TurnScope;
+use scarlett_runtime::pg::memory_threads::MemoryThreadError;
 use scarlett_runtime::pg::fleet::{DEFAULT_LEASE_MS, ReserveRequest};
 use scarlett_runtime::funding_policy::{FundingAuthorization, FundingPolicy};
 use scarlett_runtime::pg::work_item_funding::{self, AttemptIdentity as FundingAttemptIdentity};
@@ -439,19 +440,38 @@ fn funding_authorization(
     result.map_err(|_| TurnStartError::Failed("funding policy does not authorize the resolved provider route".to_owned()))
 }
 
-async fn funding_attempt_identity(
-    pool: &PgPool,
+fn pending_lineage(
     attempt: &factory_run_outcome::AttemptIdentity,
-    observed_parent: &str,
-) -> Result<FundingAttemptIdentity, TurnStartError> {
-    let pending = lineage::pending_attempt_identity(
+) -> Result<lineage::PendingAttemptIdentity, TurnStartError> {
+    lineage::pending_attempt_identity(
         attempt.pending_start_id.clone(),
         attempt.org_id.clone(),
         attempt.factory_project_id.clone(),
         attempt.work_item_id.clone(),
         attempt.lease_owner.clone(),
         attempt.claim_generation,
-    ).map_err(|_| TurnStartError::Failed("invalid pending-start lineage identity".to_owned()))?;
+    ).map_err(|_| TurnStartError::Failed("invalid pending-start lineage identity".to_owned()))
+}
+
+/// The parent an earlier attempt of this start is bound to, or that a moved
+/// repository bound its successor to. A retry must run on that same parent.
+async fn pinned_parent(
+    pool: &PgPool,
+    attempt: &factory_run_outcome::AttemptIdentity,
+) -> Result<Option<String>, TurnStartError> {
+    let pending = pending_lineage(attempt)?;
+    let stored = lineage::lock_pending_attempt(&mut *pool.acquire().await?, &pending).await?;
+    Ok(stored.map(|lineage| lineage.observed_parent))
+}
+
+/// The start's lineage as stored, bound to `observed_parent` if it had none.
+/// `fund_attempt_in` moves it on to the attempt now claimed.
+async fn funding_attempt_identity(
+    pool: &PgPool,
+    attempt: &factory_run_outcome::AttemptIdentity,
+    observed_parent: &str,
+) -> Result<FundingAttemptIdentity, TurnStartError> {
+    let pending = pending_lineage(attempt)?;
     let mut tx = pool.begin().await?;
     let mut existing = lineage::lock_pending_attempt(&mut tx, &pending).await?;
     if existing.is_none() {
@@ -461,10 +481,10 @@ async fn funding_attempt_identity(
         existing = lineage::lock_pending_attempt(&mut tx, &pending).await?;
     }
     let lineage = existing.ok_or_else(|| TurnStartError::Failed("pending-start lineage is unavailable".to_owned()))?;
-    if lineage.observed_parent != observed_parent || lineage.attempt_ordinal != attempt.attempt_ordinal {
+    if lineage.observed_parent != observed_parent || lineage.attempt_ordinal > attempt.attempt_ordinal {
         return Err(TurnStartError::Failed("checkout does not match durable attempt lineage".to_owned()));
     }
-    tx.commit().await.map_err(|error| TurnStartError::Failed(error.to_string()))?;
+    tx.commit().await.map_err(|error| TurnStartError::Failed(FactoryError::database(&error).0))?;
     Ok(FundingAttemptIdentity {
         pending_start_id: attempt.pending_start_id.clone(),
         org_id: attempt.org_id.clone(),
@@ -783,6 +803,7 @@ impl TurnRuntime {
         pool: PgPool,
         live_runs: Arc<LiveRunRegistry>,
         fleet_config: Option<Arc<FleetConfig>>,
+        funding_policy: Option<Arc<FundingPolicy>>,
     ) -> Self {
         let provider_url = std::env::var("SCARLETT_TURN_PROVIDER_URL")
             .map(|url| url.trim().trim_end_matches('/').to_owned())
@@ -802,9 +823,6 @@ impl TurnRuntime {
             }
             _ => None,
         };
-        let funding_policy = FundingPolicy::load_from_env()
-            .unwrap_or_else(|error| panic!("invalid controller funding policy: {error}"))
-            .map(Arc::new);
         Self {
             pool,
             fleet_config,
@@ -830,7 +848,7 @@ impl TurnRuntime {
         live_runs: Arc<LiveRunRegistry>,
         provider_url: String,
     ) -> Self {
-        let mut runtime = Self::from_env(pool, live_runs, None);
+        let mut runtime = Self::from_env(pool, live_runs, None, None);
         runtime.provider_url = provider_url;
         runtime.api_key = "synthetic-turn-key".to_owned();
         runtime.model = "openai/synthetic-turn-model".to_owned();
@@ -1177,7 +1195,12 @@ impl TurnRuntime {
                         .map_err(FleetPrepareError::Ledger)?;
                     return Err(FleetPrepareError::Setup(error));
                 }
-                if matches!(error, TurnStartError::SpendingPolicyRequired(_) | TurnStartError::SandboxToolchainUnavailable(_)) {
+                if matches!(
+                    error,
+                    TurnStartError::SpendingPolicyRequired(_)
+                        | TurnStartError::SandboxToolchainUnavailable(_)
+                        | TurnStartError::FundingExhausted(_)
+                ) {
                     return Err(FleetPrepareError::Setup(error));
                 }
                 if error.environment() {
@@ -1185,7 +1208,7 @@ impl TurnRuntime {
                         meter.failure = Some(FailureClass::EnvFailure);
                     });
                 }
-                let result = TurnDisposition::Failed(error.to_string());
+                let result = TurnDisposition::Failed(error.log_text());
                 let meter = meter.lock().map(|meter| meter.clone()).unwrap_or_default();
                 return Ok((meter, result));
             }
@@ -1718,28 +1741,37 @@ impl TurnRuntime {
         )
         .await
         .map_err(|error| {
-            TurnStartError::Failed(format!("controller turn history failed: {error}"))
+            TurnStartError::Failed(match error {
+                MemoryThreadError::Database(error) => FactoryError::database(&error).0,
+                error => format!("controller turn history failed: {error}"),
+            })
         })?;
         let trusted = self.sandbox.as_ref().filter(|_| match &dispatch {
             Some(_) => resource != session_id,
             None => std::env::var_os("SCARLETT_LOCAL_REPOSITORY_MAP").is_none(),
         });
+        let server_attempt = dispatch.as_ref().map(|job| {
+            job.claim.try_attempt_identity(job.run, job.binding)
+                .map_err(|error| TurnStartError::Failed(error.to_string()))
+        }).transpose()?;
+        let pinned_parent = match server_attempt.as_ref() {
+            Some(attempt) if self.funding_policy.is_some() => {
+                pinned_parent(&self.pool, attempt).await?
+            }
+            _ => None,
+        };
         let checkout = match (trusted, &dispatch) {
             (Some(roots), Some(job)) => {
                 let lease = job
                     .claim
                     .publication_lease(&self.pool)
                     .map_err(TurnStartError::Failed)?;
-                factory_turn_checkout::provision(&self.pool, job.binding, roots, Some(lease))
+                factory_turn_checkout::provision(&self.pool, job.binding, roots, Some(lease), pinned_parent)
                     .await
                     .map_err(TurnStartError::Failed)?
             }
             _ => None,
         };
-        let server_attempt = dispatch.as_ref().map(|job| {
-            job.claim.try_attempt_identity(job.run, job.binding)
-                .map_err(|error| TurnStartError::Failed(error.to_string()))
-        }).transpose()?;
         let (funding_identity, provider_funding_scope) = match (dispatch.as_ref(), checkout.as_ref(), server_attempt.as_ref()) {
             (Some(job), Some(checkout), Some(server_attempt)) if self.funding_policy.is_some() => {
                 let identity = funding_attempt_identity(&self.pool, server_attempt, checkout.observed_parent()).await?;
@@ -1830,29 +1862,27 @@ impl TurnRuntime {
                 let grant = i64::try_from(grant)
                     .map_err(|_| TurnStartError::Failed("funding grant exceeds ledger range".to_owned()))?;
                 let mut tx = self.pool.begin().await
-                    .map_err(|error| TurnStartError::Failed(error.to_string()))?;
+                    .map_err(|error| TurnStartError::Failed(FactoryError::database(&error).0))?;
                 work_item_funding::set_work_item_limit_in(
                     &mut tx,
                     authorization.org_id(),
                     authorization.project_id(),
                     authorization.work_item_id(),
                     limit,
-                ).await.map_err(|error| TurnStartError::Failed(error.to_string()))?;
-                match work_item_funding::adopt_current_retry_in(&mut tx, identity).await {
-                    Ok(_) => {}
-                    Err(work_item_funding::FundingError::MissingReservation) if identity.attempt_ordinal == 1 => {
-                        work_item_funding::reserve_initial_attempt_in(&mut tx, identity, grant).await
-                            .map_err(|error| TurnStartError::Failed(error.to_string()))?;
-                    }
-                    Err(work_item_funding::FundingError::MissingReservation) => {
-                        work_item_funding::reserve_retry_in(&mut tx, identity, grant).await
-                            .map_err(|error| TurnStartError::Failed(error.to_string()))?;
-                    }
-                    Err(error) => return Err(TurnStartError::Failed(error.to_string())),
-                }
-                tx.commit().await.map_err(|error| TurnStartError::Failed(error.to_string()))?;
+                ).await.map_err(funding_failure)?;
+                let claimed = server_attempt.as_ref()
+                    .map_or(identity.attempt_ordinal, |attempt| attempt.attempt_ordinal);
+                let identity = work_item_funding::fund_attempt_in(
+                    &mut tx,
+                    identity,
+                    claimed,
+                    authorization.retry_policy().generation_cap(),
+                    grant,
+                ).await.map_err(funding_failure)?;
+                tx.commit().await
+                    .map_err(|error| TurnStartError::Failed(FactoryError::database(&error).0))?;
                 Some(FundedRoute {
-                    identity: identity.clone(),
+                    identity,
                     authorization,
                     logical_turn_id: logical_turn_id.to_owned(),
                     provider: route.0.clone(),
@@ -1877,6 +1907,7 @@ impl TurnRuntime {
         if funding_identity.is_some() != funding_authorization.is_some() {
             return Err(TurnStartError::Failed("funding identity and authorization must be paired".to_owned()));
         }
+        let funding_identity = funding_route.as_ref().map(|route| route.identity.clone());
         let repository = match (checkout, server_attempt) {
             (Some(checkout), Some(server_attempt)) => Some(Repository::new(
                 checkout,
@@ -1898,6 +1929,7 @@ impl TurnRuntime {
                 .await
                 .map_err(|error| TurnStartError::Failed(error.to_string()))?;
         }
+        let published = repository.as_ref().map(Repository::published).unwrap_or_default();
         let tools = TurnTools {
             sandbox,
             outcome,
@@ -2126,7 +2158,17 @@ impl TurnRuntime {
                     Err(error) => {
                         emit(json!({"type": "error", "error": "controller turn failed"}));
                         emit(json!({"type": "agent_end", "reason": "error"}));
-                        TurnDisposition::Unknown(error.to_string())
+                        // The provider answered that it could not serve the request, so how the
+                        // attempt ended is known and another may follow, unless this one
+                        // has already published.
+                        let retry = answered_status(&error.0)
+                            .is_some_and(scarlett_runtime::turn::retry::is_retryable)
+                            && !published.load(Ordering::Relaxed);
+                        if durable && retry {
+                            TurnDisposition::Failed(error.to_string())
+                        } else {
+                            TurnDisposition::Unknown(error.to_string())
+                        }
                     }
                     Ok(()) if durable && (aborted || !finished) => TurnDisposition::Unknown(
                         "controller turn did not confirm completion".to_owned(),
@@ -2288,8 +2330,8 @@ pub(in crate::units) async fn submit_message(
                     TurnDisposition::Complete => {}
                     TurnDisposition::Failed(error) | TurnDisposition::Unknown(error) => {
                         // The text can quote the provider's reply, so it is reduced to its kind.
-                        let (kind, status) = failure_kind(&error);
-                        tracing::error!(kind, status, session = %session_id, run = %run_id, "controller turn failed");
+                        let FailureLabel { kind, status, sqlstate, transport } = failure_label(&error);
+                        tracing::error!(kind, status, sqlstate, transport, session = %session_id, run = %run_id, "controller turn failed");
                     }
                     TurnDisposition::Cancelled => {
                         tracing::warn!(session = %session_id, run = %run_id, "controller turn cancelled");
@@ -2333,7 +2375,7 @@ pub(in crate::units) async fn submit_message(
 }
 
 /// Openings of the turn errors this server and Rig write themselves.
-const FAILURE_KINDS: [&str; 14] = [
+const FAILURE_KINDS: [&str; 52] = [
     "controller turn budget exhausted",
     "controller turn timed out",
     "controller turn cancelled",
@@ -2348,6 +2390,44 @@ const FAILURE_KINDS: [&str; 14] = [
     "ProviderError",
     "HttpError",
     "TimeoutError",
+    "JsonError",
+    "UrlError",
+    "RequestError",
+    "cached content",
+    "chat stream",
+    "provider refused completion",
+    "database error",
+    "database connection failed",
+    "database pool timed out",
+    "database pool is closed",
+    "controller turn history failed",
+    "controller turn aborted",
+    "controller session",
+    "controller role configuration is invalid",
+    "selected session model is unavailable",
+    "session model credential unavailable",
+    "custom provider configuration unavailable",
+    "No custom provider with this name",
+    "thread already has blocking run",
+    "thread is reserved",
+    "fleet turn charge uncertain",
+    "funding policy does not authorize",
+    "funded work-item dispatch requires a verified checkout",
+    "checkout does not match durable attempt lineage",
+    "pending-start lineage",
+    "Insufficient work-item funds",
+    "The spending policy's generation cap",
+    "Call reservation exceeds this attempt's remaining grant",
+    "Attempt identity does not match the current leased pending start",
+    "Configured work-item funding policy cannot be changed",
+    "Reservation identity or amount conflicts",
+    "repository checkout",
+    "repository map",
+    "repository revision",
+    "trusted repository",
+    "no trusted local repository mirror",
+    "artifact store",
+    "Git ",
 ];
 
 /// What a turn error may say in the log: one of [`FAILURE_KINDS`] and the HTTP
@@ -2363,6 +2443,60 @@ fn failure_kind(error: &str) -> (&'static str, Option<u16>) {
         .and_then(|(_, rest)| rest.get(..3)?.parse().ok())
         .filter(|status| (100..600).contains(status));
     (kind, status)
+}
+
+/// The HTTP status a provider answered with. Rig writes it right after its own
+/// words, so a status quoted from a reply is never taken for one.
+fn answered_status(error: &str) -> Option<u16> {
+    ["ProviderResponseError: status ", "invalid authentication: status "]
+        .into_iter()
+        .find_map(|answered| error.strip_prefix(answered))
+        .and_then(|rest| rest.get(..3)?.parse().ok())
+}
+
+/// What the log says about a turn error besides [`failure_kind`].
+pub(in crate::units) struct FailureLabel<'a> {
+    pub(in crate::units) kind: &'static str,
+    pub(in crate::units) status: Option<u16>,
+    pub(in crate::units) sqlstate: Option<&'a str>,
+    pub(in crate::units) transport: Option<&'static str>,
+}
+
+pub(in crate::units) fn failure_label(error: &str) -> FailureLabel<'_> {
+    let (kind, status) = failure_kind(error);
+    FailureLabel {
+        kind,
+        status,
+        sqlstate: error.strip_prefix("database error: SQLSTATE ").filter(|code| {
+            code.len() == 5 && code.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        }),
+        transport: scarlett_runtime::providers::TRANSPORT_FAILURES
+            .into_iter()
+            .filter(|_| kind == "HttpError")
+            .find(|reason| {
+                error
+                    .strip_suffix(']')
+                    .and_then(|error| error.strip_suffix(reason))
+                    .is_some_and(|error| error.ends_with(" ["))
+            }),
+    }
+}
+
+/// Nothing a retry can change: the grant did not fit, or the attempts allowed
+/// are used up. Everything else keeps its own text.
+fn funding_failure(error: work_item_funding::FundingError) -> TurnStartError {
+    use work_item_funding::FundingError;
+
+    match error {
+        FundingError::GenerationCapReached { .. } => TurnStartError::FundingExhausted(
+            "The spending policy's generation cap allows no further attempt",
+        ),
+        FundingError::InsufficientFunds { .. } => TurnStartError::FundingExhausted(
+            "The work item's remaining budget does not cover another attempt",
+        ),
+        FundingError::Database(error) => TurnStartError::Failed(FactoryError::database(&error).0),
+        error => TurnStartError::Failed(error.to_string()),
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -2392,12 +2526,22 @@ pub(in crate::units) enum TurnStartError {
     #[error("{0}")]
     SpendingPolicyRequired(&'static str),
     #[error("{0}")]
+    FundingExhausted(&'static str),
+    #[error("{0}")]
     SandboxToolchainUnavailable(&'static str),
     #[error("{0}")]
     Failed(String),
 }
 
 impl TurnStartError {
+    /// The text [`failure_label`] can tell apart, without PostgreSQL's message.
+    pub(in crate::units) fn log_text(&self) -> String {
+        match self {
+            Self::Storage(error) => FactoryError::database(error).0,
+            error => error.to_string(),
+        }
+    }
+
     pub(in crate::units) fn retryable(&self) -> bool {
         matches!(
             self,

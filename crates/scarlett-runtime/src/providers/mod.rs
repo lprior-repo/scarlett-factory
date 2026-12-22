@@ -805,7 +805,7 @@ impl FundableAsyncChatProvider for RigChatProvider {
                         .stream(request)
                 }
             }
-            .map_err(|error| FactoryError::new(sanitize_error(&error_redactor, &error.to_string())))?;
+            .map_err(|error| FactoryError::new(provider_error_text(&error_redactor, &error)))?;
             let handle = UsageHandle::default();
             let stream = RigAsyncChatStream::new(
                 streamed,
@@ -906,7 +906,7 @@ impl ChatProvider for RigChatProvider {
                     .stream(request)
             }
         }
-        .map_err(|error| FactoryError::new(sanitize_error(&error_redactor, &error.to_string())))?;
+        .map_err(|error| FactoryError::new(provider_error_text(&error_redactor, &error)))?;
         Ok(ChatReply::Stream(Box::new(RigChatStream::new(
             runtime,
             streamed,
@@ -1166,7 +1166,7 @@ impl futures::Stream for RigAsyncChatStream {
                             self.usage.missing();
                         }
                         return std::task::Poll::Ready(Some(Err(FactoryError::new(
-                            sanitize_error(&self.error_redactor, &error.to_string()),
+                            provider_error_text(&self.error_redactor, &error),
                         ))));
                     }
                 }
@@ -1218,7 +1218,7 @@ impl futures::Stream for RigAsyncChatStream {
                         self.usage.missing();
                     }
                     return std::task::Poll::Ready(Some(Err(FactoryError::new(
-                        sanitize_error(&self.error_redactor, &error.to_string()),
+                        provider_error_text(&self.error_redactor, &error),
                     ))));
                 }
                 std::task::Poll::Ready(Some(Ok(Item::Event(event)))) => {
@@ -1422,7 +1422,7 @@ impl RigChatStream {
     }
 
     fn provider_error(&self, error: ProviderError) -> FactoryError {
-        FactoryError::new(sanitize_error(&self.error_redactor, &error.to_string()))
+        FactoryError::new(provider_error_text(&self.error_redactor, &error))
     }
 }
 
@@ -1507,6 +1507,53 @@ impl Iterator for RigChatStream {
                 Some(Some(Ok(Item::Unknown(_)))) => {}
             }
         }
+    }
+}
+
+/// Every reason [`provider_error_text`] can append.
+pub const TRANSPORT_FAILURES: [&str; 6] = [
+    "DNS lookup failed",
+    "TLS failed",
+    "connection refused",
+    "connection reset",
+    "timed out",
+    "unreachable",
+];
+
+/// Why a request got no reply, from the causes beneath the client's own error,
+/// whose text stops at the URL.
+fn transport_failure(error: &(dyn std::error::Error + 'static)) -> Option<&'static str> {
+    use std::io::ErrorKind;
+
+    let [dns, tls, refused, reset, timed_out, unreachable] = TRANSPORT_FAILURES;
+    std::iter::successors(Some(error), |cause| cause.source()).find_map(|cause| {
+        let text = cause.to_string();
+        if text.starts_with("dns error") {
+            return Some(dns);
+        }
+        if text.starts_with("invalid peer certificate") || text.starts_with("received fatal alert") {
+            return Some(tls);
+        }
+        match cause.downcast_ref::<std::io::Error>()?.kind() {
+            ErrorKind::ConnectionRefused => Some(refused),
+            ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe => {
+                Some(reset)
+            }
+            ErrorKind::TimedOut => Some(timed_out),
+            ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable => Some(unreachable),
+            _ => None,
+        }
+    })
+}
+
+fn provider_error_text(redactor: &Option<ErrorRedactor>, error: &ProviderError) -> String {
+    let text = sanitize_error(redactor, &error.to_string());
+    match error {
+        ProviderError::Http(cause) => match transport_failure(&**cause) {
+            Some(reason) => format!("{text} [{reason}]"),
+            None => text,
+        },
+        _ => text,
     }
 }
 

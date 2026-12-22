@@ -119,6 +119,8 @@ pub enum FundingError {
         available_microusd: i64,
         requested_microusd: i64,
     },
+    #[error("The spending policy's generation cap of {cap} is reached")]
+    GenerationCapReached { cap: u32 },
     #[error("No matching attempt reservation exists")]
     MissingReservation,
     #[error("Reservation identity or amount conflicts with its existing idempotency key")]
@@ -470,6 +472,70 @@ pub async fn adopt_current_retry_in(
     read_reservation(tx, current, true)
         .await?
         .ok_or(FundingError::MissingReservation)
+}
+
+/// Funds the attempt that now holds the start's lease and returns its identity.
+/// `stored` is the start's lineage, `attempt_ordinal` the attempt the claim is
+/// for. The same attempt keeps its grant. A later one is a retry: the earlier
+/// grant ends, its unsettled calls stay reserved, and the retry gets a grant of
+/// its own. The retry is a new generation once the earlier one has made a call,
+/// so failures before any provider call do not use up `generation_cap`.
+///
+/// The start's row stays locked until `tx` ends, so two attempts never both
+/// pass, and a worker of an earlier attempt can reserve no further call.
+pub async fn fund_attempt_in(
+    tx: &mut Transaction<'_, Postgres>,
+    stored: &AttemptIdentity,
+    attempt_ordinal: i64,
+    generation_cap: u32,
+    amount_microusd: i64,
+) -> Result<AttemptIdentity, FundingError> {
+    stored.validate()?;
+    if attempt_ordinal < stored.attempt_ordinal {
+        return Err(FundingError::LeaseConflict);
+    }
+    if attempt_ordinal == stored.attempt_ordinal {
+        match adopt_current_retry_in(tx, stored).await {
+            Err(FundingError::MissingReservation) => {
+                reserve_retry_in(tx, stored, amount_microusd).await?;
+            }
+            adopted => {
+                adopted?;
+            }
+        }
+        return Ok(stored.clone());
+    }
+    assert_current_attempt(tx, stored).await?;
+    let called: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_work_item_funding_tickets \
+         WHERE pending_start_id = $1::uuid AND work_item_generation = $2)",
+    )
+    .bind(&stored.pending_start_id)
+    .bind(stored.work_item_generation)
+    .fetch_one(&mut **tx)
+    .await?;
+    let work_item_generation = stored
+        .work_item_generation
+        .checked_add(i64::from(called))
+        .filter(|generation| *generation <= i64::from(generation_cap))
+        .ok_or(FundingError::GenerationCapReached { cap: generation_cap })?;
+    let retry = AttemptIdentity {
+        work_item_generation,
+        attempt_ordinal,
+        ..stored.clone()
+    };
+    end_attempts_in(tx, &stored.pending_start_id).await?;
+    sqlx::query(
+        "UPDATE factory_pending_starts SET work_item_generation = $2, attempt_ordinal = $3, \
+         updated_at = clock_timestamp() WHERE id = $1::uuid",
+    )
+    .bind(&retry.pending_start_id)
+    .bind(retry.work_item_generation)
+    .bind(retry.attempt_ordinal)
+    .execute(&mut **tx)
+    .await?;
+    reserve_retry_in(tx, &retry, amount_microusd).await?;
+    Ok(retry)
 }
 
 pub async fn adopt_retry_in(
@@ -901,7 +967,7 @@ pub async fn hold_dead_lease_tickets(pool: &PgPool, limit: u16) -> Result<u64, F
 /// Call this in the transaction that ends the start, after that update. Held
 /// and unknown calls keep their share reserved until each is settled.
 /// Returns how many attempts were released; a repeat releases none.
-pub(crate) async fn end_attempts_in(
+pub async fn end_attempts_in(
     tx: &mut Transaction<'_, Postgres>,
     pending_start_id: &str,
 ) -> Result<u64, sqlx::Error> {

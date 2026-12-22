@@ -483,6 +483,16 @@ impl Decision {
             && matches!(self.field("type"), Some("invokeSkill" | "sendMessage"))
     }
 
+    /// A comment goes to the session its card already has and starts no run, so
+    /// retrying it needs neither a consent to spend nor an unchanged card.
+    pub(super) fn is_gitlab_comment(&self) -> bool {
+        self.field("type") == Some("sendMessage")
+            && self.field("idempotencyKey").is_some_and(|key| {
+                key.starts_with("gitlab:")
+                    && key.ends_with(super::factory_webhooks::authoring::COMMENT)
+            })
+    }
+
     pub(super) fn retryable_failure(&self) -> bool {
         self.status == "failed"
             && failure(self.failure_code.as_deref()).is_none_or(|(_, can_retry)| can_retry)

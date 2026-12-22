@@ -319,6 +319,29 @@ impl Attempt<'_> {
     }
 }
 
+/// Ends the run of an attempt retired in this transaction. Its worker no longer
+/// holds the start, so nobody else can: left open, the run would fail the
+/// successor as a call of unknown outcome, or hold its card for good.
+pub(in crate::units) async fn end_retired_run(
+    tx: &mut Tx<'_>,
+    attempt: &crate::units::factory_run_outcome::AttemptIdentity,
+    at: i64,
+) -> Result<(), Error> {
+    let (prefix, _) = attempt.run_id.rsplit_once(':').ok_or(Error::Unsettled)?;
+    let lease = LeaseIdentity {
+        id: &attempt.pending_start_id,
+        org_id: &attempt.org_id,
+        factory_project_id: &attempt.factory_project_id,
+        owner_id: &attempt.lease_owner,
+    };
+    let run =
+        runs::lock_kickoff_run(tx, lease, &attempt.binding_id, prefix, attempt.attempt_ordinal)
+            .await?
+            .filter(|run| run.run.kickoff_id == attempt.run_id)
+            .ok_or(Error::OwnershipLost)?;
+    apply_end(tx, &run, run.attempt, at, &bare_end(RunOutcome::Error)).await
+}
+
 pub(super) async fn persist_kickoff_completion(
     attempt: &Attempt<'_>,
     pool: &PgPool,

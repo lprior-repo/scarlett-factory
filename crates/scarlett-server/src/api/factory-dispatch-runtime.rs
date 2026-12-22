@@ -3,8 +3,8 @@ use super::ProjectReads;
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_intake_sample::{CARD_SQL, card_wire_for_facts};
 use super::factory_scarlett_api_agent_controller::{
-    FleetAdmission, FleetKickoff, FleetPrepareError, Registry, TurnDisposition, TurnMeter,
-    TurnRuntime,
+    FailureLabel, FleetAdmission, FleetKickoff, FleetPrepareError, Registry, TurnDisposition, TurnMeter,
+    TurnRuntime, failure_label,
 };
 use super::factory_route_dispatch_supervisor::PumpOutcome;
 use super::factory_webhooks::authoring;
@@ -95,13 +95,16 @@ async fn supervise_with_drain<T, D: Future<Output = ()>>(
 impl Runtime {
     #[cfg(test)]
     pub(crate) fn new(pool: PgPool, shutdown: watch::Receiver<bool>) -> Self {
-        Self::with_fleet_config(pool, shutdown, None)
+        let policy = scarlett_runtime::funding_policy::FundingPolicy::load_from_env()
+            .expect("the test's funding policy is valid");
+        Self::with_fleet_config(pool, shutdown, None, policy.map(Arc::new))
     }
 
     pub(crate) fn with_fleet_config(
         pool: PgPool,
         shutdown: watch::Receiver<bool>,
         fleet_config: Option<Arc<scarlett_runtime::fleet_config::FleetConfig>>,
+        funding_policy: Option<Arc<scarlett_runtime::funding_policy::FundingPolicy>>,
     ) -> Self {
         let live_runs = Arc::new(LiveRunRegistry::default());
         let (shutdown_signal, registry_shutdown) = watch::channel(*shutdown.borrow());
@@ -113,7 +116,8 @@ impl Runtime {
             turns: Arc::new(TurnRuntime::from_env(
                 pool,
                 live_runs.clone(),
-                fleet_config.clone(),
+                fleet_config,
+                funding_policy,
             )),
             live_runs,
             wake: Arc::new(Notify::new()),
@@ -617,6 +621,17 @@ impl Effects {
             Err(FleetPrepareError::Setup(super::factory_scarlett_api_agent_controller::TurnStartError::Conflict(_))) => {
                 return Ok(defer_kickoff(attempt.record, "setup_run_conflict"));
             }
+            Err(FleetPrepareError::Setup(super::factory_scarlett_api_agent_controller::TurnStartError::FundingExhausted(message))) => {
+                tracing::warn!(pending_start_id = %attempt.record.id, attempts = attempt.record.attempts, reason = message, "Funded start ended");
+                let meter = TurnMeter::default();
+                let end = metered_end(&meter, RunOutcome::Error);
+                return match attempt.refuse_before_provider(
+                    pool, SystemClock::now_ms(), &end, FailureCode::RunFailed, message,
+                ).await {
+                    Ok(()) => Ok(PendingStartDisposition::Settled),
+                    Err(error) => settlement_failure(attempt.record, error),
+                };
+            }
             Err(FleetPrepareError::Setup(error @ (
                 super::factory_scarlett_api_agent_controller::TurnStartError::SpendingPolicyRequired(_)
                 | super::factory_scarlett_api_agent_controller::TurnStartError::SandboxToolchainUnavailable(_)
@@ -636,8 +651,11 @@ impl Effects {
                     Err(error) => settlement_failure(attempt.record, error),
                 };
             }
-            Err(FleetPrepareError::Setup(_)) => {
+            Err(FleetPrepareError::Setup(error)) => {
+                let error = error.log_text();
+                let FailureLabel { kind, status, sqlstate, transport } = failure_label(&error);
                 tracing::warn!(
+                    kind, status, sqlstate, transport,
                     pending_start_id = %attempt.record.id,
                     attempts = attempt.record.attempts,
                     reason = "nonretryable_setup_failure",
@@ -669,16 +687,18 @@ impl Effects {
                 tracing::warn!(pending_start_id = %attempt.record.id, reason = "turn_deferred", "Factory kickoff deferred");
                 return Ok(PendingStartDisposition::Defer { available_at_ms });
             }
-            TurnDisposition::Failed(_) => {
-                tracing::warn!(kickoff = %run.kickoff_id, failure_class = ?meter.failure, "Factory provider turn failed");
+            TurnDisposition::Failed(error) => {
+                let FailureLabel { kind, status, sqlstate, transport } = failure_label(&error);
+                tracing::warn!(kind, status, sqlstate, transport, kickoff = %run.kickoff_id, failure_class = ?meter.failure, "Factory provider turn failed");
                 metered_end(&meter, RunOutcome::Error)
             }
             TurnDisposition::Cancelled => {
                 tracing::warn!(kickoff = %run.kickoff_id, "Factory provider turn cancelled");
                 metered_end(&meter, RunOutcome::Interrupted)
             }
-            TurnDisposition::Unknown(_) => {
-                tracing::warn!(kickoff = %run.kickoff_id, "Factory provider outcome is unknown");
+            TurnDisposition::Unknown(error) => {
+                let FailureLabel { kind, status, sqlstate, transport } = failure_label(&error);
+                tracing::warn!(kind, status, sqlstate, transport, kickoff = %run.kickoff_id, "Factory provider outcome is unknown");
                 return match self.resume_kickoff(attempt).await {
                     Ok(Recovery::Settled) => Ok(PendingStartDisposition::Settled),
                     Ok(_) => Err(StartError::unknown("Unexpected kickoff reconciliation")),

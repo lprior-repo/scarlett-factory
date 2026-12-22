@@ -1,6 +1,7 @@
 use axum::http::HeaderMap;
 use chrono::{DateTime, SecondsFormat, Utc};
 use scarlett_runtime::pg::factory_dispatch_leases::begin_claim_transaction;
+use scarlett_runtime::pg::work_item_funding::end_attempts_in;
 use serde_json::{Value, json};
 use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
 
@@ -462,14 +463,17 @@ struct QueuedStarts {
 }
 
 /// Locks the starts queued for the card, or returns `None` when a worker already holds one.
+/// A lease that has run out holds nothing: its worker can neither renew nor settle it, and while
+/// dispatch is paused no claim takes it over. An open run still blocks the move through `run_active!`.
 /// Decisions, then starts, then the card is the order approvals and the dispatcher lock in. Claims
 /// skip locked rows, so a claim either committed first and shows as leased here, or finds nothing.
 async fn lock_queued_starts(
     connection: &mut PgConnection,
     request: &Move<'_>,
 ) -> Result<Option<QueuedStarts>, sqlx::Error> {
-    let decisions: Vec<(String, String)> = sqlx::query_as(
-        "SELECT d.id::text, d.status FROM factory_deferred_decisions d
+    let decisions: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT d.id::text, d.status = 'leased'
+             AND (d.lease_expires_at <= clock_timestamp()) IS NOT TRUE FROM factory_deferred_decisions d
          WHERE d.org_id = $1 AND d.factory_project_id = $2 AND d.work_item_id = $3
            AND d.status IN ('pending', 'retry', 'leased')
            AND (d.decision->>'type' = 'invokeSkill' OR EXISTS (
@@ -485,8 +489,9 @@ async fn lock_queued_starts(
     .bind(request.card)
     .fetch_all(&mut *connection)
     .await?;
-    let starts: Vec<(String, String)> = sqlx::query_as(
-        "SELECT p.id::text, p.status FROM factory_pending_starts p
+    let starts: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT p.id::text, p.status = 'leased'
+             AND (p.lease_expires_at <= clock_timestamp()) IS NOT TRUE FROM factory_pending_starts p
          JOIN factory_run_bindings rb ON rb.id::text = p.binding_id AND rb.org_id = p.org_id
               AND rb.factory_project_id = p.factory_project_id
          WHERE p.org_id = $1 AND p.factory_project_id = $2 AND rb.work_item_id = $3
@@ -498,10 +503,10 @@ async fn lock_queued_starts(
     .bind(request.card)
     .fetch_all(connection)
     .await?;
-    if decisions.iter().chain(&starts).any(|(_, status)| status == "leased") {
+    if decisions.iter().chain(&starts).any(|(_, held)| *held) {
         return Ok(None);
     }
-    let ids = |rows: Vec<(String, String)>| rows.into_iter().map(|(id, _)| id).collect();
+    let ids = |rows: Vec<(String, bool)>| rows.into_iter().map(|(id, _)| id).collect();
     Ok(Some(QueuedStarts {
         decisions: ids(decisions),
         starts: ids(starts),
@@ -511,7 +516,7 @@ async fn lock_queued_starts(
 impl QueuedStarts {
     async fn cancel(
         &self,
-        connection: &mut PgConnection,
+        connection: &mut Transaction<'_, Postgres>,
         request: &Move<'_>,
         transition: &str,
         title: &str,
@@ -522,22 +527,26 @@ impl QueuedStarts {
         }
         sqlx::query(
             "UPDATE factory_pending_starts SET status = 'failed', failure_code = NULL, last_error = $2,
-                 updated_at = $3 WHERE id = ANY($1::text[]::uuid[])",
+                 lease_owner = NULL, lease_expires_at = NULL, updated_at = $3 WHERE id = ANY($1::text[]::uuid[])",
         )
         .bind(&self.starts)
         .bind(CANCELED_START)
         .bind(now)
-        .execute(&mut *connection)
+        .execute(&mut **connection)
         .await?;
+        // In this transaction, so that starting the card again finds the budget free.
+        for start in &self.starts {
+            end_attempts_in(connection, start).await?;
+        }
         sqlx::query(
             "UPDATE factory_deferred_decisions SET status = 'superseded', failure_code = NULL,
-                 last_error = $2, completed_at = $3, updated_at = $3
+                 lease_owner = NULL, lease_expires_at = NULL, last_error = $2, completed_at = $3, updated_at = $3
              WHERE id = ANY($1::text[]::uuid[])",
         )
         .bind(&self.decisions)
         .bind(CANCELED_START)
         .bind(now)
-        .execute(&mut *connection)
+        .execute(&mut **connection)
         .await?;
         let event = Event {
             org: request.org,
@@ -1068,6 +1077,127 @@ mod tests {
             |outcome| matches!(outcome, Outcome::Blocked(Blocked::RunActive)),
         )
         .await
+    }
+
+    /// A start and its decision, both leased until `lease`, and a grant of 100 with one call of
+    /// unknown charge.
+    async fn seed_leased_start(
+        pool: &PgPool,
+        run_closed: bool,
+        lease: &str,
+    ) -> Result<(), sqlx::Error> {
+        seed(pool, r#"["queued"]"#, None, 3).await?;
+        bind_run(pool, run_closed, "leased").await?;
+        sqlx::raw_sql(&format!(
+            "UPDATE factory_pending_starts SET lease_owner = 'worker', lease_expires_at = {lease};
+             INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id,
+                 work_item_id, idempotency_key, causal_chain, decision, status, attempts,
+                 available_at, lease_owner, lease_expires_at, created_at, updated_at)
+             VALUES (gen_random_uuid(), 'local', '{PROJECT}', 'evaluation', '{CARD}', 'key', '[]',
+                 '{{\"type\":\"invokeSkill\"}}', 'leased', 1, now(), 'worker', {lease}, now(), now());
+             INSERT INTO factory_work_item_funding (org_id, factory_project_id, work_item_id,
+                 limit_microusd, reserved_microusd) VALUES ('local', '{PROJECT}', '{CARD}', 100, 100);
+             INSERT INTO factory_work_item_funding_reservations (pending_start_id, org_id,
+                 factory_project_id, work_item_id, work_item_generation, attempt_ordinal, lease_owner,
+                 claim_generation, granted_microusd, remaining_microusd)
+             SELECT id, 'local', '{PROJECT}', '{CARD}', 1, 1, 'worker', 1, 100, 70
+             FROM factory_pending_starts;
+             INSERT INTO factory_work_item_funding_tickets (ticket_id, pending_start_id, org_id,
+                 factory_project_id, work_item_id, work_item_generation, attempt_ordinal, lease_owner,
+                 claim_generation, call_number, provider, model, scope, reserved_microusd, status)
+             SELECT gen_random_uuid(), id, 'local', '{PROJECT}', '{CARD}', 1, 1, 'worker', 1, 1,
+                 'provider', 'model', 'scope', 30, 'unknown' FROM factory_pending_starts"
+        ))
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn own_database() -> Result<(replay_db_rs::ReplayDb, PgPool), Box<dyn Error>> {
+        let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+        let pool = PgPool::connect(&db.url()).await?;
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        Ok((db, pool))
+    }
+
+    /// Work left leased by a process that died before its run opened. While dispatch is paused no
+    /// claim recovers it, so a person's move has to.
+    #[tokio::test]
+    async fn a_move_cancels_a_start_whose_lease_expired_and_returns_its_grant()
+    -> Result<(), Box<dyn Error>> {
+        let (_db, pool) = own_database().await?;
+        seed_leased_start(&pool, true, "now() - interval '1 second'").await?;
+        let outcome =
+            commit(&pool, &request("dead-lease", 1, 3), |_| Some(Allowance::Allowed)).await?;
+        assert!(matches!(&outcome, Outcome::Evaluated { changed: true, .. }));
+        let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+            "SELECT status, lease_owner FROM factory_pending_starts
+             UNION ALL SELECT status, lease_owner FROM factory_deferred_decisions
+             WHERE decision->>'type' = 'invokeSkill'",
+        )
+        .fetch_all(&pool)
+        .await?;
+        assert_eq!(rows, [("failed".to_owned(), None), ("superseded".to_owned(), None)]);
+        // Read at once: no maintenance has run. Only the unknown charge stays reserved.
+        let funding: (i64, String, i64) = sqlx::query_as(
+            "SELECT f.reserved_microusd, r.status, r.remaining_microusd
+             FROM factory_work_item_funding f, factory_work_item_funding_reservations r",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(funding, (30, "released".to_owned(), 0));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_move_does_not_cancel_a_live_lease_or_an_open_run() -> Result<(), Box<dyn Error>> {
+        for (run_closed, lease) in [
+            (true, "now() + interval '1 minute'"),
+            (false, "now() - interval '1 second'"),
+        ] {
+            let (_db, pool) = own_database().await?;
+            seed_leased_start(&pool, run_closed, lease).await?;
+            let outcome =
+                commit(&pool, &request("held-lease", 1, 3), |_| Some(Allowance::Allowed)).await?;
+            assert!(matches!(outcome, Outcome::Blocked(Blocked::RunActive)), "{lease}");
+            let kept: (String, i64) = sqlx::query_as(
+                "SELECT p.status, f.reserved_microusd
+                 FROM factory_pending_starts p, factory_work_item_funding f",
+            )
+            .fetch_one(&pool)
+            .await?;
+            assert_eq!(kept, ("leased".to_owned(), 100), "{lease}");
+        }
+        Ok(())
+    }
+
+    /// A claim takes the expired lease over while the move waits for the row.
+    #[tokio::test]
+    async fn a_reclaim_that_commits_first_keeps_its_start() -> Result<(), Box<dyn Error>> {
+        let (_db, pool) = own_database().await?;
+        seed_leased_start(&pool, true, "now() - interval '1 second'").await?;
+        let mut claim = pool.begin().await?;
+        sqlx::query(
+            "UPDATE factory_pending_starts SET lease_owner = 'next', claim_generation = 2,
+                 lease_expires_at = now() + interval '1 minute'",
+        )
+        .execute(&mut *claim)
+        .await?;
+        let reclaim = async {
+            wait_for_blocked(&pool).await?;
+            claim.commit().await
+        };
+        let request = request("reclaim-race", 1, 3);
+        let (outcome, reclaimed) =
+            tokio::join!(commit(&pool, &request, |_| Some(Allowance::Allowed)), reclaim);
+        reclaimed?;
+        assert!(matches!(outcome?, Outcome::Blocked(Blocked::RunActive)));
+        let start: (String, Option<String>) =
+            sqlx::query_as("SELECT status, lease_owner FROM factory_pending_starts")
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(start, ("leased".to_owned(), Some("next".to_owned())));
+        Ok(())
     }
 
     #[tokio::test]

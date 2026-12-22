@@ -492,6 +492,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let dispatch_pause = scarlett_runtime::dispatcher::pause::DispatchPause::from_config(
         launch_environment::var(scarlett_runtime::dispatcher::pause::PAUSE_FILE_ENV).as_deref(),
     )?;
+    let funding_policy = scarlett_runtime::funding_policy::FundingPolicy::load_from_env()
+        .map_err(|error| {
+            std::io::Error::other(format!("SCARLETT_FUNDING_POLICY cannot be used: {error}"))
+        })?
+        .map(Arc::new);
     let port = match launch_environment::var("PORT") {
         Some(port) => port.parse()?,
         None => 8080,
@@ -693,6 +698,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         pool.clone(),
         stop.subscribe(),
         fleet_config.clone(),
+        funding_policy,
     );
     let http_shutdown = stop.subscribe();
     let signal = async {

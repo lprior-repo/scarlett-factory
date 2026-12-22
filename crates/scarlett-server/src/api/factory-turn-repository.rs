@@ -6,10 +6,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::factory_run_outcome::AttemptIdentity;
 use scarlett_runtime::funding_policy::FundingAuthorization;
+use super::factory_dispatch_runtime::kickoff_settlement::end_retired_run;
 use scarlett_runtime::pg::factory_attempt_archive::{
-    AttemptRetirement, MovedParentBoundary, RetirementOutcome, retire_moved_parent_attempt,
+    AttemptArchiveError, AttemptRetirement, MovedParentBoundary, RetirementOutcome, retire_moved_parent_attempt,
 };
-use scarlett_runtime::pg::work_item_funding::AttemptIdentity as FundingAttemptIdentity;
+use scarlett_runtime::pg::work_item_funding::{
+    AttemptIdentity as FundingAttemptIdentity, FundingError,
+};
 use scarlett_runtime::turn::FactoryError;
 use scarlett_runtime::turn::sandbox_tool_runner::RUN_CARGO_TEST;
 use serde::Deserialize;
@@ -28,7 +31,7 @@ pub(super) struct Repository {
     pool: PgPool,
     run: String,
     checked_tree: Option<CheckedTree>,
-    published: bool,
+    published: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
     attempt: AttemptIdentity,
     funding_identity: Option<FundingAttemptIdentity>,
@@ -80,13 +83,18 @@ impl Repository {
             pool,
             run: run.into(),
             checked_tree: None,
-            published: false,
+            published: Arc::default(),
             cancel,
             attempt,
             funding_identity,
             funding_authorization,
             turn_ends,
         }
+    }
+
+    /// Set once this attempt has published, or was retired while publishing.
+    pub(super) fn published(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.published)
     }
 
     async fn authorize_publication(
@@ -209,14 +217,38 @@ impl Repository {
             authorization,
         )
         .await
-        .map_err(|_| FactoryError::new("Could not durably retire moved repository attempt"))?;
+        .map_err(|error| {
+            let (reason, sqlstate) = match &error {
+                AttemptArchiveError::Funding(FundingError::UnresolvedCalls) => {
+                    ("a provider call of this attempt has no settled charge", None)
+                }
+                AttemptArchiveError::Database(error)
+                | AttemptArchiveError::Funding(FundingError::Database(error)) => (
+                    "database",
+                    error.as_database_error().and_then(|database| database.code()),
+                ),
+                _ => ("the attempt or its policy no longer match", None),
+            };
+            tracing::warn!(
+                pending_start_id = %self.attempt.pending_start_id,
+                reason,
+                sqlstate = sqlstate.as_deref(),
+                "Attempt whose repository parent moved was not retired"
+            );
+            FactoryError::new("Could not durably retire moved repository attempt")
+        })?;
+        if outcome != RetirementOutcome::Stale {
+            end_retired_run(&mut tx, &self.attempt, now_ms)
+                .await
+                .map_err(|_| FactoryError::new("Could not end the run of a moved repository attempt"))?;
+        }
         tx.commit().await
             .map_err(|_| FactoryError::new("Could not commit moved repository attempt retirement"))?;
         Ok(outcome)
     }
 
     async fn writable(&self) -> Result<bool, FactoryError> {
-        if self.published
+        if self.published.load(Ordering::Relaxed)
             || self.cancel.load(Ordering::Relaxed)
             || self.checkout.publish_branch().is_none()
             || !self
@@ -384,7 +416,7 @@ impl Repository {
                 "Only the configured repository destination may be published",
             ));
         }
-        if self.published {
+        if self.published.load(Ordering::Relaxed) {
             return Err(FactoryError::new(
                 "this checkout has already published its approved branch",
             ));
@@ -439,12 +471,12 @@ impl Repository {
                 let outcome = self
                     .retire_moved_parent(observed_parent, input.tree, input.branch, boundary)
                     .await?;
-                self.published = true;
+                self.published.store(true, Ordering::Relaxed);
                 self.checked_tree = None;
                 return moved_parent_delivery(outcome);
             }
         };
-        self.published = true;
+        self.published.store(true, Ordering::Relaxed);
         self.checked_tree = None;
         let publication_kind = if authorization.protected.is_some() {
             "protected_integration"
@@ -1143,6 +1175,7 @@ mod publication_wait_tests {
                 worker_id: "worker:1".into(),
                 pool: pool.clone(),
             }),
+            None,
         )
         .await?
         .ok_or("no checkout was provisioned")?;

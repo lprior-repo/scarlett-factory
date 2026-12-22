@@ -234,7 +234,10 @@ async fn paused_gitlab_notification_waits_and_is_delivered_after_the_pause()
     std::fs::write(&pause_file, b"")?;
     storage.dispatch_pause =
         scarlett_runtime::dispatcher::pause::DispatchPause::at(pause_file.clone());
-    dispatch(&storage, &event("held-delivery")).await?;
+    // Two events of one kind on one merge request: neither may replace the other.
+    for delivery in ["held-delivery", "held-later"] {
+        dispatch(&storage, &event(delivery)).await?;
+    }
 
     async fn answers(pool: &sqlx::PgPool) -> sqlx::Result<i64> {
         sqlx::query_scalar("SELECT count(*) FROM scarlett_messages WHERE thread_id='replay-thread'")
@@ -249,7 +252,7 @@ async fn paused_gitlab_notification_waits_and_is_delivered_after_the_pause()
         let worker = tokio::spawn(run(storage.clone(), shutdown));
         for _ in 0..40 {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            if delivered_when > 0 && answers(&storage.pool).await? >= 2 {
+            if delivered_when > 0 && answers(&storage.pool).await? >= 4 {
                 break;
             }
         }
@@ -262,8 +265,11 @@ async fn paused_gitlab_notification_waits_and_is_delivered_after_the_pause()
     assert_eq!(answers(&storage.pool).await?, 0, "a paused notification woke the agent");
 
     std::fs::remove_file(&pause_file)?;
-    run_worker(1).await?;
-    assert_eq!(delivered(&storage.pool).await?, ["held-delivery"]);
-    assert_eq!(answers(&storage.pool).await?, 2, "the signal and its answer");
+    run_worker(2).await?;
+    assert_eq!(delivered(&storage.pool).await?, ["held-delivery", "held-later"]);
+    assert_eq!(answers(&storage.pool).await?, 4, "each signal and its answer");
+    // A redelivery by GitLab is still recognised.
+    dispatch(&storage, &event("held-later")).await?;
+    assert_eq!(answers(&storage.pool).await?, 4);
     Ok(())
 }
