@@ -150,22 +150,37 @@ async fn startup_schema_upgrade_preserves_dataset_data_and_installs_optional_tab
 async fn mounted_dataset_projection_preserves_nested_json_nulls() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, _) = fixture(&db).await?;
+    let created_schema = json!({
+        "type":"object",
+        "properties":{"some":{"default":null}},
+        "freeform":{"created":{"deep":null},"array":[null,{"kept":null}]}
+    });
+    let created_metadata = json!({"origin":"mounted-test","nested":{"value":null}});
     let (status, created) = request_dataset(
         &router,
         Method::POST,
         "/api/datasets",
         json!({
             "name":"Nested Null Projection",
-            "inputSchema":{"type":"object"},
-            "metadata":{"origin":"mounted-test"}
+            "inputSchema":created_schema,
+            "metadata":created_metadata
         }),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["inputSchema"], created_schema);
+    assert_eq!(created["metadata"], created_metadata);
+    for field in ["groundTruthSchema", "requestContextSchema", "scorerIds"] {
+        assert!(created.get(field).is_none(), "{field}");
+    }
     let dataset_id = created["id"].as_str().ok_or("generated dataset id missing")?;
     let dataset_path = format!("/api/datasets/{dataset_id}");
-    let schema = json!({"type":"object","properties":{"some":{"default":null}}});
-    let metadata = json!({"origin":"mounted-test","nested":{"value":null}});
+    let schema = json!({
+        "type":"object",
+        "properties":{"some":{"default":null}},
+        "freeform":{"deep":{"unset":null},"array":[null,{"kept":null}]}
+    });
+    let metadata = json!({"origin":"mounted-test","nested":{"value":null,"deep":{"kept":null}}});
     let (status, patched) = request_dataset(
         &router,
         Method::PATCH,
@@ -176,6 +191,9 @@ async fn mounted_dataset_projection_preserves_nested_json_nulls() -> Result<(), 
     assert_eq!(status, StatusCode::OK, "{patched}");
     assert_eq!(patched["inputSchema"], schema);
     assert_eq!(patched["metadata"], metadata);
+    for field in ["groundTruthSchema", "requestContextSchema", "scorerIds"] {
+        assert!(patched.get(field).is_none(), "{field}");
+    }
 
     let (status, fetched) = request_dataset(&router, Method::GET, &dataset_path, Value::Null).await?;
     assert_eq!(status, StatusCode::OK, "{fetched}");
