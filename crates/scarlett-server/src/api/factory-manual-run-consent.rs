@@ -57,7 +57,7 @@ pub(super) async fn consume(
          WHERE c.org_id = $2 AND c.factory_project_id = $3 AND c.decision_id = d.id \
            AND c.delivery_generation = COALESCE(d.delivery_generation, 0) AND c.consumed_at IS NULL \
            AND d.approved_by IS NOT NULL AND c.actor_id = d.approved_by \
-           AND d.status IN ('pending', 'leased') \
+           AND d.status IN ('pending', 'retry', 'leased') \
            AND d.work_item_id = $4::text \
            AND d.decision->>'type' IN ('invokeSkill', 'sendMessage') \
            AND board.id = $4::text::uuid AND board.decision_id = c.decision_id \
