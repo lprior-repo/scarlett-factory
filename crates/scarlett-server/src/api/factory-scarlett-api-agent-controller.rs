@@ -283,6 +283,18 @@ fn static_body(path: &str) -> Option<Value> {
     }
 }
 
+const THREAD_HEADER: &str = "x-scarlett-thread";
+
+fn thread_header_mismatch(headers: &HeaderMap, active: Option<&str>) -> bool {
+    headers.get(THREAD_HEADER).is_some_and(|expected| {
+        active.is_none_or(|thread| expected.as_bytes() != thread.as_bytes())
+    })
+}
+
+fn thread_conflict(headers: &HeaderMap) -> Response {
+    native_json(StatusCode::CONFLICT, json!({"error":"This thread is no longer active for this session."}), headers)
+}
+
 async fn active_runs_body(
     storage: &ProjectReads,
     live_runs: &LiveRunRegistry,
@@ -794,6 +806,7 @@ pub(super) async fn handle(
             session,
             thread,
             &parts.headers,
+            (&live_runs, parts.extensions.get::<Arc<turn::TurnRuntime>>().map(Arc::as_ref)),
         )
         .await;
     }

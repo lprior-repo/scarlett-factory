@@ -68,6 +68,7 @@ impl LiveRunRegistry {
     fn mark_suspended_if(&self, run_id: &str, token: u64) {
         if let Some(run) = self.runs().get_mut(run_id).filter(|run| run.token == token) {
             run.suspended = true;
+            self.released.notify_waiters();
         }
     }
 
@@ -112,6 +113,16 @@ impl LiveRunRegistry {
         loop {
             let released = self.released.notified();
             if self.blocking_run_on(thread_id).is_none() {
+                return;
+            }
+            released.await;
+        }
+    }
+
+    pub async fn wait_for_quiescent(&self, thread_id: &str) {
+        loop {
+            let released = self.released.notified();
+            if !self.runs().values().any(|run| run.thread_id == thread_id && run.blocking && !run.suspended) {
                 return;
             }
             released.await;

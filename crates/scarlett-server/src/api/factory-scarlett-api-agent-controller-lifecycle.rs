@@ -55,6 +55,8 @@ pub(in crate::units) struct Registry {
     pub(in crate::units) signal_waiting: tokio::sync::Notify,
     #[cfg(test)]
     pub(in crate::units) signal_start_gate: Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
+    #[cfg(test)]
+    pub(in crate::units) delete_commit_gate: Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
 }
 
 pub(super) struct Session {
@@ -167,6 +169,8 @@ impl Registry {
             signal_waiting: Default::default(),
             #[cfg(test)]
             signal_start_gate: Mutex::new(None),
+            #[cfg(test)]
+            delete_commit_gate: Mutex::new(None),
         }
     }
 
@@ -206,8 +210,12 @@ impl Registry {
         let mut sessions = self.shard(session_id).lock().await;
         match sessions.get_mut(session_id) {
             Some(session) => {
+                if let Some(events) = session.stream.take() {
+                    stream::revoke(&events);
+                }
                 session.resource = resource;
                 session.thread.clear();
+                session.hub = Arc::new(ApprovalHub::default());
                 true
             }
             None => false,
@@ -229,6 +237,9 @@ impl Registry {
         };
         if session.thread == thread_id {
             session.thread.clear();
+            if let Some(events) = &session.stream {
+                stream::clear_binding(events);
+            }
             true
         } else {
             false
@@ -431,9 +442,7 @@ impl Registry {
             return Err(CreateError::Denied);
         }
 
-        let (current_thread, cold_session): (String, bool) = if let Some(session) = live
-            && !session.thread.is_empty()
-        {
+        let (current_thread, cold_session): (String, bool) = if let Some(session) = live {
             (session.thread.clone(), false)
         } else {
             let scope = Map::from_iter([("factorySessionId".to_owned(), json!(session_id))]);
@@ -444,34 +453,36 @@ impl Registry {
             let Some(row) = row.filter(|row| row.resource_id == resource) else {
                 return Err(CreateError::Denied);
             };
-            (row.id, live.is_none())
+            (row.id, true)
         };
-        lookup_thread(connection, &current_thread, resource)
-            .await?
-            .filter(|row| row.resource_id == resource)
-            .filter(|row| {
-                !row.metadata
-                    .get("forkedSubagent")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                    && row
-                        .metadata
-                        .get("factorySessionId")
-                        .and_then(Value::as_str)
-                        .is_none_or(|owner| owner == session_id)
-            })
-            .ok_or(CreateError::Denied)?;
-        model_context::check_authority_on(
-            connection,
-            LOCAL,
-            model_context::Address {
-                session: session_id,
-                resource,
-                thread: &current_thread,
-            },
-            storage.integrations,
-        )
-        .await??;
+        if !current_thread.is_empty() {
+            lookup_thread(connection, &current_thread, resource)
+                .await?
+                .filter(|row| row.resource_id == resource)
+                .filter(|row| {
+                    !row.metadata
+                        .get("forkedSubagent")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                        && row
+                            .metadata
+                            .get("factorySessionId")
+                            .and_then(Value::as_str)
+                            .is_none_or(|owner| owner == session_id)
+                })
+                .ok_or(CreateError::Denied)?;
+            model_context::check_authority_on(
+                connection,
+                LOCAL,
+                model_context::Address {
+                    session: session_id,
+                    resource,
+                    thread: &current_thread,
+                },
+                storage.integrations,
+            )
+            .await??;
+        }
         let target = lookup_thread(connection, thread_id, resource)
             .await?
             .filter(|row| row.resource_id == resource)
@@ -499,9 +510,11 @@ impl Registry {
         )
         .await??;
         let events = live.and_then(|session| session.stream.clone());
-        let snapshot = events
-            .as_ref()
-            .map(|_| Snapshot::new(Some(&Value::Object(target.metadata))));
+        let snapshot = events.as_ref().map(|_| {
+            let mut snapshot = Snapshot::new(Some(&Value::Object(target.metadata)));
+            snapshot.binding = Some((resource.to_owned(), thread_id.to_owned()));
+            snapshot
+        });
         let current_tags = live.map_or_else(Map::new, |session| session.tags.clone());
         Ok(PreparedBinding {
             sessions,
@@ -559,17 +572,23 @@ impl SignalBinding {
     }
 }
 
+pub(super) enum SignalBindingState {
+    Ready(SignalBinding),
+    Missing,
+    Changed,
+}
+
 pub(super) async fn prepare_signal_binding(
     registry: &Registry,
     storage: &ProjectReads,
     session_id: &str,
     expected: Option<&SignalBinding>,
-) -> Result<Option<SignalBinding>, CreateError> {
+) -> Result<SignalBindingState, CreateError> {
     let foreign: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM source_control_sessions
         WHERE session_id=$1 AND (org_id IS DISTINCT FROM $2 OR user_id IS DISTINCT FROM $2))")
         .bind(session_id).bind(LOCAL).fetch_one(&storage.pool).await?;
     if foreign {
-        return Ok(None);
+        return Ok(SignalBindingState::Missing);
     }
     let (live, has_events) = {
         let sessions = registry.shard(session_id).lock().await;
@@ -577,14 +596,14 @@ pub(super) async fn prepare_signal_binding(
         (session.map(SignalBinding::from_session), session.is_some_and(|s| s.stream.is_some()))
     };
     if expected.is_some_and(|expected| live.as_ref() != Some(expected)) {
-        return Ok(None);
+        return Ok(if live.is_some() { SignalBindingState::Changed } else { SignalBindingState::Missing });
     }
     let recovering = live.is_none();
     let Some(binding) = resolve_binding(storage, session_id, live).await? else {
-        return Ok(None);
+        return Ok(SignalBindingState::Missing);
     };
     if expected.is_some_and(|expected| expected != &binding) {
-        return Ok(None);
+        return Ok(SignalBindingState::Changed);
     }
     let snapshot = if has_events {
         None
@@ -595,7 +614,7 @@ pub(super) async fn prepare_signal_binding(
     let mut sessions = registry.shard(session_id).lock().await;
     if let Some(session) = sessions.get_mut(session_id) {
         if !binding.matches(session) {
-            return Ok(None);
+            return Ok(SignalBindingState::Changed);
         }
         if session.stream.is_none() {
             session.stream = snapshot.map(stream::events);
@@ -609,9 +628,9 @@ pub(super) async fn prepare_signal_binding(
             hub: Arc::new(ApprovalHub::default()),
         });
     } else {
-        return Ok(None);
+        return Ok(SignalBindingState::Missing);
     }
-    Ok(Some(binding))
+    Ok(SignalBindingState::Ready(binding))
 }
 
 async fn resolve_binding(

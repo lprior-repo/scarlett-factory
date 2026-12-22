@@ -134,6 +134,9 @@ pub(super) fn begin_thread_run(
     let channel = channels
         .entry(key.clone())
         .or_insert_with(ThreadChannel::new);
+    if channel.deleting {
+        return Err(ThreadRunError::ReservationCanceled);
+    }
     if let Some(active) = &channel.active_run {
         return Err(ThreadRunError::AlreadyActive {
             active_run_id: active.run_id.clone(),
@@ -220,6 +223,9 @@ pub(super) fn reserve_thread_work(
     let channel = channels
         .entry(key.clone())
         .or_insert_with(ThreadChannel::new);
+    if channel.deleting {
+        return Err(ThreadRunError::ReservationCanceled);
+    }
     if let Some(active) = &channel.active_run {
         if active_run_id_filter.is_some_and(|expected| expected != active.run_id) {
             return Err(ThreadRunError::TargetRunMismatch {
@@ -345,7 +351,10 @@ pub(super) fn complete(key: &ThreadKey, run_id: &str, epoch: u64) {
     prune_if_idle(&mut channels, key);
 }
 
-fn grant_next(channel: &mut ThreadChannel, key: &ThreadKey) {
+pub(super) fn grant_next(channel: &mut ThreadChannel, key: &ThreadKey) {
+    if channel.deleting {
+        return;
+    }
     loop {
         let Some(work) = channel.deferred.pop_front() else {
             return;

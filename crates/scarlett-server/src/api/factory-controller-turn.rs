@@ -309,7 +309,7 @@ async fn settle_token_usage(
     pool: &PgPool,
     resource: &str,
     thread: &str,
-    events: &stream::Events,
+    events: &stream::RunEvents,
     meter: &Arc<Mutex<TurnMeter>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let increment = meter
@@ -326,16 +326,13 @@ async fn settle_token_usage(
         .lock()
         .map_err(|_| std::io::Error::other("controller usage meter lock poisoned"))?
         .acknowledge_token_usage(&increment);
-    stream::publish_model_events(
-        events,
-        [json!({
-            "type":"usage_update",
-            "usage":Snapshot::token_usage(Some(&increment)),
-            "total":total
-        })],
-    );
+    events.committed(json!({
+        "type":"usage_update",
+        "usage":Snapshot::token_usage(Some(&increment)),
+        "total":total
+    }));
     if let Some(snapshot) = Snapshot::load(pool, resource, thread).await? {
-        stream::rebind(events, snapshot);
+        events.refresh(snapshot);
     }
     Ok(())
 }
@@ -740,6 +737,15 @@ impl TurnCancellationRegistry {
         }
     }
 
+    fn cancel_thread(&self, thread: &str) {
+        let sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        for cancellations in sessions.values().filter_map(|threads| threads.get(thread)) {
+            for cancellation in cancellations.values() {
+                cancellation.cancel();
+            }
+        }
+    }
+
     fn cancel_session_thread(&self, session: &str, thread: &str) -> bool {
         let sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(cancellations) = sessions
@@ -820,6 +826,10 @@ impl TurnRuntime {
             cancellations: Arc::new(TurnCancellationRegistry::default()),
             funding_policy,
         }
+    }
+
+    pub(super) fn abort_thread_for_delete(&self, thread_id: &str) {
+        self.cancellations.cancel_thread(thread_id);
     }
 
     pub(in crate::units) fn abort_session_thread(&self, session_id: &str, thread_id: &str) -> bool {
@@ -1060,6 +1070,7 @@ impl TurnRuntime {
                 session: session_id,
             },
             None,
+            true,
         )
         .await
         .map(|_| true)
@@ -1113,6 +1124,7 @@ impl TurnRuntime {
                 session: session_id.as_ref(),
             },
             route.as_ref(),
+            false,
         )
         .await
         .map(|_| ())
@@ -1290,9 +1302,10 @@ impl TurnRuntime {
         address: Address<'_>,
         expected: &RouteAuthorization,
         fleet_route: Option<&FleetRoute>,
+        interactive: bool,
     ) -> Result<RigChatProvider, FactoryError> {
         let resolved = self
-            .turn_model(storage, address, fleet_route)
+            .turn_model(storage, address, fleet_route, interactive)
             .await
             .map_err(|_| FactoryError::new("session model authorization unavailable"))?;
         let (provider, model, client, _, _, current) = resolved;
@@ -1308,6 +1321,7 @@ impl TurnRuntime {
         storage: &ProjectReads,
         address: Address<'_>,
         fleet_route: Option<&FleetRoute>,
+        interactive: bool,
     ) -> Result<
         (
             String,
@@ -1448,11 +1462,21 @@ impl TurnRuntime {
                 },
             ));
         }
-        let selected_explicitly = matches!(
-            metadata["factoryModelSelection"]["kind"].as_str(),
-            Some("model" | "pack" | "default")
-        );
-        if !selected_explicitly && self.enabled() {
+        let selected_explicitly = scarlett_core::contracts::model_selection::parse_stored_model_selection(
+            &metadata["factoryModelSelection"],
+        ).is_some();
+        let resolved_policy = if interactive {
+            policy::resolve(&storage.pool, "local", address, storage.integrations).await?
+        } else {
+            None
+        };
+        if !selected_explicitly
+            && self.enabled()
+            && resolved_policy
+                .as_ref()
+                .and_then(|policy| policy.default_model_id())
+                .is_none()
+        {
             return Ok((
                 "openai".to_owned(),
                 self.model.clone(),
@@ -1473,9 +1497,11 @@ impl TurnRuntime {
                 },
             ));
         }
-        let policy = policy::resolve(&storage.pool, "local", address, storage.integrations)
-            .await?
-            .ok_or(TurnStartError::ModelUnavailable)?;
+        let policy = if interactive {
+            resolved_policy
+        } else {
+            policy::resolve(&storage.pool, "local", address, storage.integrations).await?
+        }.ok_or(TurnStartError::ModelUnavailable)?;
         let head = policy
             .selected_pack(Some(&metadata))
             .and_then(|pack| pack["models"].get(0));
@@ -1643,6 +1669,7 @@ impl TurnRuntime {
         if expected_thread.is_some_and(queue_reserved) {
             return Err(TurnStartError::ThreadReserved);
         }
+        let interactive = dispatch.is_none();
         let fleet_route = dispatch
             .as_ref()
             .and_then(|job| job.fleet_plan.as_ref())
@@ -1674,7 +1701,10 @@ impl TurnRuntime {
         let (thread, resource, events, hub, reservation, cancel, cancellation_registration) = {
             let mut sessions = registry.shard(session_id).lock().await;
             let session = match signal.as_ref() {
-                Some((binding, _)) => sessions.get_mut(session_id).filter(|s| binding.matches(s)),
+                Some((binding, _)) => match sessions.get_mut(session_id) {
+                    Some(session) if !binding.matches(session) => return Err(TurnStartError::ThreadChanged),
+                    session => session,
+                },
                 None => resume_session(&mut sessions, storage, session_id)
                     .await.map_err(|error| TurnStartError::Failed(error.to_string()))?,
             }.ok_or(TurnStartError::MissingSession)?;
@@ -1698,6 +1728,9 @@ impl TurnRuntime {
                     .map_err(|error| TurnStartError::Failed(error.to_string()))?
             };
             let hub = Arc::clone(&session.hub);
+            if runs::thread_is_deleting(storage, &session.resource, &session.thread) {
+                return Err(TurnStartError::Conflict("thread deletion in progress".to_owned()));
+            }
             let reservation = self
                 .live_runs
                 .reserve(&session.thread)
@@ -1726,7 +1759,7 @@ impl TurnRuntime {
         let route_session = session_id.to_owned();
         let route = self.turn_model(
             storage, Address { resource: &resource, thread: &thread, session: session_id },
-            fleet_route.as_ref(),
+            fleet_route.as_ref(), interactive,
         ).await?;
         let meter = dispatch
             .as_ref()
@@ -2000,8 +2033,10 @@ impl TurnRuntime {
         let thread_run_guard = if let Some((binding, _)) = signal.as_ref() {
             let sessions = registry.shard(session_id).try_lock()
                 .map_err(|_| TurnStartError::Conflict("controller binding is being updated".to_owned()))?;
-            if !sessions.get(session_id).is_some_and(|session| binding.matches(session)) {
-                return Err(TurnStartError::ThreadChanged);
+            match sessions.get(session_id) {
+                Some(session) if !binding.matches(session) => return Err(TurnStartError::ThreadChanged),
+                None => return Err(TurnStartError::MissingSession),
+                Some(_) => {}
             }
             runs::begin_controller_signal_run(instance, &resource, &thread, run_id, &config.model)
         } else {
@@ -2037,6 +2072,7 @@ impl TurnRuntime {
         let cancellation_hub = Arc::clone(&hub);
         let cancellation_thread = thread.clone();
         let cancellation_run = run_id.clone();
+        let events = Arc::new(stream::RunEvents::new(events, &resource, &thread, &run_id));
         Ok((async move {
             let _cancellation_registration = cancellation_registration;
             if cancel.load(Ordering::Relaxed) {
@@ -2081,7 +2117,7 @@ impl TurnRuntime {
                         if let Some(id) = worker_saved_error.take() {
                             event["persistedErrorMessageId"] = json!(id);
                         }
-                        stream::publish_model_events(&worker_events, [event]);
+                        worker_events.committed(event);
                     })
                 };
                 let redactor = redactor.as_ref();
@@ -2117,13 +2153,16 @@ impl TurnRuntime {
                     }
                     worker_terminal.publish(ended, || {
                         attach_persisted_error(&mut event, &worker_saved_error);
-                        if ended || event["type"] == "agent_start" {
+                        if matches!(event["type"].as_str(), Some("agent_start" | "agent_end" | "error" | "message_update")) {
                             event["threadId"] = json!(config.thread_id);
                         }
                         if ended {
                             run_guard.agent_end(suspended);
                         }
-                        stream::publish_model_events(&worker_events, [event]);
+                        worker_events.publish(event);
+                        if ended {
+                            worker_events.finish();
+                        }
                         if changed && let Some((feed, project)) = &worker_feed {
                             feed.touch(project);
                         }
@@ -2174,6 +2213,7 @@ impl TurnRuntime {
                                 },
                                 expected,
                                 fleet_route.as_ref(),
+                                interactive,
                             ).await?;
                             Ok(observed_provider(
                                 client,
@@ -2253,7 +2293,8 @@ impl TurnRuntime {
             terminal.publish(true, || {
                 let mut event = json!({"type":"agent_end", "reason":"error", "threadId": thread});
                 attach_persisted_error(&mut event, &saved_error);
-                stream::publish_model_events(&events, [event]);
+                events.publish(event);
+                events.finish();
                 if let Some((feed, project)) = feed {
                     feed.touch(&project);
                 }
@@ -2332,17 +2373,12 @@ pub(super) async fn handle_message(
             headers,
         );
     };
-    let expected_thread = body.and_then(|body| body.get("threadId"));
-    let expected_thread = match expected_thread {
+    let expected_thread = match headers.get(super::THREAD_HEADER) {
+        Some(value) => match value.to_str() {
+            Ok(thread) => Some(thread),
+            Err(_) => return super::thread_conflict(headers),
+        },
         None => None,
-        Some(Value::String(id)) if !id.trim().is_empty() => Some(id.as_str()),
-        Some(_) => {
-            return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error":"threadId must be a non-empty string"}),
-                headers,
-            );
-        }
     };
     submit_message(
         runtime,
@@ -2400,16 +2436,23 @@ pub(super) async fn submit_signal(
             let mut pinned = None;
             loop {
                 let changed = runtime.live_runs.admission_changed();
+                use super::lifecycle::SignalBindingState;
                 let binding = match prepare_signal_binding(registry, storage, session_id, pinned.as_ref()).await {
-                    Ok(Some(binding)) => binding,
-                    Ok(None) | Err(CreateError::Denied | CreateError::Policy(_)) => return Err(TurnStartError::MissingSession),
+                    Ok(SignalBindingState::Ready(binding)) => binding,
+                    Ok(SignalBindingState::Changed) => return Err(TurnStartError::ThreadChanged),
+                    Ok(SignalBindingState::Missing) | Err(CreateError::Denied | CreateError::Policy(_)) => return Err(TurnStartError::MissingSession),
                     Err(error) => return Err(TurnStartError::Failed(error.to_string())),
                 };
                 let binding = pinned.get_or_insert(binding);
                 let admission = {
                     let sessions = registry.shard(session_id).lock().await;
-                    if !sessions.get(session_id).is_some_and(|s| binding.matches(s)) {
-                        return Err(TurnStartError::MissingSession);
+                    match sessions.get(session_id) {
+                        Some(session) if !binding.matches(session) => return Err(TurnStartError::ThreadChanged),
+                        None => return Err(TurnStartError::MissingSession),
+                        Some(_) => {}
+                    }
+                    if super::thread_header_mismatch(headers, Some(&binding.thread)) {
+                        return Err(TurnStartError::ExpectedThreadMismatch);
                     }
                     if queue_reserved(&binding.thread) {
                         return Err(TurnStartError::ThreadReserved);
@@ -2483,6 +2526,9 @@ pub(super) async fn submit_signal(
                 }
             }
         }
+        Ok(Err(TurnStartError::ExpectedThreadMismatch)) => super::thread_conflict(headers),
+        Ok(Err(TurnStartError::ThreadChanged)) if headers.contains_key(super::THREAD_HEADER) =>
+            super::thread_conflict(headers),
         Ok(Err(TurnStartError::MissingSession | TurnStartError::ThreadChanged)) =>
             native_json(StatusCode::NOT_FOUND, json!({"error":"Session not found"}), headers),
         Ok(Err(TurnStartError::Signal(error))) => super::steer::rejected_steer(error, headers),
@@ -2573,6 +2619,8 @@ pub(in crate::units) enum TurnStartError {
     MissingSession,
     #[error("controller session binding changed before dispatch")]
     ThreadChanged,
+    #[error("expected thread is no longer active")]
+    ExpectedThreadMismatch,
     #[error("thread is reserved for queued turns")]
     ThreadReserved,
     #[error("selected session model is unavailable")]
@@ -2945,7 +2993,7 @@ async fn run_turn(
 ) -> Result<(), FactoryError> {
     let mut ids = UuidIds;
     let clock = WallClock;
-    let mut approval = ParkingApprovalGate::new(hub, &config.thread_id, run_id);
+    let mut approval = ParkingApprovalGate::with_cancel(hub, &config.thread_id, run_id, Arc::clone(&cancel));
     let mut sink = AsyncTurnRowSink {
         inner: PgTurnRowSink::new(
             pool.clone(),

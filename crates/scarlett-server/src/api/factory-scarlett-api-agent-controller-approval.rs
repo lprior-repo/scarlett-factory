@@ -262,10 +262,14 @@ pub(super) async fn handle(
     };
     let (status, body, suspension_error) = if route == "tool-approval" {
         let (status, body) = approval_response(&hub, &parsed, &thread);
-        if body["ok"].as_bool() == Some(true)
-            && let Some(events) = registry.stream_for(&session_id).await
-        {
-            super::stream::clear_approval(&events, &thread, &parsed.tool_call_id);
+        if body["ok"].as_bool() == Some(true) {
+            let sessions = registry.shard(&session_id).lock().await;
+            if let Some(session) = sessions.get(&*session_id)
+                && Arc::ptr_eq(&session.hub, &hub) && session.thread == thread
+                && let Some(events) = &session.stream
+            {
+                super::stream::clear_approval(events, &thread, &parsed.tool_call_id);
+            }
         }
         (status, body, None)
     } else {
@@ -595,12 +599,18 @@ async fn emit_resume_error(
     parsed: &Parsed,
     message: String,
 ) {
-    let events = match registry.open_stream(storage, session_id).await {
-        Ok(Some(events)) => events,
-        Ok(None) | Err(_) => {
-            release_suspension_claim(hub, parsed, thread);
-            return;
+    let scoped_events = {
+        let mut sessions = registry.shard(session_id).lock().await;
+        match super::lifecycle::resume_session(&mut sessions, storage, session_id).await {
+            Ok(Some(session)) if Arc::ptr_eq(&session.hub, hub) && session.thread == thread => {
+                session.events(&storage.pool).await.ok().map(|events| (events, session.resource.clone()))
+            }
+            _ => None,
         }
+    };
+    let Some((events, resource)) = scoped_events else {
+        release_suspension_claim(hub, parsed, thread);
+        return;
     };
     let event = json!({
         "type": "error",
@@ -615,7 +625,7 @@ async fn emit_resume_error(
     let run_id = parsed.run_id.clone();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        super::stream::publish_model_events(&events, [event]);
+        super::stream::publish_notice(&events, &resource, &thread, event);
         release_suspension_claim_by_id(&hub, &tool_call_id, &thread, run_id.as_deref());
     });
 }

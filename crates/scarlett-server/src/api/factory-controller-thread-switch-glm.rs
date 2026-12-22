@@ -75,6 +75,20 @@ pub(in crate::units) async fn handle(
         }
         Err(_) => return storage_failure(headers),
     };
+    if headers.contains_key(super::THREAD_HEADER) {
+        let mut sessions = registry.shard(&session_id).lock().await;
+        if !sessions.contains_key(&*session_id) {
+            match super::lifecycle::resume_session(&mut sessions, storage, &session_id).await {
+                Ok(Some(_)) => {}
+                Ok(None) | Err(CreateError::Denied | CreateError::Policy(_)) =>
+                    return native_json(StatusCode::NOT_FOUND, session_not_started(&session_id), headers),
+                Err(_) => return storage_failure(headers),
+            }
+        }
+        if super::thread_header_mismatch(headers, sessions.get(&*session_id).map(|s| s.thread.as_str())) {
+            return super::thread_conflict(headers);
+        }
+    }
     let mut target_guard = match storage.pool.begin().await {
         Ok(transaction) => transaction,
         Err(_) => return storage_failure(headers),

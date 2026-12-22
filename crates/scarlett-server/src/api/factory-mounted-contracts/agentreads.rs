@@ -262,6 +262,157 @@ async fn mounted_controller_signals_start_idle_turns_and_survive_the_finishing_w
 }
 
 #[tokio::test]
+async fn stale_controller_thread_header_does_not_mutate_the_new_binding() -> TestResult {
+    let (storage, _db, _) = connection().await?;
+    let pool = storage.pool.clone();
+    let (provider, _provider, mut calls) = controlled_provider(0).await?;
+    let (router, live, _, _) = controller(storage, provider);
+    let http = Http::new(router, 0).await?;
+    let session = "review-stale-session";
+    http.create(session).await?;
+    let path = format!("/api/agent-controller/code/sessions/{session}");
+    let current = http.request(Method::POST, &format!("{path}/threads"), Some(json!({})), StatusCode::OK).await?;
+    let current = current["id"].as_str().ok_or("missing replacement thread ID")?;
+    http.signal(session, "messages", "running on current thread", StatusCode::OK).await?;
+    let complete = provider_call(&mut calls, &["running on current thread"]).await?;
+    for (method, leaf, body) in [
+        (Method::POST, "abort".to_owned(), None),
+        (Method::POST, "steer".to_owned(), Some(json!({"message":"stale steer"}))),
+        (Method::POST, "follow-up".to_owned(), Some(json!({"message":"stale follow-up"}))),
+        (Method::DELETE, format!("threads/{session}"), None),
+    ] {
+        let request = http.client.request(method, format!("{}{path}/{leaf}", http.url))
+            .header("x-scarlett-thread", session);
+        let response = match body { Some(body) => request.json(&body), None => request }.send().await?;
+        assert_eq!(response.status(), StatusCode::CONFLICT, "{leaf}");
+    }
+    assert!(live.blocking_run_on(current).is_some());
+    assert!(complete.send(()).is_ok(), "the stale abort did not stop the new run");
+    persisted(&pool, &live, current, &["running on current thread"]).await?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM scarlett_threads WHERE id=$1)")
+        .bind(session).fetch_one(&pool).await?;
+    assert!(exists, "stale delete left the viewed thread intact");
+    assert!(calls.try_recv().is_err(), "stale signals were not delivered");
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_a_starting_controller_run_waits_and_excludes_new_signals() -> TestResult {
+    let (storage, _db, _) = connection().await?;
+    let pool = storage.pool.clone();
+    let (provider, _provider, mut calls) = controlled_provider(0).await?;
+    let (router, live, instance, _) = controller(storage, provider);
+    let http = Http::new(router, 0).await?;
+    let thread = "review-delete-starting";
+    http.create(thread).await?;
+    let reservation = live.reserve(thread).map_err(|run| format!("{run:?}"))?;
+    let starting = runs::begin_controller_signal_run(instance, "local", thread, "starting-delete-run", "test")
+        .map_err(|err| format!("{err:?}"))?;
+    let path = format!("/api/agent-controller/code/sessions/{thread}/threads/{thread}");
+    let delete = http.client.delete(format!("{}{path}", http.url)).header("x-scarlett-thread", thread).send();
+    tokio::pin!(delete);
+    tokio::select! {
+        response = &mut delete => return Err(format!("delete returned before cancellation: {}", response?.status()).into()),
+        result = timeout(Duration::from_secs(3), starting.cancelled()) => { result?; }
+    }
+    http.signal(thread, "steer", "must not be queued", StatusCode::CONFLICT).await?;
+    starting.finish("aborted");
+    assert!(timeout(Duration::from_millis(100), &mut delete).await.is_err());
+    drop(reservation);
+    assert_eq!(delete.await?.status(), StatusCode::OK);
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM scarlett_threads WHERE id=$1)")
+        .bind(thread).fetch_one(&pool).await?;
+    assert!(!exists);
+    http.signal(thread, "follow-up", "must not revive deleted thread", StatusCode::NOT_FOUND).await?;
+    assert!(calls.try_recv().is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn disconnected_delete_finalizes_the_committed_thread() -> TestResult {
+    let (storage, _db, _) = connection().await?;
+    let pool = storage.pool.clone();
+    let (provider, _provider, mut calls) = controlled_provider(0).await?;
+    let (router, _, _, registry) = controller(storage, provider);
+    let http = Http::new(router.clone(), 0).await?;
+    let session = "review-disconnected-delete";
+    http.create(session).await?;
+    let path = format!("/api/agent-controller/code/sessions/{session}");
+    let (committed, ready) = oneshot::channel();
+    let (release, gate) = oneshot::channel();
+    *registry.delete_commit_gate.lock().await = Some((committed, gate));
+    let request = axum::http::Request::builder().method(Method::DELETE)
+        .uri(format!("{path}/threads/{session}")).header(header::HOST, "localhost")
+        .header("x-scarlett-thread", session)
+        .body(axum::body::Body::empty())?;
+    let mut delete = tokio::spawn(router.oneshot(request));
+    tokio::select! {
+        response = &mut delete => {
+            let response = response??;
+            return Err(format!("delete returned {} before commit gate: {:?}", response.status(),
+                to_bytes(response.into_body(), 4096).await?).into());
+        }
+        reached = timeout(Duration::from_secs(3), ready) => {
+            reached.map_err(|_| "delete did not reach commit gate")??;
+        }
+    }
+    assert_eq!(registry.thread_for(session).await.as_deref(), Some(session));
+    delete.abort();
+    assert!(delete.await.unwrap_err().is_cancelled());
+    release.send(()).unwrap();
+    let transition = timeout(Duration::from_secs(3), registry.transition_guard(session)).await
+        .map_err(|_| "delete did not release transition after client canceled")?;
+    assert_eq!(registry.thread_for(session).await, None);
+    drop(transition);
+    let response = http.client.post(format!("{}{path}/messages", http.url))
+        .header("x-scarlett-thread", session).json(&json!({"message":"cannot revive"}))
+        .send().await?;
+    assert!(!response.status().is_success());
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_messages WHERE thread_id=$1")
+        .bind(session).fetch_one(&pool).await?;
+    assert_eq!(rows, 0);
+    assert!(calls.try_recv().is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn conditional_replacement_cannot_override_a_newer_thread_choice() -> TestResult {
+    let (storage, _db, _) = connection().await?;
+    let (provider, _provider, _) = controlled_provider(0).await?;
+    let (router, _, _, registry) = controller(storage, provider);
+    let http = Http::new(router, 0).await?;
+    for (session, switched) in [("review-replacement-races", true), ("review-replacement-switch", false)] {
+        http.create(session).await?;
+        let path = format!("/api/agent-controller/code/sessions/{session}");
+        let target = http.request(Method::POST, &format!("{path}/threads"), Some(json!({})), StatusCode::OK).await?;
+        let newer = http.request(Method::POST, &format!("{path}/threads"), Some(json!({})), StatusCode::OK).await?;
+        http.request(Method::POST, &format!("{path}/thread"), Some(json!({"threadId":session})), StatusCode::OK).await?;
+        http.request(Method::DELETE, &format!("{path}/threads/{session}"), None, StatusCode::OK).await?;
+        if switched {
+            http.request(Method::POST, &format!("{path}/thread"), Some(json!({"threadId":newer["id"]})), StatusCode::OK).await?;
+            let response = http.client.post(format!("{}{path}/threads", http.url))
+                .header("x-scarlett-thread", "").json(&json!({})).send().await?;
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+        }
+        let response = http.client.post(format!("{}{path}/thread", http.url))
+            .header("x-scarlett-thread", "").json(&json!({"threadId":target["id"]})).send().await?;
+        assert_eq!(response.status(), if switched { StatusCode::CONFLICT } else { StatusCode::OK });
+        let selected = if switched { &newer } else { &target };
+        assert_eq!(registry.thread_for(session).await.as_deref(), selected["id"].as_str());
+    }
+    let session = "review-replacement-create";
+    http.create(session).await?;
+    let path = format!("/api/agent-controller/code/sessions/{session}");
+    http.request(Method::DELETE, &format!("{path}/threads/{session}"), None, StatusCode::OK).await?;
+    let response = http.client.post(format!("{}{path}/threads", http.url))
+        .header("x-scarlett-thread", "").json(&json!({})).send().await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let created: Value = response.json().await?;
+    assert_eq!(registry.thread_for(session).await.as_deref(), created["id"].as_str());
+    Ok(())
+}
+
+#[tokio::test]
 async fn waiting_controller_signal_cannot_cross_a_thread_switch() -> TestResult {
     let (storage, _db, _) = connection().await?;
     let (provider, _provider, mut calls) = controlled_provider(0).await?;
@@ -273,13 +424,23 @@ async fn waiting_controller_signal_cannot_cross_a_thread_switch() -> TestResult 
     let finishing = runs::begin_thread_run(instance, "code", Some("local"), session, "ending", "synthetic-turn-model")
         .map_err(|error| format!("{error:?}"))?;
     assert!(finishing.take_follow_ups().is_empty());
-    let signal = http.signal(session, "follow-up", "must not cross", StatusCode::NOT_FOUND);
-    tokio::pin!(signal);
-    wait_for_signal(&registry, &mut signal).await?;
+    let mut waiting = Vec::new();
+    for (route, header) in [("steer", Some(session)), ("follow-up", Some(session)), ("follow-up", None)] {
+        let mut request = http.client.post(format!("{}/api/agent-controller/code/sessions/{session}/{route}", http.url))
+            .json(&json!({"message":"must not cross"}));
+        if let Some(header) = header {
+            request = request.header("x-scarlett-thread", header);
+        }
+        let signal = tokio::spawn(request.send());
+        timeout(Duration::from_secs(3), registry.signal_waiting.notified()).await?;
+        waiting.push((header, signal));
+    }
     http.request(Method::POST, &format!("/api/agent-controller/code/sessions/{session}/thread"),
         Some(json!({"threadId":"reads-switch-target"})), StatusCode::OK).await?;
     finishing.finish("complete");
-    assert_eq!(signal.await?, json!({"error":"Session not found"}));
+    for (header, signal) in waiting {
+        assert_eq!(signal.await??.status(), if header.is_some() { StatusCode::CONFLICT } else { StatusCode::NOT_FOUND });
+    }
     assert!(calls.try_recv().is_err());
     Ok(())
 }

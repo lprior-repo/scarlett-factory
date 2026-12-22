@@ -46,7 +46,13 @@ pub(in crate::units) fn queue_controller_signal(
     let mut channels = hub()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some(active) = channels.get_mut(&key).and_then(|channel| channel.active_run.as_mut()) else {
+    let Some(channel) = channels.get_mut(&key) else {
+        return Ok(ControllerAdmission::Idle(follow_up));
+    };
+    if channel.deleting {
+        return Err(ThreadRunError::ReservationCanceled);
+    }
+    let Some(active) = channel.active_run.as_mut() else {
         return Ok(ControllerAdmission::Idle(follow_up));
     };
     if active.inbox.closed || *active.cancel.borrow() {
@@ -77,6 +83,7 @@ pub(in crate::units) fn deliver_active_signal(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let active = channels
         .get_mut(&key)
+        .filter(|channel| !channel.deleting)
         .and_then(|channel| channel.active_run.as_mut())
         .filter(|active| {
             active.run_id == run_id && !active.inbox.starting && !active.inbox.closed && !*active.cancel.borrow()
