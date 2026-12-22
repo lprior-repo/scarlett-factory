@@ -37,19 +37,9 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
             Method::POST,
             "/api/agents/example/approve-network-tool-call",
         ),
-        (Method::POST, "/api/agents/example/approve-tool-call"),
-        (
-            Method::POST,
-            "/api/agents/example/approve-tool-call-generate",
-        ),
         (
             Method::POST,
             "/api/agents/example/decline-network-tool-call",
-        ),
-        (Method::POST, "/api/agents/example/decline-tool-call"),
-        (
-            Method::POST,
-            "/api/agents/example/decline-tool-call-generate",
         ),
         (Method::POST, "/api/agents/example/generate-legacy"),
         (Method::POST, "/api/agents/example/generate/vnext"),

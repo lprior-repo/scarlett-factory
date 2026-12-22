@@ -362,13 +362,15 @@ async fn run_dispatch_child(expect_success: bool) -> TestResult {
     let feed = Arc::new(crate::units::Feed::default());
     let prepare: Option<FleetKickoff<FleetPrepareError>> =
         Some(Box::new(|fence, _context| Box::pin(async move { Ok(fence) })));
+    let (cancel, _registration) = turn_runtime.register_kickoff_cancellation(&registry, &storage, &job)
+        .await.map_err(|error| error.to_string())?;
     let result = turn_runtime.dispatch(
         &registry,
         &storage,
         (&feed, &job),
         &binding,
         claim,
-        "Run the exact configured trusted Sol route.",
+        ("Run the exact configured trusted Sol route.", None, &cancel),
         FleetAdmission::Reserved { plan, turn },
         prepare,
     ).await;

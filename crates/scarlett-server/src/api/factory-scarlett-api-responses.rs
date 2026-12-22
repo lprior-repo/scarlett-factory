@@ -138,7 +138,7 @@ async fn execute(
         headers,
     )
     .await?;
-    let record = Record::new(&input, agent_id, &agent.model, created_at, &result, parent)
+    let record = Record::new(&input, agent_id, &agent.model, &agent.version, created_at, &result, parent)
         .ok_or_else(|| {
             error(
                 StatusCode::BAD_GATEWAY,
@@ -177,6 +177,7 @@ fn storage_error(headers: &HeaderMap, source: &storage::Error) -> Response {
             body_issue(headers, field, "Does not match the previous response")
         }
         storage::Error::AgentChanged
+        | storage::Error::Referenced
         | storage::Error::Lineage(scarlett_runtime::pg::responses_lineage::LineageError::Changed) => {
             error(StatusCode::CONFLICT, headers, source.to_string())
         }

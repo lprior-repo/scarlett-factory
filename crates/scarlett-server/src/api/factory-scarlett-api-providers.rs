@@ -1183,8 +1183,113 @@ pub(super) async fn handle(
 #[cfg(test)]
 mod configured_registry_tests {
     use super::*;
+    use std::sync::Arc;
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Method, Request},
+    };
+    use replay_db_rs::{ReplayDb, ToolPaths};
+    use tower::ServiceExt;
 
-    
+    fn mounted(url: &str, config: ProviderRegistryConfig) -> axum::Router {
+        let storage = super::super::factory_scarlett_api_agent_controller::test_support::storage_at(url);
+        let runtime = super::super::DispatchRuntime::new(
+            storage.pool.clone(),
+            tokio::sync::watch::channel(false).1,
+        );
+        super::super::factory_router::router_with_provider_registry(
+            storage,
+            Arc::default(),
+            Arc::new(tokio::sync::Notify::new()),
+            super::super::Original::Disabled,
+            runtime,
+            config,
+        )
+    }
 
-    
+    async fn get(router: axum::Router, path: &str, origin: Option<&str>) -> (StatusCode, Value) {
+        let mut builder = Request::builder()
+            .method(Method::GET)
+            .uri(path)
+            .header("host", "localhost");
+        if let Some(origin) = origin {
+            builder = builder.header("origin", origin);
+        }
+        let response = router.oneshot(builder.body(Body::empty()).unwrap()).await.unwrap();
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 1_048_576).await.unwrap();
+        let body = serde_json::from_slice(&bytes).unwrap();
+        (status, body)
+    }
+
+    #[test]
+    fn configured_registry_rejects_malformed_maps_and_mismatched_ids() {
+        let malformed = json!({"processorProviders": [], "toolProviders": {}});
+        assert!(validate_registry(malformed).is_err());
+        let mut sample: Value =
+            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/provider-registry-test-fixture.json")))
+                .expect("valid provider fixture");
+        assert!(validate_registry(sample.clone()).is_ok());
+        sample["toolProviders"]["sample-tools"]["info"]["id"] = json!("other");
+        assert!(validate_registry(sample).is_err());
+    }
+
+    #[tokio::test]
+    async fn mounted_tool_provider_reads_distinguish_disabled_from_fixture_readiness() {
+        for path in [
+            "/api/tool-providers",
+            "/api/tool-providers/sample-tools/health",
+            "/api/tool-providers/sample-tools/auth-status/sample-auth",
+        ] {
+            assert!(super::super::factory_route_registry::is_registered(&Method::GET, path));
+        }
+
+        let db = ReplayDb::start(ToolPaths::from_path().expect("find PostgreSQL tooling"))
+            .await
+            .expect("start isolated PostgreSQL");
+        let url = db.url();
+        let fixture_dir = tempfile::tempdir().expect("create provider registry directory");
+        let registry_path = fixture_dir.path().join("provider-registry.json");
+        tokio::fs::write(
+            &registry_path,
+            include_str!(concat!(env!("OUT_DIR"), "/provider-registry-test-fixture.json")),
+        )
+        .await
+        .expect("write provider registry fixture");
+
+        let unconfigured = mounted(&url, ProviderRegistryConfig::default());
+        let (status, body) = get(unconfigured, "/api/tool-providers/sample-tools/health", None).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body, json!({"error":"Editor is not configured"}));
+
+        let configured = mounted(&url, ProviderRegistryConfig::new(Some(registry_path)));
+        let (status, body) = get(configured.clone(), "/api/tool-providers", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["providers"][0]["id"], "sample-tools");
+        assert_eq!(
+            body["providers"][0]["capabilities"],
+            json!({"multipleConnectionsPerToolkit":false,"batchConnectionStatus":false,"reauthorizeReusesConnectionId":false})
+        );
+        let (status, body) = get(configured.clone(), "/api/tool-providers/sample-tools/health", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"ok":true}));
+        let (status, body) = get(
+            configured.clone(),
+            "/api/tool-providers/sample-tools/auth-status/sample-auth",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"status":"complete"}));
+
+        let (status, body) = get(
+            configured.clone(),
+            "/api/tool-providers/sample-tools/health",
+            Some("https://foreign.example"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body, json!({"error":"unauthorized"}));
+        db.stop().await.expect("stop isolated PostgreSQL");
+    }
 }

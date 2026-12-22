@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
@@ -229,6 +231,19 @@ impl OverviewInputs {
         Ok(compute_factory_metrics(&inputs, window, |board, stage| {
             board_outcome(board.and_then(|index| self.boards.get(index)), stage)
         })?)
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct SplitWindow(Arc<AtomicBool>);
+
+impl SplitWindow {
+    pub(super) fn pending(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    pub(super) fn set(&self, pending: bool) {
+        self.0.store(pending, Ordering::Release);
     }
 }
 

@@ -6,3 +6,4 @@ pub mod repository_access;
 pub mod rows;
 pub mod state;
 pub mod workdir;
+pub mod workspace_vector;

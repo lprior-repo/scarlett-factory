@@ -1434,6 +1434,8 @@ async fn resumed_role_child() -> RoleTestResult {
     let (_stop, stopped) = tokio::sync::watch::channel(false);
     let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), stopped);
     let feed = Arc::new(crate::units::Feed::default());
+    let (cancel, _registration) = runtime.turns.register_kickoff_cancellation(&runtime.registry, &storage, &run)
+        .await.map_err(|error| error.to_string())?;
     let (meter, disposition) = runtime
         .turns
         .dispatch(
@@ -1442,7 +1444,7 @@ async fn resumed_role_child() -> RoleTestResult {
             (&feed, &run),
             &binding,
             claim,
-            "Resume using the saved plan.",
+            ("Resume using the saved plan.", None, &cancel),
             super::FleetAdmission::Unconfigured,
             None,
         )

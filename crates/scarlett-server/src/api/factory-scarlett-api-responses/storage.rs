@@ -23,6 +23,8 @@ pub(super) enum Error {
     AgentChanged,
     #[error("Access denied: thread belongs to a different resource")]
     Denied,
+    #[error("Stored Responses anchor is referenced by a later response")]
+    Referenced,
     #[error("Previous response does not match {0}")]
     Mismatch(&'static str),
 }
@@ -288,7 +290,19 @@ pub(super) async fn delete(pool: &PgPool, id: &str, caller: &str) -> Result<Opti
     let Some(row) = lookup(&mut transaction, id, caller).await? else {
         return Ok(None);
     };
-    responses_lineage::delete_in(&mut transaction, &row).await?;
+    responses_lineage::delete_in(&mut transaction, &row)
+        .await
+        .map_err(|source| {
+            let referenced = matches!(&source, LineageError::Database(sql) if sql
+                .as_database_error()
+                .and_then(|database| database.constraint())
+                == Some("scarlett_responses_anchor_referenced"));
+            if referenced {
+                Error::Referenced
+            } else {
+                Error::Lineage(source)
+            }
+        })?;
     if !visible_agent(&mut *transaction, &row.agent_id, caller, true).await? {
         return Ok(None);
     }

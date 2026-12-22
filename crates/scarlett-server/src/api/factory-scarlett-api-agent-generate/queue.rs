@@ -283,7 +283,7 @@ pub(super) async fn submit(mut job: Generation, pending: Pending) -> Response {
     let response_headers = headers.clone();
     let execution = tokio::spawn(async move {
         let _permit = permit;
-        match tokio::time::timeout(TURN_LIMIT, super::execute(job, Some(scheduled))).await {
+        match tokio::time::timeout(TURN_LIMIT, super::execute(job, Some(scheduled), None)).await {
             Ok(response) => {
                 if !response.status().is_success() {
                     tracing::warn!(status = %response.status(), "Queued agent generation failed");
