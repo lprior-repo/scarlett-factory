@@ -86,12 +86,20 @@ async fn answer(body: Value, gate: Arc<Gate>) -> Response {
         json!({"documentation":{"workflowPatterns":["sleep"],"stepExamples":[],"bestPractices":[]},"webResources":[]})
     } else if input.contains("Plan a native Scarlett workflow as steps") {
         let ask = input.contains("clarify-first") && !input.contains("two seconds");
-        let questions = if ask {
+        let complete_empty = input.contains("complete-empty");
+        let no_question_empty = input.contains("no-question-empty");
+        let questions = if ask && !no_question_empty {
             json!([{"id":"duration","question":"How long?","type":"text"}])
         } else {
             json!([])
         };
-        json!({"tasks":[{"id":"wait","content":"Pause for two seconds","priority":"high","dependencies":[],"notes":"Use a sleep step"}],"questions":questions,"reasoning":"A pause is sufficient","planComplete":!ask,"message":"Confirm the delay"})
+        let tasks = if ask || complete_empty || no_question_empty {
+            json!([])
+        } else {
+            json!([{"id":"wait","content":"Pause for two seconds","priority":"high","dependencies":[],"notes":"Use a sleep step"}])
+        };
+        let plan_complete = !ask && !no_question_empty;
+        json!({"tasks":tasks,"questions":questions,"reasoning":"A pause is sufficient","planComplete":plan_complete,"message":"Confirm the delay"})
     } else if input
         .contains("Build the approved tasks as one complete native Scarlett workflow definition")
         && input.contains("Pause for two seconds")
@@ -100,7 +108,7 @@ async fn answer(body: Value, gate: Arc<Gate>) -> Response {
             gate.entered.notify_one();
             gate.release.notified().await;
         }
-        json!({"id":"approved-delay","inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"graph":[{"type":"sleep","id":"pause","duration":2000}]})
+        json!({"id":"model-generated-delay","inputSchema":{"type":"object"},"outputSchema":{"type":"object"},"graph":[{"type":"sleep","id":"pause","duration":2000}]})
     } else {
         return (StatusCode::BAD_REQUEST, "Unexpected workflow request").into_response();
     };
@@ -152,7 +160,11 @@ async fn saved(router: &Router) -> TestResult {
     let (status, workflow) =
         send(router, Method::GET, "/api/workflows/approved-delay", None).await?;
     assert_eq!(status, StatusCode::OK, "{workflow}");
-    assert!(workflow.to_string().contains("pause"), "{workflow}");
+    assert_eq!(workflow["name"], "approved-delay", "{workflow}");
+    assert_eq!(workflow["stepGraph"][0]["id"], "pause", "{workflow}");
+    let (status, impostor) =
+        send(router, Method::GET, "/api/workflows/model-generated-delay", None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{impostor}");
     Ok(())
 }
 #[tokio::test]
@@ -208,10 +220,19 @@ async fn clarification_then_approval_survives_remount_and_replays_observed_event
     let done = stream(&router, "observe", "ask", json!({})).await?;
     let finish = done.last().ok_or("missing completion")?;
     assert_eq!(finish["type"], "workflow-finish");
+    assert_eq!(finish["payload"]["workflowStatus"], "success", "{done:?}");
     assert_eq!(
         finish["payload"]["finalWorkflowResult"]["workflowId"], "approved-delay",
         "{done:?}"
     );
+    let (status, impostor) = send(
+        &router,
+        Method::GET,
+        "/api/workflows/model-generated-delay",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{impostor}");
     let (status, _) = send(
         &router,
         Method::POST,
@@ -222,6 +243,76 @@ async fn clarification_then_approval_survives_remount_and_replays_observed_event
     assert_eq!(status, StatusCode::CONFLICT);
     saved(&ctx.router(&fx).await?).await
 }
+#[tokio::test]
+async fn editing_conflicts_with_concurrent_definition_changes_without_overwriting_them() -> TestResult {
+    let fx = fixture().await?;
+    let ctx = Context::new().await?;
+    let router = ctx.router(&fx).await?;
+    let original = json!({
+        "id":"existing-flow",
+        "description":"Original",
+        "inputSchema":{"type":"object"},
+        "outputSchema":{"type":"object"},
+        "graph":[{"type":"sleep","id":"original-pause","duration":1}]
+    });
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/stored/workflows",
+        Some(original),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let input = json!({"inputData":{"action":"edit","workflowName":"existing-flow","description":"Change it"},"requestContext":{"controller":{"session":{"modelId":"openai/gpt-4o-mini"}}}});
+    let events = stream(&router, "stream", "concurrent-edit", input).await?;
+    assert!(events.iter().any(|event| {
+        event["type"] == "workflow-step-result"
+            && event["payload"]["stepName"] == "planning-and-approval"
+            && event["payload"]["status"] == "suspended"
+    }), "{events:?}");
+
+    let competing = json!({
+        "id":"existing-flow",
+        "description":"Concurrent update",
+        "inputSchema":{"type":"object"},
+        "outputSchema":{"type":"object"},
+        "graph":[{"type":"sleep","id":"concurrent-pause","duration":3}]
+    });
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/stored/workflows",
+        Some(competing),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    post_run(
+        &router,
+        "resume",
+        "concurrent-edit",
+        json!({"resumeData":{"approved":true}}),
+    )
+    .await?;
+    let observed = stream(&router, "observe", "concurrent-edit", json!({})).await?;
+    let finish = observed.last().ok_or("missing completion")?;
+    assert_eq!(finish["payload"]["workflowStatus"], "failed", "{observed:?}");
+    assert_eq!(
+        finish["payload"]["metadata"]["error"],
+        json!({
+            "name":"WorkflowBuilderError",
+            "message":"workflow-builder generated definition is invalid: workflow changed since planning"
+        }),
+        "{observed:?}"
+    );
+    let (status, saved) = send(&router, Method::GET, "/api/workflows/existing-flow", None).await?;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["name"], "existing-flow", "{saved}");
+    assert_eq!(saved["stepGraph"][0]["id"], "concurrent-pause", "{saved}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn no_wait_returns_while_provider_is_blocked_and_observer_follows_the_run() -> TestResult {
     let fx = fixture().await?;
@@ -312,6 +403,50 @@ async fn existing_run_start_and_resume_acknowledge_and_reject_foreign_ownership(
     );
     saved(&router).await
 }
+#[tokio::test]
+async fn empty_task_clarification_survives_remount_and_uses_supplied_answer() -> TestResult {
+    let fx = fixture().await?;
+    let ctx = Context::new().await?;
+    let router = ctx.router(&fx).await?;
+    let events = stream(&router, "stream", "clarification-only", start("clarify-first")).await?;
+    assert_eq!(events[0]["type"], "workflow-start");
+    assert_eq!(events[2]["payload"]["output"]["questions"][0]["id"], "duration", "{events:?}");
+    assert_eq!(events[2]["payload"]["output"]["currentPlan"]["tasks"], json!([]), "{events:?}");
+
+    let router = ctx.router(&fx).await?;
+    assert_eq!(stream(&router, "observe", "clarification-only", json!({})).await?, events);
+    let approval = finished(
+        &router,
+        "resume",
+        "clarification-only",
+        json!({"resumeData":{"answers":{"duration":"two seconds"}}}),
+    ).await?;
+    assert_eq!(approval["status"], "suspended", "{approval}");
+    assert_eq!(approval["steps"]["planning-and-approval"]["suspendPayload"]["taskList"][0]["id"], "wait");
+    let request_count = ctx.requests.lock().unwrap().len();
+    assert_eq!(request_count, 3, "clarification restart should replan without building before approval");
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_empty_task_plans_fail_with_empty_plan_error() -> TestResult {
+    for (run_id, description) in [
+        ("complete-empty-plan", "complete-empty"),
+        ("questionless-empty-plan", "no-question-empty"),
+    ] {
+        let fx = fixture().await?;
+        let ctx = Context::new().await?;
+        let router = ctx.router(&fx).await?;
+        let events = stream(&router, "stream", run_id, start(description)).await?;
+        let finish = events.last().ok_or("missing workflow finish")?;
+        assert_eq!(finish["type"], "workflow-finish", "{events:?}");
+        assert_eq!(finish["payload"]["workflowStatus"], "failed", "{events:?}");
+        assert_eq!(finish["payload"]["metadata"]["error"]["message"], "workflow-builder plan is empty", "{events:?}");
+        assert_eq!(ctx.requests.lock().unwrap().len(), 2, "empty plan must be rejected before build generation");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn native_planning_prompts_preserve_grounded_json_contracts() -> TestResult {
     let fx = fixture().await?;

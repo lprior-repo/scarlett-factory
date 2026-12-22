@@ -52,6 +52,33 @@ fn original_journal_and_core_merge_cases_match_exact_fixtures()
 }
 
 #[test]
+fn pending_merge_retains_new_nested_run_ids() {
+    let existing = serde_json::json!({
+        "status": "running",
+        "output": [{"__scarlett_foreach_queued__": true, "nestedRunId": "run-child-old"}],
+        "metadata": {"foreachNestedRunIds": {"old": "run-old", "same": "run-before"}}
+    });
+    let result = serde_json::json!({
+        "status": "success",
+        "output": [{"__scarlett_pending__": true}],
+        "metadata": {"foreachNestedRunIds": {"new": "run-new", "same": "run-after"}}
+    });
+
+    assert_eq!(
+        merge_step_result(Some(&existing), &result),
+        serde_json::json!({
+            "status": "running",
+            "output": [null],
+            "metadata": {"foreachNestedRunIds": {
+                "old": "run-old",
+                "same": "run-after",
+                "new": "run-new"
+            }}
+        })
+    );
+}
+
+#[test]
 fn journal_entry_serialization_distinguishes_missing_payload_from_json_null()
 -> Result<(), Box<dyn std::error::Error>> {
     let missing = serde_json::to_value(JournalWriteEntry {

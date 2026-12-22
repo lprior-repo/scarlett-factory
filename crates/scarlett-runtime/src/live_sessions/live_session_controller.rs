@@ -176,7 +176,7 @@ where
                     thread_id,
                 }) => {
                     if let Some(thread_id) = &thread_id {
-                        let _ = self.host.clear_and_release_lock(thread_id).await;
+                        self.host.clear_and_release_lock(thread_id).await?;
                     }
                     return self.finish_resource_change(session_id, generation, resource_id);
                 }
@@ -445,5 +445,20 @@ mod tests {
     async fn set_resource_id_on_absent_session_is_an_error() {
         let controller = controller(None, Arc::new(LiveRunRegistry::default()));
         assert!(controller.set_resource_id("missing", "r9").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn failed_resource_release_preserves_the_tracked_resource() {
+        let controller = controller(Some("lock busy"), Arc::new(LiveRunRegistry::default()));
+
+        assert_eq!(
+            controller.set_resource_id("s1", "r9").await,
+            Err("lock busy".to_owned())
+        );
+        let guard = controller.lock();
+        assert_eq!(
+            guard.sessions.session("s1").map(|session| session.resource.as_str()),
+            Some("r0")
+        );
     }
 }

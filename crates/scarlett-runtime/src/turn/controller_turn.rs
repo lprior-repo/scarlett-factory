@@ -418,6 +418,49 @@ impl AsyncTurn<'_, '_> {
                     return Ok(RoundControl::Break(ControllerEnd::Finish("aborted")));
                 }
                 if calls.is_empty() {
+                    let pending = self
+                        .deps
+                        .history
+                        .finish_with_pending_user_messages()
+                        .map_err(ControllerRoundError::Direct)?;
+                    if let Some(pending) = pending {
+                        if !response.is_empty() {
+                            if let Some(id) = message {
+                                let now = self.deps.clock.now();
+                                self.emit(json!({"type":"message_end","id":id})).await.map_err(ControllerRoundError::Direct)?;
+                                self.live = None;
+                                let mut parts = self.open.take().map(|open| open.parts).unwrap_or_default();
+                                parts.push(text_part(&response, &now));
+                                self.rows.push(stored_assistant(
+                                    &id,
+                                    &self.config.thread_id,
+                                    &self.config.resource_id,
+                                    &now,
+                                    parts,
+                                    Some(&response),
+                                    Some(assistant_metadata(&self.config.model, &self.config.provider)),
+                                ));
+                            }
+                            chat.push(json!({"role":"assistant","content":response}));
+                        } else {
+                            self.close_open().await.map_err(ControllerRoundError::Direct)?;
+                        }
+                        for (text, metadata) in pending {
+                            let id = self.deps.ids.next_id();
+                            let now = self.deps.clock.now();
+                            let signal = UserSignal::with_signal(&id, &text, &now, &metadata);
+                            self.emit(json!({"type":"message_start","message":signal.start()})).await.map_err(ControllerRoundError::Direct)?;
+                            self.emit(json!({"type":"message_end","id":id})).await.map_err(ControllerRoundError::Direct)?;
+                            self.rows.push(signal.row(&self.config.thread_id, &self.config.resource_id));
+                            chat.push(json!({"role":"user","content":text}));
+                        }
+                        return Ok(RoundControl::Continue);
+                    }
+                    if response.is_empty() {
+                        return Err(ControllerRoundError::Persist(StepFailure::provider(
+                            FactoryError::new("provider ended without assistant text or tool calls"),
+                        )));
+                    }
                     if let Some(id) = message {
                         let now = self.deps.clock.now();
                         self.emit(json!({"type":"message_end","id":id})).await.map_err(ControllerRoundError::Direct)?;

@@ -2,6 +2,8 @@ use scarlett_runtime::embed::pgvector::{
     Filter, LogicalOp, QueryOptions, UpsertRow, query_statements, upsert_statements,
 };
 use serde_json::Value;
+#[path = "../fixture_yaml.rs"]
+mod fixture_yaml;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -9,12 +11,10 @@ const TABLE: &str = "\"memory_messages_384\"";
 const VECTOR_TYPE: &str = "public.vector";
 
 fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
-    let path = concat!(
+    fixture_yaml::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/embed/parity/pgvector.json"
-    );
-    let text = std::fs::read_to_string(path)?;
-    Ok(serde_json::from_str(&text)?)
+        "/tests/embed/parity/pgvector.yaml"
+    ))
 }
 
 fn str_at<'a>(value: &'a Value, what: &str) -> Result<&'a str, Box<dyn std::error::Error>> {

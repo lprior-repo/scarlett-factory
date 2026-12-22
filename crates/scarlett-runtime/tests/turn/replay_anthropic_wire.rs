@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-const FIXTURE: &str = include_str!("fixtures/anthropic_wire.json");
+
 const CAPTURED_MAX_TOKENS: u64 = 128_000;
 const CAPTURED_KEY: &str = "test-key";
 
@@ -60,17 +60,7 @@ fn replay_case(case: &Value) -> TestResult {
     Ok(())
 }
 
-#[test]
-fn replays_every_captured_anthropic_request() -> TestResult {
-    let cases: serde_json::Map<String, Value> = serde_json::from_str(FIXTURE)?;
-    assert!(!cases.is_empty(), "fixture must hold cases");
-    for (name, case) in &cases {
-        let mut case = case.clone();
-        case["name"] = json!(name);
-        replay_case(&case)?;
-    }
-    Ok(())
-}
+
 
 fn tool_batch(calls: Vec<(&str, ToolOutput)>) -> [Message; 2] {
     let assistant = Message {

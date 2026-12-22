@@ -119,14 +119,18 @@ pub(in crate::units) fn validation_error(
     body: Option<&Value>,
     headers: &HeaderMap,
 ) -> Option<Response> {
-    if method == Method::DELETE || body.is_none() {
+    if method == Method::DELETE {
         return None;
     }
-    let Some(Value::Object(fields)) = body else {
-        let received = body.map_or("undefined", json_kind);
-        return Some(invalid_body("root", "object", received, headers));
+    let Some(body) = body else {
+        return (method == Method::POST).then(|| {
+            invalid_body("objective", "string", "undefined", headers)
+        });
     };
-    let mut issues = Vec::new();
+    let Value::Object(fields) = body else {
+        return Some(invalid_body("root", "object", json_kind(body), headers));
+    };
+    let mut issues = unknown_goal_key_issues(&method, fields);
     let is_post = method == Method::POST;
     let is_put = method == Method::PUT;
     if is_post {
@@ -175,6 +179,24 @@ pub(in crate::units) fn validation_error(
     })
 }
 
+fn unknown_goal_key_issues(method: &Method, fields: &Map<String, Value>) -> Vec<Value> {
+    let allowed = if method == Method::POST {
+        Some(&["objective", "judgeModelId", "maxRuns"][..])
+    } else if method == Method::PUT {
+        Some(&["judgeModelId", "maxRuns", "status"][..])
+    } else {
+        None
+    };
+    let Some(allowed) = allowed else {
+        return Vec::new();
+    };
+    fields
+        .keys()
+        .filter(|field| !allowed.contains(&field.as_str()))
+        .map(|field| json!({"field":field,"message":"Unrecognized key"}))
+        .collect()
+}
+
 fn validate_field(
     fields: &Map<String, Value>,
     field: &str,
@@ -195,7 +217,19 @@ fn validate_field(
 }
 
 fn valid_max_runs(value: &Value) -> bool {
-    value.as_u64().is_some_and(|runs| runs > 0)
+    normalized_max_runs(value).is_some()
+}
+
+fn normalized_max_runs(value: &Value) -> Option<u64> {
+    if let Some(runs) = value.as_u64() {
+        return (runs > 0).then_some(runs);
+    }
+    const MAX_SAFE_FLOAT_INTEGER: f64 = (1_u64 << 53) as f64 - 1.0;
+    let runs = value.as_f64()?;
+    if runs <= 0.0 || runs > MAX_SAFE_FLOAT_INTEGER || runs.fract() != 0.0 {
+        return None;
+    }
+    Some(runs as u64)
 }
 
 fn type_issue(field: &str, expected: &str, received: &str) -> Value {
@@ -242,9 +276,8 @@ pub(in crate::units) async fn set_goal(
     {
         goal.insert("judgeModelId".to_owned(), json!(model));
     }
-    if let Some(max_runs) = fields.get("maxRuns").filter(|value| valid_max_runs(value))
-    {
-        goal.insert("maxRuns".to_owned(), max_runs.clone());
+    if let Some(max_runs) = fields.get("maxRuns").and_then(normalized_max_runs) {
+        goal.insert("maxRuns".to_owned(), json!(max_runs));
     }
     sqlx::query_scalar::<_, Value>(WRITE_GOAL_SQL)
         .bind(thread)
@@ -298,10 +331,10 @@ fn apply_goal_update(goal: &mut Value, fields: &Value) -> bool {
         goal["judgeModelId"] = model.clone();
         changed = true;
     }
-    if let Some(max_runs) = fields.get("maxRuns").filter(|value| valid_max_runs(value))
-        && goal.get("maxRuns") != Some(max_runs)
+    if let Some(max_runs) = fields.get("maxRuns").and_then(normalized_max_runs)
+        && goal.get("maxRuns").and_then(Value::as_u64) != Some(max_runs)
     {
-        goal["maxRuns"] = max_runs.clone();
+        goal["maxRuns"] = json!(max_runs);
         changed = true;
     }
     if let Some(status) = fields.get("status").and_then(Value::as_str) {
@@ -364,7 +397,9 @@ pub(super) fn api_goal(goal: Value) -> Value {
         "updatedAt",
         "pausedReason",
     ] {
-        if let Some(value) = fields.remove(field) {
+        if let Some(value) = fields.remove(field)
+            && (!matches!(field, "maxRuns" | "pausedReason") || !value.is_null())
+        {
             response.insert(field.to_owned(), value);
         }
     }
@@ -379,17 +414,125 @@ mod tests {
     use super::{apply_goal_update, validation_error};
 
     #[test]
+    fn goal_projection_omits_null_optional_fields_but_preserves_values() {
+        assert_eq!(
+            super::api_goal(json!({
+                "objective":"ship",
+                "status":"active",
+                "runsUsed":0,
+                "startedAt":1,
+                "updatedAt":2,
+                "maxRuns":null,
+                "pausedReason":null
+            })),
+            json!({
+                "objective":"ship",
+                "status":"active",
+                "runsUsed":0,
+                "startedAt":1,
+                "updatedAt":2
+            })
+        );
+        assert_eq!(
+            super::api_goal(json!({
+                "objective":"ship",
+                "status":"paused",
+                "runsUsed":0,
+                "startedAt":1,
+                "updatedAt":2,
+                "maxRuns":3,
+                "pausedReason":"approval"
+            }))[
+                "pausedReason"
+            ],
+            "approval"
+        );
+        assert_eq!(
+            super::api_goal(json!({
+                "objective":"ship",
+                "status":"active",
+                "runsUsed":0,
+                "startedAt":1,
+                "updatedAt":2,
+                "maxRuns":3,
+                "pausedReason":"approval"
+            }))[
+                "maxRuns"
+            ],
+            3
+        );
+    }
+
+    #[test]
+    fn goal_body_rejects_fields_not_declared_for_that_method() {
+        let headers = HeaderMap::new();
+        let cases = [
+            (Method::POST, json!({"objective":"ship","status":"paused"})),
+            (Method::PUT, json!({"objective":"ship"})),
+            (Method::POST, json!({"objective":"ship","bogus":1})),
+        ];
+        for (method, body) in cases {
+            let response = validation_error(method, Some(&body), &headers);
+            assert!(response.is_some());
+        }
+    }
+
+    #[test]
     fn max_runs_must_be_positive_for_goal_set_and_update() {
         let headers = HeaderMap::new();
         for method in [Method::POST, Method::PUT] {
-            for max_runs in [json!(0), json!(-1), json!(0.5), json!(2.5)] {
-                let body = json!({"objective":"ship","maxRuns":max_runs});
+            for max_runs in [
+                json!(0),
+                json!(-1),
+                json!(0.5),
+                json!(2.5),
+                json!(18_446_744_073_709_551_616.0),
+            ] {
+                let body = if method == Method::POST {
+                    json!({"objective":"ship","maxRuns":max_runs})
+                } else {
+                    json!({"maxRuns":max_runs})
+                };
                 let response = validation_error(method.clone(), Some(&body), &headers);
                 assert!(response.is_some());
             }
-            let body = json!({"objective":"ship","maxRuns":1});
+            let body = if method == Method::POST {
+                json!({"objective":"ship","maxRuns":1})
+            } else {
+                json!({"maxRuns":1})
+            };
+            assert!(validation_error(method.clone(), Some(&body), &headers).is_none());
+            let body = if method == Method::POST {
+                json!({"objective":"ship","maxRuns":7.0})
+            } else {
+                json!({"maxRuns":7.0})
+            };
             assert!(validation_error(method, Some(&body), &headers).is_none());
         }
+    }
+
+    #[test]
+    fn integral_float_max_runs_normalize_before_storage_and_update() {
+        let mut goal = json!({
+            "objective":"ship",
+            "status":"active",
+            "runsUsed":0,
+            "startedAt":10,
+            "updatedAt":20
+        });
+        let fields = json!({"maxRuns":7.0});
+        assert!(apply_goal_update(&mut goal, &fields));
+        assert_eq!(goal["maxRuns"], json!(7));
+        assert!(!apply_goal_update(&mut goal, &fields));
+
+        assert_eq!(super::normalized_max_runs(&json!(7.0)), Some(7));
+        assert_eq!(
+            super::normalized_max_runs(&json!(9_007_199_254_740_991.0)),
+            Some(9_007_199_254_740_991)
+        );
+        let rounded = serde_json::from_str("9007199254740993.0").expect("JSON number");
+        assert_eq!(super::normalized_max_runs(&rounded), None);
+        assert_eq!(super::normalized_max_runs(&json!(u64::MAX)), Some(u64::MAX));
     }
 
     #[test]

@@ -387,7 +387,7 @@ async fn mounted_voice_live_quota_survives_handler_restart_and_releases_failed_m
 }
 
 #[tokio::test]
-async fn mounted_voice_setting_write_initializes_schema_and_persists_selection() -> TestResult {
+async fn mounted_voice_setting_write_persists_selection_after_startup_migration() -> TestResult {
     let fx = fixture().await?;
     sqlx::raw_sql(VOICE_FIXTURES).execute(&fx.pool).await?;
     sqlx::query("DROP TABLE public.voice_settings")
@@ -399,6 +399,7 @@ async fn mounted_voice_setting_write_initializes_schema_and_persists_selection()
     sqlx::query("DROP TABLE IF EXISTS public.voice_live_mint_quota")
         .execute(&fx.pool)
         .await?;
+    crate::units::factory_web_voice::ensure_schema(&fx.pool).await?;
     let router = router_for(&fx).await?;
 
     let (status, saved) = send(

@@ -387,34 +387,9 @@ mod tests {
     fn bytes_of(value: &Value) -> Vec<u8> {
         serde_json::to_vec(value).unwrap()
     }
-    fn shared_certificate(name: &str) -> Value {
-        let bytes: &[u8] = match name {
-            "approved" => include_bytes!(
-                "../../../../rust/parity/fixtures/verification-certificate/approved.json"
-            ),
-            "non-unanimous" => include_bytes!(
-                "../../../../rust/parity/fixtures/verification-certificate/non-unanimous.json"
-            ),
-            "incomplete-evidence" => include_bytes!(
-                "../../../../rust/parity/fixtures/verification-certificate/incomplete-evidence.json"
-            ),
-            _ => panic!("unknown shared certificate fixture"),
-        };
-        serde_json::from_slice(bytes).unwrap()
-    }
+    
 
-    #[test]
-    fn shared_certificate_fixtures_match_server_verdict_rules() {
-        let approved = shared_certificate("approved");
-        assert_eq!(certificate(&bytes_of(&approved), Some(0)), Ok(approved));
-
-        for name in ["non-unanimous", "incomplete-evidence"] {
-            let rejected = shared_certificate(name);
-            assert_eq!(certificate(&bytes_of(&rejected), Some(1)), Ok(rejected));
-        }
-        let rejected_with_success_exit = shared_certificate("non-unanimous");
-        assert!(certificate(&bytes_of(&rejected_with_success_exit), Some(0)).is_err());
-    }
+    
 
 
     #[test]

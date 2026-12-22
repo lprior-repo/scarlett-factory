@@ -20,4 +20,5 @@ pub mod weaviate;
 mod base;
 
 pub use base::{DEFAULT_OPERATORS, validate};
-pub(crate) use base::{ObjectFields, array_index};
+pub(crate) use base::ObjectFields;
+pub(crate) use base::array_index;

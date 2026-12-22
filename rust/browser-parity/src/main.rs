@@ -1252,7 +1252,7 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
         return Err("knowledge link appeared despite the feature being disabled".into());
     }
     s.navigate(&format!("{base}/factories/{project}/knowledge"))?;
-    s.wait_text("Knowledge is not enabled for this deployment.")?;
+    s.wait_text("Knowledge is not available in this version.")?;
 
     s.click(&link(sidebar, "Settings"))?;
     s.wait_text("Preferences")?;
@@ -1880,15 +1880,15 @@ fn verify_work_repair(s: &Session<'_>, base: &str, project: &str) -> Res<()> {
 
 fn verify_session_title(s: &Session<'_>, base: &str) -> Res<()> {
     let root = format!("{base}/factories/a1000000-0000-4000-8000-000000000012/user/threads");
-    let url = format!("{root}/parity-title-generated");
+    let url = format!("{root}/parity-title-late-failure");
     let input = "//label[normalize-space(.)='Session title']/input";
     let heading = |title: &str| s.find(&format!("//main//h1[normalize-space(.)='{title}']"));
-    s.block_request("*/web/user-sessions/parity-title-generated")?;
+    s.block_request("*/web/user-sessions/parity-title-late-failure")?;
     s.navigate(&url)?;
     s.find("//p[@role='alert' and contains(.,'Could not load the session title')]")?;
     s.clear_blocked_requests()?;
     s.click(&button("Retry title"))?;
-    heading("Generated before")?;
+    heading("Fixture title")?;
     s.click(&button("Rename session"))?;
     s.fill(input, "   ")?;
     until("blank title rejected", || {
@@ -1898,37 +1898,30 @@ fn verify_session_title(s: &Session<'_>, base: &str) -> Res<()> {
         )
     })?;
     s.click(&button("Cancel"))?;
-    heading("Generated before")?;
+    heading("Fixture title")?;
     s.click(&button("Rename session"))?;
     s.fill(input, "  Manual   rename  ")?;
     s.check_narrow_layout()?;
     s.click(&button("Save title"))?;
-    heading("Manual rename")?;
-    s.navigate(&url)?;
-    heading("Manual rename")?;
-    s.click(&button("Generate title"))?;
-    heading("Generated title from fixture")?;
-    s.navigate(&url)?;
-    heading("Generated title from fixture")?;
-    s.navigate(&format!("{root}/parity-title-main"))?;
+    until("failed title save is reported", || {
+        Ok((s.count("//p[@role='alert']")? > 0).then_some(()))
+    })?;
     heading("Fixture title")?;
-    s.click(&button("Generate title"))?;
-    s.find("//p[@role='alert' and contains(.,'no message to name it')]")?;
-    heading("Fixture title")?;
-    s.click(&button("Rename session"))?;
-    s.fill(input, "Manual recovery")?;
+    load_fixture("DROP TRIGGER parity_title_fail_session_update ON source_control_sessions; DROP FUNCTION parity_title_fail_session_update();")?;
     s.click(&button("Save title"))?;
-    heading("Manual recovery")?;
+    heading("Manual rename")?;
+    s.navigate(&url)?;
+    heading("Manual rename")?;
     s.navigate(&format!("{root}/parity-title-other-user"))?;
     heading("Fixture title")?;
-    if s.count(&button("Rename session"))? + s.count(&button("Generate title"))? != 0 {
+    if s.count(&button("Rename session"))? != 0 {
         return Err("another user's session exposed title controls".into());
     }
     if !s.browser_errors()?.is_empty() {
         return Err("uncaught browser error during title changes".into());
     }
     println!(
-        "PASS: session title validation, cancel, manual save, generation, error recovery, reload and owner visibility"
+        "PASS: session title lookup retry, validation, cancel, backend save failure recovery, reload and owner visibility"
     );
     Ok(())
 }

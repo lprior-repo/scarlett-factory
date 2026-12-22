@@ -234,22 +234,3 @@ pub(super) fn respond_run(
     let events = events(workflow_id, run_id, run, legacy);
     respond(Body::from(frame(&events)), headers)
 }
-
-pub(super) fn respond_run_from(
-    workflow_id: &str,
-    run_id: &str,
-    run: &Value,
-    start_index: usize,
-    headers: &HeaderMap,
-) -> Response {
-    respond(
-        Body::from(frame(&replay_events(
-            workflow_id,
-            run_id,
-            run,
-            false,
-            start_index,
-        ))),
-        headers,
-    )
-}

@@ -212,7 +212,6 @@ pub(super) enum Turns<'a> {
     Invalid,
     Failed(String),
     EmptyMessages,
-    Unsupported,
 }
 
 pub(super) fn parse_turns(input: &Value) -> Turns<'_> {
@@ -282,7 +281,7 @@ fn parse_part_array<'a>(parts: &'a [Value], role: &str) -> Result<Vec<Part<'a>>,
                     Attachment::parse(part, kind == "image").map_err(Turns::Failed)?,
                 ));
             }
-            _ => return Err(Turns::Unsupported),
+            _ => continue,
         }
     }
     if role == "user" {
@@ -460,6 +459,85 @@ pub(super) fn provider_request(
     )
 }
 
+fn replace_chat_images(body: &mut Value, images: &[(String, Value)]) {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut image_index = 0;
+    for message in messages.iter_mut().filter(|message| message["role"] == "user") {
+        let Some(content) = message.get_mut("content") else {
+            continue;
+        };
+        match content {
+            Value::String(text) => {
+                let mut parts = Vec::new();
+                let mut remainder = std::mem::take(text);
+                loop {
+                    let Some((marker, image)) = images.get(image_index) else {
+                        break;
+                    };
+                    let Some((before, after)) = remainder.split_once(marker) else {
+                        break;
+                    };
+                    if !before.is_empty() {
+                        parts.push(json!({"type":"text","text":before}));
+                    }
+                    parts.push(image.clone());
+                    remainder = after.to_owned();
+                    image_index += 1;
+                }
+                if parts.is_empty() {
+                    *text = remainder;
+                } else {
+                    if !remainder.is_empty() {
+                        parts.push(json!({"type":"text","text":remainder}));
+                    }
+                    *content = Value::Array(parts);
+                }
+            }
+            Value::Array(parts) => {
+                for part in parts {
+                    if part["text"].as_str().is_some_and(|text| {
+                        images.get(image_index).is_some_and(|(marker, _)| marker == text)
+                    }) {
+                        *part = images[image_index].1.clone();
+                        image_index += 1;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn chat_image_marker(
+    part: &Part<'_>,
+    provider: AgentProvider,
+    turns: &[Turn<'_>],
+    marker_id: &mut u64,
+) -> Option<(String, Value)> {
+    let Part::File(file) = part else {
+        return None;
+    };
+    if !matches!(provider, AgentProvider::Chat(_)) {
+        return None;
+    }
+    let image = file.chat_image_url()?;
+    let marker = loop {
+        let candidate = format!("\u{e000}scarlett-attachment-{}\u{e001}", *marker_id);
+        *marker_id += 1;
+        if turns.iter().all(|turn| {
+            turn.parts
+                .iter()
+                .all(|part| !part.text().is_some_and(|text| text.contains(&candidate)))
+        })
+        {
+            break candidate;
+        }
+    };
+    Some((marker, image))
+}
+
 pub(super) fn provider_request_with_key(
     provider: impl Into<AgentProvider>,
     model_id: &str,
@@ -475,6 +553,8 @@ pub(super) fn provider_request_with_key(
         .any(|t| t.parts.iter().any(|p| matches!(p, Part::File(_))));
     let mut pdf_names = Vec::new();
     let mut media = Vec::new();
+    let mut chat_images = Vec::new();
+    let mut marker_id = 0;
     let mut upstream = Vec::with_capacity(turns.len());
     for turn in turns {
         let mut parts = Vec::with_capacity(turn.parts.len());
@@ -501,6 +581,14 @@ pub(super) fn provider_request_with_key(
                     }
                 });
             }
+            let text = if let Some((marker, image)) =
+                chat_image_marker(part, provider, turns, &mut marker_id)
+            {
+                chat_images.push((marker.clone(), image));
+                Cow::Owned(marker)
+            } else {
+                text
+            };
             parts.push(text);
         }
         if !parts.is_empty() || !mixed {
@@ -536,7 +624,11 @@ pub(super) fn provider_request_with_key(
         turns: &rig_turns,
     };
     match provider {
-        AgentProvider::Chat(chat) => chat_body(chat, api_key, &exchange, mode),
+        AgentProvider::Chat(chat) => {
+            let mut wire = chat_body(chat, api_key, &exchange, mode)?;
+            replace_chat_images(&mut wire.body, &chat_images);
+            Ok(wire)
+        }
         AgentProvider::Native(WireKind::OpenAi) => {
             let mut wire = responses_with_media(api_key, &exchange, mode, media.into_iter())?;
             if !pdf_names.is_empty()
@@ -585,6 +677,92 @@ pub(super) fn uses_developer_instructions(model: &str) -> bool {
         && minor.is_none_or(digits)
         && variant
             .is_none_or(|name| !name.is_empty() && (minor.is_some() || !name.starts_with("chat")))
+}
+
+#[test]
+fn chat_provider_images_are_forwarded_as_image_url_parts() {
+    let input = json!({"messages":[{"role":"user","content":[
+        {"type":"text","text":"Describe this."},
+        {"type":"image","mediaType":"image/png","image":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}
+    ]}]});
+    let Turns::Native(turns) = parse_turns(&input) else {
+        panic!("chat image request should parse");
+    };
+    let wire = provider_request_with_key(
+        AgentProvider::Chat(super::ChatProvider::Mistral),
+        "mistral-small-latest",
+        &[],
+        &turns,
+        false,
+        &[],
+        "oracle",
+    )
+    .unwrap();
+    assert_eq!(
+        wire.body["messages"][0]["content"],
+        json!([
+            {"type":"text","text":"Describe this."},
+            {"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}}
+        ])
+    );
+}
+
+#[test]
+fn chat_provider_images_preserve_text_and_multiple_image_order() {
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let input = json!({"messages":[{"role":"user","content":[
+        {"type":"text","text":"first"},
+        {"type":"image","mediaType":"image/png","image":png},
+        {"type":"text","text":"middle"},
+        {"type":"image","mediaType":"image/png","image":png},
+        {"type":"text","text":"last"}
+    ]},{"role":"user","content":[
+        {"type":"text","text":"second turn"},
+        {"type":"image","mediaType":"image/png","image":png}
+    ]}]});
+    let Turns::Native(turns) = parse_turns(&input) else {
+        panic!("chat image request should parse");
+    };
+    let wire = provider_request_with_key(
+        AgentProvider::Chat(super::ChatProvider::Mistral),
+        "mistral-small-latest",
+        &[],
+        &turns,
+        false,
+        &[],
+        "oracle",
+    )
+    .unwrap();
+    assert_eq!(
+        wire.body["messages"][0]["content"],
+        json!([
+            {"type":"text","text":"first"},
+            {"type":"image_url","image_url":{"url":format!("data:image/png;base64,{png}")}},
+            {"type":"text","text":"middle"},
+            {"type":"image_url","image_url":{"url":format!("data:image/png;base64,{png}")}},
+            {"type":"text","text":"last"}
+        ])
+    );
+    assert_eq!(
+        wire.body["messages"][1]["content"],
+        json!([
+            {"type":"text","text":"second turn"},
+            {"type":"image_url","image_url":{"url":format!("data:image/png;base64,{png}")}}
+        ])
+    );
+}
+
+#[test]
+fn unknown_message_parts_are_ignored_without_dropping_adjacent_text() {
+    let input = json!({"messages":[{"role":"user","content":[
+        {"type":"text","text":"before"},
+        {"type":"audio","data":"unhandled"},
+        {"type":"text","text":"after"}
+    ]}]});
+    let Turns::Native(turns) = parse_turns(&input) else {
+        panic!("unknown AIV5 parts are ignored");
+    };
+    assert_eq!(turns[0].text(), "before\nafter");
 }
 
 #[test]

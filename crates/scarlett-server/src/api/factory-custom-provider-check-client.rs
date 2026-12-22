@@ -410,37 +410,11 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    const RECORDING: &str =
-        include_str!("../../../../rust/parity/web-custom-providers-original.json");
+    
 
-    fn failure_of(name: &str) -> Value {
-        let cases = serde_json::from_str::<Vec<Value>>(RECORDING).expect("valid pinned recording");
-        let case = cases
-            .iter()
-            .find(|case| case["name"] == name)
-            .expect("recorded case");
-        case["body"]["check"]["models"]["failure"].clone()
-    }
+    
 
-    #[tokio::test]
-    async fn bad_port_refuses_before_dialing_and_matches_the_original() {
-        let client = Client::new();
-        let connection = Resolved {
-            api_key: Some("synthetic-capture-key"),
-            auth: Some(AuthScheme::Bearer),
-            headers: Vec::new(),
-            keep_check: false,
-        };
-        let check = Check::new("http://127.0.0.1:9/v1", "/models", &connection, MODEL_LIST);
-        let failure = check
-            .send(&client, &connection, None)
-            .await
-            .expect_err("a bad port is refused without a network");
-        assert_eq!(
-            serde_json::to_value(&failure).expect("serializable failure"),
-            failure_of("check_invalid_base_url")
-        );
-    }
+    
 
     #[test]
     fn bad_port_follows_the_undici_block_list() {

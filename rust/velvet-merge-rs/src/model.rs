@@ -1,4 +1,6 @@
+use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, anyhow};
 use indexmap::IndexMap;
@@ -6,6 +8,7 @@ use review_approval_rs::port::approves_current_head;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::fs;
+use tokio::io::AsyncWriteExt;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -153,13 +156,13 @@ impl State {
         }
     }
 
-    pub async fn load(path: &Path) -> Self {
-        if let Ok(bytes) = fs::read(path).await
-            && let Ok(state) = serde_json::from_slice(&bytes)
-        {
-            return state;
+    pub async fn load(path: &Path) -> Result<Self> {
+        reject_state_symlink(path).await?;
+        match fs::read(path).await {
+            Ok(bytes) => serde_json::from_slice(&bytes).context("decode merge state"),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error).context("read merge state"),
         }
-        Self::default()
     }
 
     pub async fn save(&self, path: &Path) -> Result<()> {
@@ -171,6 +174,152 @@ impl State {
             .context("create state directory")?;
         let mut contents = serde_json::to_vec_pretty(self)?;
         contents.push(b'\n');
-        fs::write(path, contents).await.context("write merge state")
+        write_state_atomically(path, parent, &contents).await
+    }
+}
+
+async fn reject_state_symlink(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path).await {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(anyhow::anyhow!("merge state file must not be a symlink")),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).context("inspect merge state file"),
+    }
+}
+
+static STATE_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+async fn create_temporary_state(path: &Path) -> Result<(std::path::PathBuf, fs::File)> {
+    let name = path.file_name().context("state file has no file name")?.to_string_lossy();
+    for _ in 0..16 {
+        let sequence = STATE_TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temp = path.with_file_name(format!(".{name}.{}.{}.tmp", std::process::id(), sequence));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .await
+        {
+            Ok(file) => return Ok((temp, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error).context("create temporary merge state"),
+        }
+    }
+    Err(anyhow::anyhow!("could not allocate a unique temporary merge state path"))
+}
+
+async fn write_state_atomically(
+    path: &Path,
+    parent: &Path,
+    contents: &[u8],
+) -> Result<()> {
+    let (temp, mut file) = create_temporary_state(path).await?;
+    if let Err(error) = reject_state_symlink(path).await {
+        drop(file);
+        let _ = fs::remove_file(&temp).await;
+        return Err(error);
+    }
+    if let Err(error) = file.write_all(contents).await {
+        drop(file);
+        let _ = fs::remove_file(&temp).await;
+        return Err(error).context("write temporary merge state");
+    }
+    if let Err(error) = file.sync_all().await {
+        drop(file);
+        let _ = fs::remove_file(&temp).await;
+        return Err(error).context("sync temporary merge state");
+    }
+    drop(file);
+    if let Err(error) = reject_state_symlink(path).await {
+        let _ = fs::remove_file(&temp).await;
+        return Err(error);
+    }
+    if let Err(error) = fs::rename(&temp, path).await {
+        let _ = fs::remove_file(&temp).await;
+        return Err(error).context("replace merge state");
+    }
+    fs::File::open(parent)
+        .await
+        .context("open merge state directory")?
+        .sync_all()
+        .await
+        .context("sync merge state directory")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod state_persistence_tests {
+    use super::State;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEST_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+    fn test_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let sequence = TEST_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "velvet-merge-state-{}-{sequence}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path)?;
+        Ok(path)
+    }
+
+    #[tokio::test]
+    async fn missing_state_is_empty_but_malformed_state_fails_closed() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = test_dir()?;
+        let path = directory.join("state.json");
+        assert!(State::load(&path).await?.pending.is_none());
+        std::fs::write(&path, b"{ malformed")?;
+        assert!(State::load(&path).await.is_err());
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_atomic_replace_preserves_existing_state() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = test_dir()?;
+        let path = directory.join("state.json");
+        let previous = br#"{"pending":{"number":"7","head":"old","base":"main","base_sha":"base","merge_sha":"","attempts":1,"stale":false}}"#;
+        std::fs::write(&path, previous)?;
+        let target_directory = directory.join("replacement-directory");
+        std::fs::create_dir(&target_directory)?;
+        std::fs::write(target_directory.join("keep"), b"original")?;
+        let state = State::default();
+        assert!(state.save(&target_directory).await.is_err());
+        assert_eq!(std::fs::read(target_directory.join("keep"))?, b"original");
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn refuses_state_symlinks_on_load_and_save() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = test_dir()?;
+        let target = directory.join("outside.json");
+        let path = directory.join("state.json");
+        std::fs::write(&target, b"{}")?;
+        std::os::unix::fs::symlink(&target, &path)?;
+        assert!(State::load(&path).await.is_err());
+        assert!(State::default().save(&path).await.is_err());
+        assert_eq!(std::fs::read(&target)?, b"{}");
+        let dangling = directory.join("dangling.json");
+        std::os::unix::fs::symlink(directory.join("absent.json"), &dangling)?;
+        assert!(State::load(&dangling).await.is_err());
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn atomic_save_replaces_state_with_a_complete_document() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = test_dir()?;
+        let path = directory.join("nested/state.json");
+        let mut state = State::default();
+        state.refused.insert("#7@head".to_owned(), "conflict".to_owned());
+        state.save(&path).await?;
+        let loaded = State::load(&path).await?;
+        assert_eq!(loaded.refused.get("#7@head").map(String::as_str), Some("conflict"));
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
     }
 }

@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 use scarlett_runtime::settings::load_settings;
 use serde_json::Value;
 
+#[path = "../fixture_yaml.rs"]
+mod fixture_yaml;
+
 fn fixture_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/settings/fixtures/load")
 }
@@ -37,35 +40,39 @@ fn mask_created_at(v: &mut Value) {
     }
 }
 
-fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(to)?;
-    if !from.is_dir() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        fs::copy(entry.path(), to.join(entry.file_name()))?;
-    }
-    Ok(())
-}
-
 fn run_case(case: &Path) -> Result<(), String> {
     let name = case
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("?")
         .to_owned();
-    let expected: Value = serde_json::from_str(
-        &fs::read_to_string(case.join("expected.json")).map_err(|e| format!("{name}: {e}"))?,
-    )
-    .map_err(|e| format!("{name}: {e}"))?;
+    let expected: Value = fixture_yaml::read(case.join("expected.yaml"))
+        .map_err(|e| format!("{name}: {e}"))?;
 
     let app_dir = std::env::temp_dir().join(format!(
         "scarlett-settings-oracle-{name}-{}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&app_dir);
-    copy_dir(&case.join("input"), &app_dir).map_err(|e| format!("{name}: {e}"))?;
+    fs::create_dir_all(&app_dir).map_err(|e| format!("{name}: {e}"))?;
+    let input_dir = case.join("input");
+    if input_dir.is_dir() {
+        for entry in fs::read_dir(input_dir).map_err(|e| format!("{name}: {e}"))? {
+            let entry = entry.map_err(|e| format!("{name}: {e}"))?;
+            let entry_path = entry.path();
+            let input: Value = fixture_yaml::read(&entry_path).map_err(|e| format!("{name}: {e}"))?;
+            let raw = input
+                .get("raw")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("{name}: input lacks raw JSON bytes"))?;
+            let file_name = entry_path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| format!("{name}: invalid input filename"))?;
+            fs::write(app_dir.join(format!("{file_name}.json")), raw)
+                .map_err(|e| format!("{name}: {e}"))?;
+        }
+    }
     let settings_path = app_dir.join("settings.json");
     let outcome = load_settings(&app_dir, &settings_path);
 

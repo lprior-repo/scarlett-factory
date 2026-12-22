@@ -384,7 +384,7 @@ pub(in super::super) fn experiment_result_projection(target: &str) -> String {
     let completed = utc_result_date("completedAt");
     let created = utc_result_date("createdAt");
     format!(
-        r#"(to_jsonb(r)-'startedAtZ'-'completedAtZ'-'createdAtZ'-'attempt')
+        r#"(to_jsonb(r)-'startedAtZ'-'completedAtZ'-'createdAtZ'-'attempt'-'organizationId'-'projectId')
         || jsonb_build_object('attempt',COALESCE(r.attempt,0),'targetType',{target})
         || CASE WHEN {target} IS NOT NULL THEN jsonb_build_object(
             'startedAt',{started},'completedAt',{completed},'createdAt',{created}

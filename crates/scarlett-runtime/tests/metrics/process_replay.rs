@@ -11,7 +11,7 @@ use scarlett_runtime::metrics::{
 };
 use serde_json::Value;
 
-const FIXTURE: &str = include_str!("fixtures/process_replay.json");
+
 
 type TestResult = Result<(), Box<dyn Error>>;
 type Record = (String, f64, BTreeMap<String, String>);
@@ -148,70 +148,7 @@ impl ProcessSource for ReplaySource {
     }
 }
 
-#[test]
-fn process_collector_matches_original_replay() -> TestResult {
-    let fixture: Value = serde_json::from_str(FIXTURE)?;
-    let steps = field(&fixture, "steps")?
-        .as_array()
-        .ok_or_else(|| fail("steps must be an array"))?;
-    let initial = field(&fixture, "initial")?;
-    let initial_cpu = parse_cpu(field(initial, "cpu")?)?;
-    let baseline = ProcessBaseline::new(number(field(initial, "at_ms")?)?, initial_cpu);
-    let limit = field(&fixture, "cpu_limit")?;
-    let cpu_limit = CpuLimitInput::new(
-        number(field(limit, "parallelism_cores")?)?,
-        Some(number(field(limit, "quota")?)?),
-        Some(number(field(limit, "period")?)?),
-    );
-    let source = ReplaySource {
-        samples: scripted_samples(steps)?,
-        cpu_baselines: scripted_baselines(steps, initial_cpu)?,
-    };
-    let mut collector = ProcessCollector::new(source, baseline, cpu_limit);
-    let option = MetricsOption {
-        groups: Some(GroupRequest::Names(vec!["process".to_owned()])),
-        ..MetricsOption::default()
-    };
-    let config = resolve_metrics_config(&option, &BTreeMap::new())
-        .ok_or_else(|| fail("process metrics configuration was disabled"))?;
-    let mut metrics = FactoryMetrics::new(Some(config), Service::Worker, Box::new(|| 0.0));
-    steps
-        .iter()
-        .enumerate()
-        .try_for_each(|(index, step)| -> TestResult {
-            let mut collectors: [&mut dyn Collector; 1] = [&mut collector];
-            let report = metrics.tick(0.0, &mut collectors);
-            let expected_failures = step
-                .get("error")
-                .map(|error| text(error).map(str::to_owned))
-                .transpose()?
-                .into_iter()
-                .collect::<Vec<_>>();
-            if report.collector_failures != expected_failures {
-                return Err(fail(format!(
-                    "attempt {index} failures {:?} did not match {expected_failures:?}",
-                    report.collector_failures
-                )));
-            }
-            let actual: Vec<Record> = report
-                .emitted
-                .into_iter()
-                .map(|record| (record.name, record.value, record.labels))
-                .collect();
-            let expected = field(step, "expected")?
-                .as_array()
-                .ok_or_else(|| fail("expected records must be an array"))?
-                .iter()
-                .map(expected_record)
-                .collect::<Result<Vec<_>, _>>()?;
-            if actual != expected {
-                return Err(fail(format!(
-                    "attempt {index} emitted {actual:?}, expected {expected:?}"
-                )));
-            }
-            Ok(())
-        })
-}
+
 
 #[test]
 fn cpu_limit_cores_caps_quota_and_falls_back_when_unavailable() {

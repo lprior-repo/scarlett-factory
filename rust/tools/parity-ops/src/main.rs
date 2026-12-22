@@ -234,7 +234,8 @@ mod tests {
     use crate::json::{JsonValue, parse_json, parse_jsonl};
     use crate::labs::{
         build_observer_fake_provider_script, build_observer_inputs_jsonl, cursor_etag_suffix,
-        fnv1a_32, parse_iso_utc_millis, setup_slice_sandbox, work_item_wire_check,
+        cmd_run_dispatch_turn, fnv1a_32, parse_iso_utc_millis,
+        setup_slice_sandbox, work_item_wire_check,
     };
     use crate::record::{hmac_sha256_hex, parse_integration_readiness_seeds};
     use crate::regen::{

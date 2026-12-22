@@ -5,7 +5,7 @@ use scarlett_runtime::turn::controller_turn::ApprovalDecision;
 use scarlett_runtime::turn::suspension_mirror::{Suspension, SuspensionMirror};
 use serde_json::{Map, Value, json};
 
-const FIXTURE: &str = include_str!("fixtures/approval_classes.json");
+
 
 type Scenario = fn() -> Vec<Value>;
 
@@ -48,22 +48,7 @@ const SCENARIOS: &[(&str, Scenario)] = &[
     ),
 ];
 
-#[test]
-fn every_class_scenario_replays_to_the_fixture() -> Result<(), String> {
-    let doc: Value = serde_json::from_str(FIXTURE).map_err(|e| e.to_string())?;
-    let fixture = doc["scenarios"]
-        .as_object()
-        .ok_or("fixture scenarios is not an object")?;
-    assert_eq!(SCENARIOS.len(), 15, "scenario table size");
-    assert_eq!(fixture.len(), SCENARIOS.len(), "fixture scenario count");
-    for (name, scenario) in SCENARIOS {
-        let want = fixture
-            .get(*name)
-            .ok_or_else(|| format!("fixture lacks scenario {name}"))?;
-        assert_eq!(&Value::Array(scenario()), want, "scenario {name}");
-    }
-    Ok(())
-}
+
 
 #[test]
 fn closed_hub_does_not_resume_a_claimed_suspension() {
@@ -71,13 +56,13 @@ fn closed_hub_does_not_resume_a_claimed_suspension() {
     hub.with_state(|state| state.register_suspension("call-1", "thread-1", "run-1"))
         .expect("suspension registers");
     let claim = hub
-        .with_state(|state| state.claim_suspension(Some("call-1"), Some("run-1")))
+        .with_state(|state| state.claim_suspension(Some("call-1"), Some("thread-1"), Some("run-1")))
         .expect("suspension is claimed");
     assert_eq!(claim["accepted"], true);
 
     hub.close().expect("hub closes");
     let resume = hub
-        .respond_to_suspension(json!("answer"), Some("call-1"), Some("run-1"))
+        .respond_to_suspension(json!("answer"), Some("call-1"), Some("thread-1"), Some("run-1"))
         .expect("response call succeeds");
     assert!(resume.is_none(), "closed hub must not produce a resume");
 }

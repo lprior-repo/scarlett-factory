@@ -1,6 +1,3 @@
-UPDATE memory_settings SET observer_model_id=:'observer' WHERE id='76700000-0000-4000-8000-000000000001';
-UPDATE model_provider_credentials SET provider=:'provider' WHERE id='76800000-0000-4000-8000-000000000001';
-
 SELECT 'sessions', jsonb_agg(
   CASE WHEN s.session_id IN ('parity-title-main','parity-title-wide','parity-title-trim',
                             'parity-title-private','parity-title-legacy')

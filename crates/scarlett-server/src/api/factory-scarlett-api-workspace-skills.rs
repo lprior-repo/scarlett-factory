@@ -339,11 +339,15 @@ async fn search(
     }
     let request_query = query.clone();
     let outcome = registrations::read(storage, auth, id, move |checkout| {
-        let catalog = catalog(checkout)?;
+        let catalog = match catalog(checkout) {
+            Ok(catalog) => catalog,
+            Err(FsError::Limit) => return Ok(Err(())),
+            Err(cause) => return Err(cause),
+        };
         if !catalog.configured {
-            return Ok(Vec::new());
+            return Ok(Ok(Vec::new()));
         }
-        search_catalog(
+        match search_catalog(
             checkout,
             catalog,
             &request_query,
@@ -351,11 +355,20 @@ async fn search(
             min_score,
             skill_names,
             include_references,
-        )
+        ) {
+            Ok(results) => Ok(Ok(results)),
+            Err(FsError::Limit) => Ok(Err(())),
+            Err(cause) => Err(cause),
+        }
     })
     .await;
     match outcome {
-        Ok(Some(Ok(results))) => ok_parts(json!({"results":results,"query":query}), &parts),
+        Ok(Some(Ok(Ok(results)))) => ok_parts(json!({"results":results,"query":query}), &parts),
+        Ok(Some(Ok(Err(())))) => error_parts(
+            &parts,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Workspace skill search resource limit exceeded",
+        ),
         Ok(Some(Err(cause))) => failure(cause, SKILLS_ROOT, &parts.headers),
         Ok(None) => ok_parts(json!({"results":[],"query":query}), &parts),
         Err(cause) => registrations::unavailable(&parts.headers, cause),
@@ -693,6 +706,7 @@ fn search_catalog(
     let mut documents = Vec::new();
     let mut remaining = MAX_SEARCH_BYTES;
     let mut by_path = std::collections::HashMap::new();
+    let mut indexed_files = 0;
     for skill in catalog.skills {
         if skill_names
             .as_ref()
@@ -700,21 +714,47 @@ fn search_catalog(
         {
             continue;
         }
+        let searchable_metadata = format!("{} {}", skill.name, skill.description);
+        indexed_files += 1;
+        if indexed_files > MAX_SKILL_FILES {
+            return Err(FsError::Limit);
+        }
         remaining = remaining
             .checked_sub(skill.instructions.len())
+            .and_then(|remaining| remaining.checked_sub(searchable_metadata.len()))
             .ok_or(FsError::Limit)?;
-        documents.push((format!("{}/SKILL.md", skill.path), skill.instructions));
+        documents.push((
+            format!("{}/SKILL.md", skill.path),
+            skill.instructions,
+            searchable_metadata,
+        ));
         if include_references {
             for reference in skill.references {
                 let id = format!("{}/references/{reference}", skill.path);
-                let content = checkout.read(&WorkspacePath::parse(&id)?)?;
+                indexed_files += 1;
+                if indexed_files > MAX_SKILL_FILES {
+                    return Err(FsError::Limit);
+                }
+                let path = WorkspacePath::parse(&id)?;
+                let size = usize::try_from(checkout.stat(&path)?.size).map_err(|_| FsError::Limit)?;
+                if size > remaining {
+                    return Err(FsError::Limit);
+                }
+                let content = checkout.read_bounded(&path, remaining)?;
                 remaining = remaining.checked_sub(content.len()).ok_or(FsError::Limit)?;
-                documents.push((id, String::from_utf8(content).map_err(|_| FsError::Unsafe)?));
+                let Ok(content) = String::from_utf8(content) else {
+                    continue;
+                };
+                documents.push((
+                    id,
+                    content,
+                    String::new(),
+                ));
             }
         }
         by_path.insert(skill.path, skill.name);
     }
-    let hits = Checkout::rank_documents(
+    let hits = Checkout::rank_documents_with_fields(
         documents,
         query,
         top_k.min(MAX_TOP_K as f64) as usize,

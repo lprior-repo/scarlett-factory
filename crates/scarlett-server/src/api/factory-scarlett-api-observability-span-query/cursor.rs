@@ -14,7 +14,6 @@ pub(super) enum CursorError {
 }
 
 pub(super) struct Cursor {
-    pub organization_id: Option<String>,
     pub resource_id: Option<String>,
     pub trace_id: String,
     pub span_id: String,
@@ -136,7 +135,6 @@ pub(super) fn decode_cursor(
         return Err(CursorError::Conflict);
     }
     Ok(Some(Cursor {
-        organization_id,
         resource_id,
         trace_id,
         span_id,

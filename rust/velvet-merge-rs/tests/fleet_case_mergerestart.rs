@@ -350,7 +350,7 @@ fn restart_after_remote_acceptance_recovers_without_factory_or_duplicate_publica
     fs::rename(&backup_state, &state_path)?;
     assert!(!first_status.success(), "the final receipt save must fail after remote acceptance");
     let first_output = fs::read_to_string(root.join("first.stdout"))?;
-    assert!(first_output.contains("write merge state"), "the first worker must expose the simulated receipt save failure: {first_output}");
+    assert!(first_output.contains("replace merge state"), "the first worker must expose the simulated receipt save failure: {first_output}");
     let pending: serde_json::Value = serde_json::from_slice(&fs::read(&state_path)?)?;
     assert!(pending["pending"].is_object(), "the failed acknowledgement must leave the durable pending publication: {pending}");
     assert_eq!(pending["pending"]["head"], head);

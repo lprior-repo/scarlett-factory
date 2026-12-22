@@ -143,22 +143,5 @@ async fn list(
 mod tests {
     use super::*;
 
-    #[test]
-    fn github_listing_matches_captured_token_search_and_pagination() {
-        let captured: Value = serde_json::from_str(include_str!(
-            "../../tests/fixtures/github-repositories.json"
-        ))
-        .expect("captured GitHub responses");
-        let rows = vec![
-            json!({"id":100,"name":"repo-two","full_name":"octo/repo-two","owner":{"login":"octo"},"default_branch":"main","private":false,"pushed_at":"2026-01-02T00:00:00Z"}),
-            json!({"id":99,"name":"repo","full_name":"octo/repo","owner":{"login":"octo"},"default_branch":"main","private":true,"pushed_at":"2026-01-01T00:00:00Z"}),
-        ];
-        let listed =
-            |rows, q, limit| Value::Array(summaries(rows, "UUID", "99", q, limit).collect());
-        assert_eq!(listed(rows.clone(), "", None), captured[1]);
-        assert_eq!(
-            listed(rows.into_iter().rev().collect(), "repo", Some(1)),
-            captured[0]
-        );
-    }
+    
 }

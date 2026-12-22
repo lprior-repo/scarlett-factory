@@ -2,8 +2,6 @@ use serde_json::Value;
 
 use crate::contracts::gitlab_reference::{decode_prefixed, encode_prefixed};
 
-const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PageCursor {
     pub source: f64,
@@ -31,12 +29,7 @@ pub fn decode_page_cursor(value: Option<&str>) -> Option<PageCursor> {
 }
 
 fn safe_integer(value: Option<&Value>) -> Option<f64> {
-    let Value::Number(number) = value? else {
-        return None;
-    };
-    let number = number.as_f64()?;
-    (number.is_finite() && number.fract() == 0.0 && number.abs() <= MAX_SAFE_INTEGER)
-        .then_some(number)
+    crate::contracts::json_safe_integer(value)
 }
 
 #[cfg(test)]
@@ -44,6 +37,8 @@ mod tests {
     use super::{PageCursor, decode_page_cursor, encode_page_cursor};
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use serde_json::json;
+
+    use crate::contracts::MAX_SAFE_INTEGER;
 
     fn encoded_json(json: &str) -> String {
         URL_SAFE_NO_PAD.encode(json)
@@ -122,7 +117,7 @@ mod tests {
         assert_eq!(
             decode_page_cursor(Some(&near_max)),
             Some(PageCursor {
-                source: 9_007_199_254_740_991.0,
+                source: MAX_SAFE_INTEGER as f64,
                 page: 1.0
             })
         );

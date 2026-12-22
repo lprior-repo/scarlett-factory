@@ -99,6 +99,7 @@ fn main() {
                 if fs::write(pr_json, updated_json).is_err() { exit(2) }
             }
             if fs::write(event_path, b"gate-completed-and-head-moved\n").is_err() { exit(2) }
+            if env::var("SCARLETT_TEST_GATE_FAIL").is_ok_and(|value| value == "1") { exit(1) }
         }
         "jj" => {
             let args: Vec<String> = env::args().skip(1).collect();
@@ -265,7 +266,7 @@ fn configure_git(root: &Path) -> TestResult {
     Ok(())
 }
 
-fn run_gate_head_change_case(same_parents: bool) -> TestResult {
+fn run_gate_head_change_case(same_parents: bool, gate_fails: bool) -> TestResult {
     let scratch = Scratch::new()?;
     let root = scratch.path();
     configure_git(root)?;
@@ -373,6 +374,7 @@ fn run_gate_head_change_case(same_parents: bool) -> TestResult {
         .env("SCARLETT_TEST_GATE_EVENT", root.join("gate-event"))
         .env("SCARLETT_TEST_GATE_OBSERVATION", root.join("gate-observation"))
         .env("SCARLETT_TEST_GATE_MODE", if same_parents { "same_parents" } else { "pull_head" })
+        .env("SCARLETT_TEST_GATE_FAIL", if gate_fails { "1" } else { "0" })
         .current_dir(&checkout)
         .output()?;
     assert!(output.status.success(), "merge --once failed: stdout={} stderr={}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
@@ -388,6 +390,13 @@ fn run_gate_head_change_case(same_parents: bool) -> TestResult {
 
     let merge_state_path = state_path.with_extension("merge.json");
     let state: Value = serde_json::from_slice(&fs::read(&merge_state_path)?)?;
+    if gate_fails {
+        assert!(state.get("pending").is_none(), "failed gate must clear the unverified pending merge: {state}");
+        assert_eq!(state["deferred"][format!("{TARGET}#{PR_NUMBER}@{approved_sha}")], base_sha);
+        assert_eq!(fs::read_to_string(root.join("gate-count"))?.trim(), "1");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("fails `moon ci`"));
+        return Ok(());
+    }
     let pending = state.get("pending").ok_or("stale approval pending state missing")?;
     assert_eq!(pending.get("number").and_then(Value::as_str), Some(PR_NUMBER));
     assert_eq!(pending.get("head").and_then(Value::as_str), Some(approved_sha.as_str()));
@@ -437,10 +446,13 @@ fn run_gate_head_change_case(same_parents: bool) -> TestResult {
     let merged_tree = git(&merge_workspace, &["rev-parse", &format!("{merged_revision}^{{tree}}")])?;
     let approved_tree = git(&seed, &["rev-parse", &format!("{approved_sha}^{{tree}}")])?;
     assert_eq!(merged_tree, approved_tree, "gate-tested merge tree must contain the approved revision, not the unreviewed update");
+    if gate_fails {
+        assert!(String::from_utf8_lossy(&output.stdout).contains("fails `moon ci`"));
+        return Ok(());
+    }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stale_reason = if same_parents { "staged merge changed while checks ran" } else { "approval or base changed while checks ran" };
     assert!(stdout.contains(stale_reason), "expected stale-approval report, got: {stdout}");
-
     if !same_parents {
         let retry = Command::new(env!("CARGO_BIN_EXE_velvet-merge"))
         .args(["merge", "--once"])
@@ -471,10 +483,15 @@ fn run_gate_head_change_case(same_parents: bool) -> TestResult {
 
 #[test]
 fn changed_gate_commit_with_same_parents_is_not_published() -> TestResult {
-    run_gate_head_change_case(true)
+    run_gate_head_change_case(true, false)
 }
 
 #[test]
 fn moved_approved_head_during_gate_remains_pending_without_pushing() -> TestResult {
-    run_gate_head_change_case(false)
+    run_gate_head_change_case(false, false)
+}
+
+#[test]
+fn failed_configured_gate_clears_unverified_pending_merge() -> TestResult {
+    run_gate_head_change_case(false, true)
 }

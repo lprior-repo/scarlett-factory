@@ -325,6 +325,44 @@ async fn mounted_work_item_reads_do_not_touch_the_import_table() -> Result<(), B
 }
 
 #[tokio::test]
+async fn mounted_transition_missing_item_is_not_found_on_exact_replay() -> Result<(), Box<dyn Error>> {
+    let f = TransitionFixture::start(None).await?;
+    let card = uuid::Uuid::new_v4();
+    let path = format!(
+        "/web/factory/projects/{}/work-items/{card}/transition",
+        f.project
+    );
+    let id = uuid::Uuid::new_v4();
+    let body = json!({
+        "board":"move-test",
+        "stage":"done",
+        "expectedRevision":1,
+        "requestId":id.to_string(),
+        "cause":"Move from mounted fixture"
+    });
+    let before: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM factory_board_items WHERE org_id = 'local' AND factory_project_id = $1),
+                (SELECT count(*) FROM factory_work_items WHERE org_id = 'local' AND factory_project_id = $1)",
+    )
+    .bind(&f.project)
+    .fetch_one(&f.pool)
+    .await?;
+    for _ in 0..2 {
+        let response = request(&f.router, Method::POST, &path, Some(body.clone())).await?;
+        let payload = response_json(response, StatusCode::NOT_FOUND).await?;
+        assert_eq!(payload["error"], "Work item not found");
+    }
+    let after: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM factory_board_items WHERE org_id = 'local' AND factory_project_id = $1),
+                (SELECT count(*) FROM factory_work_items WHERE org_id = 'local' AND factory_project_id = $1)",
+    )
+    .bind(&f.project)
+    .fetch_one(&f.pool)
+    .await?;
+    assert_eq!(after, before);
+    Ok(())
+}
+#[tokio::test]
 async fn mounted_transition_only_changes_cards_normalized_at_boot() -> Result<(), Box<dyn Error>> {
     let f = TransitionFixture::start(None).await?;
     let legacy_id = uuid::Uuid::new_v4();
@@ -346,16 +384,21 @@ async fn mounted_transition_only_changes_cards_normalized_at_boot() -> Result<()
         "/web/factory/projects/{}/work-items/{}/transition",
         f.project, legacy_id
     );
-    let rejected = f
-        .move_at(
-            &path,
-            "held",
-            1,
-            uuid::Uuid::new_v4(),
-            StatusCode::UNPROCESSABLE_ENTITY,
-        )
-        .await?;
-    assert_eq!(rejected["status"], json!("rejected"));
+    let response = request(
+        &f.router,
+        Method::POST,
+        &path,
+        Some(json!({
+            "board":"move-test",
+            "stage":"held",
+            "expectedRevision":1,
+            "requestId":uuid::Uuid::new_v4().to_string(),
+            "cause":"Move from mounted fixture"
+        })),
+    )
+    .await?;
+    let payload = response_json(response, StatusCode::NOT_FOUND).await?;
+    assert_eq!(payload["error"], "Work item not found");
     assert_eq!(crate::units::complete_legacy_split(&f.pool).await?, 1);
     let mut guard = f.pool.begin().await?;
     sqlx::query("LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE")
@@ -457,7 +500,7 @@ async fn mounted_transition_rejects_unknown_destination_and_replays_its_receipt(
         "The Move Test board does not allow moving from queued to not-a-phase. Next stages declared from queued: held, busy, done."
     );
     let replay = f
-        .move_to("not-a-phase", before.2, id, StatusCode::UNPROCESSABLE_ENTITY)
+        .move_to("not-a-phase", before.2, invalid_id, StatusCode::UNPROCESSABLE_ENTITY)
         .await?;
     assert_eq!(replay, invalid);
     assert_eq!(f.placement().await?, before);
@@ -599,7 +642,7 @@ async fn concurrent_retries_share_a_receipt_and_other_stale_moves_report_the_ter
             .as_str()
             .is_some_and(|text| text.contains("in done"))
     );
-    assert_eq!(f.effects(other).await?, (0, 0, 0));
+    assert_eq!(f.effects(other).await?, (1, 0, 0));
     let (stages, _, current) = f.placement().await?;
     assert_eq!(stages, json!(["done"]));
     assert_eq!(current, revision + 1);

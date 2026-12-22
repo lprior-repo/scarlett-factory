@@ -1,3 +1,6 @@
+#[path = "../fixture_yaml.rs"]
+mod fixture_yaml;
+
 mod parity;
 mod project_routes_parity;
 mod sandbox_lifecycle_parity;

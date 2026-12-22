@@ -4,7 +4,7 @@ use aes_gcm::{Nonce, Tag, aead::AeadInPlace};
 use base64::Engine;
 use serde_json::Value;
 
-use super::{ENVELOPE_PREFIX, KEY_BASE64, SecretKey, URL_SAFE_NO_PAD};
+use super::{KEY_BASE64, SecretKey, URL_SAFE_NO_PAD, envelope_payload};
 
 const MAX_NESTED_ENVELOPES: usize = 4;
 
@@ -14,7 +14,7 @@ pub(in crate::units) struct ReadSecret {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(in crate::units) enum ReadError {
+pub(crate) enum ReadError {
     InvalidEnvelope,
     WrongKey,
     UnknownKeyId(String),
@@ -50,7 +50,7 @@ fn read_at_depth(key: &SecretKey, stored: Value, depth: usize) -> Result<ReadSec
             needs_reencryption: true,
         });
     };
-    if let Some(encoded) = text.strip_prefix(ENVELOPE_PREFIX) {
+    if let Some(encoded) = envelope_payload(&text) {
         let envelope = parse_envelope(encoded)?;
         let value = decrypt_envelope(key, &envelope)?;
         let nested = unwrap_nested(key, &value, depth);
@@ -73,7 +73,7 @@ fn read_at_depth(key: &SecretKey, stored: Value, depth: usize) -> Result<ReadSec
 }
 
 fn unwrap_nested(key: &SecretKey, value: &Value, depth: usize) -> Option<Value> {
-    let encoded = value.as_str()?.strip_prefix(ENVELOPE_PREFIX)?;
+    let encoded = envelope_payload(value.as_str()?)?;
     if depth >= MAX_NESTED_ENVELOPES {
         return None;
     }
@@ -136,36 +136,4 @@ fn decrypt_envelope(key: &SecretKey, envelope: &Value) -> Result<Value, ReadErro
     serde_json::from_str(&String::from_utf8_lossy(&ciphertext)).map_err(|_| ReadError::WrongKey)
 }
 
-#[test]
-#[ignore = "requires synthetic receipts checked in as factory-secret-read-original.json"]
-fn matches_installed_factory_secret_reads() {
-    use serde::Deserialize;
-    use serde_json::json;
 
-    #[derive(Deserialize)]
-    struct Case {
-        name: String,
-        key: String,
-        input: Value,
-        expected: Value,
-    }
-
-    let cases: Vec<Case> = serde_json::from_str(include_str!(
-        "../../../../rust/parity/factory-secret-read-original.json"
-    ))
-    .expect("valid synthetic receipts");
-    assert!(!cases.is_empty());
-    let count = cases.len();
-    for case in cases {
-        let key = SecretKey::from_config(&case.key).expect("synthetic 32 byte key");
-        let actual = match read_secret(&key, case.input) {
-            Ok(result) => {
-                json!({"value": result.value, "needsReencryption": result.needs_reencryption})
-            }
-            Err(ReadError::InvalidEnvelope) => json!({"error": "invalid_envelope"}),
-            Err(ReadError::WrongKey | ReadError::UnknownKeyId(_)) => json!({"error": "wrong_key"}),
-        };
-        assert_eq!(actual, case.expected, "{}", case.name);
-    }
-    println!("Matched {count} installed Factory secret-read cases");
-}

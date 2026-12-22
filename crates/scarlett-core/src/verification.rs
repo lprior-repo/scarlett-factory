@@ -69,6 +69,16 @@ mod tests {
     }
 
     #[test]
+    fn whitespace_around_summary_lines_is_ignored() {
+        let padded = CLEAN
+            .lines()
+            .map(|line| format!("  {line}  "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(passed_tests(&padded), Some(2));
+    }
+
+    #[test]
     fn clean_harness_mixed_with_ignored_harness_is_rejected() {
         let ignored = "running 2 tests\ntest c ... ok\ntest d ... ignored\n\n\
             test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";

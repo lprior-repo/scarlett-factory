@@ -5,7 +5,7 @@ pub(super) const MAX_METADATA_JSON_LENGTH: usize = 16384;
 pub(super) const MAX_CHANGED_NAMES: usize = 100;
 pub(super) const MAX_CHANGED_NAME_LENGTH: usize = 500;
 pub(super) const MAX_GOAL_RUNS: f64 = 50.0;
-pub(super) const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+pub(super) const MAX_SAFE_INTEGER: f64 = crate::contracts::MAX_SAFE_INTEGER as f64;
 
 pub(super) const STATUS_EVENTS: &[&str] = &[
     "work_item.opened",

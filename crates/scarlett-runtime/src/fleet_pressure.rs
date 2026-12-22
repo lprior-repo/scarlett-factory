@@ -489,6 +489,7 @@ fn cgroup_effective_path(mount_root: &Path, membership: &Path) -> Option<PathBuf
     membership.strip_prefix(mount_root).ok().map(Path::to_path_buf)
 }
 
+#[cfg(test)]
 fn cgroup_effective_headroom(readings: &[(&str, &str)]) -> Option<u64> {
     let mut minimum = None;
     for (limit, current) in readings {
@@ -498,6 +499,7 @@ fn cgroup_effective_headroom(readings: &[(&str, &str)]) -> Option<u64> {
     minimum
 }
 
+#[cfg(test)]
 fn read_cgroup_memory_values(limit: &str, current: &str) -> Option<u64> {
     let limit = if limit == "max" {
         u64::MAX
@@ -509,13 +511,7 @@ fn read_cgroup_memory_values(limit: &str, current: &str) -> Option<u64> {
 }
 fn read_cgroup_number(path: &Path) -> Result<u64, String> {
     let value = fs::read_to_string(path).map_err(|error| format!("cgroup memory signal: {error}"))?;
-    let value = value.trim();
-    if value == "max" {
-        return Ok(u64::MAX);
-    }
-    value
-        .parse::<u64>()
-        .map_err(|_| "cgroup memory signal invalid".to_owned())
+    parse_cgroup_number(&value)
 }
 
 #[cfg(test)]

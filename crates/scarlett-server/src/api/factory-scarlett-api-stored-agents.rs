@@ -37,7 +37,6 @@ pub(super) mod tool_policy;
 
 const BODY_LIMIT: usize = 1_048_576;
 const STORED_AGENT_PAGE_SIZE: i64 = 100;
-const STORED_AGENT_FETCH_SIZE: i64 = STORED_AGENT_PAGE_SIZE + 1;
 const CONFIG: [&str; 21] = [
     "name",
     "description",
@@ -131,6 +130,10 @@ pub(super) async fn read_body(
         .map_err(|error| super::factory_scarlett_api_agents::malformed_json(&bytes, &error, headers))
 }
 
+fn empty_model(value: &Value) -> bool {
+    value.as_object().is_some_and(serde_json::Map::is_empty)
+}
+
 fn merged(parent: &mut Value, version: Option<&Value>) {
     let Some(record) = parent.as_object_mut() else {
         return;
@@ -142,7 +145,9 @@ fn merged(parent: &mut Value, version: Option<&Value>) {
                 config
                     .get(*field)
                     .filter(|value| {
-                        !value.is_null() || *field == "description" || *field == "skillsFormat"
+                        (!value.is_null() && (*field != "model" || !empty_model(value)))
+                            || *field == "description"
+                            || *field == "skillsFormat"
                     })
                     .map(|value| ((*field).to_owned(), value.clone()))
             })
@@ -201,9 +206,129 @@ fn readable(agent: &Value, status: &str) -> bool {
             && agent["visibility"] == "public")
 }
 
-async fn get_versions(pool: &PgPool, id: &str) -> Result<Vec<Value>, sqlx::Error> {
-    sqlx::query("SELECT to_jsonb(v) AS version FROM scarlett_agent_versions v JOIN scarlett_agents a ON a.id=v.\"agentId\" WHERE a.id=$1 AND a.\"authorId\"=$2 ORDER BY v.\"versionNumber\" DESC")
-        .bind(id).bind(LOCAL_USER_ID).fetch_all(pool).await.map(|rows| rows.into_iter().map(|row| parsed_version(row.get("version"))).collect())
+#[derive(Clone, Copy)]
+enum VersionOrderField {
+    VersionNumber,
+    CreatedAt,
+}
+
+#[derive(Clone, Copy)]
+enum VersionOrderDirection {
+    Asc,
+    Desc,
+}
+
+fn parse_version_page(query: Option<&str>) -> Result<(usize, usize), ()> {
+    parse_page(query, 20)
+}
+
+fn parse_page(query: Option<&str>, default_per_page: usize) -> Result<(usize, usize), ()> {
+    let (page, per_page) =
+        super::factory_scarlett_api_stored_extra::parse_page_params(query, default_per_page)?;
+    let offset = page.checked_mul(per_page).ok_or(())?;
+    i64::try_from(offset).map_err(|_| ())?;
+    i64::try_from(per_page).map_err(|_| ())?;
+    Ok((page, per_page))
+}
+
+fn parse_version_order(
+    query: Option<&str>,
+) -> Result<(VersionOrderField, VersionOrderDirection), ()> {
+    let mut field = None;
+    let mut direction = None;
+    for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        let slot = match key.as_ref() {
+            "field" | "orderBy[field]" | "orderBy.field" => &mut field,
+            "direction" | "orderBy[direction]" | "orderBy.direction" => &mut direction,
+            _ => continue,
+        };
+        if slot.is_some() {
+            return Err(());
+        }
+        *slot = Some(value.into_owned());
+    }
+    let field = match field.as_deref().unwrap_or("versionNumber") {
+        "versionNumber" => VersionOrderField::VersionNumber,
+        "createdAt" => VersionOrderField::CreatedAt,
+        _ => return Err(()),
+    };
+    let direction = match direction.as_deref().unwrap_or("DESC") {
+        "ASC" => VersionOrderDirection::Asc,
+        "DESC" => VersionOrderDirection::Desc,
+        _ => return Err(()),
+    };
+    Ok((field, direction))
+}
+
+async fn get_versions(
+    pool: &PgPool,
+    id: &str,
+    order_field: VersionOrderField,
+    direction: VersionOrderDirection,
+    page: usize,
+    per_page: usize,
+) -> Result<(Vec<Value>, i64), sqlx::Error> {
+    let order_column = match order_field {
+        VersionOrderField::VersionNumber => "v.\"versionNumber\"",
+        VersionOrderField::CreatedAt => "v.\"createdAt\"",
+    };
+    let order_direction = match direction {
+        VersionOrderDirection::Asc => "ASC",
+        VersionOrderDirection::Desc => "DESC",
+    };
+    let limit = i64::try_from(per_page).map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+    let offset = i64::try_from(page.checked_mul(per_page).ok_or_else(|| {
+        sqlx::Error::Protocol("version page offset overflow".to_owned())
+    })?)
+    .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+    let total = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM scarlett_agent_versions v JOIN scarlett_agents a ON a.id=v.\"agentId\" WHERE a.id=$1 AND a.\"authorId\"=$2",
+    )
+    .bind(id)
+    .bind(LOCAL_USER_ID)
+    .fetch_one(pool)
+    .await?;
+    let query = format!(
+        "SELECT to_jsonb(v) AS version FROM scarlett_agent_versions v JOIN scarlett_agents a ON a.id=v.\"agentId\" WHERE a.id=$1 AND a.\"authorId\"=$2 ORDER BY {order_column} {order_direction},v.\"versionNumber\" ASC,v.id ASC LIMIT $3 OFFSET $4"
+    );
+    let rows = sqlx::query(&query)
+        .bind(id)
+        .bind(LOCAL_USER_ID)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(pool)
+        .await?;
+    let versions = rows
+        .into_iter()
+        .map(|row| row.try_get::<Value, _>("version").map(parsed_version))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((versions, total))
+}
+async fn get_all_versions(
+    pool: &PgPool,
+    id: &str,
+    order_field: VersionOrderField,
+    direction: VersionOrderDirection,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let order_column = match order_field {
+        VersionOrderField::VersionNumber => "v.\"versionNumber\"",
+        VersionOrderField::CreatedAt => "v.\"createdAt\"",
+    };
+    let order_direction = match direction {
+        VersionOrderDirection::Asc => "ASC",
+        VersionOrderDirection::Desc => "DESC",
+    };
+    let query = format!(
+        "SELECT to_jsonb(v) AS version FROM scarlett_agent_versions v JOIN scarlett_agents a ON a.id=v.\"agentId\" WHERE a.id=$1 AND a.\"authorId\"=$2 ORDER BY {order_column} {order_direction},v.\"versionNumber\" ASC,v.id ASC"
+    );
+    sqlx::query(&query)
+        .bind(id)
+        .bind(LOCAL_USER_ID)
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(|row| row.try_get::<Value, _>("version").map(parsed_version))
+        .collect()
 }
 async fn version_missing_response(
     pool: &PgPool,
@@ -243,7 +368,10 @@ fn parsed_version(mut version: Value) -> Value {
             .filter(|field| *field != "description" && *field != "skillsFormat")
             .chain(["changedFields", "changeMessage"])
         {
-            if record.get(field).is_some_and(Value::is_null) {
+            if record
+                .get(field)
+                .is_some_and(|value| value.is_null() || (field == "model" && empty_model(value)))
+            {
                 record.remove(field);
             }
         }
@@ -275,18 +403,32 @@ async fn published_editor_agents(pool: &PgPool) -> Result<Vec<Value>, sqlx::Erro
         .collect())
 }
 
-async fn published_editor_agent_page(pool: &PgPool) -> Result<(Vec<Value>, i64), sqlx::Error> {
+async fn collection_agent_page(
+    pool: &PgPool,
+    status: &str,
+    page: usize,
+    per_page: usize,
+) -> Result<(Vec<Value>, i64), sqlx::Error> {
     let registered_ids = super::factory_scarlett_api_agents::registry()
         .get("agents")
         .and_then(Value::as_object)
         .map(|agents| agents.keys().cloned().collect::<Vec<_>>())
         .unwrap_or_default();
+    let limit = i64::try_from(per_page)
+        .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+    let offset = i64::try_from(
+        page.checked_mul(per_page)
+            .ok_or_else(|| sqlx::Error::Protocol("stored agent page offset overflow".to_owned()))?,
+    )
+    .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
     let rows = sqlx::query(
-        "WITH eligible AS (SELECT a.id,a.\"createdAt\" AS created_at FROM scarlett_agents a WHERE a.status='published' AND a.\"authorId\"=$1 AND NOT (a.id = ANY($2))), total AS (SELECT COUNT(*) AS total FROM eligible), page AS (SELECT a.id,e.created_at,to_jsonb(a) AS parent,to_jsonb(v) AS version FROM eligible e JOIN scarlett_agents a ON a.id=e.id LEFT JOIN scarlett_agent_versions v ON v.id=a.\"activeVersionId\" AND v.\"agentId\"=a.id ORDER BY e.created_at DESC,e.id DESC LIMIT $3) SELECT page.parent,page.version,total.total FROM total LEFT JOIN page ON TRUE ORDER BY page.created_at DESC NULLS LAST,page.id DESC NULLS LAST",
+        "WITH eligible AS (SELECT a.id,a.\"createdAt\" AS created_at FROM scarlett_agents a WHERE a.status=$3 AND a.\"authorId\"=$1 AND NOT (a.id = ANY($2))), total AS (SELECT COUNT(*) AS total FROM eligible), page AS (SELECT a.id,e.created_at,to_jsonb(a) AS parent,to_jsonb(v) AS version FROM eligible e JOIN scarlett_agents a ON a.id=e.id LEFT JOIN scarlett_agent_versions v ON v.id=CASE WHEN $3='draft' THEN (SELECT latest.id FROM scarlett_agent_versions latest WHERE latest.\"agentId\"=a.id ORDER BY latest.\"versionNumber\" DESC LIMIT 1) ELSE a.\"activeVersionId\" END AND v.\"agentId\"=a.id ORDER BY e.created_at DESC,e.id DESC LIMIT $4 OFFSET $5) SELECT page.parent,page.version,total.total FROM total LEFT JOIN page ON TRUE ORDER BY page.created_at DESC NULLS LAST,page.id DESC NULLS LAST",
     )
     .bind(LOCAL_USER_ID)
-    .bind(registered_ids)
-    .bind(STORED_AGENT_FETCH_SIZE)
+    .bind(registered_ids.iter().cloned().collect::<Vec<_>>())
+    .bind(status)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(pool)
     .await?;
     let total = rows
@@ -294,7 +436,7 @@ async fn published_editor_agent_page(pool: &PgPool) -> Result<(Vec<Value>, i64),
         .map(|row| row.try_get::<i64, _>("total"))
         .transpose()?
         .unwrap_or_default();
-    let mut agents = Vec::with_capacity(rows.len().min(STORED_AGENT_FETCH_SIZE as usize));
+    let mut agents = Vec::with_capacity(rows.len());
     for row in rows {
         let Some(mut parent) = row.try_get::<Option<Value>, _>("parent")? else {
             continue;
@@ -341,8 +483,29 @@ pub(super) fn mark_editor_capabilities(agent: &mut Value) {
     }
 }
 
-async fn collection(pool: &PgPool, headers: &axum::http::HeaderMap) -> Response {
-    let (mut agents, total) = match published_editor_agent_page(pool).await {
+async fn collection(
+    pool: &PgPool,
+    query: Option<&str>,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let mut status = None;
+    for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        if key == "status" {
+            if status.is_some() {
+                return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers);
+            }
+            status = Some(value.into_owned());
+        }
+    }
+    let status = status.as_deref().unwrap_or("published");
+    if !matches!(status, "draft" | "published" | "archived") {
+        return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers);
+    }
+    let (page, per_page) = match parse_page(query, STORED_AGENT_PAGE_SIZE as usize) {
+        Ok(values) => values,
+        Err(()) => return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers),
+    };
+    let (agents, total) = match collection_agent_page(pool, status, page, per_page).await {
         Ok(agents) => agents,
         Err(_) => {
             return response(
@@ -352,11 +515,11 @@ async fn collection(pool: &PgPool, headers: &axum::http::HeaderMap) -> Response 
             );
         }
     };
-    let has_more = agents.len() > STORED_AGENT_PAGE_SIZE as usize;
-    agents.truncate(STORED_AGENT_PAGE_SIZE as usize);
+    let offset = (page as i64).saturating_mul(per_page as i64);
+    let has_more = offset.saturating_add(per_page as i64) < total;
     native_json(
         StatusCode::OK,
-        json!({"agents":agents,"total":total,"page":0,"perPage":STORED_AGENT_PAGE_SIZE,"hasMore":has_more}),
+        json!({"agents":agents,"total":total,"page":page,"perPage":per_page,"hasMore":has_more}),
         headers,
     )
 }
@@ -370,7 +533,39 @@ async fn versions(
     headers: &axum::http::HeaderMap,
 ) -> Response {
     if tail.is_empty() && method == Method::GET {
-        let versions = match get_versions(pool, id).await {
+        let (page, per_page) = match parse_version_page(request.uri().query()) {
+            Ok(values) => values,
+            Err(()) => return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers),
+        };
+        let (order_field, direction) = match parse_version_order(request.uri().query()) {
+            Ok(order) => order,
+            Err(()) => return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers),
+        };
+        let exists = sqlx::query_scalar::<_, bool>(
+            r#"SELECT EXISTS(SELECT 1 FROM scarlett_agents WHERE id=$1 AND "authorId"=$2)"#,
+        )
+        .bind(id)
+        .bind(LOCAL_USER_ID)
+        .fetch_one(pool)
+        .await;
+        let exists = match exists {
+            Ok(exists) => exists,
+            Err(_) => {
+                return response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    headers,
+                );
+            }
+        };
+        if !exists {
+            return response(
+                StatusCode::NOT_FOUND,
+                format!("Agent with id {id} not found"),
+                headers,
+            );
+        }
+        let (versions, total) = match get_versions(pool, id, order_field, direction, page, per_page).await {
             Ok(values) => values,
             Err(_) => {
                 return response(
@@ -380,10 +575,18 @@ async fn versions(
                 );
             }
         };
-        let total = versions.len();
+        let offset = i64::try_from(page * per_page).unwrap_or(i64::MAX);
+        let limit = i64::try_from(per_page).unwrap_or(i64::MAX);
+        let has_more = offset.saturating_add(limit) < total;
         return native_json(
             StatusCode::OK,
-            json!({"versions":versions,"total":total,"page":0,"perPage":20,"hasMore":false}),
+            json!({
+                "versions": versions,
+                "total": total,
+                "page": page,
+                "perPage": per_page,
+                "hasMore": has_more
+            }),
             headers,
         );
     }
@@ -404,7 +607,14 @@ async fn versions(
         if from.is_empty() || to.is_empty() {
             return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers);
         }
-        let versions = match get_versions(pool, id).await {
+        let versions = match get_all_versions(
+            pool,
+            id,
+            VersionOrderField::VersionNumber,
+            VersionOrderDirection::Desc,
+        )
+        .await
+        {
             Ok(values) => values,
             Err(_) => {
                 return response(
@@ -1208,13 +1418,10 @@ pub(super) async fn handle(
         );
     }
     let path = hono_routed_path(request.uri().path());
-    let read_only = matches!(request.method(), &Method::GET | &Method::HEAD)
-        || (request.method() == Method::POST
-            && path == "/api/stored/agents/preview-instructions");
     let method = request.method().clone();
     if path == "/api/stored/agents" {
         return match method {
-            Method::GET => collection(&storage.pool, &headers).await,
+            Method::GET => collection(&storage.pool, request.uri().query(), &headers).await,
             Method::POST => mutations::create(&storage.pool, request, &headers).await,
             _ => response(
                 StatusCode::METHOD_NOT_ALLOWED,

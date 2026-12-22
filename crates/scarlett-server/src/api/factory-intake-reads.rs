@@ -15,6 +15,8 @@ use super::{ProjectReads, native_json, native_raw_json};
 mod github;
 #[path = "factory-intake-reads-gitlab.rs"]
 mod gitlab;
+#[path = "factory-intake-reads-linear.rs"]
+mod linear;
 
 const PROVIDER_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -33,6 +35,12 @@ struct Page {
     next_cursor: Option<String>,
 }
 
+pub(super) async fn linear_status_route(
+    axum::Extension(storage): axum::Extension<ProjectReads>,
+    request: Request,
+) -> Response {
+    linear::status(&storage, request).await
+}
 pub(super) async fn handle(storage: &ProjectReads, request: Request) -> Response {
     let query = request.uri().query().unwrap_or_default();
     let listed = if request.uri().path() == "/web/intake/sources" {
@@ -91,6 +99,7 @@ async fn sources(storage: &ProjectReads, query: &str) -> Result<String, ListedEr
                 Some(client) => within_budget(integration, client.list_sources()).await,
                 None => Err("GitLab is not configured".to_owned()),
             },
+            "linear" => within_budget(integration, linear::list_sources(storage)).await,
             _ => continue,
         };
         match listed {
@@ -164,6 +173,21 @@ async fn items(storage: &ProjectReads, query: &str) -> Result<String, ListedErro
                 }
                 None => Err("GitLab is not configured".to_owned()),
             },
+            "linear" => {
+                let ids = source_ids.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+                within_budget(
+                    integration,
+                    linear::list_items(storage, ids, cursor.map(str::to_owned)),
+                )
+                .await
+                .and_then(|page| {
+                    let items = page.get("items").and_then(Value::as_array).ok_or_else(|| {
+                        "Linear returned an invalid items page".to_owned()
+                    })?.iter().filter_map(|item| item.as_object().cloned()).collect();
+                    let next_cursor = page.get("nextCursor").and_then(Value::as_str).map(str::to_owned);
+                    Ok(Page { items, next_cursor })
+                })
+            }
             _ => continue,
         };
         match listed {

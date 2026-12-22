@@ -66,6 +66,11 @@ def _no_duplicates(loader, node, deep=False):
 UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_duplicates)
 
 
+def load_yaml_unique(path):
+    with open(path, encoding="utf-8") as fh:
+        return yaml.load(fh, Loader=UniqueKeyLoader)
+
+
 def load(name):
     with open(f"{bundle}/{name}") as fh:
         return yaml.load(fh, Loader=UniqueKeyLoader)
@@ -241,7 +246,7 @@ module_path = Path(bundle) / "ScarlettHTTP.tla"
 http_tla = module_path.read_text(encoding="utf-8")
 control_policy = runpy.run_path(str(Path(__file__).resolve().parent / "http/run_controls.py"))
 try:
-    operation_ids, model_members = control_policy["model_membership"](module_path, Path(bundle) / "http/families.json")
+    operation_ids, model_members = control_policy["model_membership"](module_path, Path(bundle) / "http/families.yaml")
 except (OSError, ValueError, TypeError, KeyError) as exc:
     fail(f"HTTP model: cannot establish operation family membership: {exc}")
     operation_ids, model_members = {}, {}
@@ -377,9 +382,9 @@ http = mc["http"]
 check_digest(http, "module_sha256", http["module"])
 check_digest(http, "results_sha256", http["results"])
 check_digest(http, "asbuilt_results_sha256", http["asbuilt_results"])
-families = json.load(open(f"{bundle}/http/families.json"))["families"]
+families = load_yaml_unique(f"{bundle}/http/families.yaml")["families"]
 if http["families"] != len(families):
-    fail("model_checks: HTTP family count differs from http/families.json")
+    fail("model_checks: HTTP family count differs from http/families.yaml")
 
 
 def result_rows(path):
@@ -433,11 +438,11 @@ def reject_duplicate_json_keys(pairs):
     return result
 
 try:
-    with open(f"{bundle}/http/controls.json") as controls_file:
-        declared_controls = json.load(controls_file, object_pairs_hook=reject_duplicate_json_keys)
+    with open(f"{bundle}/http/controls.yaml", encoding="utf-8") as controls_file:
+        declared_controls = yaml.load(controls_file, Loader=UniqueKeyLoader)
     if not isinstance(declared_controls, dict) or not declared_controls:
         raise ValueError("expected a nonempty control map")
-except (OSError, ValueError) as exc:
+except (OSError, ValueError, yaml.YAMLError) as exc:
     fail(f"model_checks: cannot load unique HTTP control records: {exc}")
     declared_controls = {}
 http_controls = {}
@@ -504,21 +509,21 @@ if (type(run.get("schema")) is not int or run["schema"] != 1
         or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", run["run_id"])):
     fail("HTTP controls: fresh run receipt has an invalid schema or run_id")
 if run.get("controls") != list(http_controls):
-    fail("HTTP controls: fresh run receipt control set/order differs from controls.json")
-if run.get("controls_sha256") != file_digest(os.path.join(bundle, "http/controls.json"), "controls.json"):
-    fail("HTTP controls: fresh run is stale for current controls.json")
+    fail("HTTP controls: fresh run receipt control set/order differs from controls.yaml")
+if run.get("controls_sha256") != file_digest(os.path.join(bundle, "http/controls.yaml"), "controls.yaml"):
+    fail("HTTP controls: fresh run is stale for current controls.yaml")
 if run.get("mkcfg_sha256") != file_digest(os.path.join(bundle, "http/mkcfg.sh"), "mkcfg.sh"):
     fail("HTTP controls: fresh run is stale for current mkcfg.sh")
 if run.get("module_sha256") != file_digest(os.path.join(bundle, "ScarlettHTTP.tla"), "ScarlettHTTP.tla"):
     fail("HTTP controls: fresh run is stale for current ScarlettHTTP.tla")
-if run.get("families_sha256") != file_digest(os.path.join(bundle, "http/families.json"), "http/families.json"):
+if run.get("families_sha256") != file_digest(os.path.join(bundle, "http/families.yaml"), "http/families.yaml"):
     fail("HTTP controls: fresh run is stale for current family catalog")
 if run.get("runner_sha256") != file_digest(os.path.join(bundle, "http/run_controls.py"), "http/run_controls.py"):
     fail("HTTP controls: fresh run is stale for current runner")
 if run.get("validator_sha256") != file_digest(os.path.join(bundle, "validate_v4.py"), "validate_v4.py"):
     fail("HTTP controls: fresh run is stale for current validator")
 source_paths = [os.path.join(bundle, path) for path in
-                ("http/controls.json", "http/mkcfg.sh", "ScarlettHTTP.tla", "http/families.json", "http/run_controls.py", "validate_v4.py")]
+                ("http/controls.yaml", "http/mkcfg.sh", "ScarlettHTTP.tla", "http/families.yaml", "http/run_controls.py", "validate_v4.py")]
 try:
     newest_source_mtime_ns = max(os.stat(path).st_mtime_ns for path in source_paths)
 except OSError as exc:

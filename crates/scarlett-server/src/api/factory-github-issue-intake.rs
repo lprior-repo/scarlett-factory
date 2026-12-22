@@ -19,7 +19,7 @@ pub(super) async fn opened(
         field_object(payload, "issue"),
         field_object(payload, "installation"),
     ) else {
-        return Ok(GithubIngress::Proxy);
+        return Ok(GithubIngress::Acknowledged(true));
     };
     let (
         Some(slug),
@@ -48,19 +48,19 @@ pub(super) async fn opened(
         text(issue, "html_url"),
     )
     else {
-        return Ok(GithubIngress::Proxy);
+        return Ok(GithubIngress::Acknowledged(true));
     };
     if repo.to_string() != repository_id {
-        return Ok(GithubIngress::Proxy);
+        return Ok(GithubIngress::Acknowledged(true));
     }
     let mut targets = Vec::new();
     for (org, project) in linked {
         let Some(config) = get_config(pool, org, &["github"], true).await? else {
-            return Ok(GithubIngress::Proxy);
+            return Ok(GithubIngress::Acknowledged(true));
         };
         match intake_selects(&config, slug) {
             Some(false) => continue,
-            None => return Ok(GithubIngress::Proxy),
+            None => return Ok(GithubIngress::Acknowledged(true)),
             Some(true) => {}
         }
         let bound:bool=sqlx::query_scalar("SELECT EXISTS (SELECT FROM intake_source_subscriptions WHERE org_id=$1 AND factory_project_id=$2 AND integration_id='github' AND lower(source_id)=lower($3))").bind(org).bind(project).bind(slug).fetch_one(pool).await?;
@@ -108,7 +108,7 @@ pub(super) async fn opened(
             .find(|board| board.arrival.id == "work")
             .or_else(|| boards.first())
         else {
-            return Ok(GithubIngress::Proxy);
+            return Ok(GithubIngress::Acknowledged(true));
         };
         let auto_start = if let Some(created) = created {
             let start: chrono::DateTime<Utc> = sqlx::query_scalar(
@@ -127,15 +127,15 @@ pub(super) async fn opened(
             decision["metadata"]["sourceCreatedAt"] = json!(created);
         }
         let Ok(arrival) = factory_intake_route_again_arrival::normalize(decision) else {
-            return Ok(GithubIngress::Proxy);
+            return Ok(GithubIngress::Acknowledged(true));
         };
         let ordered = uses_intake_order(pool, org, project).await?;
         let Some(resolution) = resolve_for(pool, org, project, arrival.value(), ordered).await?
         else {
-            return Ok(GithubIngress::Proxy);
+            return Ok(GithubIngress::Acknowledged(true));
         };
         if matches!(&resolution,Resolution::Placed(site) if !site.cold) {
-            return Ok(GithubIngress::Proxy);
+            return Ok(GithubIngress::Acknowledged(true));
         }
         plans.push(IntakePlan {
             org,
@@ -151,7 +151,7 @@ pub(super) async fn opened(
         });
     }
     if apply_intake(pool, feed, &identity, &actor, &plans).await? {
-        Ok(GithubIngress::Proxy)
+        Ok(GithubIngress::Acknowledged(true))
     } else {
         Ok(GithubIngress::Acknowledged(false))
     }

@@ -8,6 +8,10 @@ pub(in super::super) struct Snapshot {
 }
 
 impl Snapshot {
+    pub(in super::super) fn token_usage(saved: Option<&Value>) -> Value {
+        usage(saved)
+    }
+
     pub(in super::super) fn full(&self) -> SseMessage {
         self.full.clone()
     }
@@ -36,7 +40,7 @@ impl Snapshot {
             "isRunning":false,
             "currentMessage":null,
             "queuedFollowUps":0,
-            "tokenUsage":empty_usage(),
+            "tokenUsage":usage.clone(),
             "activeTools":{},
             "toolInputBuffers":{},
             "pendingApprovals":{},

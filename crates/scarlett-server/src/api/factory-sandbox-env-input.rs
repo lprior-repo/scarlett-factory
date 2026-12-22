@@ -22,6 +22,14 @@ const KEY_BASE64: GeneralPurpose = GeneralPurpose::new(
         .with_decode_allow_trailing_bits(true),
 );
 const ENVELOPE_PREFIX: &str = "scarlett:factory-secret:v1:";
+
+// Existing databases can still contain envelopes written before the rename.
+// Recognize both on read; new ciphertext always uses the Scarlett prefix.
+fn envelope_payload(stored: &str) -> Option<&str> {
+    stored
+        .strip_prefix(ENVELOPE_PREFIX)
+        .or_else(|| stored.strip_prefix("mastra:factory-secret:v1:"))
+}
 const MAX_VALUE: usize = 32_768;
 const RESERVED: [&str; 3] = [
     "GH_TOKEN",
@@ -214,12 +222,12 @@ impl SecretKey {
     }
 
     fn decrypt_at_depth(&self, stored: &str, depth: u8) -> Result<Value, DecryptError> {
-        let value = match stored.strip_prefix(ENVELOPE_PREFIX) {
+        let value = match envelope_payload(stored) {
             Some(encoded) => self.decrypt_envelope(encoded)?,
             None => serde_json::from_str(stored).unwrap_or_else(|_| Value::from(stored)),
         };
         if depth < 4
-            && let Some(nested) = value.as_str().filter(|s| s.starts_with(ENVELOPE_PREFIX))
+            && let Some(nested) = value.as_str().filter(|s| envelope_payload(s).is_some())
             && let Ok(decoded) = self.decrypt_at_depth(nested, depth + 1)
         {
             return Ok(decoded);

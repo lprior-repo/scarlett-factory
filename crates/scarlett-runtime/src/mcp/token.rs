@@ -163,9 +163,13 @@ pub enum McpTokenVerificationError<VerificationError, CallerError> {
 
 fn audience_matches(audience: Option<&Value>, resource: &str) -> bool {
     match audience {
-        Some(Value::Array(audiences)) => audiences
-            .iter()
-            .all(|audience| audience.as_str() == Some(resource)),
+        Some(Value::Array(audiences)) => {
+            !audiences.is_empty()
+                && audiences.iter().all(Value::is_string)
+                && audiences
+                    .iter()
+                    .any(|audience| audience.as_str() == Some(resource))
+        },
         Some(audience) => audience.as_str() == Some(resource),
         None => false,
     }
@@ -182,5 +186,45 @@ fn verified_caller(caller: WorkosMcpCaller) -> VerifiedTenant {
             org_id: Some(caller.org_id),
         },
         profile: Some(caller.profile),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::audience_matches;
+
+    #[test]
+    fn audience_arrays_must_contain_resource_and_only_strings() {
+        let resource = "https://factory.example.test/mcp";
+
+        assert!(audience_matches(
+            Some(&json!([resource, "https://another.example.test/mcp"])),
+            resource
+        ));
+        assert!(audience_matches(
+            Some(&json!(["https://another.example.test/mcp", resource])),
+            resource
+        ));
+        assert!(!audience_matches(Some(&json!([])), resource));
+        assert!(!audience_matches(
+            Some(&json!(["https://another.example.test/mcp"])),
+            resource
+        ));
+        assert!(!audience_matches(Some(&json!([7, resource])), resource));
+    }
+
+    #[test]
+    fn audience_scalar_and_absence_keep_existing_behavior() {
+        let resource = "https://factory.example.test/mcp";
+
+        assert!(audience_matches(Some(&json!(resource)), resource));
+        assert!(!audience_matches(
+            Some(&json!("https://another.example.test/mcp")),
+            resource
+        ));
+        assert!(!audience_matches(None, resource));
+        assert!(!audience_matches(Some(&json!(null)), resource));
     }
 }

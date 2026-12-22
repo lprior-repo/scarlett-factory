@@ -177,6 +177,7 @@ impl WorkspaceWriter<'_> {
             Ok(())
         })();
         if let Err(error) = publish {
+            self.0.invalidate_keyword_index();
             if !preserve_stage {
                 cleanup_stage(self, &temporary);
             }
@@ -190,6 +191,7 @@ impl WorkspaceWriter<'_> {
         if let Err(error) = self.delete(&temporary, true, true) {
             tracing::warn!(%error, "Could not remove replaced workspace directory");
         }
+        self.0.invalidate_keyword_index();
         Ok(())
     }
 
@@ -226,6 +228,7 @@ impl WorkspaceWriter<'_> {
             } else {
                 fs::renameat_with(&dir, stage, &dir, leaf, RenameFlags::NOREPLACE)?;
             }
+            self.0.invalidate_keyword_index();
             Ok(())
         })();
         if let Err(error) = result {
@@ -236,7 +239,10 @@ impl WorkspaceWriter<'_> {
             }
             return Err(error);
         }
-        fs::fsync(dir)?;
+        if let Err(error) = fs::fsync(dir) {
+            self.0.invalidate_keyword_index();
+            return Err(error.into());
+        }
         Ok(())
     }
 
@@ -244,7 +250,13 @@ impl WorkspaceWriter<'_> {
         let path = self.0.resolve_path(raw)?;
         let (dir, leaf) = self.parent(&path, recursive)?;
         match fs::mkdirat(&dir, leaf, Mode::RWXU) {
-            Ok(()) => fs::fsync(dir)?,
+            Ok(()) => {
+                if let Err(error) = fs::fsync(dir) {
+                    self.0.invalidate_keyword_index();
+                    return Err(error.into());
+                }
+                self.0.invalidate_keyword_index();
+            }
             Err(Errno::EXIST) if recursive => {
                 open_at(&dir, leaf, DIRECTORY)?;
             }
@@ -294,7 +306,10 @@ impl WorkspaceWriter<'_> {
             };
             verify(&dir, leaf, &stat)?;
             fs::unlinkat(&dir, leaf, flags)?;
-            fs::fsync(dir)?;
+            self.0.invalidate_keyword_index();
+            if let Err(error) = fs::fsync(dir) {
+                return Err(error.into());
+            }
         }
         Ok(())
     }

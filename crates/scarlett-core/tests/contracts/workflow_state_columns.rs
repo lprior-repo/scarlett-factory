@@ -112,6 +112,24 @@ fn state_write_reset_default_unchanged_and_threshold_contracts()
         state_patch_bytes: 6,
         state_bytes: Some(5)
     }));
+    let overflow = apply_state_columns_write(
+        Some(StoredStateColumns {
+            state_seq: 0,
+            state_patch_count: u64::MAX,
+            state_patch_bytes: u64::MAX,
+            state_bytes: Some(5),
+        }),
+        Some(scarlett_core::contracts::workflow_checkpoint::StateColumnsWrite {
+            reset: false,
+            state_bytes: None,
+            patch_count: 1,
+            patch_bytes: 1,
+        }),
+        9,
+    );
+    assert_eq!(overflow.state_patch_count, u64::MAX);
+    assert_eq!(overflow.state_patch_bytes, u64::MAX);
+    assert!(is_state_checkpoint_due(overflow));
     assert!(!is_state_checkpoint_due(StoredStateColumns {
         state_seq: 0,
         state_patch_count: 0,

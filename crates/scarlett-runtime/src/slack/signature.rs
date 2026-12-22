@@ -1,8 +1,6 @@
 use hmac::{Hmac, KeyInit, Mac};
 use sha2_modern::Sha256;
 
-use crate::slack::js::js_parse_int10;
-
 pub const MAX_SKEW_SECS: f64 = 300.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,7 +36,18 @@ pub fn verify_slack_request(
     signature: &str,
     now_secs: f64,
 ) -> bool {
-    if (now_secs - js_parse_int10(timestamp)).abs() > MAX_SKEW_SECS {
+    if timestamp.is_empty() || !timestamp.bytes().all(|byte| byte.is_ascii_digit()) {
+        return false;
+    }
+    let Ok(timestamp_secs) = timestamp.parse::<i64>() else {
+        return false;
+    };
+    let skew = now_secs - timestamp_secs as f64;
+    if !now_secs.is_finite()
+        || !skew.is_finite()
+        || skew.abs() > MAX_SKEW_SECS
+        || signing_secret.is_empty()
+    {
         return false;
     }
     let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(signing_secret.as_bytes()) else {

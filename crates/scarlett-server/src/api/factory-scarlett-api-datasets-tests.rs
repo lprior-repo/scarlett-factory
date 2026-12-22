@@ -27,6 +27,23 @@ async fn request(
     Ok((status, serde_json::from_slice(&data)?))
 }
 
+async fn request_dataset(
+    router: &Router,
+    method: Method,
+    uri: &str,
+    body: Value,
+) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    let request = axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("host", "localhost")
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))?;
+    let response = router.clone().oneshot(request).await?;
+    let status = response.status();
+    let data = to_bytes(response.into_body(), 65_536).await?;
+    Ok((status, serde_json::from_slice(&data)?))
+}
 async fn counts(pool: &PgPool) -> Result<(i32, i64, i64), Box<dyn Error>> {
     let version: i32 = sqlx::query_scalar("SELECT version FROM scarlett_datasets WHERE id='ds'")
         .fetch_one(pool)
@@ -129,6 +146,84 @@ async fn startup_schema_upgrade_preserves_dataset_data_and_installs_optional_tab
     Ok(())
 }
 
+#[tokio::test]
+async fn mounted_dataset_projection_preserves_nested_json_nulls() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, _) = fixture(&db).await?;
+    let created_schema = json!({
+        "type":"object",
+        "properties":{"some":{"default":null}},
+        "freeform":{"created":{"deep":null},"array":[null,{"kept":null}]}
+    });
+    let created_metadata = json!({"origin":"mounted-test","nested":{"value":null}});
+    let (status, created) = request_dataset(
+        &router,
+        Method::POST,
+        "/api/datasets",
+        json!({
+            "name":"Nested Null Projection",
+            "inputSchema":created_schema,
+            "metadata":created_metadata
+        }),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["inputSchema"], created_schema);
+    assert_eq!(created["metadata"], created_metadata);
+    for field in ["groundTruthSchema", "requestContextSchema", "scorerIds"] {
+        assert!(created.get(field).is_none(), "{field}");
+    }
+    let dataset_id = created["id"].as_str().ok_or("generated dataset id missing")?;
+    let dataset_path = format!("/api/datasets/{dataset_id}");
+    let schema = json!({
+        "type":"object",
+        "properties":{"some":{"default":null}},
+        "freeform":{"deep":{"unset":null},"array":[null,{"kept":null}]}
+    });
+    let metadata = json!({"origin":"mounted-test","nested":{"value":null,"deep":{"kept":null}}});
+    let (status, patched) = request_dataset(
+        &router,
+        Method::PATCH,
+        &dataset_path,
+        json!({"inputSchema":schema,"metadata":metadata}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    assert_eq!(patched["inputSchema"], schema);
+    assert_eq!(patched["metadata"], metadata);
+    for field in ["groundTruthSchema", "requestContextSchema", "scorerIds"] {
+        assert!(patched.get(field).is_none(), "{field}");
+    }
+
+    let (status, fetched) = request_dataset(&router, Method::GET, &dataset_path, Value::Null).await?;
+    assert_eq!(status, StatusCode::OK, "{fetched}");
+    assert_eq!(fetched["inputSchema"], schema);
+    assert_eq!(fetched["metadata"], metadata);
+    for field in ["groundTruthSchema", "requestContextSchema", "scorerIds"] {
+        assert!(fetched.get(field).is_none(), "{field}");
+    }
+
+    let list_request = axum::http::Request::builder()
+        .uri("/api/datasets")
+        .header("host", "localhost")
+        .body(Body::empty())?;
+    let list_response = router.clone().oneshot(list_request).await?;
+    let list_status = list_response.status();
+    let listed: Value = serde_json::from_slice(
+        &to_bytes(list_response.into_body(), 65_536).await?,
+    )?;
+    assert_eq!(list_status, StatusCode::OK, "{listed}");
+    let listed_dataset = listed["datasets"]
+        .as_array()
+        .and_then(|datasets| datasets.iter().find(|entry| entry["id"] == dataset_id))
+        .ok_or("created dataset missing from list")?;
+    assert_eq!(listed_dataset["inputSchema"], schema);
+    assert_eq!(listed_dataset["metadata"], metadata);
+    for field in ["groundTruthSchema", "requestContextSchema", "scorerIds"] {
+        assert!(listed_dataset.get(field).is_none(), "{field}");
+    }
+    Ok(())
+}
 #[tokio::test]
 async fn mounted_dataset_requests_do_not_create_optional_schema()
 -> Result<(), Box<dyn Error>> {
@@ -290,6 +385,46 @@ async fn failed_batch_delete_preserves_current_item_and_history() -> Result<(), 
         StatusCode::NOT_FOUND
     );
     assert_eq!(counts(pool).await?, (3, 3, 3));
+    assert_eq!(
+        request(&router, Method::DELETE, "/batch", json!({"itemIds":["unknown-item"]})).await?,
+        (StatusCode::OK, json!({"success":true,"deletedCount":0}))
+    );
+    assert_eq!(counts(pool).await?, (3, 3, 3));
+    Ok(())
+}
+
+#[tokio::test]
+async fn dataset_listing_clamps_page_size_and_preserves_invalid_query_errors()
+-> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, _) = fixture(&db).await?;
+    let list = |query: &'static str| {
+        let router = router.clone();
+        async move {
+            let request = axum::http::Request::builder()
+                .uri(format!("/api/datasets?{query}"))
+                .header("host", "localhost")
+                .body(Body::empty())?;
+            let response = router.oneshot(request).await?;
+            let status = response.status();
+            let body: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await?)?;
+            Ok::<_, Box<dyn Error>>((status, body))
+        }
+    };
+
+    let (status, minimum) = list("perPage=0").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(minimum["pagination"]["perPage"], false);
+    assert_eq!(minimum["pagination"]["total"], 1);
+    assert_eq!(minimum["pagination"]["hasMore"], true);
+    assert_eq!(minimum["datasets"], json!([]));
+    let (status, maximum) = list("perPage=101").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(maximum["pagination"]["perPage"], 100);
+    let (status, malformed) = list("perPage=bad").await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(malformed["issues"][0]["field"], "perPage");
     Ok(())
 }
 
@@ -614,7 +749,7 @@ async fn purged_item_cannot_be_restored_by_patch() -> Result<(), Box<dyn Error>>
     assert_eq!(
         request(&router, Method::PATCH, &item, restore).await?,
         (
-            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::CONFLICT,
             json!({"error":format!("Purged dataset item cannot be updated: {id}")}),
         )
     );

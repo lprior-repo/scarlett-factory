@@ -247,6 +247,52 @@ fn validate_endpoint(value: &str) -> TrialResult<Url> {
     Ok(url)
 }
 
+fn structured_response_format() -> Value {
+    json!({
+        "type": "json_schema",
+        "json_schema": {
+            "name": "judge_assessment",
+            "strict": true,
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "criteria": {
+                        "type": "array",
+                        "minItems": 4,
+                        "maxItems": 4,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string", "enum": ["task_completion", "instruction_adherence", "factual_support", "communication"]},
+                                "score": {"type": "integer", "enum": [0, 1, 2]},
+                                "evidence": {
+                                    "type": "array",
+                                    "minItems": 1,
+                                    "maxItems": 1,
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "message_index": {"type": "integer"},
+                                            "quote": {"type": "string"}
+                                        },
+                                        "required": ["message_index", "quote"],
+                                        "additionalProperties": false
+                                    }
+                                }
+                            },
+                            "required": ["name", "score", "evidence"],
+                            "additionalProperties": false
+                        }
+                    },
+                    "rationale": {"type": "string"}
+                },
+                "required": ["criteria", "rationale"],
+                "additionalProperties": false
+            }
+        }
+    })
+}
+
 async fn request_assessment(endpoint: &Url, model: &str, input: &Input) -> TrialResult<ModelAssessment> {
     let client = Client::builder()
         .no_proxy()
@@ -263,9 +309,9 @@ async fn request_assessment(endpoint: &Url, model: &str, input: &Input) -> Trial
         "seed": 0,
         "stream": false,
         "max_tokens": 1200,
-        "response_format": {"type":"json_object"},
+        "response_format": structured_response_format(),
         "messages": [
-            {"role":"system","content":format!("{RUBRIC} Keep the answer compact: exactly one evidence quote of at most {MAX_EVIDENCE_QUOTE_BYTES} bytes per criterion, and a rationale of at most 240 bytes. Return no markdown or extra text.")},
+            {"role":"system","content":format!("{RUBRIC} For each criterion, choose one short evidence quote by copying a literal, contiguous substring exactly from an assistant message's content in the transcript. Preserve every character and punctuation mark; do not paraphrase, normalize, add ellipses, or quote task/user/tool text. Set message_index to the zero-based index of that assistant message in the complete transcript array, including all roles. Verify mentally that quote occurs byte-for-byte within that indexed assistant content. Use one quote of at most {MAX_EVIDENCE_QUOTE_BYTES} bytes per criterion and a rationale of at most 240 bytes. Return no markdown or extra text.")},
             {"role":"user","content":serde_json::to_string(&json!({"task":input.task,"transcript":input.transcript.iter().map(|message| json!({"role":message.role,"content":message.content})).collect::<Vec<_>>()})).map_err(|error| TrialError(format!("serialize evidence: {error}")))?}
         ]
     });
@@ -347,6 +393,93 @@ fn validate_assessment(assessment: ModelAssessment, input: &Input) -> TrialResul
         NAMES.iter().position(|name| *name == criterion.name).unwrap_or(NAMES.len())
     });
     Ok(assessment)
+}
+
+#[cfg(test)]
+mod assessment_tests {
+    use super::{Input, Message, ModelAssessment, structured_response_format, validate_assessment};
+    use serde_json::json;
+
+    fn input() -> Input {
+        Input {
+            target_model: "target/model".into(),
+            task: "complete the task".into(),
+            transcript: vec![Message {
+                role: "assistant".into(),
+                content: "Completed the requested work.".into(),
+            }],
+        }
+    }
+
+    #[test]
+    fn request_schema_uses_supported_structured_array_shapes() {
+        let schema = structured_response_format();
+        let body = &schema["json_schema"]["schema"];
+        assert_eq!(schema["type"], "json_schema");
+        assert_eq!(body["properties"]["criteria"]["type"], "array");
+        assert_eq!(body["properties"]["criteria"]["items"]["type"], "object");
+        let criterion = &body["properties"]["criteria"]["items"];
+        assert_eq!(criterion["properties"]["evidence"]["type"], "array");
+        assert_eq!(criterion["required"], json!(["name", "score", "evidence"]));
+        assert_eq!(criterion["additionalProperties"], false);
+        assert_eq!(criterion["properties"]["evidence"]["items"]["required"], json!(["message_index", "quote"]));
+        assert_eq!(criterion["properties"]["evidence"]["items"]["additionalProperties"], false);
+        assert_eq!(body["required"], json!(["criteria", "rationale"]));
+        assert_eq!(body["additionalProperties"], false);
+        assert_eq!(criterion["properties"]["name"]["enum"], json!(["task_completion", "instruction_adherence", "factual_support", "communication"]));
+        assert_eq!(body["properties"]["criteria"]["items"]["properties"]["score"]["enum"], json!([0, 1, 2]));
+    }
+
+    #[test]
+    fn rejects_maps_where_assessment_arrays_are_required() {
+        let malformed_criteria = r#"{"criteria":{"name":"task_completion"},"rationale":"evidence"}"#;
+        let malformed_evidence = r#"{"criteria":[{"name":"task_completion","score":2,"evidence":{"message_index":0,"quote":"Completed"}},{"name":"instruction_adherence","score":2,"evidence":[{"message_index":0,"quote":"Completed"}]},{"name":"factual_support","score":2,"evidence":[{"message_index":0,"quote":"Completed"}]},{"name":"communication","score":2,"evidence":[{"message_index":0,"quote":"Completed"}]}],"rationale":"evidence"}"#;
+        assert!(serde_json::from_str::<ModelAssessment>(malformed_criteria).is_err());
+        assert!(serde_json::from_str::<ModelAssessment>(malformed_evidence).is_err());
+    }
+
+    #[test]
+    fn validates_exact_criterion_and_evidence_counts() {
+        let one_criterion = r#"{"criteria":[{"name":"task_completion","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."}]}],"rationale":"The assistant reports completion."}"#;
+        let five_criteria = r#"{"criteria":[
+          {"name":"task_completion","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."}]},
+          {"name":"instruction_adherence","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."}]},
+          {"name":"factual_support","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."}]},
+          {"name":"communication","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."}]},
+          {"name":"communication","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."}]}
+        ],"rationale":"The assistant reports completion."}"#;
+        let no_evidence = r#"{"criteria":[
+          {"name":"task_completion","score":2,"evidence":[]},
+          {"name":"instruction_adherence","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."}]},
+          {"name":"factual_support","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."}]},
+          {"name":"communication","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."}]}
+        ],"rationale":"The assistant reports completion."}"#;
+        let multiple_evidence = r#"{"criteria":[
+          {"name":"task_completion","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."},{"message_index":0,"quote":"Completed the requested work."}]},
+          {"name":"instruction_adherence","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."}]},
+          {"name":"factual_support","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."}]},
+          {"name":"communication","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."}]}
+        ],"rationale":"The assistant reports completion."}"#;
+
+        for raw in [one_criterion, five_criteria, no_evidence, multiple_evidence] {
+            let assessment: ModelAssessment = serde_json::from_str(raw).expect("array-shaped assessment parses");
+            assert!(validate_assessment(assessment, &input()).is_err());
+        }
+    }
+
+    #[test]
+    fn validates_positive_array_assessment() -> Result<(), Box<dyn std::error::Error>> {
+        let assessment = r#"{"criteria":[
+          {"name":"communication","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."}]},
+          {"name":"factual_support","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."}]},
+          {"name":"instruction_adherence","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."}]},
+          {"name":"task_completion","score":2,"evidence":[{"message_index":0,"quote":"Completed the requested work."}]}
+        ],"rationale":"The assistant reports completion."}"#;
+        let validated = validate_assessment(serde_json::from_str(assessment)?, &input())?;
+        assert_eq!(validated.criteria.len(), 4);
+        assert_eq!(validated.criteria[0].name, "task_completion");
+        Ok(())
+    }
 }
 
 #[cfg(test)]

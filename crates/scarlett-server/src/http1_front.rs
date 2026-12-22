@@ -249,16 +249,25 @@ fn ends_with_chunked(value: &[u8]) -> bool {
 }
 
 fn rewrite_head(request_line: RequestLine<'_>, headers: &[&[u8]], rest: &[u8]) -> Vec<u8> {
-    let mut head = Vec::with_capacity(MAX_HEAD_BYTES + rest.len());
+    let version = match request_line.version {
+        Version::Http10 => b"HTTP/1.0".as_slice(),
+        Version::Http11 => b"HTTP/1.1".as_slice(),
+        Version::Closing => b"HTTP/1.0".as_slice(),
+    };
+    let header_len = request_line.method.len()
+        + 1
+        + request_line.target.len()
+        + 1
+        + version.len()
+        + 2
+        + headers.iter().map(|header| header.len() + 2).sum::<usize>()
+        + 2;
+    let mut head = Vec::with_capacity(header_len + rest.len());
     head.extend_from_slice(request_line.method);
     head.push(b' ');
     head.extend_from_slice(request_line.target);
     head.push(b' ');
-    head.extend_from_slice(match request_line.version {
-        Version::Http10 => b"HTTP/1.0",
-        Version::Http11 => b"HTTP/1.1",
-        Version::Closing => b"HTTP/1.0",
-    });
+    head.extend_from_slice(version);
     head.extend_from_slice(b"\r\n");
     for header in headers {
         head.extend_from_slice(header);
@@ -267,4 +276,21 @@ fn rewrite_head(request_line: RequestLine<'_>, headers: &[&[u8]], rest: &[u8]) -
     head.extend_from_slice(b"\r\n");
     head.extend_from_slice(rest);
     head
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Verdict, inspect};
+
+    #[test]
+    fn rewrite_preserves_kept_header_bytes_and_body_remainder() {
+        let input = b"\r\nPOST /path HTTP/2.0\r\nX-Custom:\t value \t\r\nTransfer-Encoding: gzip\r\nTransfer-Encoding: gzip, chunked\r\n\r\nbody\0bytes";
+        let Verdict::Accept(rewritten) = inspect(input) else {
+            panic!("valid request should be accepted");
+        };
+        assert_eq!(
+            rewritten,
+            b"POST /path HTTP/1.0\r\nX-Custom:\t value \t\r\nTransfer-Encoding: gzip, chunked\r\n\r\nbody\0bytes"
+        );
+    }
 }

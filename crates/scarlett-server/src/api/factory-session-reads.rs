@@ -137,20 +137,48 @@ pub(super) async fn guarded_session_resource_with_live(
     integrations: &[&str],
     live_resource: Option<&str>,
 ) -> Result<Option<String>, sqlx::Error> {
+    guarded_session_resource_with_policy(pool, session_id, integrations, live_resource, false).await
+}
+
+pub(super) async fn guarded_session_resource_with_live_strict(
+    pool: &PgPool,
+    session_id: &str,
+    integrations: &[&str],
+    live_resource: Option<&str>,
+) -> Result<Option<String>, sqlx::Error> {
+    guarded_session_resource_with_policy(pool, session_id, integrations, live_resource, true).await
+}
+
+async fn guarded_session_resource_with_policy(
+    pool: &PgPool,
+    session_id: &str,
+    integrations: &[&str],
+    live_resource: Option<&str>,
+    require_existing_session: bool,
+) -> Result<Option<String>, sqlx::Error> {
     let mut connection = pool.acquire().await?;
-    if session_row_on(&mut connection, session_id, integrations)
-        .await?
-        .is_some_and(|session| !can_view(&session))
+    let session = session_row_on(&mut connection, session_id, integrations).await?;
+    if session.as_ref().is_some_and(|session| !can_view(session)) {
+        return Ok(None);
+    }
+    let (thread, resource) = match live_resource {
+        Some(resource) => (None, resource.to_owned()),
+        None => {
+            let thread = thread_row_on(&mut connection, session_id).await?;
+            let resource = thread
+                .as_ref()
+                .and_then(|thread| thread.resource_id.clone())
+                .unwrap_or_else(|| session_id.to_owned());
+            (thread, resource)
+        }
+    };
+    if require_existing_session
+        && session.is_none()
+        && live_resource.is_none()
+        && thread.is_none()
     {
         return Ok(None);
     }
-    let resource = match live_resource {
-        Some(resource) => resource.to_owned(),
-        None => thread_row_on(&mut connection, session_id)
-            .await?
-            .and_then(|thread| thread.resource_id)
-            .unwrap_or_else(|| session_id.to_owned()),
-    };
     if !resource.is_empty()
         && resource != session_id
         && !reaches_resource_on(&mut connection, &resource, integrations).await?
@@ -210,7 +238,7 @@ pub(super) async fn reaches_resource_for_create_on(
 pub(super) async fn reaches_resource_on(
     connection: &mut PgConnection,
     resource: &str,
-    integrations: &[&str],
+    _integrations: &[&str],
 ) -> Result<bool, sqlx::Error> {
     if resource == LOCAL {
         return Ok(true);

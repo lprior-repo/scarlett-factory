@@ -107,9 +107,31 @@ impl RepoStartHooks {
         ]))
     }
 
-    fn materialize(&self) -> Result<(), String> {
+    fn ensure_git(&self) -> Result<(), String> {
         self.git_ok(&["--version"], None, "git --version")
             .map_err(|detail| format!("git is not installed in the sandbox: {detail}"))?;
+        Ok(())
+    }
+
+    fn validate_branches(&self) -> Result<(), String> {
+        for (label, branch) in [
+            ("branch", self.plan.branch.as_str()),
+            ("base branch", self.plan.base_branch.as_str()),
+        ] {
+            let reference = format!("refs/heads/{branch}");
+            if branch.is_empty()
+                || branch.starts_with('-')
+                || !self
+                    .git(&["check-ref-format", &reference], None)?
+                    .success
+            {
+                return Err(format!("Refusing to start: invalid {label} '{branch}'."));
+            }
+        }
+        Ok(())
+    }
+
+    fn materialize(&self) -> Result<(), String> {
         let workdir = Path::new(&self.spec.working_directory);
         if workdir.join(".git").exists() {
             let remote = self.git(&["config", "--get", "remote.origin.url"], None)?;
@@ -200,6 +222,8 @@ impl RepoStartHooks {
     }
 
     pub fn start(&self) -> Result<(), String> {
+        self.validate_branches()?;
+        self.ensure_git()?;
         self.materialize()?;
         self.checkout_branch()?;
         self.setup()
@@ -220,7 +244,11 @@ fn clear_dir(dir: &Path) -> Result<(), String> {
     let entries = fs::read_dir(dir).map_err(|error| error.to_string())?;
     for entry in entries {
         let path = entry.map_err(|error| error.to_string())?.path();
-        let removed = if path.is_dir() {
+        let removed = if fs::symlink_metadata(&path)
+            .map_err(|error| error.to_string())?
+            .file_type()
+            .is_dir()
+        {
             fs::remove_dir_all(&path)
         } else {
             fs::remove_file(&path)
@@ -439,6 +467,83 @@ mod tests {
         start(&mut hooks).map_err(io::Error::other)?;
 
         assert_eq!(fs::read_to_string(workdir.join("draft.txt"))?, "keep");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clearing_workdir_removes_symlink_without_removing_its_target() -> TestResult {
+        let fixture = Fixture::new()?;
+        let workdir = fixture.root.path().join("clear-target");
+        fs::create_dir(&workdir)?;
+        let target = fixture.root.path().join("external");
+        fs::create_dir(&target)?;
+        fs::write(target.join("keep.txt"), "keep")?;
+        std::os::unix::fs::symlink(&target, workdir.join("linked"))?;
+
+        clear_dir(&workdir).map_err(io::Error::other)?;
+
+        assert!(!workdir.join("linked").exists());
+        assert_eq!(fs::read_to_string(target.join("keep.txt"))?, "keep");
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_branch_is_rejected_before_materializing_or_clearing_workdir() -> TestResult {
+        let fixture = Fixture::new()?;
+        let (mut hooks, workdir) = fixture.hooks("bad..branch", None);
+        fs::create_dir_all(&workdir)?;
+        fs::write(workdir.join("keep.txt"), "keep")?;
+
+        let error = start(&mut hooks)
+            .err()
+            .ok_or_else(|| io::Error::other("invalid branch unexpectedly succeeded"))?;
+
+        assert!(
+            error.starts_with("Refusing to start: invalid branch"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(workdir.join("keep.txt"))?, "keep");
+        assert!(!workdir.join(".git").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn option_like_branch_is_rejected_before_materializing() -> TestResult {
+        let fixture = Fixture::new()?;
+        let (hooks, workdir) = fixture.hooks("--delete", None);
+
+        let error = hooks
+            .start()
+            .err()
+            .ok_or_else(|| io::Error::other("option-like branch unexpectedly succeeded"))?;
+
+        assert!(
+            error.starts_with("Refusing to start: invalid branch"),
+            "{error}"
+        );
+        assert!(!workdir.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_base_branch_is_rejected_before_materializing_or_clearing_workdir() -> TestResult {
+        let fixture = Fixture::new()?;
+        let (mut hooks, workdir) = fixture.hooks("session/one", None);
+        hooks.plan.base_branch = "bad..base".to_owned();
+        fs::create_dir_all(&workdir)?;
+        fs::write(workdir.join("keep.txt"), "keep")?;
+
+        let error = start(&mut hooks)
+            .err()
+            .ok_or_else(|| io::Error::other("invalid base branch unexpectedly succeeded"))?;
+
+        assert!(
+            error.starts_with("Refusing to start: invalid base branch"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(workdir.join("keep.txt"))?, "keep");
+        assert!(!workdir.join(".git").exists());
         Ok(())
     }
 

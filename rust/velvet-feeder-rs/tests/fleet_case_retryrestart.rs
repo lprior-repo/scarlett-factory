@@ -302,7 +302,7 @@ fn lane_config(key: &str, project_id: &str, project_name: &str, side: &str, root
         "key": key,
         "projectId": project_id,
         "projectName": project_name,
-        "projectPrefix": format!("retry-{side}"),
+        "projectPrefix": "vb-",
         "modelPrefix": "ai-deals/",
         "repoId": "fixture-repository",
         "ownerId": format!("owner-{side}"),

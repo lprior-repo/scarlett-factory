@@ -139,9 +139,12 @@ impl Lab {
         let public_key = dir.join("verifier.pub");
         let rogue_private_key = dir.join("verifier-keys/rogue-verifier.pk8");
         let rogue_public_key = dir.join("rogue-verifier.pub");
+        let caller_private_key = dir.join("verifier-keys/caller.pk8");
+        let caller_public_key = dir.join("caller.pub");
         for (private, public) in [
             (&private_key, &public_key),
             (&rogue_private_key, &rogue_public_key),
+            (&caller_private_key, &caller_public_key),
         ] {
             output(
                 &mut Command::new(bin.join("scarlett-verify"))
@@ -313,9 +316,13 @@ impl Lab {
             .append(true)
             .open(self.file(&format!("app-{port}.log")))?;
         self.ensure_builder_cannot_read_verifier_key()?;
+        let mut command = self.builder_sandbox();
+        command.arg(self.bin.join("dev"));
+        if self.file("funding-policy.json").is_file() {
+            command.env("SCARLETT_FUNDING_POLICY", self.file("funding-policy.json"));
+        }
         let mut child = ChildGuard::spawn(
-            self.builder_sandbox()
-                .arg(self.bin.join("dev"))
+            command
                 .env_remove("SCARLETT_VERIFIER_SIGNING_KEY")
                 .env("PATH", "/usr/bin:/bin")
                 .env("HOST", "127.0.0.1")
@@ -331,8 +338,11 @@ impl Lab {
                 )
                 .env("FACTORY_CREDENTIAL_ENCRYPTION_KEY", &self.key)
                 .env("SCARLETT_VERIFIER_PUBLIC_KEY", self.file("verifier.pub"))
+                .env("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY", self.file("caller.pub"))
                 .env("SCARLETT_COMPILER_IMAGE_DIR", self.file("worker-images"))
                 .env("SCARLETT_SKIP_DOTENV", "true")
+                .env("SCARLETT_PARITY_SOURCE_CONTROL", "github")
+                .env("SCARLETT_OFFLINE", "true")
                 .env("SCARLETT_TURN_PROVIDER_URL", format!("{provider}/v1"))
                 .env("SCARLETT_TURN_PROVIDER_KEY", "synthetic")
                 .env("SCARLETT_TURN_MODEL", model)

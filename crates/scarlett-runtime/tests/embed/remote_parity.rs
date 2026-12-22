@@ -1,15 +1,15 @@
 use scarlett_runtime::embed::remote::{parse_embeddings, request_body, request_headers};
 use serde_json::{Value, json};
+#[path = "../fixture_yaml.rs"]
+mod fixture_yaml;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
-    let path = concat!(
+    fixture_yaml::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/embed/parity/remote.json"
-    );
-    let text = std::fs::read_to_string(path)?;
-    Ok(serde_json::from_str(&text)?)
+        "/tests/embed/parity/remote.yaml"
+    ))
 }
 
 fn str_field<'a>(value: &'a Value, what: &str) -> Result<&'a str, Box<dyn std::error::Error>> {

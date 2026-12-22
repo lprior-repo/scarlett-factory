@@ -155,7 +155,7 @@ static WORKSPACE_VERSIONS: &[Column] = &[
     Column::new("skills", ColumnType::Json).nullable(),
     Column::new("tools", ColumnType::Json).nullable(),
     Column::new("autoSync", ColumnType::Boolean).nullable(),
-    Column::new("operationTimeout", ColumnType::Integer).nullable(),
+    Column::new("operationTimeout", ColumnType::Numeric).nullable(),
     Column::new("changedFields", ColumnType::Json).nullable(),
     Column::new("changeMessage", ColumnType::Text).nullable(),
     CREATED_AT,

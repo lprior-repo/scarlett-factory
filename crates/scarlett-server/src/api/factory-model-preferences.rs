@@ -204,6 +204,17 @@ async fn set_session_model(
             headers,
         );
     };
+    match session_model_chat_route(storage, &policy, model).await {
+        Ok(Ok(())) => {}
+        Ok(Err(reason)) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"unsupported_chat_route", "message":reason}),
+                headers,
+            );
+        }
+        Err(error) => return storage_error(error, headers),
+    }
     match registry
         .switch_session_model(
             &storage.pool,
@@ -228,6 +239,36 @@ async fn set_session_model(
         ),
         Err(error) => storage_error(error, headers),
     }
+}
+
+pub(super) async fn session_model_chat_route(
+    storage: &ProjectReads,
+    policy: &super::factory_session_model_policy::Policy<'_>,
+    model_id: &str,
+) -> Result<Result<(), &'static str>, sqlx::Error> {
+    let (provider, model) = model_id.split_once('/').ok_or_else(|| {
+        sqlx::Error::Protocol("session model passed chat guard without provider separator".into())
+    })?;
+    let evidence = if scarlett_core::catalog::registry_entry(provider).is_some() {
+        super::factory_model_chat_route::ChatRouteEvidence::BuiltinModel
+    } else if super::factory_custom_providers::reserved_id(provider) {
+        return Ok(Err(super::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON));
+    } else {
+        use scarlett_core::contracts::model_selection::CredentialScope;
+        let owner = (policy.scope() == CredentialScope::User).then(|| policy.owner());
+        if !super::factory_custom_providers::preference_model_allowed(
+            storage, provider, model, owner,
+        )
+        .await?
+        {
+            return Ok(Err(super::factory_model_chat_route::INVALID_CUSTOM_ROUTE_REASON));
+        }
+        super::factory_model_chat_route::ChatRouteEvidence::ScopedCustom { callable: true }
+    };
+    Ok(match super::factory_model_chat_route::resolve_chat_route(provider, model, evidence) {
+        Ok(_) => Ok(()),
+        Err(reason) => Err(reason),
+    })
 }
 
 fn session_model_host(request: &Request) -> bool {

@@ -381,7 +381,8 @@ pub(super) async fn spans_query(
 
     let payload_rows = match hydrate_payloads(&mut tx, page_rows).await {
         Ok(rows) => rows,
-        Err(_) => {
+        Err(sql::HydrateError::Row(error)) => {
+            tracing::warn!(kind = ?std::mem::discriminant(&error), "Span payload hydration failed");
             let _ = tx.rollback().await;
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -400,7 +401,10 @@ pub(super) async fn spans_query(
         &payload_rows,
     ) {
         Ok(projection) => projection,
-        Err(_) => {
+        Err(error) => {
+            if let projection::ProjectionError::Row(source) = error {
+                tracing::warn!(kind = ?std::mem::discriminant(&source), "Span row decoding failed");
+            }
             let _ = tx.rollback().await;
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,

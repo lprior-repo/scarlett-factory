@@ -5,12 +5,18 @@ const ROOT: &str = "/api/workflows/code-agent-output-processor";
 const REPLY: &str = "processor:factory-reply-credential";
 
 async fn completed_output_run(router: &Router, run_id: &str) -> TestResult<Value> {
-    for action in ["create-run", "start"] {
+    for (action, body) in [
+        ("create-run", json!({})),
+        (
+            "start",
+            json!({"inputData":{"phase":"outputStep","messages":[],"stepNumber":37}}),
+        ),
+    ] {
         let (status, reply) = send(
             router,
             Method::POST,
             &format!("{ROOT}/{action}?runId={run_id}"),
-            Some(json!({"inputData":{"phase":"outputStep","messages":[],"stepNumber":37}})),
+            Some(body),
         )
         .await?;
         assert_eq!(status, StatusCode::OK, "{reply}");

@@ -56,7 +56,7 @@ impl Turn {
                         .map(|t| t.as_str())
                         .or_else(|| crate::units::browser::tool_name(name))
                 } else {
-                    builder_name(name)
+                    builder_name(name).or_else(|| crate::units::browser::tool_name(name))
                 }
             })
             .collect::<Option<Vec<_>>>()?;
@@ -506,10 +506,11 @@ impl Relay {
                         turn.parts.push(json!({"type":"text","text":tail}));
                     }
                 }
-                memory
-                    .observation()
-                    .advance(status, &turn.parts)
-                    .map_err(|_| StreamFailure::Storage)?;
+                if let Some(observation) = memory.observation_mut() {
+                    observation
+                        .advance(status, &turn.parts)
+                        .map_err(|_| StreamFailure::Storage)?;
+                }
             }
             retry.pending = true;
             retry.remaining = 1;
@@ -525,7 +526,7 @@ impl Relay {
 #[cfg(test)]
 mod tests {
     use super::super::super::approval::Cursor;
-    use super::super::{Framing, RelayInput, start_relay};
+    use super::super::{RelayInput, start_relay};
     use super::*;
     use axum::http::HeaderMap;
     use scarlett_runtime::turn::rig_http::RigHttp;
@@ -681,7 +682,6 @@ mod tests {
             subscription: None,
             journal: None,
             builder: None,
-            framing: Framing::Sse,
             run_id: "run",
         })
     }

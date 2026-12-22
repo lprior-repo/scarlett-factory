@@ -1,0 +1,3 @@
+{
+  "raw": "{\n  \"models\": {\n    \"modeDefaults\": {\n      \"build\": \"kept\"\n    },\n    \"subagentModels\": {}\n  },\n  \"modelUseCounts\": {\n    \"m\": 2\n  }\n}"
+}

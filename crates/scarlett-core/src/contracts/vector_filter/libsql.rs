@@ -371,6 +371,5 @@ fn ordered_entries(object: &Map<String, Value>) -> Vec<(&String, &Value)> {
 }
 
 fn array_index(key: &str) -> Option<u32> {
-    let index = key.parse::<u32>().ok()?;
-    (index != u32::MAX && index.to_string() == key).then_some(index)
+    crate::contracts::js_json::array_index(key)
 }

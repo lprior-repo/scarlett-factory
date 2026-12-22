@@ -104,8 +104,24 @@ async fn api_root_uses_public_host_and_openapi_advertises_operations() -> TestRe
         &packages_operation["responses"]["200"]["content"]["application/json"]["schema"];
     assert_eq!(
         packages_response["required"],
-        json!(["runtime", "packages", "storageType"])
+        json!([
+            "runtime",
+            "packages",
+            "storageType",
+            "isDev",
+            "cmsEnabled",
+            "liveKitConnectionRouteEnabled",
+            "observabilityEnabled"
+        ])
     );
+    for field in [
+        "isDev",
+        "cmsEnabled",
+        "liveKitConnectionRouteEnabled",
+        "observabilityEnabled",
+    ] {
+        assert_eq!(packages_response["properties"][field]["type"], "boolean");
+    }
     assert_eq!(
         packages_response["properties"]["runtime"]["required"],
         json!(["name", "language", "version"])
@@ -135,29 +151,10 @@ async fn api_root_uses_public_host_and_openapi_advertises_operations() -> TestRe
 
 #[tokio::test]
 async fn system_discovery_endpoints_return_their_declared_contracts() -> TestResult {
-    let openapi_bytes = include_bytes!("../../../assets/factory-openapi-original.json");
-    let api_schema_bytes = include_bytes!("../../../assets/factory-scarlett-api-schema.json");
-    let openapi: Value = serde_json::from_slice(openapi_bytes)?;
-    let api_schema: Value = serde_json::from_slice(api_schema_bytes)?;
+    let openapi: Value = serde_json::from_slice(include_bytes!(concat!(env!("OUT_DIR"), "/factory-openapi.json")))?;
     assert_eq!(openapi["info"]["title"], "Scarlett Factory API");
-    assert_eq!(
-        openapi["info"]["description"],
-        "Scarlett Factory native server API"
-    );
-    assert_eq!(api_schema["version"], 1);
-    let api_route = api_schema["routes"]
-        .as_array()
-        .and_then(|routes| {
-            routes
-                .iter()
-                .find(|route| route["method"] == "GET" && route["path"] == "/system/packages")
-        })
-        .ok_or("API schema fixture must advertise GET /system/packages")?;
-    assert_eq!(
-        api_route["responseSchema"],
-        openapi["paths"]["/system/packages"]["get"]["responses"]["200"]["content"]["application/json"]
-            ["schema"]
-    );
+    assert_eq!(openapi["servers"][0]["url"], "/api");
+    assert_eq!(openapi["paths"].as_object().map(serde_json::Map::len), Some(314));
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
 
@@ -216,8 +213,28 @@ async fn system_discovery_endpoints_return_their_declared_contracts() -> TestRes
         .ok_or("API schema must advertise GET /system/packages")?;
     assert_eq!(packages_route["responseShape"]["kind"], "single");
     assert_eq!(
-        packages_route["responseSchema"],
-        api_route["responseSchema"]
+        packages_route["responseSchema"]["required"],
+        json!([
+            "runtime",
+            "packages",
+            "storageType",
+            "isDev",
+            "cmsEnabled",
+            "liveKitConnectionRouteEnabled",
+            "observabilityEnabled"
+        ])
+    );
+    for field in [
+        "isDev",
+        "cmsEnabled",
+        "liveKitConnectionRouteEnabled",
+        "observabilityEnabled",
+    ] {
+        assert_eq!(packages_route["responseSchema"]["properties"][field]["type"], "boolean");
+    }
+    assert_eq!(
+        packages_route["responseSchema"]["properties"]["runtime"]["required"],
+        json!(["name", "language", "version"])
     );
 
     Ok(())
@@ -243,7 +260,10 @@ async fn mounted_packages_endpoint_reports_native_rust_runtime_and_packages() ->
         ])
     );
     assert_eq!(packages["storageType"], "PostgreSQL");
-    assert!(packages.get("isDev").is_none(), "{packages}");
+    assert!(packages["isDev"].is_boolean());
+    assert_eq!(packages["cmsEnabled"], false);
+    assert_eq!(packages["liveKitConnectionRouteEnabled"], false);
+    assert!(packages["observabilityEnabled"].is_boolean());
     assert!(!packages.to_string().contains("@scarlett/"), "{packages}");
     Ok(())
 }

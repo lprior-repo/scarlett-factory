@@ -17,6 +17,7 @@ async fn openapi_document_and_swagger_ui_are_served_by_the_production_router() -
     assert_eq!(document["openapi"], "3.1.0");
     assert_eq!(document["info"]["title"], "Scarlett Factory API");
     assert_eq!(document["servers"][0]["url"], "/api");
+    assert_eq!(document["paths"].as_object().map(serde_json::Map::len), Some(314));
     assert_eq!(
         document["paths"]["/agents"]["get"]["summary"],
         "List all agents"

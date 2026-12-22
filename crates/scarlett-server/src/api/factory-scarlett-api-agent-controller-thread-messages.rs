@@ -925,12 +925,12 @@ mod tests {
 
         let (status, body) = get_meta("perPage=1&page=0").await?;
         assert_eq!(status, axum::http::StatusCode::OK);
-        assert_eq!(body["total"], 9);
+        assert_eq!(body["total"], 8);
         assert_eq!(meta_ids(&body), vec!["n9"]);
         assert_eq!(body["hasMore"], true);
         let (status, body) = get_meta("perPage=1&page=1").await?;
         assert_eq!(status, axum::http::StatusCode::OK);
-        assert_eq!(body["total"], 9);
+        assert_eq!(body["total"], 8);
         assert_eq!(meta_ids(&body), vec!["n8"]);
         assert_eq!(body["hasMore"], true);
         let (status, body) = get_meta("filter=%7B%22metadata%22%3A%7B%22n%22%3A1%7D%7D").await?;
@@ -954,12 +954,12 @@ mod tests {
         assert_eq!(status, axum::http::StatusCode::OK);
         assert_eq!(body["total"], 0);
         let (status, body) =
-            get_meta("perPage=1&page=2&filter=%7B%22metadata%22%3A%7B%22n%22%3A1%7D%7D").await?;
+            get_meta("perPage=1&page=1&filter=%7B%22metadata%22%3A%7B%22n%22%3A1%7D%7D").await?;
         assert_eq!(status, axum::http::StatusCode::OK);
         assert_eq!(body["total"], 2);
         assert_eq!(meta_ids(&body), vec!["n1"]);
         let (status, body) =
-            get_meta("perPage=1&page=3&filter=%7B%22metadata%22%3A%7B%22n%22%3A1%7D%7D").await?;
+            get_meta("perPage=1&page=2&filter=%7B%22metadata%22%3A%7B%22n%22%3A1%7D%7D").await?;
         assert_eq!(status, axum::http::StatusCode::OK);
         assert_eq!(body["total"], 2);
         assert_eq!(meta_ids(&body), Vec::<String>::new());

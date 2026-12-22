@@ -172,6 +172,25 @@ async fn controller_permission_updates_read_back_and_do_not_leak_between_session
         assert_eq!(status, StatusCode::OK, "{created}");
     }
 
+    for (kind, body) in [
+        ("tool", json!({"toolName":"mounted_tool","policy":"allow"})),
+        ("category", json!({"category":"execute","policy":"allow"})),
+    ] {
+        for (host, origin) in [
+            ("localhost", "https://untrusted.invalid"),
+            ("untrusted.invalid", "http://localhost"),
+        ] {
+            let request = Request::put(format!(
+                "/api/agent-controller/code/sessions/mounted-controllerresources-permissions-a/permissions/{kind}"
+            ))
+            .header(header::HOST, host)
+            .header(header::ORIGIN, origin)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))?;
+            let response = router.clone().oneshot(request).await?;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+    }
     for session_id in [
         "mounted-controllerresources-permissions-a",
         "mounted-controllerresources-permissions-b",

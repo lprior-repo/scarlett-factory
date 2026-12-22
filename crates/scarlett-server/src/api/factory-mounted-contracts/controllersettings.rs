@@ -111,11 +111,11 @@ async fn session_mode_switch_reads_back_and_rejected_mode_preserves_state() -> T
         &router,
         Method::POST,
         &format!("/api/agent-controller/code/sessions/{SESSION_ID}/mode"),
-        Some(json!({"modeId":"plan"})),
+        Some(json!({"modeId":"not-real"})),
     )
     .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{rejected}");
-    assert_eq!(rejected, json!({"error":"Mode not found: plan"}));
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    assert_eq!(rejected, json!({"error":"Mode not found: not-real"}));
 
     let (status, after_rejection) = send(
         &router,

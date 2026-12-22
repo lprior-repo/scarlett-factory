@@ -604,29 +604,68 @@ pub(crate) fn snapshot_workspace(
     destination: &Path,
     limit: u64,
 ) -> Result<Option<String>, SandboxError> {
+    snapshot_workspace_with_digest(source, destination, limit, tree_digest)
+}
+
+fn snapshot_workspace_with_digest(
+    source: &Path,
+    destination: &Path,
+    limit: u64,
+    digest: impl Fn(&Path) -> Option<String>,
+) -> Result<Option<String>, SandboxError> {
     let root = source
         .canonicalize()
         .map_err(|error| staging_error(source, error))?;
-    let workspace_digest = tree_digest(&root);
-    let before = workspace_digest.as_deref();
-    let mut budget = CopyBudget {
-        used: 0,
-        entries: 0,
-        limit,
-    };
+    let before = digest(&root).ok_or_else(|| SandboxError::Staging {
+        message: "workspace could not be hashed before its isolated snapshot was created".into(),
+    })?;
     let root_metadata = fs::symlink_metadata(&root).map_err(|error| staging_error(&root, error))?;
     if !root_metadata.is_dir() {
         return Err(SandboxError::Staging {
             message: format!("workspace root is not a directory: {}", root.display()),
         });
     }
-    budget.entries = 1;
     fs::create_dir(destination).map_err(|error| staging_error(destination, error))?;
-    let mut children: Vec<PathBuf> = fs::read_dir(&root)
-        .map_err(|error| staging_error(&root, error))?
+    let snapshot = (|| {
+        let mut budget = CopyBudget {
+            used: 0,
+            entries: 1,
+            limit,
+        };
+        copy_workspace_entries(&root, destination, &mut budget)?;
+        fs::set_permissions(destination, root_metadata.permissions())
+            .map_err(|error| staging_error(destination, error))?;
+        let copied = digest(destination).ok_or_else(|| SandboxError::Staging {
+            message: "workspace snapshot could not be hashed after copying".into(),
+        })?;
+        let source_after = digest(&root).ok_or_else(|| SandboxError::Staging {
+            message: "workspace could not be re-hashed after its isolated snapshot was created"
+                .into(),
+        })?;
+        if copied != before || source_after != before {
+            return Err(SandboxError::Staging {
+                message: "workspace changed while its isolated snapshot was created".into(),
+            });
+        }
+        Ok(Some(copied))
+    })();
+    if snapshot.is_err() {
+        make_removable(destination);
+        let _ = fs::remove_dir_all(destination);
+    }
+    snapshot
+}
+
+fn copy_workspace_entries(
+    root: &Path,
+    destination: &Path,
+    budget: &mut CopyBudget,
+) -> Result<(), SandboxError> {
+    let mut children: Vec<PathBuf> = fs::read_dir(root)
+        .map_err(|error| staging_error(root, error))?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<Result<_, _>>()
-        .map_err(|error| staging_error(&root, error))?;
+        .map_err(|error| staging_error(root, error))?;
     children.sort_by(|left, right| left.file_name().cmp(&right.file_name()));
     for child in children {
         if matches!(
@@ -635,23 +674,11 @@ pub(crate) fn snapshot_workspace(
         ) {
             continue;
         }
-        let Some(name) = child.file_name() else {
-            continue;
-        };
-        copy_workspace_entry(&root, &child, &destination.join(name), &mut budget, 1)?;
+        if let Some(name) = child.file_name() {
+            copy_workspace_entry(root, &child, &destination.join(name), budget, 1)?;
+        }
     }
-    fs::set_permissions(destination, root_metadata.permissions())
-        .map_err(|error| staging_error(destination, error))?;
-    let copied = tree_digest(destination);
-    if let Some(before) = before.as_deref()
-        && (copied.as_deref() != Some(before) || tree_digest(&root).as_deref() != Some(before))
-    {
-        let _ = fs::remove_dir_all(destination);
-        return Err(SandboxError::Staging {
-            message: "workspace changed while its isolated snapshot was created".into(),
-        });
-    }
-    Ok(copied)
+    Ok(())
 }
 
 struct CopyBudget {
@@ -1971,10 +1998,171 @@ mod tests {
         fs::create_dir(source.path().join("target"))?;
         fs::write(source.path().join("target/stale"), b"must not copy")?;
         let snapshot = snapshot_parent.path().join("workspace");
-        super::snapshot_workspace(source.path(), &snapshot, 1024)?;
+        let source_digest = super::snapshot_workspace(source.path(), &snapshot, 1024)?;
+        assert_eq!(source_digest, super::tree_digest(&snapshot));
         assert!(!snapshot.join("target").exists());
         fs::write(snapshot.join("src/lib.rs"), b"sandbox mutation")?;
         assert_eq!(fs::read(source.path().join("src/lib.rs"))?, b"source");
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_snapshot_hash_failures_fail_closed_and_clean_incomplete_copy() -> Result<(), Box<dyn Error>> {
+        use std::cell::Cell;
+
+        let source = tempfile::tempdir()?;
+        fs::write(source.path().join("input"), b"source")?;
+
+        let before_failure = tempfile::tempdir()?;
+        let before_destination = before_failure.path().join("workspace");
+        let result = super::snapshot_workspace_with_digest(
+            source.path(),
+            &before_destination,
+            1024,
+            |_| None,
+        );
+        assert!(result.is_err());
+        assert!(!before_destination.exists());
+
+        let after_copy_failure = tempfile::tempdir()?;
+        let after_copy_destination = after_copy_failure.path().join("workspace");
+        let calls = Cell::new(0);
+        let result = super::snapshot_workspace_with_digest(
+            source.path(),
+            &after_copy_destination,
+            1024,
+            |path| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 2 {
+                    None
+                } else {
+                    super::tree_digest(path)
+                }
+            },
+        );
+        assert!(result.is_err());
+        assert!(!after_copy_destination.exists());
+
+        let after_source_failure = tempfile::tempdir()?;
+        let after_source_destination = after_source_failure.path().join("workspace");
+        let calls = Cell::new(0);
+        let result = super::snapshot_workspace_with_digest(
+            source.path(),
+            &after_source_destination,
+            1024,
+            |path| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 3 {
+                    None
+                } else {
+                    super::tree_digest(path)
+                }
+            },
+        );
+        assert!(result.is_err());
+        assert!(!after_source_destination.exists());
+
+        let existing_parent = tempfile::tempdir()?;
+        let existing_destination = existing_parent.path().join("workspace");
+        fs::create_dir(&existing_destination)?;
+        fs::write(existing_destination.join("owned"), b"keep")?;
+        let result = super::snapshot_workspace_with_digest(
+            source.path(),
+            &existing_destination,
+            1024,
+            super::tree_digest,
+        );
+        assert!(result.is_err());
+        assert_eq!(fs::read(existing_destination.join("owned"))?, b"keep");
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_snapshot_rejects_source_changes_during_copy() -> Result<(), Box<dyn Error>> {
+        use std::cell::Cell;
+
+        let source = tempfile::tempdir()?;
+        fs::write(source.path().join("input"), b"source")?;
+        let parent = tempfile::tempdir()?;
+        let destination = parent.path().join("workspace");
+        let calls = Cell::new(0);
+        let result = super::snapshot_workspace_with_digest(
+            source.path(),
+            &destination,
+            1024,
+            |path| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 2 {
+                    let digest = super::tree_digest(path);
+                    fs::write(source.path().join("input"), b"changed").ok()?;
+                    digest
+                } else {
+                    super::tree_digest(path)
+                }
+            },
+        );
+        assert!(result.is_err());
+        assert!(!destination.exists());
+        assert_eq!(fs::read(source.path().join("input"))?, b"changed");
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_snapshot_rejects_a_mismatched_destination_digest() -> Result<(), Box<dyn Error>> {
+        use std::cell::Cell;
+
+        let source = tempfile::tempdir()?;
+        fs::write(source.path().join("input"), b"source")?;
+        let parent = tempfile::tempdir()?;
+        let destination = parent.path().join("workspace");
+        let calls = Cell::new(0);
+        let result = super::snapshot_workspace_with_digest(
+            source.path(),
+            &destination,
+            1024,
+            |path| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 2 {
+                    Some("different digest".into())
+                } else {
+                    super::tree_digest(path)
+                }
+            },
+        );
+        assert!(result.is_err());
+        assert!(!destination.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_snapshot_hash_failure_cleans_read_only_copy_without_changing_source() -> Result<(), Box<dyn Error>> {
+        use std::cell::Cell;
+        use std::os::unix::fs::PermissionsExt;
+
+        let source = tempfile::tempdir()?;
+        let source_file = source.path().join("input");
+        fs::write(&source_file, b"source")?;
+        fs::set_permissions(source.path(), fs::Permissions::from_mode(0o555))?;
+        let parent = tempfile::tempdir()?;
+        let destination = parent.path().join("workspace");
+        let calls = Cell::new(0);
+        let result = super::snapshot_workspace_with_digest(
+            source.path(),
+            &destination,
+            1024,
+            |path| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 3 {
+                    None
+                } else {
+                    super::tree_digest(path)
+                }
+            },
+        );
+        assert!(result.is_err());
+        assert!(!destination.exists());
+        assert_eq!(fs::read(source_file)?, b"source");
+        fs::set_permissions(source.path(), fs::Permissions::from_mode(0o700))?;
         Ok(())
     }
 

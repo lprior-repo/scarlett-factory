@@ -604,6 +604,91 @@ async fn controller_thread_clone_owner_delete_and_relist_lifecycle() -> TestResu
     .await?;
     assert_eq!(status, StatusCode::OK, "{deleted_source}");
     assert_eq!(deleted_source, json!({"ok": true}));
+    let (status, repeated_delete) = send(
+        &router,
+        Method::DELETE,
+        &format!("/api/agent-controller/code/sessions/{session_id}/threads/{source_id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{repeated_delete}");
+    assert_eq!(repeated_delete, json!({"error":"Thread not found"}));
+
+    let missing_thread_path = format!(
+        "/api/agent-controller/code/sessions/{session_id}/threads/mounted-controllerthreads-missing"
+    );
+    let (status, missing_delete) = send(
+        &router,
+        Method::DELETE,
+        &missing_thread_path,
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing_delete}");
+    assert_eq!(missing_delete, json!({"error":"Thread not found"}));
+
+    let foreign_thread_id = "mounted-controllerthreads-foreign";
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
+           VALUES ($1,'other-resource','Foreign thread','{}'::jsonb,now(),now())"#,
+    )
+    .bind(foreign_thread_id)
+    .execute(&fx.pool)
+    .await?;
+    let foreign_message_id = "mounted-controllerthreads-foreign-message";
+    sqlx::query(
+        r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+           VALUES ($1, $2, '{"parts":[{"type":"text","text":"Foreign child"}]}', 'user', 'text', now() AT TIME ZONE 'UTC', now(), 'other-resource')"#,
+    )
+    .bind(foreign_message_id)
+    .bind(foreign_thread_id)
+    .execute(&fx.pool)
+    .await?;
+    let (status, foreign_delete) = send(
+        &router,
+        Method::DELETE,
+        &format!(
+            "/api/agent-controller/code/sessions/{session_id}/threads/{foreign_thread_id}"
+        ),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_delete}");
+    assert_eq!(foreign_delete, json!({"error":"Thread not found"}));
+    let foreign_thread: Option<(String, String)> = sqlx::query_as(
+        r#"SELECT "resourceId", title FROM scarlett_threads WHERE id = $1"#,
+    )
+    .bind(foreign_thread_id)
+    .fetch_optional(&fx.pool)
+    .await?;
+    assert_eq!(
+        foreign_thread,
+        Some(("other-resource".to_owned(), "Foreign thread".to_owned()))
+    );
+    let foreign_message: Option<(String, String)> = sqlx::query_as(
+        r#"SELECT thread_id, "resourceId" FROM scarlett_messages WHERE id = $1"#,
+    )
+    .bind(foreign_message_id)
+    .fetch_optional(&fx.pool)
+    .await?;
+    assert_eq!(
+        foreign_message,
+        Some((foreign_thread_id.to_owned(), "other-resource".to_owned()))
+    );
+
+    let (status, missing_session) = send(
+        &router,
+        Method::DELETE,
+        "/api/agent-controller/code/sessions/mounted-controllerthreads-missing-session/threads/mounted-controllerthreads-missing",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing_session}");
+    assert_eq!(
+        missing_session["error"],
+        "No session \"mounted-controllerthreads-missing-session\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+    );
+
     let (status, clone_history_after_source_delete) = send(
         &router,
         Method::GET,

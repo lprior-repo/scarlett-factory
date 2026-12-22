@@ -70,9 +70,27 @@ fn walk<'a>(
     });
 }
 
-fn is_single_step(entry: &Value) -> bool {
+pub(crate) fn is_single_step(entry: &Value) -> bool {
     matches!(
         entry.get("type").and_then(Value::as_str),
         Some("step" | "agent" | "tool" | "classifier" | "mapping" | "workflow")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_single_step;
+    use serde_json::json;
+
+    #[test]
+    fn shared_single_step_classification_covers_dynamic_and_persisted_steps() {
+        for kind in ["step", "agent", "tool", "classifier", "mapping", "workflow"] {
+            assert!(is_single_step(&json!({"type": kind})), "{kind}");
+        }
+        for kind in ["parallel", "conditional", "loop", "foreach", "sleep", "unknown"] {
+            assert!(!is_single_step(&json!({"type": kind})), "{kind}");
+        }
+        assert!(!is_single_step(&json!({"type": 7})));
+        assert!(!is_single_step(&json!(null)));
+    }
 }

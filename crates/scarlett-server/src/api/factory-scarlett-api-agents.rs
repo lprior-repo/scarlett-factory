@@ -25,12 +25,10 @@ use super::factory_request_gate;
 use super::{ProjectReads, native_json};
 use scarlett_core::contracts::v8_json_diagnostic::json_parse_error;
 
-const REGISTRY: &str = include_str!("../../assets/factory-scarlett-registry.json");
+#[path = "factory-agent-builtins.rs"]
+mod builtins;
 static REGISTRY_SNAPSHOT: std::sync::LazyLock<Value> =
-    std::sync::LazyLock::new(|| serde_json::from_str(REGISTRY).unwrap_or(Value::Null));
-const LISTING: &str = include_str!("../../assets/factory-scarlett-listing.json");
-static LISTING_SNAPSHOT: std::sync::LazyLock<Value> =
-    std::sync::LazyLock::new(|| serde_json::from_str(LISTING).unwrap_or(Value::Null));
+    std::sync::LazyLock::new(builtins::registry);
 const COMMON_BINARIES: [&str; 20] = [
     "python", "python3", "node", "npm", "pnpm", "yarn", "bun", "git", "rg", "fd", "fdfind", "curl",
     "wget", "docker", "make", "gcc", "g++", "go", "rustc", "cargo",
@@ -146,10 +144,6 @@ pub(super) fn agent_memory_resolution(agent_id: &str) -> Option<&'static str> {
 
 pub(super) fn agent_memory_resolution_threw(agent_id: &str) -> bool {
     agent_memory_resolution(agent_id) == Some("threw")
-}
-
-pub(super) fn agent_has_memory(agent_id: &str) -> bool {
-    agent_memory_resolution(agent_id).is_some_and(|resolution| resolution != "none")
 }
 
 fn not_found(message: String, request: &Request) -> Response {
@@ -1155,9 +1149,7 @@ async fn builder_call(
     match name {
         "save-workflow" => save_workflow::execute(data, pool).await,
         "list-available-workflows" => {
-            let result =
-                super::factory_workflow_live_catalog::builder_listing(pool, &LISTING_SNAPSHOT[name])
-                    .await;
+            let result = super::factory_workflow_live_catalog::builder_listing(pool).await;
             match result {
                 Ok(value) => (StatusCode::OK, value),
                 Err(cause) => {
@@ -1285,8 +1277,15 @@ impl BuilderStore {
 pub(super) fn listing(tool_id: &str) -> Option<Value> {
     match tool_id {
         "list-available-agents" => Some(json!({"agents":available_agents()})),
-        "list-available-workflows" => None,
-        _ => LISTING_SNAPSHOT.get(tool_id).cloned(),
+        "list-available-classifiers" => Some(json!({"classifiers":[]})),
+        "list-available-tools" => {
+            let tools = registry()["tools"].as_object()?.values().map(|tool| {
+                let schema: Value = serde_json::from_str(tool["inputSchema"].as_str()?).ok()?;
+                Some(json!({"id":tool["id"],"description":tool["description"],"inputSchema":schema["json"]}))
+            }).collect::<Option<Vec<_>>>()?;
+            Some(json!({"tools":tools}))
+        }
+        _ => None,
     }
 }
 

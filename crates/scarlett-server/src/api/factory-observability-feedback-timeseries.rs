@@ -9,7 +9,6 @@ use scarlett_runtime::observation::observe::observer_datetime::{
 };
 use serde_json::{Value, json};
 use sqlx::{Row, postgres::PgPool};
-use tokio::sync::Semaphore;
 
 use super::factory_hono_query::{pg_array_text, project};
 use super::factory_js_text::{js_number_string, json_type};
@@ -43,7 +42,7 @@ const FEEDBACK_SOURCE_PROJECTION: &str = "COALESCE(payload->>'feedbackSource', p
 
 static LIMITS: super::observability_analytics::TimeSeriesLimits =
     super::observability_analytics::TimeSeriesLimits {
-        admission: Semaphore::const_new(2),
+        admission: &super::observability_analytics::OBSERVABILITY_ADMISSION,
         busy: BUSY_MESSAGE,
         dimensions: GROUP_BY_BUDGET,
         response: RESPONSE_BUDGET,

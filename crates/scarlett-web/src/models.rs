@@ -95,6 +95,10 @@ struct CatalogModel {
     credential_label: Option<String>,
     #[serde(default)]
     credential_holder: Option<String>,
+    #[serde(default)]
+    chat_supported: Option<bool>,
+    #[serde(default)]
+    chat_support_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -365,12 +369,14 @@ struct ModelRow {
     id: String,
     detail: String,
     available: Option<bool>,
+    chat_warning: Option<String>,
 }
 
 #[derive(Clone, PartialEq)]
 struct CatalogRow {
     id: String,
     detail: String,
+    chat_warning: Option<String>,
 }
 
 fn pack_rows(packs: &[ModelPack], catalog: Option<&ModelCatalog>) -> Vec<PackRow> {
@@ -391,10 +397,21 @@ fn pack_rows(packs: &[ModelPack], catalog: Option<&ModelCatalog>) -> Vec<PackRow
                             .iter()
                             .any(|entry| entry.id == model.model_id)
                     }),
+                    chat_warning: catalog
+                        .and_then(|catalog| catalog.models.iter().find(|entry| entry.id == model.model_id))
+                        .filter(|entry| entry.chat_supported == Some(false))
+                        .map(|entry| chat_warning(entry.chat_support_reason.as_deref())),
                 })
                 .collect(),
         })
         .collect()
+}
+
+fn chat_warning(reason: Option<&str>) -> String {
+    format!(
+        "Not supported in chat yet{}",
+        reason.map_or_else(String::new, |reason| format!(": {reason}"))
+    )
 }
 
 fn catalog_rows(catalog: &ModelCatalog) -> Vec<CatalogRow> {
@@ -414,6 +431,8 @@ fn catalog_rows(catalog: &ModelCatalog) -> Vec<CatalogRow> {
             CatalogRow {
                 id: entry.id.clone(),
                 detail,
+                chat_warning: (entry.chat_supported == Some(false))
+                    .then(|| chat_warning(entry.chat_support_reason.as_deref())),
             }
         })
         .collect()
@@ -570,6 +589,9 @@ fn ModelForm(
                                     li { key: "{model.id}",
                                         code { "{model.id}" }
                                         span { class: "muted", " · {model.detail}" }
+                                        if let Some(warning) = &model.chat_warning {
+                                            span { class: "error", " · {warning}" }
+                                        }
                                         match model.available {
                                             Some(true) => rsx! { span { class: "muted", " · available" } },
                                             Some(false) => rsx! { span { class: "error", " · not available in this scope" } },
@@ -671,6 +693,9 @@ fn ModelForm(
                             li { key: "{entry.id}",
                                 code { "{entry.id}" }
                                 span { class: "muted", " · {entry.detail}" }
+                                if let Some(warning) = &entry.chat_warning {
+                                    span { class: "error", " · {warning}" }
+                                }
                             }
                         }
                     }

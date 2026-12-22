@@ -185,6 +185,7 @@ impl Zone {
         let Some(sign) = self.sign else {
             return Some(None);
         };
+        // V8 Date.parse applies signed 32-bit wrapping to composed zone seconds.
         let hours = (self.hour.unwrap_or(0) as u32).wrapping_mul(3600);
         let minutes = (self.minute.unwrap_or(0) as u32).wrapping_mul(60);
         let total = hours.wrapping_add(minutes) as i32;

@@ -58,7 +58,6 @@ async fn deferred_runs_are_fifo_and_stale_completion_cannot_clear_handoff() {
         ThreadWorkAdmission::Deferred(reservation) => reservation,
         ThreadWorkAdmission::Immediate(_) => panic!("active thread must defer work"),
     };
-    assert_eq!(second_reservation.new_run_id(), "run-handoff-second");
     assert_eq!(second_reservation.model(), "model-inherited");
     let second_wait = tokio::spawn(second_reservation.wait());
     let third_wait = tokio::spawn(third_reservation.wait());

@@ -50,7 +50,7 @@ pub(super) async fn providers(
     native_json(StatusCode::OK, body, headers)
 }
 
-fn project_rows(
+pub(super) fn project_rows(
     credentials: &CredentialCatalog,
     custom_providers: &[super::factory_catalog_custom_reads::ProviderInfo],
     headers: &HeaderMap,
@@ -185,6 +185,7 @@ fn custom_provider_descriptors(
         .map(|provider| CustomProviderDescriptor {
             provider_id: provider.id.clone(),
             scope: provider.scope,
+            has_api_key: provider.has_api_key(),
         })
         .collect()
 }

@@ -483,7 +483,7 @@ async fn append_message(
     .map_err(|error| sqlx::Error::Protocol(error.to_string()))
 }
 
-async fn schedule(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<()> {
+pub(super) async fn schedule(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<()> {
     sqlx::query(
         r#"INSERT INTO scarlett_schedules (id, target, cron, status, next_fire_at, created_at, updated_at, metadata)
        VALUES ('__scarlett_notification_dispatch','{"type":"workflow","inputData":{"limit":100},"workflowId":"__scarlett_notification_dispatcher"}',

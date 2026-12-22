@@ -120,25 +120,25 @@ fn resolve(board: &Board, card: &Card, until_ms: i64) -> Vec<Resolved> {
                 .map(|i| (i, s))
         })
         .collect();
-    stays.sort_by(|a, b| {
-        a.1.entered_ms
-            .cmp(&b.1.entered_ms)
-            .then_with(|| a.1.exited_ms.is_none().cmp(&b.1.exited_ms.is_none()))
-            .then_with(|| a.1.exited_ms.cmp(&b.1.exited_ms))
-            .then_with(|| a.1.stage.cmp(&b.1.stage))
+    stays.sort_by_key(|(_, stay)| {
+        (
+            stay.entered_ms,
+            stay.exited_ms.is_none(),
+            stay.exited_ms,
+            stay.stage.as_str(),
+        )
     });
-    let starts: Vec<i64> = stays.iter().map(|(_, s)| s.entered_ms).collect();
     stays
         .iter()
-        .map(|(phase, s)| {
-            let exit = s.exited_ms.or_else(|| {
-                let next = starts.partition_point(|&t| t <= s.entered_ms);
-                starts.get(next).copied()
+        .map(|(phase, stay)| {
+            let exit = stay.exited_ms.or_else(|| {
+                let next = stays.partition_point(|(_, next)| next.entered_ms <= stay.entered_ms);
+                stays.get(next).map(|(_, next)| next.entered_ms)
             });
             Resolved {
                 phase: *phase,
-                start: s.entered_ms,
-                end: exit.unwrap_or(until_ms).max(s.entered_ms),
+                start: stay.entered_ms,
+                end: exit.unwrap_or(until_ms).max(stay.entered_ms),
                 open_at_cutoff: exit.is_none_or(|end| end > until_ms),
             }
         })
@@ -333,6 +333,40 @@ pub fn compute_flow(boards: &[Board], cards: &[Card], window: Window) -> FlowRep
     }
 }
 
+#[cfg(test)]
+mod same_timestamp_transitions {
+    use super::*;
+
+    #[test]
+    fn same_timestamp_transitions_keep_zero_duration_and_flow_time() {
+        let board = Board {
+            key: "work".to_owned(),
+            phases: vec![
+                Phase { key: "todo".to_owned(), kind: PhaseKind::Resting },
+                Phase { key: "build".to_owned(), kind: PhaseKind::Working },
+                Phase { key: "review".to_owned(), kind: PhaseKind::Working },
+                Phase { key: "done".to_owned(), kind: PhaseKind::Terminal },
+            ],
+        };
+        let card = Card {
+            id: "same-time".to_owned(),
+            board: "work".to_owned(),
+            kind: None,
+            history: vec![
+                Stay { stage: "todo".to_owned(), entered_ms: 0, exited_ms: Some(10) },
+                Stay { stage: "build".to_owned(), entered_ms: 10, exited_ms: None },
+                Stay { stage: "review".to_owned(), entered_ms: 10, exited_ms: None },
+                Stay { stage: "done".to_owned(), entered_ms: 20, exited_ms: None },
+            ],
+        };
+        let report = compute_flow(&[board], &[card], Window { since_ms: 0, until_ms: 100 });
+        let board = &report.boards[0];
+        assert_eq!(board.phases[1].dwell_ms, 10);
+        assert_eq!(board.phases[2].dwell_ms, 10);
+        assert_eq!(board.flow_time_p50_ms, Some(10));
+        assert_eq!(board.flow_time_count, 1);
+    }
+}
 #[cfg(test)]
 mod unknown_cutoff {
     use super::*;

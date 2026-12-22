@@ -98,6 +98,63 @@ async fn controller_thread_routes_create_switch_rename_and_read_back() -> TestRe
     assert_eq!(stored_thread.0, "Mounted renamed thread");
     assert_eq!(stored_thread.1["titlePinned"], true);
 
+    let missing_thread_path = format!(
+        "/api/agent-controller/code/sessions/{session_id}/threads/mounted-controllerstate-missing"
+    );
+    let (status, missing_thread) = send(
+        &router,
+        Method::PUT,
+        &missing_thread_path,
+        Some(json!({"title":"Must not be created"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing_thread}");
+    assert_eq!(missing_thread, json!({"error":"Thread not found"}));
+    let missing_thread_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM scarlett_threads WHERE id = 'mounted-controllerstate-missing'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(missing_thread_count, 0);
+
+    let foreign_thread_id = "mounted-controllerstate-foreign";
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
+           VALUES ($1,'other-resource','Foreign title','{}'::jsonb,now(),now())"#,
+    )
+    .bind(foreign_thread_id)
+    .execute(&fx.pool)
+    .await?;
+    let (status, foreign_thread) = send(
+        &router,
+        Method::PUT,
+        &format!(
+            "/api/agent-controller/code/sessions/{session_id}/threads/{foreign_thread_id}"
+        ),
+        Some(json!({"title":"Must not rename foreign thread"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_thread}");
+    assert_eq!(foreign_thread, json!({"error":"Thread not found"}));
+    let foreign_title: String = sqlx::query_scalar("SELECT title FROM scarlett_threads WHERE id = $1")
+        .bind(foreign_thread_id)
+        .fetch_one(&fx.pool)
+        .await?;
+    assert_eq!(foreign_title, "Foreign title");
+
+    let (status, missing_session) = send(
+        &router,
+        Method::PUT,
+        "/api/agent-controller/code/sessions/mounted-controllerstate-missing-session/threads/mounted-controllerstate-missing",
+        Some(json!({"title":"Must not rename"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing_session}");
+    assert_eq!(
+        missing_session["error"],
+        "No session \"mounted-controllerstate-missing-session\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+    );
+
     Ok(())
 }
 

@@ -10,6 +10,9 @@ use crate::{
 const PAGE: usize = 50;
 const MAX_WINDOW: usize = 999_999;
 
+#[path = "board_start.rs"]
+pub(crate) mod board_start;
+
 #[derive(Clone, Debug, PartialEq)]
 struct Options {
     query: String,
@@ -232,7 +235,7 @@ fn render_view(
         Some(card) => {
             let targets = move_targets(board_id, board, &card.stages);
             rsx! { CardDetails { key: "{card.id}", project_id: project.to_string(), board_id: board_id.to_string(),
-            card: (**card).clone(), targets, settlements: actions.settlements,
+            card: (**card).clone(), targets, phases: board.phases.clone(), settlements: actions.settlements,
             card_refresh: (actions.card_refresh)(), on_refresh: actions.refresh } }
         }
         None => rsx! {
@@ -425,11 +428,21 @@ fn CardDetails(
     board_id: String,
     card: ReadSignal<api::Card>,
     targets: ReadSignal<Vec<api::Phase>>,
+    phases: Vec<api::Phase>,
     settlements: Signal<VecDeque<feed::Settlement>>,
     card_refresh: u64,
     on_refresh: EventHandler<()>,
 ) -> Element {
     let mut status = use_signal(|| MoveStatus::Ready);
+    let mut deleted = use_signal(|| false);
+    let navigator = use_navigator();
+    let project = project_id.clone();
+    let board = board_id.clone();
+    let on_deleted = move |_| {
+        deleted.set(true);
+        navigator.replace(board_route(&project, &board, None));
+        on_refresh.call(());
+    };
     use_effect(move || {
         if let MoveStatus::Waiting(id) = status() {
             let next = settlements
@@ -442,6 +455,9 @@ fn CardDetails(
             }
         }
     });
+    if deleted() {
+        return rsx! {};
+    }
     let submitting = matches!(status(), MoveStatus::Sending | MoveStatus::Waiting(_));
     rsx! {
         article { class: "card-detail", "data-testid": "card-detail",
@@ -449,9 +465,14 @@ fn CardDetails(
             h2 { "{card.read().title}" }
             p { class: "muted", "Stage: {card.read().stages.join(\", \")}" }
             if let Some(description) = &card.read().description { p { class: "description", "{description}" } }
+            board_start::StartWork {
+                project_id: project_id.clone(), card: card.read().clone(), phases: phases.clone(),
+                refresh: card_refresh,
+            }
             CardMetadataEditor {
                 project_id: project_id.clone(), work_item_id: card.read().id.clone(),
-                refresh: card_refresh, on_saved: move |_| on_refresh.call(()), on_item: move |_| {}
+                refresh: card_refresh, on_saved: move |_| on_refresh.call(()), on_item: move |_| {},
+                on_deleted,
             }
             if card.read().stages.len() != 1 {
                 p { class: "muted", "Moving a work item requires a single active stage." }

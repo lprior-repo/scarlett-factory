@@ -136,7 +136,6 @@ async fn test_relay(
             subscription: None,
             journal: None,
             builder: None,
-            framing: Framing::Sse,
             run_id: STABLE_UUID,
         }),
     )
@@ -251,41 +250,7 @@ async fn mistral_releases_chat_text_before_finish() -> TestResult {
     .await
 }
 
-#[tokio::test]
-async fn mistral_replays_text_arrays_usage_and_clean_eof() -> TestResult {
-    let expected: Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/mistral-stream-finish.json"
-    ))?;
-    let text = "data: {\"choices\":[{\"delta\":{\"content\":\"oracle:\"}}]}\n\n";
-    let parts = "data: {\"choices\":[{\"delta\":{\"content\":[{\"type\":\"text\",\"text\":\"array \"},{\"type\":\"text\",\"text\":\"oracle:\"}]}}]}\n\n";
-    let stop = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n";
-    let usage = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2,\"total_tokens\":6}}\n\n";
-    for (case, prefix, suffix) in [
-        ("stream-mistral-array", parts, stop),
-        ("stream-mistral-eof", text, stop),
-        ("stream-mistral-usage", text, usage),
-        ("stream-mistral-noreason", text, ""),
-    ] {
-        let (upstream, release, _server) = gated_provider(prefix, suffix, false).await?;
-        release.notify_one();
-        let response = test_relay(
-            AgentProvider::Chat(scarlett_runtime::turn::rig_boundary::ChatProvider::Mistral),
-            upstream,
-        )
-        .await?;
-        let bytes = timeout(WAIT, to_bytes(response.into_body(), 64 * 1024)).await??;
-        let events = events(&bytes)?;
-        let finish = events.last().ok_or("missing finish")?;
-        assert_eq!(finish["type"], "finish", "{case}");
-        let payload = &finish["payload"];
-        assert_eq!(
-            json!({"text":payload["output"]["text"],"usage":payload["output"]["usage"],"stepResult":payload["stepResult"]}),
-            expected[case],
-            "{case}"
-        );
-    }
-    Ok(())
-}
+
 
 #[tokio::test]
 async fn openai_eof_after_text_emits_error_not_finish() -> TestResult {
@@ -467,7 +432,7 @@ async fn reserved_child() -> TestResult {
             memory_body("scarlett-queue:parity-thread-1"),
         ),
         (
-            "/api/agents/workflow-builder/generate/vnext",
+            "/api/agents/workflow-builder/generate",
             memory_body("scarlett-queue:not-a-canonical-uuid"),
         ),
         (
@@ -475,7 +440,7 @@ async fn reserved_child() -> TestResult {
             memory_body("scarlett-queue:"),
         ),
         (
-            "/api/agents/workflow-builder/stream/vnext",
+            "/api/agents/workflow-builder/stream",
             memory_body("scarlett-queue:hp"),
         ),
         (
@@ -486,6 +451,10 @@ async fn reserved_child() -> TestResult {
         let (status, text) = reserved_post(&client, &base, path, &body.to_string()).await?;
         assert_eq!(status, StatusCode::CONFLICT, "{path}");
         assert_eq!(serde_json::from_str::<Value>(&text)?, refused, "{path}");
+    }
+    for path in ["/api/agents/workflow-builder/generate/vnext", "/api/agents/workflow-builder/stream/vnext"] {
+        let (status, _) = reserved_post(&client, &base, path, &memory_body("scarlett-queue:hp").to_string()).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }
     for escaped in [
         r#"{"messages":[{"role":"user","content":"Escaped probe."}],"model":"anthropic/claude-sonnet-4-5","activeTools":[],"memory":{"resource":"parity-res","thread":"scarlett\u002dqueue:esc-dash"}}"#,

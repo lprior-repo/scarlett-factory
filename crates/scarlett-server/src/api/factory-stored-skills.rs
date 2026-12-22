@@ -19,6 +19,82 @@ async fn resolved_skill<'e>(
     Ok(row.map(skill_record))
 }
 
+fn valid_skill_source(value: &Value) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    let (kind, path_field) = match object.get("type").and_then(Value::as_str) {
+        Some("external") => ("external", "packagePath"),
+        Some("local") => ("local", "projectPath"),
+        Some("managed") => ("managed", "legacyPath"),
+        _ => return false,
+    };
+    object.len() == 2
+        && object.get("type").and_then(Value::as_str) == Some(kind)
+        && object.get(path_field).is_some_and(Value::is_string)
+}
+
+fn valid_skill_file(value: &Value) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    if object
+        .keys()
+        .any(|key| !["id", "name", "type", "content", "children"].contains(&key.as_str()))
+        || !object.get("name").is_some_and(Value::is_string)
+        || object.get("id").is_some_and(|value| !value.is_string())
+        || object
+            .get("content")
+            .is_some_and(|value| !value.is_string())
+    {
+        return false;
+    }
+    matches!(object.get("type").and_then(Value::as_str), Some("file" | "folder"))
+        && object.get("children").is_none_or(|children| {
+            children
+                .as_array()
+                .is_some_and(|items| items.iter().all(valid_skill_file))
+        })
+}
+
+fn valid_skill_fields(
+    value: &Value,
+    required: &[&str],
+    allowed: &[&str],
+    nullable_author: bool,
+) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    if object.keys().any(|key| !allowed.contains(&key.as_str()))
+        || required.iter().any(|key| !object.contains_key(*key))
+    {
+        return false;
+    }
+    for field in ["id", "authorId", "name", "description", "instructions", "license"] {
+        if object.get(field).is_some_and(|value| {
+            !value.is_string() && !(nullable_author && field == "authorId" && value.is_null())
+        }) {
+            return false;
+        }
+    }
+    if object.get("visibility").is_some_and(|value| {
+        !matches!(value.as_str(), Some("private" | "public"))
+    }) || object.get("source").is_some_and(|value| !valid_skill_source(value))
+        || ["references", "scripts", "assets"].iter().any(|field| {
+            object.get(*field).is_some_and(|value| {
+                !value.as_array().is_some_and(|items| items.iter().all(Value::is_string))
+            })
+        })
+        || object.get("files").is_some_and(|value| {
+            !value.as_array().is_some_and(|items| items.iter().all(valid_skill_file))
+        })
+        || object.get("metadata").is_some_and(|value| !value.is_object())
+    {
+        return false;
+    }
+    true
+}
 fn skill_record(row: sqlx::postgres::PgRow) -> Value {
     let mut parent = value(&row, "parent");
     let version = value(&row, "version");
@@ -153,7 +229,16 @@ async fn collection_skill(pool: &PgPool, uri: &axum::http::Uri, headers: &Header
 
 async fn create_skill(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
     let config = match read_body(request, headers).await {
-        Ok(v) if v.is_object() => v,
+        Ok(v) if valid_skill_fields(
+            &v,
+            &["name", "description", "instructions"],
+            &[
+                "id", "authorId", "visibility", "name", "description", "instructions",
+                "license", "compatibility", "source", "references", "scripts", "assets",
+                "files", "metadata",
+            ],
+            false,
+        ) => v,
         Ok(_) => return invalid_body(headers),
         Err(response) => return response,
     };
@@ -255,7 +340,15 @@ async fn insert_skill(
 
 async fn update_skill(pool: &PgPool, id: &str, request: Request, headers: &HeaderMap) -> Response {
     let changes = match read_body(request, headers).await {
-        Ok(value) if value.is_object() => value,
+        Ok(value) if valid_skill_fields(
+            &value,
+            &[],
+            &[
+                "authorId", "visibility", "name", "description", "instructions", "license",
+                "compatibility", "source", "references", "scripts", "assets", "files", "metadata",
+            ],
+            true,
+        ) => value,
         Ok(_) => return invalid_body(headers),
         Err(response) => return response,
     };
@@ -589,7 +682,14 @@ fn collect_skill_files(
     for entry in fs::read_dir(current)? {
         let entry = entry?;
         let path = entry.path();
-        if entry.file_type()?.is_dir() {
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "skill files must not be symbolic links",
+            ));
+        }
+        if file_type.is_dir() {
             collect_skill_files(root, &path, files)?
         } else {
             let relative = path
@@ -692,7 +792,7 @@ fn subdirectory_paths(paths: &[String], directory: &str) -> Vec<String> {
 
 async fn publish_skill(pool: &PgPool, id: &str, request: Request, headers: &HeaderMap) -> Response {
     let input = match read_body(request, headers).await {
-        Ok(v) if v.is_object() => v,
+        Ok(value) if valid_skill_fields(&value, &["skillPath"], &["skillPath"], false) => value,
         Ok(_) => return invalid_body(headers),
         Err(response) => return response,
     };
@@ -725,6 +825,43 @@ async fn publish_skill(pool: &PgPool, id: &str, request: Request, headers: &Head
             headers,
         );
     }
+    let allowed_base = match fs::canonicalize(&allowed_base) {
+        Ok(path) => path,
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    let path = match fs::canonicalize(&path) {
+        Ok(path) if path.starts_with(&allowed_base) => path,
+        Ok(_) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "skillPath must be within the allowed directory: {}",
+                    allowed_base.display()
+                ),
+                headers,
+            );
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                format!("skillPath does not exist on the server filesystem: {}", path.display()),
+                headers,
+            );
+        }
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
     let metadata = match fs::metadata(&path) {
         Ok(v) => v,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

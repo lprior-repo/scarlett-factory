@@ -206,3 +206,106 @@ async fn mounted_delete_removes_a_card_whose_work_row_is_missing() -> TestResult
     drop(db);
     Ok(())
 }
+
+#[tokio::test]
+async fn mounted_delete_rolls_back_when_audit_insert_fails_and_retries_once() -> TestResult {
+    let (db, router, pool) = fixture().await?;
+    db.apply(
+        "CREATE FUNCTION reject_work_item_delete_audit() RETURNS trigger \
+         LANGUAGE plpgsql AS $$ BEGIN \
+             IF NEW.action = 'factory.work_item.deleted' THEN \
+                 RAISE EXCEPTION 'injected work-item delete audit failure'; \
+             END IF; \
+             RETURN NEW; \
+         END; $$; \
+         CREATE TRIGGER reject_work_item_delete_audit \
+         BEFORE INSERT ON public.audit_events FOR EACH ROW \
+         EXECUTE FUNCTION reject_work_item_delete_audit();",
+    )
+    .await?;
+
+    let (status, payload) = delete(&router, CARD).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{payload}");
+    assert_eq!(payload["error"], "internal_error");
+    assert_eq!(payload["message"], "Could not record work-item deletion audit");
+
+    let card_state: (bool, bool, bool, Option<String>) = sqlx::query_as(
+        "SELECT \
+            EXISTS (SELECT 1 FROM factory_board_items WHERE id = $1::uuid), \
+            EXISTS (SELECT 1 FROM factory_work_items WHERE id = \
+                (SELECT work_item_id::uuid FROM factory_board_items WHERE id = $1::uuid)), \
+            EXISTS (SELECT 1 FROM factory_work_item_subscriptions \
+                WHERE org_id = 'local' AND work_item_id = $1), \
+            (SELECT parent_board_item_id::text FROM factory_board_items WHERE id = $2::uuid)",
+    )
+    .bind(CARD)
+    .bind(CHILD)
+    .fetch_one(&pool)
+    .await?;
+    let tombstone_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_board_item_tombstones WHERE id = $1::uuid)",
+    )
+    .bind(CARD)
+    .fetch_one(&pool)
+    .await?;
+    let failed_audit_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM public.audit_events \
+         WHERE org_id = 'local' AND factory_project_id = $1 \
+           AND action = 'factory.work_item.deleted'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+    assert!(card_state.0);
+    assert!(card_state.1);
+    assert!(card_state.2);
+    assert_eq!(card_state.3.as_deref(), Some(CARD));
+    assert!(!tombstone_exists);
+    assert_eq!(failed_audit_count, 0);
+
+    db.apply(
+        "DROP TRIGGER reject_work_item_delete_audit ON public.audit_events; \
+         DROP FUNCTION reject_work_item_delete_audit();",
+    )
+    .await?;
+
+    let (status, payload) = delete(&router, CARD).await?;
+    assert_eq!(status, StatusCode::OK, "{payload}");
+    assert_eq!(payload["ok"], true);
+    let audit: (String, String, Value) = sqlx::query_as(
+        "SELECT action, factory_project_id, targets FROM public.audit_events \
+         WHERE org_id = 'local' AND factory_project_id = $1 \
+           AND action = 'factory.work_item.deleted'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(audit.0, "factory.work_item.deleted");
+    assert_eq!(audit.1, PROJECT);
+    assert_eq!(audit.2[0]["type"], "work_item");
+    assert_eq!(audit.2[0]["id"], CARD);
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM public.audit_events \
+         WHERE org_id = 'local' AND factory_project_id = $1 \
+           AND action = 'factory.work_item.deleted'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(audit_count, 1);
+
+    let (status, payload) = delete(&router, CARD).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{payload}");
+    assert_eq!(payload["error"], "Work item not found");
+    let audit_count_after_repeat: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM public.audit_events \
+         WHERE org_id = 'local' AND factory_project_id = $1 \
+           AND action = 'factory.work_item.deleted'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(audit_count_after_repeat, 1);
+    drop(db);
+    Ok(())
+}

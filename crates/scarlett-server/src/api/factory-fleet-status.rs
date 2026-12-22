@@ -16,6 +16,9 @@ pub(super) async fn handle(Extension(storage): Extension<ProjectReads>, request:
             );
         }
     };
+    if storage.fleet_config.is_none() {
+        return native_json(StatusCode::OK, json!({"configured": false}), request.headers());
+    }
     let now_ms = chrono::Utc::now().timestamp_millis();
     match scarlett_runtime::pg::fleet::summary(&storage.pool, "public", now_ms, 60_000).await {
         Ok(snapshot) => {
@@ -27,6 +30,7 @@ pub(super) async fn handle(Extension(storage): Extension<ProjectReads>, request:
             native_json(
                 StatusCode::OK,
                 json!({
+                    "configured": true,
                     "scope": "global",
                     "observationComplete": snapshot.observation_complete,
                     "actualRunning": if snapshot.observation_complete { Some(snapshot.actual_running) } else { None },

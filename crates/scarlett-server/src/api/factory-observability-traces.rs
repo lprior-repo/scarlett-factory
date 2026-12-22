@@ -94,14 +94,25 @@ async fn get_trace(c: &PgPool, id: &str, light: bool) -> Result<(StatusCode, Val
             json!({"error":format!("Trace with ID '{id}' not found")}),
         ));
     }
-    let spans: Vec<Value> = rows.into_iter().map(|r| span(r, light)).collect();
+    let projection = if light {
+        SpanProjection::LightDetail
+    } else {
+        SpanProjection::FullTrace
+    };
+    let spans: Vec<Value> = rows
+        .into_iter()
+        .map(|r| span(r, projection))
+        .collect();
     Ok((StatusCode::OK, json!({"traceId":id,"spans":spans})))
 }
 async fn get_span(c: &PgPool, t: &str, s: &str) -> Result<(StatusCode, Value), String> {
     let row = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM scarlett_ai_spans s WHERE \"traceId\"=$1 AND \"spanId\"=$2 AND {SCOPE}"))
         .bind(t).bind(s).fetch_optional(c).await.map_err(db)?;
     match row {
-        Some(r) => Ok((StatusCode::OK, span(r, false))),
+        Some(r) => Ok((
+            StatusCode::OK,
+            json!({"span": span(r, SpanProjection::FullSpan)}),
+        )),
         None => Ok((StatusCode::NOT_FOUND, json!({"error":"Span not found"}))),
     }
 }
@@ -160,7 +171,10 @@ async fn get_branch(
     };
     let all = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM scarlett_ai_spans s WHERE \"traceId\"=$1 AND {SCOPE} ORDER BY \"startedAt\",\"spanId\""))
         .bind(t).fetch_all(c).await.map_err(db)?;
-    let spans: Vec<Value> = all.into_iter().map(|r| span(r, false)).collect();
+    let spans: Vec<Value> = all
+        .into_iter()
+        .map(|v| span(v, SpanProjection::FullSpan))
+        .collect();
     if !spans.iter().any(|s| s["spanId"] == anchor) {
         return Ok((
             StatusCode::NOT_FOUND,
@@ -339,7 +353,17 @@ async fn list(
             Value::Array(rows) => rows,
             _ => return Err("invalid trace page".into()),
         };
-        let spans: Vec<_> = rows.into_iter().map(|v| span(v, light)).collect();
+        let projection = if branches {
+            SpanProjection::FullSpan
+        } else if light {
+            SpanProjection::LightList
+        } else {
+            SpanProjection::FullTrace
+        };
+        let spans: Vec<_> = rows
+            .into_iter()
+            .map(|v| span(v, projection))
+            .collect();
         let pagination = json!({"page":page,"perPage":per_page,"total":total,"hasMore":offset.saturating_add(per_page)<total});
         Ok(match delta_cursor {
             Some(cursor) => json!({key:spans,"deltaCursor":cursor,"pagination":pagination}),
@@ -376,7 +400,15 @@ async fn list(
     };
     Ok((StatusCode::OK, body))
 }
-fn span(mut v: Value, light: bool) -> Value {
+#[derive(Clone, Copy)]
+enum SpanProjection {
+    FullSpan,
+    FullTrace,
+    LightDetail,
+    LightList,
+}
+
+fn span(mut v: Value, projection: SpanProjection) -> Value {
     let status = if v["error"].is_null() {
         if v["endedAt"].is_null() {
             "running"
@@ -387,24 +419,117 @@ fn span(mut v: Value, light: bool) -> Value {
         "error"
     };
     if let Some(o) = v.as_object_mut() {
-        o.insert("status".into(), json!(status));
-        if light {
-            for k in [
-                "input",
-                "output",
-                "attributes",
-                "metadata",
-                "tags",
-                "links",
-                "error",
-                "requestContext",
+        if matches!(projection, SpanProjection::FullSpan | SpanProjection::FullTrace) {
+            normalize_tags(o.entry("tags").or_insert_with(|| json!([])));
+        }
+        if matches!(projection, SpanProjection::LightList) {
+            let null = Value::Null;
+            for (preview, payload) in [
+                ("inputPreview", "input"),
+                ("outputPreview", "output"),
+                ("errorPreview", "error"),
             ] {
-                o.remove(k);
+                let value = super::observability_trace_query::preview::read_preview(
+                    o.get(preview),
+                    o.get(payload).unwrap_or(&null),
+                );
+                o.insert(preview.to_owned(), value);
             }
+        }
+        if matches!(
+            projection,
+            SpanProjection::LightDetail | SpanProjection::LightList
+        ) {
+            const LIGHT_FIELDS: &[&str] = &[
+                "traceId",
+                "spanId",
+                "name",
+                "spanType",
+                "isEvent",
+                "startedAt",
+                "parentSpanId",
+                "endedAt",
+                "error",
+                "status",
+                "entityType",
+                "entityId",
+                "entityName",
+                "threadId",
+                "resourceId",
+                "inputPreview",
+                "outputPreview",
+                "errorPreview",
+                "createdAt",
+                "updatedAt",
+            ];
+            o.retain(|key, _| {
+                LIGHT_FIELDS.contains(&key.as_str())
+                    || (matches!(projection, SpanProjection::LightList) && key == "metadata")
+            });
+        }
+        if matches!(
+            projection,
+            SpanProjection::FullTrace | SpanProjection::LightDetail | SpanProjection::LightList
+        ) {
+            o.insert("status".into(), json!(status));
         }
     }
     v
 }
+
+fn normalize_tags(value: &mut Value) {
+    let Value::Array(tags) = value else {
+        *value = Value::Array(Vec::new());
+        return;
+    };
+
+    for tag in tags.iter_mut() {
+        let Value::String(tag) = tag else {
+            continue;
+        };
+        let start = tag
+            .char_indices()
+            .find(|(_, character)| !super::factory_js_text::is_whitespace(*character))
+            .map_or(tag.len(), |(index, _)| index);
+        let end = tag
+            .char_indices()
+            .rev()
+            .find(|(_, character)| !super::factory_js_text::is_whitespace(*character))
+            .map_or(start, |(index, character)| index + character.len_utf8());
+        tag.truncate(end);
+        tag.drain(..start);
+    }
+
+    if tags.len() <= 1 {
+        if tags
+            .first()
+            .is_none_or(|tag| tag.as_str().is_none_or(str::is_empty))
+        {
+            tags.clear();
+        }
+        return;
+    }
+
+    let mut keep = vec![false; tags.len()];
+    {
+        let mut seen = HashSet::with_capacity(tags.len());
+        for (index, tag) in tags.iter().enumerate() {
+            if let Some(tag) = tag.as_str()
+                && !tag.is_empty()
+                && seen.insert(tag)
+            {
+                keep[index] = true;
+            }
+        }
+    }
+    let mut index = 0;
+    tags.retain(|_| {
+        let retain = keep[index];
+        index += 1;
+        retain
+    });
+}
+
 fn db(e: sqlx::Error) -> String {
     e.to_string()
 }

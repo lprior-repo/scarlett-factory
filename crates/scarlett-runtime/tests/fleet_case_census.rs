@@ -3,13 +3,13 @@ mod factory_schema;
 
 use scarlett_core::fleet::{FleetPolicy, ModelTier, ResourceBudget, ResourceCharge};
 use scarlett_runtime::pg::fleet::{
-    ensure_fleet_schema_in, get_reservation, observe_provider_running, promote, reconcile,
-    recover_expired, reserve, summary, FleetReservation, ObservedWorker, PromotionOutcome,
-    ReconcileRequest, ReserveOutcome,
-    ReserveRequest, ReservationState, TerminalOutcome,
+    ensure_fleet_schema_in,     get_reservation, observe_provider_running, promote, reconcile,
+    recover_expired, renew_worker_lease, reserve, summary, FleetReservation, ObservedWorker,
+    PromotionOutcome, ReconcileRequest, ReserveOutcome, ReserveRequest, ReservationState,
+    TerminalOutcome, MAX_LEASE_MS,
 };
 use sqlx::{postgres::PgPoolOptions, PgPool};
-use std::error::Error;
+use std::{error::Error, time::Duration};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -316,7 +316,6 @@ async fn incomplete_and_delayed_prior_epoch_censuses_preserve_running_generation
         .await?;
         assert!(accepted.accepted);
         assert_eq!(accepted.workers_seen, 2, "the census contains both running workers");
-        assert_eq!(accepted.ledger_workers_retired, 0);
 
         assert!(matches!(
             scarlett_runtime::pg::fleet::release(
@@ -359,7 +358,6 @@ async fn incomplete_and_delayed_prior_epoch_censuses_preserve_running_generation
         )
         .await?;
         assert!(incomplete.accepted);
-        assert_eq!(incomplete.ledger_workers_retired, 0);
         for reservation_id in ["census-generation", "census-peer-reservation"] {
             assert_eq!(
                 get_reservation(&pool, &schema, reservation_id)
@@ -383,7 +381,6 @@ async fn incomplete_and_delayed_prior_epoch_censuses_preserve_running_generation
         .await?;
         assert!(!delayed.accepted);
         assert!(delayed.stale, "an older complete census cannot replace the newer epoch");
-        assert_eq!(delayed.ledger_workers_retired, 0);
         let current = get_reservation(&pool, &schema, "census-generation")
             .await?
             .ok_or("new generation disappeared")?;
@@ -405,7 +402,7 @@ async fn incomplete_and_delayed_prior_epoch_censuses_preserve_running_generation
 
 #[tokio::test]
 #[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
-async fn expired_running_recovery_requires_fresh_complete_absence_census() -> TestResult {
+async fn expired_running_reservations_are_not_retired_by_census_absence() -> TestResult {
     let (pool, schema) = factory_schema::fresh_factory_pool("fleetcensusexpiry").await?;
     let result: TestResult = async {
         ensure_fleet_schema_in(&pool, &schema, policy()?).await?;
@@ -527,13 +524,13 @@ async fn expired_running_recovery_requires_fresh_complete_absence_census() -> Te
         )
         .await?;
         assert!(complete.accepted);
-        assert_eq!(recover_expired(&pool, &schema, 10).await?, 1);
+        assert_eq!(recover_expired(&pool, &schema, 10).await?, 0);
         assert_eq!(
             get_reservation(&pool, &schema, &expired.fence.reservation_id)
                 .await?
                 .map(|reservation| reservation.state),
-            Some(ReservationState::Expired),
-            "fresh complete absence is the only recovery trigger for an expired running worker",
+            Some(ReservationState::Running),
+            "a complete census cannot retire a running reservation; recovery remains a separate fenced operation",
         );
         assert_eq!(
             get_reservation(&pool, &schema, &peer.fence.reservation_id)
@@ -541,6 +538,253 @@ async fn expired_running_recovery_requires_fresh_complete_absence_census() -> Te
                 .map(|reservation| reservation.state),
             Some(ReservationState::Running),
         );
+        Ok(())
+    }
+    .await;
+
+    let cleanup = factory_schema::drop_factory_schema(pool, &schema).await;
+    result?;
+    cleanup?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn worker_lease_renewal_checks_expiry_after_acquiring_reservation_lock() -> TestResult {
+    let (pool, schema) = factory_schema::fresh_factory_pool("fleetcensusrace").await?;
+    let result: TestResult = async {
+        ensure_fleet_schema_in(&pool, &schema, policy()?).await?;
+        let worker = start_worker(
+            &pool,
+            &schema,
+            "renew-lock-reservation",
+            "renew-lock-work",
+            "renew-lock-owner",
+            "renew-lock-worker",
+            "renew-lock-provider-run",
+        )
+        .await?;
+
+        let started_at: i64 = sqlx::query_scalar(&format!(
+            "SELECT started_at_ms FROM \"{schema}\".scarlett_fleet_reservations WHERE reservation_id=$1 AND generation=$2"
+        ))
+        .bind(&worker.fence.reservation_id)
+        .bind(worker.fence.generation)
+        .fetch_one(&pool)
+        .await?;
+        let maximum_deadline = started_at
+            .checked_add(MAX_LEASE_MS)
+            .ok_or_else(|| std::io::Error::other("maximum lease deadline overflowed"))?;
+        let url = factory_schema::disposable_test_url()?;
+        let application_name = format!("renew_lock_{}", schema);
+        let connection_application_name = application_name.clone();
+        let renewal_pool = PgPoolOptions::new()
+            .max_connections(1)
+            .after_connect(move |connection, _meta| {
+                let application_name = connection_application_name.clone();
+                Box::pin(async move {
+                    sqlx::query("SELECT set_config('application_name', $1, false)")
+                        .bind(application_name)
+                        .execute(&mut *connection)
+                        .await?;
+                    Ok(())
+                })
+            })
+            .connect(&url)
+            .await?;
+        let deadline = database_now_ms(&pool).await? + 2_000;
+        let renewal_deadline = maximum_deadline;
+        if renewal_deadline <= deadline {
+            return Err(std::io::Error::other("race deadline exceeds maximum lease window").into());
+        }
+        let mut blocker = pool.begin().await?;
+        sqlx::query(&format!(
+            "UPDATE \"{schema}\".scarlett_fleet_reservations SET lease_expires_at_ms=$3 WHERE reservation_id=$1 AND generation=$2"
+        ))
+        .bind(&worker.fence.reservation_id)
+        .bind(worker.fence.generation)
+        .bind(deadline)
+        .execute(&mut *blocker)
+        .await?;
+        let renewal_fence = worker.fence.clone();
+        let renewal_schema = schema.clone();
+        let renewal_task_pool = renewal_pool.clone();
+        let renewal = tokio::spawn(async move {
+            renew_worker_lease(
+                &renewal_task_pool,
+                &renewal_schema,
+                &renewal_fence,
+                "renew-lock-provider-run",
+                renewal_deadline,
+            )
+            .await
+        });
+
+        let lock_wait = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let blocked: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock')",
+                )
+                .bind(&application_name)
+                .fetch_one(&pool)
+                .await?;
+                if blocked {
+                    break Ok::<(), sqlx::Error>(());
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        let expiry_wait = if lock_wait.is_ok() {
+            Some(tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if database_now_ms(&pool).await? >= deadline {
+                        break Ok::<(), sqlx::Error>(());
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await)
+        } else {
+            None
+        };
+        blocker.commit().await?;
+        let renewed = renewal.await??;
+        lock_wait??;
+        match expiry_wait {
+            Some(wait) => wait??,
+            None => return Err(std::io::Error::other("reservation lock was not acquired").into()),
+        }
+        assert_eq!(renewed, None, "an expired lease cannot be resurrected after its row lock is released");
+
+        let expiry: i64 = sqlx::query_scalar(&format!(
+            "SELECT lease_expires_at_ms FROM \"{schema}\".scarlett_fleet_reservations WHERE reservation_id=$1 AND generation=$2"
+        ))
+        .bind(&worker.fence.reservation_id)
+        .bind(worker.fence.generation)
+        .fetch_one(&pool)
+        .await?;
+        let heartbeat_count: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM \"{schema}\".scarlett_fleet_worker_heartbeats WHERE reservation_id=$1 AND generation=$2"
+        ))
+        .bind(&worker.fence.reservation_id)
+        .bind(worker.fence.generation)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(expiry, deadline, "blocked renewal leaves the expired lease unchanged");
+        assert_eq!(heartbeat_count, 0, "renewal does not insert heartbeat evidence");
+        renewal_pool.close().await;
+        Ok(())
+    }
+    .await;
+
+    let cleanup = factory_schema::drop_factory_schema(pool, &schema).await;
+    result?;
+    cleanup?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn worker_lease_renewal_refuses_mismatched_identity_and_excessive_deadline() -> TestResult {
+    let (pool, schema) = factory_schema::fresh_factory_pool("fleetcensusrenew").await?;
+    let result: TestResult = async {
+        ensure_fleet_schema_in(&pool, &schema, policy()?).await?;
+        let worker = start_worker(
+            &pool,
+            &schema,
+            "renew-check-reservation",
+            "renew-check-work",
+            "renew-check-owner",
+            "renew-check-worker",
+            "renew-check-provider-run",
+        )
+        .await?;
+        let started_at: i64 = sqlx::query_scalar(&format!(
+            "SELECT started_at_ms FROM \"{schema}\".scarlett_fleet_reservations WHERE reservation_id=$1 AND generation=$2"
+        ))
+        .bind(&worker.fence.reservation_id)
+        .bind(worker.fence.generation)
+        .fetch_one(&pool)
+        .await?;
+        let original_expiry = database_now_ms(&pool).await? + 1_000;
+        sqlx::query(&format!(
+            "UPDATE \"{schema}\".scarlett_fleet_reservations SET lease_expires_at_ms=$3 WHERE reservation_id=$1 AND generation=$2"
+        ))
+        .bind(&worker.fence.reservation_id)
+        .bind(worker.fence.generation)
+        .bind(original_expiry)
+        .execute(&pool)
+        .await?;
+        let maximum_deadline = started_at
+            .checked_add(MAX_LEASE_MS)
+            .ok_or_else(|| std::io::Error::other("maximum lease deadline overflowed"))?;
+        let first_renewal = renew_worker_lease(
+            &pool,
+            &schema,
+            &worker.fence,
+            "renew-check-provider-run",
+            maximum_deadline,
+        )
+        .await?;
+        let initial_expiry = first_renewal.ok_or("valid worker lease renewal was refused")?;
+        let persisted_expiry: i64 = sqlx::query_scalar(&format!(
+            "SELECT lease_expires_at_ms FROM \"{schema}\".scarlett_fleet_reservations WHERE reservation_id=$1 AND generation=$2"
+        ))
+        .bind(&worker.fence.reservation_id)
+        .bind(worker.fence.generation)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(initial_expiry, persisted_expiry, "successful renewal returns the persisted expiry");
+        assert!(initial_expiry > original_expiry, "valid renewal extends the worker lease");
+        let heartbeat_count: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM \"{schema}\".scarlett_fleet_worker_heartbeats WHERE reservation_id=$1 AND generation=$2"
+        ))
+        .bind(&worker.fence.reservation_id)
+        .bind(worker.fence.generation)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(heartbeat_count, 0, "renewal alone does not insert heartbeat evidence");
+
+        let mut wrong_owner = worker.fence.clone();
+        wrong_owner.owner_id.push_str("-wrong");
+        let mut wrong_work = worker.fence.clone();
+        wrong_work.work_id.push_str("-wrong");
+        let mut wrong_repo = worker.fence.clone();
+        wrong_repo.repo_id.push_str("-wrong");
+        let mut wrong_worker = worker.fence.clone();
+        wrong_worker.worker_id = Some("renew-check-worker-wrong".to_owned());
+        let cases = [
+            (wrong_owner, "renew-check-provider-run", maximum_deadline),
+            (wrong_work, "renew-check-provider-run", maximum_deadline),
+            (wrong_repo, "renew-check-provider-run", maximum_deadline),
+            (wrong_worker, "renew-check-provider-run", maximum_deadline),
+            (worker.fence.clone(), "renew-check-provider-run-wrong", maximum_deadline),
+            (worker.fence.clone(), "renew-check-provider-run", maximum_deadline + 1),
+        ];
+        for (fence, provider_run_id, not_after_ms) in cases {
+            assert_eq!(
+                renew_worker_lease(&pool, &schema, &fence, provider_run_id, not_after_ms).await?,
+                None,
+                "renewal must reject mismatched identity and deadlines past started_at_ms + MAX_LEASE_MS",
+            );
+            let expiry: i64 = sqlx::query_scalar(&format!(
+                "SELECT lease_expires_at_ms FROM \"{schema}\".scarlett_fleet_reservations WHERE reservation_id=$1 AND generation=$2"
+            ))
+            .bind(&worker.fence.reservation_id)
+            .bind(worker.fence.generation)
+            .fetch_one(&pool)
+            .await?;
+            let heartbeat_count: i64 = sqlx::query_scalar(&format!(
+                "SELECT COUNT(*) FROM \"{schema}\".scarlett_fleet_worker_heartbeats WHERE reservation_id=$1 AND generation=$2"
+            ))
+            .bind(&worker.fence.reservation_id)
+            .bind(worker.fence.generation)
+            .fetch_one(&pool)
+            .await?;
+            assert_eq!(expiry, initial_expiry, "refused renewal leaves expiry unchanged");
+            assert_eq!(heartbeat_count, 0, "refused renewal does not insert a heartbeat");
+        }
         Ok(())
     }
     .await;

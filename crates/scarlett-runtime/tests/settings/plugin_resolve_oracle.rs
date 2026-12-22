@@ -6,7 +6,8 @@ use scarlett_runtime::settings::plugin_resolve::resolve_specifier;
 use scarlett_runtime::settings::plugin_url::module_path;
 use serde_json::Value;
 
-const VECTORS: &str = include_str!("fixtures/plugin_resolve/vectors.jsonl");
+#[path = "../fixture_yaml.rs"]
+mod fixture_yaml;
 
 fn text<'a>(vector: &'a Value, key: &str) -> Result<&'a str, String> {
     vector
@@ -79,26 +80,19 @@ fn check_in(vector: &Value, name: &str, root: &Path) -> Result<(), String> {
 }
 
 #[test]
-fn resolver_matches_node_vectors() {
-    assert_eq!(
-        VECTORS
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .count(),
-        53
-    );
-    let failures: Vec<String> = VECTORS
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .filter_map(|line| match serde_json::from_str::<Value>(line) {
-            Ok(vector) => check(&vector).err(),
-            Err(err) => Some(format!("unreadable vector line: {err}")),
-        })
-        .collect();
+fn resolver_matches_node_vectors() -> Result<(), String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/settings/fixtures/plugin_resolve/vectors.yaml");
+    let vectors: Vec<Value> = fixture_yaml::read(&path).map_err(|error| error.to_string())?;
+    if vectors.len() != 53 {
+        return Err(format!("expected 53 Node vectors, found {}", vectors.len()));
+    }
+    let failures: Vec<String> = vectors.iter().filter_map(|vector| check(vector).err()).collect();
     assert!(
         failures.is_empty(),
         "{} vector(s) disagree with Node:\n{}",
         failures.len(),
         failures.join("\n")
     );
+    Ok(())
 }

@@ -27,6 +27,7 @@ async fn schema_setup(pool: &PgPool) -> TestResult {
             binding_id text NOT NULL, kickoff_key text NOT NULL, message text, status text NOT NULL,
             attempts integer NOT NULL, claim_generation bigint NOT NULL DEFAULT 0,
             available_at timestamptz NOT NULL, lease_owner text, lease_expires_at timestamptz,
+            failure_code text, last_error text,
             work_item_generation bigint, observed_parent text, attempt_ordinal bigint,
             created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL
         )",

@@ -12,6 +12,7 @@ use scarlett_runtime::dispatcher::slots::RunSlots;
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::Notify;
+use url::{Host, Url};
 
 use super::*;
 #[path = "factory-agent-objective.rs"]
@@ -199,13 +200,6 @@ fn unauthorized(headers: &HeaderMap) -> Response {
     )
 }
 
-fn native_route_unavailable(headers: &HeaderMap) -> Response {
-    native_json(
-        StatusCode::NOT_IMPLEMENTED,
-        json!({ "error": "native_route_unavailable" }),
-        headers,
-    )
-}
 
 async fn readiness(
     Extension(storage): Extension<ProjectReads>,
@@ -824,7 +818,14 @@ async fn run_queue_or_original(
             format!("Board item {board_id} has no work item {work_item_id}."),
             request.headers(),
         ),
-        Ok(factory_run_queue::Read::NeedsMigration) => native_route_unavailable(request.headers()),
+        Ok(factory_run_queue::Read::NeedsMigration) => native_json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "error": "run_queue_migration_required",
+                "message": "The run queue needs a database migration before it can be read. Apply the current Factory database migrations and retry."
+            }),
+            request.headers(),
+        ),
         Err(error) => {
             eprintln!("Native run queue storage error: {error}");
             internal_error_message(error.to_string(), request.headers())
@@ -933,15 +934,6 @@ async fn features_or_original(
     factory_features::get(request.headers(), mcp_enabled)
 }
 
-async fn integration_status_or_original(request: Request) -> Response {
-    if request.method() != Method::GET {
-        return factory_request_gate::not_found(&request);
-    }
-    if let Some(body) = factory_disabled_integrations::body(request.uri().path()) {
-        return native_raw_json(StatusCode::OK, body, request.headers());
-    }
-    native_route_unavailable(request.headers())
-}
 
 #[cfg(target_os = "linux")]
 pub(crate) async fn ensure_github_project_schema(
@@ -975,10 +967,18 @@ pub(super) fn router_with_provider_registry(
     runtime: super::DispatchRuntime,
     provider_registry: factory_scarlett_api_providers::ProviderRegistryConfig,
 ) -> Router {
+    let skills_enabled = matches!(
+        crate::launch_environment::var("SCARLETT_SKILLS_SH_ENABLED").as_deref(),
+        Some("true" | "1")
+    );
+    let skills_base = skills_enabled
+        .then(|| configured_loopback_upstream("SCARLETT_SKILLS_SH_API_BASE"))
+        .flatten();
+    let github_api = configured_loopback_upstream("SCARLETT_SKILLS_SH_GITHUB_API_BASE");
+    let github_raw = configured_loopback_upstream("SCARLETT_SKILLS_SH_GITHUB_RAW_BASE");
     let boards = factory_board_routes::router(original.clone());
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
-    let routes = Router::new();
-    routes
+    let routes = Router::new()
         .merge(verification::routes())
         .merge(api_root_routes::router())
         .merge(api_discovery_routes::router())
@@ -986,6 +986,7 @@ pub(super) fn router_with_provider_registry(
         .merge(api_auth_routes::router())
         .merge(api_background_task_routes::stream_router())
         .merge(api_auth_routes::channel_routes())
+        .merge(api_auth_routes::fallback_routes())
         .merge(api_mcp_routes::router())
         .merge(api_schedule_routes::system_router())
         .merge(api_builder_routes::router())
@@ -999,6 +1000,7 @@ pub(super) fn router_with_provider_registry(
         .merge(factory_web_status_routes::router(Arc::clone(&integration_readiness)))
         .merge(factory_web_voice::routes())
         .merge(factory_web_channel_account_routes::router())
+        .merge(factory_web_jira_routes::router())
         .merge(factory_web_project_routes::router(boards))
         .merge(api_score_routes::router())
         .merge(api_agent_controller_routes::router())
@@ -1024,5 +1026,51 @@ pub(super) fn router_with_provider_registry(
         .fallback(factory_route_registry::fallback)
         .layer(Extension(projects))
         .layer(from_fn(request_gate))
-        .with_state(original)
+        .with_state::<()>(original);
+    let routes = if let Some(base) = skills_base {
+        routes.layer(Extension(
+            super::factory_scarlett_api_workspaces::SkillsRegistry(base),
+        ))
+    } else {
+        routes
+    };
+    if github_api.is_some() || github_raw.is_some() {
+        routes.layer(Extension(
+            super::factory_scarlett_api_workspaces::SkillsRegistryGitHub {
+                api: github_api.unwrap_or_else(|| "https://api.github.com".to_owned()),
+                raw: github_raw
+                    .unwrap_or_else(|| "https://raw.githubusercontent.com".to_owned()),
+            },
+        ))
+    } else {
+        routes
+    }
+}
+
+fn configured_loopback_upstream(name: &str) -> Option<String> {
+    crate::launch_environment::var(name).map(|value| {
+        loopback_upstream(&value).unwrap_or_else(|| "http://127.0.0.1:0".to_owned())
+    })
+}
+
+fn loopback_upstream(value: &str) -> Option<String> {
+    let parsed = Url::parse(value).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || !parsed.host().is_some_and(|host| match host {
+            Host::Ipv4(address) => address.is_loopback(),
+            Host::Ipv6(address) => address.is_loopback(),
+            Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
+        })
+    {
+        return None;
+    }
+    let mut base = parsed.to_string();
+    while base.ends_with('/') {
+        base.pop();
+    }
+    Some(base)
 }

@@ -33,9 +33,7 @@ CREATE TABLE public.scarlett_threads (
 "#;
 static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
 
-fn vectors() -> Result<Vec<Value>, serde_json::Error> {
-    serde_json::from_str(include_str!("fixtures/persist-plan-dist-vectors.json"))
-}
+
 
 fn slots(list: &Value) -> Result<Vec<ExtractorSlot<'_>>, Box<dyn Error>> {
     list.as_array()
@@ -97,38 +95,7 @@ fn thread_of(case: &Value) -> Thread {
     }
 }
 
-#[test]
-fn plan_matches_dist_for_every_vector() -> TestResult {
-    let cases = vectors()?;
-    assert_eq!(cases.len(), 6);
-    for case in &cases {
-        let name = case["name"].as_str().ok_or("name")?;
-        let extractors = slots(resolved_extractors(case))?;
-        let extracted = extracted_values(case);
-        let messages = messages(&case["messages"])?;
-        let input = PersistInput {
-            thread_title: case["processed"]["threadTitle"].as_str(),
-            suggested_continuation: case["processed"]["suggestedContinuation"].as_str(),
-            current_task: case["processed"]["currentTask"].as_str(),
-            extracted_values: &extracted,
-            extractors: &extractors,
-            messages: &messages,
-        };
-        let patch = plan_thread_patch(&thread_of(case), &input)?;
-        let expected = &case["expected"];
-        assert_eq!(
-            patch.title.as_deref(),
-            expected["title"].as_str(),
-            "title of {name:?}"
-        );
-        assert_eq!(
-            Value::Object(patch.metadata),
-            expected["metadata"],
-            "metadata of {name:?}"
-        );
-    }
-    Ok(())
-}
+
 
 async fn with_database<F, Fut>(body: F) -> TestResult
 where

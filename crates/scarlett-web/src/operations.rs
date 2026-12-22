@@ -112,6 +112,67 @@ struct UsageResponse {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ObservabilityCapabilities {
+    observability_storage_type: serde_json::Value,
+    capabilities: Option<ObservabilityCapabilityFlags>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ObservabilityCapabilityFlags {
+    #[serde(default)]
+    span_aggregate: Option<bool>,
+}
+
+impl ObservabilityCapabilities {
+    fn collection_off(&self) -> bool {
+        self.observability_storage_type.is_null()
+    }
+
+    fn span_aggregate_enabled(&self) -> bool {
+        self.capabilities
+            .as_ref()
+            .and_then(|capabilities| capabilities.span_aggregate)
+            == Some(true)
+    }
+}
+
+enum ModelUsageState {
+    CollectionOff,
+    CapabilityUnknown,
+    CapabilityUnavailable(String),
+    AggregateUnavailable(String),
+    Enabled(UsageResponse),
+}
+
+enum UsagePresentation<'a> {
+    CollectionOff,
+    CapabilityUnknown,
+    CapabilityUnavailable(&'a str),
+    AggregateUnavailable(&'a str),
+    NoObservedCalls,
+    Observed(&'a UsageResponse),
+}
+
+fn usage_presentation(state: &ModelUsageState) -> UsagePresentation<'_> {
+    match state {
+        ModelUsageState::CollectionOff => UsagePresentation::CollectionOff,
+        ModelUsageState::CapabilityUnknown => UsagePresentation::CapabilityUnknown,
+        ModelUsageState::CapabilityUnavailable(error) => {
+            UsagePresentation::CapabilityUnavailable(error)
+        }
+        ModelUsageState::AggregateUnavailable(error) => {
+            UsagePresentation::AggregateUnavailable(error)
+        }
+        ModelUsageState::Enabled(response) if response.rows.is_empty() => {
+            UsagePresentation::NoObservedCalls
+        }
+        ModelUsageState::Enabled(response) => UsagePresentation::Observed(response),
+    }
+}
+
+#[derive(Deserialize)]
 struct UsageRow {
     dimensions: UsageDimensions,
     measures: UsageMeasures,
@@ -145,18 +206,44 @@ struct CostEvidence {
     unit: Option<String>,
 }
 
+async fn load_observability_capabilities() -> Result<ObservabilityCapabilities, ApiError> {
+    api::get("/api/observability/capabilities").await
+}
+
 async fn load_model_usage(from: String, to: String) -> Result<UsageResponse, ApiError> {
     api::post(
         "/api/observability/spans/aggregate",
         &json!({
             "timeRange": {"from": from, "to": to},
             "groupBy": ["provider", "model"],
+            "where": {
+                "op": "eq",
+                "left": {"path": "spanType"},
+                "right": {"literal": "model_generation"}
+            },
             "measures": ["count", "tokens.input.sum", "tokens.output.sum", "cost.sum", "errorCount"],
             "orderBy": {"field": "cost.sum", "direction": "desc"},
             "limit": 100
         }),
     )
     .await
+}
+
+async fn load_model_usage_state(from: String, to: String) -> ModelUsageState {
+    let capabilities = match load_observability_capabilities().await {
+        Ok(capabilities) => capabilities,
+        Err(error) => return ModelUsageState::CapabilityUnavailable(error.to_string()),
+    };
+    if capabilities.collection_off() {
+        return ModelUsageState::CollectionOff;
+    }
+    if !capabilities.span_aggregate_enabled() {
+        return ModelUsageState::CapabilityUnknown;
+    }
+    match load_model_usage(from, to).await {
+        Ok(response) => ModelUsageState::Enabled(response),
+        Err(error) => ModelUsageState::AggregateUnavailable(error.to_string()),
+    }
 }
 
 #[component]
@@ -197,7 +284,7 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
     let usage = use_resource(use_reactive!(|range| {
         let _refresh = refresh();
         let (from, to) = range.observability_bounds();
-        async move { load_model_usage(from, to).await }
+        async move { load_model_usage_state(from, to).await }
     }));
     let refreshed = move |_| {
         refresh.with_mut(|value| *value = value.saturating_add(1));
@@ -209,7 +296,7 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
             header { class: "operations-header",
                 div {
                     h2 { id: "operations-heading", "Operations" }
-                    p { class: "muted", "Live queue age, blocked work, active agents, verification status and observed model usage." }
+                    p { class: "muted", "Live queue age, blocked work, active agents, verification status and observed Factory run usage." }
                 }
                 span { class: "connection", "data-live": "{connected()}", if connected() { "Live updates connected" } else { "Connecting to live updates…" } }
                 button { r#type: "button", onclick: refreshed, "Refresh operations" }
@@ -308,11 +395,27 @@ pub(super) fn OperationsPanel(project_id: String, range: super::overview::Range)
                     Link { to: Route::Settings { project_id: project_id.clone(), section: "verification".into() }, "Verification settings" }
                 }
                 section { class: "operations-card operations-economics", aria_labelledby: "operations-economics-heading",
-                    h3 { id: "operations-economics-heading", "Model economics · selected period" }
+                    h3 { id: "operations-economics-heading", "Observed Factory run usage · selected period" }
                     match &*usage.read() {
-                        None => rsx! { p { role: "status", "Loading observed model usage…" } },
-                        Some(Err(error)) => rsx! { ErrorNotice { message: format!("Model usage unavailable: {error}") } },
-                        Some(Ok(response)) => usage_summary(response),
+                        None => rsx! { p { role: "status", "Loading observability capability status…" } },
+                        Some(state) => match usage_presentation(state) {
+                            UsagePresentation::CollectionOff => rsx! {
+                                p { class: "muted", "Local observability collection is off. Enable SCARLETT_LOCAL_OBSERVABILITY to collect Factory run usage." }
+                            },
+                            UsagePresentation::CapabilityUnavailable(error) => rsx! {
+                                ErrorNotice { message: format!("Observability capability status unavailable: {error}") }
+                            },
+                            UsagePresentation::CapabilityUnknown => rsx! {
+                                p { class: "muted", "Factory run usage is unavailable because span aggregation is not enabled or its status is unknown." }
+                            },
+                            UsagePresentation::AggregateUnavailable(error) => rsx! {
+                                ErrorNotice { message: format!("Observed Factory run usage unavailable: {error}") }
+                            },
+                            UsagePresentation::NoObservedCalls => rsx! {
+                                p { class: "muted", "No observed Factory run calls in this period." }
+                            },
+                            UsagePresentation::Observed(response) => usage_summary(response),
+                        },
                     }
                 }
                 section { class: "operations-card", aria_labelledby: "operations-settings-heading",
@@ -377,11 +480,9 @@ fn verification_summary(
 }
 
 fn usage_summary(response: &UsageResponse) -> Element {
-    if response.rows.is_empty() {
-        return rsx! { p { class: "muted", "No observed model calls in this period." } };
-    }
     let (observed_without_cost, without_telemetry) = unpriced_groups(&response.rows);
     rsx! {
+        p { class: "muted", "Observed Factory run model-generation spans in this period; these figures are not totals for all chat, agent, or workflow usage." }
         if observed_without_cost > 0 {
             p { class: "muted", "Usage is observed for {observed_without_cost} model groups without comparable pricing." }
         }
@@ -390,10 +491,10 @@ fn usage_summary(response: &UsageResponse) -> Element {
         }
         div { class: "operations-table-wrap",
             table { class: "overview-table operations-usage",
-                caption { "Model calls, tokens and reported costs" }
+                caption { "Observed Factory run span counts, tokens and reported costs" }
                 thead { tr {
                     th { scope: "col", "Provider / model" }
-                    th { scope: "col", "Calls" }
+                    th { scope: "col", "Spans" }
                     th { scope: "col", "Input / output tokens" }
                     th { scope: "col", "Reported cost" }
                     th { scope: "col", "Errors" }
@@ -493,9 +594,49 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        ActiveRuns, AttentionPage, CostEvidence, QueueSnapshot, UsageResponse, cost_label,
-        kind_counts, oldest_queued_since, unpriced_groups, whole_number,
+        ActiveRuns, AttentionPage, CostEvidence, ModelUsageState, ObservabilityCapabilities,
+        QueueSnapshot, UsagePresentation, UsageResponse, cost_label, kind_counts,
+        oldest_queued_since, unpriced_groups, usage_presentation, whole_number,
     };
+
+    #[test]
+    fn collection_off_is_distinct_from_enabled_collection_with_no_observed_calls() {
+        let off: ObservabilityCapabilities = serde_json::from_value(json!({
+            "observabilityStorageType": null,
+            "capabilities": {"spanAggregate": false}
+        }))
+        .expect("disabled observability capabilities should deserialize");
+        let enabled: ObservabilityCapabilities = serde_json::from_value(json!({
+            "observabilityStorageType": "pg",
+            "capabilities": {"spanAggregate": true}
+        }))
+        .expect("enabled observability capabilities should deserialize");
+
+        assert!(off.collection_off());
+        assert!(!off.span_aggregate_enabled());
+        assert!(!enabled.collection_off());
+        assert!(enabled.span_aggregate_enabled());
+        let historical = ObservabilityCapabilities {
+            observability_storage_type: json!("pg"),
+            capabilities: None,
+        };
+        assert!(!historical.collection_off());
+        assert!(!historical.span_aggregate_enabled());
+
+        let disabled = ModelUsageState::CollectionOff;
+        let enabled_empty = ModelUsageState::Enabled(UsageResponse {
+            rows: Vec::new(),
+            truncated: false,
+        });
+        assert!(matches!(
+            usage_presentation(&disabled),
+            UsagePresentation::CollectionOff
+        ));
+        assert!(matches!(
+            usage_presentation(&enabled_empty),
+            UsagePresentation::NoObservedCalls
+        ));
+    }
 
     #[test]
     fn call_counts_alone_are_not_usage_telemetry() {

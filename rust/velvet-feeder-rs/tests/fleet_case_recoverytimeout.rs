@@ -24,7 +24,7 @@ fn fleet_config(home: &Path) -> Value {
             "key": "recovery-timeout",
             "projectId": PROJECT,
             "projectName": "velvet-ballistics",
-            "projectPrefix": "velvet-ballistics",
+            "projectPrefix": "vb-",
             "modelPrefix": "local-5090/",
             "repoId": "fixture-repository",
             "ownerId": "fixture-owner",
