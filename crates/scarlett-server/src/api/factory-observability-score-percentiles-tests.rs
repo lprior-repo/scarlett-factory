@@ -583,14 +583,17 @@ async fn queued_admission_returns_retry_after_when_deadline_expires() -> TestRes
     let f = Fixture::start().await?;
     let router = f.router(true);
     let body = r#"{"scorerId":"judge","percentiles":[0.5],"interval":"1h"}"#;
-    let mut first = std::pin::pin!(send(&router, Body::from(body), None));
-    let mut second = std::pin::pin!(send(&router, Body::from(body), None));
-    tokio::select! {
-        result = &mut first => return Err(format!("first percentile finished before lock: {result:?}").into()),
-        result = &mut second => return Err(format!("second percentile finished before lock: {result:?}").into()),
-        blocked = wait_for_score_block(&f.pool, blocker_pid, 2) => blocked?,
-    }
-    let (status, result) = send(&router, Body::from(body), None).await?;
+    use crate::units::observability_analytics::{OBSERVABILITY_ADMISSION, OBSERVABILITY_ADMISSION_LIMIT};
+    let permits = OBSERVABILITY_ADMISSION.acquire_many(OBSERVABILITY_ADMISSION_LIMIT as u32).await?;
+    tokio::time::pause();
+    let queued = send_with_retry_after(&router, Body::from(body));
+    tokio::pin!(queued);
+    assert!(futures_util::poll!(&mut queued).is_pending());
+    tokio::time::advance(std::time::Duration::from_secs(5)).await;
+    let result = queued.await;
+    tokio::time::resume();
+    let (status, result, retry_after) = result?;
+    drop(permits);
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{result}");
     assert_eq!(retry_after.as_deref(), Some("1"));
     assert_eq!(result, json!({"error":"Score percentiles is busy"}));

@@ -928,7 +928,9 @@ async fn queued_timeseries_completes_when_database_lock_releases() -> TestResult
     assert_eq!(third.0, StatusCode::OK, "{}", third.1);
     assert_eq!(first.0, StatusCode::OK, "{}", first.1);
     assert_eq!(second.0, StatusCode::OK, "{}", second.1);
-    Ok(())
+    super::observability_analytics::assert_queued_admission_busy(
+        &router, PATH, body, json!({"error":"Score time series is busy"}),
+    ).await
 }
 
 #[tokio::test]
