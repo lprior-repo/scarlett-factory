@@ -41,7 +41,7 @@ use std::str::FromStr;
 use api::{BoardCatalog, Project};
 use board::BoardScreen;
 use new_session::{CardNewSession, NewSession, UserNewSession, WorkspaceNewSession};
-use workflow_runs::{WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows};
+use workflow_runs::{WorkflowDefinition, WorkflowRun, WorkflowRuns, WorkflowSegment, Workflows};
 
 #[derive(Clone, Debug, PartialEq, Routable)]
 enum Route {
@@ -242,6 +242,8 @@ enum Route {
     StoredAgents {},
     #[route("/workflows")]
     Workflows {},
+    #[route("/workflows/:workflow_id")]
+    WorkflowDefinition { workflow_id: WorkflowSegment },
     #[route("/workflows/:workflow_id/runs?:page")]
     WorkflowRuns {
         workflow_id: WorkflowSegment,
@@ -944,7 +946,7 @@ fn Sidebar(active: String) -> Element {
                 if knowledge_enabled {
                     Link { to: Route::Knowledge { project_id: project.id.clone() }, "Knowledge" }
                 }
-                Link { to: Route::Workflows {}, "Workflow runs" }
+                Link { to: Route::Workflows {}, "Workflows" }
                 Link { to: Route::StoredAgents {}, "Stored agents" }
                 Link { to: Route::Settings { project_id: project.id.clone(), section: "preferences".into() }, "Settings" }
             }

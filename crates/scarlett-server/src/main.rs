@@ -481,12 +481,12 @@ mod fleet_catalog_startup_tests {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     logging::install();
+    if let Some(address) = health_mode::address(std::env::args_os().skip(1))? {
+        return serve_health_only(address).await;
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--build-mode")) {
         println!("{BUILD_MODE}");
         return Ok(());
-    }
-    if let Some(address) = health_mode::address(std::env::args_os().skip(1))? {
-        return serve_health_only(address).await;
     }
     launch_environment::load(launch_root::root())?;
     let dispatch_pause = scarlett_runtime::dispatcher::pause::DispatchPause::from_config(
