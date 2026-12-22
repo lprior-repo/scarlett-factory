@@ -481,6 +481,111 @@ fn positive_integer_query_issues(field: &str, value: &str, max: Option<f64>) -> 
     issues
 }
 
+struct ToolsQuery {
+    toolkit: Option<String>,
+    search: Option<String>,
+    page: f64,
+    per_page: f64,
+    apply: bool,
+}
+
+fn tools_index_value(field: &str, raw: Option<&str>) -> Result<f64, Value> {
+    let Some(raw) = raw else {
+        return Ok(if field == "page" { 1.0 } else { 50.0 });
+    };
+    let Some(number) = query_number_value(raw).filter(|number| number.is_finite()) else {
+        return Err(numeric_query_issue(field, raw));
+    };
+    if number.fract() != 0.0 {
+        return Err(field_issue(field, "Invalid input: expected int, received number"));
+    }
+    if number <= 0.0 {
+        return Err(field_issue(field, "Too small: expected number to be >0"));
+    }
+    Ok(number)
+}
+
+fn parse_tools_query(request: &Request) -> Result<ToolsQuery, Vec<Value>> {
+    let toolkit = query_value(request, "toolkit");
+    let search = query_value(request, "search");
+    let raw_page = query_value(request, "page");
+    let raw_per_page = query_value(request, "perPage");
+    let mut issues = Vec::new();
+    let page = match tools_index_value("page", raw_page.as_deref()) {
+        Ok(value) => value,
+        Err(issue) => {
+            issues.push(issue);
+            1.0
+        }
+    };
+    let per_page = match tools_index_value("perPage", raw_per_page.as_deref()) {
+        Ok(value) => value,
+        Err(issue) => {
+            issues.push(issue);
+            50.0
+        }
+    };
+    if !issues.is_empty() {
+        return Err(issues);
+    }
+    Ok(ToolsQuery {
+        apply: toolkit.is_some() || search.is_some() || raw_page.is_some() || raw_per_page.is_some(),
+        toolkit,
+        search: search.map(|needle| needle.to_lowercase()),
+        page,
+        per_page,
+    })
+}
+
+fn tools_index_json(number: f64) -> Value {
+    if number < 18_446_744_073_709_551_616.0 {
+        Value::from(number as u64)
+    } else {
+        serde_json::Number::from_f64(number)
+            .map(Value::Number)
+            .unwrap_or(Value::Null)
+    }
+}
+
+fn catalog_tools(mut value: Value, query: &ToolsQuery) -> Value {
+    if !query.apply {
+        return value;
+    }
+    let Some(items) = value.get_mut("data").and_then(Value::as_array_mut) else {
+        return value;
+    };
+    items.retain(|item| {
+        let toolkit_matches = query.toolkit.as_deref().is_none_or(|requested| {
+            item.get("toolkit").and_then(Value::as_str) == Some(requested)
+        });
+        let search_matches = query.search.as_deref().is_none_or(|needle| {
+            item.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| name.to_lowercase().contains(needle))
+                || item
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .is_some_and(|description| description.to_lowercase().contains(needle))
+        });
+        toolkit_matches && search_matches
+    });
+    let total = items.len();
+    let page_index = (query.page - 1.0) as usize;
+    let per_page_index = query.per_page as usize;
+    let offset = page_index.saturating_mul(per_page_index);
+    let start = offset.min(total);
+    let end = start.saturating_add(per_page_index).min(total);
+    items.drain(end..);
+    items.drain(..start);
+    value["pagination"] = json!({
+        "total": total,
+        "page": tools_index_json(query.page),
+        "perPage": tools_index_json(query.per_page),
+        "hasMore": end < total
+    });
+    value
+}
+
 fn tool_provider_query_issues(request: &Request, path: &str) -> Vec<Value> {
     let mut issues = Vec::new();
     if request.method() == Method::GET
@@ -491,15 +596,6 @@ fn tool_provider_query_issues(request: &Request, path: &str) -> Vec<Value> {
             "toolkit",
             "Invalid input: expected string, received undefined",
         ));
-    }
-    if request.method() == Method::GET && path.ends_with("/tools") {
-        for name in ["page", "perPage"] {
-            if let Some(value) = query_value(request, name)
-                && query_number_value(&value).is_none_or(|number| !number.is_finite())
-            {
-                issues.push(numeric_query_issue(name, &value));
-            }
-        }
     }
     if request.method() == Method::GET && path.ends_with("/connections") {
         if let Some(scope) = query_value(request, "scope")
@@ -540,6 +636,16 @@ async fn provider_read(
 ) -> Response {
     let headers = request.headers();
     let key = editor_error_key(path).unwrap_or("toolProviders");
+    let tools_query = if request.method() == Method::GET && path.ends_with("/tools") {
+        match parse_tools_query(&request) {
+            Ok(query) => Some(query),
+            Err(issues) => {
+                return validation_errors("query parameters", issues, headers);
+            }
+        }
+    } else {
+        None
+    };
     match configured_registry(config).await {
         Ok(Some(registry)) => {
             let Some(providers) = registry.get(key).and_then(Value::as_object) else {
@@ -639,6 +745,20 @@ async fn provider_read(
             } else {
                 (route, "")
             };
+            if route == "tools" {
+                let value = provider.get("tools").cloned();
+                return match (value, tools_query.as_ref()) {
+                    (Some(value), Some(query)) => {
+                        native_json(StatusCode::OK, catalog_tools(value, query), headers)
+                    }
+                    (Some(value), None) => native_json(StatusCode::OK, value, headers),
+                    (None, _) => error(
+                        StatusCode::NOT_FOUND,
+                        "Provider resource not found",
+                        headers,
+                    ),
+                };
+            }
             let value = provider.get(field).and_then(|v| {
                 if subroute.is_empty() {
                     Some(v.clone())
