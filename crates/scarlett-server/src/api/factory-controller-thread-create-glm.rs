@@ -58,6 +58,18 @@ pub(in crate::units) async fn handle(
         );
     }
     let mut sessions = registry.shard(&session_id).lock().await;
+    if headers.contains_key(super::THREAD_HEADER) {
+        if !sessions.contains_key(&*session_id) {
+            match resume_session(&mut sessions, storage, &session_id).await {
+                Ok(Some(_)) => {}
+                Ok(None) | Err(CreateError::Denied) => return not_started(&session_id, headers),
+                Err(error) => return failed(error, headers),
+            }
+        }
+        if super::thread_header_mismatch(headers, sessions.get(&*session_id).map(|s| s.thread.as_str())) {
+            return super::thread_conflict(headers);
+        }
+    }
     match create(registry, storage, &mut sessions, &session_id, &resource, &title).await {
         Ok(body) => native_json(StatusCode::OK, body, headers),
         Err(CreateError::Denied) => not_started(&session_id, headers),

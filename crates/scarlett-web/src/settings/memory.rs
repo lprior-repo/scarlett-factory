@@ -41,6 +41,8 @@ struct SaveResponse {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct CatalogModel {
     id: String,
+    #[serde(default, rename = "modelName")]
+    model_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -225,7 +227,12 @@ fn model_choices(current: &str, models: &[CatalogModel], scope: Scope) -> Vec<Ch
         Scope::Factory => "Auto (factory default)",
     };
     let mut choices = vec![Choice::new("auto", auto_label)];
-    choices.extend(models.iter().map(|model| Choice::new(&model.id, &model.id)));
+    choices.extend(models.iter().map(|model| {
+        Choice::new(
+            &model.id,
+            model.model_name.as_deref().unwrap_or(&model.id),
+        )
+    }));
     if current != "auto" && !models.iter().any(|model| model.id == current) {
         choices.push(Choice::new(current, current));
     }

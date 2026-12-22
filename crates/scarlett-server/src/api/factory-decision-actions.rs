@@ -53,7 +53,7 @@ impl Action {
         match self {
             Self::Approve => Some("factory.run.approved"),
             Self::Dismiss => Some("factory.run.dismissed"),
-            Self::Retry => None,
+            Self::Retry => Some("factory.run.retry"),
         }
     }
 }

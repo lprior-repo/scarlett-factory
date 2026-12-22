@@ -115,6 +115,22 @@ pub(super) fn router() -> Router<Original> {
             any(factory_scarlett_api_agent_generate::handle),
         )
         .route(
+            "/api/agents/{agent_id}/approve-tool-call",
+            post(factory_scarlett_api_agent_generate::approval::decide_native),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-tool-call",
+            post(factory_scarlett_api_agent_generate::approval::decide_native),
+        )
+        .route(
+            "/api/agents/{agent_id}/approve-tool-call-generate",
+            post(factory_scarlett_api_agent_generate::approval::decide_native),
+        )
+        .route(
+            "/api/agents/{agent_id}/decline-tool-call-generate",
+            post(factory_scarlett_api_agent_generate::approval::decide_native),
+        )
+        .route(
             "/api/agents/{agent_id}/network",
             any(factory_scarlett_api_agent_generate::network::handle),
         )

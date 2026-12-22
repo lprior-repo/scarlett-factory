@@ -21,10 +21,22 @@ enum Frame {
     ToolApprovalRequired(Request),
     ThreadChanged,
     ThreadCreated,
-    ThreadDeleted,
+    ThreadDeleted {
+        #[serde(rename = "threadId")]
+        thread_id: String,
+    },
     ToolEnd {
         #[serde(rename = "toolCallId")]
         id: String,
+    },
+    MessageStart {
+        message: Value,
+    },
+    MessageUpdate {
+        #[serde(rename = "threadId")]
+        thread_id: String,
+        id: String,
+        event: Value,
     },
     AgentStart {
         #[serde(rename = "threadId")]
@@ -51,6 +63,51 @@ enum Frame {
     Other,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct LiveMessage {
+    pub id: String,
+    pub text: String,
+    pub settled: bool,
+}
+
+impl LiveMessage {
+    fn from_start(message: &Value, thread_id: &str) -> Option<Self> {
+        if message["role"].as_str() != Some("assistant")
+            || message["threadId"].as_str() != Some(thread_id)
+        {
+            return None;
+        }
+        let id = message["id"].as_str()?.to_owned();
+        let mut text = String::new();
+        if let Some(parts) = message["content"]["parts"].as_array() {
+            for part in parts {
+                if part["type"].as_str() == Some("text") {
+                    if let Some(delta) = part["text"].as_str() {
+                        text.push_str(delta);
+                    }
+                }
+            }
+        }
+        Some(Self { id, text, settled: false })
+    }
+
+    fn update(&mut self, id: &str, event: &Value) {
+        if self.id == id && event["type"].as_str() == Some("text-delta") {
+            if let Some(delta) = event["delta"].as_str() {
+                self.text.push_str(delta);
+            }
+        }
+    }
+}
+
+fn settle_live(mut live: Signal<Vec<LiveMessage>>) {
+    if !live.peek().is_empty() {
+        for message in &mut *live.write() {
+            message.settled = true;
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub(super) enum TurnFailure {
     Unsaved,
@@ -70,6 +127,8 @@ pub(super) fn ToolApprovals(
     on_end: EventHandler<()>,
     on_binding: EventHandler<()>,
     on_failure: EventHandler<Option<TurnFailure>>,
+    mut live: Signal<Vec<LiveMessage>>,
+    mut running: Signal<bool>,
 ) -> Element {
     let url = super::session_url(&session_id);
     let approval_key = format!("{url}/{thread_id}/pending-approval");
@@ -87,6 +146,8 @@ pub(super) fn ToolApprovals(
             pending.set(None);
             approval_instance.set(None);
             if opened {
+                settle_live(live);
+                running.set(false);
                 on_binding.call(());
             }
             opened = true;
@@ -106,8 +167,31 @@ pub(super) fn ToolApprovals(
             approval_instance.set(Some(instance));
         })?;
         events.listen("message", move |event| match feed::decode(event) {
-            Some(Frame::ThreadChanged | Frame::ThreadCreated | Frame::ThreadDeleted) => {
+            Some(Frame::ThreadChanged | Frame::ThreadCreated) => {
                 on_binding.call(());
+            }
+            Some(Frame::ThreadDeleted { thread_id: deleted }) => {
+                if deleted == thread_id {
+                    live.write().clear();
+                    running.set(false);
+                }
+                on_binding.call(());
+            }
+            Some(Frame::MessageStart { message }) => {
+                if let Some(message) = LiveMessage::from_start(&message, &thread_id) {
+                    let mut current = live.write();
+                    if let Some(previous) = current.iter_mut().find(|previous| previous.id == message.id) {
+                        *previous = message;
+                    } else {
+                        current.push(message);
+                    }
+                    running.set(true);
+                }
+            }
+            Some(Frame::MessageUpdate { thread_id: source, id, event }) if source == thread_id => {
+                if let Some(message) = live.write().last_mut() {
+                    message.update(&id, &event);
+                }
             }
             Some(Frame::ToolApprovalRequired(request)) if request.thread_id == thread_id => {
                 if let Some(instance) = approval_instance.peek().as_deref() {
@@ -128,9 +212,11 @@ pub(super) fn ToolApprovals(
             }
             Some(Frame::AgentStart {
                 thread_id: event_thread,
-            }) if event_thread.as_deref().is_none_or(|id| id == thread_id) => {
+            }) if event_thread.as_deref() == Some(thread_id.as_str()) => {
                 remember_approval(&key_on_message, None);
                 failure.set(None);
+                settle_live(live);
+                running.set(true);
                 on_failure.call(None);
             }
             Some(Frame::TranscriptCommitted {
@@ -146,9 +232,11 @@ pub(super) fn ToolApprovals(
                 thread_id: event_thread,
                 reason,
                 persisted_error_message_id,
-            }) if event_thread.as_deref().is_none_or(|id| id == thread_id) => {
+            }) if event_thread.as_deref() == Some(thread_id.as_str()) => {
                 remember_approval(&key_on_message, None);
                 pending.set(None);
+                settle_live(live);
+                running.set(false);
                 on_failure.call((reason.as_deref() == Some("error")).then(|| {
                     persisted_error_message_id.map_or(TurnFailure::Unsaved, TurnFailure::Saved)
                 }));
@@ -156,9 +244,11 @@ pub(super) fn ToolApprovals(
             }
             Some(Frame::Error {
                 thread_id: event_thread,
-            }) if event_thread.as_deref().is_none_or(|id| id == thread_id) => {
+            }) if event_thread.as_deref() == Some(thread_id.as_str()) => {
                 remember_approval(&key_on_message, None);
                 pending.set(None);
+                settle_live(live);
+                running.set(false);
                 on_end.call(());
             }
             _ => {}
@@ -270,5 +360,35 @@ fn matches_id(pending: Signal<Option<Request>>, id: &str) -> bool {
 fn clear_matching(mut pending: Signal<Option<Request>>, id: &str) {
     if matches_id(pending, id) {
         pending.set(None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_message_accepts_only_matching_assistant_and_appends_its_text_deltas() {
+        let start = json!({
+            "id": "assistant-1",
+            "threadId": "thread-1",
+            "role": "assistant",
+            "content": {"parts": [
+                {"type": "text", "text": "first "},
+                {"type": "tool-invocation", "toolInvocation": {"args": {}}},
+                {"type": "text", "text": "second"}
+            ]}
+        });
+        let mut message = LiveMessage::from_start(&start, "thread-1").expect("assistant starts");
+        assert_eq!(message.text, "first second");
+        assert!(LiveMessage::from_start(&start, "other-thread").is_none());
+        let mut user_message = start.clone();
+        user_message["role"] = json!("user");
+        assert!(LiveMessage::from_start(&user_message, "thread-1").is_none());
+
+        message.update("stale-message", &json!({"type":"text-delta","delta":" ignored"}));
+        message.update("assistant-1", &json!({"type":"part","part":{"type":"text","text":"ignored"}}));
+        message.update("assistant-1", &json!({"type":"text-delta","delta":" live"}));
+        assert_eq!(message.text, "first second live");
     }
 }

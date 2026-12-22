@@ -9,7 +9,9 @@ mod handoff;
 pub(super) use handoff::{RunTarget, ThreadRunError, ThreadWorkAdmission};
 #[path = "factory-agent-thread-inbox.rs"]
 mod inbox;
-pub(super) use inbox::{FollowUp, active_thread_run, deliver_active_signal, queue_controller_signal};
+pub(super) use inbox::{
+    ControllerAdmission, FollowUp, active_thread_run, deliver_active_signal, queue_controller_signal,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ThreadKey {
@@ -51,6 +53,7 @@ impl ThreadKey {
 
 pub(super) struct ThreadChannel {
     pub(super) active_run: Option<ActiveRun>,
+    pub(super) deleting: bool,
     pub(super) next_ticket: u64,
     pub(super) idle_pending: VecDeque<inbox::FollowUp>,
     deferred: VecDeque<handoff::DeferredThreadWork>,
@@ -70,6 +73,7 @@ impl ThreadChannel {
     fn new() -> Self {
         Self {
             active_run: None,
+            deleting: false,
             next_ticket: 1,
             idle_pending: VecDeque::new(),
             deferred: VecDeque::new(),
@@ -99,7 +103,7 @@ fn active_run_id_for(key: &ThreadKey) -> Option<String> {
 fn prune_if_idle(map: &mut HashMap<ThreadKey, ThreadChannel>, key: &ThreadKey) {
     let is_idle = map
         .get(key)
-        .is_some_and(|channel| channel.active_run.is_none() && channel.deferred.is_empty());
+        .is_some_and(|channel| !channel.deleting && channel.active_run.is_none() && channel.deferred.is_empty());
     if is_idle {
         map.remove(key);
     }
@@ -165,6 +169,49 @@ pub(super) async fn abort_run(
     handoff::abort_run(storage_instance, agent_id, run_id).await
 }
 
+pub(super) fn thread_is_deleting(storage: &ProjectReads, resource: &str, thread: &str) -> bool {
+    let key = ThreadKey::new(storage_instance_id(storage), "code", Some(resource), thread);
+    hub().lock().unwrap_or_else(|error| error.into_inner())
+        .get(&key).is_some_and(|channel| channel.deleting)
+}
+
+pub(super) struct ThreadDeleteGuard(ThreadKey);
+
+impl ThreadDeleteGuard {
+    pub(super) fn acquire(storage: &ProjectReads, resource: &str, thread: &str) -> Option<Self> {
+        let key = ThreadKey::new(storage_instance_id(storage), "code", Some(resource), thread);
+        let mut channels = hub().lock().unwrap_or_else(|error| error.into_inner());
+        let channel = channels.entry(key.clone()).or_insert_with(ThreadChannel::new);
+        if channel.deleting {
+            return None;
+        }
+        channel.deleting = true;
+        Some(Self(key))
+    }
+
+    pub(super) async fn wait_for_release(&self) {
+        let cancellation = hub().lock().unwrap_or_else(|error| error.into_inner())
+            .get(&self.0).and_then(|channel| channel.active_run.as_ref())
+            .map(|active| active.cancel.subscribe());
+        if let Some(mut cancellation) = cancellation {
+            while cancellation.changed().await.is_ok() {}
+        }
+    }
+}
+
+impl Drop for ThreadDeleteGuard {
+    fn drop(&mut self) {
+        let mut channels = hub().lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(channel) = channels.get_mut(&self.0) {
+            channel.deleting = false;
+            if channel.active_run.is_none() {
+                handoff::grant_next(channel, &self.0);
+            }
+        }
+        prune_if_idle(&mut channels, &self.0);
+    }
+}
+
 pub(super) async fn abort_thread(
     storage_instance: usize,
     agent_id: &str,
@@ -197,6 +244,7 @@ pub(super) fn begin_standalone_run(
         run_id,
         model,
         true,
+        false,
     )
 }
 
@@ -216,6 +264,19 @@ pub(super) fn begin_thread_run(
         run_id,
         model,
         false,
+        false,
+    )
+}
+
+pub(super) fn begin_controller_signal_run(
+    storage_instance: usize,
+    resource_id: &str,
+    thread_id: &str,
+    run_id: &str,
+    model: &str,
+) -> Result<ThreadRunGuard, ThreadRunError> {
+    handoff::begin_thread_run(
+        storage_instance, "code", Some(resource_id), thread_id, run_id, model, false, true,
     )
 }
 

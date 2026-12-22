@@ -144,7 +144,7 @@ pub async fn send_async_streaming<'a>(
         open: None,
         permitted_tools: None,
     }
-    .run(text, None)
+    .run(text, None, None)
     .await
 }
 
@@ -165,7 +165,7 @@ pub async fn send_role_async_streaming<'a>(
         open: None,
         permitted_tools: Some(allowed_tools),
     }
-    .run(text, None)
+    .run(text, None, None)
     .await
 }
 
@@ -186,7 +186,41 @@ pub async fn send_authenticated_async_streaming<'a>(
         open: None,
         permitted_tools: None,
     }
-    .run(text, Some(authenticated))
+    .run(text, Some(authenticated), None)
+    .await
+}
+
+pub struct InitialSignal<'a> {
+    pub id: &'a str,
+    pub created_at: &'a str,
+    pub payload: &'a Value,
+}
+
+impl InitialSignal<'_> {
+    pub fn row(&self, text: &str, thread: &str, resource: &str) -> Value {
+        UserSignal::with_signal(self.id, text, self.created_at, self.payload).row(thread, resource)
+    }
+}
+
+pub async fn send_signal_async_streaming<'a>(
+    config: &'a TurnConfig,
+    text: &str,
+    signal: InitialSignal<'_>,
+    permitted_tools: Option<&'a BTreeSet<String>>,
+    deps: AsyncTurnDeps<'a>,
+    emit: &mut dyn AsyncEventSink,
+) -> Result<TurnCompletion, FactoryError> {
+    AsyncTurn {
+        config,
+        deps,
+        emit,
+        rows: Vec::new(),
+        output_bytes: 0,
+        live: None,
+        open: None,
+        permitted_tools,
+    }
+    .run(text, None, Some(signal))
     .await
 }
 
@@ -211,6 +245,7 @@ impl AsyncTurn<'_, '_> {
         mut self,
         text: &str,
         authenticated: Option<AuthenticatedTurn<'_>>,
+        signal: Option<InitialSignal<'_>>,
     ) -> Result<TurnCompletion, FactoryError> {
         if self.config.logical_turn_id.is_empty()
             || self.config.logical_turn_id.len() > 256
@@ -218,13 +253,21 @@ impl AsyncTurn<'_, '_> {
         {
             return Err(FactoryError::new("controller logical turn id is invalid"));
         }
-        let user_id = self.deps.ids.next_id();
-        let now = self.deps.clock.now();
-        let user = UserSignal::new(&user_id, text, &now, authenticated);
+        let (id, created_at);
+        let user = match &signal {
+            Some(signal) => UserSignal::with_signal(signal.id, text, signal.created_at, signal.payload),
+            None => {
+                id = self.deps.ids.next_id();
+                created_at = self.deps.clock.now();
+                UserSignal::new(&id, text, &created_at, authenticated)
+            }
+        };
+        if signal.is_none() {
+            self.rows.push(user.row(&self.config.thread_id, &self.config.resource_id));
+        }
         self.emit(json!({"type":"agent_start"})).await?;
         self.emit(json!({"type":"message_start","message":user.start()})).await?;
-        self.emit(json!({"type":"message_end","id":user_id})).await?;
-        self.rows.push(user.row(&self.config.thread_id, &self.config.resource_id));
+        self.emit(json!({"type":"message_end","id":user.id()})).await?;
         let mut chat = vec![json!({"role":"system","content":self.config.instructions})];
         chat.extend(self.deps.history.prompt_messages()?);
         chat.push(json!({"role":"user","content":text}));
@@ -241,11 +284,9 @@ impl AsyncTurn<'_, '_> {
         };
         let result = round_driver::drive(&mut rounds, max_steps).await;
         let terminal = match result {
+            Err(ControllerRoundError::Persist(failure)) if failure.name == "TurnCancelledError" => TurnTerminalReason::Aborted,
             Err(ControllerRoundError::Persist(failure)) => {
                 let turn = &mut rounds.turn;
-                if turn.cancelled() {
-                    return Err(failure.error);
-                }
                 let now = turn.deps.clock.now();
                 if let Some(open) = turn.open.take() {
                     turn.emit(json!({"type":"message_end","id":open.mid})).await?;
@@ -285,8 +326,12 @@ impl AsyncTurn<'_, '_> {
             TurnTerminalReason::ProviderError => "error",
             TurnTerminalReason::Detached => "detached",
         }})).await?;
+        let mut rows = std::mem::take(&mut rounds.turn.rows);
+        if signal.is_some() {
+            rows.insert(0, user.row(&rounds.turn.config.thread_id, &rounds.turn.config.resource_id));
+        }
         Ok(TurnCompletion {
-            rows: std::mem::take(&mut rounds.turn.rows),
+            rows,
             terminal,
         })
     }
@@ -317,6 +362,7 @@ impl AsyncTurn<'_, '_> {
             *chat = messages;
         }
         match reply {
+            Err(error) if self.provider_cancelled(&error) => Ok(RoundControl::Break(ControllerEnd::Finish("aborted"))),
             Err(error) => Err(ControllerRoundError::Persist(StepFailure::provider(error))),
             Ok(AsyncChatReply::Status { status, url, headers, body }) => {
                 self.provider_error(status, &url, request, &headers, &body).await.map_err(ControllerRoundError::Direct)?;
@@ -333,6 +379,7 @@ impl AsyncTurn<'_, '_> {
                 while let Some(item) = chunks.next().await {
                     let chunk = match item.and_then(reject_refused_completion) {
                         Ok(chunk) => chunk,
+                        Err(error) if self.provider_cancelled(&error) => break,
                         Err(error) => {
                             return Err(ControllerRoundError::Persist(StepFailure::provider(error)));
                         }
@@ -403,15 +450,14 @@ impl AsyncTurn<'_, '_> {
                 }
                 if self.cancelled() {
                     let now = self.deps.clock.now();
-                    if message.is_some() {
+                    if let Some(partial) = message {
                         if let Some(id) = self.live.take() {
                             self.emit(json!({"type":"message_end","id":id})).await.map_err(ControllerRoundError::Direct)?;
                         }
                         let mut parts = self.open.take().map(|open| open.parts).unwrap_or_default();
                         if !response.is_empty() { parts.push(text_part(&response, &now)); }
                         if !parts.is_empty() {
-                            let partial = self.deps.ids.next_id();
-                            let row = stored_assistant(&partial,&self.config.thread_id,&self.config.resource_id,&now,parts,(!response.is_empty()).then_some(response.as_str()),None);
+                            let row = stored_assistant(&partial,&self.config.thread_id,&self.config.resource_id,&now,parts,(!response.is_empty()).then_some(response.as_str()),Some(assistant_metadata(&self.config.model,&self.config.provider)));
                             self.rows.push(row);
                         }
                     }
@@ -505,26 +551,29 @@ impl AsyncTurn<'_, '_> {
                     let denied = self.permitted_tools.as_ref().is_some_and(|allowed| !allowed.contains(&call.name));
                     self.emit(json!({"type":"tool_start","threadId":self.config.thread_id,"toolCallId":call.id,"toolName":call.name,"args":args})).await.map_err(ControllerRoundError::Direct)?;
                     let decision = if denied {
-                        Some(ApprovalDecision::Denied { reason: "tool is not permitted for this role".to_owned() })
+                        Ok(ApprovalDecision::Denied { reason: "tool is not permitted for this role".to_owned() })
                     } else if self.config.yolo {
-                        Some(ApprovalDecision::Approved)
+                        Ok(ApprovalDecision::Approved)
                     } else {
                         self.deps.approval.arm(&call.id,&call.name,&args).await.map_err(|error| ControllerRoundError::Persist(StepFailure::approval(error)))?;
                         self.emit(json!({"type":"tool_approval_required","threadId":self.config.thread_id,"toolCallId":call.id,"toolName":call.name,"args":args})).await.map_err(ControllerRoundError::Direct)?;
-                        let decision = self.deps.approval.decide(&call.id,&call.name,&args).await.map_err(|error| ControllerRoundError::Persist(StepFailure::approval(error)))?;
-                        if self.cancelled() { return Err(ControllerRoundError::Persist(StepFailure::cancelled(FactoryError::new("controller turn cancelled")))); }
-                        Some(decision)
+                        self.deps.approval.decide(&call.id,&call.name,&args).await
                     };
-                    let (result, is_denied) = match decision {
-                        Some(ApprovalDecision::Denied { reason }) => (Value::String(reason), true),
-                        Some(ApprovalDecision::Detached) => {
-                            if self.cancelled() {
-                                return Err(ControllerRoundError::Persist(StepFailure::cancelled(FactoryError::new("controller turn cancelled"))));
-                            }
-                            return Ok(RoundControl::Break(ControllerEnd::Detached));
+                    if self.cancelled() {
+                        let mut parts = self.open.take().map(|open| open.parts).unwrap_or_default();
+                        parts.append(&mut stored);
+                        if !parts.is_empty() {
+                            self.rows.push(stored_assistant(&mid,&self.config.thread_id,&self.config.resource_id,&now,parts,(!response.is_empty()).then_some(response.as_str()),Some(assistant_metadata(&self.config.model,&self.config.provider))));
                         }
-                        Some(ApprovalDecision::Approved) => {
-                            if self.cancelled() { return Err(ControllerRoundError::Persist(StepFailure::cancelled(FactoryError::new("controller turn cancelled")))); }
+                        if let Some(id) = self.live.take() {
+                            self.emit(json!({"type":"message_end","id":id})).await.map_err(ControllerRoundError::Direct)?;
+                        }
+                        return Ok(RoundControl::Break(ControllerEnd::Finish("aborted")));
+                    }
+                    let (result, is_denied) = match decision.map_err(|error| ControllerRoundError::Persist(StepFailure::approval(error)))? {
+                        ApprovalDecision::Denied { reason } => (Value::String(reason), true),
+                        ApprovalDecision::Detached => return Ok(RoundControl::Break(ControllerEnd::Detached)),
+                        ApprovalDecision::Approved => {
                             let result = match self.deps.tools.run(&call.name,&args).await {
                                 Ok(result) => result,
                                 Err(error) => {
@@ -538,7 +587,6 @@ impl AsyncTurn<'_, '_> {
                             };
                             (result, false)
                         }
-                        None => return Err(ControllerRoundError::Direct(FactoryError::new("missing tool decision"))),
                     };
                     let part = if is_denied {
                         denied_call_part(&call.id,&call.name,&args,result.as_str().unwrap_or("tool denied"))
@@ -595,6 +643,10 @@ impl AsyncTurn<'_, '_> {
             }
         }
     }
+    fn provider_cancelled(&self, error: &FactoryError) -> bool {
+        self.cancelled() && matches!(error.0.as_str(), "chat stream cancelled" | "transport: request cancelled")
+    }
+
     fn cancelled(&self) -> bool {
         self.deps.cancel.load(Ordering::Relaxed)
     }

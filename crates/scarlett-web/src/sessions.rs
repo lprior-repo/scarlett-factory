@@ -3,6 +3,7 @@ use std::collections::HashSet;
 mod approvals;
 mod composer;
 mod model_picker;
+mod thread_actions;
 mod title;
 #[cfg(test)]
 mod transcript_tests;
@@ -96,6 +97,8 @@ struct Message {
 struct Content {
     #[serde(default)]
     parts: Vec<Part>,
+    #[serde(default)]
+    metadata: Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -453,8 +456,9 @@ fn row_route(project_id: &str, row: &SessionRow) -> Option<Route> {
     }
 }
 
-fn role_label(role: &str) -> &str {
-    match role {
+fn role_label(message: &Message) -> &str {
+    match message.role.as_str() {
+        "signal" if message.content.metadata["signal"]["type"] == "user" => "You",
         "user" => "You",
         "assistant" => "Assistant",
         "system" => "System",
@@ -557,7 +561,7 @@ fn message_element(message: &Message) -> Option<Element> {
     (!parts.is_empty()).then(|| {
         rsx! {
             article { key: "{message.id}", class: "message message-{message.role}",
-                header { span { class: "message-role", "{role_label(&message.role)}" } }
+                header { span { class: "message-role", "{role_label(message)}" } }
                 {parts.into_iter()}
             }
         }
@@ -616,7 +620,7 @@ fn show_turn_failure(failure: Option<&approvals::TurnFailure>, feed: Option<&Fee
     }
 }
 
-fn transcript_body(feed: &Feed, on_older: EventHandler<()>) -> Element {
+fn transcript_body(feed: &Feed, on_older: EventHandler<()>, has_live_message: bool) -> Element {
     let messages: Vec<Element> = feed.messages.iter().filter_map(message_element).collect();
     let label = if feed.pending_pages.is_some_and(|pages| pages > feed.pages) {
         "Loading older messages…"
@@ -624,7 +628,11 @@ fn transcript_body(feed: &Feed, on_older: EventHandler<()>) -> Element {
         "Load older messages"
     };
     if messages.is_empty() && feed.next_page.is_none() {
-        rsx! { p { class: "muted", "No messages in this thread yet." } }
+        rsx! {
+            if !has_live_message {
+                p { class: "muted", "No messages in this thread yet." }
+            }
+        }
     } else {
         rsx! {
             if feed.next_page.is_some() {
@@ -735,8 +743,13 @@ fn covers_loaded_history(snapshot: &MessagesResponse, loaded: &[Message]) -> boo
         .all(|message| fresh.contains(message.id.as_str()))
 }
 
+fn reconcile_live(live: &mut Vec<approvals::LiveMessage>, saved: &MessagesResponse) {
+    live.retain(|message| !message.settled && !saved.messages.iter().any(|row| row.id == message.id));
+}
+
 fn refresh_transcript(
     mut feed: Signal<Option<Result<Feed, String>>>,
+    mut live: Signal<Vec<approvals::LiveMessage>>,
     mut generation: Signal<u64>,
     session_id: String,
     thread_id: String,
@@ -781,7 +794,12 @@ fn refresh_transcript(
         };
         let mut state = feed.write();
         match result {
-            Ok(snapshot) => *state = Some(Ok(Feed::snapshot(snapshot, pages))),
+            Ok(snapshot) => {
+                if !live.peek().is_empty() {
+                    reconcile_live(&mut live.write(), &snapshot);
+                }
+                *state = Some(Ok(Feed::snapshot(snapshot, pages)));
+            }
             Err(error) => {
                 if !matches!(
                     &error,
@@ -856,6 +874,9 @@ pub(super) fn SessionPage(
     let generation = use_signal(|| 0_u64);
     let mut revision = use_signal(|| 0_u64);
     let mut turn_failure = use_signal(|| None::<approvals::TurnFailure>);
+    let live = use_signal(Vec::<approvals::LiveMessage>::new);
+    let running = use_signal(|| false);
+    let mut threads_revision = use_signal(|| 0_u64);
 
     use_effect(use_reactive!(|workspace_id, session_id_override, thread_id| {
         revision.read();
@@ -865,7 +886,7 @@ pub(super) fn SessionPage(
             &thread_id,
         )
         .to_owned();
-        refresh_transcript(feed, generation, session_id, thread_id, false);
+        refresh_transcript(feed, live, generation, session_id, thread_id, false);
     }));
 
     let session_id = transcript_session(
@@ -880,6 +901,7 @@ pub(super) fn SessionPage(
     let on_older = EventHandler::new(move |()| {
         refresh_transcript(
             feed,
+            live,
             generation,
             session_id.clone(),
             older_thread.clone(),
@@ -895,7 +917,7 @@ pub(super) fn SessionPage(
     let body = match &*state {
         None => rsx! { p { role: "status", "Loading transcript…" } },
         Some(Err(error)) => rsx! { ErrorNotice { message: error.clone() } },
-        Some(Ok(current)) => transcript_body(current, on_older),
+        Some(Ok(current)) => transcript_body(current, on_older, live.read().iter().any(|message| !message.text.is_empty())),
     };
     let share_url = match (
         workspace_id.as_deref(),
@@ -920,6 +942,14 @@ pub(super) fn SessionPage(
                 nav { class: "session-page-nav",
                     Link { to: Route::FactoryHome { project_id: project_id.clone() }, "Back to factory" }
                     ui::SessionSharingPopover { share_url: share_url.clone() }
+                    thread_actions::ThreadActions {
+                        project_id: project_id.clone(),
+                        session_id: controller.clone(),
+                        thread_id: thread_id.clone(),
+                        workspace_id: workspace_id.clone(),
+                        running: running(),
+                        revision: threads_revision(),
+                    }
                 }
             }
             title::SessionTitle { key: "{controller}", id: controller.clone() }
@@ -933,12 +963,32 @@ pub(super) fn SessionPage(
                 thread_id: thread_id.clone(),
                 on_end: move |()| revision += 1,
                 on_failure: move |failure| turn_failure.set(failure),
-                on_binding: move |()| models.restart(),
+                on_binding: move |()| {
+                    models.restart();
+                    threads_revision += 1;
+                },
+                live,
+                running,
             }
             if show_failure {
                 p { class: "error", role: "alert", "The assistant could not complete the turn." }
             }
             {body}
+            for message in live.read().iter().filter(|message| {
+                !message.text.is_empty() && !state.as_ref().is_some_and(|result| {
+                    result.as_ref().is_ok_and(|feed| feed.messages.iter().any(|row| row.id == message.id))
+                })
+            }) {
+                article {
+                    key: "live-{message.id}",
+                    class: "message message-assistant",
+                    "data-live-message": "true",
+                    header { class: "message-header",
+                        span { class: "message-role", "Assistant" }
+                    }
+                    div { class: "message-text", "{message.text}" }
+                }
+            }
             if matches!(&*state, Some(Ok(_))) {
                 composer::Composer {
                     key: "{share_url}",
@@ -946,6 +996,7 @@ pub(super) fn SessionPage(
                     thread_id,
                     active: model_picker::can_send(models),
                     on_sent: move |()| revision += 1,
+                    running: running(),
                 }
             }
         }
