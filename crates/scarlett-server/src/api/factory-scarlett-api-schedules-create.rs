@@ -10,7 +10,7 @@ use sqlx::PgPool;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-use super::super::factory_scarlett_api_workflows::{is_processor_workflow, workflow_is_registered};
+use super::super::factory_scarlett_api_workflows::workflow_is_registered;
 use super::{
     ScheduleRow, database_error, invalid_create_body as invalid, native_json, schedule_cron,
     schedule_cron_errors, schedule_response,
@@ -64,13 +64,6 @@ pub(super) async fn create(
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error": format!("Workflow \"{workflow_id}\" not found")}),
-            headers,
-        );
-    }
-    if !is_processor_workflow(workflow_id) {
-        return native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"Workflow has no native scheduled executor"}),
             headers,
         );
     }
