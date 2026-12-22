@@ -26,6 +26,10 @@ pub(super) fn is_registered(method: &Method, path: &str) -> bool {
         || (method == Method::POST && (path == "/web/verification/review"
             || path_matches("/web/user-sessions/:id/title", path)
             || path_matches("/api/agents/:agentId/network/approval", path)
+            || path_matches("/api/agents/:agentId/approve-tool-call", path)
+            || path_matches("/api/agents/:agentId/decline-tool-call", path)
+            || path_matches("/api/agents/:agentId/approve-tool-call-generate", path)
+            || path_matches("/api/agents/:agentId/decline-tool-call-generate", path)
             || path_matches("/api/agents/:agentId/stream/ui", path)))
         || registered_in(ROUTES, &[], false, method, path)
 }
@@ -277,7 +281,7 @@ pub(super) fn preflight(request_headers: &HeaderMap) -> Response {
     headers.insert(
         axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
         axum::http::HeaderValue::from_static(
-            "Content-Type,Authorization,A2A-Version,x-scarlett-client-type,x-scarlett-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+            "Content-Type,Authorization,A2A-Version,x-scarlett-client-type,x-scarlett-dev-playground,x-scarlett-thread,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
         ),
     );
     headers.insert(

@@ -21,6 +21,41 @@ mod source_overlay;
 pub use publication::PublishError;
 
 const MAP_ENV: &str = "SCARLETT_LOCAL_REPOSITORY_MAP";
+pub const BUILD_SKILL: &str = "factory-build";
+pub const REPOSITORY_OPTIONAL_SKILLS: [&str; 2] = ["factory-plan", "factory-triage"];
+
+pub async fn check_build_repository(
+    org: &str,
+    project: &str,
+    repository: Option<&str>,
+) -> Result<(), String> {
+    let org = org.to_owned();
+    let project = project.to_owned();
+    let repository = repository.map(str::to_owned);
+    tokio::task::spawn_blocking(move || {
+        for key in ["SCARLETT_SANDBOX_WORKTREE", "SCARLETT_SANDBOX_TEMP"] {
+            let path = std::env::var(key).map_err(|_| format!("Set {key} to a sandbox directory"))?;
+            if path.is_empty() || !Path::new(&path).is_dir() {
+                return Err(format!("Set {key} to an existing sandbox directory"));
+            }
+        }
+        let path = std::env::var_os(MAP_ENV)
+            .ok_or_else(|| format!("Set {MAP_ENV} to the trusted local repository map"))?;
+        let check = || {
+            let mapping = load_mapping(PathBuf::from(path), &org, &project, repository.as_deref())?;
+            validate_revision(&mapping.revision)?;
+            validate_mapping_source(&mapping)?;
+            if mapping.mirror_path.as_deref().is_some_and(|path| !path.is_dir()) {
+                return Err("trusted local repository mirror directory is unavailable".to_owned());
+            }
+            Ok(())
+        };
+        check().map_err(|error| format!("Check {MAP_ENV}: {error}"))
+    })
+    .await
+    .map_err(|error| format!("Repository setup check failed: {error}"))?
+    .map_err(|error| format!("Cannot start factory-build without repository setup. {error}."))
+}
 const GIT_ENV: &str = "SCARLETT_GIT";
 const GIT_CA_ENV: &str = "SCARLETT_GIT_CA_FILE";
 const RELEASE_AUTHORIZATIONS_ENV: &str = "SCARLETT_RELEASE_AUTHORIZATIONS";
@@ -257,7 +292,10 @@ impl Checkout {
         git.index = Some(scratch.path().join("index"));
         git.local(&["read-tree", base])?;
         git.local(&["apply", "--cached", "--whitespace=error", "--", input])?;
-        validate_staged_edits(&git.local(&["diff", "--cached", "--raw", "-z", base, "--"])?)?;
+        validate_staged_edits(
+            &git.local(&["diff", "--cached", "--raw", "--no-renames", "-z", base, "--"])?,
+            &self.roots.worktree,
+        )?;
         let tree = git.local(&["write-tree"])?;
         let combined;
         let artifact = if self.applied_tree.is_some() {
@@ -900,6 +938,7 @@ pub async fn provision(
     binding: &RunBinding,
     roots: &AllowedRoots,
     publication_lease: Option<PublicationLease>,
+    repository_optional: bool,
 ) -> Result<Option<Checkout>, String> {
     let scope = sqlx::query_as::<_, (String, String, Value)>(
         "SELECT b.org_id, b.factory_project_id, COALESCE(t.metadata, '{}'::jsonb) \
@@ -963,7 +1002,7 @@ pub async fn provision(
     }
 
     let Some(map_path) = std::env::var_os(MAP_ENV) else {
-        return if repository_id.is_some() {
+        return if repository_id.is_some() && !repository_optional {
             Err(format!(
                 "{MAP_ENV} must point to the trusted local repository map"
             ))
@@ -982,7 +1021,12 @@ pub async fn provision(
         .map_err(|error| format!("configured worktree root is unavailable: {error}"))?;
     let repository_id = repository_id.map(str::to_owned);
     tokio::task::spawn_blocking(move || {
-        let mapping = load_mapping(map_path, &org_id, &project_id, repository_id.as_deref())?;
+        let mapping = find_mapping(map_path, &org_id, &project_id, repository_id.as_deref())?;
+        let mapping = match mapping {
+            Some(mapping) => mapping,
+            None if repository_optional => return Ok(None),
+            None => return Err(missing_mapping()),
+        };
         let artifact_store = match mapping.publish_branch.as_ref() {
             Some(_) => {
                 let path = std::env::var_os("SCARLETT_ARTIFACT_STORE")
@@ -1005,11 +1049,10 @@ pub async fn provision(
             }
             None => None,
         };
-        provision_workspace(mapping, temp_root, artifact_store, publication_lease)
+        provision_workspace(mapping, temp_root, artifact_store, publication_lease).map(Some)
     })
     .await
     .map_err(|error| format!("repository checkout worker failed: {error}"))?
-    .map(Some)
 }
 
 fn load_mapping(
@@ -1018,6 +1061,19 @@ fn load_mapping(
     project_id: &str,
     repository_id: Option<&str>,
 ) -> Result<Mapping, String> {
+    find_mapping(map_path, org_id, project_id, repository_id)?.ok_or_else(missing_mapping)
+}
+
+fn missing_mapping() -> String {
+    "no trusted local repository mirror is mapped for this exact project scope".to_owned()
+}
+
+fn find_mapping(
+    map_path: PathBuf,
+    org_id: &str,
+    project_id: &str,
+    repository_id: Option<&str>,
+) -> Result<Option<Mapping>, String> {
     if !map_path.is_absolute() {
         return Err(format!("{MAP_ENV} must be an absolute path"));
     }
@@ -1030,9 +1086,7 @@ fn load_mapping(
             && mapping.factory_project_id == project_id
             && mapping.project_repository_id.as_deref() == repository_id
     });
-    let mapping = matching.next().ok_or_else(|| {
-        "no trusted local repository mirror is mapped for this exact project scope".to_owned()
-    })?;
+    let mapping = matching.next();
     if matching.next().is_some() {
         return Err("repository map contains duplicate entries for this exact scope".to_owned());
     }
@@ -1289,27 +1343,32 @@ fn make_git_auth(remote_url: &str, secret: String) -> GitAuth {
     }
 }
 
-fn validate_staged_edits(raw: &str) -> Result<(), String> {
+fn validate_staged_edits(raw: &str, root: &Path) -> Result<(), String> {
     let mut fields = raw.split('\0');
     let mut changes = 0;
     while let Some(record) = fields.next().filter(|record| !record.is_empty()) {
         let columns: Vec<_> = record.split_whitespace().collect();
         if columns.len() != 5 || !columns[0].starts_with(':') {
-            return Err("patch staged an unsupported Git change".to_owned());
+            return Err("patch staged an unreadable change".to_owned());
         }
         let old_mode = columns[0].trim_start_matches(':');
         let new_mode = columns[1];
-        if columns[4] != "M"
-            || old_mode != new_mode
-            || !matches!(old_mode, "100644" | "100755")
-            || fields.next().is_none_or(str::is_empty)
-        {
-            return Err("patch may modify tracked regular files only".to_owned());
+        let Some(path) = fields.next().filter(|path| !path.is_empty()) else {
+            return Err("patch staged a change without a path".to_owned());
+        };
+        let regular = matches!(new_mode, "100644" | "100755");
+        let edited = columns[4] == "M" && old_mode == new_mode;
+        let added = columns[4] == "A" && old_mode == "000000";
+        if !regular || !(edited || added) {
+            return Err("patch may only edit tracked regular files or add new ones".to_owned());
+        }
+        if added && fs::symlink_metadata(root.join(path)).is_ok() {
+            return Err("patch adds a file that already exists".to_owned());
         }
         changes += 1;
     }
     if changes == 0 {
-        return Err("patch did not modify tracked files".to_owned());
+        return Err("patch did not modify or add files".to_owned());
     }
     Ok(())
 }
@@ -1680,12 +1739,23 @@ mod tests {
     }
 
     #[test]
-    fn patch_can_only_stage_tracked_regular_file_edits() {
-        assert!(validate_staged_edits(":100644 100644 aaaaaaa bbbbbbb M\0src/lib.rs\0").is_ok());
-        assert!(validate_staged_edits(":000000 100644 0000000 bbbbbbb A\0new.rs\0").is_err());
-        assert!(validate_staged_edits(":100644 000000 aaaaaaa 0000000 D\0gone.rs\0").is_err());
-        assert!(validate_staged_edits(":100644 120000 aaaaaaa bbbbbbb M\0link\0").is_err());
-        assert!(validate_staged_edits(":100644 100755 aaaaaaa bbbbbbb M\0mode.rs\0").is_err());
+    fn patch_can_only_stage_tracked_regular_file_edits_and_additions() -> Result<(), Box<dyn Error>> {
+        let dir = tempfile::tempdir()?;
+        fs::create_dir(dir.path().join("src"))?;
+        fs::write(dir.path().join("src/lib.rs"), "old")?;
+        let validate = |raw| validate_staged_edits(raw, dir.path());
+        assert!(validate(":100644 100644 aaaaaaa bbbbbbb M\0src/lib.rs\0").is_ok());
+        assert!(validate(":000000 100644 0000000 bbbbbbb A\0new.rs\0").is_ok());
+        assert!(validate(":000000 100644 0000000 bbbbbbb A\0src/new.rs\0").is_ok());
+        assert!(validate(":100644 000000 aaaaaaa 0000000 D\0gone.rs\0").is_err());
+        assert!(validate(":100644 120000 aaaaaaa bbbbbbb M\0link\0").is_err());
+        assert!(validate(":100644 100755 aaaaaaa bbbbbbb M\0mode.rs\0").is_err());
+        assert!(validate(":000000 100755 0000000 bbbbbbb A\0executable.rs\0").is_ok());
+        assert!(validate(":000000 100644 0000000000 bbbbbbbbbb A\0large.rs\0").is_ok());
+        assert!(validate(":000000 160000 0000000 bbbbbbb A\0module\0").is_err());
+        assert!(validate(":000000 100644 0000000 bbbbbbb A\0src/lib.rs\0").is_err());
+        assert!(validate(":000000 120000 0000000 bbbbbbb A\0link\0").is_err());
+        Ok(())
     }
 
     #[test]
@@ -1707,6 +1777,130 @@ mod tests {
         }
         fs::write(&path, json!([entry, entry]).to_string())?;
         assert!(select("local", "a", Some("link")).is_err());
+        Ok(())
+    }
+
+    fn new_file_checkout(temp: &tempfile::TempDir) -> Result<Checkout, Box<dyn Error>> {
+        let seed = temp.path().join("seed");
+        let mirror = temp.path().join("trusted.git");
+        let workspaces = temp.path().join("private-temp");
+        fs::create_dir(&workspaces)?;
+        let git = Git::new(temp.path(), temp.path())?;
+        let run = |args: &[&str]| git.local(args);
+        let path = seed.to_str().ok_or("utf8 path")?;
+        run(&["init", "-q", path])?;
+        run(&["-C", path, "config", "user.name", "Fixture"])?;
+        run(&[
+            "-C",
+            path,
+            "config",
+            "user.email",
+            "fixture@example.invalid",
+        ])?;
+        fs::write(seed.join("value.txt"), "pinned\n")?;
+        fs::write(seed.join("parent.txt"), "parent\n")?;
+        fs::create_dir(seed.join("src"))?;
+        fs::write(seed.join("src/lib.rs"), "old\n")?;
+        fs::write(seed.join("caf\u{e9}.txt"), "old\n")?;
+        std::os::unix::fs::symlink("outside", seed.join("link"))?;
+        run(&["-C", path, "add", "value.txt", "parent.txt", "src/lib.rs", "caf\u{e9}.txt", "link"])?;
+        run(&["-C", path, "commit", "-qm", "fixture"])?;
+        let revision = run(&["-C", path, "rev-parse", "HEAD"])?;
+        run(&[
+            "clone",
+            "--bare",
+            "--no-local",
+            path,
+            mirror.to_str().ok_or("utf8 path")?,
+        ])?;
+        let mapping = Mapping {
+            org_id: "org".into(),
+            factory_project_id: "project".into(),
+            project_repository_id: Some("link".into()),
+            mirror_path: Some(mirror),
+            remote_url: None,
+            token_env: None,
+            publish_branch: None,
+            revision: revision.trim().to_owned(),
+        };
+        let artifact_root = temp.path().join("artifacts");
+        Ok(provision_workspace(
+            mapping,
+            workspaces,
+            Some(ArtifactStore::open(&artifact_root)?),
+            None,
+        )?)
+    }
+
+    #[test]
+    fn patch_adds_new_files_and_rejects_unsafe_changes_without_writes(
+    ) -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let mut checkout = new_file_checkout(&temp)?;
+        let root = checkout.roots.worktree.clone();
+        let mut invalid = vec![
+            "diff --git a/value.txt b/value.txt\nnew file mode 100644\n--- /dev/null\n+++ b/value.txt\n@@ -0,0 +1 @@\n+replacement\n".to_owned(),
+            "--- /dev/null\n+++ b/../escape.txt\n@@ -0,0 +1 @@\n+escape\n".to_owned(),
+            "--- /dev/null\n+++ b/link/escape.txt\n@@ -0,0 +1 @@\n+escape\n".to_owned(),
+            "--- /dev/null\n+++ b/parent.txt/escape.txt\n@@ -0,0 +1 @@\n+escape\n".to_owned(),
+            "--- /dev/null\n+++ b/src/lib.rs\n@@ -0,0 +1 @@\n+replacement\n".to_owned(),
+            "diff --git a/symlink.txt b/symlink.txt\nnew file mode 120000\n--- /dev/null\n+++ b/symlink.txt\n@@ -0,0 +1 @@\n+target\n".to_owned(),
+            "diff --git a/value.txt b/value.txt\ndeleted file mode 100644\n--- a/value.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-pinned\n".to_owned(),
+            "diff --git a/link b/link\nold mode 120000\nnew mode 100644\n--- a/link\n+++ b/link\n@@ -1 +1 @@\n-target\n+replacement\n".to_owned(),
+            "diff --git a/value.txt b/value.txt\nold mode 100644\nnew mode 100755\n--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-pinned\n+replacement\n".to_owned(),
+            "diff --git a/old.txt b/new.txt\nsimilarity index 100%\nrename from old.txt\nrename to new.txt\n".to_owned(),
+            "--- /dev/null\n+++ b/binary.bin\nGIT binary patch\nliteral 1\n".to_owned(),
+        ];
+        for path in [".git/escape.txt", ".GIT/escape.txt", "nested/.gIt/escape.txt"] {
+            invalid.push(format!(
+                "--- /dev/null\n+++ b/{path}\n@@ -0,0 +1 @@\n+escape\n"
+            ));
+        }
+        invalid.push("x".repeat(2 * 1024 * 1024 + 1));
+        for patch in invalid {
+            assert!(checkout.apply_patch(&patch).is_err(), "{patch}");
+            let git = Git::new(temp.path(), &root)?;
+            assert!(
+                git.local(&["status", "--porcelain", "--untracked-files=all"])?
+                    .is_empty(),
+                "{patch}"
+            );
+            assert_eq!(fs::read_to_string(root.join("value.txt"))?, "pinned\n");
+        }
+        for patch in ["", "bad\0patch"] {
+            assert!(checkout.apply_patch(patch).is_err());
+            let git = Git::new(temp.path(), &root)?;
+            assert!(git.local(&["status", "--porcelain", "--untracked-files=all"])?.is_empty());
+            assert_eq!(fs::read_to_string(root.join("value.txt"))?, "pinned\n");
+        }
+        let new_file = "diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+new\n";
+        let tree = checkout.apply_patch(new_file)?;
+        assert_eq!(fs::read_to_string(root.join("new.txt"))?, "new\n");
+        let git = Git::new(temp.path(), &root)?;
+        assert_eq!(git.local(&["show", &format!("{tree}:new.txt")])?, "new");
+        assert_eq!(git.local(&["show", &format!("{tree}:src/lib.rs")])?, "old");
+        let duplicate_target = "diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+replacement\n";
+        assert!(checkout.apply_patch(duplicate_target).is_err());
+        assert_eq!(fs::read_to_string(root.join("new.txt"))?, "new\n");
+        assert_eq!(git.local(&["diff", "--cached", "--name-only"])?, "new.txt");
+        let combined = "diff --git a/value.txt b/value.txt\n--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-pinned\n+edited\ndiff --git a/nested/deeper/added.txt b/nested/deeper/added.txt\nnew file mode 100644\n--- /dev/null\n+++ b/nested/deeper/added.txt\n@@ -0,0 +1 @@\n+nested\n";
+        let combined_tree = checkout.apply_patch(combined)?;
+        assert_ne!(tree, combined_tree);
+        assert_eq!(fs::read_to_string(root.join("value.txt"))?, "edited\n");
+        assert_eq!(
+            fs::read_to_string(root.join("nested/deeper/added.txt"))?,
+            "nested\n"
+        );
+        assert_eq!(
+            git.local(&["show", &format!("{combined_tree}:nested/deeper/added.txt")])?,
+            "nested"
+        );
+        let quoted_addition = "--- /dev/null\n+++ \"b/caf\\303\\251.txt\"\n@@ -0,0 +1 @@\n+replacement\n";
+        assert!(checkout.apply_patch(quoted_addition).is_err());
+        assert_eq!(fs::read_to_string(root.join("caf\u{e9}.txt"))?, "old\n");
+        let quoted_edit = "--- \"a/caf\\303\\251.txt\"\n+++ \"b/caf\\303\\251.txt\"\n@@ -1 +1 @@\n-old\n+new\n";
+        checkout.apply_patch(quoted_edit)?;
+        assert_eq!(fs::read_to_string(root.join("caf\u{e9}.txt"))?, "new\n");
         Ok(())
     }
 
@@ -1769,11 +1963,8 @@ mod tests {
             fs::read_to_string(checkout.roots.worktree.join("value.txt"))?,
             "pinned\n"
         );
-        let rejected_patch = "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 100644\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+throwaway\n";
-        assert_eq!(
-            checkout.apply_patch(rejected_patch),
-            Err("patch may modify tracked regular files only".into())
-        );
+        let rejected_patch = "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 120000\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+throwaway\n";
+        assert!(checkout.apply_patch(rejected_patch).is_err());
         assert!(!checkout.roots.worktree.join("throwaway.txt").exists());
         let git = Git::new(temp.path(), &checkout.roots.worktree)?;
         assert!(

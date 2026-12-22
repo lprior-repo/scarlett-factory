@@ -127,6 +127,7 @@ const UNION_ISSUE: &str = "Invalid input";
 pub(super) static METRIC_ADMISSION: &Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
 pub(super) static FEEDBACK_ADMISSION: &Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
 
+#[derive(Debug)]
 pub(super) enum Bind {
     Text(String),
     TextArray(Vec<String>),

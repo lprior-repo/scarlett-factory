@@ -204,13 +204,29 @@ async fn check_lineage_guards(fixture: &Fixture, anchor_id: &str, thread: &str) 
     )
     .bind(&child_id)
     .bind(thread)
-    .bind(OWNER)
     .bind(child.to_string())
+    .bind(OWNER)
     .execute(&fixture.pool)
     .await?;
 
+    let raw_child: String = sqlx::query_scalar("SELECT content FROM public.scarlett_messages WHERE id=$1")
+        .bind(&child_id)
+        .fetch_one(&fixture.pool)
+        .await?;
+    let decoded_child: Value = serde_json::from_str(&raw_child)?;
+    assert_eq!(decoded_child["metadata"]["scarlett"]["response"]["parentResponseId"], anchor_id);
+    let (child_is_anchor, child_parent): (bool, Option<String>) = sqlx::query_as(
+        "SELECT public.scarlett_responses_is_anchor(id, role, content), public.scarlett_responses_parent(content) FROM public.scarlett_messages WHERE id=$1",
+    )
+    .bind(&child_id)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert!(child_is_anchor);
+    assert_eq!(child_parent.as_deref(), Some(anchor_id));
+
     let response_path = format!("{RESPONSES}/{anchor_id}");
-    assert_eq!(fixture.send(Method::DELETE, &response_path, Some(OWNER), None).await?.0, StatusCode::CONFLICT);
+    let (status, error) = fixture.send(Method::DELETE, &response_path, Some(OWNER), None).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
     assert!(mastra_pg::memory_message_write::delete_messages(&fixture.pool, &[anchor_id], None).await.is_err());
     assert!(mastra_pg::thread_transfer::update_thread_resource_id(&fixture.pool, thread, "other-owner").await.is_err());
     assert!(sqlx::query(r#"UPDATE public.scarlett_threads SET "resourceId"='other-owner' WHERE id=$1"#)

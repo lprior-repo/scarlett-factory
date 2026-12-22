@@ -109,7 +109,7 @@ pub(in crate::units) use turn::{
     FleetAdmission, FleetAdmissionFailure, FleetKickoff, FleetPreflightError,
     FleetPrepareError, TurnStartError,
 };
-pub(super) use turn::{TurnDisposition, TurnMeter, TurnRuntime, submit_message};
+pub(super) use turn::{TurnDisposition, TurnMeter, TurnRuntime, completion_token_usage, submit_message};
 
 use std::sync::Arc;
 
@@ -281,6 +281,18 @@ fn static_body(path: &str) -> Option<Value> {
         "/api/agent-controller/code/models" => Some(json!({"models":[]})),
         _ => None,
     }
+}
+
+const THREAD_HEADER: &str = "x-scarlett-thread";
+
+fn thread_header_mismatch(headers: &HeaderMap, active: Option<&str>) -> bool {
+    headers.get(THREAD_HEADER).is_some_and(|expected| {
+        active.is_none_or(|thread| expected.as_bytes() != thread.as_bytes())
+    })
+}
+
+fn thread_conflict(headers: &HeaderMap) -> Response {
+    native_json(StatusCode::CONFLICT, json!({"error":"This thread is no longer active for this session."}), headers)
 }
 
 async fn active_runs_body(
@@ -703,24 +715,16 @@ pub(super) async fn handle(
         && matches!(*action, "steer" | "follow-up")
     {
         let (parts, body) = request.into_parts();
-        let raw_body = to_bytes(body, steer::BODY_LIMIT)
-            .await
-            .ok()
-            .map(|bytes| bytes.to_vec());
-        let live_resource = registry.resource_for(session).await;
-        let live_thread = registry.thread_for(session).await;
-        let integrations = storage.integrations;
+        let raw_body = to_bytes(body, steer::BODY_LIMIT).await.ok();
         return steer::handle(
-            &storage.pool,
-            integrations,
+            &storage,
+            &registry,
+            parts.extensions.get::<Arc<turn::TurnRuntime>>().map(Arc::as_ref),
             steer::SteerRequest {
                 controller_id: controller,
                 session_id: session,
                 follow_up: *action == "follow-up",
-                live_resource: live_resource.as_deref(),
-                live_thread: live_thread.as_deref(),
-                storage_instance: super::factory_scarlett_api_agent_subscribe::storage_instance_id(&storage),
-                raw_body,
+                raw_body: raw_body.as_deref(),
                 headers: &parts.headers,
             },
         )
@@ -802,6 +806,7 @@ pub(super) async fn handle(
             session,
             thread,
             &parts.headers,
+            (&live_runs, parts.extensions.get::<Arc<turn::TurnRuntime>>().map(Arc::as_ref)),
         )
         .await;
     }
@@ -1326,6 +1331,7 @@ pub(crate) mod test_support {
         .expect("synthetic key");
         let readiness = crate::units::IntegrationReadiness::new(pool.clone(), sandbox_key.clone());
         ProjectReads {
+            split_window: crate::units::SplitWindow::default(),
             pool,
             fleet_config: None,
             integrations: &[],

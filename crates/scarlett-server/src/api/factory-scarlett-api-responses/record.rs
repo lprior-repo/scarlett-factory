@@ -10,6 +10,8 @@ pub(super) const MAX_ANCHOR_BYTES: i64 = 16 * 1_048_576;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Metadata {
     pub agent_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_version: Option<String>,
     model: String,
     created_at: i64,
     completed_at: Option<i64>,
@@ -38,6 +40,16 @@ enum Status {
     Incomplete,
 }
 
+impl Status {
+    fn from_wire(value: &Value) -> Option<Self> {
+        match value.as_str()? {
+            "completed" => Some(Self::Completed),
+            "incomplete" => Some(Self::Incomplete),
+            _ => None,
+        }
+    }
+}
+
 pub(super) struct Record {
     pub id: String,
     pub thread: Option<String>,
@@ -51,28 +63,41 @@ impl Record {
         input: &Create<'_>,
         agent_id: &str,
         model: &str,
+        agent_version: &str,
         created_at: i64,
         response: &Value,
         parent: Option<&scarlett_runtime::pg::responses_lineage::StoredResponse>,
     ) -> Option<Self> {
         let status = response_status(response)?;
         let (text, refusal) = provider_text(response)?;
+        let message_status = response
+            .get("output")
+            .and_then(Value::as_array)
+            .and_then(|items| {
+                items
+                    .iter()
+                    .filter(|item| item["type"] != "reasoning")
+                    .next()
+            })
+            .and_then(|message| Status::from_wire(&message["status"]))
+            .unwrap_or(status);
+        let created_at = response["created_at"].as_i64().unwrap_or(created_at);
         let id = message_id();
-        let completed_at = if status == Status::Completed {
-            Some(chrono::Utc::now().timestamp().max(created_at))
-        } else {
-            None
-        };
+        let completed_at = response["completed_at"].as_i64().or_else(|| {
+            (status == Status::Completed)
+                .then(|| chrono::Utc::now().timestamp().max(created_at))
+        });
         let incomplete_details = incomplete_details(response);
         let metadata = Metadata {
             agent_id: agent_id.to_owned(),
-            model: format!("openai/{model}"),
+            agent_version: Some(agent_version.to_owned()),
+            model: response_model(response, model),
             created_at,
             completed_at,
             status,
             incomplete_details,
             refusal,
-            usage: usage(response),
+            usage: usage(&response["usage"]),
             instructions: input.instructions.map(str::to_owned),
             text: input.text.clone(),
             provider_options: response["id"]
@@ -82,7 +107,7 @@ impl Record {
             tools: [],
             store: input.store,
             message_ids: [id.clone()],
-            output_items: [output_item(&id, status, &text, refusal)],
+            output_items: [output_item(&id, message_status, &text, refusal)],
         };
         let thread = parent
             .map(|parent| parent.conversation_id.clone())
@@ -111,10 +136,12 @@ impl Record {
             return None;
         }
         let text = take_text(content)?;
+        let message_status = Status::from_wire(&metadata.output_items[0]["status"])
+            .unwrap_or(metadata.status);
         if metadata.output_items
             != [output_item(
                 &row.response_id,
-                metadata.status,
+                message_status,
                 &text,
                 metadata.refusal,
             )]
@@ -172,6 +199,18 @@ pub(super) fn take_text(mut content: Value) -> Option<String> {
 
 fn is_false(value: &bool) -> bool {
     !value
+}
+
+fn response_model(response: &Value, requested: &str) -> String {
+    let model = match response["model"].as_str() {
+        Some(model) if !model.is_empty() => model,
+        _ => requested,
+    };
+    if model.starts_with("openai/") {
+        model.to_owned()
+    } else {
+        format!("openai/{model}")
+    }
 }
 
 fn incomplete_details(response: &Value) -> Option<Value> {
@@ -245,7 +284,7 @@ mod tests {
                 "type":"refusal","refusal":"I cannot help with that request."
             }]}]
         });
-        let record = super::Record::new(&input, "agent_test", "test", 10, &response, None)
+        let record = super::Record::new(&input, "agent_test", "test", "test-version", 10, &response, None)
             .expect("a terminal refusal is a usable response");
 
         let public = record.public();
@@ -286,7 +325,7 @@ mod tests {
                 "content":[{"type":"output_text","text":"partial answer"}]
             }]
         });
-        let record = super::Record::new(&input, "agent_test", "test", 10, &response, None)
+        let record = super::Record::new(&input, "agent_test", "test", "test-version", 10, &response, None)
             .expect("incomplete response with text is recordable");
 
         let public = record.public();
@@ -359,20 +398,26 @@ fn provider_text(response: &Value) -> Option<(String, bool)> {
     (!text.is_empty()).then_some((text, false))
 }
 
-fn usage(response: &Value) -> Value {
-    let usage = &response["usage"];
-    let Some(input) = usage["input_tokens"].as_u64() else {
+fn usage(wire: &Value) -> Value {
+    let (Some(input), Some(output), Some(total)) = (
+        wire["input_tokens"].as_u64(),
+        wire["output_tokens"].as_u64(),
+        wire["total_tokens"].as_u64(),
+    ) else {
         return Value::Null;
     };
-    let Some(output) = usage["output_tokens"].as_u64() else {
-        return Value::Null;
-    };
-    let total = usage["total_tokens"]
-        .as_u64()
-        .or_else(|| input.checked_add(output));
-    match total {
-        Some(total) => json!({"input_tokens":input,"output_tokens":output,"total_tokens":total,
-            "input_tokens_details":{"cached_tokens":0},"output_tokens_details":{"reasoning_tokens":0}}),
-        None => Value::Null,
+    let mut usage = json!({"input_tokens":input,"output_tokens":output,"total_tokens":total});
+    if let Some(cached) = wire
+        .pointer("/input_tokens_details/cached_tokens")
+        .and_then(Value::as_u64)
+    {
+        usage["input_tokens_details"] = json!({"cached_tokens":cached});
     }
+    if let Some(reasoning) = wire
+        .pointer("/output_tokens_details/reasoning_tokens")
+        .and_then(Value::as_u64)
+    {
+        usage["output_tokens_details"] = json!({"reasoning_tokens":reasoning});
+    }
+    usage
 }

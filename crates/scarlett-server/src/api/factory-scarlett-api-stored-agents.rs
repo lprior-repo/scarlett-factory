@@ -470,7 +470,11 @@ pub(super) async fn editor_agent(
     }
     Ok(resolve(pool, id, status, version_id)
         .await?
-        .filter(|agent| owned(agent) && agent["status"] == "published"))
+        .filter(|agent| {
+            owned(agent)
+                && (agent["status"] == "published"
+                    || (agent["status"] == "draft" && (status == "draft" || version_id.is_some())))
+        }))
 }
 
 pub(super) fn mark_editor_capabilities(agent: &mut Value) {

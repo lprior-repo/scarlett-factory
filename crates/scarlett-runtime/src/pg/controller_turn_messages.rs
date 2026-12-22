@@ -64,6 +64,19 @@ pub(crate) async fn save_turn_messages_with_updates(
     if messages.is_empty() {
         return Ok(());
     }
+    let (tx, inserted_ids) = stage_turn_messages(pool, scope, messages, fence, updateable_ids).await?;
+    tx.commit().await?;
+    updateable_ids.extend(inserted_ids);
+    Ok(())
+}
+
+pub(crate) async fn stage_turn_messages(
+    pool: &PgPool,
+    scope: TurnScope<'_>,
+    messages: &[NewMessage<'_>],
+    fence: Option<RunWriteFence<'_>>,
+    updateable_ids: &HashSet<String>,
+) -> Result<(Transaction<'static, Postgres>, Vec<String>), TurnStoreError> {
     check_scopes(scope, messages)?;
     let ordered = unique_messages(messages)?;
     let mut tx = pool.begin().await?;
@@ -82,9 +95,7 @@ pub(crate) async fn save_turn_messages_with_updates(
         }
     }
     bump_threads(&mut tx, &[scope.thread_id.to_owned()]).await?;
-    tx.commit().await?;
-    updateable_ids.extend(inserted_ids);
-    Ok(())
+    Ok((tx, inserted_ids))
 }
 
 pub async fn load_turn_messages(

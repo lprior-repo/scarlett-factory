@@ -1,4 +1,3 @@
-const SCHEMA: &str = r#"
 CREATE OR REPLACE FUNCTION public.scarlett_responses_is_anchor(
     message_id text, message_role text, message_content text
 ) RETURNS boolean
@@ -38,6 +37,11 @@ RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE parent_id text;
 BEGIN
+    IF TG_OP IN ('INSERT', 'UPDATE') THEN
+        PERFORM 1 FROM public.scarlett_threads WHERE id = NEW.thread_id FOR UPDATE;
+    ELSIF TG_OP = 'DELETE' THEN
+        PERFORM 1 FROM public.scarlett_threads WHERE id = OLD.thread_id FOR UPDATE;
+    END IF;
     IF TG_OP = 'UPDATE' THEN
         IF public.scarlett_responses_is_anchor(OLD.id, OLD.role, OLD.content)
             OR public.scarlett_responses_is_anchor(NEW.id, NEW.role, NEW.content)
@@ -105,6 +109,18 @@ CREATE OR REPLACE FUNCTION public.scarlett_responses_thread_guard()
 RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+    IF TG_OP = 'DELETE' THEN
+        PERFORM 1 FROM public.scarlett_threads WHERE id = OLD.id FOR UPDATE;
+        IF EXISTS (
+            SELECT 1 FROM public.scarlett_messages anchor
+            WHERE anchor.thread_id = OLD.id
+                AND public.scarlett_responses_is_anchor(anchor.id, anchor.role, anchor.content)
+        ) THEN
+            RAISE EXCEPTION 'Threads containing stored Responses anchors cannot be deleted'
+                USING ERRCODE = 'P0001', CONSTRAINT = 'scarlett_responses_thread_referenced';
+        END IF;
+        RETURN OLD;
+    END IF;
     IF TG_OP = 'UPDATE' THEN
         IF OLD."resourceId" IS DISTINCT FROM NEW."resourceId" AND EXISTS (
             SELECT 1 FROM public.scarlett_messages anchor
@@ -209,4 +225,3 @@ BEGIN
 
 END;
 $install$;
-

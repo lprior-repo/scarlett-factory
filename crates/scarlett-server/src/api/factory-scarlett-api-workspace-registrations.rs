@@ -3,7 +3,9 @@ use std::sync::Arc;
 use axum::http::{HeaderMap, StatusCode};
 use scarlett_runtime::session_runtime::{
     workspace_fs::Checkout,
-    workspace_registration::{ReadError, WorkspaceRegistration},
+    workspace_registration::{
+        ReadError, WorkspaceReadIdentity, WorkspaceReadLease, WorkspaceRegistration,
+    },
 };
 use serde_json::{Value, json};
 
@@ -22,6 +24,30 @@ pub(in crate::units) async fn read<T: Send + 'static>(
     read_entry(storage, auth, entry, operation).await
 }
 
+pub(in crate::units) async fn publication_lease(
+    storage: &ProjectReads,
+    auth: &RequestAuth,
+    id: &str,
+    expected: &WorkspaceReadIdentity,
+) -> Result<Option<WorkspaceReadLease>, ReadError> {
+    let Some(entry) = storage.sessions.registered_workspace(id) else {
+        return Ok(None);
+    };
+    if entry.binding().pinned_revision.as_deref() != Some(expected.pinned_revision()) {
+        return Ok(None);
+    }
+    let Some(escrow) = entry.try_read(
+        &storage.pool,
+        storage.integrations,
+        &auth.org_id,
+        &auth.user_id,
+    )?
+    else {
+        return Ok(None);
+    };
+    escrow.verify_identity(expected).await
+}
+
 pub(in crate::units) async fn read_entry<T: Send + 'static>(
     storage: &ProjectReads,
     auth: &RequestAuth,
@@ -38,6 +64,27 @@ pub(in crate::units) async fn read_entry<T: Send + 'static>(
         return Ok(None);
     };
     escrow.run(operation).await
+}
+
+pub(in crate::units) async fn read_with_identity<T: Send + 'static>(
+    storage: &ProjectReads,
+    auth: &RequestAuth,
+    id: &str,
+    operation: impl FnOnce(&Checkout, &str) -> T + Send + 'static,
+) -> Result<Option<(T, WorkspaceReadIdentity)>, ReadError> {
+    let Some(entry) = storage.sessions.registered_workspace(id) else {
+        return Ok(None);
+    };
+    let Some(escrow) = entry.try_read(
+        &storage.pool,
+        storage.integrations,
+        &auth.org_id,
+        &auth.user_id,
+    )?
+    else {
+        return Ok(None);
+    };
+    escrow.run_with_identity(operation).await
 }
 
 pub(in crate::units) fn unavailable(

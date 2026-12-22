@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 const SESSION: &str = "6d280000-0000-4000-8000-000000000001";
 const TURN_KEY: &str = "skill-invoke-loopback-key";
 const EXPECTED_MESSAGE: &str =
-    "<skill name=\"factory-build\">\nFixture build instructions\n\nARGUMENTS: --dry-run\n</skill>";
+    "<skill name=\"factory-plan\">\nFixture build instructions\n\nARGUMENTS: --dry-run\n</skill>";
 
 async fn capture_skill_turn(
     axum::extract::State(requests): axum::extract::State<Arc<Mutex<Vec<Value>>>>,
@@ -36,7 +36,12 @@ async fn seed_skill_session(pool: &sqlx::PgPool) -> TestResult {
         .bind(SESSION_OWNER)
         .execute(pool)
         .await?;
-    sqlx::query("INSERT INTO factory_skill_overrides (id,org_id,factory_project_id,skill_name,content,base_hash,kind,updated_by,updated_at) VALUES (gen_random_uuid(),'local',$1,'factory-build',$2,'','edit','local',now())").bind(PROJECT).bind("---\nname: factory-build\ndescription: Fixture override\n---\nFixture build instructions\n").execute(pool).await?;
+    for name in ["factory-build", "factory-plan"] {
+        sqlx::query("INSERT INTO factory_skill_overrides (id,org_id,factory_project_id,skill_name,content,base_hash,kind,updated_by,updated_at) VALUES (gen_random_uuid(),'local',$1,$2,$3,'','edit','local',now())")
+            .bind(PROJECT).bind(name)
+            .bind(format!("---\nname: {name}\ndescription: Fixture override\n---\nFixture build instructions\n"))
+            .execute(pool).await?;
+    }
     Ok(())
 }
 
@@ -76,7 +81,7 @@ async fn mounted_skill_prepare_formats_project_override_and_invoke_dispatches_ov
     seed_skill_session(&fx.pool).await?;
     let router = integration_router(&fx, &["github"]);
     let request_body =
-        json!({"sessionId":SESSION,"name":"factory-build","arguments":"  --dry-run  "});
+        json!({"sessionId":SESSION,"name":"factory-plan","arguments":"  --dry-run  "});
     let prepare = "/web/agent-controller/code/skills/prepare";
     assert_eq!(
         send(&router, Method::POST, prepare, Some(request_body.clone()))
@@ -121,8 +126,19 @@ async fn mounted_skill_prepare_formats_project_override_and_invoke_dispatches_ov
     .await?;
     assert_eq!(status, StatusCode::OK, "{prepared}");
     assert_eq!(prepared["ok"], true);
-    assert_eq!(prepared["skill"], "factory-build");
+    assert_eq!(prepared["skill"], "factory-plan");
     assert_eq!(prepared["message"], EXPECTED_MESSAGE);
+
+    let (status, refusal) = send(
+        &router,
+        Method::POST,
+        "/web/agent-controller/code/skills/invoke",
+        Some(json!({"sessionId":SESSION,"name":"factory-build"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{refusal}");
+    assert_eq!(refusal["error"], "repository_setup_required");
+    assert!(refusal["message"].as_str().is_some_and(|text| text.contains("SCARLETT_SANDBOX_WORKTREE")));
 
     let (status, invoked) = send(
         &router,

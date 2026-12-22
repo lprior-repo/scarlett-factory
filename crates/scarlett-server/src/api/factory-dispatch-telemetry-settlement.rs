@@ -31,6 +31,10 @@ pub(super) struct Evidence {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     interrupted_calls: Vec<InterruptedCall>,
     incomplete: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    audit_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    audit_usage: Option<Value>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -158,21 +162,9 @@ impl From<&CompletedUsage> for Call {
 }
 
 pub(super) fn capture(meter: &TurnMeter) -> Option<Evidence> {
-    if !super::super::observability_store::enabled() {
-        return None;
-    }
-    capture_usage(
-        meter.completions(),
-        meter.interrupted_completions(),
-        meter.completion_overflow() || meter.interrupted_completion_overflow(),
-    )
-}
-
-fn capture_usage(
-    calls: &[CompletedUsage],
-    interrupted_calls: &[PartialUsage],
-    overflow: bool,
-) -> Option<Evidence> {
+    let calls = meter.completions();
+    let interrupted_calls = meter.interrupted_completions();
+    let overflow = meter.completion_overflow() || meter.interrupted_completion_overflow();
     if calls.is_empty() && interrupted_calls.is_empty() {
         return None;
     }
@@ -187,6 +179,8 @@ fn capture_usage(
             || !interrupted_calls.is_empty()
             || calls.len() > MAX_CALLS
             || interrupted_calls.len() > MAX_CALLS,
+        audit_only: !super::super::observability_store::enabled(),
+        audit_usage: audit_usage(calls),
     })
 }
 
@@ -239,7 +233,7 @@ pub(super) async fn settle(
     attempt: i64,
     receipt: &RunCompletion,
     enabled: bool,
-) -> Result<(), sqlx::Error> {
+) -> Result<Value, sqlx::Error> {
     let staged = sqlx::query_as::<_, Staged>(
         "DELETE FROM scarlett.kickoff_completion_telemetry WHERE run_id = $1
          RETURNING run_id, org_id, factory_project_id, attempt, at_ms, evidence",
@@ -247,7 +241,7 @@ pub(super) async fn settle(
     .bind(&run.kickoff_id)
     .fetch_optional(&mut **tx)
     .await?;
-    let Some(staged) = staged else { return Ok(()) };
+    let Some(staged) = staged else { return Ok(json!({"status": "unreported"})) };
     let evidence = &staged.evidence.0;
     if staged.org_id != run.org_id
         || staged.factory_project_id != run.factory_project_id
@@ -259,11 +253,13 @@ pub(super) async fn settle(
     {
         return Err(invalid_receipt());
     }
-    if run.org_id != LOCAL {
-        return Ok(());
+    let usage = evidence.audit_usage.clone().unwrap_or_else(|| json!({"status": "unreported"}));
+    if run.org_id != LOCAL || evidence.audit_only {
+        return Ok(usage);
     }
     if !enabled {
-        return preserve(tx, &staged, run.started_at, receipt.end().outcome.code()).await;
+        preserve(tx, &staged, run.started_at, receipt.end().outcome.code()).await?;
+        return Ok(usage);
     }
     let ended = DateTime::<Utc>::from_timestamp_millis(staged.at_ms).ok_or_else(invalid_receipt)?;
     let trace = trace_id(
@@ -275,7 +271,44 @@ pub(super) async fn settle(
     let started = run
         .started_at
         .and_then(DateTime::<Utc>::from_timestamp_millis);
-    emit(tx, &trace, started, ended, receipt.end().outcome, evidence).await
+    emit(tx, &trace, started, ended, receipt.end().outcome, evidence).await?;
+    Ok(usage)
+}
+
+fn audit_usage(calls: &[CompletedUsage]) -> Option<Value> {
+    let mut totals = serde_json::Map::new();
+    let mut steps = Vec::new();
+    let mut step_count = 0usize;
+    let mut bytes = 2;
+    for call in calls {
+        let step = super::super::factory_scarlett_api_agent_controller::completion_token_usage(
+            &call.usage,
+        );
+        let fields = step.as_object()?;
+        if fields.is_empty() {
+            continue;
+        }
+        for (field, count) in fields {
+            let total = totals.entry(field).or_insert(json!(0));
+            *total = json!(total.as_u64()?.checked_add(count.as_u64()?)?);
+        }
+        step_count += 1;
+        if steps.len() + 1 == step_count {
+            bytes += step.to_string().len() + 1;
+            if bytes <= 2_400 {
+                steps.push(step);
+            }
+        }
+    }
+    if step_count == 0 {
+        return None;
+    }
+    let truncated = step_count - steps.len();
+    let mut usage = json!({"status": "recorded", "stepCount": step_count, "totals": totals, "steps": steps});
+    if truncated != 0 {
+        usage["stepsTruncated"] = json!(truncated);
+    }
+    Some(usage)
 }
 
 async fn preserve(
