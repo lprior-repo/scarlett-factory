@@ -2,12 +2,16 @@ use scarlett_runtime::embed::chunk::{
     chunk_message_text, hash64, message_vector_id, resolve_max_chunk_chars,
 };
 use serde_json::Value;
+#[path = "../fixture_yaml.rs"]
+mod fixture_yaml;
 
  type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/embed/parity/chunk.json");
-    Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
+    fixture_yaml::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/embed/parity/chunk.yaml"
+    ))
 }
 
 fn units(value: &Value) -> Result<Vec<u16>, Box<dyn std::error::Error>> {

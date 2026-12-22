@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use tokio_postgres::types::{Format, IsNull, Type, to_sql_checked};
 use tokio_postgres::{Client, NoTls, types::ToSql};
+#[path = "../fixture_yaml.rs"]
+mod fixture_yaml;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -29,11 +31,10 @@ struct Row {
 }
 
 fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
-    let path = concat!(
+    fixture_yaml::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/embed/parity/observation-index.json"
-    );
-    Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
+        "/tests/embed/parity/observation-index.yaml"
+    ))
 }
 
 type RecordedRow = (String, String, Value, Vec<f64>);
