@@ -92,6 +92,7 @@ fn statement_count_and_tables_match_the_pinned_manifest() {
 fn installed_tables(mut base: Vec<String>) -> Vec<String> {
     base.extend([
         "scarlett_protected_publication_effects".to_owned(),
+        "scarlett_schema_upgrades".to_owned(),
         "factory_verification_rejections".to_owned(),
         "factory_work_item_attempt_archive".to_owned(),
         "factory_work_item_funding".to_owned(),

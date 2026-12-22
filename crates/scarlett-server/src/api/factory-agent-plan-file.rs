@@ -6,7 +6,9 @@ fn valid_path(path: &str) -> bool {
         .is_some_and(|name| !name.contains('/'));
     let legacy_plan = path.starts_with(".legacycode/plans/");
     let scarlett_plan = path.starts_with(".scarlettcode/plans/");
-    (artifacts_plan || legacy_plan || scarlett_plan)
+    // Plans already in a checkout keep the directory name an older server gave them.
+    let earlier_plan = path.starts_with(".mastracode/plans/");
+    (artifacts_plan || legacy_plan || scarlett_plan || earlier_plan)
         && path.ends_with(".md")
         && !path.contains(['\\', '\0'])
         && path.split('/').all(|part| !matches!(part, "" | "." | ".."))

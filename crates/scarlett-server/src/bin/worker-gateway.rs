@@ -221,10 +221,12 @@ async fn run() -> Result<()> {
         .context("parsing gateway certificate chain")?;
     let key = PrivateKeyDer::from_pem_slice(&key_bytes).context("parsing gateway private key")?;
     let acceptor = tls_acceptor(roots, certificates, key)?;
+    let options = scarlett_runtime::pg::native_database::connect_options(&database_url)
+        .context("reading gateway database URL")?;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(DATABASE_CONNECTIONS)
         .acquire_timeout(Duration::from_secs(5))
-        .connect(&database_url)
+        .connect_with(options)
         .await
         .context("connecting gateway database")?;
     let router = access::router(pool, &manifest, artifact_root)?;

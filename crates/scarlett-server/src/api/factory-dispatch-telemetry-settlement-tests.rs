@@ -771,6 +771,16 @@ fn kickoff_telemetry_price_requires_one_real_total() {
     assert_eq!(events(&call)[0], json!({"name":OUTPUT,"value":0}));
 }
 
+#[test]
+fn a_receipt_staged_before_the_rename_still_decodes() -> TestResult {
+    let evidence: super::Evidence = serde_json::from_value(json!({"calls":[{
+        "started_at_ms":1,"ended_at_ms":2,"provider":"mastra","model":null,"input_tokens":3,
+        "output_tokens":4,"cache_read_tokens":null,"reasoning_tokens":null,"price":null
+    }],"incomplete":false}))?;
+    assert_eq!(serde_json::to_value(evidence)?["calls"][0]["provider"], "scarlett");
+    Ok(())
+}
+
 async fn request(
     app: &Router,
     method: Method,

@@ -4,6 +4,8 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use thiserror::Error;
 
 const STARTUP_SCHEMA_LOCK: i64 = 7_214_013_107;
+/// How long one startup statement waits for a lock another session holds.
+const LOCK_TIMEOUT: &str = "30s";
 const EXPECTED_TABLES: &str = include_str!("../../assets/original-tables.txt");
 const MESSAGE_METADATA_DECODER: &str = r#"
     CREATE OR REPLACE FUNCTION public.scarlett_message_metadata(message_content text)
@@ -43,6 +45,39 @@ pub enum StartupSchemaError {
     Database(#[from] sqlx::Error),
     #[error("fresh schema composition has {actual} DDL statements; expected {expected}")]
     InvalidComposition { actual: usize, expected: usize },
+    #[error(
+        "the database upgrade gave up waiting for a lock and changed nothing; stop every other \
+         Scarlett server, backup or psql session using this database, then start again"
+    )]
+    LockTimeout,
+    #[error(
+        "this database was upgraded by a newer server (step {step}, applied by version \
+         {server_version}); start that version or newer, or restore a backup taken before the \
+         upgrade. Nothing was changed"
+    )]
+    NewerDatabase {
+        step: String,
+        server_version: String,
+    },
+    #[error(
+        "schema upgrade {step}, applied by version {server_version}, is not the one this server \
+         knows by that name; start the version that applied it. Nothing was changed"
+    )]
+    ChangedUpgrade {
+        step: String,
+        server_version: String,
+    },
+    #[error(
+        "both the old and the new copy of these tables contain rows: {tables}. Back up the \
+         database, then merge each pair and empty the copy you do not need. Nothing was changed"
+    )]
+    BothTablesPopulated { tables: String },
+    #[error(
+        "rows that belong in schema public are in schema scarlett: {tables}. An earlier server \
+         wrote them there because the database role is named scarlett. Back up the database, \
+         copy the rows into the public tables, then empty the copies. Nothing was changed"
+    )]
+    ShadowTablesPopulated { tables: String },
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -55,8 +90,32 @@ pub enum StartupSchemaOutcome {
 pub async fn ensure_public_schema(
     connection: &mut PgConnection,
 ) -> Result<StartupSchemaOutcome, StartupSchemaError> {
+    initialize(connection, LOCK_TIMEOUT).await.map_err(explain)
+}
+
+fn explain(error: StartupSchemaError) -> StartupSchemaError {
+    match error {
+        StartupSchemaError::Database(sqlx::Error::Database(database))
+            if database.code().as_deref() == Some("55P03") =>
+        {
+            StartupSchemaError::LockTimeout
+        }
+        error => error,
+    }
+}
+
+async fn initialize(
+    connection: &mut PgConnection,
+    lock_timeout: &str,
+) -> Result<StartupSchemaOutcome, StartupSchemaError> {
     let mut transaction = connection.begin().await?;
+    sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+        .bind(lock_timeout)
+        .execute(&mut *transaction)
+        .await?;
     lock_schema_initialization(&mut transaction).await?;
+    let applied = ledger::check(&mut transaction).await?;
+    let renamed = rename::run(&mut transaction).await?;
 
     let existing: Vec<String> =
         sqlx::query_scalar("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
@@ -157,7 +216,22 @@ pub async fn ensure_public_schema(
     sqlx::raw_sql(include_str!("../../../../migrations/scarlett-message-content-decoder.sql"))
         .execute(&mut *transaction)
         .await?;
+    // A table that an older server filled after the recorded upgrade also holds old values.
+    let rewritten = if renamed > 0 || !applied.iter().any(|step| step == ledger::STORED_VALUES) {
+        stored_values::run(&mut transaction).await?
+    } else {
+        0
+    };
+    // Last, because the steps above may only now have created the public copy of a table.
+    shadow::check(&mut transaction).await?;
+    ledger::record(&mut transaction, &applied).await?;
     transaction.commit().await?;
+    if renamed > 0 {
+        eprintln!("moved {renamed} mastra_* table(s) to their scarlett_* names");
+    }
+    if rewritten > 0 {
+        eprintln!("renamed old keys and values inside {rewritten} stored row(s)");
+    }
     Ok(outcome)
 }
 
@@ -263,6 +337,24 @@ pub(crate) async fn lock_schema_initialization(
     Ok(())
 }
 
+/// Connections for the startup DDL that runs outside `ensure_public_schema`, so that it also
+/// fails instead of hanging behind a lock. Request traffic must not use this pool.
+pub async fn startup_ddl_pool(pool: &sqlx::PgPool) -> Result<sqlx::PgPool, sqlx::Error> {
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .after_connect(|connection, _| {
+            Box::pin(async move {
+                sqlx::query("SELECT set_config('lock_timeout', $1, false)")
+                    .bind(LOCK_TIMEOUT)
+                    .execute(connection)
+                    .await?;
+                Ok(())
+            })
+        })
+        .connect_with(pool.connect_options().as_ref().clone())
+        .await
+}
+
 pub async fn reconcile_scarlett_tables(pool: &sqlx::PgPool) -> Result<usize, sqlx::Error> {
     let schemas = scarlett_schemas::all_scarlett_schemas();
     let mut altered = 0;
@@ -300,8 +392,16 @@ async fn apply(
     Ok(())
 }
 
+#[path = "factory-fresh-schema/ledger.rs"]
+mod ledger;
+#[path = "factory-fresh-schema/rename.rs"]
+mod rename;
+#[path = "factory-fresh-schema/shadow.rs"]
+mod shadow;
 #[path = "factory-fresh-schema/sources.rs"]
 mod sources;
+#[path = "factory-fresh-schema/stored_values.rs"]
+mod stored_values;
 
 use scarlett_runtime::pg::collection as pg_collection;
 use scarlett_runtime::pg::scarlett_schemas;
@@ -311,3 +411,7 @@ pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 271;
 #[cfg(test)]
 #[path = "factory-fresh-schema/tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "factory-fresh-schema/upgrade-tests.rs"]
+mod upgrade_tests;

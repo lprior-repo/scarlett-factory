@@ -378,7 +378,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn Error + Send + Sync>> {
                 Ok(())
             })
         })
-        .connect(&database_url)
+        .connect_with(scarlett_runtime::pg::native_database::connect_options(&database_url)?)
         .await?;
     let actor = format!("uid:{}", rustix::process::geteuid().as_raw());
     let state = match operation {

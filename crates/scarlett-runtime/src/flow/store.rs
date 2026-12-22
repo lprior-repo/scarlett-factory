@@ -1,9 +1,10 @@
 use scarlett_core::flow::{Board, Card, Phase, PhaseKind, Stay};
 use serde::Deserialize;
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgPool, Row};
-use std::str::FromStr;
 use std::time::Duration;
+
+use crate::pg::native_database::connect_options;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Loaded {
@@ -61,7 +62,7 @@ pub fn work_board() -> Board {
 }
 
 pub async fn connect(database_url: &str) -> Result<PgPool, StoreError> {
-    let options = PgConnectOptions::from_str(database_url).map_err(|_| StoreError::InvalidUrl)?;
+    let options = connect_options(database_url).map_err(|_| StoreError::InvalidUrl)?;
     let after_scheme = database_url
         .split_once("://")
         .map_or(database_url, |(_, rest)| rest);

@@ -283,6 +283,8 @@ mod skillcatalog;
 mod sourcesessions;
 #[path = "factory-mounted-contracts/storedschedule.rs"]
 mod storedschedule;
+#[path = "factory-mounted-contracts/upgradedrows.rs"]
+mod upgradedrows;
 #[path = "factory-mounted-contracts/voiceroutes.rs"]
 mod voiceroutes;
 #[path = "factory-mounted-contracts/workflowcontrol.rs"]

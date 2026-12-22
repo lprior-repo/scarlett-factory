@@ -28,6 +28,7 @@ pub mod memory_messages;
 pub mod memory_settings;
 pub mod memory_thread_list;
 pub mod memory_threads;
+pub mod native_database;
 pub mod notifications;
 mod om_js;
 pub mod om_lifecycle;
