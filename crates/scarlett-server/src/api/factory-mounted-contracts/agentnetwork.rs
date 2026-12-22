@@ -55,18 +55,113 @@ async fn network_requires_configured_memory_for_agent_without_memory() -> TestRe
 }
 
 #[tokio::test]
-async fn network_reports_memory_resolution_failure_for_code_agent() -> TestResult {
+async fn code_agent_network_uses_builtin_memory_and_runs() -> TestResult {
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
-    let (status, body) = send(
+    crate::boot::initialize(&fx.pool).await.map_err(std::io::Error::other)?;
+    let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let provider = Router::new()
+        .route("/v1/responses", axum::routing::post(route_network_provider))
+        .with_state(NetworkProviderState {
+            captured,
+            output_text: r#"{"primitiveId":"none","primitiveType":"none","prompt":"","selectionReason":"Complete"}"#,
+        });
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, provider).await;
+    });
+    let router = router_for(&fx).await?.layer(axum::Extension(
+        crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride {
+            base,
+            key: "network-code-agent".to_owned(),
+        },
+    ));
+    let (status, _, body) = raw(
         &router,
         Method::POST,
         &path("code-agent"),
-        Some(json!({"messages":"task","memory":{"thread":"network-thread","resource":"local"}})),
+        Some(json!({"messages":"task","runId":"code-network-run","model":"gpt-4o-mini","memory":{"thread":"network-thread","resource":"local"}})),
     )
     .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
-    assert_eq!(body, json!({"error":"Agent memory could not be resolved"}));
+    server.abort();
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let stream = String::from_utf8(body.to_vec())?;
+    assert!(stream.contains("Complete"), "{stream}");
+    assert!(stream.contains("[DONE]"), "{stream}");
+    let observe_path = format!("/api/agents/{}/observe", "code-agent");
+    let (status, _, replay) = raw(
+        &router,
+        Method::POST,
+        &observe_path,
+        Some(json!({"runId":"code-network-run","offset":0})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&replay));
+    let replay = String::from_utf8(replay.to_vec())?;
+    assert!(replay.contains("\"type\":\"start\""), "{replay}");
+    assert!(replay.contains("\"type\":\"finish\""), "{replay}");
+    let messages = scarlett_runtime::pg::scarlett_memory::list_messages(
+        &fx.pool,
+        "network-thread",
+        "local",
+        0,
+        10,
+        scarlett_runtime::pg::scarlett_memory::Order::Asc,
+    )
+    .await?;
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["content"]["content"], "task");
+    assert_eq!(messages[1]["content"]["content"], "Complete");
+    let snapshot = sqlx::query_as::<_, (String, String, String, String, i32)>(
+        "SELECT snapshot->>'agentId', snapshot->>'owner', snapshot->>'status', snapshot->>'threadId', (snapshot->>'count')::int FROM public.scarlett_workflow_snapshot WHERE workflow_name='native-agent-stream' AND run_id='code-network-run'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(snapshot, ("code-agent".to_owned(), "local".to_owned(), "success".to_owned(), "network-thread".to_owned(), 3));
+    let entries = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM public.scarlett_workflow_run_entries WHERE workflow_name='native-agent-stream' AND run_id='code-network-run' AND kind='agent-event'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(entries, 3);
+    let code_observe_path = "/api/agents/code-agent/observe";
+    sqlx::query(
+        "UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{owner}','\"another-user\"'::jsonb) WHERE workflow_name='native-agent-stream' AND run_id='code-network-run'",
+    )
+    .execute(&fx.pool)
+    .await?;
+    let (status, _) = send(
+        &router,
+        Method::POST,
+        code_observe_path,
+        Some(json!({"runId":"code-network-run","offset":0})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    sqlx::query(
+        "UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{owner}','\"local\"'::jsonb) WHERE workflow_name='native-agent-stream' AND run_id='code-network-run'",
+    )
+    .execute(&fx.pool)
+    .await?;
+    let (status, _, replay) = raw(
+        &router,
+        Method::POST,
+        code_observe_path,
+        Some(json!({"runId":"code-network-run","offset":0})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    let replay = String::from_utf8(replay.to_vec())?;
+    assert!(replay.contains("\"type\":\"start\""), "{replay}");
+    assert!(replay.contains("\"type\":\"finish\""), "{replay}");
+    let (status, _) = send(
+        &router,
+        Method::POST,
+        code_observe_path,
+        Some(json!({"runId":"code-network-run","offset":0})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     Ok(())
 }
 
@@ -231,6 +326,183 @@ async fn stored_agent_network_routes_through_generation_and_emits_sse() -> TestR
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(message_count, 2);
+    let messages = scarlett_runtime::pg::scarlett_memory::list_messages(
+        &fx.pool,
+        NETWORK_THREAD,
+        "mounted-network-resource",
+        0,
+        10,
+        scarlett_runtime::pg::scarlett_memory::Order::Asc,
+    )
+    .await?;
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["role"], "user");
+    assert_eq!(messages[0]["content"]["content"], "Handle the request");
+    assert_eq!(messages[1]["role"], "assistant");
+    assert_eq!(messages[1]["content"]["content"], "No additional action is needed.");
+    assert_eq!(messages[0]["resourceId"], "mounted-network-resource");
+    assert_eq!(messages[1]["resourceId"], "mounted-network-resource");
+    let foreign_thread = "foreign-network-thread";
+    assert!(scarlett_runtime::pg::scarlett_memory::ensure_thread(
+        &fx.pool,
+        foreign_thread,
+        "another-resource",
+    )
+    .await?);
+    let (foreign_status, foreign_body) = send(
+        &router,
+        Method::POST,
+        &path(STORED_ROOT),
+        Some(json!({"messages":"foreign scope","runId":"mounted-network-foreign-run","memory":{"thread":foreign_thread,"resource":"mounted-network-resource"}})),
+    )
+    .await?;
+    assert_eq!(foreign_status, StatusCode::NOT_FOUND, "{foreign_body}");
+    assert!(scarlett_runtime::pg::scarlett_memory::thread_exists(
+        &fx.pool,
+        foreign_thread,
+        "another-resource",
+    )
+    .await?);
+    assert!(!scarlett_runtime::pg::scarlett_memory::thread_exists(
+        &fx.pool,
+        foreign_thread,
+        "mounted-network-resource",
+    )
+    .await?);
+    let foreign_messages = scarlett_runtime::pg::scarlett_memory::list_messages(
+        &fx.pool,
+        foreign_thread,
+        "another-resource",
+        0,
+        10,
+        scarlett_runtime::pg::scarlett_memory::Order::Asc,
+    )
+    .await?;
+    assert!(foreign_messages.is_empty());
+    let scoped_messages = scarlett_runtime::pg::scarlett_memory::list_messages(
+        &fx.pool,
+        NETWORK_THREAD,
+        "mounted-network-resource",
+        0,
+        10,
+        scarlett_runtime::pg::scarlett_memory::Order::Asc,
+    )
+    .await?;
+    assert_eq!(scoped_messages.len(), 2);
+    assert_eq!(scoped_messages[0]["content"]["content"], "Handle the request");
+    assert_eq!(scoped_messages[1]["content"]["content"], "No additional action is needed.");
+    let observe_path = format!("/api/agents/{STORED_ROOT}/observe");
+    let (status, headers, replay) = raw(
+        &router,
+        Method::POST,
+        &observe_path,
+        Some(json!({"runId":"mounted-network-run","offset":0})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&replay));
+    assert_eq!(
+        headers
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("text/event-stream")
+    );
+    let replay = String::from_utf8(replay.to_vec())?;
+    assert!(replay.contains("\"type\":\"start\""), "{replay}");
+    assert!(replay.contains("No additional action is needed."), "{replay}");
+    assert!(replay.contains("\"type\":\"finish\""), "{replay}");
+    let snapshot = sqlx::query_as::<_, (String, String, String, String, String, i32)>(
+        r#"SELECT snapshot->>'agentId', snapshot->>'owner', snapshot->>'status',
+                  snapshot->>'resourceId', snapshot->>'threadId', (snapshot->>'count')::int
+           FROM public.scarlett_workflow_snapshot
+           WHERE workflow_name='native-agent-stream' AND run_id='mounted-network-run'"#,
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(
+        snapshot,
+        (
+            STORED_ROOT.to_owned(),
+            "local".to_owned(),
+            "success".to_owned(),
+            "mounted-network-resource".to_owned(),
+            NETWORK_THREAD.to_owned(),
+            3,
+        )
+    );
+    let entry_count = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM public.scarlett_workflow_run_entries WHERE workflow_name='native-agent-stream' AND run_id='mounted-network-run' AND kind='agent-event'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(entry_count, 3);
+    let (status, _, replay_from_one) = raw(
+        &router,
+        Method::POST,
+        &observe_path,
+        Some(json!({"runId":"mounted-network-run","offset":1})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    let replay_from_one = String::from_utf8(replay_from_one.to_vec())?;
+    assert!(!replay_from_one.contains("\"type\":\"start\""));
+    assert!(replay_from_one.contains("\"type\":\"routing-agent-end\""));
+    sqlx::query(
+        "UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{owner}','\"another-owner\"'::jsonb) WHERE workflow_name='native-agent-stream' AND run_id='mounted-network-run'",
+    )
+    .execute(&fx.pool)
+    .await?;
+    let (status, denied) = send(
+        &router,
+        Method::POST,
+        &observe_path,
+        Some(json!({"runId":"mounted-network-run","offset":0})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{denied}");
+    sqlx::query(
+        "UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{owner}','\"local\"'::jsonb) WHERE workflow_name='native-agent-stream' AND run_id='mounted-network-run'",
+    )
+    .execute(&fx.pool)
+    .await?;
+    let (status, headers, restored_replay) = raw(
+        &router,
+        Method::POST,
+        &observe_path,
+        Some(json!({"runId":"mounted-network-run","offset":0})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("text/event-stream")
+    );
+    let restored_replay = String::from_utf8(restored_replay.to_vec())?;
+    assert!(restored_replay.contains("No additional action is needed."));
+    assert!(restored_replay.contains("\"type\":\"finish\""));
+    sqlx::query(
+        "UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{agentId}','\"another-agent\"'::jsonb) WHERE workflow_name='native-agent-stream' AND run_id='mounted-network-run'",
+    )
+    .execute(&fx.pool)
+    .await?;
+    let (status, _) = send(
+        &router,
+        Method::POST,
+        &observe_path,
+        Some(json!({"runId":"mounted-network-run","offset":0})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let code_observe_path = "/api/agents/code-agent/observe";
+    let (status, _) = send(
+        &router,
+        Method::POST,
+        code_observe_path,
+        Some(json!({"runId":"code-network-run","offset":0})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     Ok(())
 }
 

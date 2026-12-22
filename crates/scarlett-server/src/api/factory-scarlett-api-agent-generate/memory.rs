@@ -1040,6 +1040,94 @@ impl Run {
     }
 }
 
+pub(super) struct NetworkRun {
+    run: Run,
+}
+
+impl NetworkRun {
+    pub(super) fn context(&self) -> Vec<Value> {
+        let mut context = self
+            .run
+            .history
+            .iter()
+            .map(|message| json!({"role":message["role"],"content":message["content"]["content"]}))
+            .collect::<Vec<_>>();
+        context.extend(
+            self.run
+                .inputs
+                .iter()
+                .map(|input| json!({"role":input.role,"content":input.text})),
+        );
+        context
+    }
+
+    pub(super) fn append_step(&mut self, assistant: &str) {
+        if !assistant.is_empty() {
+            self.run.inputs.push(InputMessage {
+                id: Uuid::new_v4().to_string(),
+                role: "assistant".into(),
+                text: assistant.to_owned(),
+                signal: None,
+            });
+        }
+    }
+
+    pub(super) async fn checkpoint(&mut self, pool: &PgPool) -> Result<(), scarlett_memory::MemoryError> {
+        if self.run.inputs.is_empty() {
+            return Ok(());
+        }
+        let now = Utc::now();
+        self.run.save(pool, now, None).await?;
+        self.run.inputs.clear();
+        Ok(())
+    }
+
+    pub(super) async fn save(self, pool: &PgPool) -> Result<(), scarlett_memory::MemoryError> {
+        let now = Utc::now();
+        self.run.save(pool, now, None).await
+    }
+}
+
+pub(super) async fn prepare_network(
+    pool: &PgPool,
+    auth: &RequestAuth,
+    agent_id: &str,
+    model_id: &str,
+    thread: &str,
+    resource: &str,
+    turns: &[(String, String)],
+    headers: &HeaderMap,
+) -> Result<NetworkRun, Response> {
+    let turns = turns
+        .iter()
+        .map(|(role, text)| Turn::from_text(role.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let call = Call {
+        provider: WireKind::OpenAi,
+        agent_id,
+        model_id,
+        instructions: &[],
+        stream: false,
+    };
+    let input = json!({"memory":{"thread":thread,"resource":resource}});
+    let thread_target = Value::String(thread.to_owned());
+    let memory = prepare(
+        pool,
+        auth,
+        &input,
+        Some(&thread_target),
+        &call,
+        &turns,
+        headers,
+    )
+    .await?;
+    match memory {
+        Some(Memory::Stored { run, .. }) => Ok(NetworkRun { run: *run }),
+        Some(Memory::Ephemeral { .. }) => Err(storage_failure(headers)),
+        None => Err(native_json(StatusCode::BAD_REQUEST, json!({"error":RESOURCE_REQUIRED}), headers)),
+    }
+}
+
 pub(super) struct StreamTurn {
     pool: PgPool,
     run: Run,
