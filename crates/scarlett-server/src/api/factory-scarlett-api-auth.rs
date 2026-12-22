@@ -229,6 +229,96 @@ pub(super) fn payload_too_large(headers: &axum::http::HeaderMap) -> Response {
     )
 }
 
+fn field_validation_error(
+    headers: &axum::http::HeaderMap,
+    field: &str,
+    message: &str,
+) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({
+            "error": "Invalid request body",
+            "issues": [{"field": field, "message": message}]
+        }),
+        headers,
+    )
+}
+
+fn validate_credentials_body(
+    headers: &axum::http::HeaderMap,
+    value: Option<&serde_json::Value>,
+    sign_up: bool,
+) -> Result<(), Response> {
+    let Some(object) = value.and_then(serde_json::Value::as_object) else {
+        return Err(root_object_error(headers, received_type(value)));
+    };
+    if let Some(field) = object.keys().find(|field| {
+        !matches!(field.as_str(), "email" | "password") && !(sign_up && field.as_str() == "name")
+    }) {
+        return Err(field_validation_error(
+            headers,
+            field,
+            "Unrecognized key",
+        ));
+    }
+    let email = match object.get("email").and_then(serde_json::Value::as_str) {
+        Some(email) => email,
+        None => {
+            return Err(expected_string_error(
+                headers,
+                "email",
+                received_type(object.get("email")),
+            ));
+        }
+    };
+    let password = match object
+        .get("password")
+        .and_then(serde_json::Value::as_str)
+    {
+        Some(password) => password,
+        None => {
+            return Err(expected_string_error(
+                headers,
+                "password",
+                received_type(object.get("password")),
+            ));
+        }
+    };
+    if sign_up
+        && let Some(name) = object.get("name")
+        && !name.is_string()
+    {
+        return Err(expected_string_error(headers, "name", received_type(Some(name))));
+    }
+    static EMAIL_PATTERN: std::sync::LazyLock<Result<regex::Regex, regex::Error>> =
+        std::sync::LazyLock::new(|| {
+            regex::Regex::new(
+                r"^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$",
+            )
+        });
+    let email_is_valid = match EMAIL_PATTERN.as_ref() {
+        Ok(pattern) => pattern.is_match(email),
+        Err(_) => {
+            return Err(native_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "Internal server error"}),
+                headers,
+            ));
+        }
+    };
+    if !email_is_valid {
+        return Err(field_validation_error(headers, "email", "Invalid email address"));
+    }
+    if password.is_empty() {
+        return Err(field_validation_error(
+            headers,
+            "password",
+            "String must contain at least 1 character(s)",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn capabilities(request: Request) -> Response {
     native_json(
         StatusCode::OK,
@@ -402,7 +492,21 @@ pub(super) async fn unconfigured_auth(mut request: Request) -> Response {
             Ok(bytes) => bytes,
             Err(_) => return payload_too_large(&parts.headers),
         };
-        if let Err(response) = parse_json_body(&parts.headers, &bytes) {
+        let value = match parse_json_body(&parts.headers, &bytes) {
+            Ok(value) => value,
+            Err(response) => return response,
+        };
+        if method == axum::http::Method::POST
+            && matches!(
+                path.as_str(),
+                "/api/auth/credentials/sign-in" | "/api/auth/credentials/sign-up"
+            )
+            && let Err(response) = validate_credentials_body(
+                &parts.headers,
+                value.as_ref(),
+                path == "/api/auth/credentials/sign-up",
+            )
+        {
             return response;
         }
         request = Request::from_parts(parts, axum::body::Body::from(bytes));
@@ -531,6 +635,24 @@ pub(super) async fn channel_action(request: Request) -> Response {
                 &headers,
                 "agentId",
                 received_type(object.get("agentId")),
+            );
+        }
+        if let Some(field) = object
+            .keys()
+            .find(|field| !matches!(field.as_str(), "agentId" | "options"))
+        {
+            return field_validation_error(&headers, field, "Unrecognized key");
+        }
+        if let Some(options) = object.get("options")
+            && !options.is_object()
+        {
+            return field_validation_error(
+                &headers,
+                "options",
+                &format!(
+                    "Invalid input: expected object, received {}",
+                    received_type(Some(options))
+                ),
             );
         }
         return channel_not_found(&headers, &path);

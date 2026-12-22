@@ -85,6 +85,42 @@ async fn mounted_cases(profile: &str) -> TestResult<()> {
         assert_eq!(response.status(), status, "{profile}");
         assert_eq!(to_bytes(response.into_body(), 4096).await?, body);
     }
+
+    for (body, expected_status, expected_body) in [
+        (
+            serde_json::json!({"agentId":"missing-agent","unexpected":true}),
+            StatusCode::BAD_REQUEST,
+            serde_json::json!({
+                "error":"Invalid request body",
+                "issues":[{"field":"unexpected","message":"Unrecognized key"}]
+            }),
+        ),
+        (
+            serde_json::json!({"agentId":"missing-agent","options":"wrong-type"}),
+            StatusCode::BAD_REQUEST,
+            serde_json::json!({
+                "error":"Invalid request body",
+                "issues":[{"field":"options","message":"Invalid input: expected object, received string"}]
+            }),
+        ),
+        (
+            serde_json::json!({"agentId":"missing-agent"}),
+            StatusCode::NOT_FOUND,
+            serde_json::json!({"error":"Channel \"slack\" is not registered. Available: none"}),
+        ),
+        (
+            serde_json::json!({"agentId":"missing-agent","options":{}}),
+            StatusCode::NOT_FOUND,
+            serde_json::json!({"error":"Channel \"slack\" is not registered. Available: none"}),
+        ),
+    ] {
+        let response = send_json(&app, "/api/channels/slack/connect", body).await?;
+        assert_eq!(response.status(), expected_status, "{profile}");
+        let actual_body: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
+        assert_eq!(actual_body, expected_body, "{profile}");
+    }
+
     let linear = send(&app, Method::GET, "/web/linear/status", false).await?;
     assert_eq!(linear.status(), StatusCode::OK, "{profile}");
     assert_eq!(linear.headers()[header::CONTENT_TYPE], "application/json");
@@ -106,4 +142,14 @@ async fn send(app: &Router, method: Method, path: &str, with_origin: bool) -> Te
             .header(header::ACCEPT, "text/html");
     }
     Ok(app.clone().oneshot(request.body(Body::empty())?).await?)
+}
+
+async fn send_json(app: &Router, path: &str, body: serde_json::Value) -> TestResult<Response> {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header(header::HOST, "localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(serde_json::to_vec(&body)?))?;
+    Ok(app.clone().oneshot(request).await?)
 }
