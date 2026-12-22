@@ -119,14 +119,18 @@ pub(in crate::units) fn validation_error(
     body: Option<&Value>,
     headers: &HeaderMap,
 ) -> Option<Response> {
-    if method == Method::DELETE || body.is_none() {
+    if method == Method::DELETE {
         return None;
     }
-    let Some(Value::Object(fields)) = body else {
-        let received = body.map_or("undefined", json_kind);
-        return Some(invalid_body("root", "object", received, headers));
+    let Some(body) = body else {
+        return (method == Method::POST).then(|| {
+            invalid_body("objective", "string", "undefined", headers)
+        });
     };
-    let mut issues = Vec::new();
+    let Value::Object(fields) = body else {
+        return Some(invalid_body("root", "object", json_kind(body), headers));
+    };
+    let mut issues = unknown_goal_key_issues(&method, fields);
     let is_post = method == Method::POST;
     let is_put = method == Method::PUT;
     if is_post {
@@ -173,6 +177,24 @@ pub(in crate::units) fn validation_error(
             headers,
         )
     })
+}
+
+fn unknown_goal_key_issues(method: &Method, fields: &Map<String, Value>) -> Vec<Value> {
+    let allowed = if method == Method::POST {
+        Some(&["objective", "judgeModelId", "maxRuns"][..])
+    } else if method == Method::PUT {
+        Some(&["judgeModelId", "maxRuns", "status"][..])
+    } else {
+        None
+    };
+    let Some(allowed) = allowed else {
+        return Vec::new();
+    };
+    fields
+        .keys()
+        .filter(|field| !allowed.contains(&field.as_str()))
+        .map(|field| json!({"field":field,"message":"Unrecognized key"}))
+        .collect()
 }
 
 fn validate_field(
@@ -364,7 +386,9 @@ pub(super) fn api_goal(goal: Value) -> Value {
         "updatedAt",
         "pausedReason",
     ] {
-        if let Some(value) = fields.remove(field) {
+        if let Some(value) = fields.remove(field)
+            && (!matches!(field, "maxRuns" | "pausedReason") || !value.is_null())
+        {
             response.insert(field.to_owned(), value);
         }
     }
@@ -377,6 +401,70 @@ mod tests {
     use serde_json::json;
 
     use super::{apply_goal_update, validation_error};
+
+    #[test]
+    fn goal_projection_omits_null_optional_fields_but_preserves_values() {
+        assert_eq!(
+            super::api_goal(json!({
+                "objective":"ship",
+                "status":"active",
+                "runsUsed":0,
+                "startedAt":1,
+                "updatedAt":2,
+                "maxRuns":null,
+                "pausedReason":null
+            })),
+            json!({
+                "objective":"ship",
+                "status":"active",
+                "runsUsed":0,
+                "startedAt":1,
+                "updatedAt":2
+            })
+        );
+        assert_eq!(
+            super::api_goal(json!({
+                "objective":"ship",
+                "status":"paused",
+                "runsUsed":0,
+                "startedAt":1,
+                "updatedAt":2,
+                "maxRuns":3,
+                "pausedReason":"approval"
+            }))[
+                "pausedReason"
+            ],
+            "approval"
+        );
+        assert_eq!(
+            super::api_goal(json!({
+                "objective":"ship",
+                "status":"active",
+                "runsUsed":0,
+                "startedAt":1,
+                "updatedAt":2,
+                "maxRuns":3,
+                "pausedReason":"approval"
+            }))[
+                "maxRuns"
+            ],
+            3
+        );
+    }
+
+    #[test]
+    fn goal_body_rejects_fields_not_declared_for_that_method() {
+        let headers = HeaderMap::new();
+        let cases = [
+            (Method::POST, json!({"objective":"ship","status":"paused"})),
+            (Method::PUT, json!({"objective":"ship"})),
+            (Method::POST, json!({"objective":"ship","bogus":1})),
+        ];
+        for (method, body) in cases {
+            let response = validation_error(method, Some(&body), &headers);
+            assert!(response.is_some());
+        }
+    }
 
     #[test]
     fn max_runs_must_be_positive_for_goal_set_and_update() {
