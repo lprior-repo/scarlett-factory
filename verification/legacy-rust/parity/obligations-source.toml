@@ -1,0 +1,3 @@
+# Factory exports a library consumed by `mastra factory dev`. An `entry`
+# declaration changes detection to CLI mode and drops both exports.
+lang = "ts"

@@ -1,0 +1,302 @@
+#![deny(clippy::unwrap_used, clippy::expect_used)]
+
+use sqlx::{Connection, PgConnection, Postgres, Transaction};
+use thiserror::Error;
+
+const STARTUP_SCHEMA_LOCK: i64 = 7_214_013_107;
+const EXPECTED_TABLES: &str = include_str!("../../assets/original-tables.txt");
+const MESSAGE_METADATA_DECODER: &str = r#"
+    CREATE OR REPLACE FUNCTION public.scarlett_message_metadata(message_content text)
+    RETURNS jsonb LANGUAGE plpgsql IMMUTABLE STRICT
+    SET search_path = pg_catalog
+    AS $fn$
+    BEGIN
+        RETURN message_content::jsonb -> 'metadata';
+    EXCEPTION WHEN data_exception THEN
+        RETURN NULL;
+    END;
+    $fn$"#;
+
+/// Indexes added after the pinned fragments shipped, as `(name, definition after ON)`. Each is
+/// installed only when absent and is never unique, so upgrading a populated database cannot fail
+/// on existing rows or tighten a constraint.
+///
+/// `factory_pending_starts_kickoff_key_idx` serves the cross-scope reuse probe in run start,
+/// which filters on `kickoff_key` alone and so cannot use the tenant-unique
+/// `(org_id, factory_project_id, kickoff_key)` index. The same key stays legal in different
+/// scopes at the storage layer; run start rejects that reuse itself.
+const ADDITIVE_INDEXES: [(&str, &str); 2] = [
+    (
+        "idx_scarlett_schedule_triggers_native_agent_outstanding",
+        "public.scarlett_schedule_triggers (actual_fire_at, id) \
+         WHERE outcome IN ('native-agent-pending', 'native-agent-running', 'native-agent-detached-running')",
+    ),
+    (
+        "factory_pending_starts_kickoff_key_idx",
+        "public.factory_pending_starts (kickoff_key)",
+    ),
+];
+
+#[derive(Debug, Error)]
+pub enum StartupSchemaError {
+    #[error("failed to inspect or initialize the public schema: {0}")]
+    Database(#[from] sqlx::Error),
+    #[error("fresh schema composition has {actual} DDL statements; expected {expected}")]
+    InvalidComposition { actual: usize, expected: usize },
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum StartupSchemaOutcome {
+    Created { altered: usize },
+    AlreadyPresent { altered: usize },
+    Completed { missing: usize, altered: usize },
+}
+
+pub async fn ensure_public_schema(
+    connection: &mut PgConnection,
+) -> Result<StartupSchemaOutcome, StartupSchemaError> {
+    let mut transaction = connection.begin().await?;
+    lock_schema_initialization(&mut transaction).await?;
+
+    let existing: Vec<String> =
+        sqlx::query_scalar("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+            .fetch_all(&mut *transaction)
+            .await?;
+    let expected: Vec<&str> = EXPECTED_TABLES
+        .lines()
+        .map(str::trim)
+        .filter(|table| !table.is_empty())
+        .collect();
+    let missing: Vec<&str> = expected
+        .iter()
+        .copied()
+        .filter(|table| !existing.iter().any(|name| name == table))
+        .collect();
+
+    let statements = sources::statements();
+    if statements.len() != FRESH_SCHEMA_STATEMENT_COUNT {
+        return Err(StartupSchemaError::InvalidComposition {
+            actual: statements.len(),
+            expected: FRESH_SCHEMA_STATEMENT_COUNT,
+        });
+    }
+
+    let outcome = if expected.is_empty() || missing.len() == expected.len() {
+        apply(&mut transaction, &statements).await?;
+        StartupSchemaOutcome::Created { altered: 0 }
+    } else if missing.is_empty() {
+        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
+    } else {
+        apply(&mut transaction, &statements).await?;
+        StartupSchemaOutcome::Completed {
+            missing: missing.len(),
+            altered: 0,
+        }
+    };
+    // Attempts can be refunded on deferral. A lease generation never is.
+    for table in ["factory_deferred_decisions", "factory_pending_starts"] {
+        ensure_claim_generation_column(&mut transaction, table).await?;
+    }
+    ensure_manual_run_receipt_columns(&mut transaction).await?;
+    ensure_workspace_operation_timeout_numeric(&mut transaction).await?;
+    scarlett_runtime::pg::work_item_funding::ensure_schema_in(&mut transaction).await?;
+    scarlett_runtime::run_start::lineage::ensure_schema_in(&mut transaction).await?;
+    scarlett_runtime::pg::factory_attempt_archive::ensure_schema_in(&mut transaction).await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/gitlab-notification-deliveries.sql"))
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/verification-rejections.sql"))
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/protected-publication-effects.sql"))
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/factory-manual-run-consent.sql"))
+        .execute(&mut *transaction)
+        .await?;
+
+    scarlett_runtime::pg::responses_lineage::ensure_schema_in(&mut transaction).await?;
+    scarlett_runtime::pg::controller_turn_budget::ensure_schema_in(&mut transaction).await?;
+    sqlx::query(
+        r#"CREATE TABLE IF NOT EXISTS public.scarlett_provider_accounts (
+            "authorId" text NOT NULL, "providerId" text NOT NULL, "connectionId" text NOT NULL,
+            account_id text NOT NULL,
+            PRIMARY KEY ("authorId", "providerId", "connectionId"),
+            UNIQUE ("providerId", account_id),
+            FOREIGN KEY ("authorId", "providerId", "connectionId")
+                REFERENCES public.scarlett_tool_provider_connections ("authorId", "providerId", "connectionId")
+                ON DELETE CASCADE
+        )"#,
+    )
+    .execute(&mut *transaction)
+    .await?;
+    for (name, definition) in ADDITIVE_INDEXES {
+        ensure_index(&mut transaction, name, definition).await?;
+    }
+    let has_decoder: bool = sqlx::query_scalar(
+        "SELECT to_regprocedure('public.scarlett_message_metadata(text)') IS NOT NULL",
+    )
+    .fetch_one(&mut *transaction)
+    .await?;
+    if !has_decoder {
+        sqlx::query(MESSAGE_METADATA_DECODER)
+            .execute(&mut *transaction)
+            .await?;
+    }
+    sqlx::raw_sql(include_str!("../../../../migrations/scarlett-message-content-decoder.sql"))
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+    Ok(outcome)
+}
+
+async fn ensure_claim_generation_column(
+    transaction: &mut Transaction<'_, Postgres>,
+    table: &str,
+) -> Result<(), sqlx::Error> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_attribute
+         WHERE attrelid = to_regclass('public.' || $1::text)
+           AND attname = 'claim_generation' AND NOT attisdropped)",
+    )
+    .bind(table)
+    .fetch_one(&mut **transaction)
+    .await?;
+    if !exists {
+        // Constant defaults use PostgreSQL's fast-default path on populated tables.
+        // Skip this DDL entirely when already installed to avoid taking an exclusive lock.
+        sqlx::query(&format!(
+            "ALTER TABLE public.{table} ADD COLUMN IF NOT EXISTS claim_generation bigint NOT NULL DEFAULT 0"
+        ))
+        .execute(&mut **transaction)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn ensure_manual_run_receipt_columns(
+    tx: &mut Transaction<'_, Postgres>,
+) -> Result<(), sqlx::Error> {
+    let installed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_attribute \
+         WHERE attrelid = 'public.factory_pending_starts'::regclass \
+           AND attname IN ('request_fingerprint', 'prepared_response') AND NOT attisdropped",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if installed != 2 {
+        sqlx::query(
+            "ALTER TABLE public.factory_pending_starts \
+             ADD COLUMN IF NOT EXISTS request_fingerprint text, \
+             ADD COLUMN IF NOT EXISTS prepared_response jsonb",
+        )
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn ensure_workspace_operation_timeout_numeric(
+    tx: &mut Transaction<'_, Postgres>,
+) -> Result<(), sqlx::Error> {
+    let is_integer: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM pg_attribute
+             WHERE attrelid = to_regclass('public.scarlett_workspace_versions')
+               AND attname = 'operationTimeout'
+               AND atttypid = 'integer'::regtype
+               AND NOT attisdropped
+         )",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if is_integer {
+        sqlx::query(
+            "ALTER TABLE public.scarlett_workspace_versions
+             ALTER COLUMN \"operationTimeout\" TYPE NUMERIC",
+        )
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn ensure_index(
+    tx: &mut Transaction<'_, Postgres>,
+    name: &str,
+    definition: &str,
+) -> Result<(), sqlx::Error> {
+    // The catalog probe keeps an already-upgraded database from queueing behind writers for the
+    // table lock CREATE INDEX takes.
+    let exists: bool = sqlx::query_scalar("SELECT to_regclass('public.' || $1::text) IS NOT NULL")
+        .bind(name)
+        .fetch_one(&mut **tx)
+        .await?;
+    if !exists {
+        sqlx::query(&format!(
+            "CREATE INDEX IF NOT EXISTS {name} ON {definition}"
+        ))
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn lock_schema_initialization(
+    transaction: &mut Transaction<'_, Postgres>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(STARTUP_SCHEMA_LOCK)
+        .execute(&mut **transaction)
+        .await?;
+    Ok(())
+}
+
+pub async fn reconcile_scarlett_tables(pool: &sqlx::PgPool) -> Result<usize, sqlx::Error> {
+    let schemas = scarlett_schemas::all_scarlett_schemas();
+    let mut altered = 0;
+    for schema in schemas {
+        let before = table_shape(pool, schema.name).await?;
+        pg_collection::ensure_collection(pool, &schema).await?;
+        let after = table_shape(pool, schema.name).await?;
+        if before != after {
+            altered += 1;
+        }
+    }
+    Ok(altered)
+}
+
+async fn table_shape(pool: &sqlx::PgPool, table: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT shape FROM (
+             SELECT 'c:' || column_name || ':' || data_type || ':' || is_nullable AS shape FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1
+             UNION ALL
+             SELECT 'i:' || indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = $1
+         ) shapes ORDER BY shape",
+    )
+    .bind(table)
+    .fetch_all(pool)
+    .await
+}
+
+async fn apply(
+    transaction: &mut Transaction<'_, Postgres>,
+    statements: &[&str],
+) -> Result<(), sqlx::Error> {
+    for statement in statements {
+        sqlx::query(statement).execute(&mut **transaction).await?;
+    }
+    Ok(())
+}
+
+#[path = "factory-fresh-schema/sources.rs"]
+mod sources;
+
+use scarlett_runtime::pg::collection as pg_collection;
+use scarlett_runtime::pg::scarlett_schemas;
+
+pub const FRESH_SCHEMA_STATEMENT_COUNT: usize = 271;
+
+#[cfg(test)]
+#[path = "factory-fresh-schema/tests.rs"]
+pub(crate) mod tests;
