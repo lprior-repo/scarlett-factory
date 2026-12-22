@@ -232,8 +232,8 @@ fn parse_version_order(
     let mut direction = None;
     for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
         let slot = match key.as_ref() {
-            "orderBy[field]" => &mut field,
-            "orderBy[direction]" => &mut direction,
+            "field" | "orderBy[field]" | "orderBy.field" => &mut field,
+            "direction" | "orderBy[direction]" | "orderBy.direction" => &mut direction,
             _ => continue,
         };
         if slot.is_some() {
@@ -394,8 +394,9 @@ async fn published_editor_agents(pool: &PgPool) -> Result<Vec<Value>, sqlx::Erro
         .collect())
 }
 
-async fn published_editor_agent_page(
+async fn collection_agent_page(
     pool: &PgPool,
+    status: &str,
     page: usize,
     per_page: usize,
 ) -> Result<(Vec<Value>, i64), sqlx::Error> {
@@ -412,10 +413,11 @@ async fn published_editor_agent_page(
     )
     .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
     let rows = sqlx::query(
-        "WITH eligible AS (SELECT a.id,a.\"createdAt\" AS created_at FROM scarlett_agents a WHERE a.status='published' AND a.\"authorId\"=$1 AND NOT (a.id = ANY($2))), total AS (SELECT COUNT(*) AS total FROM eligible), page AS (SELECT a.id,e.created_at,to_jsonb(a) AS parent,to_jsonb(v) AS version FROM eligible e JOIN scarlett_agents a ON a.id=e.id LEFT JOIN scarlett_agent_versions v ON v.id=a.\"activeVersionId\" AND v.\"agentId\"=a.id ORDER BY e.created_at DESC,e.id DESC LIMIT $3 OFFSET $4) SELECT page.parent,page.version,total.total FROM total LEFT JOIN page ON TRUE ORDER BY page.created_at DESC NULLS LAST,page.id DESC NULLS LAST",
+        "WITH eligible AS (SELECT a.id,a.\"createdAt\" AS created_at FROM scarlett_agents a WHERE a.status=$3 AND a.\"authorId\"=$1 AND NOT (a.id = ANY($2))), total AS (SELECT COUNT(*) AS total FROM eligible), page AS (SELECT a.id,e.created_at,to_jsonb(a) AS parent,to_jsonb(v) AS version FROM eligible e JOIN scarlett_agents a ON a.id=e.id LEFT JOIN scarlett_agent_versions v ON v.id=CASE WHEN $3='draft' THEN (SELECT latest.id FROM scarlett_agent_versions latest WHERE latest.\"agentId\"=a.id ORDER BY latest.\"versionNumber\" DESC LIMIT 1) ELSE a.\"activeVersionId\" END AND v.\"agentId\"=a.id ORDER BY e.created_at DESC,e.id DESC LIMIT $4 OFFSET $5) SELECT page.parent,page.version,total.total FROM total LEFT JOIN page ON TRUE ORDER BY page.created_at DESC NULLS LAST,page.id DESC NULLS LAST",
     )
     .bind(LOCAL_USER_ID)
     .bind(registered_ids.iter().cloned().collect::<Vec<_>>())
+    .bind(status)
     .bind(limit)
     .bind(offset)
     .fetch_all(pool)
@@ -477,11 +479,24 @@ async fn collection(
     query: Option<&str>,
     headers: &axum::http::HeaderMap,
 ) -> Response {
+    let mut status = None;
+    for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        if key == "status" {
+            if status.is_some() {
+                return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers);
+            }
+            status = Some(value.into_owned());
+        }
+    }
+    let status = status.as_deref().unwrap_or("published");
+    if !matches!(status, "draft" | "published" | "archived") {
+        return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers);
+    }
     let (page, per_page) = match parse_page(query, STORED_AGENT_PAGE_SIZE as usize) {
         Ok(values) => values,
         Err(()) => return response(StatusCode::BAD_REQUEST, "Invalid query parameters", headers),
     };
-    let (agents, total) = match published_editor_agent_page(pool, page, per_page).await {
+    let (agents, total) = match collection_agent_page(pool, status, page, per_page).await {
         Ok(agents) => agents,
         Err(_) => {
             return response(
