@@ -143,6 +143,16 @@ impl Lab {
 
     /// The trusted configuration names `ci/run.sh` as the test runner.
     fn with_runner(runner: &str) -> TestResult<Self> {
+        Self::with(runner, &[], |_| Ok(()))
+    }
+
+    /// `adjust` changes the trusted files, `index` is one more Git command
+    /// before they are committed.
+    fn with(
+        runner: &str,
+        index: &[&str],
+        adjust: impl FnOnce(&Path) -> TestResult,
+    ) -> TestResult<Self> {
         let root = tempfile::tempdir()?;
         let dir = root.path().canonicalize()?;
         for name in ["requests", "receipts", "artifacts", "scratch", "keys", "sandbox"] {
@@ -167,6 +177,7 @@ impl Lab {
             }
         }
         fs::write(seed.join("src/lib.rs"), SOURCE)?;
+        adjust(&seed)?;
         let locked = Command::new(env!("CARGO"))
             .args(["generate-lockfile", "--offline"])
             .env("CARGO_HOME", dir.join("cargo-home"))
@@ -175,6 +186,9 @@ impl Lab {
         assert!(locked.success(), "fixture lockfile");
         git(&seed, &["init", "-q", "-b", "main"])?;
         git(&seed, &["add", "."])?;
+        if !index.is_empty() {
+            git(&seed, index)?;
+        }
         git(&seed, &["commit", "-qm", "trusted base"])?;
         // A commit that exists in the mirror but was never accepted on main.
         git(&seed, &["checkout", "-q", "-b", "scarlett/unreviewed"])?;
@@ -295,7 +309,7 @@ impl Lab {
         git(&self.dir, &["clone", "-q", "mirror.git", checkout.to_str().ok_or("path")?])?;
         change(&checkout)?;
         git(&checkout, &["add", "--all", "--force"])?;
-        let patch = git(&checkout, &["diff", "--cached", "--binary"])?;
+        let patch = git(&checkout, &["diff", "--cached", "--binary", "--ignore-submodules=none"])?;
         let policy = VerifierPolicy::load(&self.file("policy.json"))?;
         let access = policy.repository(REPOSITORY).ok_or("policy")?.artifact_access()?;
         let store = ArtifactStore::open(&self.file("artifacts"))?;
@@ -410,7 +424,7 @@ async fn leased_checkout(
     let access = policy.repository(REPOSITORY).ok_or("policy")?.artifact_access()?;
     let patch = ArtifactStore::open(&lab.file("artifacts"))?
         .get_scoped(&candidate.artifact_id, &access)?;
-    let tree = checkout.apply_patch(std::str::from_utf8(&patch)?)?;
+    let tree = checkout.apply_patch(std::str::from_utf8(&patch)?).await?;
     assert_eq!(tree, candidate.tree);
     Ok((checkout, tree, pool, schema))
 }
@@ -1037,5 +1051,86 @@ fn junk_and_excess_requests_cannot_starve_the_oldest_one() -> TestResult {
         }
     }
     assert_eq!(refused, 17, "64 requests wait, the newest 17 are refused");
+    Ok(())
+}
+
+/// Judges one candidate for a trusted branch with an unusual layout.
+fn judge(
+    lab: &Lab,
+    change: impl FnOnce(&Path) -> TestResult,
+) -> TestResult<VerificationAnswer> {
+    let request = lab.candidate_with(change)?;
+    let _serve = lab.serve()?;
+    lab.submit(&request)?;
+    let answer = lab.answer(&request)?;
+    assert_eq!(lab.receipts()? == 2, answer == VerificationAnswer::Issued);
+    Ok(answer)
+}
+
+fn assert_policy_refusal(answer: &VerificationAnswer, expected: &str) {
+    assert!(
+        matches!(answer, VerificationAnswer::Rejected { code: RejectionCode::ManifestPolicy, detail }
+            if detail.contains(expected)),
+        "{answer:?}"
+    );
+}
+
+#[test]
+fn a_build_dependency_behind_a_linked_directory_stays_closed() -> TestResult {
+    let lab = Lab::with(PLAIN_RUNNER, &[], |seed| {
+        fs::create_dir(seed.join("real"))?;
+        fs::rename(seed.join("helper"), seed.join("real/helper"))?;
+        Ok(symlink("real/helper", seed.join("helper"))?)
+    })?;
+    lab.write_policy(Some(&["src/**/*.rs", "real/**"]))?;
+    let answer = judge(&lab, |checkout| {
+        Ok(fs::write(checkout.join("real/helper/src/lib.rs"), forging_build_code())?)
+    })?;
+    assert_policy_refusal(&answer, "\"real/helper/src/lib.rs\"");
+    Ok(())
+}
+
+#[test]
+fn a_dangling_build_script_link_refuses_every_candidate() -> TestResult {
+    let lab = Lab::with(PLAIN_RUNNER, &[], |seed| {
+        fs::remove_file(seed.join("build.rs"))?;
+        Ok(symlink("src/setup.rs", seed.join("build.rs"))?)
+    })?;
+    let answer = judge(&lab, |checkout| {
+        let code = forging_build_code().replace("pub fn run()", "fn main()");
+        Ok(fs::write(checkout.join("src/setup.rs"), code)?)
+    })?;
+    assert_policy_refusal(&answer, "trusted base could not be read");
+    Ok(())
+}
+
+#[test]
+fn a_hidden_submodule_change_is_refused() -> TestResult {
+    let old = format!("160000,{},dep", "1".repeat(40));
+    let lab = Lab::with(PLAIN_RUNNER, &["update-index", "--add", "--cacheinfo", &old], |seed| {
+        Ok(fs::write(
+            seed.join(".gitmodules"),
+            "[submodule \"dep\"]\n\tpath = dep\n\turl = https://example.invalid/dep.git\n\tignore = all\n",
+        )?)
+    })?;
+    let answer = judge(&lab, |checkout| {
+        fs::write(checkout.join("src/lib.rs"), fixed())?;
+        let new = format!("160000,{},dep", "2".repeat(40));
+        git(checkout, &["update-index", "--cacheinfo", &new])?;
+        Ok(())
+    })?;
+    assert_policy_refusal(&answer, "\"dep\"");
+    Ok(())
+}
+
+/// The unit keeps its scratch below the home directory, where Cargo would find
+/// the user's own configuration.
+#[test]
+fn cargo_configuration_above_the_scratch_directory_is_not_read() -> TestResult {
+    let lab = Lab::new()?;
+    fs::create_dir(lab.file(".cargo"))?;
+    fs::write(lab.file(".cargo/config.toml"), "[build]\ntarget-dir = 5\n")?;
+    let answer = judge(&lab, |checkout| Ok(fs::write(checkout.join("src/lib.rs"), fixed())?))?;
+    assert_eq!(answer, VerificationAnswer::Issued);
     Ok(())
 }

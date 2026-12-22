@@ -8,13 +8,21 @@
 //! The verifier's decision counts. The server applies the same rules, as far as
 //! it knows them, so that an agent hears about a problem early.
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::Stdio;
 
 use serde_json::Value;
+use tokio::process::Command;
+
+use crate::sandbox::Toolchain;
+use crate::sandbox::bwrap::merged_usr_symlinks;
+use crate::sandbox::compiler_image::toolchain_root;
 
 const POLICY_FILE: &str = ".scarlett-verification-policy.json";
+/// Where Cargo finds the trusted checkout.
+const WORKSPACE: &str = "/workspace";
 const SHOWN_PATH_CHARS: usize = 160;
 
 /// A repository path with `*` inside a name and `**` for any directories.
@@ -83,11 +91,21 @@ pub struct FixedPaths {
     package_roots: BTreeSet<String>,
     files: BTreeSet<String>,
     directories: BTreeSet<String>,
-    links: Vec<String>,
+    links: Vec<Link>,
+}
+
+#[derive(Clone, Debug)]
+struct Link {
+    path: String,
+    /// The real path at the end of all links, in lowercase.
+    target: String,
+    leads_to_directory: bool,
 }
 
 impl FixedPaths {
-    /// `listing` is the output of `git ls-files -s -z` for the trusted base.
+    /// `listing` is the output of `git ls-files -s -z` or `git ls-tree -r -z`
+    /// for the trusted base. Every link in it has to lead to something inside
+    /// the checkout: a candidate could otherwise create the target.
     pub fn read(checkout: &Path, listing: &str) -> Result<Self, String> {
         let root = canonical(checkout)?;
         let mut fixed = Self::default();
@@ -99,33 +117,48 @@ impl FixedPaths {
                 fixed.package_roots.insert(parent(path).to_lowercase());
             }
             if attributes.starts_with("120000 ") {
-                fixed.links.push(path.to_owned());
+                let target = root.join(path).canonicalize().ok();
+                let Some((target, real)) =
+                    target.and_then(|target| Some((relative(&root, &target)?, target)))
+                else {
+                    return Err(format!(
+                        "the link {} on the trusted branch leads nowhere or out of the repository, so no candidate can be approved until the operator fixes it",
+                        shown(path)
+                    ));
+                };
+                fixed.links.push(Link {
+                    path: path.to_owned(),
+                    target: target.to_lowercase(),
+                    leads_to_directory: real.is_dir(),
+                });
             }
         }
-        fixed.follow_links(&root);
+        fixed.follow_links(|_| false);
         Ok(fixed)
     }
 
-    /// A link that is fixed, or part of a test, fixes what it leads to.
-    fn follow_links(&mut self, root: &Path) {
-        for link in self.links.clone() {
-            let test = link.to_lowercase().split('/').any(|part| part == "tests");
-            if !test && self.reason(&link).is_none() {
-                continue;
+    /// Fixes what protected links lead to, until nothing new turns up. Links
+    /// are protected when they are fixed, part of a test, or in a build-time
+    /// package.
+    fn follow_links(&mut self, build_time: impl Fn(&str) -> bool) {
+        loop {
+            let known = self.files.len() + self.directories.len();
+            for link in self.links.clone() {
+                let path = link.path.to_lowercase();
+                if path.split('/').any(|part| part == "tests")
+                    || build_time(&path)
+                    || self.reason(&path).is_some()
+                {
+                    let fixed = if link.leads_to_directory {
+                        &mut self.directories
+                    } else {
+                        &mut self.files
+                    };
+                    fixed.insert(link.target);
+                }
             }
-            self.fix_target(root, &link);
-        }
-    }
-
-    fn fix_target(&mut self, root: &Path, link: &str) {
-        let Ok(target) = root.join(link).canonicalize() else {
-            return;
-        };
-        if let Some(path) = relative(root, &target) {
-            if target.is_dir() {
-                self.directories.insert(path);
-            } else {
-                self.files.insert(path);
+            if known == self.files.len() + self.directories.len() {
+                return;
             }
         }
     }
@@ -167,7 +200,6 @@ impl FixedPaths {
 
 /// The packages of the trusted base and how they depend on each other.
 pub struct TrustedBuild {
-    root: PathBuf,
     fixed: FixedPaths,
     packages: BTreeMap<String, Package>,
     dependencies: BTreeMap<String, Vec<Dependency>>,
@@ -176,10 +208,8 @@ pub struct TrustedBuild {
 struct Package {
     name: String,
     member: bool,
-    /// Directory in the repository, in lowercase. Absent for outside packages.
+    /// Real directory in the repository. Absent for outside packages.
     directory: Option<String>,
-    /// The same directory with its case kept, for patterns.
-    location: Option<String>,
     macros: bool,
     /// Directories of targets that lie outside `directory`.
     elsewhere: Vec<String>,
@@ -192,9 +222,9 @@ struct Dependency {
 }
 
 impl TrustedBuild {
-    /// Asks Cargo about the trusted checkout. Cargo runs outside the sandbox,
-    /// but only reads manifests: wrappers are off and it stays offline.
-    pub fn read(
+    /// Asks Cargo about the trusted checkout. Cargo sees what a sandboxed build
+    /// sees and nothing else, so no configuration of the user reaches it.
+    pub async fn read(
         checkout: &Path,
         fixed: FixedPaths,
         cargo: &Path,
@@ -206,37 +236,55 @@ impl TrustedBuild {
             .prefix("cargo-metadata-")
             .tempdir_in(scratch)
             .map_err(|_| "could not create a private Cargo home")?;
+        let mut mounts: Vec<OsString> = Vec::new();
         if let Some(vendor) =
             std::env::var_os("SCARLETT_CARGO_VENDOR").filter(|value| !value.is_empty())
         {
-            let vendor = vendor.to_str().ok_or("SCARLETT_CARGO_VENDOR is not UTF-8")?;
-            if vendor.contains(['"', '\\', '\n']) {
-                return Err("SCARLETT_CARGO_VENDOR is not a plain path".into());
-            }
             fs::write(
                 home.path().join("config.toml"),
-                format!(
-                    "[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.vendored-sources]\ndirectory = \"{vendor}\"\n"
-                ),
+                "[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.vendored-sources]\ndirectory = \"/vendor\"\n",
             )
             .map_err(|_| "could not configure vendored dependencies")?;
+            mounts.extend(["--ro-bind".into(), vendor, "/vendor".into()]);
         }
+        let toolchain = Toolchain {
+            cargo: cargo.to_owned(),
+            rustc: rustc.to_owned(),
+        };
+        let toolchain = toolchain_root(&toolchain).map_err(|error| error.to_string())?;
         let output = Command::new("/usr/bin/timeout")
-            .args(["--kill-after=5s", "60s"])
-            .arg(cargo)
-            .args(["metadata", "--offline", "--locked", "--all-features"])
-            .args(["--format-version", "1", "--manifest-path"])
-            .arg(root.join("Cargo.toml"))
-            .current_dir(&root)
+            .args(["--kill-after=5s", "60s", "/usr/bin/bwrap"])
+            .args(["--unshare-all", "--die-with-parent", "--clearenv"])
+            .args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"])
+            .args(["--ro-bind", "/usr", "/usr"])
+            .args(
+                merged_usr_symlinks()
+                    .into_iter()
+                    .flat_map(|(target, link)| ["--symlink".into(), target, link]),
+            )
+            .args(mounts)
+            .arg("--ro-bind")
+            .arg(toolchain)
+            .arg("/toolchain")
+            .arg("--bind")
+            .arg(home.path())
+            .arg("/cargo")
+            .arg("--ro-bind")
+            .arg(&root)
+            .args([WORKSPACE, "--chdir", WORKSPACE])
+            .args(["--setenv", "PATH", "/toolchain/bin:/usr/bin"])
+            .args(["--setenv", "HOME", "/cargo"])
+            .args(["--setenv", "CARGO_HOME", "/cargo"])
+            .args(["--setenv", "RUSTC", "/toolchain/bin/rustc"])
+            .args(["--setenv", "RUSTC_WRAPPER", ""])
+            .args(["--setenv", "RUSTC_WORKSPACE_WRAPPER", ""])
+            .args(["--", "/toolchain/bin/cargo", "metadata", "--offline", "--locked"])
+            .args(["--all-features", "--format-version", "1"])
             .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", home.path())
-            .env("CARGO_HOME", home.path())
-            .env("CARGO_NET_OFFLINE", "true")
-            .env("RUSTC", rustc)
-            .env("RUSTC_WRAPPER", "")
-            .env("RUSTC_WORKSPACE_WRAPPER", "")
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
             .output()
+            .await
             .map_err(|_| "Cargo could not be started to read the trusted packages")?;
         if !output.status.success() {
             let error = String::from_utf8_lossy(&output.stderr);
@@ -262,21 +310,21 @@ impl TrustedBuild {
             let id = text(&package["id"])?;
             let manifest = text(&package["manifest_path"])?;
             let location = Path::new(&manifest).parent().ok_or(UNKNOWN)?;
-            let directory = relative(root, location);
+            let directory = real_path(root, location)?;
             let mut macros = false;
             let mut elsewhere = Vec::new();
             for target in list(&package["targets"])? {
                 let source = text(&target["src_path"])?;
                 let kinds = list(&target["kind"])?;
                 macros |= kinds.iter().any(|kind| kind == "proc-macro");
-                let Some(source) = relative(root, Path::new(&source)) else {
+                let Some(source) = real_path(root, Path::new(&source))? else {
                     continue;
                 };
                 if kinds.iter().any(|kind| kind == "custom-build") {
-                    fixed.files.insert(source.clone());
+                    fixed.files.insert(source.to_lowercase());
                 }
                 if directory.as_ref().is_none_or(|directory| !is_within(&source, directory)) {
-                    elsewhere.push(parent(&source).to_owned());
+                    elsewhere.push(parent(&source).to_lowercase());
                 }
             }
             packages.insert(
@@ -284,11 +332,6 @@ impl TrustedBuild {
                 Package {
                     name: text(&package["name"])?,
                     member: members.iter().any(|member| member.as_str() == Some(&id)),
-                    location: location
-                        .strip_prefix(root)
-                        .ok()
-                        .and_then(Path::to_str)
-                        .map(str::to_owned),
                     directory,
                     macros,
                     elsewhere,
@@ -308,10 +351,8 @@ impl TrustedBuild {
             }
             dependencies.insert(text(&node["id"])?, edges);
         }
-        // Build scripts found just now may be links.
-        fixed.follow_links(root);
+        fixed.follow_links(|_| false);
         Ok(Self {
-            root: root.to_owned(),
             fixed,
             packages,
             dependencies,
@@ -329,15 +370,10 @@ impl TrustedBuild {
             return Err(format!("the trusted workspace has no single package {package:?}"));
         };
         let location = verified
-            .location
+            .directory
             .as_deref()
             .ok_or("the verified package is outside the repository")?;
-        let own = if editable.is_empty() {
-            let directory = verified.directory.clone();
-            Some(directory.ok_or("the verified package is outside the repository")?)
-        } else {
-            None
-        };
+        let own = editable.is_empty().then(|| location.to_lowercase());
         let patterns = if own.is_some() {
             let segments = location.split('/').filter(|segment| !segment.is_empty());
             let rest = ["src", "**", "*.rs"];
@@ -354,18 +390,15 @@ impl TrustedBuild {
         for (id, package) in &self.packages {
             let fixed_package = build_time.contains(id.as_str());
             if let Some(directory) = &package.directory {
-                directories.insert(directory.clone(), fixed_package);
+                directories.insert(directory.to_lowercase(), fixed_package);
             }
             if fixed_package {
                 fixed.directories.extend(package.elsewhere.iter().cloned());
             }
         }
-        for link in &self.fixed.links {
-            let lower = link.to_lowercase();
-            if ancestors(&lower).find_map(|directory| directories.get(directory)) == Some(&true) {
-                fixed.fix_target(&self.root, link);
-            }
-        }
+        fixed.follow_links(|path| {
+            ancestors(path).find_map(|directory| directories.get(directory)) == Some(&true)
+        });
         Ok(EditRules {
             package: package.to_owned(),
             patterns,
@@ -512,19 +545,28 @@ fn canonical(checkout: &Path) -> Result<PathBuf, String> {
         .map_err(|_| "trusted checkout is unavailable".to_owned())
 }
 
-/// The repository path of `path` in lowercase, or `None` outside of it.
+/// The repository path of a resolved `path`, or `None` outside of it.
 fn relative(root: &Path, path: &Path) -> Option<String> {
-    let mut parts = Vec::new();
-    for part in path.strip_prefix(root).ok()?.components() {
-        match part {
-            std::path::Component::Normal(part) => parts.push(part.to_str()?),
-            std::path::Component::ParentDir => {
-                parts.pop()?;
-            }
-            _ => {}
-        }
-    }
-    Some(parts.join("/").to_lowercase())
+    path.strip_prefix(root).ok()?.to_str().map(str::to_owned)
+}
+
+/// Follows every link in a path that Cargo reported. `None` means outside the
+/// workspace. A path that only seems to be inside is an error. The last part
+/// may be missing: a manifest can name a file that does not exist yet.
+fn real_path(root: &Path, reported: &Path) -> Result<Option<String>, String> {
+    let Ok(path) = reported.strip_prefix(WORKSPACE) else {
+        return Ok(None);
+    };
+    let path = root.join(path);
+    path.canonicalize()
+        .or_else(|error| match (path.parent(), path.file_name()) {
+            (Some(parent), Some(name)) => Ok(parent.canonicalize()?.join(name)),
+            _ => Err(error),
+        })
+        .ok()
+        .and_then(|path| relative(root, &path))
+        .map(Some)
+        .ok_or_else(|| "a trusted manifest names a path that leads out of the repository".to_owned())
 }
 
 /// Every directory above `path`, deepest first, ending with the root `""`.
@@ -569,7 +611,14 @@ mod tests {
 
     /// `app` is verified. It uses `util`, the macro crate `macros` (which needs
     /// `syntax`) and, from its build script, `gen` (which needs `shared`).
-    fn workspace(root: &Path) -> Result<TrustedBuild, String> {
+    fn workspace(checkout: &Path) -> Result<TrustedBuild, String> {
+        for name in [
+            "app/src/setup", "app/src/nested", "util/src", "macros/src", "syntax/src", "gen/src",
+            "shared/src", "helpers/src", "other/src", "tools/gen",
+        ] {
+            fs::create_dir_all(checkout.join(name)).map_err(|error| error.to_string())?;
+        }
+        let root = Path::new(WORKSPACE);
         let package = |name: &str, kind: &str, extra: Value| {
             let mut targets = vec![json!({
                 "kind": [kind], "src_path": root.join(name).join("src/lib.rs")
@@ -608,7 +657,7 @@ mod tests {
             ]}
         });
         let tracked = listing(&["app/Cargo.toml", "util/Cargo.toml", "app/src/nested/Cargo.toml"]);
-        TrustedBuild::parse(root, FixedPaths::read(root, &tracked)?, &metadata)
+        TrustedBuild::parse(checkout, FixedPaths::read(checkout, &tracked)?, &metadata)
     }
 
     #[test]
@@ -753,23 +802,78 @@ mod tests {
             assert!(fixed.check(&edit(path)).is_err(), "{path}");
         }
         assert_eq!(fixed.check(&edit("src/lib.rs")), Ok(()));
+
+        // Without a target inside the checkout, no candidate can be judged.
+        for target in ["src/absent.rs", "../outside.rs", "/usr"] {
+            let _ = fs::remove_file(root.path().join("docs"));
+            link(target, "docs")?;
+            let error = FixedPaths::read(root.path(), &format!("120000 a 0\tdocs\0"))
+                .err()
+                .ok_or(target)?;
+            assert!(error.contains("docs"), "{error}");
+        }
         Ok(())
     }
 
     #[test]
-    fn unreadable_metadata_is_an_error() -> TestResult {
+    fn build_time_packages_are_found_through_links() -> TestResult {
         let root = tempfile::tempdir()?;
-        let read = |cargo: &str| {
-            TrustedBuild::read(
+        let root = root.path().canonicalize()?;
+        fs::create_dir_all(root.join("real/deep/gen/src"))?;
+        fs::create_dir_all(root.join("app/src"))?;
+        for file in ["real/deep/gen/src/lib.rs", "app/src/one.rs", "app/src/two.rs"] {
+            fs::write(root.join(file), "")?;
+        }
+        // `gen` is reached through two links and has links of its own.
+        let link = |target: &str, path: &str| std::os::unix::fs::symlink(target, root.join(path));
+        link("real/deep", "middle")?;
+        link("middle/gen", "gen")?;
+        link("../../../../app/src/one.rs", "real/deep/gen/src/one.rs")?;
+        link("../../../../app/src/two.rs", "real/deep/gen/src/two.rs")?;
+        let mut tracked = listing(&["app/Cargo.toml", "real/deep/gen/Cargo.toml"]);
+        for path in ["gen", "middle", "real/deep/gen/src/one.rs", "real/deep/gen/src/two.rs"] {
+            tracked.push_str(&format!("120000 a 0\t{path}\0"));
+        }
+        let package = |name: &str| {
+            json!({"id": name, "name": name,
+                "manifest_path": format!("{WORKSPACE}/{name}/Cargo.toml"),
+                "targets": [{"kind": ["lib"], "src_path": format!("{WORKSPACE}/{name}/src/lib.rs")}]})
+        };
+        let metadata = json!({
+            "workspace_members": ["app", "gen"],
+            "packages": [package("app"), package("gen")],
+            "resolve": {"nodes": [
+                {"id": "app", "deps": [{"pkg": "gen", "dep_kinds": [{"kind": "build"}]}]},
+                {"id": "gen", "deps": []},
+            ]}
+        });
+        let build = TrustedBuild::parse(&root, FixedPaths::read(&root, &tracked)?, &metadata)?;
+        let rules = build.rules("app", &["**".into()])?;
+        for path in ["real/deep/gen/src/lib.rs", "app/src/one.rs", "app/src/two.rs"] {
+            assert!(rules.check(&edit(path)).is_err(), "{path}");
+        }
+        assert_eq!(rules.check(&edit("app/src/lib.rs")), Ok(()));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unreadable_metadata_is_an_error() -> TestResult {
+        let root = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("bin"))?;
+        for program in ["/usr/bin/false", "/usr/bin/true"] {
+            for name in ["cargo", "rustc"] {
+                fs::copy(program, root.path().join("bin").join(name))?;
+            }
+            let build = TrustedBuild::read(
                 root.path(),
                 FixedPaths::default(),
-                Path::new(cargo),
-                Path::new("/usr/bin/false"),
+                &root.path().join("bin/cargo"),
+                &root.path().join("bin/rustc"),
                 root.path(),
             )
-        };
-        assert!(read("/usr/bin/false").is_err());
-        assert!(read("/usr/bin/true").is_err());
+            .await;
+            assert!(build.is_err(), "{program}");
+        }
         for metadata in [json!({}), json!({"packages": [], "workspace_members": []})] {
             assert!(TrustedBuild::parse(root.path(), FixedPaths::default(), &metadata).is_err());
         }

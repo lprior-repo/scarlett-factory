@@ -338,6 +338,7 @@ impl Repository {
             let tree = self
                 .checkout
                 .apply_patch(argument("patch")?)
+                .await
                 .map_err(FactoryError::new)?;
             self.checked_tree = None;
             return Ok(

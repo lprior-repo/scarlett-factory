@@ -230,7 +230,7 @@ impl Checkout {
         Ok(active == Some(true))
     }
 
-    pub fn apply_patch(&mut self, patch: &str) -> Result<String, String> {
+    pub async fn apply_patch(&mut self, patch: &str) -> Result<String, String> {
         if patch.is_empty() || patch.len() > 2 * 1024 * 1024 || patch.contains('\0') {
             return Err(
                 "patch must be nonempty, at most 2 MiB, and contain no NUL bytes".to_owned(),
@@ -238,12 +238,12 @@ impl Checkout {
         }
         let mut git = Git::new(self.workspace.path(), &self.roots.worktree)?;
         let base = self.applied_tree.as_deref().unwrap_or("HEAD");
-        if !git.local(&["diff", "--name-only", "--"])?.is_empty()
+        if !git.local(&["diff", "--name-only", "--ignore-submodules=none", "--"])?.is_empty()
             || !git
                 .local(&["ls-files", "--others", "--exclude-standard", "-z"])?
                 .is_empty()
             || !git
-                .local(&["diff", "--cached", "--name-only", base, "--"])?
+                .local(&["diff", "--cached", "--name-only", "--ignore-submodules=none", base, "--"])?
                 .is_empty()
         {
             return Err("checkout changed before patch application".into());
@@ -258,12 +258,14 @@ impl Checkout {
         let input = input.to_str().ok_or("patch path is not UTF-8")?;
         git.index = Some(scratch.path().join("index"));
         git.local(&["read-tree", base])?;
-        let tracked = git.local(&["ls-files", "-s", "-z"])?;
         git.local(&["apply", "--cached", "--whitespace=error", "--", input])?;
+        // The verifier judges everything since the pinned base, so repairs are
+        // compared with that as well and not with the tree before them.
+        let tracked = git.local(&["ls-tree", "-r", "-z", "HEAD"])?;
         let changes = git.local(&[
-            "diff", "--cached", "--raw", "-z", "--no-renames", base, "--",
+            "diff", "--cached", "--raw", "-z", "--no-renames", "--ignore-submodules=none", "HEAD", "--",
         ])?;
-        self.check_edits(&tracked, &changes, scratch.path())?;
+        self.check_edits(&tracked, &changes, scratch.path()).await?;
         let tree = git.local(&["write-tree"])?;
         let combined;
         let artifact = if self.applied_tree.is_some() {
@@ -302,7 +304,12 @@ impl Checkout {
     /// Tells an agent early what the independent verifier would refuse. The
     /// verifier decides with its own policy; what this server cannot know, it
     /// lets pass.
-    fn check_edits(&self, tracked: &str, changes: &str, scratch: &Path) -> Result<(), String> {
+    async fn check_edits(
+        &self,
+        tracked: &str,
+        changes: &str,
+        scratch: &Path,
+    ) -> Result<(), String> {
         let fixed = candidate::FixedPaths::read(&self.roots.worktree, tracked)?;
         fixed.check(changes)?;
         let environment = |name| std::env::var_os(name).map(PathBuf::from);
@@ -319,9 +326,9 @@ impl Checkout {
         let Some(repository) = self.remote_url().and_then(|url| policy.repository(url)) else {
             return Ok(());
         };
-        let Ok(build) =
-            candidate::TrustedBuild::read(&self.roots.worktree, fixed, &cargo, &rustc, scratch)
-        else {
+        let build =
+            candidate::TrustedBuild::read(&self.roots.worktree, fixed, &cargo, &rustc, scratch);
+        let Ok(build) = build.await else {
             return Ok(());
         };
         let mut refusal = Ok(());
@@ -1467,6 +1474,7 @@ impl<'a> Git<'a> {
             "--binary",
             "--no-ext-diff",
             "--no-textconv",
+            "--ignore-submodules=none",
             "--output",
             output,
             "HEAD",
@@ -1757,8 +1765,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn local_clone_retries_after_rejected_patch() -> Result<(), Box<dyn Error>> {
+    #[tokio::test]
+    async fn local_clone_retries_after_rejected_patch() -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
         let seed = temp.path().join("seed");
         let mirror = temp.path().join("trusted.git");
@@ -1820,12 +1828,12 @@ mod tests {
             "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 100755\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+throwaway\n",
             "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 120000\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+value.txt\n\\ No newline at end of file\n",
         ] {
-            let error = checkout.apply_patch(rejected_patch).err().ok_or("accepted")?;
+            let error = checkout.apply_patch(rejected_patch).await.err().ok_or("accepted")?;
             assert!(error.contains("throwaway.txt") && error.contains("ordinary files"), "{error}");
         }
         // Without a verifier policy the server names only what no policy allows.
         let configuration = "diff --git a/.cargo/config.toml b/.cargo/config.toml\nnew file mode 100644\n--- /dev/null\n+++ b/.cargo/config.toml\n@@ -0,0 +1 @@\n+[build]\n";
-        let error = checkout.apply_patch(configuration).err().ok_or("accepted")?;
+        let error = checkout.apply_patch(configuration).await.err().ok_or("accepted")?;
         assert!(error.contains(".cargo/config.toml") && error.contains("no verifier policy"), "{error}");
         assert!(!checkout.roots.worktree.join("throwaway.txt").exists());
         let git = Git::new(temp.path(), &checkout.roots.worktree)?;
@@ -1834,7 +1842,7 @@ mod tests {
                 .is_empty()
         );
         let patch = "diff --git a/value.txt b/value.txt\n--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-pinned\n+patched\n";
-        let tree = checkout.apply_patch(patch)?;
+        let tree = checkout.apply_patch(patch).await?;
         assert_eq!(checkout.applied_tree(), Some(tree.as_str()));
         let artifact_id = checkout.artifact_id().ok_or("patch artifact missing")?;
         assert_eq!(
@@ -1845,14 +1853,14 @@ mod tests {
             fs::read_to_string(checkout.roots.worktree.join("value.txt"))?,
             "patched\n"
         );
-        assert!(checkout.apply_patch(patch).is_err());
+        assert!(checkout.apply_patch(patch).await.is_err());
         let repair = "--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-patched\n+fixed\n--- a/second.txt\n+++ b/second.txt\n@@ -1 +1 @@\n-original\n+updated\n";
         let second = checkout.roots.worktree.join("second.txt");
         fs::write(&second, "externally changed\n")?;
-        assert!(checkout.apply_patch(repair).is_err());
+        assert!(checkout.apply_patch(repair).await.is_err());
         assert_eq!(fs::read_to_string(&second)?, "externally changed\n");
         fs::write(&second, "original\n")?;
-        let repaired = checkout.apply_patch(repair)?;
+        let repaired = checkout.apply_patch(repair).await?;
         assert_ne!(tree, repaired);
         assert_eq!(fs::read_to_string(&second)?, "updated\n");
         assert_eq!(
@@ -1864,7 +1872,7 @@ mod tests {
             &checkout.artifact_access,
         )?;
         let mut fresh = provision_workspace(mapping.clone(), workspaces.clone(), None, None)?;
-        assert_eq!(fresh.apply_patch(std::str::from_utf8(&stored)?)?, repaired);
+        assert_eq!(fresh.apply_patch(std::str::from_utf8(&stored)?).await?, repaired);
         drop(fresh);
         drop(checkout);
         assert_eq!(fs::read_dir(&workspaces)?.count(), 0);

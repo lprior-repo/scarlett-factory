@@ -136,7 +136,7 @@ fn bind_ops(kind: &str, src: &Path, dest: &Path) -> Vec<OsString> {
     ]
 }
 
-fn merged_usr_symlinks() -> Vec<(OsString, OsString)> {
+pub(crate) fn merged_usr_symlinks() -> Vec<(OsString, OsString)> {
     let mut ops = vec![
         (OsString::from("/usr/bin"), OsString::from("/bin")),
         (OsString::from("/usr/lib"), OsString::from("/lib")),

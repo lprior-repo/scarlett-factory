@@ -222,9 +222,9 @@ impl Verification {
     }
 
     /// Reads the edit rules from the trusted base, before the patch is applied.
-    fn edit_rules(&self, scratch: &Path) -> Result<EditRules> {
+    async fn edit_rules(&self, scratch: &Path) -> Result<EditRules> {
         let fixed = FixedPaths::read(&self.checkout, &self.git(&["ls-files", "-s", "-z"])?)?;
-        let build = TrustedBuild::read(&self.checkout, fixed, &self.cargo, &self.rustc, scratch)?;
+        let build = TrustedBuild::read(&self.checkout, fixed, &self.cargo, &self.rustc, scratch).await?;
         Ok(build.rules(&self.package, &self.editable)?)
     }
 
@@ -237,6 +237,7 @@ impl Verification {
                 "-z",
                 "--no-ext-diff",
                 "--no-renames",
+                "--ignore-submodules=none",
                 &self.base,
                 &self.tree,
                 "--",
@@ -653,7 +654,7 @@ async fn verify_patch(
     let base = v.base.clone();
     v.git(&["checkout", "--detach", &base])?;
     v.check(&v.git(&["rev-parse", "HEAD^{tree}"])?)?;
-    let rules = match v.edit_rules(temp) {
+    let rules = match v.edit_rules(temp).await {
         Ok(rules) => rules,
         Err(error) => {
             eprintln!("Could not work out what the candidate may change: {error}");
