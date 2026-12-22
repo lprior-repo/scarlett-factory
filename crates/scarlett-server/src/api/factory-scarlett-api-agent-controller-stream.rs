@@ -1,4 +1,8 @@
-use std::{convert::Infallible, future, sync::Arc, time::Instant};
+use std::{
+    convert::Infallible, future,
+    sync::{Arc, LazyLock},
+    time::Instant,
+};
 
 use axum::{
     body::{Body, Bytes},
@@ -120,18 +124,20 @@ pub(super) fn clear_approval(events: &Events, tool_call_id: &str) {
     }
 }
 
-fn view(request: &Request) -> Result<SseView, &'static str> {
+fn options(request: &Request) -> Result<(SseView, bool), &'static str> {
     let pairs = hono_query_pairs(request);
+    let report_instance = pairs.iter()
+        .any(|(key, value)| key == "approvalInstance" && value == "true");
     let mut values = pairs.iter().filter(|(key, _)| key == "displayState");
     let Some((_, value)) = values.next() else {
-        return Ok(SseView::Full);
+        return Ok((SseView::Full, report_instance));
     };
     if values.next().is_some() {
         return Err("array");
     }
     match value.as_ref() {
-        "true" => Ok(SseView::Full),
-        "false" => Ok(SseView::Lean),
+        "true" => Ok((SseView::Full, report_instance)),
+        "false" => Ok((SseView::Lean, report_instance)),
         _ => Err("string"),
     }
 }
@@ -143,11 +149,15 @@ pub(super) async fn handle(
     session_id: &str,
     request: Request,
 ) -> Response {
-    let view = view(&request);
+    static APPROVAL_INSTANCE: LazyLock<SseFrame> = LazyLock::new(|| {
+        let id = uuid::Uuid::new_v4();
+        SseFrame::new(format!("event: approval-instance\ndata: \"{id}\"\n\n"))
+    });
+    let options = options(&request);
     let (parts, _) = request.into_parts();
     let headers = &parts.headers;
-    let view = match view {
-        Ok(view) => view,
+    let (view, report_approval_instance) = match options {
+        Ok(options) => options,
         Err(kind) => {
             return native_json(
                 StatusCode::BAD_REQUEST,
@@ -183,7 +193,8 @@ pub(super) async fn handle(
         }
         Err(error) => return error.stream_response(headers),
     };
-    match events.subscribe(view, Instant::now()) {
+    let tail = report_approval_instance.then(|| SseMessage::raw(APPROVAL_INSTANCE.clone()));
+    match events.subscribe_with_tail(view, Instant::now(), tail) {
         Ok(subscription) => response(events, subscription, shutdown, headers),
         Err(error) => {
             tracing::debug!(%error, "controller SSE subscription refused");

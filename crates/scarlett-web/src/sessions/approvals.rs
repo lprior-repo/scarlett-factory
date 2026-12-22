@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::{api, feed};
 
-const INTERRUPTED: &str = "A previous tool approval is no longer available. If the turn did not finish, send your message again.";
+const INTERRUPTED: &str = "The previous tool approval was interrupted by a server restart. If the turn did not finish, send your message again.";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -77,34 +77,50 @@ pub(super) fn ToolApprovals(
     let mut submitting = use_signal(|| false);
     let mut submitted = use_signal(|| None::<(String, bool)>);
     let mut failure = use_signal(|| None::<String>);
+    let mut approval_instance = use_signal(|| None::<String>);
 
-    feed::use_events(&format!("{url}/stream"), |events| {
+    feed::use_events(&format!("{url}/stream?approvalInstance=true"), |events| {
         let mut opened = false;
-        let key_on_open = approval_key.clone();
+        let key_on_instance = approval_key.clone();
         let key_on_message = approval_key.clone();
         events.listen("open", move |_| {
             pending.set(None);
-            if remembered_approval(&key_on_open).is_some() {
-                failure.set(Some(INTERRUPTED.into()));
-            }
+            approval_instance.set(None);
             if opened {
                 on_binding.call(());
             }
             opened = true;
             on_end.call(());
         })?;
+        events.listen("approval-instance", move |event| {
+            let Some(instance) = feed::decode::<String>(event) else { return };
+            if let Some(call) = pending.peek().as_ref() {
+                remember_approval(&key_on_instance, Some((&instance, &call.tool_call_id)));
+            } else if let Some(previous) = remembered_approval(&key_on_instance) {
+                if previous.split_once(':').is_some_and(|(seen, _)| seen != instance) {
+                    failure.set(Some(INTERRUPTED.into()));
+                } else {
+                    remember_approval(&key_on_instance, None);
+                }
+            }
+            approval_instance.set(Some(instance));
+        })?;
         events.listen("message", move |event| match feed::decode(event) {
             Some(Frame::ThreadChanged | Frame::ThreadCreated | Frame::ThreadDeleted) => {
                 on_binding.call(());
             }
             Some(Frame::ToolApprovalRequired(request)) if request.thread_id == thread_id => {
-                remember_approval(&key_on_message, Some(&request.tool_call_id));
+                if let Some(instance) = approval_instance.peek().as_deref() {
+                    remember_approval(&key_on_message, Some((instance, &request.tool_call_id)));
+                }
                 submitted.set(None);
                 pending.set(Some(request));
                 failure.set(None);
             }
             Some(Frame::ToolEnd { id }) => {
-                if remembered_approval(&key_on_message).as_deref() == Some(&id) {
+                if remembered_approval(&key_on_message)
+                    .is_some_and(|value| value.split_once(':').is_some_and(|(_, call)| call == id))
+                {
                     remember_approval(&key_on_message, None);
                     failure.set(None);
                 }
@@ -176,7 +192,7 @@ pub(super) fn ToolApprovals(
                     remember_approval(&approval_key, None);
                     clear_matching(pending, &id);
                     failure.set(Some(match response.reason.as_deref() {
-                        Some("not_pending") => INTERRUPTED.into(),
+                        Some("not_pending") => "This approval is no longer pending. If the turn did not finish, send your message again.".into(),
                         _ => "The decision was not accepted. Refresh the session to check its status.".into(),
                     }));
                 }
@@ -236,10 +252,10 @@ fn remembered_approval(key: &str) -> Option<String> {
     approval_storage()?.get_item(key).ok().flatten()
 }
 
-fn remember_approval(key: &str, id: Option<&str>) {
+fn remember_approval(key: &str, approval: Option<(&str, &str)>) {
     let Some(storage) = approval_storage() else { return };
-    let _ = match id {
-        Some(id) => storage.set_item(key, id),
+    let _ = match approval {
+        Some((instance, id)) => storage.set_item(key, &format!("{instance}:{id}")),
         None => storage.remove_item(key),
     };
 }
