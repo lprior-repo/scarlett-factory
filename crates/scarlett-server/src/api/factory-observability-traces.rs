@@ -419,6 +419,20 @@ fn span(mut v: Value, projection: SpanProjection) -> Value {
         "error"
     };
     if let Some(o) = v.as_object_mut() {
+        if matches!(projection, SpanProjection::LightList) {
+            let null = Value::Null;
+            for (preview, payload) in [
+                ("inputPreview", "input"),
+                ("outputPreview", "output"),
+                ("errorPreview", "error"),
+            ] {
+                let value = super::observability_trace_query::preview::read_preview(
+                    o.get(preview),
+                    o.get(payload).unwrap_or(&null),
+                );
+                o.insert(preview.to_owned(), value);
+            }
+        }
         if matches!(
             projection,
             SpanProjection::LightDetail | SpanProjection::LightList
