@@ -95,6 +95,21 @@ impl Repository {
         protected_target: Option<&str>,
         message: &str,
     ) -> Result<TrustedPublicationAuthorization, FactoryError> {
+        self.checkout
+            .await_independent_receipt(
+                tree,
+                self.checkout.publish_branch().ok_or_else(|| FactoryError::new("Missing candidate branch"))?,
+                package,
+                passed,
+                || async {
+                    matches!(
+                        tokio::time::timeout(Duration::from_secs(2), self.writable()).await,
+                        Ok(Ok(true))
+                    )
+                },
+            )
+            .await
+            .map_err(FactoryError::new)?;
         let protected = if let Some(target) = protected_target {
             Some(
                 self.checkout
