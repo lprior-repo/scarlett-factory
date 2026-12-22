@@ -3,6 +3,7 @@ mod catalog_environment;
 mod health_mode;
 mod launch_environment;
 mod launch_root;
+mod logging;
 
 #[path = "api/factory-spa.rs"]
 mod factory_spa;
@@ -479,6 +480,7 @@ mod fleet_catalog_startup_tests {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
+    logging::install();
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--build-mode")) {
         println!("{BUILD_MODE}");
         return Ok(());
@@ -487,6 +489,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return serve_health_only(address).await;
     }
     launch_environment::load(launch_root::root())?;
+    let dispatch_pause = scarlett_runtime::dispatcher::pause::DispatchPause::from_config(
+        launch_environment::var(scarlett_runtime::dispatcher::pause::PAUSE_FILE_ENV).as_deref(),
+    )?;
     let port = match launch_environment::var("PORT") {
         Some(port) => port.parse()?,
         None => 8080,
@@ -805,6 +810,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .build()?,
         run_slots: dispatch_ledger,
         dispatch_limits,
+        dispatch_pause,
         vector_store,
     };
     let github_backlog = ((projects.github_app.is_some() || projects.github_token.is_some())

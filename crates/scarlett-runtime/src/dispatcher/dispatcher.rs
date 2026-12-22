@@ -1,6 +1,5 @@
 use crate::pg::factory_dispatch_cycle::{
-    CycleClaims, CycleLease, claim_cycle_with_limits, claim_supported_cycle_with_limits,
-    cycle_delay_ms,
+    ClaimScope, CycleClaims, CycleLease, claim_scoped_cycle, cycle_delay_ms,
 };
 use scarlett_core::contracts::factory_dispatch_cycle::{Cycle, Slot};
 use scarlett_core::contracts::factory_dispatch_policy::DispatchLimits;
@@ -9,6 +8,7 @@ use scarlett_core::contracts::factory_dispatch_policy::SlotsInUse;
 use scarlett_core::contracts::factory_dispatch_wake::{DispatchLoop, WakeAction};
 use sqlx::PgPool;
 
+use crate::dispatcher::pause::DispatchPause;
 use crate::dispatcher::slots::{RunSlots, SlotsLedger};
 
 #[derive(Debug)]
@@ -19,6 +19,7 @@ pub struct Dispatcher {
     ledger: SlotsLedger,
     loop_state: DispatchLoop,
     supported_org: Option<String>,
+    pause: DispatchPause,
 }
 
 impl Dispatcher {
@@ -43,6 +44,7 @@ impl Dispatcher {
             ledger,
             loop_state: DispatchLoop::default(),
             supported_org: None,
+            pause: DispatchPause::disabled(),
         }
     }
 
@@ -57,6 +59,16 @@ impl Dispatcher {
     pub fn with_supported_claims(mut self, org_id: impl Into<String>) -> Self {
         self.supported_org = Some(org_id.into());
         self
+    }
+
+    pub fn with_pause(mut self, pause: DispatchPause) -> Self {
+        self.pause = pause;
+        self
+    }
+
+    /// Whether the pause switch held claims at its last check.
+    pub fn paused(&self) -> bool {
+        self.pause.is_paused()
     }
 
     pub fn pool(&self) -> &PgPool {
@@ -96,23 +108,26 @@ impl Dispatcher {
     }
 
     pub async fn run_cycle(&mut self, now_ms: i64) -> Result<CycleClaims, sqlx::Error> {
+        // A paused cycle still claims what it needs to settle or recover runs
+        // that already executed.
+        let scope = if self.pause.refresh().await {
+            ClaimScope::ExecutedRuns
+        } else {
+            ClaimScope::All
+        };
         let reservation = self.ledger.reserve_cycle(self.limits).ok_or_else(|| {
             sqlx::Error::Protocol("could not reserve dispatcher claim slots".to_owned())
         })?;
         let in_use = reservation.in_use();
-        let claims = if let Some(org_id) = &self.supported_org {
-            claim_supported_cycle_with_limits(
-                &self.pool,
-                self.cycle_lease(now_ms),
-                in_use,
-                self.limits,
-                org_id,
-            )
-            .await?
-        } else {
-            claim_cycle_with_limits(&self.pool, self.cycle_lease(now_ms), in_use, self.limits)
-                .await?
-        };
+        let claims = claim_scoped_cycle(
+            &self.pool,
+            self.cycle_lease(now_ms),
+            in_use,
+            self.limits,
+            self.supported_org.as_deref(),
+            scope,
+        )
+        .await?;
         let additional = Cycle::with_limits(in_use, self.limits)
             .additions_to(claims.slots)
             .ok_or_else(|| {

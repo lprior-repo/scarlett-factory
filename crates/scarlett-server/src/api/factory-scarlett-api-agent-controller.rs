@@ -1354,6 +1354,7 @@ pub(crate) mod test_support {
                 Some(8.0),
                 Some(2.0),
             ),
+            dispatch_pause: scarlett_runtime::dispatcher::pause::DispatchPause::disabled(),
             vector_store: None,
         }
     }

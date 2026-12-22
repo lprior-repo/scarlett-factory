@@ -197,6 +197,9 @@ impl MaintenanceHandler for Maintenance {
                     Ok(completed)
                 }
                 MaintenanceLane::RouteAgain => {
+                    if self.effects.storage.dispatch_pause.refresh().await {
+                        return Ok(0);
+                    }
                     let mut scan = self.route_scan.lock().await;
                     super::super::factory_intake_route_again_worker::step(
                         &self.effects.storage.pool,

@@ -221,3 +221,49 @@ async fn populated_legacy_gitlab_receipts_backfill_once()
     assert_eq!(notification_count, 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn paused_gitlab_notification_waits_and_is_delivered_after_the_pause()
+-> Result<(), Box<dyn std::error::Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let mut storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    seed(&storage.pool).await?;
+    let pause_dir = tempfile::tempdir()?;
+    let pause_file = pause_dir.path().join("pause");
+    std::fs::write(&pause_file, b"")?;
+    storage.dispatch_pause =
+        scarlett_runtime::dispatcher::pause::DispatchPause::at(pause_file.clone());
+    dispatch(&storage, &event("held-delivery")).await?;
+
+    async fn answers(pool: &sqlx::PgPool) -> sqlx::Result<i64> {
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_messages WHERE thread_id='replay-thread'")
+            .fetch_one(pool)
+            .await
+    }
+    let run_worker = async |delivered_when: usize| -> Result<(), Box<dyn std::error::Error>> {
+        sqlx::query("UPDATE scarlett_schedules SET next_fire_at = 0")
+            .execute(&storage.pool)
+            .await?;
+        let (stop, shutdown) = tokio::sync::watch::channel(false);
+        let worker = tokio::spawn(run(storage.clone(), shutdown));
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            if delivered_when > 0 && answers(&storage.pool).await? >= 2 {
+                break;
+            }
+        }
+        stop.send(true)?;
+        worker.await?;
+        assert_eq!(delivered(&storage.pool).await?.len(), delivered_when);
+        Ok(())
+    };
+    run_worker(0).await?;
+    assert_eq!(answers(&storage.pool).await?, 0, "a paused notification woke the agent");
+
+    std::fs::remove_file(&pause_file)?;
+    run_worker(1).await?;
+    assert_eq!(delivered(&storage.pool).await?, ["held-delivery"]);
+    assert_eq!(answers(&storage.pool).await?, 2, "the signal and its answer");
+    Ok(())
+}

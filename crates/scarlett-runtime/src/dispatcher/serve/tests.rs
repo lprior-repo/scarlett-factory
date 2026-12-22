@@ -1238,3 +1238,113 @@ async fn dropped_peer_wake_does_not_starve_ready_work_or_lease_renewal()
     pool.close().await;
     Ok(())
 }
+
+async fn pending_status(pool: &PgPool, id: &str) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("SELECT status FROM factory_pending_starts WHERE id = $1::uuid")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+}
+
+/// Holds claims while the pause file exists, keeps renewing the running claim,
+/// and resumes within one poll after the file is removed.
+async fn pause_script(
+    pool: &PgPool,
+    pause_path: &std::path::Path,
+    first: &str,
+    second: &str,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let poll = Duration::from_millis(POLL_MS.unsigned_abs());
+    // A start whose run already executed is claimed even while paused, which
+    // also shows that the paused claim query itself succeeds.
+    let executed = "00000000-0000-4000-8000-0000000000a3";
+    insert_pending_start(pool, executed, "executed start").await?;
+    sqlx::query(
+        "CREATE TEMP TABLE factory_open_runs AS
+         SELECT 'factory-kickoff:' || id::text || ':1' AS kickoff_id, org_id, factory_project_id,
+                binding_id, NULL::text AS end_reason
+         FROM factory_pending_starts WHERE id = $1::uuid",
+    )
+    .bind(executed)
+    .execute(pool)
+    .await?;
+    timeout(poll * 5, async {
+        while pending_status(pool, executed).await? != "leased" {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await
+    .map_err(|_| "a start with an executed run was not recovered while paused")??;
+    tokio::time::sleep(poll * 3).await;
+    if pending_status(pool, first).await? != "pending" {
+        return Err("a claim ran while the pause file existed".into());
+    }
+    std::fs::remove_file(pause_path)?;
+    timeout(poll * 5, async {
+        while pending_status(pool, first).await? != "leased" {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await
+    .map_err(|_| "the pending start was not claimed within five polls of resuming")??;
+
+    std::fs::write(pause_path, b"")?;
+    insert_pending_start(pool, second, "second start").await?;
+    let before = stored_pending_lease(pool, first).await?.1;
+    timeout(Duration::from_millis(LEASE_MS.unsigned_abs()), async {
+        while stored_pending_lease(pool, first).await?.1 <= before {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await
+    .map_err(|_| "the running claim was not renewed while paused")??;
+    if pending_status(pool, second).await? != "pending" {
+        return Err("a new claim ran while the pause file was present again".into());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PG_TEST_URL pointing to disposable PostgreSQL"]
+async fn pause_file_holds_new_claims_while_renewal_continues_and_resumes_within_a_poll()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    const FIRST: &str = "00000000-0000-4000-8000-0000000000a1";
+    const SECOND: &str = "00000000-0000-4000-8000-0000000000a2";
+    let url = std::env::var("SCARLETT_PG_TEST_URL")?;
+    let pool = pending_start_fixture(&url, FIRST).await?;
+    let dir = tempfile::tempdir()?;
+    let pause_path = dir.path().join("pause");
+    std::fs::write(&pause_path, b"")?;
+    let mut dispatcher = Dispatcher::new("owner-pause:pool", pool.clone()).with_pause(
+        crate::dispatcher::pause::DispatchPause::at(pause_path.clone()),
+    );
+    let handler = BlockingHandler::default();
+    let broker = MemoryBroker::new();
+    let effects = Effects;
+    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+    let serve = super::serve_with_drain_budget(
+        super::Serve {
+            dispatcher: &mut dispatcher,
+            broker: &broker,
+            origin: "replica-a",
+            wake: Arc::new(Notify::new()),
+            shutdown: &mut shutdown_rx,
+            decision_effects: &effects,
+            pending_handler: &handler,
+            maintenance: NeverMaintenance,
+        },
+        Duration::from_millis(200),
+    );
+    let script = async {
+        let outcome = pause_script(&pool, &pause_path, FIRST, SECOND).await;
+        shutdown_tx.send(true).ok();
+        outcome
+    };
+    let (_report, outcome) = timeout(Duration::from_secs(90), async { tokio::join!(serve, script) })
+        .await
+        .map_err(|_| "the paused dispatch loop did not stop")?;
+    outcome
+}

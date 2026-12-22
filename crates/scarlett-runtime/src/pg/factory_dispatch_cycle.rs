@@ -1,7 +1,7 @@
 use crate::pg::factory_dispatch_leases::{
     DecisionClaim, DeferredDecisionRow, LeaseClaim, PendingStartRow, claim_deferred_decisions,
-    claim_pending_starts, claim_pending_starts_for_org, claim_supported_decisions,
-    next_claimable_at_ms,
+    claim_executed_decisions, claim_executed_starts, claim_pending_starts,
+    claim_pending_starts_for_org, claim_supported_decisions, next_claimable_at_ms,
 };
 use scarlett_core::contracts::factory_dispatch_cycle::{Cycle, STAGES, Slot};
 use scarlett_core::contracts::factory_dispatch_policy::{
@@ -15,6 +15,15 @@ pub struct CycleLease<'a> {
     pub owner_id: &'a str,
     pub now_ms: i64,
     pub lease_expires_at_ms: i64,
+}
+
+/// Which rows a cycle may lease.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaimScope {
+    All,
+    /// Only rows that settle or recover a run that already executed. None of
+    /// these claims begins a run or a model call.
+    ExecutedRuns,
 }
 
 #[derive(Clone, Debug)]
@@ -45,21 +54,22 @@ pub async fn claim_cycle_with_limits(
     in_use: SlotsInUse,
     limits: DispatchLimits,
 ) -> Result<CycleClaims, sqlx::Error> {
-    claim_cycle_inner(pool, lease, in_use, limits, None).await
+    claim_scoped_cycle(pool, lease, in_use, limits, None, ClaimScope::All).await
 }
 
 /// Leases every stage inside one transaction. Any stage or validation failure drops
 /// the transaction, so no row stays leased (or has its attempt count bumped) for a
 /// cycle whose claims the caller never receives.
-async fn claim_cycle_inner(
+pub async fn claim_scoped_cycle(
     pool: &PgPool,
     lease: CycleLease<'_>,
     in_use: SlotsInUse,
     limits: DispatchLimits,
     org_id: Option<&str>,
+    scope: ClaimScope,
 ) -> Result<CycleClaims, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let claims = claim_stages(&mut tx, lease, in_use, limits, org_id).await?;
+    let claims = claim_stages(&mut tx, lease, in_use, limits, org_id, scope).await?;
     tx.commit().await?;
     Ok(claims)
 }
@@ -70,6 +80,7 @@ async fn claim_stages(
     in_use: SlotsInUse,
     limits: DispatchLimits,
     org_id: Option<&str>,
+    scope: ClaimScope,
 ) -> Result<CycleClaims, sqlx::Error> {
     let mut cycle = Cycle::with_limits(in_use, limits);
     let mut claims = CycleClaims {
@@ -96,6 +107,9 @@ async fn claim_stages(
         match stage.decision_lane() {
             None => {
                 let rows = match org_id {
+                    _ if scope == ClaimScope::ExecutedRuns => {
+                        claim_executed_starts(&mut *conn, claim, org_id).await?
+                    }
                     Some(org_id) => claim_pending_starts_for_org(&mut *conn, claim, org_id).await?,
                     None => claim_pending_starts(&mut *conn, claim).await?,
                 };
@@ -125,6 +139,9 @@ async fn claim_stages(
                     lane: Some(lane),
                 };
                 let rows = match org_id {
+                    _ if scope == ClaimScope::ExecutedRuns => {
+                        claim_executed_decisions(&mut *conn, decision_claim, org_id).await?
+                    }
                     Some(org_id) => {
                         claim_supported_decisions(&mut *conn, decision_claim, org_id).await?
                     }
@@ -166,7 +183,7 @@ pub async fn claim_supported_cycle_with_limits(
     limits: DispatchLimits,
     org_id: &str,
 ) -> Result<CycleClaims, sqlx::Error> {
-    claim_cycle_inner(pool, lease, in_use, limits, Some(org_id)).await
+    claim_scoped_cycle(pool, lease, in_use, limits, Some(org_id), ClaimScope::All).await
 }
 
 pub async fn cycle_delay_ms(

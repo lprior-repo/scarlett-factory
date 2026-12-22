@@ -835,9 +835,16 @@ impl GitlabMessage<'_> {
         else {
             return Ok(false);
         };
-        let response = match authoring::target(item, &mut tx, storage, org, project, branch, role)
-            .await?
+        let mut target =
+            authoring::target(item, &mut tx, storage, org, project, branch, role).await?;
+        // While paused, a live session is treated like an offline one: the
+        // message is queued and the authoring lane delivers it after the pause.
+        if matches!(target, Some(authoring::Target::Active(_)))
+            && storage.dispatch_pause.refresh().await
         {
+            target = Some(authoring::Target::Offline);
+        }
+        let response = match target {
             Some(authoring::Target::Active(active)) => {
                 let Some(content) = active
                     .deliver(&mut tx, board, role, &decision, source_id)
@@ -1255,4 +1262,113 @@ mod tests {
         assert!(!owns_gitlab_branch(Some(&key), "gitlab.example", "100"));
     }
 
+    #[tokio::test]
+    async fn paused_webhook_queues_the_message_instead_of_waking_the_session()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::{GitlabMessage, authoring};
+        use scarlett_runtime::session_runtime::SessionSpec;
+
+        const PROJECT: &str = "c4000000-0000-4000-8000-000000000001";
+        const ITEM: &str = "c4000000-0000-4000-8000-000000000002";
+        const SESSION: &str = "c4000000-0000-4000-8000-000000000003";
+        const IDENTITY: &str = "gitlab:octo/repo:delivery";
+        let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+        let mut storage =
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+        let pool = storage.pool.clone();
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        sqlx::query(
+            "INSERT INTO factory_projects (id, org_id, created_by, name, default_model_id, created_at, updated_at)
+             VALUES ($1::uuid, 'local', 'local', 'Paused webhook', 'fixture-model', now(), now())",
+        )
+        .bind(PROJECT)
+        .execute(&pool)
+        .await?;
+        crate::units::factory_intake_registry::seed_new_project(&pool, "local", PROJECT).await?;
+        let mut tx = pool.begin().await?;
+        let (board, role) = authoring::work_board(&mut tx, "local", PROJECT)
+            .await?
+            .ok_or("seeded project has no work board")?;
+        for sql in [
+            format!(
+                "INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at)
+                 VALUES ('{ITEM}', 'local', '{PROJECT}', 'Paused work', now(), now())"
+            ),
+            format!(
+                "INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board, stages,
+                     stage_history, sessions, created_by, created_at, updated_at)
+                 VALUES ('{ITEM}', 'local', '{PROJECT}', '{ITEM}', 'work', '[\"execute\"]', '[]',
+                     jsonb_build_object('{role}', jsonb_build_object('sessionId','{SESSION}','threadId','{SESSION}',
+                         'startedBy','local','branch','work')), 'local', now(), now())"
+            ),
+            format!(
+                "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
+                     thread_id, resource_id, session_id, branch, status, created_at)
+                 VALUES (gen_random_uuid(), 'local', '{PROJECT}', '{ITEM}', '{role}', '{SESSION}', '{PROJECT}',
+                     '{SESSION}', 'work', 'active', now())"
+            ),
+            format!(
+                "INSERT INTO source_control_sessions (id, session_id, project_repository_id, factory_project_id,
+                     org_id, user_id, branch, base_branch, visibility, created_at, updated_at)
+                 VALUES (gen_random_uuid(), '{SESSION}', 'repository', '{PROJECT}', 'local', 'local', 'work',
+                     'main', 'org', now(), now())"
+            ),
+            format!(
+                "INSERT INTO scarlett_threads (id, \"resourceId\", title, metadata, \"createdAt\", \"updatedAt\")
+                 VALUES ('{SESSION}', '{PROJECT}', 'Paused', '{{\"factorySessionId\":\"{SESSION}\"}}', now(), now())"
+            ),
+        ] {
+            sqlx::query(&sql).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        storage.sessions.create_session(SessionSpec {
+            id: SESSION.to_owned(),
+            owner_id: "local".to_owned(),
+            resource_id: PROJECT.to_owned(),
+            resource_explicit: true,
+            org_id: Some("local".to_owned()),
+            thread_id: None,
+            project_id: None,
+            initial_state: serde_json::from_value(json!({"factoryProjectId": PROJECT}))?,
+        })?;
+        let mut tx = pool.begin().await?;
+        let target =
+            authoring::target(ITEM, &mut tx, &storage, "local", PROJECT, "work", &role).await?;
+        assert!(
+            matches!(target, Some(authoring::Target::Active(_))),
+            "the session must be able to answer, or this test proves nothing"
+        );
+        tx.rollback().await?;
+
+        let pause_dir = tempfile::tempdir()?;
+        let pause_file = pause_dir.path().join("pause");
+        std::fs::write(&pause_file, b"")?;
+        storage.dispatch_pause = scarlett_runtime::dispatcher::pause::DispatchPause::at(pause_file);
+        let message = GitlabMessage {
+            org: "local",
+            project: PROJECT,
+            identity: IDENTITY,
+            username: "alice",
+            branch: "work",
+            item: ITEM,
+            revision: 1,
+            role: &role,
+            decision: json!({
+                "type":"sendMessage", "role":role, "priority":"high", "message":"address the comment",
+                "idempotencyKey":format!("{IDENTITY}:address-merge-request-comment")
+            }),
+        };
+        let ignored = message.send(pool.begin().await?, &storage, board, None).await?;
+        assert!(!ignored);
+        let queued: (String, i32) =
+            sqlx::query_as("SELECT status, attempts FROM factory_deferred_decisions")
+                .fetch_one(&pool)
+                .await?;
+        assert_eq!(queued, ("pending".to_owned(), 0));
+        let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_messages")
+            .fetch_one(&pool)
+            .await?;
+        assert_eq!(messages, 0, "the paused message reached the session");
+        Ok(())
+    }
 }

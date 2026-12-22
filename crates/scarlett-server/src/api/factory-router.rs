@@ -205,21 +205,27 @@ async fn readiness(
     Extension(storage): Extension<ProjectReads>,
     dispatcher: Option<Extension<tokio::task::AbortHandle>>,
 ) -> (StatusCode, axum::Json<serde_json::Value>) {
+    let paused = storage.dispatch_pause.refresh().await;
     if !storage.dispatch_enabled || dispatcher.is_some_and(|Extension(handle)| handle.is_finished())
     {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(json!({"status":"unavailable","reason":"dispatcher_inactive"})),
+            axum::Json(json!({
+                "status":"unavailable","reason":"dispatcher_inactive","dispatch_paused":paused
+            })),
         );
     }
     let check = sqlx::query(
         "SELECT 1 FROM factory_projects, factory_run_bindings, factory_pending_starts, scarlett_threads LIMIT 0",
     ).execute(&storage.pool);
     match tokio::time::timeout(std::time::Duration::from_secs(2), check).await {
-        Ok(Ok(_)) => (StatusCode::OK, axum::Json(json!({"status":"ready"}))),
+        Ok(Ok(_)) => (
+            StatusCode::OK,
+            axum::Json(json!({"status":"ready","dispatch_paused":paused})),
+        ),
         _ => (
             StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(json!({"status":"unavailable"})),
+            axum::Json(json!({"status":"unavailable","dispatch_paused":paused})),
         ),
     }
 }

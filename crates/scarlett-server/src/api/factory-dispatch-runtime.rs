@@ -146,7 +146,8 @@ impl Runtime {
                 storage.dispatch_limits,
                 storage.run_slots.clone(),
             )
-            .with_supported_claims("local");
+            .with_supported_claims("local")
+            .with_pause(storage.dispatch_pause.clone());
             let effects = Effects {
                 runtime: self,
                 storage,
@@ -212,6 +213,9 @@ struct Effects {
 
 impl Effects {
     async fn poll_authoring(&self) -> sqlx::Result<PumpOutcome> {
+        if self.storage.dispatch_pause.refresh().await {
+            return Ok(PumpOutcome::Idle(None));
+        }
         let pool = &self.storage.pool;
         let now = SystemClock::now_ms();
         let lease = LeaseClaim {
@@ -768,6 +772,11 @@ impl Effects {
             Ok(Recovery::Settled) => return Ok(PendingStartDisposition::Settled),
             Ok(Recovery::Start) => {}
             Err(error) => return settlement_failure(&record, error),
+        }
+        // A start claimed only to settle its last run, or claimed just before
+        // the pause, must not go on to begin a new one.
+        if self.storage.dispatch_pause.refresh().await {
+            return Ok(defer_kickoff(&record, "dispatch_paused"));
         }
         let message = record
             .message
