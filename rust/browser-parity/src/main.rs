@@ -1252,7 +1252,7 @@ fn verify_project_controls(http: &Client, s: &Session<'_>, base: &str, project: 
         return Err("knowledge link appeared despite the feature being disabled".into());
     }
     s.navigate(&format!("{base}/factories/{project}/knowledge"))?;
-    s.wait_text("Knowledge is not enabled for this deployment.")?;
+    s.wait_text("Knowledge is not available in this version.")?;
 
     s.click(&link(sidebar, "Settings"))?;
     s.wait_text("Preferences")?;

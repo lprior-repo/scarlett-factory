@@ -626,7 +626,7 @@ fn Knowledge(project_id: String) -> Element {
             rsx! { knowledge::KnowledgePage { key: "{project_id}", project_id: project_id.clone() } }
         }
         Some(Ok(_)) => {
-            rsx! { main { class: "knowledge", h1 { "Knowledge" } p { "Knowledge is not enabled for this deployment." } } }
+            rsx! { main { class: "knowledge", h1 { "Knowledge" } p { "Knowledge is not available in this version." } } }
         }
         Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
         None => rsx! { p { role: "status", "Loading Factory features…" } },
