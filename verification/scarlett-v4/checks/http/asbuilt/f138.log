@@ -1,0 +1,80 @@
+TLC2 Version 2026.12.16.022133 (rev: 7c00e6c)
+Warning: Please run the Java VM, which executes TLC with a throughput optimized garbage collector, by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running breadth-first search Model-Checking with fp 99 and seed -1398492951127315607 with 1 worker on 8 cores with 1024MB heap and 64MB offheap memory [pid: 43403] (Linux 6.12.115+ amd64, Debian 21.0.13.1 64bit, MSBDiskFPSet, DiskStateQueue).
+Parsing file /workspace/Scarlett-v4-cleaned/ScarlettHTTP.tla
+Parsing file /tmp/tlc-11739780286514165936/Naturals.tla (jar:file:/workspace/tla-tools/tla2tools.jar!/tla2sany/StandardModules/Naturals.tla)
+Parsing file /tmp/tlc-11739780286514165936/FiniteSets.tla (jar:file:/workspace/tla-tools/tla2tools.jar!/tla2sany/StandardModules/FiniteSets.tla)
+Parsing file /tmp/tlc-11739780286514165936/Sequences.tla (jar:file:/workspace/tla-tools/tla2tools.jar!/tla2sany/StandardModules/Sequences.tla)
+Parsing file /tmp/tlc-11739780286514165936/TLC.tla (jar:file:/workspace/tla-tools/tla2tools.jar!/tla2sany/StandardModules/TLC.tla)
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module ScarlettHTTP
+Linting of module ScarlettHTTP
+Starting... (2026-12-20 04:03:57)
+Implied-temporal checking--satisfiability problem has 1 branches.
+Computing initial states...
+Finished computing initial states: 2 distinct states generated at 2026-12-20 04:03:57.
+Error: Invariant HRequestIdOnce is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ steps = 0
+/\ viol = {}
+/\ val = ( "/" :> 0 @@
+  "/web/factory/projects/{}" :> 0 @@
+  "/web/factory/projects/{}/environment/builds/{}" :> 0 )
+/\ ext = [op |-> 0, st |-> "idle", sends |-> 0]
+/\ streams = 0
+/\ feature = FALSE
+/\ queue = 0
+/\ live = ( "/web/factory/projects/{}" :> 0 @@
+  "/web/factory/projects/{}/environment/builds/{}" :> 0 )
+/\ seen = {}
+
+State 2: <Call(432,"local",1) line 1299, col 3 to line 1314, col 116 of module ScarlettHTTP>
+/\ steps = 1
+/\ viol = {}
+/\ val = ( "/" :> 0 @@
+  "/web/factory/projects/{}" :> 0 @@
+  "/web/factory/projects/{}/environment/builds/{}" :> 0 )
+/\ ext = [op |-> 0, st |-> "idle", sends |-> 0]
+/\ streams = 0
+/\ feature = FALSE
+/\ queue = 0
+/\ live = ( "/web/factory/projects/{}" :> 1 @@
+  "/web/factory/projects/{}/environment/builds/{}" :> 1 )
+/\ seen = {}
+
+State 3: <Call(479,"local",1) line 1299, col 3 to line 1314, col 116 of module ScarlettHTTP>
+/\ steps = 2
+/\ viol = {}
+/\ val = ( "/" :> 0 @@
+  "/web/factory/projects/{}" :> 1 @@
+  "/web/factory/projects/{}/environment/builds/{}" :> 0 )
+/\ ext = [op |-> 0, st |-> "idle", sends |-> 0]
+/\ streams = 0
+/\ feature = FALSE
+/\ queue = 0
+/\ live = ( "/web/factory/projects/{}" :> 1 @@
+  "/web/factory/projects/{}/environment/builds/{}" :> 1 )
+/\ seen = {<<479, 1>>}
+
+State 4: <Call(479,"local",1) line 1299, col 3 to line 1314, col 116 of module ScarlettHTTP>
+/\ steps = 3
+/\ viol = {"replayMutated"}
+/\ val = ( "/" :> 0 @@
+  "/web/factory/projects/{}" :> 2 @@
+  "/web/factory/projects/{}/environment/builds/{}" :> 0 )
+/\ ext = [op |-> 0, st |-> "idle", sends |-> 0]
+/\ streams = 0
+/\ feature = FALSE
+/\ queue = 0
+/\ live = ( "/web/factory/projects/{}" :> 1 @@
+  "/web/factory/projects/{}/environment/builds/{}" :> 1 )
+/\ seen = {<<479, 1>>}
+
+1104 states generated, 40 distinct states found, 27 states left on queue.
+The depth of the complete state graph search is 4.
+Finished in 02s at (2026-12-20 04:03:57)

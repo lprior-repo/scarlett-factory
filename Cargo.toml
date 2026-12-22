@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/scarlett-core",
+    "crates/scarlett-runtime",
+    "crates/scarlett-server",
+    "crates/scarlett-web",
+]
+exclude = ["rust", "verification", "crates/scarlett-web/proofs"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(flux)'] }
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0
+
+[profile.release.package.scarlett-web]
+opt-level = "s"

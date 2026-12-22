@@ -262,7 +262,7 @@ pub fn build_execution_plan(
                 }
                 let mut orig_env = clean_env.clone();
                 orig_env.insert(
-                    "MASTRA_AUTO_REFRESH_PROVIDERS".to_owned(),
+                    "SCARLETT_AUTO_REFRESH_PROVIDERS".to_owned(),
                     "false".to_owned(),
                 );
                 commands.push(PlannedCommand {

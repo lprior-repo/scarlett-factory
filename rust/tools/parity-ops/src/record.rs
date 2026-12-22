@@ -76,13 +76,15 @@ pub fn parse_integration_readiness_seeds(cargo_output: &str) -> Result<JsonValue
 
 pub fn cmd_integration_readiness_seed(_args: &[String]) -> Result<(), String> {
     let root = repo_root()?;
-    let manifest = root.join("rust/app/Cargo.toml");
+    let manifest = root.join("Cargo.toml");
     let out = Command::new("cargo")
         .args([
             "test",
             "--locked",
             "--manifest-path",
             &manifest.to_string_lossy(),
+            "--package",
+            "scarlett-server",
             "--bin",
             "dev",
             "units::factory_sandbox_env_input::tests::prints_integration_readiness_seed",
@@ -133,40 +135,6 @@ pub fn start_ephemeral_pg_cluster(prefix: &str) -> Result<(TempDir, PgCluster, S
     Err("Could not start a disposable PostgreSQL cluster.".to_string())
 }
 
-pub fn cmd_jira_platform_status_postgres(args: &[String]) -> Result<(), String> {
-    match args.first().map(String::as_str) {
-        Some("start") => {
-            let (mut dir, pg, url) = start_ephemeral_pg_cluster("jira-status-pg")?;
-            dir.set_keep(true);
-            let root_path = dir.path().to_path_buf();
-            std::mem::forget(pg);
-            println!("JIRA_STATUS_PG_ROOT={}", root_path.display());
-            println!("JIRA_STATUS_DATABASE_URL={url}");
-            Ok(())
-        }
-        Some("stop") => {
-            let root = args.get(1).ok_or_else(|| {
-                "usage: parity-ops jira-platform-status-postgres stop ROOT [STATUS]".to_string()
-            })?;
-            let status: i32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
-            let data = PathBuf::from(root).join("pgdata");
-            let _ = Command::new("pg_ctl")
-                .args(["-D", &data.to_string_lossy(), "-w", "-m", "fast", "stop"])
-                .status();
-            if status == 0 {
-                let _ = fs::remove_dir_all(root);
-            } else {
-                eprintln!("Kept disposable PostgreSQL directory for inspection: {root}");
-            }
-            Ok(())
-        }
-        _ => Err(
-            "usage: parity-ops jira-platform-status-postgres start|stop [ROOT] [STATUS]"
-                .to_string(),
-        ),
-    }
-}
-
 fn check_file_contains(path: &Path, needle: &str, err_msg: &str) -> Result<(), String> {
     let content =
         fs::read_to_string(path).map_err(|e| format!("missing {}: {e}", path.display()))?;
@@ -174,6 +142,74 @@ fn check_file_contains(path: &Path, needle: &str, err_msg: &str) -> Result<(), S
         return Err(err_msg.to_string());
     }
     Ok(())
+}
+
+fn check_source_contains(lab: &Path, needle: &str, err_msg: &str) -> Result<(), String> {
+    let root = lab.join("src");
+    let mut pending = vec![root.clone()];
+    while let Some(dir) = pending.pop() {
+        let entries = fs::read_dir(&dir).map_err(|e| format!("read {}: {e}", dir.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("read source entry: {e}"))?;
+            let kind = entry
+                .file_type()
+                .map_err(|e| format!("read source entry type: {e}"))?;
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_file()
+                && entry.path().extension().is_some_and(|extension| extension == "ts")
+            {
+                let path = entry.path();
+                let content = fs::read_to_string(&path)
+                    .map_err(|e| format!("read source file {}: {e}", path.display()))?;
+                if content.contains(needle) {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Err(err_msg.to_string())
+}
+
+fn find_installed_module_file(lab: &Path, suffix: &Path) -> Result<PathBuf, String> {
+    let modules = lab.join("node_modules");
+    let mut pending = Vec::new();
+    let entries = fs::read_dir(&modules).map_err(|e| format!("read {}: {e}", modules.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("read module entry: {e}"))?;
+        let path = entry.path();
+        if !fs::metadata(&path)
+            .map_err(|e| format!("read module metadata {}: {e}", path.display()))?
+            .is_dir()
+        {
+            continue;
+        }
+        if entry.file_name().to_string_lossy().starts_with('@') {
+            for scoped in fs::read_dir(&path).map_err(|e| format!("read {}: {e}", path.display()))? {
+                let scoped = scoped.map_err(|e| format!("read scoped module entry: {e}"))?;
+                let scoped_path = scoped.path();
+                if fs::metadata(&scoped_path)
+                    .map_err(|e| format!("read scoped module metadata {}: {e}", scoped_path.display()))?
+                    .is_dir()
+                {
+                    pending.push(scoped_path);
+                }
+            }
+        } else {
+            pending.push(path);
+        }
+    }
+    let mut matches = pending
+        .into_iter()
+        .map(|module| module.join(suffix))
+        .filter(|path| path.is_file());
+    let found = matches.next().ok_or_else(|| {
+        format!("no installed module contains {}", suffix.display())
+    })?;
+    if matches.next().is_some() {
+        return Err(format!("multiple installed modules contain {}", suffix.display()));
+    }
+    Ok(found)
 }
 
 pub fn cmd_record_webhook_ingress_original(args: &[String]) -> Result<(), String> {
@@ -204,7 +240,7 @@ pub fn cmd_record_webhook_ingress_original(args: &[String]) -> Result<(), String
                 ("PGUSER", "factory"),
                 ("DATABASE_URL", &db),
                 ("SCARLETT_PARITY_DISPOSABLE_DB", "yes"),
-                ("MASTRA_TELEMETRY_DISABLED", "1"),
+                ("SCARLETT_TELEMETRY_DISABLED", "1"),
                 ("FACTORY_CREDENTIAL_ENCRYPTION_KEY", DEFAULT_ENCRYPTION_KEY),
                 ("FACTORY_STATE_SECRET", DEFAULT_STATE_SECRET),
                 ("GITHUB_APP_WEBHOOK_SECRET", SECRET),
@@ -216,7 +252,7 @@ pub fn cmd_record_webhook_ingress_original(args: &[String]) -> Result<(), String
                 ("GITLAB_WEBHOOK_SECRET", "oracle-gitlab-secret"),
                 ("PORT", "4127"),
                 ("HOST", "127.0.0.1"),
-                ("MASTRA_AUTO_REFRESH_PROVIDERS", "false"),
+                ("SCARLETT_AUTO_REFRESH_PROVIDERS", "false"),
             ],
             None,
             &lab.join("original.log"),
@@ -332,7 +368,7 @@ pub fn cmd_record_webhook_ingress_original(args: &[String]) -> Result<(), String
     let lab = TempDir::new("pg")?;
     let lab_path = lab.path();
     fs::create_dir_all(lab_path.join("home")).map_err(|e| format!("mkdir home: {e}"))?;
-    fs::create_dir_all(lab_path.join("mastra")).map_err(|e| format!("mkdir mastra: {e}"))?;
+    fs::create_dir_all(lab_path.join("scarlett")).map_err(|e| format!("mkdir scarlett: {e}"))?;
     let _pg = PgCluster::init(lab_path, DEFAULT_PG_PORT)?;
     let key_out = Command::new("openssl")
         .args([
@@ -348,8 +384,8 @@ pub fn cmd_record_webhook_ingress_original(args: &[String]) -> Result<(), String
     }
 
     let path_env = env::var("PATH").unwrap_or_default();
-    let mastra_src = lab_path.join("mastra").to_string_lossy().into_owned();
-    let mastra_dst = app.join(".mastra").to_string_lossy().into_owned();
+    let scarlett_src = lab_path.join("scarlett").to_string_lossy().into_owned();
+    let scarlett_dst = app.join(".scarlett").to_string_lossy().into_owned();
     let home_str = lab_path.join("home").to_string_lossy().into_owned();
     let app_str = app.to_string_lossy().into_owned();
     let lab_str = lab_path.to_string_lossy().into_owned();
@@ -357,7 +393,7 @@ pub fn cmd_record_webhook_ingress_original(args: &[String]) -> Result<(), String
 
     run_self_in_bwrap(
         lab_path,
-        &[(&mastra_src, &mastra_dst, false)],
+        &[(&scarlett_src, &scarlett_dst, false)],
         &[
             ("PATH", &path_env),
             ("HOME", &home_str),
@@ -381,15 +417,15 @@ pub fn cmd_record_integration_readiness(args: &[String]) -> Result<(), String> {
     ensure_loopback_only("record-integration-readiness")?;
     let lab = fs::canonicalize(&args[0]).map_err(|e| format!("resolve lab: {e}"))?;
     let recorder = fs::canonicalize(&args[1]).map_err(|e| format!("resolve recorder: {e}"))?;
-    check_file_contains(
-        &lab.join("src/mastra/index.ts"),
+    check_source_contains(
+        &lab,
         "auth: new LocalFactoryAuth()",
-        "Refusing: original source no longer configures Scarlett LocalFactoryAuth.",
+        "Refusing: source no longer configures LocalFactoryAuth.",
     )?;
-    check_file_contains(
-        &lab.join("src/mastra/index.ts"),
+    check_source_contains(
+        &lab,
         "process.env.GITHUB_ACCESS_TOKEN",
-        "Refusing: original source no longer reads GITHUB_ACCESS_TOKEN.",
+        "Refusing: source no longer reads GITHUB_ACCESS_TOKEN.",
     )?;
     ensure_no_runtime_env_files(&lab)?;
     if is_port_in_use(4206) {
@@ -450,8 +486,8 @@ pub fn cmd_record_integration_readiness_origin(args: &[String]) -> Result<(), St
             ("HOME", &home),
             ("DATABASE_URL", &db_url),
             ("SCARLETT_PARITY_DISPOSABLE_DB", "yes"),
-            ("MASTRA_TELEMETRY_DISABLED", "1"),
-            ("MASTRA_OFFLINE", "1"),
+            ("SCARLETT_TELEMETRY_DISABLED", "1"),
+            ("SCARLETT_OFFLINE", "1"),
             ("FACTORY_CREDENTIAL_ENCRYPTION_KEY", DEFAULT_ENCRYPTION_KEY),
             ("FACTORY_STATE_SECRET", "integration-readiness-oracle"),
             ("PORT", "4216"),
@@ -511,48 +547,6 @@ pub fn cmd_record_integration_readiness_origin(args: &[String]) -> Result<(), St
     Ok(())
 }
 
-pub fn cmd_record_jira_platform_status(args: &[String]) -> Result<(), String> {
-    if args.len() != 3 {
-        return Err(
-            "usage: parity-ops record-jira-platform-status ISOLATED_LAB RECORDER JIRA_PLATFORM_CONNECT_FIXTURE"
-                .to_string(),
-        );
-    }
-    ensure_loopback_only("record-jira-platform-status")?;
-    let lab = fs::canonicalize(&args[0]).map_err(|e| format!("resolve lab: {e}"))?;
-    let recorder = fs::canonicalize(&args[1]).map_err(|e| format!("resolve recorder: {e}"))?;
-    let fixture = fs::canonicalize(&args[2]).map_err(|e| format!("resolve fixture: {e}"))?;
-    check_file_contains(
-        &lab.join("src/mastra/index.ts"),
-        "auth: new LocalFactoryAuth()",
-        "Refusing: original source no longer configures Scarlett LocalFactoryAuth.",
-    )?;
-    check_file_contains(
-        &lab.join("node_modules/@mastra/factory/dist/factory.js"),
-        "process.env.MASTRA_PLATFORM_ACCESS_TOKEN?.trim()",
-        "Refusing: original factory no longer detects MASTRA_PLATFORM_ACCESS_TOKEN.",
-    )?;
-    check_file_contains(
-        &lab.join("node_modules/@mastra/connect/dist/index.js"),
-        "process.env.MASTRA_INTEGRATIONS_API_URL?.trim()",
-        "Refusing: pinned Connect client no longer reads MASTRA_INTEGRATIONS_API_URL.",
-    )?;
-    ensure_no_runtime_env_files(&lab)?;
-    for port in [4208u16, 44208] {
-        if is_port_in_use(port) {
-            return Err(format!("Refusing: TCP port {port} is already occupied."));
-        }
-    }
-    let (_dir, _pg, db_url) = start_ephemeral_pg_cluster("jira-status-pg")?;
-    println!(
-        "Verified Jira platform status prerequisites (lab={}, recorder={}, fixture={}, db={db_url})",
-        lab.display(),
-        recorder.display(),
-        fixture.display()
-    );
-    Ok(())
-}
-
 pub fn cmd_record_github_pat(args: &[String]) -> Result<(), String> {
     if args.len() != 2 {
         return Err("usage: parity-ops record-github-pat ISOLATED_LAB RECORDER".to_string());
@@ -562,10 +556,10 @@ pub fn cmd_record_github_pat(args: &[String]) -> Result<(), String> {
     ensure_loopback_only("record-github-pat")?;
     let lab = fs::canonicalize(&args[0]).map_err(|e| format!("resolve lab: {e}"))?;
     let recorder = fs::canonicalize(&args[1]).map_err(|e| format!("resolve recorder: {e}"))?;
-    check_file_contains(
-        &lab.join("src/mastra/index.ts"),
+    check_source_contains(
+        &lab,
         "auth: new LocalFactoryAuth()",
-        "Refusing: original source no longer configures Scarlett LocalFactoryAuth.",
+        "Refusing: source no longer configures LocalFactoryAuth.",
     )?;
     ensure_no_runtime_env_files(&lab)?;
     if is_port_in_use(4203) {
@@ -593,7 +587,13 @@ fn verify_gitlab_record_env(
     let lab = fs::canonicalize(lab_arg).map_err(|e| format!("resolve lab: {e}"))?;
     ensure_no_runtime_env_files(&lab)?;
     for (rel, needle, msg) in required_checks {
-        check_file_contains(&lab.join(rel), needle, msg)?;
+        if let Some(suffix) = rel.strip_prefix("module/") {
+            let suffix = Path::new(suffix);
+            let module_file = find_installed_module_file(&lab, suffix)?;
+            check_file_contains(&module_file, needle, msg)?;
+        } else {
+            check_source_contains(&lab, needle, msg)?;
+        }
     }
     Ok(lab)
 }
@@ -608,9 +608,9 @@ pub fn cmd_record_gitlab_issue_read(args: &[String]) -> Result<(), String> {
         "record-gitlab-issue-read",
         &args[0],
         &[(
-            "node_modules/@mastra/factory/dist/integrations/gitlab/routes.js",
+            "module/integrations/gitlab/routes.js",
             "registerApiRoute(\"/web/gitlab/issues/:issueId\"",
-            "Pinned GitLab issue-read route is not present.",
+            "GitLab issue-read route is not present.",
         )],
     )?;
     let proof = TempDir::new_in(&lab, "gitlab-issue-read-replay")?;
@@ -629,15 +629,14 @@ pub fn cmd_record_gitlab_merge_request_read(args: &[String]) -> Result<(), Strin
         "record-gitlab-merge-request-read",
         &args[0],
         &[
-            (
-                "src/mastra/index.ts",
+            ("source",
                 "auth: new LocalFactoryAuth()",
-                "Refusing: original source no longer configures Scarlett LocalFactoryAuth.",
+                "Refusing: source no longer configures LocalFactoryAuth.",
             ),
             (
-                "node_modules/@mastra/factory/dist/integrations/gitlab/routes.js",
+                "module/integrations/gitlab/routes.js",
                 "registerApiRoute(\"/web/gitlab/projects/:id/prs/:number\"",
-                "Refusing: pinned merge-request route changed.",
+                "Refusing: merge-request route changed.",
             ),
         ],
     )?;
@@ -659,15 +658,13 @@ pub fn cmd_record_gitlab_projects(args: &[String]) -> Result<(), String> {
         "record-gitlab-projects",
         &args[0],
         &[
-            (
-                "src/mastra/index.ts",
+            ("source",
                 "auth: new LocalFactoryAuth()",
-                "Refusing: original source no longer configures Scarlett LocalFactoryAuth.",
+                "Refusing: source no longer configures LocalFactoryAuth.",
             ),
-            (
-                "src/mastra/index.ts",
+            ("source",
                 "process.env.GITLAB_ACCESS_TOKEN?.trim()",
-                "Refusing: original source no longer reads GITLAB_ACCESS_TOKEN.",
+                "Refusing: source no longer reads GITLAB_ACCESS_TOKEN.",
             ),
         ],
     )?;
@@ -686,15 +683,13 @@ pub fn cmd_record_gitlab_status(args: &[String]) -> Result<(), String> {
         "record-gitlab-status",
         &args[0],
         &[
-            (
-                "src/mastra/index.ts",
+            ("source",
                 "auth: new LocalFactoryAuth()",
-                "Refusing: original source no longer configures Scarlett LocalFactoryAuth.",
+                "Refusing: source no longer configures LocalFactoryAuth.",
             ),
-            (
-                "src/mastra/index.ts",
+            ("source",
                 "process.env.GITLAB_BASE_URL",
-                "Refusing: original source no longer reads GITLAB_BASE_URL.",
+                "Refusing: source no longer reads GITLAB_BASE_URL.",
             ),
         ],
     )?;

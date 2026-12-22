@@ -237,7 +237,7 @@ mod tests {
         assert!(attn.has_flag("rsync_app_copy"));
 
         let stream_mem = manifest
-            .resolve_effective("factory-mastra-api-agent-stream-memory-http-oracle")
+            .resolve_effective("factory-scarlett-api-agent-stream-memory-http-oracle")
             .expect("resolve stream memory");
         assert_eq!(stream_mem.mode, OracleMode::HttpParity);
         assert_eq!(

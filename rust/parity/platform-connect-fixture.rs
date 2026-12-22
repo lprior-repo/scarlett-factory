@@ -7,7 +7,7 @@ use std::thread;
 const ADDRESS: &str = "127.0.0.1:44207";
 const EXPECTED_AUTHORIZATION: &str = "Bearer synthetic-platform-token";
 const MAX_HEADER_BYTES: usize = 64 * 1024;
-const PROJECT_HEADER: &str = "x-mastra-project-id";
+const PROJECT_HEADER: &str = "x-scarlett-project-id";
 const HANG: std::time::Duration = std::time::Duration::from_secs(20);
 
 const MCP_PATH: &str = "/v2/connections/conn-mcp-1/mcp";

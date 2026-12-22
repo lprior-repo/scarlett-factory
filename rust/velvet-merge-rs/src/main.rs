@@ -1,8 +1,9 @@
+mod config;
 mod model;
 mod process;
 mod worker;
 
-#[path = "../../parity/velvet-cli.rs"]
+ #[path = "../../velvet-cli.rs"]
 mod cli;
 
 use cli::{once_exit_code, pass_failure};
@@ -21,14 +22,20 @@ async fn main() -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let worker = match Worker::from_env() {
+    let worker = match Worker::from_env().await {
         Ok(worker) => worker,
         Err(error) => {
             log(format_args!("{}", pass_failure(&error)));
             return ExitCode::FAILURE;
         }
     };
-    let mut state = worker.load_state().await;
+    let mut state = match worker.load_state().await {
+        Ok(state) => state,
+        Err(error) => {
+            log(format_args!("{}", pass_failure(&error)));
+            return ExitCode::FAILURE;
+        }
+    };
     loop {
         let result = worker.pass(&mut state).await;
         if let Err(error) = &result {

@@ -1,6 +1,6 @@
 Pinned declaration-vs-dump audit (source trees independent from original-schema.sql)
 
-Source root: /tmp/scarlett-rust-anything.DigTexDv/node_modules/@mastra/factory/dist/storage/domains
+Source root: /tmp/scarlett-rust-anything.DigTexDv/node_modules/@scarlett/factory/dist/storage/domains
 Dump: /home/lewis/.cache/scarlett-original-bootstrap.r45H15/original-schema.sql
 
 The following tables were compared field-by-field for type, nullability, defaults and declared indexes against their initializer declarations and the corresponding CREATE TABLE/index DDL in the pinned dump:

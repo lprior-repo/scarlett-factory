@@ -7,12 +7,12 @@ BEGIN
   END IF;
 END $$;
 
-INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt") VALUES
+INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt") VALUES
   ('scarlett-parity-transcript', 'local', 'Transcript parity', '{}', '2026-02-01 00:00:00+00', '2026-02-01 00:02:00+00'),
   ('scarlett-parity-empty-thread', 'local', 'Empty transcript parity', '{}', '2026-02-01 00:00:00+00', '2026-02-01 00:00:00+00');
 
 -- Set both timestamp columns; the timezone-aware one otherwise defaults to NOW().
-INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
 SELECT 'scarlett-parity-message-' || n, 'scarlett-parity-transcript',
        json_build_object('format', 2, 'parts', json_build_array(json_build_object(
            'type', 'text', 'text', 'Transcript fixture ' || lpad(n::text, 3, '0')

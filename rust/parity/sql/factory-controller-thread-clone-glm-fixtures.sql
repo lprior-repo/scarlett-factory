@@ -1,14 +1,14 @@
 \ir ../project-storage-fixtures.sql
-DELETE FROM mastra_messages WHERE thread_id LIKE 'thread-clone-glm-%';
-DELETE FROM mastra_thread_state WHERE "threadId" LIKE 'thread-clone-glm-%';
-DELETE FROM mastra_threads WHERE id LIKE 'thread-clone-glm-%';
-INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
+DELETE FROM scarlett_messages WHERE thread_id LIKE 'thread-clone-glm-%';
+DELETE FROM scarlett_thread_state WHERE "threadId" LIKE 'thread-clone-glm-%';
+DELETE FROM scarlett_threads WHERE id LIKE 'thread-clone-glm-%';
+INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
 VALUES
   ('thread-clone-glm-src','local','Clone source','{}','2026-03-01 00:00:00','2026-03-01 00:00:00'),
   ('thread-clone-glm-empty','local','Empty clone source','{}','2026-03-01 00:00:00','2026-03-01 00:00:00'),
   ('thread-clone-glm-notitle','local','','{}','2026-03-01 00:00:00','2026-03-01 00:00:00'),
   ('thread-clone-glm-foreign-src','foreign-synthetic','Foreign clone source','{}','2026-03-01 00:00:00','2026-03-01 00:00:00');
-INSERT INTO mastra_messages (id,thread_id,content,role,type,"createdAt","createdAtZ","resourceId")
+INSERT INTO scarlett_messages (id,thread_id,content,role,type,"createdAt","createdAtZ","resourceId")
 VALUES
   ('thread-clone-glm-src-m1','thread-clone-glm-src','Source message one','user','text','2026-03-01 00:00:00','2026-03-01 00:00:00+00','local'),
   ('thread-clone-glm-src-m2','thread-clone-glm-src','Source message two','assistant','text','2026-03-01 00:00:01','2026-03-01 00:00:01+00','local');

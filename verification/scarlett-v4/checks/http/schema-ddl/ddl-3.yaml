@@ -1,0 +1,238 @@
+# Scope: 4 files from files-3.txt. factory-legacy-api-agent-generate/memory.rs has no DDL in non-test code:
+# ensure_thread (crates/scarlett-runtime/src/pg/legacy_memory.rs:74) is INSERT-only; its only DDL is a test fixture at memory.rs:1767-1774 under #[cfg(test)] (memory.rs:1601), so it gets no entry.
+# Out of this assignment's file list but on the same request paths: see the notes on entries 2 and 3.
+- ddl_function: "crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41 ensure_tables"
+  runs: once_per_process
+  reached_from_startup: false
+  note: "Guard is tokio::sync::OnceCell in Readiness (stored-resources.rs:39, get_or_try_init at :44). It latches only after success; a failed init is retried on the next call. The Readiness instance is created once per router at factory-router.rs:2116. Startup code never calls ensure_tables."
+  operations:
+  - id: get_api_stored_prompt_blocks
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1571-1576 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:427"
+  - id: post_api_stored_prompt_blocks
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1571-1576 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:520"
+  - id: get_api_stored_prompt_blocks_promptBlockId_versions
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1571-1576 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2"
+  - id: post_api_stored_prompt_blocks_promptBlockId_versions
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1571-1576 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2"
+  - id: get_api_stored_prompt_blocks_promptBlockId_versions_compare
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1571-1576 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2"
+  - id: delete_api_stored_prompt_blocks_promptBlockId_versions_versionId
+    method: DELETE
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1571-1576 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2"
+  - id: get_api_stored_prompt_blocks_promptBlockId_versions_versionId
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1571-1576 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2"
+  - id: post_api_stored_prompt_blocks_promptBlockId_versions_versionId_activate
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1571-1576 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2"
+  - id: post_api_stored_prompt_blocks_promptBlockId_versions_versionId_restore
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1571-1576 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2"
+  - id: delete_api_stored_prompt_blocks_storedPromptBlockId
+    method: DELETE
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1571-1576 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:792"
+  - id: get_api_stored_prompt_blocks_storedPromptBlockId
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1571-1576 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:293"
+  - id: patch_api_stored_prompt_blocks_storedPromptBlockId
+    method: PATCH
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1571-1576 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:649"
+  - id: get_api_stored_scorers
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1579-1584 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:427"
+  - id: post_api_stored_scorers
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1579-1584 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:520"
+  - id: get_api_stored_scorers_scorerId_versions
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1579-1584 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2"
+  - id: post_api_stored_scorers_scorerId_versions
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1579-1584 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2"
+  - id: get_api_stored_scorers_scorerId_versions_compare
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1579-1584 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2"
+  - id: delete_api_stored_scorers_scorerId_versions_versionId
+    method: DELETE
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1579-1584 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2"
+  - id: get_api_stored_scorers_scorerId_versions_versionId
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1579-1584 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2"
+  - id: post_api_stored_scorers_scorerId_versions_versionId_activate
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1579-1584 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2"
+  - id: post_api_stored_scorers_scorerId_versions_versionId_restore
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1579-1584 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources-versions.rs:2"
+  - id: delete_api_stored_scorers_storedScorerId
+    method: DELETE
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1579-1584 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:792"
+  - id: get_api_stored_scorers_storedScorerId
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1579-1584 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888"
+  - id: patch_api_stored_scorers_storedScorerId
+    method: PATCH
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1579-1584 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:888 handle -> stored-resources.rs:916 ensure_tables call (before method dispatch) -> stored-resources.rs:41 ensure_tables (OnceCell get_or_try_init, :42-44; DDL :45-54) -> dispatch to crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:649"
+  - id: post_api_stored_agents_preview_instructions
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1555 /api/stored/agents route -> crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1153 handle -> stored-agents.rs:1211 preview_instructions dispatch -> stored-agents.rs:970 preview_instructions -> stored-agents.rs:1044 preview::resolve -> crates/scarlett-server/src/api/factory-agent-instruction-preview.rs:25 resolve -> :49-50 ensure_tables only when a block has type prompt_block_ref (ids non-empty) -> stored-resources.rs:41 ensure_tables"
+    note: "DDL runs only when the request body contains at least one prompt_block_ref block; the readiness Extension is the one installed at factory-router.rs:2116."
+- ddl_function: "crates/scarlett-server/src/api/factory-model-credential-readiness.rs:91 ensure_schemas"
+  runs: every_call
+  reached_from_startup: false
+  note: "No success latch: ReadinessGate::ensure_ready_soft (:30-62) re-runs ensure_ready (DDL in a transaction under an advisory lock) on every call that is not inside the 15 s failure backoff (:39-43). evolve_columns (:180) is the ALTER TABLE ADD COLUMN helper called from ensure_schemas. The ensure_ready callers in main.rs are absent; startup does not reach this DDL."
+  operations:
+  - id: get_web_config_models
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-models-route.rs:34 models -> :155 domain.model_catalog_data -> factory-catalog-routes.rs:69 model_catalog_data -> :74 ensure_model_catalog_ready -> :125 ensure_model_catalog_ready -> :131 ensure_ready_soft -> factory-model-credential-readiness.rs:30 ensure_ready_soft -> :44 ensure_ready -> :71 ensure_ready -> :76 ensure_schemas -> :91 ensure_schemas (DDL; ALTER/evolve_columns at :125-175 and :180)"
+  - id: get_web_config_providers
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-provider-listing.rs:24 providers -> :35 domain.model_catalog_data -> factory-catalog-routes.rs:69 model_catalog_data -> :74 ensure_model_catalog_ready -> :125 ensure_model_catalog_ready -> :131 ensure_ready_soft -> factory-model-credential-readiness.rs:30 ensure_ready_soft -> :44 ensure_ready -> :71 ensure_ready -> :76 ensure_schemas -> :91 ensure_schemas (DDL; ALTER/evolve_columns at :125-175 and :180)"
+  - id: get_web_config_om
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-om-observe-attachments.rs:128 get -> :153 run -> :243 run -> :257 domain.model_catalog_data -> factory-catalog-routes.rs:69 model_catalog_data -> :74 ensure_model_catalog_ready -> :125 ensure_model_catalog_ready -> :131 ensure_ready_soft -> factory-model-credential-readiness.rs:30 ensure_ready_soft -> :44 ensure_ready -> :71 ensure_ready -> :76 ensure_schemas -> :91 ensure_schemas (DDL; ALTER/evolve_columns at :125-175 and :180)"
+  - id: put_web_config_om_observe_attachments
+    method: PUT
+    call_chain: "crates/scarlett-server/src/api/factory-om-observe-attachments.rs:163 put handler -> :213 put -> :230 run -> :243 run -> :257 domain.model_catalog_data -> factory-catalog-routes.rs:69 model_catalog_data -> :74 ensure_model_catalog_ready -> :125 ensure_model_catalog_ready -> :131 ensure_ready_soft -> factory-model-credential-readiness.rs:30 ensure_ready_soft -> :44 ensure_ready -> :71 ensure_ready -> :76 ensure_schemas -> :91 ensure_schemas (DDL; ALTER/evolve_columns at :125-175 and :180)"
+  - id: put_web_config_om_thresholds
+    method: PUT
+    call_chain: "crates/scarlett-server/src/api/factory-om-observe-attachments.rs:179 put handler -> :213 put -> :230 run -> :243 run -> :257 domain.model_catalog_data -> factory-catalog-routes.rs:69 model_catalog_data -> :74 ensure_model_catalog_ready -> :125 ensure_model_catalog_ready -> :131 ensure_ready_soft -> factory-model-credential-readiness.rs:30 ensure_ready_soft -> :44 ensure_ready -> :71 ensure_ready -> :76 ensure_schemas -> :91 ensure_schemas (DDL; ALTER/evolve_columns at :125-175 and :180)"
+  - id: put_web_config_om_role_model
+    method: PUT
+    call_chain: "crates/scarlett-server/src/api/factory-om-observe-attachments.rs:195 put handler -> :213 put -> :230 run -> :243 run -> :257 domain.model_catalog_data -> factory-catalog-routes.rs:69 model_catalog_data -> :74 ensure_model_catalog_ready -> :125 ensure_model_catalog_ready -> :131 ensure_ready_soft -> factory-model-credential-readiness.rs:30 ensure_ready_soft -> :44 ensure_ready -> :71 ensure_ready -> :76 ensure_schemas -> :91 ensure_schemas (DDL; ALTER/evolve_columns at :125-175 and :180)"
+  - id: post_web_config_providers_legacy_connect
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-web-legacy-gateway.rs:25 connect -> :41 domain.credentials_ready -> factory-catalog-routes.rs:102 credentials_ready -> :105 ensure_ready_soft -> factory-model-credential-readiness.rs:30 ensure_ready_soft -> :44 ensure_ready -> :71 ensure_ready -> :76 ensure_schemas -> :91 ensure_schemas (DDL; ALTER/evolve_columns at :125-175 and :180)"
+  - id: get_web_config_providers_legacy_credits
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-web-legacy-gateway.rs:60 credits -> :74 domain.credentials_ready -> factory-catalog-routes.rs:102 credentials_ready -> :105 ensure_ready_soft -> factory-model-credential-readiness.rs:30 ensure_ready_soft -> :44 ensure_ready -> :71 ensure_ready -> :76 ensure_schemas -> :91 ensure_schemas (DDL; ALTER/evolve_columns at :125-175 and :180)"
+  - id: put_web_config_providers_provider_key
+    method: PUT
+    call_chain: "crates/scarlett-server/src/api/factory-web-provider-key.rs:28 handle -> :47 domain.credentials_ready -> factory-catalog-routes.rs:102 credentials_ready -> :105 ensure_ready_soft -> factory-model-credential-readiness.rs:30 ensure_ready_soft -> :44 ensure_ready -> :71 ensure_ready -> :76 ensure_schemas -> :91 ensure_schemas (DDL; ALTER/evolve_columns at :125-175 and :180)"
+  - id: delete_web_config_providers_provider_key
+    method: DELETE
+    call_chain: "crates/scarlett-server/src/api/factory-web-provider-key.rs:28 handle -> :47 domain.credentials_ready -> factory-catalog-routes.rs:102 credentials_ready -> :105 ensure_ready_soft -> factory-model-credential-readiness.rs:30 ensure_ready_soft -> :44 ensure_ready -> :71 ensure_ready -> :76 ensure_schemas -> :91 ensure_schemas (DDL; ALTER/evolve_columns at :125-175 and :180)"
+  - id: post_web_config_providers_provider_oauth_start
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-oauth-routes.rs:171 handler -> :188 credentials_gate -> :70 custom.credentials_ready -> factory-catalog-routes.rs:102 credentials_ready -> :105 ensure_ready_soft -> factory-model-credential-readiness.rs:30 ensure_ready_soft -> :44 ensure_ready -> :71 ensure_ready -> :76 ensure_schemas -> :91 ensure_schemas (DDL; ALTER/evolve_columns at :125-175 and :180)"
+  - id: delete_web_config_providers_provider_oauth_session_sessionId
+    method: DELETE
+    call_chain: "crates/scarlett-server/src/api/factory-oauth-routes.rs:277 handler -> :287 credentials_gate -> :70 custom.credentials_ready -> factory-catalog-routes.rs:102 credentials_ready -> :105 ensure_ready_soft -> factory-model-credential-readiness.rs:30 ensure_ready_soft -> :44 ensure_ready -> :71 ensure_ready -> :76 ensure_schemas -> :91 ensure_schemas (DDL; ALTER/evolve_columns at :125-175 and :180)"
+  - id: post_web_config_providers_provider_oauth_complete
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-oauth-routes.rs:310 handler -> :320 credentials_gate -> :70 custom.credentials_ready -> factory-catalog-routes.rs:102 credentials_ready -> :105 ensure_ready_soft -> factory-model-credential-readiness.rs:30 ensure_ready_soft -> :44 ensure_ready -> :71 ensure_ready -> :76 ensure_schemas -> :91 ensure_schemas (DDL; ALTER/evolve_columns at :125-175 and :180)"
+  - id: post_web_config_providers_provider_oauth_poll
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-oauth-routes.rs:460 handler -> :470 credentials_gate -> :70 custom.credentials_ready -> factory-catalog-routes.rs:102 credentials_ready -> :105 ensure_ready_soft -> factory-model-credential-readiness.rs:30 ensure_ready_soft -> :44 ensure_ready -> :71 ensure_ready -> :76 ensure_schemas -> :91 ensure_schemas (DDL; ALTER/evolve_columns at :125-175 and :180)"
+  - id: delete_web_config_providers_provider_oauth
+    method: DELETE
+    call_chain: "crates/scarlett-server/src/api/factory-oauth-routes.rs:614 handler -> :625 credentials_gate -> :70 custom.credentials_ready -> factory-catalog-routes.rs:102 credentials_ready -> :105 ensure_ready_soft -> factory-model-credential-readiness.rs:30 ensure_ready_soft -> :44 ensure_ready -> :71 ensure_ready -> :76 ensure_schemas -> :91 ensure_schemas (DDL; ALTER/evolve_columns at :125-175 and :180)"
+- ddl_function: "crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:50 initialize_storage"
+  runs: every_call
+  reached_from_startup: false
+  note: "ready() runs on every request before dispatch (handle :299) with no process-level flag. initialize_storage's CREATE statements execute only while a table is absent; otherwise the probe alone runs. Also on every request, when the tables exist, ready() calls targeted_scoring::ScoringRuntime::ensure_schema (factory-legacy-api-datasets-targeted-scoring.rs:38) and ManagedDatasetRuntime::ensure_schema (factory-legacy-api-datasets-managed.rs:46-49), and the managed install runs an unconditional CREATE TABLE IF NOT EXISTS legacy_dataset_run_jobs at factory-legacy-api-datasets-managed.rs:202 on each call. Those two files are outside this assignment and were not traced for their own callers."
+  operations:
+  - id: get_api_datasets
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:183"
+  - id: post_api_datasets
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:492"
+  - id: post_api_datasets_cluster_failures
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-analysis.rs:398"
+  - id: delete_api_datasets_datasetId
+    method: DELETE
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:528"
+  - id: get_api_datasets_datasetId
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:209"
+  - id: patch_api_datasets_datasetId
+    method: PATCH
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:516"
+  - id: post_api_datasets_datasetId_compare
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-analysis.rs:5"
+  - id: get_api_datasets_datasetId_experiments
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:711"
+  - id: post_api_datasets_datasetId_experiments
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:67"
+  - id: delete_api_datasets_datasetId_experiments_experimentId
+    method: DELETE
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:840"
+  - id: get_api_datasets_datasetId_experiments_experimentId
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:632"
+  - id: patch_api_datasets_datasetId_experiments_experimentId
+    method: PATCH
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:782"
+  - id: post_api_datasets_datasetId_experiments_experimentId_finalize
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:1153"
+  - id: post_api_datasets_datasetId_experiments_experimentId_items_itemId_run
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-targeted-run.rs:17"
+  - id: get_api_datasets_datasetId_experiments_experimentId_results
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:582"
+  - id: post_api_datasets_datasetId_experiments_experimentId_results
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:941"
+  - id: patch_api_datasets_datasetId_experiments_experimentId_results_resultId
+    method: PATCH
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:1198"
+  - id: post_api_datasets_datasetId_generate_items
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-analysis.rs:284"
+  - id: get_api_datasets_datasetId_items
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:227"
+  - id: post_api_datasets_datasetId_items
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-item-writes.rs:142"
+  - id: delete_api_datasets_datasetId_items_batch
+    method: DELETE
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:1117"
+  - id: post_api_datasets_datasetId_items_batch
+    method: POST
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-item-writes.rs:211"
+  - id: delete_api_datasets_datasetId_items_itemId
+    method: DELETE
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:697"
+  - id: get_api_datasets_datasetId_items_itemId
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:689"
+  - id: patch_api_datasets_datasetId_items_itemId
+    method: PATCH
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:820"
+  - id: get_api_datasets_datasetId_items_itemId_history
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:1081"
+  - id: delete_api_datasets_datasetId_items_itemId_purge
+    method: DELETE
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:981"
+  - id: get_api_datasets_datasetId_items_itemId_versions_datasetVersion
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:1096"
+  - id: get_api_datasets_datasetId_versions
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1476-1551 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:1058"
+  - id: get_api_experiments
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1545-1553 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:711"
+  - id: get_api_experiments_review_summary
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1545-1553 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:660"
+  - id: delete_api_experiments_experimentId
+    method: DELETE
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1545-1553 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:840"
+  - id: get_api_experiments_experimentId
+    method: GET
+    call_chain: "crates/scarlett-server/src/api/factory-router.rs:1545-1553 route (any method) -> crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:287 handle -> :299 ready call -> :33 ready (to_regclass probe) -> :47 initialize_storage call (only when a table is missing) -> :50 initialize_storage (DDL :52-60); handle then dispatches to crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:660"

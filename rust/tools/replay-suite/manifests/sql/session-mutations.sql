@@ -17,7 +17,7 @@ WHERE s.session_id LIKE 'parity-title-transfer%' ORDER BY s.session_id;
 SELECT 'audit', a.org_id, a.actor_id, a.actor_type, a.action, a.targets, a.metadata,
   a.factory_project_id, a.project_repository_id, a.context
 FROM audit_events a WHERE a.action = 'factory.session.owner_transferred' ORDER BY a.targets::text;
-SELECT 'message', m.thread_id, m."resourceId", m.role, m.type, m.content FROM mastra_messages m
+SELECT 'message', m.thread_id, m."resourceId", m.role, m.type, m.content FROM scarlett_messages m
 WHERE m.thread_id LIKE 'parity-title-transfer%' ORDER BY m.thread_id, m.content;
 
 SELECT string_agg(format('SELECT %L AS tbl, t::text AS row FROM %I t WHERE t::text LIKE %L', table_name, table_name, '%parity-title-main%'), ' UNION ALL ' ORDER BY table_name)
@@ -27,7 +27,7 @@ UPDATE source_control_sessions SET sandbox_id = 'parity-sandbox-main', sandbox_w
 
 SELECT 'session', s.session_id, s.user_id, s.visibility FROM source_control_sessions s
 WHERE s.session_id LIKE 'parity-move-%' ORDER BY s.session_id;
-SELECT 'thread', t.id, t."resourceId", t.title, t.metadata::text FROM mastra_threads t
+SELECT 'thread', t.id, t."resourceId", t.title, t.metadata::text FROM scarlett_threads t
 WHERE t.id LIKE 'parity-move-%' ORDER BY t.id;
-SELECT 'message', m.id, m.thread_id, m."resourceId" FROM mastra_messages m
+SELECT 'message', m.id, m.thread_id, m."resourceId" FROM scarlett_messages m
 WHERE m.thread_id LIKE 'parity-move-%' ORDER BY m.id;

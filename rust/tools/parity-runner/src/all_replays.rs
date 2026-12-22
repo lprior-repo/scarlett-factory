@@ -14,14 +14,10 @@ use crate::util::{
     wait_for_health,
 };
 
-const FIXTURE_BINS: [(&str, &str); 6] = [
+const FIXTURE_BINS: [(&str, &str); 5] = [
     ("provider-check-fixture.rs", "provider-check-fixture"),
     ("gitlab-projects-fixture.rs", "gitlab-projects-fixture"),
     ("gitlab-status-fixture.rs", "gitlab-status-fixture"),
-    (
-        "jira-platform-connect-fixture.rs",
-        "jira-platform-connect-fixture",
-    ),
     ("gitlab-issue-read-fixture.rs", "gitlab-issue-read-fixture"),
     (
         "gitlab-merge-request-read-fixture.rs",
@@ -153,6 +149,7 @@ pub fn run_outer(args: &[String]) -> Result<()> {
             .args([
                 "build",
                 "-q",
+                "--locked",
                 "--target-dir",
                 &target_dir.to_string_lossy(),
                 "--manifest-path",
@@ -197,27 +194,32 @@ pub fn run_outer(args: &[String]) -> Result<()> {
     let units_output = Command::new(&cargo_path)
         .args([
             "test",
+            "--locked",
             "--no-run",
             "--manifest-path",
-            &repo.join("rust/app/Cargo.toml").to_string_lossy(),
+            &repo
+                .join("crates/scarlett-server/Cargo.toml")
+                .to_string_lossy(),
+            "--bin",
+            "dev",
             "--message-format=json",
         ])
         .output()?;
     if !units_output.status.success() {
         return Err(RunnerError::usage(
-            "Could not build the app unit-test binary.",
+            "Could not build the scarlett-server unit-test binary.",
         ));
     }
     let units_test = extract_dev_test_binary(&String::from_utf8_lossy(&units_output.stdout))?;
     if !is_executable(&units_test) {
         return Err(RunnerError::usage(
-            "Built app unit-test binary is not executable.",
+            "Built scarlett-server unit-test binary is not executable.",
         ));
     }
 
     let lab = run_root.join("lab/original");
     copy_dir_recursive(&lab_source, &lab, &[])?;
-    for scratch in [".mastra", ".cache", "tmp", "logs", "pgdata", "pgsock"] {
+    for scratch in [".scarlett", ".cache", "tmp", "logs", "pgdata", "pgsock"] {
         let p = lab.join(scratch);
         let _ = fs::remove_dir_all(&p);
         let _ = fs::remove_file(&p);
@@ -253,6 +255,9 @@ pub fn run_outer(args: &[String]) -> Result<()> {
         "--bind",
         &run_root.join("tmp").to_string_lossy(),
         "/tmp",
+        "--ro-bind",
+        &repo.to_string_lossy(),
+        &repo.to_string_lossy(),
     ]);
     if let Ok(rel_tmp) = lab_source.strip_prefix("/tmp") {
         let mount_dir = run_root.join("tmp").join(rel_tmp);
@@ -395,13 +400,13 @@ pub fn run_outer(args: &[String]) -> Result<()> {
         "FACTORY_STATE_SECRET",
         "scarlett-isolated-replay",
         "--setenv",
-        "MASTRA_TELEMETRY_DISABLED",
+        "SCARLETT_TELEMETRY_DISABLED",
         "1",
         "--setenv",
-        "MASTRA_OFFLINE",
+        "SCARLETT_OFFLINE",
         "true",
         "--setenv",
-        "MASTRA_AUTO_REFRESH_PROVIDERS",
+        "SCARLETT_AUTO_REFRESH_PROVIDERS",
         "false",
     ]);
     if let Ok(tc) = env::var("RUSTUP_TOOLCHAIN")
@@ -690,8 +695,8 @@ fn prepare_template_db(
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         )
         .env("FACTORY_STATE_SECRET", "scarlett-isolated-replay")
-        .env("MASTRA_OFFLINE", "true")
-        .env("MASTRA_AUTO_REFRESH_PROVIDERS", "false");
+        .env("SCARLETT_OFFLINE", "true")
+        .env("SCARLETT_AUTO_REFRESH_PROVIDERS", "false");
     let mut server = ServerGuard::spawn(cmd, &warmup_log)?;
     wait_for_health(
         warmup_port,

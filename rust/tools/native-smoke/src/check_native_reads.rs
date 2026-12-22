@@ -1,6 +1,6 @@
 //! Port of `rust/tools/check-native-reads.py`: compares safe local GET route
-//! statuses from the checked-in Mastra API census
-//! (`rust/parity/mastra-api-census.md`) against the live loopback app. Only
+//! statuses from the checked-in Scarlett API census
+//! (`rust/parity/scarlett-api-census.md`) against the live loopback app. Only
 //! `| GET |` rows with effect `Read`, no live LLM dependency, and no skipped
 //! path parts are probed; path parameters are replaced with `probe`.
 //! `--local-integrations` rewrites expectations for observability and
@@ -15,7 +15,7 @@ const DEFAULT_PORT: u16 = 4112;
 const DEFAULT_TIMEOUT_SECS: f64 = 4.0;
 /// Census location relative to the crate manifest directory
 /// (`rust/tools/native-smoke` -> repo root -> `rust/parity`).
-const CENSUS_PATH: &str = "../../parity/mastra-api-census.md";
+const CENSUS_PATH: &str = "../../parity/scarlett-api-census.md";
 const SKIP_PATH_PARTS: [&str; 6] = [
     "/stream",
     "/voice/",

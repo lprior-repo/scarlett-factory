@@ -1,0 +1,29 @@
+[package]
+name = "scarlett-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+indexmap = "2"
+thiserror = "2"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+regex = "1"
+ryu-js = "=1.0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sha2 = "0.10"
+subtle = "2.6"
+url = "2.5"
+
+[build-dependencies]
+saphyr = "=0.0.6"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+
+[dev-dependencies]
+saphyr = "=0.0.6"
+
+[lints]
+workspace = true

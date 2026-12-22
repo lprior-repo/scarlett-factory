@@ -180,7 +180,7 @@ fn execute_recorder_http(spec: &CaseSpec, ctx: &CaseContext) -> Result<()> {
             .map(|d| d.join("index.html"))
             .filter(|p| p.is_file())
             .or_else(|| {
-                let candidate_a = lab.join("src/mastra/public/factory/index.html");
+                let candidate_a = lab.join("src/scarlett/public/factory/index.html");
                 candidate_a.is_file().then_some(candidate_a)
             })
             .ok_or_else(|| {
@@ -243,16 +243,16 @@ fn execute_recorder_http(spec: &CaseSpec, ctx: &CaseContext) -> Result<()> {
         .env("SCARLETT_PARITY_ORIGINAL_ROOT", &lab)
         .env("TZ", "UTC")
         .env("PGOPTIONS", "-c timezone=UTC")
-        .env("MASTRA_TELEMETRY_DISABLED", "1")
-        .env("MASTRA_OFFLINE", "1")
-        .env("MASTRA_AUTO_REFRESH_PROVIDERS", "false")
+        .env("SCARLETT_TELEMETRY_DISABLED", "1")
+        .env("SCARLETT_OFFLINE", "1")
+        .env("SCARLETT_AUTO_REFRESH_PROVIDERS", "false")
         .env(
             "FACTORY_CREDENTIAL_ENCRYPTION_KEY",
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         )
         .env("FACTORY_STATE_SECRET", format!("scarlett-{}", spec.id));
     if let Some(ui) = &ui_dir {
-        rec_cmd.env("MASTRACODE_UI_DIST", ui);
+        rec_cmd.env("SCARLETTCODE_UI_DIST", ui);
     }
     rec_cmd.args([
         "app",
@@ -299,7 +299,7 @@ fn execute_recorder_http(spec: &CaseSpec, ctx: &CaseContext) -> Result<()> {
         )
         .env("FACTORY_STATE_SECRET", format!("scarlett-{}", spec.id));
     if let Some(ui) = &ui_dir {
-        rep_cmd.env("MASTRACODE_UI_DIST", ui);
+        rep_cmd.env("SCARLETT_UI_DIST", ui);
     }
     rep_cmd
         .args([
@@ -472,20 +472,20 @@ fn execute_http_oracle_outer(spec: &CaseSpec, ctx: &CaseContext) -> Result<()> {
     let lab = unique_temp_dir(&tmp_base, &format!("oracle-{}", spec.id))?;
     let app_copy = lab.join("app");
     let home = lab.join("home");
-    let mastra = lab.join("mastra");
+    let scarlett = lab.join("scarlett");
     let tmp_dir = lab.join("tmp");
     let pgsock = lab.join("pgsock");
     fs::create_dir_all(&home)?;
-    fs::create_dir_all(&mastra)?;
+    fs::create_dir_all(&scarlett)?;
     fs::create_dir_all(&tmp_dir)?;
     fs::create_dir_all(&pgsock)?;
 
     copy_dir_recursive(
         &app_source,
         &app_copy,
-        &["node_modules", ".mastra", ".git", "target"],
+        &["node_modules", ".scarlett", ".git", "target"],
     )?;
-    fs::create_dir_all(app_copy.join(".mastra"))?;
+    fs::create_dir_all(app_copy.join(".scarlett"))?;
 
     let pgdata = lab.join("pgdata");
     let init_status = Command::new("initdb")
@@ -516,8 +516,8 @@ fn execute_http_oracle_outer(spec: &CaseSpec, ctx: &CaseContext) -> Result<()> {
         &lab.to_string_lossy(),
         &lab.to_string_lossy(),
         "--bind",
-        &mastra.to_string_lossy(),
-        &app_copy.join(".mastra").to_string_lossy(),
+        &scarlett.to_string_lossy(),
+        &app_copy.join(".scarlett").to_string_lossy(),
         "--proc",
         "/proc",
         "--dev",
@@ -761,7 +761,7 @@ fn build_oracle_server_cmd(
     if mode == "native-ui"
         && let Some(ui) = ui_dist
     {
-        cmd.env("MASTRACODE_UI_DIST", ui);
+        cmd.env("SCARLETT_UI_DIST", ui);
     }
     cmd
 }
