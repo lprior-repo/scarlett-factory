@@ -449,12 +449,11 @@ fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Va
         return action_error(path).map(|error| (StatusCode::BAD_REQUEST, error));
     }
     match (method, path) {
-        ("GET", "/api/agent-builder") => {
-            let actions = ACTIONS.into_iter()
-                .filter_map(|id| actions::info(id).map(|info| (id.to_owned(), info)))
-                .collect();
-            Some((StatusCode::OK, Value::Object(actions)))
-        }
+        ("GET", "/api/agent-builder") => serde_json::from_str(include_str!(
+            concat!(env!("OUT_DIR"), "/factory-scarlett-api-builder-actions.json")
+        ))
+        .ok()
+        .map(|body| (StatusCode::OK, body)),
         ("GET", "/api/editor/builder/settings") => Some((
             StatusCode::OK,
             json!({"enabled": false, "modelPolicy": {"active": false}}),
