@@ -1,5 +1,8 @@
 # Offline native package review (opt-in)
 
+To install and run the service, follow [the operator guide](../docs/operations.md).
+This page covers only the release-bundle review.
+
 This is a release-artifact checklist, not a service installer or a production
 cutover. This checklist does not establish how Scarlett is deployed. Do not
 reuse a deployed service's configuration or database to qualify this package.
