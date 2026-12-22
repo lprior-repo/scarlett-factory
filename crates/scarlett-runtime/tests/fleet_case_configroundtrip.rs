@@ -77,7 +77,12 @@ fn canonical_operator_config_preserves_lane_route_identity_and_resource_units() 
                     }
                 }
             ],
-            "publication": {"target": "operator/repository", "base": "main"}
+            "publication": {
+                "target": "operator/repository",
+                "base": "main",
+                "requireReviewerIdentity": true,
+                "requireSignedReceipt": true
+            }
         }]
     });
     fs::write(&config_path, serde_json::to_vec(&operator_config)?)?;

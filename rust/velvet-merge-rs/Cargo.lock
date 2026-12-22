@@ -1146,6 +1146,7 @@ dependencies = [
  "indexmap",
  "reqwest",
  "review-approval-rs",
+ "ring",
  "serde",
  "serde_json",
  "thiserror",

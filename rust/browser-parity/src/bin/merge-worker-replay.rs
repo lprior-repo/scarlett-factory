@@ -128,6 +128,7 @@ impl Lab {
             ("LC_ALL", "C".into()),
             ("FIXTURE_ROOT", home.display().to_string()),
             ("FIXTURE_SCENARIO", scenario.into()),
+            ("SCARLETT_VELVET_LEGACY_TARGET", "1".into()),
         ]
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value))

@@ -1,6 +1,8 @@
 mod config;
 mod model;
+mod pause;
 mod process;
+mod receipt;
 mod worker;
 
  #[path = "../../velvet-cli.rs"]
@@ -13,6 +15,9 @@ use std::time::Duration;
 use crate::worker::{Worker, log};
 
 const TICK: Duration = Duration::from_secs(300);
+/// `EX_CONFIG` from sysexits. The service unit lists it in
+/// `RestartPreventExitStatus`, because restarting cannot fix a configuration.
+const EXIT_CONFIG: u8 = 78;
 const USAGE: &str = "usage: node scripts/velvet-merge.ts merge [--once]";
 
 #[tokio::main(flavor = "current_thread")]
@@ -25,8 +30,8 @@ async fn main() -> ExitCode {
     let worker = match Worker::from_env().await {
         Ok(worker) => worker,
         Err(error) => {
-            log(format_args!("{}", pass_failure(&error)));
-            return ExitCode::FAILURE;
+            log(format_args!("configuration error, not starting: {error:#}"));
+            return ExitCode::from(EXIT_CONFIG);
         }
     };
     let mut state = match worker.load_state().await {
