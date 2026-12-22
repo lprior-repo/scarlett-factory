@@ -8,7 +8,7 @@ use tokio::sync::Mutex;
 use scarlett_runtime::dispatcher::effects::SystemClock;
 use scarlett_runtime::fleet_metrics::{has_events_before_in_tx, prune_before_in_tx};
 use scarlett_runtime::pg::fleet::recover_expired;
-use scarlett_runtime::pg::work_item_funding::hold_dead_lease_tickets;
+use scarlett_runtime::pg::work_item_funding::{hold_dead_lease_tickets, release_ended_attempts};
 
 const METRICS_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
 const METRICS_RETENTION_BATCH: u32 = 10_000;
@@ -86,9 +86,10 @@ impl Maintenance {
 }
 
 impl Maintenance {
-    /// Not gated on fleet configuration: ordinary funded dispatch holds
+    /// Holds the charges of dead leases and returns grants that ended attempts
+    /// still reserve. Not gated on fleet configuration: ordinary funded dispatch holds
     /// tickets too.
-    async fn hold_dead_funding_if_due(&self) -> Result<(), String> {
+    async fn recover_funding_if_due(&self) -> Result<(), String> {
         let now_ms = SystemClock::now_ms();
         let mut progress = self.funding_recovery.lock().await;
         if progress.last_recovery_ms.is_some_and(|last| {
@@ -99,8 +100,14 @@ impl Maintenance {
         let held = hold_dead_lease_tickets(&self.effects.storage.pool, FUNDING_RECOVERY_BATCH)
             .await
             .map_err(|error| error.to_string())?;
+        let released = release_ended_attempts(&self.effects.storage.pool, FUNDING_RECOVERY_BATCH)
+            .await
+            .map_err(|error| error.to_string())?;
+        if released > 0 {
+            tracing::info!(released, "Unused grants of ended attempts returned to their work items");
+        }
         // A full batch may leave more behind; continue on the next step.
-        if held < u64::from(FUNDING_RECOVERY_BATCH) {
+        if held.max(released) < u64::from(FUNDING_RECOVERY_BATCH) {
             progress.last_recovery_ms = Some(now_ms);
         }
         if held > 0 {
@@ -182,9 +189,11 @@ impl MaintenanceHandler for Maintenance {
                         &self.effects.feed,
                     )
                     .await?;
-                    self.hold_dead_funding_if_due().await?;
-                    self.recover_expired_fleet_if_due().await?;
-                    self.prune_metrics_if_due().await?;
+                    // One failing task must not stop the others.
+                    let funding = self.recover_funding_if_due().await;
+                    let fleet = self.recover_expired_fleet_if_due().await;
+                    let metrics = self.prune_metrics_if_due().await;
+                    funding.and(fleet).and(metrics)?;
                     Ok(completed)
                 }
                 MaintenanceLane::RouteAgain => {
@@ -213,5 +222,81 @@ impl MaintenanceHandler for Maintenance {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::factory_scarlett_api_agent_controller::test_support::storage_at;
+    use super::super::{Feed, Runtime};
+    use super::*;
+    use replay_db_rs::{ReplayDb, ToolPaths};
+    use tokio::sync::watch;
+
+    /// Two starts of one work item, each with a 100 micro-USD grant and a held
+    /// 60 micro-USD call: one that ended and one whose lease is live.
+    const SEED: &str = "
+        INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id, kickoff_key,
+            message, status, attempts, claim_generation, available_at, lease_owner, lease_expires_at,
+            created_at, updated_at)
+        VALUES ('00000000-0000-4000-8000-000000000001', 'local', 'project', 'b1', 'ended', 'm', 'sent',
+                1, 1, now(), NULL, NULL, now(), now()),
+               ('00000000-0000-4000-8000-000000000002', 'local', 'project', 'b2', 'live', 'm', 'leased',
+                1, 1, now(), 'owner', now() + interval '10 minutes', now(), now());
+        INSERT INTO factory_work_item_funding (org_id, factory_project_id, work_item_id, limit_microusd,
+            reserved_microusd) VALUES ('local', 'project', 'item', 200, 200);
+        INSERT INTO factory_work_item_funding_reservations (pending_start_id, org_id, factory_project_id,
+            work_item_id, work_item_generation, attempt_ordinal, lease_owner, claim_generation,
+            granted_microusd, remaining_microusd)
+        SELECT id, 'local', 'project', 'item', 1, 1, 'owner', 1, 100, 40 FROM factory_pending_starts;
+        INSERT INTO factory_work_item_funding_tickets (ticket_id, pending_start_id, org_id,
+            factory_project_id, work_item_id, work_item_generation, attempt_ordinal, lease_owner,
+            claim_generation, call_number, provider, model, scope, reserved_microusd)
+        SELECT gen_random_uuid(), id, 'local', 'project', 'item', 1, 1, 'owner', 1, 1, 'p', 'm', 's', 60
+        FROM factory_pending_starts;";
+
+    async fn funding(pool: &sqlx::PgPool) -> Result<(Vec<String>, i64), sqlx::Error> {
+        let tickets = sqlx::query_scalar(
+            "SELECT status FROM factory_work_item_funding_tickets ORDER BY pending_start_id",
+        )
+        .fetch_all(pool)
+        .await?;
+        let reserved = sqlx::query_scalar("SELECT reserved_microusd FROM factory_work_item_funding")
+            .fetch_one(pool)
+            .await?;
+        Ok((tickets, reserved))
+    }
+
+    #[tokio::test]
+    async fn stage_message_lane_recovers_funding_without_fleet_and_then_waits()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let database = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let storage = storage_at(&database.url());
+        let pool = storage.pool.clone();
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        sqlx::raw_sql(SEED).execute(&pool).await?;
+        assert!(storage.fleet_config.is_none());
+        let (_, shutdown) = watch::channel(false);
+        let maintenance = Maintenance::new(Effects {
+            runtime: Runtime::new(pool.clone(), shutdown),
+            storage,
+            feed: Arc::new(Feed::default()),
+            owner: "test".to_owned(),
+        });
+
+        maintenance.step(MaintenanceLane::StageMessage).await?;
+        let recovered = (vec!["unknown".to_owned(), "held".to_owned()], 160);
+        assert_eq!(funding(&pool).await?, recovered);
+
+        // The live lease dies too, but the next pass is not due yet.
+        sqlx::query("UPDATE factory_pending_starts SET lease_expires_at = now() - interval '1 second'")
+            .execute(&pool)
+            .await?;
+        maintenance.step(MaintenanceLane::StageMessage).await?;
+        assert_eq!(funding(&pool).await?, recovered);
+        maintenance.funding_recovery.lock().await.last_recovery_ms = Some(0);
+        maintenance.step(MaintenanceLane::StageMessage).await?;
+        assert_eq!(funding(&pool).await?, (vec!["unknown".to_owned(); 2], 160));
+        Ok(())
     }
 }
