@@ -314,6 +314,7 @@ async fn preview(
     let mut bytes_read = 0usize;
     let mut reply_chars = 0usize;
     let mut saw_finish = false;
+    let mut saw_failure = false;
     let mut saw_done = false;
 
     loop {
@@ -334,6 +335,7 @@ async fn preview(
                 accept_sse_frame(
                     &pending,
                     &mut saw_finish,
+                    &mut saw_failure,
                     &mut saw_done,
                     &mut reply_chars,
                     &mut on_text,
@@ -358,6 +360,7 @@ async fn preview(
             accept_sse_frame(
                 &pending[..frame_end],
                 &mut saw_finish,
+                &mut saw_failure,
                 &mut saw_done,
                 &mut reply_chars,
                 &mut on_text,
@@ -368,15 +371,15 @@ async fn preview(
             return Err("Stored-agent preview contained an oversized event.".into());
         }
     }
-    if successful_terminal(saw_finish, saw_done) {
+    if successful_terminal(saw_finish, saw_failure, saw_done) {
         Ok(())
     } else {
         Err("Stored-agent preview ended without a successful terminal event.".into())
     }
 }
 
-fn successful_terminal(saw_finish: bool, saw_done: bool) -> bool {
-    saw_finish && saw_done
+fn successful_terminal(saw_finish: bool, saw_failure: bool, saw_done: bool) -> bool {
+    saw_finish && !saw_failure && saw_done
 }
 
 fn next_sse_frame(pending: &str) -> Option<(usize, usize)> {
@@ -393,6 +396,7 @@ fn next_sse_frame(pending: &str) -> Option<(usize, usize)> {
 fn accept_sse_frame(
     frame: &str,
     saw_finish: &mut bool,
+    saw_failure: &mut bool,
     saw_done: &mut bool,
     reply_chars: &mut usize,
     on_text: &mut impl FnMut(&str),
@@ -431,7 +435,32 @@ fn accept_sse_frame(
                 .unwrap_or("Stored-agent preview failed.");
             return Err(message.to_owned());
         }
-        Some("finish") => *saw_finish = true,
+        Some("finish") => {
+            *saw_finish = true;
+            let steps = event
+                .pointer("/payload/output/steps")
+                .and_then(serde_json::Value::as_array);
+            *saw_failure |= event
+                .pointer("/payload/finishReason")
+                .and_then(serde_json::Value::as_str)
+                == Some("suspended")
+                || matches!(
+                    event
+                        .pointer("/payload/stepResult/reason")
+                        .and_then(serde_json::Value::as_str),
+                    Some("error" | "abort")
+                )
+                || steps.is_some_and(|steps| {
+                    steps.iter().any(|step| {
+                        matches!(
+                            step.get("finishReason").and_then(serde_json::Value::as_str),
+                            Some("suspended" | "error" | "abort")
+                        ) || step.pointer("/stepResult/reason")
+                            .and_then(serde_json::Value::as_str)
+                            .is_some_and(|reason| matches!(reason, "error" | "abort"))
+                    })
+                });
+        }
         _ => {}
     }
     Ok(())
@@ -866,21 +895,68 @@ mod tests {
     }
 
     #[test]
-    fn preview_stream_requires_finish_and_done() {
-        assert!(super::successful_terminal(true, true));
-        assert!(!super::successful_terminal(true, false));
-        assert!(!super::successful_terminal(false, true));
+    fn preview_stream_requires_finish_and_done_and_rejects_suspension() {
+        let mut saw_finish = false;
+        let mut saw_failure = false;
+        let mut saw_done = false;
+        let mut reply_chars = 0;
+        super::accept_sse_frame(
+            "data: {\"type\":\"finish\",\"payload\":{\"output\":{\"steps\":[{\"finishReason\":\"suspended\"}]}}}",
+            &mut saw_finish,
+            &mut saw_failure,
+            &mut saw_done,
+            &mut reply_chars,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(!super::successful_terminal(saw_finish, saw_failure, saw_done));
+        super::accept_sse_frame(
+            "data: [DONE]",
+            &mut saw_finish,
+            &mut saw_failure,
+            &mut saw_done,
+            &mut reply_chars,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(!super::successful_terminal(saw_finish, saw_failure, saw_done));
+
+        saw_finish = false;
+        saw_failure = false;
+        saw_done = false;
+        super::accept_sse_frame(
+            "data: {\"type\":\"finish\",\"payload\":{\"output\":{\"steps\":[{\"finishReason\":\"stop\"}]},\"stepResult\":{\"reason\":\"stop\"}}}",
+            &mut saw_finish,
+            &mut saw_failure,
+            &mut saw_done,
+            &mut reply_chars,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(!super::successful_terminal(saw_finish, saw_failure, saw_done));
+        super::accept_sse_frame(
+            "data: [DONE]",
+            &mut saw_finish,
+            &mut saw_failure,
+            &mut saw_done,
+            &mut reply_chars,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(super::successful_terminal(saw_finish, saw_failure, saw_done));
     }
 
     #[test]
     fn preview_stream_parser_emits_text_deltas_and_surfaces_stream_errors() {
         let mut reply = String::new();
         let mut saw_finish = false;
+        let mut saw_failure = false;
         let mut saw_done = false;
         let mut reply_chars = 0;
         super::accept_sse_frame(
             "data: {\"type\":\"text-delta\",\"payload\":{\"text\":\"hé\"}}",
             &mut saw_finish,
+            &mut saw_failure,
             &mut saw_done,
             &mut reply_chars,
             &mut |text| reply.push_str(text),
@@ -891,6 +967,7 @@ mod tests {
         let error = super::accept_sse_frame(
             "data: {\"type\":\"error\",\"payload\":{\"error\":{\"message\":\"provider failed\"}}}",
             &mut saw_finish,
+            &mut saw_failure,
             &mut saw_done,
             &mut reply_chars,
             &mut |_| {},
