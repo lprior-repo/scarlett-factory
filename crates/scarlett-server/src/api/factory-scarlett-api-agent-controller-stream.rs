@@ -27,6 +27,7 @@ pub(super) use display::Snapshot;
 
 #[derive(Clone)]
 pub(super) struct PendingApproval {
+    thread_id: Option<String>,
     tool_call_id: String,
     frame: SseFrame,
 }
@@ -36,7 +37,7 @@ type Bootstrap = (Arc<Snapshot>, Option<PendingApproval>);
 pub(super) enum Update {
     Rebind(Arc<Snapshot>),
     Approval(Option<PendingApproval>),
-    ApprovalCleared(String),
+    ApprovalCleared(Option<String>, String),
     Other,
 }
 
@@ -53,11 +54,11 @@ pub(super) fn events(snapshot: Snapshot) -> Arc<Events> {
         |current, next| match next {
             Update::Rebind(snapshot) => *current = (snapshot.clone(), None),
             Update::Approval(approval) => current.1.clone_from(approval),
-            Update::ApprovalCleared(tool_call_id) => {
-                if current
-                    .1
-                    .as_ref()
-                    .is_some_and(|approval| approval.tool_call_id == *tool_call_id)
+            Update::ApprovalCleared(thread_id, tool_call_id) => {
+                if current.1.as_ref().is_some_and(|approval| {
+                    approval.tool_call_id == *tool_call_id
+                        && (thread_id.is_none() || approval.thread_id == *thread_id)
+                })
                 {
                     current.1 = None;
                 }
@@ -91,11 +92,16 @@ pub(super) fn publish_model_events<const N: usize>(events: &Events, raw: [Value;
         match (event["type"].as_str(), event["toolCallId"].as_str()) {
             (Some("tool_approval_required"), Some(id)) => {
                 update = Update::Approval(Some(PendingApproval {
+                    thread_id: event["threadId"].as_str().map(str::to_owned),
                     tool_call_id: id.to_owned(),
                     frame: frame.clone(),
                 }));
             }
-            (Some("tool_end"), Some(id)) => update = Update::ApprovalCleared(id.to_owned()),
+            (Some("tool_end"), Some(id)) => {
+                update = Update::ApprovalCleared(
+                    event["threadId"].as_str().map(str::to_owned), id.to_owned(),
+                );
+            }
             (Some("agent_end" | "error"), _) => update = Update::Approval(None),
             _ => {}
         }
@@ -122,7 +128,7 @@ pub(super) fn clear_approval(events: &Events, thread_id: &str, tool_call_id: &st
     });
     let frames = EventFrames::shared(SseFrame::new(format!("data: {event}\n\n")));
     if let Err(error) = events.publish(
-        &Update::ApprovalCleared(tool_call_id.to_owned()),
+        &Update::ApprovalCleared(Some(thread_id.to_owned()), tool_call_id.to_owned()),
         &frames,
         Instant::now(),
     ) {
@@ -320,8 +326,10 @@ mod tests {
     #[test]
     fn reconnect_only_replays_unanswered_calls() {
         let events = events(Snapshot::new(None));
-        let request = |id| json!({"type":"tool_approval_required","toolCallId":id});
+        let request = |id| json!({"type":"tool_approval_required","threadId":"thread","toolCallId":id});
         publish_model_events(&events, [request("a")]);
+        assert_eq!(replay(&events), [request("a")]);
+        clear_approval(&events, "old-thread", "a");
         assert_eq!(replay(&events), [request("a")]);
         clear_approval(&events, "thread", "a");
         assert!(replay(&events).is_empty());
