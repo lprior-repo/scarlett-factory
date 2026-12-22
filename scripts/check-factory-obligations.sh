@@ -11,5 +11,5 @@ fi
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 git archive "$original" src package.json tsconfig.json rust/app-cases | tar -x -C "$stage"
-cp rust/parity/obligations-{source,bindings}.toml "$stage/rust/"
+cp verification/legacy-rust/parity/obligations-{source,bindings}.toml "$stage/rust/"
 "${RUST_ANYTHING_BIN:-rust-anything}" obligations "$stage" --check --json

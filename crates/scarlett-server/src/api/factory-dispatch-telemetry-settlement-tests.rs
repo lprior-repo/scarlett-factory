@@ -220,7 +220,7 @@ async fn mounted(mode: &str) -> TestResult {
     units::observability_store::ensure_schema(pool).await?;
     scarlett_runtime::events::ensure_schema(pool).await?;
     sqlx::raw_sql(include_str!(
-        "../../../../rust/parity/factory-dispatch-telemetry-settlement-fixture.sql"
+        "../../../../verification/legacy-rust/parity/factory-dispatch-telemetry-settlement-fixture.sql"
     ))
     .execute(pool)
     .await?;

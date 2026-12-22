@@ -54,7 +54,7 @@ async fn attention_archive_is_preserved_by_read_all_and_cleared_by_restore()
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
     db.apply("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ('a1000000-0000-4000-8000-000000000001', 'local', 'local', 'Attention fixture', now(), now());").await?;
     db.apply(include_str!(
-        "../../../../rust/parity/sql/attention-receipts-fixtures.sql"
+        "../../../../verification/legacy-rust/parity/sql/attention-receipts-fixtures.sql"
     ))
     .await?;
     let router = crate::units::test_app(storage.clone());

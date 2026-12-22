@@ -19,7 +19,7 @@ export CARGO_TARGET_DIR=/absolute/path/to/your/target
 export PATH="/usr/lib/postgresql/17/bin:$PATH"
 cargo build --locked -p scarlett-server --bin dev -p scarlett-runtime --bin scarlett-verify
 cargo build --locked -p scarlett-server --example acceptance
-cargo build --locked --manifest-path rust/tools/parity-support/Cargo.toml
+cargo build --locked --manifest-path verification/legacy-rust/tools/parity-support/Cargo.toml
 bash scripts/verified-one.sh
 ```
 

@@ -177,7 +177,7 @@ fn is_test_source(path: &Path, stem: &str, dedicated: &Regex) -> bool {
 }
 
 fn is_parity_test_source(path: &Path) -> bool {
-    let Ok(path) = path.strip_prefix("rust/parity") else {
+    let Ok(path) = path.strip_prefix("verification/legacy-rust/parity") else {
         return false;
     };
     matches!(
@@ -378,7 +378,7 @@ fn measure(root: &Path, check: bool) -> Result<serde_json::Value> {
             if kind.is_dir() {
                 let parity_subtree = path
                     .strip_prefix(&root)
-                    .is_ok_and(|relative| relative.starts_with(Path::new("rust/parity")));
+                    .is_ok_and(|relative| relative.starts_with(Path::new("verification/legacy-rust/parity")));
                 if !matches!(
                     file.file_name().to_str(),
                     Some(
@@ -410,7 +410,7 @@ fn measure(root: &Path, check: bool) -> Result<serde_json::Value> {
                 continue;
             }
             let text = fs::read_to_string(&path)?;
-            if !relative.starts_with(Path::new("rust/parity"))
+            if !relative.starts_with(Path::new("verification/legacy-rust/parity"))
                 && relative
                     .iter()
                     .any(|part| matches!(part.to_str(), Some("proof" | "proofs")))
@@ -419,7 +419,7 @@ fn measure(root: &Path, check: bool) -> Result<serde_json::Value> {
             }
             let count = text.lines().count();
             rust += count;
-            let parity_source = relative.starts_with(Path::new("rust/parity"));
+            let parity_source = relative.starts_with(Path::new("verification/legacy-rust/parity"));
             if parity_source {
                 parity += count;
                 if is_parity_test_source(&relative) {
@@ -479,7 +479,7 @@ fn measure(root: &Path, check: bool) -> Result<serde_json::Value> {
                         continue;
                     }
                     let relative_target = resolved.strip_prefix(&root)?;
-                    if relative_target.starts_with(Path::new("rust/parity"))
+                    if relative_target.starts_with(Path::new("verification/legacy-rust/parity"))
                         && relative_target
                             .extension()
                             .is_some_and(|extension| extension == "rs")
