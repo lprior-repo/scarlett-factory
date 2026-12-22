@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::error::Error;
-use std::path::PathBuf;
 
 use scarlett_runtime::live_sessions::project_routes::{
     CreateInput, Project, ProjectHost, ProjectRoutes, Response, ScheduleError, Tenant,
@@ -19,13 +18,13 @@ struct Fake<'a> {
 }
 
 fn load() -> Result<Value, Box<dyn Error>> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/live_sessions/parity")
-        .join("project_routes.json");
-    Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/live_sessions/parity/project_routes.yaml");
+    Ok(crate::fixture_yaml::read(path)?)
 }
 
-fn str_field<'a>(value: &'a Value, key: &str) -> &'a str {
+fn str_field
+<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 

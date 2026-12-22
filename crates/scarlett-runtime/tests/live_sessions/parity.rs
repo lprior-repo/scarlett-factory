@@ -2,7 +2,6 @@ use std::cell::RefCell;
 use std::convert::Infallible;
 use std::error::Error;
 use std::fmt;
-use std::path::PathBuf;
 
 use scarlett_runtime::live_sessions::live_sessions::{
     LiveEvent, LiveSession, LiveSessions, Parked, PendingSuspension,
@@ -23,10 +22,10 @@ use serde_json::{Map, Value, json};
 type TestResult = Result<(), Box<dyn Error>>;
 
 fn load(name: &str) -> Result<Value, Box<dyn Error>> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/live_sessions/parity")
         .join(name);
-    Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
+    Ok(crate::fixture_yaml::read(path)?)
 }
 
 fn array<'a>(value: &'a Value, key: &str) -> Result<&'a Vec<Value>, Box<dyn Error>> {
@@ -332,7 +331,7 @@ fn environment_scenarios() -> Vec<Scenario> {
 
 #[test]
 fn session_sandbox_scenarios_match_capture() -> TestResult {
-    let fixture = load("session_sandbox.json")?;
+    let fixture = load("session_sandbox.yaml")?;
     let expected = array(&fixture, "scenarios")?;
     let scenarios = scenarios();
     assert_eq!(expected.len(), scenarios.len());
@@ -506,7 +505,7 @@ fn live_steps() -> Vec<Value> {
 
 #[test]
 fn live_session_steps_match_capture() -> TestResult {
-    let fixture = load("live_sessions.json")?;
+    let fixture = load("live_sessions.yaml")?;
     let expected = array(&fixture, "steps")?;
     let actual = live_steps();
     assert_eq!(actual.len(), expected.len());
@@ -557,7 +556,8 @@ impl SessionOrgStore for OrgStore {
 
 #[test]
 fn org_seed_matches_capture() -> TestResult {
-    let fixture = load("org_seed.json")?;
+    let fixture = load("org_seed.yaml")
+?;
     for case in array(&fixture, "readOrg")? {
         let user = match &case["requestContextUser"] {
             Value::String(text) if text == "absent" => None,
