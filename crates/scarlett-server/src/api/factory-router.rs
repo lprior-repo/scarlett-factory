@@ -201,25 +201,43 @@ fn unauthorized(headers: &HeaderMap) -> Response {
 }
 
 
+/// Adds `dispatch_paused` to a readiness body only while claims are held, so
+/// the unpaused body keeps its existing shape.
+fn with_dispatch_pause(mut body: serde_json::Value, paused: bool) -> serde_json::Value {
+    if paused && let Some(object) = body.as_object_mut() {
+        object.insert("dispatch_paused".to_owned(), json!(true));
+    }
+    body
+}
+
 async fn readiness(
     Extension(storage): Extension<ProjectReads>,
     dispatcher: Option<Extension<tokio::task::AbortHandle>>,
 ) -> (StatusCode, axum::Json<serde_json::Value>) {
+    let paused = scarlett_runtime::dispatcher::pause::process_pause()
+        .refresh()
+        .await;
     if !storage.dispatch_enabled || dispatcher.is_some_and(|Extension(handle)| handle.is_finished())
     {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(json!({"status":"unavailable","reason":"dispatcher_inactive"})),
+            axum::Json(with_dispatch_pause(
+                json!({"status":"unavailable","reason":"dispatcher_inactive"}),
+                paused,
+            )),
         );
     }
     let check = sqlx::query(
         "SELECT 1 FROM factory_projects, factory_run_bindings, factory_pending_starts, scarlett_threads LIMIT 0",
     ).execute(&storage.pool);
     match tokio::time::timeout(std::time::Duration::from_secs(2), check).await {
-        Ok(Ok(_)) => (StatusCode::OK, axum::Json(json!({"status":"ready"}))),
+        Ok(Ok(_)) => (
+            StatusCode::OK,
+            axum::Json(with_dispatch_pause(json!({"status":"ready"}), paused)),
+        ),
         _ => (
             StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(json!({"status":"unavailable"})),
+            axum::Json(with_dispatch_pause(json!({"status":"unavailable"}), paused)),
         ),
     }
 }

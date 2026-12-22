@@ -1,5 +1,6 @@
 pub mod dispatcher;
 pub mod effects;
+pub mod pause;
 pub mod pending_store;
 pub mod serve;
 pub mod slots;

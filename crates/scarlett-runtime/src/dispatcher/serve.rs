@@ -655,6 +655,12 @@ where
         if let Some(error) = delay_error {
             eprintln!("{CYCLE_WARNING}: next dispatcher retry delay failed: {error}");
         }
+        // A held dispatcher must notice the pause file's removal within one poll.
+        let delay_ms = if dispatcher.paused() {
+            delay_ms.min(POLL_MS)
+        } else {
+            delay_ms
+        };
         let idle_ms = u64::try_from(delay_ms.max(0)).unwrap_or(0);
         let idle_deadline = instant_deadline(Instant::now(), Duration::from_millis(idle_ms));
         match wait::wait_for_idle_wake(

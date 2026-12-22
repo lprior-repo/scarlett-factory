@@ -9,6 +9,7 @@ use scarlett_core::contracts::factory_dispatch_policy::SlotsInUse;
 use scarlett_core::contracts::factory_dispatch_wake::{DispatchLoop, WakeAction};
 use sqlx::PgPool;
 
+use crate::dispatcher::pause::{DispatchPause, process_pause};
 use crate::dispatcher::slots::{RunSlots, SlotsLedger};
 
 #[derive(Debug)]
@@ -19,6 +20,7 @@ pub struct Dispatcher {
     ledger: SlotsLedger,
     loop_state: DispatchLoop,
     supported_org: Option<String>,
+    pause: DispatchPause,
 }
 
 impl Dispatcher {
@@ -43,6 +45,7 @@ impl Dispatcher {
             ledger,
             loop_state: DispatchLoop::default(),
             supported_org: None,
+            pause: process_pause(),
         }
     }
 
@@ -57,6 +60,16 @@ impl Dispatcher {
     pub fn with_supported_claims(mut self, org_id: impl Into<String>) -> Self {
         self.supported_org = Some(org_id.into());
         self
+    }
+
+    pub fn with_pause(mut self, pause: DispatchPause) -> Self {
+        self.pause = pause;
+        self
+    }
+
+    /// Whether the pause switch held claims at its last check.
+    pub fn paused(&self) -> bool {
+        self.pause.is_paused()
     }
 
     pub fn pool(&self) -> &PgPool {
@@ -96,6 +109,9 @@ impl Dispatcher {
     }
 
     pub async fn run_cycle(&mut self, now_ms: i64) -> Result<CycleClaims, sqlx::Error> {
+        if self.pause.refresh().await {
+            return Ok(CycleClaims::default());
+        }
         let reservation = self.ledger.reserve_cycle(self.limits).ok_or_else(|| {
             sqlx::Error::Protocol("could not reserve dispatcher claim slots".to_owned())
         })?;
