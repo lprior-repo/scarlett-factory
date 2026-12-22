@@ -20,6 +20,8 @@ const IDLE_LIMIT: Duration = Duration::from_secs(300);
 pub(super) struct Journal {
     pool: PgPool,
     run_id: String,
+    owner: String,
+    agent_id: String,
     index: i32,
     bytes: usize,
     closed: bool,
@@ -46,6 +48,8 @@ impl Journal {
                 Ok(Some((index, bytes))) => Ok(Self {
                     pool: pool.clone(),
                     run_id: run_id.to_owned(),
+                    owner: owner.to_owned(),
+                    agent_id: agent_id.to_owned(),
                     index,
                     bytes: bytes as usize,
                     closed: false,
@@ -65,7 +69,7 @@ impl Journal {
                 }
             };
         }
-        let snapshot = json!({"agentId":agent_id,"owner":owner,"status":"running","threadId":thread,"count":0});
+        let snapshot = json!({"agentId":agent_id,"owner":owner,"status":"running","threadId":thread,"resourceId":resource,"count":0});
         let result = sqlx::query(
             r#"INSERT INTO public.scarlett_workflow_snapshot
             (workflow_name,run_id,"resourceId",snapshot,"createdAt","updatedAt")
@@ -81,6 +85,8 @@ impl Journal {
             Ok(result) if result.rows_affected() == 1 => Ok(Self {
                 pool: pool.clone(),
                 run_id: run_id.to_owned(),
+                owner: owner.to_owned(),
+                agent_id: agent_id.to_owned(),
                 index: 0,
                 bytes: 0,
                 closed: false,
@@ -135,19 +141,31 @@ impl Journal {
             events.push(event);
         }
         let next = self.index + events.len() as i32;
-        let inserted: i32 = sqlx::query_scalar(r#"WITH advanced AS (
+        let inserted: Option<i32> = sqlx::query_scalar(r#"WITH advanced AS (
             UPDATE public.scarlett_workflow_snapshot SET
-                snapshot=snapshot || jsonb_build_object('count',$4::int,'status',$5::text,'bytes',$7::bigint),
+                snapshot=snapshot || jsonb_build_object('count',$6::int,'status',$7::text,'bytes',$9::bigint),
                 "updatedAt"=now(),"updatedAtZ"=now()
-            WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'status'='running'
-              AND (snapshot->>'count')::int=$3 RETURNING run_id
+            WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$4 AND snapshot->>'agentId'=$5
+              AND snapshot->>'status'='running' AND (snapshot->>'count')::int=$3 RETURNING run_id
         ), appended AS (
             INSERT INTO public.scarlett_workflow_run_entries (workflow_name,run_id,seq,kind,payload)
             SELECT $1,advanced.run_id,$3 + part.ord::int - 1,'agent-event',part.event
-            FROM advanced CROSS JOIN jsonb_array_elements($6::jsonb) WITH ORDINALITY AS part(event,ord)
-        ) SELECT $4::int FROM advanced"#)
-            .bind(WORKFLOW).bind(&self.run_id).bind(self.index).bind(next).bind(status)
-            .bind(sqlx::types::Json(events)).bind((self.bytes+indexed.len()) as i64).fetch_one(&self.pool).await?;
+            FROM advanced CROSS JOIN jsonb_array_elements($8::jsonb) WITH ORDINALITY AS part(event,ord)
+        ) SELECT $6::int FROM advanced"#)
+            .bind(WORKFLOW)
+            .bind(&self.run_id)
+            .bind(self.index)
+            .bind(&self.owner)
+            .bind(&self.agent_id)
+            .bind(next)
+            .bind(status)
+            .bind(sqlx::types::Json(events))
+            .bind((self.bytes + indexed.len()) as i64)
+            .fetch_optional(&self.pool)
+            .await?;
+        let Some(inserted) = inserted else {
+            return Err(sqlx::Error::RowNotFound);
+        };
         self.index = inserted;
         self.bytes += indexed.len();
         self.closed = status != "running";
@@ -156,16 +174,22 @@ impl Journal {
     }
 
     async fn close(&mut self, status: &str) -> Result<(), sqlx::Error> {
-        close_run(&self.pool, &self.run_id, status).await?;
+        close_run(&self.pool, &self.run_id, &self.owner, &self.agent_id, status).await?;
         self.closed = true;
         Ok(())
     }
 }
 
-async fn close_run(pool: &PgPool, run_id: &str, status: &str) -> Result<(), sqlx::Error> {
-    sqlx::query(r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{status}',to_jsonb($3::text)),
-        "updatedAt"=now(),"updatedAtZ"=now() WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'status'='running'"#)
-        .bind(WORKFLOW).bind(run_id).bind(status).execute(pool).await?;
+async fn close_run(
+    pool: &PgPool,
+    run_id: &str,
+    owner: &str,
+    agent_id: &str,
+    status: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(r#"UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{status}',to_jsonb($5::text)),
+        "updatedAt"=now(),"updatedAtZ"=now() WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 AND snapshot->>'agentId'=$4 AND snapshot->>'status'='running'"#)
+        .bind(WORKFLOW).bind(run_id).bind(owner).bind(agent_id).bind(status).execute(pool).await?;
     Ok(())
 }
 
@@ -176,9 +200,11 @@ impl Drop for Journal {
         }
         let pool = self.pool.clone();
         let run_id = std::mem::take(&mut self.run_id);
+        let owner = self.owner.clone();
+        let agent_id = self.agent_id.clone();
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {
-                if let Err(error) = close_run(&pool, &run_id, "aborted").await {
+                if let Err(error) = close_run(&pool, &run_id, &owner, &agent_id, "aborted").await {
                     tracing::warn!(%error,"Could not close dropped stream journal");
                 }
             });
@@ -205,6 +231,8 @@ pub(super) async fn status(
 struct Cursor {
     pool: PgPool,
     run_id: String,
+    owner: String,
+    agent_id: String,
     offset: i32,
     idle: Instant,
 }
@@ -212,19 +240,25 @@ struct Cursor {
 impl Cursor {
     async fn next(&mut self) -> Result<Option<String>, sqlx::Error> {
         loop {
-            let (status, count, events): (String, i32, Value) = sqlx::query_as(
+            let row: Option<(String, i32, Value)> = sqlx::query_as(
                 r#"SELECT (snapshot::jsonb)->>'status',((snapshot::jsonb)->>'count')::int,
                 COALESCE((SELECT jsonb_agg(page.payload ORDER BY page.seq) FROM (
                     SELECT seq,payload FROM public.scarlett_workflow_run_entries
-                    WHERE workflow_name=$1 AND run_id=$2 AND seq >= $3 AND kind='agent-event'
+                    WHERE workflow_name=$1 AND run_id=$2 AND seq >= $5 AND kind='agent-event'
                     ORDER BY seq LIMIT 64) page),'[]'::jsonb)
-                FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2"#,
+                FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2
+                    AND (snapshot::jsonb)->>'owner'=$3 AND (snapshot::jsonb)->>'agentId'=$4"#,
             )
             .bind(WORKFLOW)
             .bind(&self.run_id)
+            .bind(&self.owner)
+            .bind(&self.agent_id)
             .bind(self.offset)
-            .fetch_one(&self.pool)
+            .fetch_optional(&self.pool)
             .await?;
+            let Some((status, count, events)) = row else {
+                return Err(sqlx::Error::RowNotFound);
+            };
             if let Some(events) = events.as_array().filter(|events| !events.is_empty()) {
                 let mut output = String::new();
                 for event in events {
@@ -245,10 +279,19 @@ impl Cursor {
     }
 }
 
-pub(super) fn observe(pool: &PgPool, run_id: String, offset: i32, headers: &HeaderMap) -> Response {
+pub(super) fn observe(
+    pool: &PgPool,
+    run_id: String,
+    owner: &str,
+    agent_id: &str,
+    offset: i32,
+    headers: &HeaderMap,
+) -> Response {
     let cursor = Cursor {
         pool: pool.clone(),
         run_id,
+        owner: owner.to_owned(),
+        agent_id: agent_id.to_owned(),
         offset,
         idle: Instant::now() + IDLE_LIMIT,
     };

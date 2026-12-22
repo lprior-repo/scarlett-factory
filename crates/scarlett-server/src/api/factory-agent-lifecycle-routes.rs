@@ -67,7 +67,7 @@ pub(super) async fn handle(
     }
     match runtime::status(&storage.pool, &agent_id, &run_id, &auth.user_id).await {
         Ok(Some(_)) if recover => not_durable(headers),
-        Ok(Some(_)) => runtime::observe(&storage.pool, run_id, offset, headers),
+        Ok(Some(_)) => runtime::observe(&storage.pool, run_id, &auth.user_id, &agent_id, offset, headers),
         Ok(None) if !registered => native_json(
             StatusCode::NOT_FOUND,
             json!({"error":format!("Agent with id {agent_id} not found")}),

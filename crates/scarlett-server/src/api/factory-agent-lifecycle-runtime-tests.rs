@@ -116,10 +116,30 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
             status(&pool, AGENT, "running", "another-owner").await?,
             None
         );
+        let mut foreign_owner = Cursor {
+            pool: pool.clone(),
+            run_id: "running".to_owned(),
+            owner: "another-owner".to_owned(),
+            agent_id: AGENT.to_owned(),
+            offset: 0,
+            idle: Instant::now() + Duration::from_secs(1),
+        };
+        assert!(matches!(foreign_owner.next().await, Err(sqlx::Error::RowNotFound)));
+        let mut foreign_agent = Cursor {
+            pool: pool.clone(),
+            run_id: "running".to_owned(),
+            owner: OWNER.to_owned(),
+            agent_id: "another-agent".to_owned(),
+            offset: 0,
+            idle: Instant::now() + Duration::from_secs(1),
+        };
+        assert!(matches!(foreign_agent.next().await, Err(sqlx::Error::RowNotFound)));
 
         let mut running = Cursor {
             pool: pool.clone(),
             run_id: "running".to_owned(),
+            owner: OWNER.to_owned(),
+            agent_id: AGENT.to_owned(),
             offset: 0,
             idle: Instant::now() + IDLE_LIMIT,
         };
@@ -131,6 +151,8 @@ async fn status_and_replay_support_text_and_jsonb_snapshots() -> TestResult {
         let mut finished = Cursor {
             pool: pool.clone(),
             run_id: "finished".to_owned(),
+            owner: OWNER.to_owned(),
+            agent_id: AGENT.to_owned(),
             offset: 0,
             idle: Instant::now() + Duration::from_secs(1),
         };
