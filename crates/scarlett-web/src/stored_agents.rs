@@ -189,6 +189,24 @@ async fn save_draft(
     Ok(draft)
 }
 
+fn draft_preview_error(
+    editor_state: Option<&Result<AgentConfig, String>>,
+    instructions: &str,
+    model: &str,
+) -> Option<&'static str> {
+    let Some(Ok(config)) = editor_state else {
+        return Some("Wait for draft settings to load before previewing.");
+    };
+    let Ok((saved_instructions, saved_model)) = config.editable_fields() else {
+        return Some("This draft cannot be previewed until its settings are editable.");
+    };
+    if config.resolved_version_id.as_deref().is_none_or(str::is_empty) {
+        return Some("This draft has no saved version to preview.");
+    }
+    (saved_instructions != instructions || saved_model != model)
+        .then_some("Save your instruction and model changes before previewing the draft.")
+}
+
 fn validate_editor(instructions: &str, model: &str) -> Result<(), String> {
     if instructions.chars().count() > MAX_INSTRUCTIONS_CHARS {
         return Err(format!(
@@ -231,6 +249,7 @@ async fn activate(agent_id: &str, version_id: &str) -> Result<(), String> {
 async fn preview(
     agent_id: &str,
     prompt: &str,
+    draft_version_id: Option<&str>,
     mut on_text: impl FnMut(&str),
 ) -> Result<(), String> {
     if prompt.trim().is_empty() {
@@ -242,9 +261,14 @@ async fn preview(
         ));
     }
     let url = format!("/api/agents/{}/stream", api::encode(agent_id));
+    let body = if let Some(version_id) = draft_version_id {
+        serde_json::json!({"messages":prompt,"versions":{"agents":{(agent_id):{"versionId":version_id,"status":"draft"}}}})
+    } else {
+        serde_json::json!({"messages":prompt})
+    };
     let response = Request::post(&url)
         .header("accept", "text/event-stream")
-        .json(&serde_json::json!({"messages": prompt}))
+        .json(&body)
         .map_err(|error| error.to_string())?
         .send()
         .await
@@ -429,6 +453,8 @@ pub(super) fn StoredAgents() -> Element {
     let mut prompt = use_signal(String::new);
     let mut preview_output = use_signal(String::new);
     let mut preview_status = use_signal(|| None::<Result<String, String>>);
+    let mut draft_preview_output = use_signal(String::new);
+    let mut draft_preview_status = use_signal(|| None::<Result<String, String>>);
     let mut preview_busy = use_signal(|| false);
 
     rsx! {
@@ -462,6 +488,8 @@ pub(super) fn StoredAgents() -> Element {
                                             editor_error.set(None);
                                             preview_output.set(String::new());
                                             preview_status.set(None);
+                                            draft_preview_output.set(String::new());
+                                            draft_preview_status.set(None);
                                             let id = id.clone();
                                             spawn(async move {
                                                 let result = load_versions(&id).await.map_err(|error| error.to_string());
@@ -642,7 +670,7 @@ pub(super) fn StoredAgents() -> Element {
                                 let agent_id = agent_id.clone();
                                 let prompt = prompt();
                                 spawn(async move {
-                                    let result = preview(&agent_id, &prompt, |text| {
+                                    let result = preview(&agent_id, &prompt, None, |text| {
                                         preview_output.write().push_str(text);
                                     }).await;
                                     if selected.read().as_deref() == Some(agent_id.as_str()) {
@@ -665,6 +693,68 @@ pub(super) fn StoredAgents() -> Element {
                     }
                     if let Some(Err(message)) = preview_status.read().as_ref() {
                         ErrorNotice { message: format!("Preview did not complete: {message}") }
+                    }
+                }
+                section { class: "stored-agent-preview", "aria-label": "Stored agent draft preview",
+                    h3 { "Preview saved draft" }
+                    p { "Save settings first, then send a real request using the durable draft. Preview messages are not saved." }
+                    label { r#for: "stored-agent-draft-preview-prompt", "Prompt" }
+                    textarea {
+                        id: "stored-agent-draft-preview-prompt",
+                        name: "draft-prompt",
+                        rows: 4,
+                        maxlength: MAX_PROMPT_CHARS,
+                        disabled: preview_busy() || busy(),
+                        value: "{prompt}",
+                        oninput: move |event| prompt.set(event.value()),
+                    }
+                    button {
+                        r#type: "button",
+                        disabled: preview_busy() || busy() || prompt().trim().is_empty(),
+                        onclick: {
+                            let agent_id = agent_id.clone();
+                            move |_| {
+                                if preview_busy() || busy() { return; }
+                                preview_busy.set(true);
+                                draft_preview_output.set(String::new());
+                                draft_preview_status.set(None);
+                                if let Some(error) = draft_preview_error(editor_state.read().as_ref(), &instructions(), &model()) {
+                                    draft_preview_status.set(Some(Err(error.into())));
+                                    preview_busy.set(false);
+                                    return;
+                                }
+                                let agent_id = agent_id.clone();
+                                let prompt = prompt();
+                                let version_id = editor_state.read().as_ref().and_then(|result| result.as_ref().ok()).and_then(|config| config.resolved_version_id.clone());
+                                let Some(version_id) = version_id.filter(|id| !id.is_empty()) else {
+                                    draft_preview_status.set(Some(Err("This draft has no saved version to preview.".into())));
+                                    preview_busy.set(false);
+                                    return;
+                                };
+                                spawn(async move {
+                                    let result = preview(&agent_id, &prompt, Some(&version_id), |text| {
+                                        draft_preview_output.write().push_str(text);
+                                    }).await;
+                                    if selected.read().as_deref() == Some(agent_id.as_str()) {
+                                        draft_preview_status.set(Some(result.map(|()| "Draft preview completed.".to_owned())));
+                                    }
+                                    preview_busy.set(false);
+                                });
+                            }
+                        },
+                        if preview_busy() { "Streaming draft preview…" } else { "Preview saved draft" }
+                    }
+                    if preview_busy() {
+                        p { role: "status", "Receiving response from the stored draft…" }
+                    }
+                    if !draft_preview_output().is_empty() {
+                        pre { id: "stored-agent-draft-preview-output", "aria-live": "polite", "{draft_preview_output}" }
+                    }
+                    if let Some(Ok(message)) = draft_preview_status.read().as_ref() {
+                        p { role: "status", "{message}" }
+                    }
+                    if let Some(Err(message)) = draft_preview_status.read().as_ref() {
+                        ErrorNotice { message: format!("Draft preview did not complete: {message}") }
                     }
                 }
                 h3 { "Versions" }
