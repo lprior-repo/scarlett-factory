@@ -27,6 +27,23 @@ async fn request(
     Ok((status, serde_json::from_slice(&data)?))
 }
 
+async fn request_dataset(
+    router: &Router,
+    method: Method,
+    uri: &str,
+    body: Value,
+) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    let request = axum::http::Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("host", "localhost")
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))?;
+    let response = router.clone().oneshot(request).await?;
+    let status = response.status();
+    let data = to_bytes(response.into_body(), 65_536).await?;
+    Ok((status, serde_json::from_slice(&data)?))
+}
 async fn counts(pool: &PgPool) -> Result<(i32, i64, i64), Box<dyn Error>> {
     let version: i32 = sqlx::query_scalar("SELECT version FROM scarlett_datasets WHERE id='ds'")
         .fetch_one(pool)
@@ -129,6 +146,66 @@ async fn startup_schema_upgrade_preserves_dataset_data_and_installs_optional_tab
     Ok(())
 }
 
+#[tokio::test]
+async fn mounted_dataset_projection_preserves_nested_json_nulls() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, _) = fixture(&db).await?;
+    let (status, created) = request_dataset(
+        &router,
+        Method::POST,
+        "/api/datasets",
+        json!({
+            "name":"Nested Null Projection",
+            "inputSchema":{"type":"object"},
+            "metadata":{"origin":"mounted-test"}
+        }),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let dataset_id = created["id"].as_str().ok_or("generated dataset id missing")?;
+    let dataset_path = format!("/api/datasets/{dataset_id}");
+    let schema = json!({"type":"object","properties":{"some":{"default":null}}});
+    let metadata = json!({"origin":"mounted-test","nested":{"value":null}});
+    let (status, patched) = request_dataset(
+        &router,
+        Method::PATCH,
+        &dataset_path,
+        json!({"inputSchema":schema,"metadata":metadata}),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    assert_eq!(patched["inputSchema"], schema);
+    assert_eq!(patched["metadata"], metadata);
+
+    let (status, fetched) = request_dataset(&router, Method::GET, &dataset_path, Value::Null).await?;
+    assert_eq!(status, StatusCode::OK, "{fetched}");
+    assert_eq!(fetched["inputSchema"], schema);
+    assert_eq!(fetched["metadata"], metadata);
+    for field in ["groundTruthSchema", "requestContextSchema", "scorerIds"] {
+        assert!(fetched.get(field).is_none(), "{field}");
+    }
+
+    let list_request = axum::http::Request::builder()
+        .uri("/api/datasets")
+        .header("host", "localhost")
+        .body(Body::empty())?;
+    let list_response = router.clone().oneshot(list_request).await?;
+    let list_status = list_response.status();
+    let listed: Value = serde_json::from_slice(
+        &to_bytes(list_response.into_body(), 65_536).await?,
+    )?;
+    assert_eq!(list_status, StatusCode::OK, "{listed}");
+    let listed_dataset = listed["datasets"]
+        .as_array()
+        .and_then(|datasets| datasets.iter().find(|entry| entry["id"] == dataset_id))
+        .ok_or("created dataset missing from list")?;
+    assert_eq!(listed_dataset["inputSchema"], schema);
+    assert_eq!(listed_dataset["metadata"], metadata);
+    for field in ["groundTruthSchema", "requestContextSchema", "scorerIds"] {
+        assert!(listed_dataset.get(field).is_none(), "{field}");
+    }
+    Ok(())
+}
 #[tokio::test]
 async fn mounted_dataset_requests_do_not_create_optional_schema()
 -> Result<(), Box<dyn Error>> {

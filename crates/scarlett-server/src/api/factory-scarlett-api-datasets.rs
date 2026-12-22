@@ -235,7 +235,7 @@ async fn list_datasets(pool: &PgPool, headers: &HeaderMap, query: &str) -> Respo
     };
     let order = format!("d.\"{sort_column}\" {direction},d.id");
     let sql = format!(
-        "WITH filtered AS (SELECT * FROM scarlett_datasets d WHERE ($1::text IS NULL OR d.\"targetType\"=$1) AND (cardinality($2::text[])=0 OR jsonb_exists_any(d.\"targetIds\",$2)) AND (NOT $3::boolean OR d.id=ANY($4))) SELECT COALESCE((SELECT jsonb_agg(jsonb_strip_nulls(to_jsonb(d)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) ORDER BY {order}) FROM (SELECT * FROM filtered d ORDER BY {order} LIMIT CASE WHEN $7::boolean THEN NULL ELSE $5 END OFFSET CASE WHEN $7::boolean THEN 0 ELSE $6 END) d),'[]'::jsonb),(SELECT count(*) FROM filtered)"
+        "WITH filtered AS (SELECT * FROM scarlett_datasets d WHERE ($1::text IS NULL OR d.\"targetType\"=$1) AND (cardinality($2::text[])=0 OR jsonb_exists_any(d.\"targetIds\",$2)) AND (NOT $3::boolean OR d.id=ANY($4))) SELECT COALESCE((SELECT jsonb_agg((SELECT jsonb_object_agg(field.key,field.value) FROM jsonb_each(to_jsonb(d)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) AS field(key,value) WHERE field.value <> 'null'::jsonb) ORDER BY {order}) FROM (SELECT * FROM filtered d ORDER BY {order} LIMIT CASE WHEN $7::boolean THEN NULL ELSE $5 END OFFSET CASE WHEN $7::boolean THEN 0 ELSE $6 END) d),'[]'::jsonb),(SELECT count(*) FROM filtered)"
     );
     let result = sqlx::query_as::<_, (Value, i64)>(&sql)
         .bind(target_type)
@@ -263,7 +263,7 @@ async fn list_datasets(pool: &PgPool, headers: &HeaderMap, query: &str) -> Respo
 
 async fn dataset(pool: &PgPool, headers: &HeaderMap, id: &str) -> Response {
     match sqlx::query_scalar::<_, Value>(
-        "SELECT jsonb_strip_nulls(to_jsonb(d)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) FROM scarlett_datasets d WHERE id=$1",
+        "SELECT (SELECT jsonb_object_agg(field.key,field.value) FROM jsonb_each(to_jsonb(d)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) AS field(key,value) WHERE field.value <> 'null'::jsonb) FROM scarlett_datasets d WHERE id=$1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -556,7 +556,7 @@ async fn create_dataset(pool: &PgPool, request: Request) -> Response {
             &headers,
         );
     };
-    let result = sqlx::query("INSERT INTO scarlett_datasets(id,name,description,metadata,\"inputSchema\",\"groundTruthSchema\",\"requestContextSchema\",\"targetType\",\"targetIds\",\"scorerIds\",version,\"createdAt\",\"updatedAt\") VALUES(gen_random_uuid()::text,$1,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6::jsonb,$7,$8::jsonb,$9::jsonb,0,now(),now()) RETURNING jsonb_strip_nulls(to_jsonb(scarlett_datasets)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId'])")
+    let result = sqlx::query("INSERT INTO scarlett_datasets(id,name,description,metadata,\"inputSchema\",\"groundTruthSchema\",\"requestContextSchema\",\"targetType\",\"targetIds\",\"scorerIds\",version,\"createdAt\",\"updatedAt\") VALUES(gen_random_uuid()::text,$1,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6::jsonb,$7,$8::jsonb,$9::jsonb,0,now(),now()) RETURNING (SELECT jsonb_object_agg(field.key,field.value) FROM jsonb_each(to_jsonb(scarlett_datasets)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) AS field(key,value) WHERE field.value <> 'null'::jsonb)")
         .bind(name).bind(value.get("description").and_then(Value::as_str)).bind(json_field(&value,"metadata")).bind(json_field(&value,"inputSchema")).bind(json_field(&value,"groundTruthSchema")).bind(json_field(&value,"requestContextSchema")).bind(value.get("targetType").and_then(Value::as_str)).bind(json_field(&value,"targetIds")).bind(json_field(&value,"scorerIds")).fetch_one(pool).await;
     match result {
         Ok(row) => native_json(StatusCode::OK, row.get::<Value, _>(0), &headers),
@@ -640,7 +640,7 @@ async fn update_dataset(pool: &PgPool, request: Request, id: &str) -> Response {
             "scorerIds"=CASE WHEN $2 ? 'scorerIds' THEN NULLIF($2->'scorerIds','null'::jsonb) ELSE "scorerIds" END,
             "updatedAt"=now()
            WHERE id=$1
-           RETURNING jsonb_strip_nulls(to_jsonb(scarlett_datasets)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId'])"#,
+           RETURNING (SELECT jsonb_object_agg(field.key,field.value) FROM jsonb_each(to_jsonb(scarlett_datasets)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) AS field(key,value) WHERE field.value <> 'null'::jsonb)"#,
     )
     .bind(id)
     .bind(Json(value))
