@@ -485,38 +485,6 @@ fn get_rule(
     }
 }
 
-#[derive(Clone, Copy)]
-enum FieldPath {
-    Path,
-    LeftPath,
-    ValuePath,
-}
-
-fn planned_field(
-    field_raw: &str,
-    operator: &str,
-    field_path: FieldPath,
-    path: &mut Vec<Value>,
-    issues: &mut Vec<Issue>,
-    context: &str,
-) -> Option<(String, FieldKind)> {
-    let field = normalize_path(field_raw);
-    let path_len = path.len();
-    match field_path {
-        FieldPath::Path => path.push("path".into()),
-        FieldPath::LeftPath => path.extend(["left".into(), "path".into()]),
-        FieldPath::ValuePath => path.extend(["value".into(), "path".into()]),
-    }
-    let kind = get_rule(&field, path, issues, context);
-    path.truncate(path_len);
-    let kind = kind?;
-    if !field_ops(kind).contains(&operator) {
-        push_op_issue(operator, &field, path, issues);
-        return None;
-    }
-    Some((field, kind))
-}
-
 /// Mirrors the dashboard `planPredicate` walk. Pushes zod-aligned issues in
 /// dashboard order and returns the planned leaf when planning succeeded.
 pub(super) fn plan_predicate(
@@ -619,7 +587,18 @@ pub(super) fn plan_predicate(
                     return None;
                 }
             };
-            let (field, _) = planned_field(field_raw, op, FieldPath::Path, path, issues, context)?;
+            let field = normalize_path(field_raw);
+            path.push("path".into());
+            let rule_kind = get_rule(&field, path, issues, context);
+            path.pop();
+            let kind = match rule_kind {
+                Some(kind) => kind,
+                None => return None,
+            };
+            if !field_ops(kind).contains(&op) {
+                push_op_issue(op, &field, path, issues);
+                return None;
+            }
             Some(Planned::Presence {
                 field,
                 operator: op.to_owned(),
@@ -633,7 +612,18 @@ pub(super) fn plan_predicate(
                     return None;
                 }
             };
-            let (field, _) = planned_field(field_raw, op, FieldPath::Path, path, issues, context)?;
+            let field = normalize_path(field_raw);
+            path.push("path".into());
+            let rule_kind = get_rule(&field, path, issues, context);
+            path.pop();
+            let kind = match rule_kind {
+                Some(kind) => kind,
+                None => return None,
+            };
+            if !field_ops(kind).contains(&op) {
+                push_op_issue(op, &field, path, issues);
+                return None;
+            }
             let value = obj.get("value").cloned().unwrap_or(Value::Null);
             Some(Planned::Text {
                 field,
@@ -652,8 +642,20 @@ pub(super) fn plan_predicate(
                 issues.push(operand_issue(path.clone(), COMPARISON_OPERANDS));
                 return None;
             };
-            let (field, _) =
-                planned_field(field_raw, op, FieldPath::LeftPath, path, issues, context)?;
+            let field = normalize_path(field_raw);
+            path.push("left".into());
+            path.push("path".into());
+            let rule_kind = get_rule(&field, path, issues, context);
+            path.pop();
+            path.pop();
+            let kind = match rule_kind {
+                Some(kind) => kind,
+                None => return None,
+            };
+            if !field_ops(kind).contains(&op) {
+                push_op_issue(op, &field, path, issues);
+                return None;
+            }
             let literal_text = literal.as_str().unwrap_or("");
             let normalized = normalize_query_text(literal_text);
             if normalized.is_empty() {
@@ -679,8 +681,20 @@ pub(super) fn plan_predicate(
                 path.pop();
                 return None;
             };
-            let (field, kind) =
-                planned_field(field_raw, op, FieldPath::ValuePath, path, issues, context)?;
+            let field = normalize_path(field_raw);
+            path.push("value".into());
+            path.push("path".into());
+            let rule_kind = get_rule(&field, path, issues, context);
+            path.pop();
+            path.pop();
+            let kind = match rule_kind {
+                Some(kind) => kind,
+                None => return None,
+            };
+            if !field_ops(kind).contains(&op) {
+                push_op_issue(op, &field, path, issues);
+                return None;
+            }
             let set = match obj.get("set").and_then(Value::as_array) {
                 Some(set) if !set.is_empty() => set,
                 _ => {
@@ -726,8 +740,20 @@ pub(super) fn plan_predicate(
                 issues.push(operand_issue(path.clone(), COMPARISON_OPERANDS));
                 return None;
             };
-            let (field, kind) =
-                planned_field(field_raw, op, FieldPath::LeftPath, path, issues, context)?;
+            let field = normalize_path(field_raw);
+            path.push("left".into());
+            path.push("path".into());
+            let rule_kind = get_rule(&field, path, issues, context);
+            path.pop();
+            path.pop();
+            let kind = match rule_kind {
+                Some(kind) => kind,
+                None => return None,
+            };
+            if !field_ops(kind).contains(&op) {
+                push_op_issue(op, &field, path, issues);
+                return None;
+            }
             let value = match normalize_literal_kind(literal, kind, Some(op)) {
                 Some(value) => value,
                 None => {
@@ -748,7 +774,24 @@ pub(super) fn plan_predicate(
     }
 }
 
-pub(super) use scarlett_core::domain::js_text::json_type_name;
+pub(super) fn json_type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+pub(super) fn coerce_int(value: &Value) -> Option<i64> {
+    match value {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => s.parse::<i64>().ok(),
+        _ => None,
+    }
+}
 
 pub(in crate::units) fn normalize_path(raw: &str) -> String {
     let unwrapped = js_trim(raw)
