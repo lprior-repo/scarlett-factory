@@ -420,6 +420,8 @@ pub(crate) mod factory_model_credential_readiness;
 mod factory_model_credential_reads;
 #[path = "factory-model-credential-write.rs"]
 mod factory_model_credential_write;
+#[path = "factory-model-chat-route.rs"]
+mod factory_model_chat_route;
 #[path = "factory-model-pack-input.rs"]
 mod factory_model_pack_input;
 #[path = "factory-model-preferences.rs"]

@@ -292,10 +292,12 @@ async fn mounted_session_model_selection_persists_the_selected_synthetic_model()
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
     let packs: Value = serde_json::from_str(DEFAULT_PACKS)?;
+    let endpoint = format!("http://{}/v1", tokio::net::TcpListener::bind("127.0.0.1:0").await?.local_addr()?);
     sqlx::query(
-        "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'offline-fixture', 'Offline fixture', 'http://127.0.0.1:9/not-called', NULL, NULL, $2::jsonb, now(), now())",
+        "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'offline-fixture', 'Offline fixture', $2, NULL, NULL, $3::jsonb, now(), now())",
     )
     .bind("00000000-0000-4000-8000-000000000073")
+    .bind(endpoint)
     .bind(json!(["synthetic-model", "synthetic-precise"]))
     .execute(&fx.pool)
     .await?;
@@ -347,6 +349,71 @@ async fn mounted_session_model_selection_persists_the_selected_synthetic_model()
         metadata["factoryModelSelection"],
         json!({"kind":"pack","packId":"synthetic-fast"})
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_session_model_selection_rejects_unsupported_chat_route_without_changing_thread_state()
+-> TestResult {
+    const PROJECT: &str = "00000000-0000-4000-8000-000000000091";
+    const THREAD: &str = "mounted-providermodels-unsupported-thread";
+
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let packs: Value = serde_json::from_str(DEFAULT_PACKS)?;
+    let endpoint = format!("http://{}/v1", tokio::net::TcpListener::bind("127.0.0.1:0").await?.local_addr()?);
+    sqlx::query(
+        "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'offline-fixture', 'Offline fixture', $2, NULL, NULL, $3::jsonb, now(), now())",
+    )
+    .bind("00000000-0000-4000-8000-000000000092")
+    .bind(endpoint)
+    .bind(json!(["synthetic-model", "synthetic-precise"]))
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, default_model_id, default_thinking_level, model_packs, default_model_pack_id, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Unsupported model route fixture', 'factory', 'offline-fixture/synthetic-model', 'low', $2::jsonb, 'synthetic-fast', now(), now())",
+    )
+    .bind(PROJECT)
+    .bind(packs)
+    .execute(&fx.pool)
+    .await?;
+    let (status, started) = send(
+        &router,
+        Method::POST,
+        "/api/agent-controller/code/sessions",
+        Some(json!({"sessionId":PROJECT,"resourceId":PROJECT,"threadId":THREAD})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{started}");
+
+    let initial: Value = sqlx::query_scalar(
+        "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2",
+    )
+    .bind(THREAD)
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    let (status, rejected) = send(
+        &router,
+        Method::PUT,
+        "/web/config/session-model",
+        Some(json!({"resourceId":PROJECT,"sessionId":PROJECT,"threadId":THREAD,"selection":{"kind":"model","modelId":"offline-fixture/not-configured"}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    assert_eq!(rejected["error"], "unsupported_chat_route");
+    assert_eq!(
+        rejected["message"],
+        super::super::factory_model_chat_route::INVALID_CUSTOM_ROUTE_REASON
+    );
+    let after: Value = sqlx::query_scalar(
+        "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2",
+    )
+    .bind(THREAD)
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(after, initial);
     Ok(())
 }
 

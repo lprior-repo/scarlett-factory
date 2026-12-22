@@ -361,6 +361,30 @@ impl Registry {
         let Some(session) = resume_session(&mut sessions, storage, session_id).await? else {
             return Ok(false);
         };
+        if model.contains('/') {
+            let address = model_context::Address {
+                session: session_id,
+                resource: &session.resource,
+                thread: &session.thread,
+            };
+            let policy = model_context::resolve(
+                &storage.pool,
+                LOCAL,
+                address,
+                storage.integrations,
+            )
+            .await?
+            .ok_or(CreateError::Denied)?;
+            match crate::units::factory_model_preferences::session_model_chat_route(
+                storage, &policy, model,
+            )
+                .await
+                .map_err(CreateError::Database)?
+            {
+                Ok(()) => {}
+                Err(reason) => return Err(CreateError::UnsupportedChatRoute(reason)),
+            }
+        }
         session
             .persist_model(
                 &storage.pool,
@@ -651,6 +675,8 @@ fn type_issue(field: &str, expected: &str, value: Option<&Value>) -> Value {
 pub(in crate::units) enum CreateError {
     #[error("Session not found")]
     Denied,
+    #[error("Selected model has no verified controller chat route: {0}")]
+    UnsupportedChatRoute(&'static str),
     #[error("Thread not found: {0}")]
     ForeignThread(String),
     #[error("Session {0} belongs to another resource")]
@@ -784,6 +810,7 @@ fn error_response(error: CreateError, headers: &HeaderMap) -> Response {
         | CreateError::ProjectRepositoryMissing => StatusCode::NOT_FOUND,
         CreateError::Conflict => StatusCode::CONFLICT,
         CreateError::InvalidDraftSessionId => StatusCode::BAD_REQUEST,
+        CreateError::UnsupportedChatRoute(_) => StatusCode::BAD_REQUEST,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     let message = match error {

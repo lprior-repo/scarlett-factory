@@ -1060,6 +1060,13 @@ pub(super) async fn handle(
                     &parts.headers,
                 );
             }
+            Err(turn::TurnReadinessError::ChatRouteUnavailable(reason)) => {
+                return native_json(
+                    StatusCode::FORBIDDEN,
+                    json!({"error":"unsupported_chat_route", "message":reason}),
+                    &parts.headers,
+                );
+            }
             Err(turn::TurnReadinessError::CredentialUnavailable) => {
                 tracing::error!(session = %session, "controller model readiness failed");
                 return native_json(

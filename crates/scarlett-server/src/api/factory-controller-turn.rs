@@ -1300,7 +1300,31 @@ impl TurnRuntime {
             let provider = identity.provider();
             let model = identity.model();
             let dedicated = identity.model_tier() == scarlett_core::fleet::ModelTier::SolLow;
-            let (client, redactor, endpoint, scope) = if dedicated || provider == "ai-deals" {
+            let evidence = if dedicated {
+                super::super::factory_model_chat_route::ChatRouteEvidence::FleetSol
+            } else if provider == "ai-deals" {
+                super::super::factory_model_chat_route::ChatRouteEvidence::FleetChat
+            } else {
+                super::super::factory_model_chat_route::ChatRouteEvidence::FleetCustom {
+                    callable: true,
+                }
+            };
+            let resolved_route = super::super::factory_model_chat_route::resolve_chat_route(
+                provider,
+                model,
+                evidence,
+            )
+            .map_err(TurnStartError::ChatRouteUnavailable)?;
+            let routed_chat = matches!(
+                resolved_route,
+                super::super::factory_model_chat_route::ControllerChatRoute::FleetChat
+                    | super::super::factory_model_chat_route::ControllerChatRoute::FleetSol
+            );
+            let fleet_custom = matches!(
+                resolved_route,
+                super::super::factory_model_chat_route::ControllerChatRoute::FleetCustom
+            );
+            let (client, redactor, endpoint, scope) = if routed_chat {
                 let (url_var, key_var) = if dedicated {
                     ("SCARLETT_SOL_PROVIDER_URL", "SCARLETT_SOL_PROVIDER_KEY")
                 } else {
@@ -1340,7 +1364,7 @@ impl TurnRuntime {
                     )?
                 };
                 (client, None, endpoint, None)
-            } else {
+            } else if fleet_custom {
                 let custom =
                     super::super::factory_custom_providers::turn_provider(storage, provider, None)
                         .await
@@ -1373,6 +1397,8 @@ impl TurnRuntime {
                     custom.url,
                     Some(CredentialScope::Factory),
                 )
+            } else {
+                return Err(TurnStartError::ModelUnavailable);
             };
             return Ok((
                 provider.to_owned(),
@@ -1434,12 +1460,34 @@ impl TurnRuntime {
             return Err(TurnStartError::ModelUnavailable);
         }
         let owner = (policy.scope() == CredentialScope::User).then(|| policy.owner());
+        let builtin_route = scarlett_core::catalog::registry_entry(provider).is_some();
+        let controller_route = if builtin_route {
+            Some(
+                super::super::factory_model_chat_route::resolve_chat_route(
+                    provider,
+                    model,
+                    super::super::factory_model_chat_route::ChatRouteEvidence::BuiltinModel,
+                )
+                .map_err(TurnStartError::ChatRouteUnavailable)?,
+            )
+        } else {
+            None
+        };
         let scope_name = match policy.scope() {
             CredentialScope::Factory => "factory",
             CredentialScope::User => "user",
         };
         let thinking = head.unwrap_or(&metadata)["thinkingLevel"].as_str();
-        let (client, redactor, endpoint) = if matches!(provider, "openai" | "anthropic") {
+        let native_wire = controller_route.and_then(|route| match route {
+            super::super::factory_model_chat_route::ControllerChatRoute::OpenAi => {
+                Some(WireKind::OpenAi)
+            }
+            super::super::factory_model_chat_route::ControllerChatRoute::Anthropic => {
+                Some(WireKind::Anthropic)
+            }
+            _ => None,
+        });
+        let (client, redactor, endpoint) = if let Some(wire) = native_wire {
             let key = provider_key(storage, "local", owner, get_auth_provider_id(provider))
                 .await
                 .map_err(|error| match error {
@@ -1449,11 +1497,7 @@ impl TurnRuntime {
                 .ok_or_else(|| {
                     TurnStartError::CredentialUnavailable(missing_key(owner, provider, model))
                 })?;
-            let endpoint = match provider {
-                "openai" => WireKind::OpenAi.configured_base()?,
-                "anthropic" => WireKind::Anthropic.configured_base()?,
-                _ => return Err(TurnStartError::ModelUnavailable),
-            };
+            let endpoint = wire.configured_base()?;
             let tenant = format!("resource:{}:{}:{}", address.resource, scope_name, policy.owner());
             let transport_policy = format!(
                 "factory:{}:{}:selected:{}:{}",
@@ -1462,25 +1506,32 @@ impl TurnRuntime {
                 thinking.unwrap_or_default(),
                 scope_name,
             );
-            let client = match provider {
-                "openai" => RigChatProvider::selected_scoped(
-                    WireKind::OpenAi,
-                    &key,
-                    thinking,
-                    &tenant,
-                    &transport_policy,
-                )?,
-                "anthropic" => RigChatProvider::selected_scoped(
-                    WireKind::Anthropic,
-                    &key,
-                    thinking,
-                    &tenant,
-                    &transport_policy,
-                )?,
-                _ => return Err(TurnStartError::ModelUnavailable),
-            };
+            let client = RigChatProvider::selected_scoped(
+                wire,
+                &key,
+                thinking,
+                &tenant,
+                &transport_policy,
+            )?;
             (client, None, endpoint)
         } else {
+            let callable = super::super::factory_custom_providers::turn_endpoint_callable(
+                storage, provider, model, owner,
+            )
+            .await
+            .map_err(|error| match error {
+                super::super::factory_custom_providers::TurnProviderError::Storage(error) => {
+                    TurnStartError::Storage(error)
+                }
+                super::super::factory_custom_providers::TurnProviderError::HostedUnsupported
+                | super::super::factory_custom_providers::TurnProviderError::UnavailableScope
+                | super::super::factory_custom_providers::TurnProviderError::Invalid => {
+                    TurnStartError::ModelUnavailable
+                }
+            })?;
+            if !callable {
+                return Err(TurnStartError::ModelUnavailable);
+            }
             let custom =
                 super::super::factory_custom_providers::turn_provider(storage, provider, owner)
                     .await
@@ -1500,6 +1551,17 @@ impl TurnRuntime {
                 }
             }
                     })?;
+            let route = super::super::factory_model_chat_route::resolve_chat_route(
+                provider,
+                model,
+                super::super::factory_model_chat_route::ChatRouteEvidence::ScopedCustom {
+                    callable: true,
+                },
+            )
+            .map_err(TurnStartError::ChatRouteUnavailable)?;
+            if route != super::super::factory_model_chat_route::ControllerChatRoute::ScopedCustom {
+                return Err(TurnStartError::ModelUnavailable);
+            }
             let endpoint = custom.url.clone();
             let provider_redactor = custom.redactor.clone();
             let stream_redactor = custom.redactor.clone();
@@ -2245,6 +2307,8 @@ pub(in crate::units) enum TurnStartError {
     #[error("selected session model is unavailable")]
     ModelUnavailable,
     #[error("{0}")]
+    ChatRouteUnavailable(&'static str),
+    #[error("{0}")]
     CredentialUnavailable(String),
     #[error("thread already has blocking run {0}")]
     Conflict(String),
@@ -2267,6 +2331,7 @@ impl TurnStartError {
             self,
             TurnStartError::Storage(_)
                 | TurnStartError::ModelUnavailable
+                | TurnStartError::ChatRouteUnavailable(_)
                 | TurnStartError::CredentialUnavailable(_)
         )
     }
@@ -2277,6 +2342,7 @@ pub(in crate::units) enum TurnReadinessError {
     SessionUnavailable,
     MissingFleetRoute,
     ModelUnavailable,
+    ChatRouteUnavailable(&'static str),
     CredentialUnavailable,
     ThreadReserved,
     Internal,
@@ -2296,6 +2362,9 @@ fn require_same_authorization(
 fn readiness_error(error: TurnStartError) -> TurnReadinessError {
     match error {
         TurnStartError::ModelUnavailable => TurnReadinessError::ModelUnavailable,
+        TurnStartError::ChatRouteUnavailable(reason) => {
+            TurnReadinessError::ChatRouteUnavailable(reason)
+        }
         TurnStartError::CredentialUnavailable(_) => TurnReadinessError::CredentialUnavailable,
         TurnStartError::ThreadReserved => TurnReadinessError::ThreadReserved,
         _ => TurnReadinessError::Internal,

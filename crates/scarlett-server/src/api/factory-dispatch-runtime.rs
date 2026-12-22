@@ -446,6 +446,12 @@ impl Effects {
             Err(super::factory_scarlett_api_agent_controller::TurnReadinessError::ModelUnavailable) => {
                 return Ok(defer_kickoff(record, "model_unavailable"));
             }
+            Err(super::factory_scarlett_api_agent_controller::TurnReadinessError::ChatRouteUnavailable(reason)) => {
+                return Err(StartError::failed(
+                    FailureCode::RunConfigurationInvalid,
+                    format!("Selected model has no verified controller chat route: {reason}"),
+                ));
+            }
             Err(super::factory_scarlett_api_agent_controller::TurnReadinessError::CredentialUnavailable) => {
                 return Ok(defer_kickoff(record, "credential_unavailable"));
             }

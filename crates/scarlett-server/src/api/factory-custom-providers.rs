@@ -65,6 +65,13 @@ pub(super) enum TurnProviderError {
     Invalid,
 }
 
+pub(super) fn turn_endpoint_problem(url: &str, hosted: bool) -> bool {
+    hosted
+        || url_problem(url, false).is_some()
+        || draft::ConnectionDraft::stored(url).is_err()
+        || check_client::validate_url(url).is_err()
+}
+
 fn ensure_custom_turn_supported(hosted: bool) -> Result<(), TurnProviderError> {
     if hosted {
         Err(TurnProviderError::HostedUnsupported)
@@ -112,6 +119,34 @@ impl scarlett_runtime::providers::StreamingTextRedactor for diagnostics::Streami
     }
 }
 
+pub(super) async fn turn_endpoint_callable(
+    storage: &ProjectReads,
+    provider_id: &str,
+    model_id: &str,
+    owner: Option<&str>,
+) -> Result<bool, TurnProviderError> {
+    ensure_custom_turn_supported(hosted_on_platform())?;
+    let personal = owner.is_some();
+    let row = persist::lookup_owner(
+        &storage.pool,
+        personal,
+        owner.unwrap_or_default(),
+        provider_id,
+    )
+    .await
+    .map_err(|error| match error {
+        persist::SaveError::Storage(error) => TurnProviderError::Storage(error),
+        _ => TurnProviderError::Invalid,
+    })?;
+    Ok(row.is_some_and(|row| {
+        !turn_endpoint_problem(&row.url, false)
+            && row
+                .models
+                .as_array()
+                .is_some_and(|models| models.iter().any(|model| model.as_str() == Some(model_id)))
+    }))
+}
+
 pub(super) async fn turn_provider(
     storage: &ProjectReads,
     provider_id: &str,
@@ -131,7 +166,7 @@ pub(super) async fn turn_provider(
         _ => TurnProviderError::Invalid,
     })?
     .ok_or(TurnProviderError::UnavailableScope)?;
-    if url_problem(&row.url, hosted_on_platform()).is_some() {
+    if turn_endpoint_problem(&row.url, hosted_on_platform()) {
         return Err(TurnProviderError::Invalid);
     }
     let connection =
@@ -145,7 +180,6 @@ pub(super) async fn turn_provider(
         .map_err(|_| TurnProviderError::Invalid)?;
     let headers =
         check_client::request_headers(&resolved, true).ok_or(TurnProviderError::Invalid)?;
-    check_client::validate_url(&row.url).map_err(|_| TurnProviderError::Invalid)?;
     Ok(TurnProvider {
         url: row.url.clone(),
         headers,
