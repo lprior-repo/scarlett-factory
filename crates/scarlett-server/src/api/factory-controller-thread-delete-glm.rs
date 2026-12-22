@@ -76,8 +76,8 @@ pub(super) async fn handle(
         Ok(true) => {}
         Ok(false) => {
             return native_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error": format!("Thread not found: {thread_id}")}),
+                StatusCode::NOT_FOUND,
+                json!({"error": "Thread not found"}),
                 headers,
             );
         }
