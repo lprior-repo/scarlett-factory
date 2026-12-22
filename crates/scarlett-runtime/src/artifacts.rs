@@ -946,11 +946,7 @@ fn publish_immutable(path: &Path, bytes: &[u8]) -> io::Result<bool> {
         .ok_or_else(|| invalid_input("immutable file path has no parent directory"))?;
     fs::create_dir_all(parent)?;
 
-    let mut staged = tempfile::Builder::new();
-    // The umask decides whether a separate verifier account may read the file.
-    #[cfg(unix)]
-    staged.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o640));
-    let mut staged = staged.tempfile_in(parent)?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
     staged.write_all(bytes)?;
     staged.as_file().sync_all()?;
 
