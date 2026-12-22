@@ -2,6 +2,7 @@
 
 mod api;
 mod attention;
+mod audit;
 mod board;
 mod board_run_queue;
 mod board_settings;
@@ -660,7 +661,10 @@ fn Metrics(project_id: String) -> Element {
 
 #[component]
 fn Audit(project_id: String) -> Element {
-    rsx! { FactoryHome { project_id } }
+    let child = rsx! {
+        audit::AuditPage { key: "{project_id}", project_id: project_id.clone() }
+    };
+    rsx! { FactoryShell { project_id, active: "audit".to_string(), child } }
 }
 
 fn config_route(project_id: String, board_id: &str, into: Option<String>) -> Route {
@@ -895,6 +899,7 @@ fn Sidebar(active: String) -> Element {
     let route = use_route::<Route>();
     let attention_selected = matches!(route, Route::Attention { .. });
     let metrics_selected = matches!(route, Route::Metrics { .. } | Route::Overview { .. });
+    let audit_selected = matches!(route, Route::Audit { .. });
     let features = use_context::<Resource<Result<api::Features, api::ApiError>>>();
     let shell = use_context::<FactoryShellData>();
     let shell = shell.read();
@@ -914,6 +919,7 @@ fn Sidebar(active: String) -> Element {
                 }
                 Link { to: Route::Attention { project_id: project.id.clone() }, aria_current: if attention_selected { "page" } else { "false" }, "Needs Attention" }
                 Link { to: Route::Metrics { project_id: project.id.clone() }, aria_current: if metrics_selected { "page" } else { "false" }, "Operations" }
+                Link { to: Route::Audit { project_id: project.id.clone() }, aria_current: if audit_selected { "page" } else { "false" }, "Audit" }
                 Link { to: Route::Fleet { project_id: project.id.clone() }, aria_current: if matches!(route, Route::Fleet { .. }) { "page" } else { "false" }, "Fleet" }
             }
             nav { aria_label: "Boards",
