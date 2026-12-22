@@ -159228,10 +159228,22 @@ routes:
       storageType:
         type: string
         const: PostgreSQL
+      isDev:
+        type: boolean
+      cmsEnabled:
+        type: boolean
+      liveKitConnectionRouteEnabled:
+        type: boolean
+      observabilityEnabled:
+        type: boolean
     required:
     - runtime
     - packages
     - storageType
+    - isDev
+    - cmsEnabled
+    - liveKitConnectionRouteEnabled
+    - observabilityEnabled
     additionalProperties: false
   responseShape:
     kind: single
