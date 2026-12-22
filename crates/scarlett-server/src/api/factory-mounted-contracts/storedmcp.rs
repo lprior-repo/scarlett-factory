@@ -1,5 +1,30 @@
 use super::*;
 
+async fn listed_mcp_version_id(
+    router: &Router,
+    client_id: &str,
+    version_number: i64,
+) -> TestResult<String> {
+    let (status, listed) = send(
+        router,
+        Method::GET,
+        &format!("/api/stored/mcp-clients/{client_id}/versions"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let version_id = listed["versions"]
+        .as_array()
+        .and_then(|versions| {
+            versions
+                .iter()
+                .find(|version| version["versionNumber"] == version_number)
+        })
+        .and_then(|version| version["id"].as_str())
+        .ok_or_else(|| format!("MCP version {version_number} is missing for {client_id}"))?;
+    Ok(version_id.to_owned())
+}
+
 #[tokio::test]
 async fn stored_mcp_clients_create_list_resolve_update_and_delete() -> TestResult {
     let fx = fixture().await?;
@@ -25,6 +50,12 @@ async fn stored_mcp_clients_create_list_resolve_update_and_delete() -> TestResul
     assert_eq!(status, StatusCode::OK, "{created}");
     assert_eq!(created["id"], id);
     assert_eq!(created["status"], "draft");
+    assert!(created.get("resolvedVersionId").is_none());
+    assert!(created.get("activeVersionId").is_none());
+    assert!(created["createdAt"].as_str().is_some());
+    assert!(created["updatedAt"].as_str().is_some());
+    assert!(created.get("createdAtZ").is_none());
+    assert!(created.get("updatedAtZ").is_none());
     assert_eq!(created["name"], "Mounted Oracle MCP");
     assert_eq!(created["servers"]["local"]["url"], "http://127.0.0.1:9999");
     assert_eq!(created["authorId"], "mounted-author");
@@ -45,6 +76,8 @@ async fn stored_mcp_clients_create_list_resolve_update_and_delete() -> TestResul
     assert_eq!(status, StatusCode::OK, "{drafts}");
     assert_eq!(drafts["total"], 1);
     assert_eq!(drafts["mcpClients"][0]["id"], id);
+    assert!(drafts["mcpClients"][0].get("resolvedVersionId").is_none());
+    assert!(drafts["mcpClients"][0].get("activeVersionId").is_none());
     assert_eq!(drafts["mcpClients"][0]["name"], "Mounted Oracle MCP");
 
     let (status, detail) = send(
@@ -56,6 +89,20 @@ async fn stored_mcp_clients_create_list_resolve_update_and_delete() -> TestResul
     .await?;
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(detail["servers"]["local"]["timeout"], 2500);
+    assert!(detail.get("resolvedVersionId").is_none());
+    assert!(detail.get("activeVersionId").is_none());
+    let initial_version_id = listed_mcp_version_id(&router, id, 1).await?;
+    let (status, initial_version) = send(
+        &router,
+        Method::GET,
+        &format!("/api/stored/mcp-clients/{id}/versions/{initial_version_id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{initial_version}");
+    assert_eq!(initial_version["name"], detail["name"]);
+    assert_eq!(initial_version["description"], detail["description"]);
+    assert_eq!(initial_version["servers"], detail["servers"]);
 
     let (status, updated) = send(
         &router,
@@ -72,10 +119,28 @@ async fn stored_mcp_clients_create_list_resolve_update_and_delete() -> TestResul
     .await?;
     assert_eq!(status, StatusCode::OK, "{updated}");
     assert_eq!(updated["name"], "Mounted Oracle MCP");
+    assert!(updated.get("resolvedVersionId").is_none());
+    assert!(updated.get("activeVersionId").is_none());
+    assert!(updated["createdAt"].as_str().is_some());
+    assert!(updated["updatedAt"].as_str().is_some());
+    assert!(updated.get("createdAtZ").is_none());
+    assert!(updated.get("updatedAtZ").is_none());
     assert_eq!(updated["description"], "Updated mounted configuration");
     assert_eq!(updated["servers"]["local"]["url"], "http://127.0.0.1:9998");
     assert_eq!(updated["authorId"], "mounted-author");
     assert_eq!(updated["metadata"]["revision"], 2);
+    let updated_version_id = listed_mcp_version_id(&router, id, 2).await?;
+    let (status, updated_version) = send(
+        &router,
+        Method::GET,
+        &format!("/api/stored/mcp-clients/{id}/versions/{updated_version_id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{updated_version}");
+    assert_eq!(updated_version["name"], updated["name"]);
+    assert_eq!(updated_version["description"], updated["description"]);
+    assert_eq!(updated_version["servers"], updated["servers"]);
 
     let (status, after_update) = send(
         &router,
@@ -86,10 +151,10 @@ async fn stored_mcp_clients_create_list_resolve_update_and_delete() -> TestResul
     .await?;
     assert_eq!(status, StatusCode::OK, "{after_update}");
     assert_eq!(after_update["description"], "Updated mounted configuration");
-    assert_eq!(
-        after_update["servers"]["local"]["url"],
-        "http://127.0.0.1:9998"
-    );
+    assert_eq!(after_update["servers"]["local"]["url"], "http://127.0.0.1:9998");
+    assert_eq!(after_update["name"], updated_version["name"]);
+    assert_eq!(after_update["description"], updated_version["description"]);
+    assert_eq!(after_update["servers"], updated_version["servers"]);
 
     let (status, deleted) = send(
         &router,
@@ -140,10 +205,7 @@ async fn stored_mcp_client_delete_atomically_removes_only_owned_versions() -> Te
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{owned}");
-    let owned_version = owned["resolvedVersionId"]
-        .as_str()
-        .ok_or("created client has no version id")?
-        .to_owned();
+    let owned_version = listed_mcp_version_id(&router, "mcp-delete-owned", 1).await?;
     let (status, other) = send(
         &router,
         Method::POST,
@@ -152,10 +214,7 @@ async fn stored_mcp_client_delete_atomically_removes_only_owned_versions() -> Te
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{other}");
-    let other_version = other["resolvedVersionId"]
-        .as_str()
-        .ok_or("other client has no version id")?
-        .to_owned();
+    let other_version = listed_mcp_version_id(&router, "mcp-delete-other", 1).await?;
 
     let (status, deleted) = send(
         &router,
@@ -302,10 +361,8 @@ async fn inactive_draft_mcp_version_can_be_deleted_without_active_pointer() -> T
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{created}");
-    let version_id = created["resolvedVersionId"]
-        .as_str()
-        .ok_or("created MCP client has no version id")?;
-    assert!(created["activeVersionId"].is_null());
+    let version_id = listed_mcp_version_id(&router, "mcp-delete-inactive", 1).await?;
+    assert!(created.get("activeVersionId").is_none());
 
     let (status, deleted) = send(
         &router,
@@ -341,10 +398,7 @@ async fn concurrent_mcp_parent_delete_and_version_delete_return_missing_parent()
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{created}");
-    let version_id = created["resolvedVersionId"]
-        .as_str()
-        .ok_or("created MCP client has no version id")?
-        .to_owned();
+    let version_id = listed_mcp_version_id(&router, "mcp-version-delete-parent-race", 1).await?;
 
     const ADVISORY_KEY: i64 = 781_231_905;
     sqlx::query("CREATE FUNCTION gate_mcp_parent_version_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.\"mcpClientId\" = 'mcp-version-delete-parent-race' THEN PERFORM pg_advisory_xact_lock(781231905); END IF; RETURN OLD; END; $$")

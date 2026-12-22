@@ -90,6 +90,63 @@ fn query(uri: &axum::http::Uri, key: &str) -> Option<String> {
         .find_map(|(k, value)| (k == key).then(|| value.into_owned()))
 }
 
+pub(super) fn normalize_date_time(value: &mut Value, field: &str, zoned_field: &str) {
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    if let Some(timestamp @ Value::String(_)) = object.remove(zoned_field) {
+        object.insert(field.to_owned(), timestamp);
+    } else if let Some(Value::String(timestamp)) = object.get_mut(field)
+        && timestamp.split_once('T').is_some_and(|(_, time)| !time.contains(['Z', '+', '-']))
+    {
+        timestamp.push('Z');
+    }
+}
+
+pub(super) fn parse_page_fields(
+    page: Option<&str>,
+    per_page: Option<&str>,
+    default_per_page: usize,
+) -> Result<(usize, usize), ()> {
+    let parse = |value: Option<&str>| -> Result<Option<usize>, ()> {
+        value
+            .map(|value| {
+                let parsed = value.parse::<u64>().map_err(|_| ())?;
+                if parsed > 9_007_199_254_740_991 {
+                    return Err(());
+                }
+                usize::try_from(parsed).map_err(|_| ())
+            })
+            .transpose()
+    };
+    let page = parse(page)?.unwrap_or(0);
+    let per_page = parse(per_page)?.unwrap_or(default_per_page);
+    if per_page == 0 || page.checked_mul(per_page).is_none() {
+        return Err(());
+    }
+    Ok((page, per_page))
+}
+
+pub(super) fn parse_page_params(
+    query: Option<&str>,
+    default_per_page: usize,
+) -> Result<(usize, usize), ()> {
+    let mut page = None;
+    let mut per_page = None;
+    for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        let slot = match key.as_ref() {
+            "page" => &mut page,
+            "perPage" => &mut per_page,
+            _ => continue,
+        };
+        if slot.is_some() {
+            return Err(());
+        }
+        *slot = Some(value.into_owned());
+    }
+    parse_page_fields(page.as_deref(), per_page.as_deref(), default_per_page)
+}
+
 fn slug(value: &str) -> String {
     let mut result = String::with_capacity(value.len());
     let mut dash = false;
