@@ -662,6 +662,48 @@ async fn repeated_starts_keep_the_finished_outcome_within_each_workflow_identity
 }
 
 #[tokio::test]
+async fn start_keeps_the_owner_and_creation_time_of_the_pending_run() -> TestResult {
+    let (_db, pool, mounted) = mounted().await?;
+    let id = "owned-pending-run";
+    post(
+        &mounted,
+        &format!("{INPUT}/create-run?runId={id}"),
+        json!({"resourceId":"original-owner"}),
+    )
+    .await?;
+    sqlx::query(
+        r#"UPDATE public.scarlett_workflow_runs SET
+        "createdAt" = '2024-05-01 02:03:04', "createdAtZ" = '2024-05-01 02:03:04Z',
+        "updatedAt" = '2024-05-01 02:03:04', "updatedAtZ" = '2024-05-01 02:03:04Z'
+        WHERE workflow_name = 'code-agent-input-processor' AND run_id = $1"#,
+    )
+    .bind(id)
+    .execute(&pool)
+    .await?;
+    let ack = post(
+        &mounted,
+        &format!("{INPUT}/start?runId={id}"),
+        json!({"inputData":{}, "initialState":{"new":true}, "resourceId":"ignored-by-start"}),
+    )
+    .await?;
+    assert_eq!(ack, json!({"message":"Workflow run started"}));
+    let detail = get(&mounted, &format!("{INPUT}/runs/{id}")).await?;
+    assert_eq!(detail["status"], "success");
+    assert_eq!(detail["result"], json!({}));
+    assert_eq!(detail["payload"], json!({}));
+    assert_eq!(detail["initialState"], json!({"new":true}));
+    assert!(detail.get("error").is_none());
+    assert_eq!(detail["resourceId"], "original-owner");
+    assert_eq!(detail["createdAt"], "2024-05-01T02:03:04.000Z");
+    assert_ne!(detail["updatedAt"], detail["createdAt"]);
+    let list = get(&mounted, &format!("{INPUT}/runs?summary=true")).await?;
+    assert_eq!(list["total"], 1);
+    assert_eq!(list["runs"][0]["runId"], id);
+    assert_v2_only(&pool, "code-agent-input-processor", id).await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn invalid_start_body_does_not_create_a_run() -> TestResult {
     let (_db, pool, mounted) = mounted().await?;
     assert_no_workflow_run(&pool, OUTPUT_WORKFLOW, "invalid-start").await?;
