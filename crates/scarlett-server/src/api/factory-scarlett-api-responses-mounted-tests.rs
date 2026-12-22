@@ -265,6 +265,97 @@ async fn check_anchor(fixture: &Fixture, response: &Value, id: &str, thread: &st
     Ok(())
 }
 
+async fn check_lineage_guards(fixture: &Fixture, anchor_id: &str, thread: &str) -> TestResult {
+    let user_id: String = sqlx::query_scalar(
+        "SELECT id FROM public.scarlett_messages WHERE thread_id=$1 AND role='user'",
+    )
+    .bind(thread)
+    .fetch_one(&fixture.pool)
+    .await?;
+    let user_patch = json!({"parts":[{"type":"text","text":"changed prompt"}]});
+    let anchor_patch = json!({"parts":[{"type":"text","text":"changed answer"}]});
+    let updates = [
+        scarlett_runtime::pg::memory_message_write::MessageUpdate {
+            id: &user_id, thread_id: None, resource_id: None, role: None, content: Some(&user_patch),
+        },
+        scarlett_runtime::pg::memory_message_write::MessageUpdate {
+            id: anchor_id, thread_id: None, resource_id: None, role: None, content: Some(&anchor_patch),
+        },
+    ];
+    assert!(scarlett_runtime::pg::memory_message_write::update_messages(&fixture.pool, &updates, None).await.is_err());
+    let unchanged: (Value, Value) = sqlx::query_as(
+        "SELECT (SELECT content::jsonb FROM public.scarlett_messages WHERE id=$1), \
+         (SELECT content::jsonb FROM public.scarlett_messages WHERE id=$2)",
+    )
+    .bind(&user_id)
+    .bind(anchor_id)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(unchanged.0["parts"][0]["text"], "First prompt.");
+    assert_eq!(unchanged.1["parts"][0]["text"], TEST_REPLY);
+
+    let child_id = format!("msg_{}", uuid::Uuid::new_v4());
+    let mut child: Value = sqlx::query_scalar(
+        "SELECT content::jsonb FROM public.scarlett_messages WHERE id=$1",
+    )
+    .bind(anchor_id)
+    .fetch_one(&fixture.pool)
+    .await?;
+    child["metadata"]["scarlett"]["response"]["messageIds"] = json!([child_id]);
+    child["metadata"]["scarlett"]["response"]["outputItems"][0]["id"] = json!(child_id);
+    child["metadata"]["scarlett"]["response"]["parentResponseId"] = json!(anchor_id);
+    sqlx::query(
+        r#"INSERT INTO public.scarlett_messages (id, thread_id, content, role, type, "resourceId", "createdAt", "createdAtZ")
+           VALUES ($1, $2, $3, 'assistant', 'v2', $4, now() AT TIME ZONE 'UTC', now())"#,
+    )
+    .bind(&child_id)
+    .bind(thread)
+    .bind(child.to_string())
+    .bind(OWNER)
+    .execute(&fixture.pool)
+    .await?;
+
+    let raw_child: String = sqlx::query_scalar("SELECT content FROM public.scarlett_messages WHERE id=$1")
+        .bind(&child_id)
+        .fetch_one(&fixture.pool)
+        .await?;
+    let decoded_child: Value = serde_json::from_str(&raw_child)?;
+    assert_eq!(decoded_child["metadata"]["scarlett"]["response"]["parentResponseId"], anchor_id);
+    let (child_is_anchor, child_parent): (bool, Option<String>) = sqlx::query_as(
+        "SELECT public.scarlett_responses_is_anchor(id, role, content), public.scarlett_responses_parent(content) FROM public.scarlett_messages WHERE id=$1",
+    )
+    .bind(&child_id)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert!(child_is_anchor);
+    assert_eq!(child_parent.as_deref(), Some(anchor_id));
+
+    let response_path = format!("{RESPONSES}/{anchor_id}");
+    let (status, error) = fixture.send(Method::DELETE, &response_path, Some(OWNER), None).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    assert!(scarlett_runtime::pg::memory_message_write::delete_messages(&fixture.pool, &[anchor_id], None).await.is_err());
+    assert!(scarlett_runtime::pg::thread_transfer::update_thread_resource_id(&fixture.pool, thread, "other-owner").await.is_err());
+    assert!(sqlx::query(r#"UPDATE public.scarlett_threads SET "resourceId"='other-owner' WHERE id=$1"#)
+        .bind(thread).execute(&fixture.pool).await.is_err());
+    assert!(scarlett_runtime::pg::memory_threads::delete_thread(&fixture.pool, thread).await.is_err());
+    let (still_there, child_there, thread_owner, parent_scope, child_scope):
+        (bool, bool, Option<String>, Option<String>, Option<String>) = sqlx::query_as(
+        r#"SELECT EXISTS (SELECT 1 FROM public.scarlett_messages WHERE id=$1),
+                  EXISTS (SELECT 1 FROM public.scarlett_messages WHERE id=$2),
+                  (SELECT "resourceId" FROM public.scarlett_threads WHERE id=$3),
+                  (SELECT "resourceId" FROM public.scarlett_messages WHERE id=$1),
+                  (SELECT "resourceId" FROM public.scarlett_messages WHERE id=$2)"#,
+    )
+    .bind(anchor_id).bind(&child_id).bind(thread).fetch_one(&fixture.pool).await?;
+    assert!(still_there);
+    assert!(child_there);
+    assert_eq!(thread_owner.as_deref(), Some(OWNER));
+    assert_eq!(parent_scope.as_deref(), Some(OWNER));
+    assert_eq!(child_scope.as_deref(), Some(OWNER));
+    scarlett_runtime::pg::memory_message_write::delete_messages(&fixture.pool, &[child_id.as_str()], None).await?;
+    Ok(())
+}
+
 async fn check_lifecycle(fixture: &Fixture) -> TestResult {
     let (status, response) = fixture.send(Method::POST, RESPONSES, Some(OWNER), Some(json!({
         "agent_id":AGENT,"input":[{"role":"developer","content":"Context."},
@@ -287,6 +378,7 @@ async fn check_lifecycle(fixture: &Fixture) -> TestResult {
     assert_eq!(response["store"], true);
     assert_eq!(fixture.counts().await?, (1, 2));
     check_anchor(fixture, &response, id, thread).await?;
+    check_lineage_guards(fixture, id, thread).await?;
     let conversation = format!("/api/v1/conversations/{thread}/items");
     let (status, items) = fixture
         .send(Method::GET, &conversation, Some(OWNER), None)
@@ -306,6 +398,9 @@ async fn check_lifecycle(fixture: &Fixture) -> TestResult {
             .await?;
     let edited =
         json!({"format":2,"parts":[{"type":"text","text":"Edited stored answer"}]}).to_string();
+    sqlx::query("ALTER TABLE public.scarlett_messages DISABLE TRIGGER scarlett_responses_message_guard")
+        .execute(&fixture.pool)
+        .await?;
     sqlx::query("UPDATE public.scarlett_messages SET content=$2 WHERE id=$1")
         .bind(id)
         .bind(edited)
@@ -315,6 +410,9 @@ async fn check_lifecycle(fixture: &Fixture) -> TestResult {
     sqlx::query("UPDATE public.scarlett_messages SET content=$2 WHERE id=$1")
         .bind(id)
         .bind(original)
+        .execute(&fixture.pool)
+        .await?;
+    sqlx::query("ALTER TABLE public.scarlett_messages ENABLE ALWAYS TRIGGER scarlett_responses_message_guard")
         .execute(&fixture.pool)
         .await?;
     let (status, frozen) = frozen_result?;
