@@ -432,6 +432,8 @@ async fn admitted_fleet_dispatch_child() -> TestResult {
     let feed = Arc::new(crate::units::Feed::default());
     let prepare: Option<super::super::FleetKickoff<super::super::FleetPrepareError>> =
         Some(Box::new(|fence, _| Box::pin(async { Ok(fence) })));
+    let (cancel, _registration) = turn_runtime.register_kickoff_cancellation(&registry, &storage, &run)
+        .await.map_err(|error| error.to_string())?;
     let dispatch_result = turn_runtime
         .dispatch(
             &registry,
@@ -439,7 +441,7 @@ async fn admitted_fleet_dispatch_child() -> TestResult {
             (&feed, &run),
             &binding,
             claim,
-            "Run the configured fleet controller turn.",
+            ("Run the configured fleet controller turn.", None, &cancel),
             admission,
             prepare,
         )

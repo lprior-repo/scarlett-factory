@@ -143,7 +143,7 @@ pub(super) async fn get<'a>(
 
     let mut actors = Map::new();
     for row in &rows {
-        if row.actor_type != "human"
+        if !matches!(row.actor_type.as_str(), "human" | "user")
             || !is_human_actor_id(&row.actor_id)
             || actors.contains_key(&row.actor_id)
         {
@@ -313,7 +313,7 @@ fn is_audit_action(value: &str) -> bool {
         .any(|(name, leaves)| *name == namespace && leaves.contains(&leaf))
 }
 
-fn is_human_actor_id(actor_id: &str) -> bool {
+pub(super) fn is_human_actor_id(actor_id: &str) -> bool {
     !actor_id.is_empty()
         && !AUTOMATION_ACTORS.contains(&actor_id)
         && !actor_id.starts_with("agent:")

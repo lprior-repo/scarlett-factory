@@ -560,6 +560,7 @@ pub(super) fn StoredAgents() -> Element {
             }
             DeleteAgent { selection: selected, blocked: busy() || preview_busy(), on_change: move |change| on_change.call(change) }
             if let Some(agent_id) = selected.read().as_deref().map(str::to_owned) {
+                h2 { "Stored agent: {agent_id}" }
                 section { class: "stored-agent-editor factory-details-form", "aria-label": "Stored agent settings",
                     button {
                         r#type: "button",

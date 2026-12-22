@@ -16,7 +16,7 @@ const CONTROLLER_ID: &str = "code";
 const MAX_SESSION_ID_LENGTH: usize = 512;
 const MAX_ARGUMENTS_LENGTH: usize = 16_384;
 const MAX_BODY_LENGTH: usize = 64 * 1024 * 1024;
-const SESSION_SCOPE: &str = "SELECT s.factory_project_id, NULLIF(s.origin_session_id,'') IS NOT NULL
+const SESSION_SCOPE: &str = "SELECT s.factory_project_id, NULLIF(s.origin_session_id,'') IS NOT NULL, r.id::text
     FROM source_control_sessions s
     JOIN factory_project_repositories r ON r.id::text = s.project_repository_id
     JOIN factory_project_source_control_connections c ON c.id::text = r.connection_id AND c.factory_project_id = s.factory_project_id
@@ -130,7 +130,7 @@ async fn handle(
     let scope = if session_id == LOCAL_USER_ID {
         None
     } else {
-        match sqlx::query_as::<_, (String, bool)>(SESSION_SCOPE)
+        match sqlx::query_as::<_, (String, bool, String)>(SESSION_SCOPE)
             .bind(session_id)
             .bind(&auth.org_id)
             .bind(&auth.user_id)
@@ -175,7 +175,7 @@ async fn handle(
         )
     };
     if super::factory_boards::REVIEW_ONLY_SKILLS.contains(&name) {
-        let Some((project, side)) = &scope else {
+        let Some((project, side, _)) = &scope else {
             return missing();
         };
         let allowed = sqlx::query_scalar::<_, bool>(
@@ -222,6 +222,24 @@ async fn handle(
         contents.trim().replace("</skill>", "&lt;/skill&gt;")
     );
     if let Some(runtime) = runtime {
+        use scarlett_runtime::run_start::checkout::{BUILD_SKILL, check_build_repository};
+        if name == BUILD_SKILL {
+            if let Some((project, false, repository)) = &scope {
+                return match check_build_repository(&auth.org_id, project, Some(repository)).await {
+                    Err(reason) => denied(StatusCode::CONFLICT, "repository_setup_required", &reason),
+                    Ok(()) => denied(
+                        StatusCode::CONFLICT,
+                        "work_item_run_required",
+                        "Start factory-build from the work item so the run can use the mapped repository.",
+                    ),
+                };
+            }
+            return denied(
+                StatusCode::CONFLICT,
+                "repository_setup_required",
+                "Cannot start factory-build without a trusted Factory project repository.",
+            );
+        }
         let result = submit_message(
             runtime,
             registry,

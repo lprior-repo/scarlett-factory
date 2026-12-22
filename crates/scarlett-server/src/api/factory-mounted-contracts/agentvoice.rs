@@ -1,6 +1,6 @@
 use super::*;
 
-const VOICE_FIXTURES: &str = "";
+const VOICE_FIXTURES: &str = include_str!("voice-fixtures.sql");
 const NO_MODEL_ERROR: &str = "No model available: this run started without a controller session context, so no model selection could be resolved.";
 
 

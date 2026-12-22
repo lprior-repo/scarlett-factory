@@ -35,6 +35,7 @@ SELECT ('a1000000-0000-4000-8000-0000000000' || n)::uuid, 'local', 'local', 'Leg
 FROM unnest(ARRAY['51', '52', '53', '54']) n
 ON CONFLICT (id) DO NOTHING;
 
+-- Tombstoned legacy rows; the list must not read them.
 INSERT INTO work_items (id, org_id, factory_project_id, board, title, stages, stage_history, sessions,
   metadata, revision, created_by, created_at, updated_at)
 VALUES
