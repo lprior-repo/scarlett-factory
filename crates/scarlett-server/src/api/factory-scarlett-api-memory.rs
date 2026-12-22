@@ -1,3 +1,4 @@
+
 use std::borrow::Cow;
 
 use axum::{Extension, extract::Request, http::StatusCode, response::Response};
@@ -242,7 +243,7 @@ async fn read_threads(
            AND ($4::jsonb IS NULL OR COALESCE(metadata, '{{}}'::jsonb) @> $4)
            ORDER BY COALESCE("{field}Z", "{field}") {direction}, id {direction} LIMIT $1 OFFSET $2"#
     );
-    let threads = sqlx::query_scalar::<_, Value>(&query)
+    let mut threads = sqlx::query_scalar::<_, Value>(&query)
         .bind(per_page)
         .bind(offset)
         .bind(resource_id)
@@ -250,6 +251,9 @@ async fn read_threads(
         .fetch_all(pool)
         .await
         .map_err(|_| ())?;
+    for thread in &mut threads {
+        omit_invalid_metadata(thread);
+    }
     Ok(json!({
         "threads":threads,
         "total":total,
@@ -269,6 +273,9 @@ async fn thread_read(
     let Some(thread_path) = path.strip_prefix("/api/memory/threads/") else {
         return thread_not_found(headers);
     };
+    if thread_path.is_empty() {
+        return thread_not_found(headers);
+    }
     if let Some(thread_id) = thread_path.strip_suffix("/working-memory") {
         return working_memory(pool, Some(thread_id), agent_id, query, headers).await;
     }
@@ -295,12 +302,23 @@ async fn read_thread(
         {
             resource_forbidden(headers)
         }
-        Ok(Some(thread)) => native_json(StatusCode::OK, thread, headers),
+        Ok(Some(mut thread)) => {
+            omit_invalid_metadata(&mut thread);
+            native_json(StatusCode::OK, thread, headers)
+        }
         Ok(None) => thread_not_found(headers),
         Err(_) => match threads_table_exists(pool).await {
             Ok(false) => thread_not_found(headers),
             Ok(true) | Err(()) => storage_failure(headers),
         },
+    }
+}
+
+fn omit_invalid_metadata(thread: &mut Value) {
+    if !thread.get("metadata").is_some_and(Value::is_object)
+        && let Some(object) = thread.as_object_mut()
+    {
+        object.remove("metadata");
     }
 }
 
@@ -617,6 +635,15 @@ fn optional_record_issue(body: &Value, field: &str) -> Option<Value> {
         })
 }
 
+fn unexpected_keys(body: &Value, allowed: &[&str]) -> Vec<Value> {
+    body.as_object()
+        .into_iter()
+        .flat_map(|object| object.keys())
+        .filter(|key| !allowed.contains(&key.as_str()))
+        .map(|key| issue(key, "Unrecognized key"))
+        .collect()
+}
+
 fn update_thread_body_issues(body: &Value) -> Vec<Value> {
     if !body.is_object() {
         let message = format!(
@@ -629,6 +656,7 @@ fn update_thread_body_issues(body: &Value) -> Vec<Value> {
         .into_iter()
         .chain(optional_record_issue(body, "metadata"))
         .chain(optional_string_issue(body, "resourceId"))
+        .chain(unexpected_keys(body, &["title", "metadata", "resourceId"]))
         .collect()
 }
 
@@ -652,6 +680,7 @@ fn create_thread_body_issues(body: &Value) -> Vec<Value> {
         .chain(optional_string_issue(body, "title"))
         .chain(optional_record_issue(body, "metadata"))
         .chain(optional_string_issue(body, "threadId"))
+        .chain(unexpected_keys(body, &["resourceId", "title", "metadata", "threadId"]))
         .collect()
 }
 
@@ -660,7 +689,7 @@ struct PreparedMessage<'a> {
     thread_id: &'a str,
     resource_id: &'a str,
     role: &'a str,
-    content: Cow<'a, str>,
+    content: String,
     created_at: Option<&'a str>,
 }
 
@@ -672,9 +701,7 @@ fn prepare_message(message: &Value) -> Option<PreparedMessage<'_>> {
         thread_id: json_string(message, "threadId")?,
         resource_id: json_string(message, "resourceId")?,
         role: json_string(message, "role")?,
-        content: content
-            .as_str()
-            .map_or_else(|| Cow::Owned(content.to_string()), Cow::Borrowed),
+        content: content.to_string(),
         created_at: json_string(message, "createdAt"),
     })
 }
@@ -687,6 +714,17 @@ async fn save_messages(
 ) -> Response {
     if let Some(response) = agent_gate(pool, agent_id, headers).await {
         return response;
+    }
+    let Some(object) = body.as_object() else {
+        return invalid_request_body(headers, vec![issue("root", "Invalid input: expected object")]);
+    };
+    let issues = object
+        .keys()
+        .filter(|key| key.as_str() != "messages")
+        .map(|key| issue(key, "Unrecognized key"))
+        .collect::<Vec<_>>();
+    if !issues.is_empty() {
+        return invalid_request_body(headers, issues);
     }
     let Some(messages) = body.get("messages").and_then(Value::as_array) else {
         return native_json(
@@ -731,7 +769,7 @@ async fn save_messages(
             native_json(StatusCode::OK, json!({"messages":saved}), headers)
         }
         Err(MemoryError::ThreadNotFound(thread_id)) => native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::NOT_FOUND,
             json!({"error":format!("Thread {thread_id} not found")}),
             headers,
         ),
@@ -741,14 +779,39 @@ async fn save_messages(
     }
 }
 
+fn valid_message_id(value: &Value) -> bool {
+    value.is_string()
+        || value
+            .as_object()
+            .is_some_and(|object| object.get("id").is_some_and(Value::is_string))
+}
+
+fn valid_message_ids(value: &Value) -> bool {
+    match value {
+        Value::Array(values) => values.iter().all(valid_message_id),
+        _ => valid_message_id(value),
+    }
+}
+
 async fn delete_messages(pool: &PgPool, body: &Value, headers: &axum::http::HeaderMap) -> Response {
-    let Some(ids) = body.get("messageIds") else {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"messageIds is required"}),
-            headers,
-        );
+    let Some(object) = body.as_object() else {
+        return invalid_request_body(headers, vec![issue("root", "Invalid input: expected object")]);
     };
+    let mut issues = object
+        .keys()
+        .filter(|key| key.as_str() != "messageIds")
+        .map(|key| issue(key, "Unrecognized key"))
+        .collect::<Vec<_>>();
+    let Some(ids) = body.get("messageIds") else {
+        issues.push(issue("messageIds", "Required"));
+        return invalid_request_body(headers, issues);
+    };
+    if !valid_message_ids(ids) {
+        issues.push(issue("messageIds", "Invalid input"));
+    }
+    if !issues.is_empty() {
+        return invalid_request_body(headers, issues);
+    }
     let ids = ids.as_array().map_or_else(
         || {
             vec![ids.as_str().map_or_else(
@@ -777,6 +840,41 @@ async fn delete_messages(pool: &PgPool, body: &Value, headers: &axum::http::Head
         ),
         Err(MemoryError::MessageScope) => session_not_found(headers),
         Err(_) => storage_failure(headers),
+    }
+}
+
+#[cfg(test)]
+mod memory_content_tests {
+    use super::*;
+
+    #[test]
+    fn prepare_message_serializes_string_content_as_json_string() {
+        let raw = r#"{"format":2}"#;
+        let message = json!({
+            "threadId":"thread",
+            "resourceId":"resource",
+            "role":"assistant",
+            "content":raw
+        });
+        let prepared = prepare_message(&message);
+        assert_eq!(prepared.as_ref().map(|message| message.content.as_ref()), Some(r#""{"format":2}""#));
+    }
+
+    #[test]
+    fn prepare_message_keeps_structured_content_json() {
+        let structured = json!({"format":2,"parts":[{"type":"text","text":"hello"}]});
+        let message = json!({
+            "threadId":"thread",
+            "resourceId":"resource",
+            "role":"assistant",
+            "content":structured
+        });
+        let prepared = prepare_message(&message);
+        let expected = structured.to_string();
+        assert_eq!(
+            prepared.as_ref().map(|message| message.content.as_ref()),
+            Some(expected.as_str())
+        );
     }
 }
 

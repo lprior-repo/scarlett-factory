@@ -21,6 +21,8 @@ mod om_record;
 mod protected_incarnation;
 mod responses_lineage;
 mod source_control_session_audit;
+#[allow(dead_code)]
+mod support;
 mod task_signal;
 mod thread_state;
 mod thread_store;

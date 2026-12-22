@@ -474,7 +474,7 @@ async fn save_revalidates_destination_after_parent_wait() -> Result<(), Box<dyn 
         blocker.tx.commit().await?;
         let (status, body) = join_bounded(handle).await?;
 
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body, json!({"error": "Thread sv-dest-b not found"}));
         assert!(message_row(&fx.pool, "sv-revalidate-msg").await?.is_none());
         let resource: Option<String> =
@@ -807,6 +807,36 @@ async fn raw_mutations_lock_parents_before_children() -> Result<(), Box<dyn Erro
 }
 
 #[tokio::test]
+async fn invalid_message_body_is_rejected_without_writing()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    let thread = "invalid-body-thread";
+    seed_thread(&fx.pool, thread, "local").await?;
+    let handle = post(
+        &fx.router,
+        &save_path(""),
+        json!({
+            "messages": [{"id":"must-not-save","threadId":thread,"resourceId":"local","role":"user","content":"ok"}],
+            "extra": true
+        }),
+    ).await;
+    let (status, body) = join_bounded(handle).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(message_row(&fx.pool, "must-not-save").await?.is_none());
+
+    seed_message(&fx.pool, "must-not-delete", thread, "local", "user", r#""saved""#, "2025-01-01T00:00:00Z").await?;
+    let handle = post(
+        &fx.router,
+        &delete_path(""),
+        json!({"messageIds":[{"id":"must-not-delete"}],"extra":true}),
+    ).await;
+    let (status, body) = join_bounded(handle).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(message_row(&fx.pool, "must-not-delete").await?.is_some());
+    Ok(())
+}
+
+#[tokio::test]
 async fn ordinary_existing_messages_are_saved_and_deleted()
 -> Result<(), Box<dyn Error + Send + Sync>> {
     for alias in ALIASES {
@@ -832,7 +862,7 @@ async fn ordinary_existing_messages_are_saved_and_deleted()
             &fx.router,
             &save_path(alias),
             save_body(json!([
-                {"id": "om-message", "threadId": "om-thread", "resourceId": "local", "role": "assistant",
+                {"id": "om-message", "threadId": "om-thread", "resourceId": "local", "role": "assistant", "extraClientField": "retained",
                  "content": {"format":2,"parts":[{"type":"text","text":"updated"}]}}
             ])),
         )
@@ -840,6 +870,7 @@ async fn ordinary_existing_messages_are_saved_and_deleted()
         let (status, body) = join_bounded(handle).await?;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["messages"][0]["id"], json!("om-message"));
+        assert_eq!(body["messages"][0]["extraClientField"], json!("retained"));
 
         let saved = message_row(&fx.pool, "om-message")
             .await?
@@ -892,7 +923,7 @@ async fn ordinary_existing_messages_are_saved_and_deleted()
         )
         .await;
         let (status, body) = join_bounded(handle).await?;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body, json!({"error": "Thread mem-thread-a not found"}));
         assert!(
             message_row(&fx.pool, "invalid-resource-message")
@@ -942,6 +973,159 @@ async fn ordinary_existing_messages_are_saved_and_deleted()
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, json!({"messages": []}));
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_legacy_and_saved_message_content_is_searchable_and_readable()
+-> Result<(), Box<dyn Error + Send + Sync>> {
+    let fx = fixture().await?;
+    let thread_id = "mounted-message-content-thread";
+    let resource_id = "mounted-message-content-resource";
+    seed_thread(&fx.pool, thread_id, resource_id).await?;
+    seed_message(
+        &fx.pool,
+        "mounted-message-content-legacy",
+        thread_id,
+        resource_id,
+        "user",
+        "legacy raw needle text",
+        "2025-01-01T00:00:00.000Z",
+    )
+    .await?;
+    let foreign_thread = "mounted-message-content-foreign";
+    seed_thread(&fx.pool, foreign_thread, resource_id).await?;
+    seed_message(
+        &fx.pool,
+        "mounted-message-content-foreign-message",
+        foreign_thread,
+        resource_id,
+        "assistant",
+        "legacy raw needle from another thread",
+        "2025-01-01T00:00:00.000Z",
+    )
+    .await?;
+
+    let saved = json!([
+        {
+            "id": "mounted-message-content-string",
+            "threadId": thread_id,
+            "resourceId": resource_id,
+            "role": "assistant",
+            "content": "fresh saved string needle"
+        },
+        {
+            "id": "mounted-message-content-structured",
+            "threadId": thread_id,
+            "resourceId": resource_id,
+            "role": "assistant",
+            "content": {
+                "format": 2,
+                "parts": [{"type": "text", "text": "fresh structured needle"}]
+            }
+        },
+        {
+            "id": "mounted-message-content-looking-json",
+            "threadId": thread_id,
+            "resourceId": resource_id,
+            "role": "assistant",
+            "content": "null"
+        }
+    ]);
+    let (status, body) = join_bounded(
+        post(&fx.router, &save_path(""), save_body(saved.clone())).await,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"messages": saved}));
+    for expected in saved.as_array().ok_or("expected saved message array")? {
+        let id = expected["id"].as_str().ok_or("fixture requires message id")?;
+        let stored = message_row(&fx.pool, id).await?.ok_or("saved message missing")?;
+        assert_eq!(stored["content"], expected["content"], "{id}");
+    }
+
+    let thread_path = format!("/api/memory/threads/{thread_id}/messages");
+    let (status, body) = join_bounded(request(
+        &fx.router,
+        Method::GET,
+        &thread_path,
+        Body::empty(),
+    ))
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 4);
+    let messages = body["messages"]
+        .as_array()
+        .ok_or("mounted thread read omitted messages array")?;
+    for (id, expected_content) in [
+        (
+            "mounted-message-content-legacy",
+            json!("legacy raw needle text"),
+        ),
+        (
+            "mounted-message-content-string",
+            json!("fresh saved string needle"),
+        ),
+        (
+            "mounted-message-content-structured",
+            saved[1]["content"].clone(),
+        ),
+        ("mounted-message-content-looking-json", json!("null")),
+    ] {
+        let message = messages
+            .iter()
+            .find(|message| message["id"] == id)
+            .ok_or_else(|| format!("mounted thread read omitted {id}"))?;
+        assert_eq!(message["content"], expected_content, "{id}");
+    }
+
+    for (needle, id, expected_content) in [
+        (
+            "legacy raw needle",
+            "mounted-message-content-legacy",
+            "legacy raw needle text",
+        ),
+        (
+            "fresh saved string needle",
+            "mounted-message-content-string",
+            "fresh saved string needle",
+        ),
+        (
+            "fresh structured needle",
+            "mounted-message-content-structured",
+            "fresh structured needle",
+        ),
+    ] {
+        let search_path = format!(
+            "/api/memory/search?agentId=code-agent&searchQuery={}&resourceId={resource_id}&threadId={thread_id}",
+            needle.replace(' ', "%20")
+        );
+        let (status, body) = join_bounded(request(
+            &fx.router,
+            Method::GET,
+            &search_path,
+            Body::empty(),
+        ))
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["count"], 1, "{needle}: {body}");
+        assert_eq!(body["results"][0]["id"], id, "{needle}");
+        assert_eq!(body["results"][0]["content"], expected_content, "{needle}");
+    }
+
+    let missing = json!([{
+        "id": "mounted-message-content-missing",
+        "threadId": "missing-thread",
+        "resourceId": resource_id,
+        "role": "user",
+        "content": "must not persist"
+    }]);
+    let (status, body) = join_bounded(
+        post(&fx.router, &save_path(""), save_body(missing)).await,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(message_row(&fx.pool, "mounted-message-content-missing").await?.is_none());
     Ok(())
 }
 

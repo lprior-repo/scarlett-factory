@@ -341,7 +341,8 @@ async fn estimate_history(
     if !changes.is_empty() {
         sqlx::query(r#"UPDATE scarlett_messages m SET content = c.replacement
             FROM jsonb_to_recordset($3) AS c(id text, original jsonb, replacement text)
-            WHERE m.thread_id = $1 AND m."resourceId" = $2 AND m.id = c.id AND m.content::jsonb = c.original"#)
+            WHERE m.thread_id = $1 AND m."resourceId" = $2 AND m.id = c.id
+              AND public.scarlett_message_content(m.content) = c.original"#)
             .bind(thread)
             .bind(resource)
             .bind(Value::Array(changes))
@@ -1757,6 +1758,46 @@ mod ordered_tool_tests {
             history[2],
             json!({"role":"assistant","content":[{"type":"text","text":"after"}]})
         );
+    }
+
+    #[tokio::test]
+    async fn history_estimates_persist_alongside_legacy_plain_text()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+        let pool = sqlx::PgPool::connect(&db.url()).await?;
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        for thread in ["target", "foreign"] {
+            scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, thread, "resource").await?;
+        }
+        sqlx::query(
+            r#"INSERT INTO public.scarlett_messages
+                 (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+               VALUES ('structured', 'target', $1, 'assistant', 'v2', now(), now(), 'resource'),
+                      ('same-raw', 'target', 'legacy plain text', 'assistant', 'v2', now(), now(), 'resource'),
+                      ('foreign-raw', 'foreign', 'other thread plain text', 'assistant', 'v2', now(), now(), 'resource')"#,
+        )
+        .bind(json!({"format":2,"parts":[{"type":"text","text":"Estimate this transcript."}]}).to_string())
+        .execute(&pool)
+        .await?;
+
+        let mut history = super::last_messages(&pool, "target", "resource").await?;
+        assert_eq!(history.len(), 2);
+        super::estimate_history(&pool, "target", "resource", &mut history, None).await?;
+
+        let stored = super::last_messages(&pool, "target", "resource").await?;
+        let structured = stored.iter().find(|row| row["id"] == "structured").ok_or("missing structured message")?;
+        assert!(
+            structured["content"]["parts"][0]["providerMetadata"]["scarlett"]["tokenEstimate"]["tokens"]
+                .as_u64()
+                .is_some_and(|tokens| tokens > 0)
+        );
+        let legacy = stored.iter().find(|row| row["id"] == "same-raw").ok_or("missing same-thread message")?;
+        assert_eq!(legacy["content"], "legacy plain text");
+        let foreign = super::last_messages(&pool, "foreign", "resource").await?;
+        assert_eq!(foreign[0]["content"], "other thread plain text");
+        pool.close().await;
+        db.stop().await?;
+        Ok(())
     }
 
     #[tokio::test]

@@ -16,6 +16,7 @@ const MESSAGE_METADATA_DECODER: &str = r#"
         RETURN NULL;
     END;
     $fn$"#;
+
 /// Indexes added after the pinned fragments shipped, as `(name, definition after ON)`. Each is
 /// installed only when absent and is never unique, so upgrading a populated database cannot fail
 /// on existing rows or tighten a constraint.
@@ -138,6 +139,9 @@ pub async fn ensure_public_schema(
             .execute(&mut *transaction)
             .await?;
     }
+    sqlx::raw_sql(include_str!("../../../../migrations/scarlett-message-content-decoder.sql"))
+        .execute(&mut *transaction)
+        .await?;
     transaction.commit().await?;
     Ok(outcome)
 }
