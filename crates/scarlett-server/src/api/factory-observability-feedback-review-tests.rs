@@ -133,7 +133,6 @@ async fn wait_for_blocked_feedback_patches(
     for _ in 0..100 {
         ticks.tick().await;
         let blocked: i64 = sqlx::query_scalar(
-            // The second waiter may queue behind the first waiter's tuple lock.
             "WITH RECURSIVE blocked(pid) AS (
                  SELECT $1::int
                  UNION

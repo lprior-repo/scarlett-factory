@@ -26,7 +26,6 @@ async fn post(
     path: &str,
     body: Value,
 ) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
-    // Independent test routers share the process-wide discovery admission limit.
     static REQUESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = REQUESTS.lock().await;
     let request = axum::http::Request::builder()
