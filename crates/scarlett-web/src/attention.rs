@@ -596,6 +596,7 @@ fn AttentionRow(
                                 project_id: project_id.clone(),
                                 workspace_id: session_id.clone(),
                                 thread_id: thread,
+                                sessionId: None,
                             },
                             "Open thread"
                         }

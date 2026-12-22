@@ -1,7 +1,6 @@
 use dioxus::prelude::*;
 use js_sys::Date;
 use serde::Deserialize;
-use serde_json::Value;
 
 use crate::{ErrorNotice, Route, api, dates};
 
@@ -87,6 +86,11 @@ struct Decision {
 struct Page {
     decisions: Vec<Decision>,
     next_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ActionResponse {
+    decision: Decision,
 }
 
 #[derive(Clone, Copy)]
@@ -238,6 +242,7 @@ fn RuleDecisions(project_id: String, group: Group, fragment: String) -> Element 
         let Some(decision_id) = target_id else { return Ok(None) };
         find_decision(&project_id, &decision_id).await
     }));
+    let mut refreshed_target = use_signal(|| None::<(String, Decision)>);
     let cursor = use_signal(|| None::<String>);
     let loaded = use_signal(|| false);
     let loading = use_signal(|| false);
@@ -265,16 +270,28 @@ fn RuleDecisions(project_id: String, group: Group, fragment: String) -> Element 
     let act = {
         let project_id = project_id.clone();
         let load = load.clone();
+        let target_id = target_id.clone();
         move |decision_id: String, act: Act| {
-            let (project_id, load) = (project_id.clone(), load.clone());
+            let (project_id, load, target_id) =
+                (project_id.clone(), load.clone(), target_id.clone());
             let issued = *generation.peek();
             spawn(async move {
                 acting.set(Some((decision_id.clone(), act.verb())));
-                let result =
-                    api::post_bare::<Value>(&action_url(&project_id, &decision_id, act)).await;
+                let result = api::post_bare::<ActionResponse>(&action_url(
+                    &project_id,
+                    &decision_id,
+                    act,
+                ))
+                .await;
                 if *generation.peek() == issued {
                     match result {
-                        Ok(_) => load(true),
+                        Ok(response) => {
+                            let decision = response.decision;
+                            if target_id.as_deref() == Some(decision.id.as_str()) {
+                                refreshed_target.set(Some((decision.id.clone(), decision)));
+                            }
+                            load(true);
+                        }
                         Err(error) => failure.set(Some(error.to_string())),
                     }
                 }
@@ -286,6 +303,18 @@ fn RuleDecisions(project_id: String, group: Group, fragment: String) -> Element 
     let now = Date::new_0();
     let rows = pages.read().clone();
     let target_state = target.read();
+    let target_result: Option<Result<Option<Decision>, String>> = refreshed_target
+        .read()
+        .as_ref()
+        .and_then(|(id, decision)| {
+            (target_id.as_deref() == Some(id.as_str())).then(|| Ok(Some(decision.clone())))
+        })
+        .or_else(|| {
+            (*target_state).as_ref().map(|result| match result {
+                Ok(decision) => Ok(decision.clone()),
+                Err(error) => Err(error.to_string()),
+            })
+        });
     let busy = acting();
     let (empty_title, empty_text) = empty_message(group);
     rsx! {
@@ -313,7 +342,7 @@ fn RuleDecisions(project_id: String, group: Group, fragment: String) -> Element 
                 ErrorNotice { message }
             }
             if target_id.is_some() {
-                match &*target_state {
+                match &target_result {
                     Some(Ok(Some(decision))) => rsx! {
                         h2 { "Selected decision" }
                         ul { class: "decision-list decision-target",
@@ -344,7 +373,7 @@ fn RuleDecisions(project_id: String, group: Group, fragment: String) -> Element 
                         }
                     },
                     Some(Ok(None)) => rsx! { p { class: "muted", "The linked decision was not found." } },
-                    Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
+                    Some(Err(error)) => rsx! { ErrorNotice { message: error.clone() } },
                     None => rsx! { p { role: "status", "Loading linked decision…" } },
                 }
             }

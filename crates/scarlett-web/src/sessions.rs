@@ -402,10 +402,15 @@ fn or_label<'a>(value: Option<&'a str>, fallback: &'a str) -> &'a str {
     }
 }
 
-fn transcript_session<'a>(workspace_id: Option<&'a str>, thread_id: &'a str) -> &'a str {
-    match workspace_id {
-        Some(workspace_id) => workspace_id,
-        None => thread_id,
+fn transcript_session<'a>(
+    workspace_id: Option<&'a str>,
+    session_id_override: Option<&'a str>,
+    thread_id: &'a str,
+) -> &'a str {
+    match (session_id_override.and_then(non_blank), workspace_id) {
+        (Some(session_id), _) => session_id,
+        (None, Some(workspace_id)) => workspace_id,
+        (None, None) => thread_id,
     }
 }
 
@@ -438,6 +443,7 @@ fn row_route(project_id: &str, row: &SessionRow) -> Option<Route> {
             workspace_id: session_id.to_owned(),
             thread_id: or_label(row.thread_id.as_deref().and_then(non_blank), session_id)
                 .to_owned(),
+            sessionId: None,
         }),
         Some("user") => Some(Route::UserSession {
             project_id: project_id.to_owned(),
@@ -843,6 +849,7 @@ pub(super) fn SessionSidebar(project_id: String) -> Element {
 pub(super) fn SessionPage(
     project_id: String,
     workspace_id: Option<String>,
+    session_id_override: Option<String>,
     thread_id: String,
 ) -> Element {
     let feed = use_signal(|| None::<Result<Feed, String>>);
@@ -850,13 +857,23 @@ pub(super) fn SessionPage(
     let mut revision = use_signal(|| 0_u64);
     let mut turn_failure = use_signal(|| None::<approvals::TurnFailure>);
 
-    use_effect(use_reactive!(|workspace_id, thread_id| {
+    use_effect(use_reactive!(|workspace_id, session_id_override, thread_id| {
         revision.read();
-        let session_id = transcript_session(workspace_id.as_deref(), &thread_id).to_owned();
+        let session_id = transcript_session(
+            workspace_id.as_deref(),
+            session_id_override.as_deref(),
+            &thread_id,
+        )
+        .to_owned();
         refresh_transcript(feed, generation, session_id, thread_id, false);
     }));
 
-    let session_id = transcript_session(workspace_id.as_deref(), &thread_id).to_owned();
+    let session_id = transcript_session(
+        workspace_id.as_deref(),
+        session_id_override.as_deref(),
+        &thread_id,
+    )
+    .to_owned();
     let controller = session_id.clone();
     let mut models = model_picker::use_session_models(&controller, &thread_id);
     let older_thread = thread_id.clone();
@@ -880,11 +897,22 @@ pub(super) fn SessionPage(
         Some(Err(error)) => rsx! { ErrorNotice { message: error.clone() } },
         Some(Ok(current)) => transcript_body(current, on_older),
     };
-    let share_url = match workspace_id.as_deref() {
-        Some(workspace_id) => {
+    let share_url = match (
+        workspace_id.as_deref(),
+        session_id_override.as_deref().and_then(non_blank),
+    ) {
+        (Some(workspace_id), Some(session_id)) => format!(
+            "/factories/{project_id}/workspaces/{workspace_id}/threads/{thread_id}?sessionId={}",
+            api::encode(session_id)
+        ),
+        (Some(workspace_id), None) => {
             format!("/factories/{project_id}/workspaces/{workspace_id}/threads/{thread_id}")
         }
-        None => format!("/factories/{project_id}/user/threads/{thread_id}"),
+        (None, Some(session_id)) => format!(
+            "/factories/{project_id}/user/threads/{thread_id}?sessionId={}",
+            api::encode(session_id)
+        ),
+        (None, None) => format!("/factories/{project_id}/user/threads/{thread_id}"),
     };
     rsx! {
         main { class: "session-page",

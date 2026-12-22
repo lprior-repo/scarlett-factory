@@ -106,7 +106,7 @@ impl Lab {
         }
         let root = std::env::current_dir()?.canonicalize()?;
         ensure!(
-            root.join("rust/verified-factory").is_dir(),
+            root.join("verification/legacy-rust/verified-factory").is_dir(),
             "run from repository root"
         );
         let cargo = output(Command::new("rustup").args(["which", "cargo"]))?;

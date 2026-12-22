@@ -53,6 +53,9 @@ pub(super) fn queue_time(iso: &str, now: &Date) -> String {
         return String::new();
     }
     let elapsed = now.get_time() - timestamp;
+    if elapsed < 0.0 {
+        return format_update_time(timestamp, now, elapsed);
+    }
     let minutes = (elapsed / 60_000.0).floor();
     if minutes < 1.0 {
         return "just now".into();
@@ -78,10 +81,21 @@ pub(super) fn updated_time(iso: &str, now: &Date) -> String {
     if !timestamp.is_finite() {
         return String::new();
     }
-    let elapsed = now.get_time() - timestamp;
+    format_update_time(timestamp, now, now.get_time() - timestamp)
+}
+
+fn format_update_time(timestamp: f64, now: &Date, elapsed: f64) -> String {
+    if let Some(relative) = relative_update_time(elapsed) {
+        return relative;
+    }
+    let then = Date::new(&JsValue::from_f64(timestamp));
+    calendar_date(&then, then.get_full_year() != now.get_full_year())
+}
+
+fn relative_update_time(elapsed: f64) -> Option<String> {
     let distance = elapsed.abs();
     if distance < 5_000.0 {
-        return "just now".into();
+        return Some("just now".into());
     }
     for (limit, unit_size, unit) in [
         (60_000.0, 1_000.0, 's'),
@@ -91,15 +105,14 @@ pub(super) fn updated_time(iso: &str, now: &Date) -> String {
     ] {
         if distance < limit {
             let count = (distance / unit_size).floor();
-            return if elapsed > 0.0 {
+            return Some(if elapsed > 0.0 {
                 format!("{count:.0}{unit} ago")
             } else {
                 format!("in {count:.0}{unit}")
-            };
+            });
         }
     }
-    let then = Date::new(&JsValue::from_f64(timestamp));
-    calendar_date(&then, then.get_full_year() != now.get_full_year())
+    None
 }
 
 fn queue_day_count(elapsed_ms: f64, offset_minutes: f64) -> f64 {
@@ -111,7 +124,16 @@ fn queue_day_count(elapsed_ms: f64, offset_minutes: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::queue_day_count;
+    use super::{queue_day_count, relative_update_time};
+
+    #[test]
+    fn future_queue_age_uses_direction_while_tolerating_small_clock_skew() {
+        assert_eq!(relative_update_time(-4_999.0).as_deref(), Some("just now"));
+        assert_eq!(relative_update_time(-5_000.0).as_deref(), Some("in 5s"));
+        assert_eq!(relative_update_time(-120_000.0).as_deref(), Some("in 2m"));
+        assert_eq!(relative_update_time(120_000.0).as_deref(), Some("2m ago"));
+        assert_eq!(relative_update_time(-604_800_000.0), None);
+    }
 
     #[test]
     fn queue_age_after_a_day_never_shows_zero_days() {

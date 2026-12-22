@@ -279,6 +279,13 @@ async fn dataset(pool: &PgPool, headers: &HeaderMap, id: &str) -> Response {
     }
 }
 
+fn redact_item_ownership(item: &mut Value) {
+    if let Some(item) = item.as_object_mut() {
+        item.remove("organizationId");
+        item.remove("projectId");
+    }
+}
+
 async fn dataset_items(pool: &PgPool, headers: &HeaderMap, id: &str, query: &str) -> Response {
     if matches!(dataset_exists(pool, id).await, Ok(false)) {
         return dataset_not_found(headers);
@@ -315,15 +322,18 @@ async fn dataset_items(pool: &PgPool, headers: &HeaderMap, id: &str, query: &str
               AND ($3::text IS NULL OR i.input::text ILIKE $3 OR COALESCE(i."groundTruth"::text, '') ILIKE $3)
         )
         SELECT COALESCE(jsonb_agg((CASE WHEN i.metadata->>'__purged'='true'
-            THEN jsonb_strip_nulls(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',i."externalId",'organizationId',i."organizationId",'projectId',i."projectId",'input',i.input,'groundTruth',i."groundTruth",'expectedTrajectory',i."expectedTrajectory",'toolMocks',i."toolMocks",'unmockedToolPolicy',i."unmockedToolPolicy",'scorerIds',i."scorerIds",'requestContext',i."requestContext",'source',i.source)
-            ELSE jsonb_strip_nulls(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',i."externalId",'organizationId',i."organizationId",'projectId',i."projectId") END)
+            THEN (SELECT jsonb_object_agg(key,value) FROM jsonb_each(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') WHERE value <> 'null'::jsonb OR key='input') || jsonb_build_object('externalId',i."externalId",'organizationId',i."organizationId",'projectId',i."projectId",'input',i.input,'groundTruth',i."groundTruth",'expectedTrajectory',i."expectedTrajectory",'toolMocks',i."toolMocks",'unmockedToolPolicy',i."unmockedToolPolicy",'scorerIds',i."scorerIds",'requestContext',i."requestContext",'source',i.source)
+            ELSE (SELECT jsonb_object_agg(key,value) FROM jsonb_each(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') WHERE value <> 'null'::jsonb OR key='input') || jsonb_build_object('externalId',i."externalId",'organizationId',i."organizationId",'projectId',i."projectId") END)
             ORDER BY i."createdAt" DESC,i.id COLLATE "C" ASC),'[]'::jsonb),
             (SELECT count(*) FROM filtered)
         FROM (SELECT * FROM filtered ORDER BY "createdAt" DESC,id COLLATE "C" ASC LIMIT $4 OFFSET $5) i
     "#)
         .bind(id).bind(version).bind(search).bind(per_page).bind(offset).fetch_one(pool).await;
     match result {
-        Ok((items, total)) => {
+        Ok((mut items, total)) => {
+            if let Some(items) = items.as_array_mut() {
+                items.iter_mut().for_each(redact_item_ownership);
+            }
             let has_more = offset.saturating_add(per_page) < total;
             native_json(
                 StatusCode::OK,
@@ -825,8 +835,11 @@ async fn delete_dataset(
 }
 
 async fn get_item(pool: &PgPool, headers: &HeaderMap, dataset_id: &str, item_id: &str) -> Response {
-    match sqlx::query_scalar::<_,Value>("SELECT CASE WHEN i.metadata->>'__purged'='true' THEN jsonb_strip_nulls(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',i.\"externalId\",'organizationId',i.\"organizationId\",'projectId',i.\"projectId\",'input',i.input,'groundTruth',i.\"groundTruth\",'expectedTrajectory',i.\"expectedTrajectory\",'toolMocks',i.\"toolMocks\",'unmockedToolPolicy',i.\"unmockedToolPolicy\",'scorerIds',i.\"scorerIds\",'requestContext',i.\"requestContext\",'source',i.source) ELSE jsonb_strip_nulls(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',i.\"externalId\",'organizationId',i.\"organizationId\",'projectId',i.\"projectId\") END FROM scarlett_dataset_items i WHERE i.id=$1 AND i.\"datasetId\"=$2 AND i.\"validTo\" IS NULL AND NOT i.\"isDeleted\" ORDER BY i.\"datasetVersion\" DESC LIMIT 1").bind(item_id).bind(dataset_id).fetch_optional(pool).await {
-        Ok(Some(value)) => native_json(StatusCode::OK, value, headers),
+    match sqlx::query_scalar::<_,Value>("SELECT CASE WHEN i.metadata->>'__purged'='true' THEN (SELECT jsonb_object_agg(key,value) FROM jsonb_each(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') WHERE value <> 'null'::jsonb OR key='input') || jsonb_build_object('externalId',i.\"externalId\",'organizationId',i.\"organizationId\",'projectId',i.\"projectId\",'input',i.input,'groundTruth',i.\"groundTruth\",'expectedTrajectory',i.\"expectedTrajectory\",'toolMocks',i.\"toolMocks\",'unmockedToolPolicy',i.\"unmockedToolPolicy\",'scorerIds',i.\"scorerIds\",'requestContext',i.\"requestContext\",'source',i.source) ELSE (SELECT jsonb_object_agg(key,value) FROM jsonb_each(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') WHERE value <> 'null'::jsonb OR key='input') || jsonb_build_object('externalId',i.\"externalId\",'organizationId',i.\"organizationId\",'projectId',i.\"projectId\") END FROM scarlett_dataset_items i WHERE i.id=$1 AND i.\"datasetId\"=$2 AND i.\"validTo\" IS NULL AND NOT i.\"isDeleted\" ORDER BY i.\"datasetVersion\" DESC LIMIT 1").bind(item_id).bind(dataset_id).fetch_optional(pool).await {
+        Ok(Some(mut value)) => {
+            redact_item_ownership(&mut value);
+            native_json(StatusCode::OK, value, headers)
+        }
         Ok(None) => native_json(StatusCode::NOT_FOUND, json!({"error":format!("Item not found: {item_id}")}), headers),
         Err(_) => native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error getting dataset item"}), headers),
 }
@@ -1058,9 +1071,9 @@ async fn update_item(pool: &PgPool, request: Request, dataset_id: &str, item_id:
             .get(key)
             .and_then(|value| serde_json::to_string(value).ok())
     };
-    let updated = sqlx::query_scalar::<_, Value>("INSERT INTO scarlett_dataset_items(id,\"datasetId\",\"datasetVersion\",\"externalId\",\"organizationId\",\"projectId\",\"validTo\",\"isDeleted\",input,\"groundTruth\",\"requestContext\",metadata,source,\"expectedTrajectory\",\"toolMocks\",\"unmockedToolPolicy\",\"scorerIds\",\"createdAt\",\"updatedAt\") SELECT i.id,i.\"datasetId\",$3,i.\"externalId\",i.\"organizationId\",i.\"projectId\",NULL,false,COALESCE($4::jsonb,i.input),COALESCE($5::jsonb,i.\"groundTruth\"),COALESCE($6::jsonb,i.\"requestContext\"),COALESCE($7::jsonb,i.metadata),COALESCE($8::jsonb,i.source),COALESCE($9::jsonb,i.\"expectedTrajectory\"),COALESCE($10::jsonb,i.\"toolMocks\"),COALESCE($11,i.\"unmockedToolPolicy\"),COALESCE($12::jsonb,i.\"scorerIds\"),i.\"createdAt\",now() FROM scarlett_dataset_items i WHERE i.id=$1 AND i.\"datasetId\"=$2 AND i.\"validTo\"=$3 RETURNING jsonb_strip_nulls(to_jsonb(scarlett_dataset_items)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',\"externalId\",'organizationId',\"organizationId\",'projectId',\"projectId\")")
+    let updated = sqlx::query_scalar::<_, Value>("INSERT INTO scarlett_dataset_items(id,\"datasetId\",\"datasetVersion\",\"externalId\",\"organizationId\",\"projectId\",\"validTo\",\"isDeleted\",input,\"groundTruth\",\"requestContext\",metadata,source,\"expectedTrajectory\",\"toolMocks\",\"unmockedToolPolicy\",\"scorerIds\",\"createdAt\",\"updatedAt\") SELECT i.id,i.\"datasetId\",$3,i.\"externalId\",i.\"organizationId\",i.\"projectId\",NULL,false,COALESCE($4::jsonb,i.input),COALESCE($5::jsonb,i.\"groundTruth\"),COALESCE($6::jsonb,i.\"requestContext\"),COALESCE($7::jsonb,i.metadata),COALESCE($8::jsonb,i.source),COALESCE($9::jsonb,i.\"expectedTrajectory\"),COALESCE($10::jsonb,i.\"toolMocks\"),COALESCE($11,i.\"unmockedToolPolicy\"),COALESCE($12::jsonb,i.\"scorerIds\"),i.\"createdAt\",now() FROM scarlett_dataset_items i WHERE i.id=$1 AND i.\"datasetId\"=$2 AND i.\"validTo\"=$3 RETURNING (SELECT jsonb_object_agg(key,value) FROM jsonb_each(to_jsonb(scarlett_dataset_items)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') WHERE value <> 'null'::jsonb OR key='input') || jsonb_build_object('externalId',\"externalId\",'organizationId',\"organizationId\",'projectId',\"projectId\")")
         .bind(item_id).bind(dataset_id).bind(version).bind(bind_patch("input")).bind(bind_patch("groundTruth")).bind(bind_patch("requestContext")).bind(bind_patch("metadata")).bind(bind_patch("source")).bind(bind_patch("expectedTrajectory")).bind(bind_patch("toolMocks")).bind(patch.get("unmockedToolPolicy").and_then(Value::as_str)).bind(bind_patch("scorerIds")).fetch_optional(&mut *transaction).await;
-    let Some(updated) = (match updated {
+    let Some(mut updated) = (match updated {
         Ok(updated) => updated,
         Err(_) => {
             return native_json(
@@ -1080,6 +1093,7 @@ async fn update_item(pool: &PgPool, request: Request, dataset_id: &str, item_id:
         .bind(dataset_id).bind(version).execute(&mut *transaction).await.is_err() || transaction.commit().await.is_err() {
         return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error updating dataset item"}), &headers);
     }
+    redact_item_ownership(&mut updated);
     native_json(StatusCode::OK, updated, &headers)
 }
 
@@ -1249,8 +1263,18 @@ async fn item_history(
             );
         }
     }
-    match sqlx::query_scalar::<_, Value>("SELECT COALESCE(jsonb_agg((CASE WHEN i.metadata->>'__purged'='true' THEN jsonb_strip_nulls(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',i.\"externalId\",'organizationId',i.\"organizationId\",'projectId',i.\"projectId\",'input',i.input,'groundTruth',i.\"groundTruth\",'expectedTrajectory',i.\"expectedTrajectory\",'toolMocks',i.\"toolMocks\",'unmockedToolPolicy',i.\"unmockedToolPolicy\",'scorerIds',i.\"scorerIds\",'requestContext',i.\"requestContext\",'source',i.source,'validTo',i.\"validTo\",'isDeleted',i.\"isDeleted\") ELSE jsonb_strip_nulls(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',i.\"externalId\",'organizationId',i.\"organizationId\",'projectId',i.\"projectId\",'validTo',i.\"validTo\",'isDeleted',i.\"isDeleted\") END) ORDER BY i.\"datasetVersion\" DESC),'[]'::jsonb) FROM scarlett_dataset_items i WHERE i.id=$1 AND i.\"datasetId\"=$2").bind(item_id).bind(dataset_id).fetch_one(pool).await {
-        Ok(history) => native_json(StatusCode::OK, json!({"history":history}), headers),
+    match sqlx::query_scalar::<_, Value>("SELECT COALESCE(jsonb_agg((CASE WHEN i.metadata->>'__purged'='true' THEN (SELECT jsonb_object_agg(key,value) FROM jsonb_each(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') WHERE value <> 'null'::jsonb OR key='input') || jsonb_build_object('externalId',i.\"externalId\",'organizationId',i.\"organizationId\",'projectId',i.\"projectId\",'input',i.input,'groundTruth',i.\"groundTruth\",'expectedTrajectory',i.\"expectedTrajectory\",'toolMocks',i.\"toolMocks\",'unmockedToolPolicy',i.\"unmockedToolPolicy\",'scorerIds',i.\"scorerIds\",'requestContext',i.\"requestContext\",'source',i.source,'validTo',i.\"validTo\",'isDeleted',i.\"isDeleted\") ELSE (SELECT jsonb_object_agg(key,value) FROM jsonb_each(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') WHERE value <> 'null'::jsonb OR key='input') || jsonb_build_object('externalId',i.\"externalId\",'organizationId',i.\"organizationId\",'projectId',i.\"projectId\",'validTo',i.\"validTo\",'isDeleted',i.\"isDeleted\") END) ORDER BY i.\"datasetVersion\" DESC),'[]'::jsonb) FROM scarlett_dataset_items i WHERE i.id=$1 AND i.\"datasetId\"=$2").bind(item_id).bind(dataset_id).fetch_one(pool).await {
+        Ok(mut history) => {
+            if let Some(history) = history.as_array_mut() {
+                for item in history {
+                    redact_item_ownership(item);
+                    if let Some(item) = item.as_object_mut() {
+                        item.remove("externalId");
+                    }
+                }
+            }
+            native_json(StatusCode::OK, json!({"history":history}), headers)
+        }
         Err(_) => native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error listing item history"}), headers),
     }
 }
@@ -1269,8 +1293,11 @@ async fn item_version(
             headers,
         );
     };
-    match sqlx::query_scalar::<_, Value>("SELECT jsonb_strip_nulls(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') || jsonb_build_object('externalId',i.\"externalId\",'organizationId',i.\"organizationId\",'projectId',i.\"projectId\") FROM scarlett_dataset_items i WHERE i.id=$1 AND i.\"datasetId\"=$2 AND i.\"datasetVersion\"<=$3 AND (i.\"validTo\" IS NULL OR i.\"validTo\">$3) AND NOT i.\"isDeleted\" ORDER BY i.\"datasetVersion\" DESC LIMIT 1").bind(item_id).bind(dataset_id).bind(version).fetch_optional(pool).await {
-        Ok(Some(item)) => native_json(StatusCode::OK, item, headers),
+    match sqlx::query_scalar::<_, Value>("SELECT (SELECT jsonb_object_agg(key,value) FROM jsonb_each(to_jsonb(i)-'createdAtZ'-'updatedAtZ'-'validTo'-'isDeleted') WHERE value <> 'null'::jsonb OR key='input') || jsonb_build_object('externalId',i.\"externalId\",'organizationId',i.\"organizationId\",'projectId',i.\"projectId\") FROM scarlett_dataset_items i WHERE i.id=$1 AND i.\"datasetId\"=$2 AND i.\"datasetVersion\"<=$3 AND (i.\"validTo\" IS NULL OR i.\"validTo\">$3) AND NOT i.\"isDeleted\" ORDER BY i.\"datasetVersion\" DESC LIMIT 1").bind(item_id).bind(dataset_id).bind(version).fetch_optional(pool).await {
+        Ok(Some(mut item)) => {
+            redact_item_ownership(&mut item);
+            native_json(StatusCode::OK, item, headers)
+        }
         Ok(None) => native_json(StatusCode::NOT_FOUND, json!({"error":format!("Item {item_id} not found at version {version}")}), headers),
         Err(_) => native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"Error getting item version"}), headers),
     }

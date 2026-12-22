@@ -1274,7 +1274,7 @@ pub(crate) mod test_support {
         .await
         .expect("clear disposable controller fixture tables");
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../rust/parity/sql")
+            .join("../../verification/legacy-rust/parity/sql")
             .join(script);
         let sql = load_sql_fixture(&fixture);
         sqlx::raw_sql(&sql)

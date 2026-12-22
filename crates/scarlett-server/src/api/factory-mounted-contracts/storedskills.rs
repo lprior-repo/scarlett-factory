@@ -82,7 +82,9 @@ async fn stored_skill_crud_filters_visibility_and_survives_router_reload() -> Te
     assert_eq!(created["metadata"]["workspace"], "alpha");
     assert_eq!(created["authorId"], "local");
     assert_eq!(created["visibility"], "private");
-    assert!(created["resolvedVersionId"].is_string());
+    assert!(created.get("resolvedVersionId").is_none());
+    assert!(created.get("activeVersionId").is_none());
+    assert!(created.get("license").is_none());
 
     let (public_status, public) = send(
         &router,
@@ -169,19 +171,20 @@ async fn stored_skill_crud_filters_visibility_and_survives_router_reload() -> Te
         &router,
         Method::PATCH,
         "/api/stored/skills/private-owned",
-        Some(json!({"description": "Revised description"})),
+        Some(json!({"description": "Revised description", "license": "MIT"})),
     )
     .await?;
     assert_eq!(patched_status, StatusCode::OK, "{patched}");
     assert_eq!(patched["description"], "Revised description");
     assert_eq!(patched["metadata"]["workspace"], "alpha");
-    assert_ne!(patched["resolvedVersionId"], created["resolvedVersionId"]);
+    assert!(patched.get("resolvedVersionId").is_none());
+    assert_eq!(patched["license"], "MIT");
     let patched_active_version = sqlx::query_scalar::<_, String>(
         r#"SELECT "activeVersionId" FROM scarlett_skills WHERE id='private-owned'"#,
     )
     .fetch_one(&fx.pool)
     .await?;
-    assert_eq!(patched["resolvedVersionId"], patched_active_version);
+    assert_eq!(patched["activeVersionId"], patched_active_version);
 
     let reloaded_router = router_for(&fx).await?;
     let (reloaded_status, reloaded) = send(
@@ -193,7 +196,8 @@ async fn stored_skill_crud_filters_visibility_and_survives_router_reload() -> Te
     .await?;
     assert_eq!(reloaded_status, StatusCode::OK, "{reloaded}");
     assert_eq!(reloaded["description"], "Revised description");
-    assert_eq!(reloaded["resolvedVersionId"], patched["resolvedVersionId"]);
+    assert_eq!(reloaded["resolvedVersionId"], patched["activeVersionId"]);
+    assert_eq!(reloaded["license"], "MIT");
     assert_eq!(reloaded["metadata"]["workspace"], "alpha");
 
     let (deleted_status, deleted) = send(
@@ -260,6 +264,7 @@ async fn stored_skill_rejects_malformed_config_without_writes() -> TestResult {
 
     let mut valid_input = skill_input("schema-check", "Schema Check", "forged", "private");
     valid_input["compatibility"] = json!({"runtime": ["custom"]});
+    valid_input["license"] = json!("Apache-2.0");
     let (created_status, created) = send(
         &router,
         Method::POST,
@@ -269,6 +274,7 @@ async fn stored_skill_rejects_malformed_config_without_writes() -> TestResult {
     .await?;
     assert_eq!(created_status, StatusCode::OK, "{created}");
     assert_eq!(created["compatibility"], json!({"runtime": ["custom"]}));
+    assert_eq!(created["license"], "Apache-2.0");
     for body in [
         json!({"unexpected":true}),
         json!({"source":{"type":"local","projectPath":"project","extra":true}}),
@@ -293,7 +299,7 @@ async fn stored_skill_rejects_malformed_config_without_writes() -> TestResult {
     )
     .await?;
     assert_eq!(unchanged_status, StatusCode::OK, "{unchanged}");
-    assert_eq!(unchanged["resolvedVersionId"], created["resolvedVersionId"]);
+    assert_eq!(unchanged["license"], "Apache-2.0");
     let stored_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM scarlett_skills")
         .fetch_one(&fx.pool)
         .await?;
@@ -367,7 +373,7 @@ async fn stored_skill_patch_author_and_visibility_transitions_are_authorized_and
     assert_eq!(status, StatusCode::OK, "{unchanged}");
     assert_eq!(unchanged["authorId"], "local");
     assert_eq!(unchanged["visibility"], "private");
-    assert_eq!(unchanged["resolvedVersionId"], created["resolvedVersionId"]);
+    assert_eq!(unchanged["description"], created["description"]);
     let timestamp_sql = r#"SELECT to_char("updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') FROM scarlett_skills WHERE id='skill-transition'"#;
     let unchanged_updated_at: String = sqlx::query_scalar(timestamp_sql).fetch_one(&fx.pool).await?;
     let (replayed_status, replayed) = send(
@@ -378,7 +384,7 @@ async fn stored_skill_patch_author_and_visibility_transitions_are_authorized_and
     )
     .await?;
     assert_eq!(replayed_status, StatusCode::OK, "{replayed}");
-    assert_eq!(replayed["resolvedVersionId"], created["resolvedVersionId"]);
+    assert_eq!(replayed, created);
     let replayed_updated_at: String = sqlx::query_scalar(timestamp_sql).fetch_one(&fx.pool).await?;
     assert_eq!(replayed_updated_at, unchanged_updated_at);
 
@@ -411,7 +417,7 @@ async fn stored_skill_patch_author_and_visibility_transitions_are_authorized_and
     assert_eq!(after_rejected_release["authorId"], "local");
     assert_eq!(after_rejected_release["visibility"], "public");
     assert_eq!(after_rejected_release["description"], "Transition Skill description");
-    assert_eq!(after_rejected_release["resolvedVersionId"], created["resolvedVersionId"]);
+    assert_eq!(after_rejected_release["resolvedVersionId"], unchanged["resolvedVersionId"]);
     let still_unchanged_updated_at: String =
         sqlx::query_scalar(timestamp_sql).fetch_one(&fx.pool).await?;
     assert_eq!(still_unchanged_updated_at, public_updated_at);
@@ -423,7 +429,7 @@ async fn stored_skill_patch_author_and_visibility_transitions_are_authorized_and
     )
     .await?;
     assert_eq!(unowned_public_status, StatusCode::OK, "{unowned_public}");
-    assert!(unowned_public["authorId"].is_null());
+    assert!(unowned_public.get("authorId").is_none());
     assert_eq!(unowned_public["visibility"], "public");
     let (reclaimed_status, reclaimed) = send(
         &router,
@@ -505,7 +511,8 @@ async fn stored_skill_delete_removes_versions_and_all_favorites_together() -> Te
     )
     .await?;
     assert_eq!(patched_status, StatusCode::OK, "{patched}");
-    assert_ne!(patched["resolvedVersionId"], created["resolvedVersionId"]);
+    assert!(patched["activeVersionId"].is_string());
+    assert_eq!(patched["description"], "Second version");
     let (favorite_status, favorite) = send(
         &router,
         Method::PUT,

@@ -2,6 +2,19 @@ use super::*;
 use dioxus::core::{AttributeValue, Mutation};
 use serde_json::json;
 
+#[test]
+fn channel_session_override_wins_and_blank_override_falls_back() {
+    assert_eq!(
+        transcript_session(Some("channel"), Some("session-1"), "thread-1"),
+        "session-1"
+    );
+    assert_eq!(
+        transcript_session(Some("channel"), Some(" "), "thread-1"),
+        "channel"
+    );
+    assert_eq!(transcript_session(None, None, "thread-1"), "thread-1");
+}
+
 fn page(ids: &[&str], has_more: bool) -> MessagesResponse {
     MessagesResponse {
         messages: ids

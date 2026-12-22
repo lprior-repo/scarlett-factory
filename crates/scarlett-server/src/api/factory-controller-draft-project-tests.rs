@@ -49,7 +49,7 @@ impl Mounted {
         storage.integrations = &["github"];
         crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
         db.apply(include_str!(
-            "../../../../rust/parity/sql/controller-draft-project-fixtures.sql"
+            "../../../../verification/legacy-rust/parity/sql/controller-draft-project-fixtures.sql"
         ))
         .await?;
         let pool = storage.pool.clone();

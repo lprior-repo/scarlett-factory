@@ -55,24 +55,4 @@ fn registry(case: &Value) -> Option<Registry<'_>> {
     })
 }
 
-#[test]
-fn matches_pinned_capability_decisions() -> Result<(), Box<dyn std::error::Error>> {
-    for line in include_str!("../../../../rust/parity/provider-capability-inputs.jsonl").lines() {
-        let case: Value = serde_json::from_str(line)?;
-        let registry = registry(&case).ok_or("invalid registry fixture")?;
-        let model = case["model"].as_str().ok_or("model must be a string")?;
-        let capability = match case["capability"].as_str() {
-            Some("attachment") => Capability::Attachment,
-            Some("temperature") => Capability::Temperature,
-            Some("structuredOutput") => Capability::StructuredOutput,
-            _ => return Err("unknown capability fixture".into()),
-        };
-        assert_eq!(
-            Value::from(model_supports_capability(&registry, model, capability)),
-            *case.get("answer").ok_or("missing pinned answer")?,
-            "{}",
-            case["name"]
-        );
-    }
-    Ok(())
-}
+

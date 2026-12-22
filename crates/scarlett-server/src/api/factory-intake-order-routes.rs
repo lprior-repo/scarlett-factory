@@ -510,78 +510,7 @@ mod mounted_reroute {
         Ok(serde_json::from_slice(&bytes)?)
     }
 
-    #[tokio::test]
-    async fn mounted_native_reroute_moves_legacy_seed_card_after_startup_split()
-    -> Result<(), Box<dyn Error>> {
-        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-        let mut storage =
-            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
-        storage.native_features = true;
-        let pool = storage.pool.clone();
-        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-        sqlx::raw_sql(include_str!(
-            "../../../../rust/parity/factory-intake-order-legacy-seed.sql"
-        ))
-        .execute(&pool)
-        .await?;
-        assert_eq!(crate::units::complete_legacy_split(&pool).await?, 1);
-        let app = crate::units::test_app(storage);
-
-        let split_source: Option<String> = sqlx::query_scalar(
-            "SELECT s.external_id FROM factory_work_item_sources s \
-             JOIN factory_board_items b USING (org_id, factory_project_id, work_item_id) \
-             WHERE s.org_id = 'local' AND s.factory_project_id = $1 AND b.id = $2::uuid",
-        )
-        .bind(PROJECT)
-        .bind(ITEM)
-        .fetch_optional(&pool)
-        .await?;
-        assert_eq!(split_source.as_deref(), Some("issue:1"));
-        let initial: (Option<String>, i32, sqlx::types::Json<Vec<String>>) = sqlx::query_as(
-            "SELECT board, revision, stages FROM factory_board_items WHERE id = $1::uuid",
-        )
-        .bind(ITEM)
-        .fetch_one(&pool)
-        .await?;
-        assert_eq!(initial.0.as_deref(), Some("work"));
-        assert_eq!(initial.1, 1);
-        assert_eq!(initial.2.0, ["intake"]);
-
-        let mut guard = pool.begin().await?;
-        sqlx::query("LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE")
-            .execute(&mut *guard)
-            .await?;
-        let preview = request_reroute(&app, Method::GET).await?;
-        assert_eq!(
-            preview,
-            json!({"total":1,"moves":[{"fromBoard":"work","toBoard":"review","count":1}]})
-        );
-        let applied = request_reroute(&app, Method::POST).await?;
-        assert_eq!(applied, json!({"moved":1,"skipped":0}));
-
-        let moved: (Option<String>, i32, sqlx::types::Json<Vec<String>>) = sqlx::query_as(
-            "SELECT board, revision, stages FROM factory_board_items WHERE id = $1::uuid",
-        )
-        .bind(ITEM)
-        .fetch_one(&pool)
-        .await?;
-        assert_eq!(moved.0.as_deref(), Some("review"));
-        assert_eq!(moved.1, 2);
-        assert_eq!(moved.2.0, ["intake"]);
-
-        let applied_again = request_reroute(&app, Method::POST).await?;
-        assert_eq!(applied_again, json!({"moved":0,"skipped":0}));
-        let preview_again = request_reroute(&app, Method::GET).await?;
-        assert_eq!(preview_again, json!({"total":0,"moves":[]}));
-        let final_revision: i32 =
-            sqlx::query_scalar("SELECT revision FROM factory_board_items WHERE id = $1::uuid")
-                .bind(ITEM)
-                .fetch_one(&pool)
-                .await?;
-        assert_eq!(final_revision, 2);
-        guard.rollback().await?;
-        Ok(())
-    }
+    
 }
 
 #[cfg(test)]

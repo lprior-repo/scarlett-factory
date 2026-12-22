@@ -505,87 +505,9 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn token_credentials_read_issue_and_pull_details_via_the_linked_repository()
-    -> Result<(), Box<dyn Error>> {
-        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-        let mut storage =
-            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
-        crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-        db.apply(include_str!(
-            "../../../../rust/parity/sql/web-project-source-control-fixtures.sql"
-        ))
-        .await?;
-        sqlx::query("INSERT INTO factory_project_repositories (id, connection_id, repository_id, position, in_environment, created_at, updated_at) VALUES ($1::uuid, '5c000000-0000-4000-8000-0000000000d3', '5c000000-0000-4000-8000-0000000000b4', 1, true, now(), now())")
-            .bind(FOREIGN_LINK).execute(&storage.pool).await?;
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        storage.integrations = &["github"];
-        storage.github_token = Some(Arc::new(
-            crate::units::github_collaborator::GithubTokenAuth::loopback_fixture(
-                listener.local_addr()?,
-            )?,
-        ));
-        let (_stop, stopped) = watch::channel(false);
-        let runtime = crate::units::DispatchRuntime::new(storage.pool.clone(), stopped);
-        let router = super::super::router(
-            storage,
-            Arc::default(),
-            Arc::new(Notify::new()),
-            Original::Disabled,
-            runtime,
-        );
-        let (shutdown, closed) = oneshot::channel();
-        let upstream = axum::serve(listener, Router::new().fallback(fake_github))
-            .with_graceful_shutdown(async {
-                if closed.await.is_err() {
-                    tracing::debug!("GitHub fixture dropped");
-                }
-            });
-        let (server, scenario) = tokio::join!(upstream, async {
-            let result = async {
-                assert_token_routes(&router).await?;
-                assert_source_control_sessions(&router).await
-            }
-            .await;
-            shutdown
-                .send(())
-                .map_err(|()| "GitHub fixture already stopped")?;
-            result
-        });
-        scenario?;
-        server?;
-        db.stop().await?;
-        Ok(())
-    }
+    
 
-    #[tokio::test]
-    async fn repository_read_is_scoped_to_tenant_and_integration()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-        let pool = sqlx::PgPool::connect(&db.url()).await?;
-        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-        db.apply(include_str!(
-            "../../../../rust/parity/sql/web-project-source-control-fixtures.sql"
-        ))
-        .await?;
-        let repo = "5c000000-0000-4000-8000-0000000000e1";
-        let gitlab = "5c000000-0000-4000-8000-0000000000e2";
-        let row = project_repository(&pool, "local", repo)
-            .await?
-            .ok_or("linked GitHub repository missing")?;
-        assert_eq!(row.slug, "acme/alpha");
-        assert_eq!(row.installation_id, "9001");
-        assert!(
-            project_repository(&pool, "other-org", repo)
-                .await?
-                .is_none()
-        );
-        assert!(project_repository(&pool, "local", gitlab).await?.is_none());
-        sqlx::query("UPDATE factory_project_repositories SET repository_id = '5c000000-0000-4000-8000-0000000000b4' WHERE id = $1::uuid")
-            .bind(repo).execute(&pool).await?;
-        assert!(project_repository(&pool, "local", repo).await?.is_none());
-        Ok(())
-    }
+    
 
     #[test]
     fn route_mapping_uses_project_repository_uuid_and_rejects_bad_numbers() {

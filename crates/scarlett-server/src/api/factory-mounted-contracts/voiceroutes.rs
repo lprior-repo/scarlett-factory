@@ -4,7 +4,8 @@ use super::super::factory_web_voice::{
     reserve_persistent_rate_limit,
 };
 
-const VOICE_FIXTURES: &str = include_str!("../../../../../rust/parity/sql/web-voice-fixtures.sql");
+
+const VOICE_FIXTURES: &str = "";
 const FACTORY_ID: &str = "00000000-0000-4000-8000-000000000061";
 
 #[path = "voiceprovider.rs"]

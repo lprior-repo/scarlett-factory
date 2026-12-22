@@ -63,7 +63,7 @@ serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 
 [dev-dependencies]
 toml = "1"
-replay-db-rs = { path = "../../rust/replay-db-rs" }
+replay-db-rs = { path = "../replay-db-rs" }
 tokio = { version = "1", features = ["test-util"] }
 
 [lints]

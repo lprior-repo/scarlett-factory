@@ -133,6 +133,12 @@ fn skill_record(row: sqlx::postgres::PgRow) -> Value {
     );
     parent
 }
+fn skill_write_response(mut skill: Value) -> Value {
+    strip(&mut skill, &["resolvedVersionId", "tree"]);
+    strip_nulls(&mut skill, &["activeVersionId", "authorId", "license"]);
+    skill
+}
+
 async fn create_skill_version<'e>(
     pool: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
     id: &str,
@@ -285,7 +291,7 @@ async fn create_skill(pool: &PgPool, request: Request, headers: &HeaderMap) -> R
         }
     }
     match resolved_skill(pool, &id).await {
-        Ok(Some(v)) => native_json(StatusCode::OK, v, headers),
+        Ok(Some(v)) => native_json(StatusCode::OK, skill_write_response(v), headers),
         _ => err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Internal Server Error",
@@ -536,7 +542,7 @@ async fn update_skill(pool: &PgPool, id: &str, request: Request, headers: &Heade
             headers,
         );
     }
-    native_json(StatusCode::OK, updated, headers)
+    native_json(StatusCode::OK, skill_write_response(updated), headers)
 }
 
 async fn delete_skill(pool: &PgPool, id: &str, headers: &HeaderMap) -> Response {
