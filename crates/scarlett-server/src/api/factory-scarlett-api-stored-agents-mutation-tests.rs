@@ -893,6 +893,56 @@ async fn assert_create_and_patch_rollback(
 }
 
 #[tokio::test]
+async fn restore_accepts_valid_legacy_and_fresh_snapshots() -> Result<(), TestError> {
+    let app = Mounted::start().await?;
+    let legacy = app.seed_agent().await?;
+    let legacy_snapshot = sqlx::query_scalar::<_, Value>(
+        r#"SELECT to_jsonb(v) FROM scarlett_agent_versions v WHERE id=$1"#,
+    )
+    .bind(&legacy)
+    .fetch_one(&app.pool)
+    .await?;
+    assert_eq!(legacy_snapshot["description"], Value::Null);
+    let restore = format!("{AGENTS}/subject/versions/{legacy}/restore");
+    let (status, restored_legacy) = app.send(Method::POST, &restore, None).await?;
+    assert_eq!(status, StatusCode::OK, "{restored_legacy}");
+    assert_eq!(restored_legacy["model"], json!({"provider":"openai","name":"gpt-4o-mini"}));
+    assert_eq!(restored_legacy["instructions"], "initial instructions");
+    assert_eq!(restored_legacy["changeMessage"], "Restored from version 1");
+    let (_, legacy_versions) = snapshot(&app.pool, "subject").await?;
+    assert_eq!(legacy_versions.len(), 2);
+    assert_eq!(legacy_versions[1]["model"], legacy_snapshot["model"]);
+    assert_eq!(legacy_versions[1]["instructions"], "initial instructions");
+
+    let fresh = json!({
+        "id":"fresh-restore",
+        "name":"Fresh",
+        "description":"description",
+        "instructions":"fresh instructions",
+        "model":{"provider":"openai","name":"gpt-4o"},
+        "defaultOptions":{"temperature":0.2},
+        "browser":false
+    });
+    let (status, created) = app.send(Method::POST, AGENTS, Some(fresh)).await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let initial = created["activeVersionId"].as_str().ok_or("missing initial version")?;
+    let restore = format!("{AGENTS}/fresh-restore/versions/{initial}/restore");
+    let (status, restored_fresh) = app.send(Method::POST, &restore, None).await?;
+    assert_eq!(status, StatusCode::OK, "{restored_fresh}");
+    assert_eq!(restored_fresh["name"], "Fresh");
+    assert_eq!(restored_fresh["description"], "description");
+    assert_eq!(restored_fresh["instructions"], "fresh instructions");
+    assert_eq!(restored_fresh["model"], json!({"provider":"openai","name":"gpt-4o"}));
+    assert_eq!(restored_fresh["defaultOptions"], json!({"temperature":0.2}));
+    assert_eq!(restored_fresh["browser"], false);
+    let (_, fresh_versions) = snapshot(&app.pool, "fresh-restore").await?;
+    assert_eq!(fresh_versions.len(), 2);
+    assert_eq!(fresh_versions[1]["model"], json!({"provider":"openai","name":"gpt-4o"}));
+    assert_eq!(fresh_versions[1]["defaultOptions"], json!({"temperature":0.2}));
+    Ok(())
+}
+
+#[tokio::test]
 async fn restore_rejects_invalid_persisted_snapshot_without_appending_version() -> Result<(), TestError> {
     let app = Mounted::start().await?;
     let version = app.seed_agent().await?;
@@ -991,10 +1041,31 @@ async fn stored_agent_versions_order_by_created_at_ascending_returns_requested_p
     assert_eq!(last["versions"].as_array().map(Vec::len), Some(1));
     assert_eq!(last["versions"][0]["id"], created[0]);
 
+    let (status, form_exploded) = app
+        .send(
+            Method::GET,
+            &format!("{VERSIONS}?field=createdAt&direction=ASC&perPage=1"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{form_exploded}");
+    assert_eq!(form_exploded["versions"][0]["id"], created[1]);
+
+    let (status, default_field_ascending) = app
+        .send(
+            Method::GET,
+            &format!("{VERSIONS}?orderBy%5Bdirection%5D=ASC"),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{default_field_ascending}");
+    assert_eq!(default_field_ascending["versions"][0]["versionNumber"], 1);
+    assert_eq!(default_field_ascending["versions"][0]["id"], created[0]);
+
     for query in [
         "orderBy%5Bfield%5D=updatedAt",
-        "orderBy%5Bdirection%5D=ASC",
         "orderBy%5Bfield%5D=createdAt&orderBy%5Bfield%5D=versionNumber",
+        "field=createdAt&orderBy%5Bfield%5D=versionNumber",
         "perPage=0",
         "page=-1",
         "page=not-int",

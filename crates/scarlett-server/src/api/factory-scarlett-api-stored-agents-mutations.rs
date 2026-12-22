@@ -253,19 +253,28 @@ impl<'a> AgentWrite<'a> {
         .fetch_optional(&mut *self.tx)
         .await?;
         let (number, config, latest) = self.version_result(version_id, source).await?;
-        let valid_config = config
-            .as_object()
-            .is_some_and(|config| super::snapshot_config_issues(config).is_empty());
-        if !valid_config {
-            return Err(WriteError::InvalidSnapshot);
-        }
         let changed = super::SNAPSHOT_CONFIG_FIELDS
             .iter()
             .filter(|field| latest.get(**field) != config.get(**field))
             .map(|field| json!(field))
             .collect();
+        if config.get("model").is_none_or(Value::is_null) {
+            return Err(WriteError::InvalidSnapshot);
+        }
+        let mut config = parsed_version(config);
+        if let Some(record) = config.as_object_mut() {
+            if record.get("description").is_some_and(Value::is_null) {
+                record.remove("description");
+            }
+        }
+        if config
+            .as_object()
+            .is_none_or(|config| !super::snapshot_config_issues(config).is_empty())
+        {
+            return Err(WriteError::InvalidSnapshot);
+        }
         self.insert_snapshot(
-            &parsed_version(config),
+            &config,
             Some(&format!("Restored from version {number}")),
             Value::Array(changed),
         )
