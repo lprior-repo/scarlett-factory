@@ -4,8 +4,35 @@ use serde::Deserialize;
 use crate::{ErrorNotice, api};
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+enum FleetResponse {
+    On(FleetStatus),
+    Off(FleetOff),
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct FleetOff {
+    #[serde(deserialize_with = "require_false")]
+    configured: bool,
+}
+
+fn require_false<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let configured = bool::deserialize(deserializer)?;
+    if configured {
+        return Err(serde::de::Error::custom("Fleet is configured"));
+    }
+    Ok(configured)
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct FleetStatus {
+    #[serde(rename = "configured", deserialize_with = "require_true")]
+    _configured: bool,
     scope: String,
     observation_complete: bool,
     actual_running: Option<u16>,
@@ -78,8 +105,19 @@ struct FleetIntake {
     updated_at_ms: i64,
 }
 
-async fn load_status() -> Result<FleetStatus, api::ApiError> {
+async fn load_status() -> Result<FleetResponse, api::ApiError> {
     api::get("/api/factory/fleet/status").await
+}
+
+fn require_true<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let configured = bool::deserialize(deserializer)?;
+    if !configured {
+        return Err(serde::de::Error::custom("Fleet is not configured"));
+    }
+    Ok(configured)
 }
 
 fn drift_label(drift: i64) -> &'static str {
@@ -165,7 +203,13 @@ pub(crate) fn FleetPage() -> Element {
                         p { class: "muted", "No live fleet values are shown while the authenticated status endpoint is unavailable." }
                     }
                 },
-                Some(Ok(snapshot)) => {
+                Some(Ok(FleetResponse::Off(_))) => rsx! {
+                    section { class: "fleet-unavailable", "data-testid": "fleet-off", aria_labelledby: "fleet-off-heading",
+                        h2 { id: "fleet-off-heading", "Fleet is off" }
+                        p { class: "muted", "Configure and enable the fleet with SCARLETT_FLEET_CONFIG to view fleet status." }
+                    }
+                },
+                Some(Ok(FleetResponse::On(snapshot))) => {
                     let observation_complete = snapshot.observation_complete && snapshot.actual_running.is_some() && snapshot.drift.is_some();
                     let occupied = if observation_complete {
                         snapshot.actual_running.map(|running| u64::from(running) + u64::from(snapshot.reserved_slots))
@@ -348,12 +392,13 @@ pub(crate) fn FleetPage() -> Element {
 
 #[cfg(test)]
 mod tests {
-    use super::{FleetStatus, drift_label, queue_age, ratio_label};
+    use super::{FleetResponse, FleetStatus, drift_label, queue_age, ratio_label};
 
     #[test]
     fn status_decodes_the_live_wire_contract_without_inventing_optional_values() {
         let parsed = serde_json::from_str::<FleetStatus>(
             r#"{
+                "configured":true,
                 "scope":"global",
                 "observationComplete":true,
                 "actualRunning":12,
@@ -405,6 +450,10 @@ mod tests {
         };
 
         assert_eq!(status.scope, "global");
+        assert!(matches!(
+            serde_json::from_str::<FleetResponse>(r#"{"configured":true,"scope":"global"}"#),
+            Err(_)
+        ));
         assert_eq!(status.policy.global_cap, 20);
         assert_eq!(status.policy.sol_low_auto_ratio, 2);
         assert!(status.observation_complete);
@@ -440,9 +489,18 @@ mod tests {
     }
 
     #[test]
+    fn fleet_off_response_decodes_without_fabricating_status_values() {
+        assert!(matches!(
+            serde_json::from_str::<FleetResponse>(r#"{"configured":false}"#),
+            Ok(FleetResponse::Off(FleetOff { configured: false }))
+        ));
+        assert!(serde_json::from_str::<FleetResponse>(r#"{"configured":true}"#).is_err());
+    }
+
+    #[test]
     fn missing_live_fields_fail_closed_instead_of_defaulting_to_zero() {
         assert!(serde_json::from_str::<FleetStatus>(r#"{"scope":"global"}"#).is_err());
-        let incomplete = r#"{"scope":"global","observationComplete":false,"actualRunning":null,"ledgerRunning":4,"reservedSlots":1,"parked":0,"drift":null,"oldestQueueAgeMs":null,"capacity":20,"availableSlots":19,"blockers":[],"throughputPerMinute":0.0,"throughput":{"windowMs":1,"windowComplete":false,"admissionsStarted":0,"admissionsPerMinute":0.0,"workerStarts":0,"completions":0,"completionsPerMinute":0.0,"completionSuccesses":0,"failures":0,"failuresPerMinute":0.0,"cancellations":0,"leaseExpirations":0,"verifiedShipments":null,"verifiedShipmentsPerMinute":null,"replenishments":0,"replenishmentsPerMinute":0.0,"replenishmentDelaySamples":0,"replenishmentDelayComplete":false,"replenishmentDelayP50Ms":null,"replenishmentDelayAvgMs":null},"runningAuto":10,"runningSolLow":2,"reservedAuto":3,"reservedSolLow":1,"solLowTargetMax":5,"solLowRatioDrift":-2,"solLowAutoRatio":99,"policy":{"globalCap":20,"solLowAutoRatio":99,"generation":1},"intake":{"paused":false,"actor":null,"reason":null,"updatedAtMs":0}}"#;
+        let incomplete = r#"{"configured":true,"scope":"global","observationComplete":false,"actualRunning":null,"ledgerRunning":4,"reservedSlots":1,"parked":0,"drift":null,"oldestQueueAgeMs":null,"capacity":20,"availableSlots":19,"blockers":[],"throughputPerMinute":0.0,"throughput":{"windowMs":1,"windowComplete":false,"admissionsStarted":0,"admissionsPerMinute":0.0,"workerStarts":0,"completions":0,"completionsPerMinute":0.0,"completionSuccesses":0,"failures":0,"failuresPerMinute":0.0,"cancellations":0,"leaseExpirations":0,"verifiedShipments":null,"verifiedShipmentsPerMinute":null,"replenishments":0,"replenishmentsPerMinute":0.0,"replenishmentDelaySamples":0,"replenishmentDelayComplete":false,"replenishmentDelayP50Ms":null,"replenishmentDelayAvgMs":null},"runningAuto":10,"runningSolLow":2,"reservedAuto":3,"reservedSolLow":1,"solLowTargetMax":5,"solLowRatioDrift":-2,"solLowAutoRatio":99,"policy":{"globalCap":20,"solLowAutoRatio":99,"generation":1},"intake":{"paused":false,"actor":null,"reason":null,"updatedAtMs":0}}"#;
         let parsed = serde_json::from_str::<FleetStatus>(incomplete);
         assert!(parsed.is_ok(), "incomplete observation should remain a valid wire response");
         if let Ok(status) = parsed {
