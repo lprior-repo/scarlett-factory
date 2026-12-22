@@ -1,0 +1,1215 @@
+use super::super::{Effects, PendingHandler, PendingStartDisposition, Runtime};
+use super::*;
+use scarlett_core::failure::FailureClass;
+use scarlett_runtime::events::Usage;
+use scarlett_runtime::pg::factory_dispatch_leases::{LeaseClaim, claim_pending_starts_for_org};
+use scarlett_runtime::run_start::kickoff::kickoff_run_id;
+use serde_json::{Value, json};
+
+const ID: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde78";
+const BINDING: &str = "3dc042b1-5d1d-4bd0-8ca1-ffdee9a38451";
+const FIRST: &str = "factory-kickoff:0e392c0e-b9e6-44c1-aa91-98ca2e8cde78:1";
+const WORKER: &str = "74a08ae6-55bf-46e7-9ae7-9368f161444a";
+const OWNER: &str =
+    "factory:74a08ae6-55bf-46e7-9ae7-9368f161444a:1:1:00000000-0000-4000-8000-000000000001";
+const STARTED: i64 = 1_797_210_000_000;
+const ENDED: i64 = STARTED + 11;
+const RESUMED: i64 = ENDED + 9;
+
+fn owner_token(attempt: i32, generation: i64) -> String {
+    format!("factory:{WORKER}:{attempt}:{generation}:00000000-0000-4000-8000-{generation:012x}")
+}
+
+type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
+
+struct Fixture {
+    pool: PgPool,
+    record: PendingStart,
+    claim_generation: i64,
+    _database: Option<replay_db_rs::ReplayDb>,
+}
+
+impl Fixture {
+    async fn start() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+        let pool = PgPool::connect(&database.url()).await?;
+        crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        Self::seed(pool, Some(database)).await
+    }
+
+    async fn seed(pool: PgPool, database: Option<replay_db_rs::ReplayDb>) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        scarlett_runtime::events::ensure_schema(&pool).await?;
+        sqlx::query(
+            "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id,
+                 role, thread_id, resource_id, session_id, branch, status, created_at)
+             VALUES ($1::uuid, 'local', 'p1', 'work1', 'build', 'thread1', 'p1',
+                     'session1', 'main', 'active', now())",
+        )
+        .bind(BINDING)
+        .execute(&pool)
+        .await?;
+        sqlx::query(
+            "INSERT INTO factory_pending_starts
+             (id, org_id, factory_project_id, binding_id, kickoff_key, message, status,
+              attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at)
+             VALUES ($1::uuid, 'local', 'p1', $3, 'decision-kickoff', 'execute', 'leased',
+                     1, 1, now(), $2, now() + interval '1 minute', now(), now())",
+        )
+        .bind(ID)
+        .bind(OWNER)
+        .bind(BINDING)
+        .execute(&pool)
+        .await?;
+        let record = PendingStart {
+            id: ID.into(),
+            org_id: "local".into(),
+            factory_project_id: "p1".into(),
+            binding_id: BINDING.into(),
+            message: Some("execute".into()),
+            kickoff_key: "decision-kickoff".into(),
+            attempts: 1,
+        };
+        let fixture = Self {
+            _database: database,
+            pool,
+            record,
+            claim_generation: 1,
+        };
+        fixture
+            .attempt(OWNER)
+            .open(&fixture.pool, &fixture.run(), STARTED)
+            .await?;
+        Ok(fixture)
+    }
+
+    fn attempt<'a>(&'a self, owner: &'a str) -> Attempt<'a> {
+        Attempt {
+            record: &self.record,
+            owner,
+        }
+    }
+
+    fn run(&self) -> FactoryOpenRun {
+        FactoryOpenRun {
+            kickoff_id: kickoff_run_id(ID, self.record.attempts),
+            binding_id: BINDING.into(),
+            role: "build".into(),
+            started_by: "local".into(),
+            org_id: "local".into(),
+            factory_project_id: "p1".into(),
+            work_item_id: "work1".into(),
+            work_item_name: None,
+            session_id: "session1".into(),
+            thread_id: "thread1".into(),
+            branch: "main".into(),
+            owner_id: Some(OWNER.into()),
+            heartbeat_at: Some(STARTED),
+            started_at: Some(STARTED),
+        }
+    }
+
+    async fn stage(&self, end: RunEnd<'_>) -> TestResult {
+        self.attempt(OWNER)
+            .stage_completion(&self.pool, FIRST, ENDED, &end)
+            .await?
+            .commit()
+            .await?;
+        Ok(())
+    }
+
+    async fn claim(
+        &mut self,
+        attempt: i32,
+    ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+        self.claim_generation += 1;
+        let owner = owner_token(attempt, self.claim_generation);
+        sqlx::query("UPDATE factory_pending_starts SET lease_owner=$1, attempts=$2, claim_generation=$3,
+                     status='leased', lease_expires_at=clock_timestamp() + interval '1 minute' WHERE id=$4::uuid")
+            .bind(&owner)
+            .bind(attempt)
+            .bind(self.claim_generation)
+            .bind(ID)
+            .execute(&self.pool)
+            .await?;
+        self.record.attempts = i64::from(attempt);
+        Ok(owner)
+    }
+
+    async fn recover(&self, owner: &str) -> Result<Recovery, Error> {
+        let (tx, result) = self
+            .attempt(owner)
+            .resume(&self.pool, RESUMED, false)
+            .await?;
+        tx.commit().await?;
+        Ok(result)
+    }
+
+    async fn pending(&self) -> Result<(String, i32, Option<String>), sqlx::Error> {
+        sqlx::query_as(
+            "SELECT status, attempts, lease_owner FROM factory_pending_starts WHERE id=$1::uuid",
+        )
+        .bind(ID)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    async fn stored(&self) -> Result<(Value, Vec<Value>, bool), sqlx::Error> {
+        sqlx::query_as(
+            "SELECT jsonb_build_array(owner_id, end_reason, ended_at, closed_at),
+                ARRAY(SELECT jsonb_build_array(idem_key, attempt, org_id, factory_project_id,
+                             work_item_id, role, (extract(epoch FROM at)*1000)::bigint,
+                             outcome, model, tokens, cost_usd::float8, failure_class)
+                      FROM scarlett.event WHERE run_id=$1 AND kind='run_end' ORDER BY id),
+                EXISTS (SELECT 1 FROM scarlett.kickoff_completion WHERE run_id=$1)
+             FROM factory_open_runs WHERE kickoff_id=$1",
+        )
+        .bind(FIRST)
+        .fetch_one(&self.pool)
+        .await
+    }
+}
+
+async fn seed_consumed_manual_consent(fixture: &Fixture) -> TestResult {
+    let decision = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde79";
+    sqlx::query(
+        "INSERT INTO factory_deferred_decisions \
+         (id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key, \
+          causal_chain, decision, status, attempts, available_at, created_at, updated_at) \
+         VALUES ($1::uuid, 'local', 'p1', 'consumed-consent-eval', 'work1', \
+                 'consumed-consent-key', '[]'::jsonb, '{\"type\":\"sendMessage\"}'::jsonb, \
+                 'pending', 0, now(), now(), now())",
+    )
+    .bind(decision)
+    .execute(&fixture.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_manual_run_consents \
+         (org_id, factory_project_id, decision_id, delivery_generation, authorized_revision, \
+          actor_id, consumed_at, consumed_pending_start_id) \
+         VALUES ('local', 'p1', $1::uuid, 0, 1, 'local', now(), $2::uuid)",
+    )
+    .bind(decision)
+    .bind(ID)
+    .execute(&fixture.pool)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_rolls_back_audit_failure_and_retries_original_completion() -> TestResult
+{
+    let mut fixture = Fixture::start().await?;
+    fixture
+        .stage(RunEnd {
+            model: Some("fixture-model"),
+            usage: Some(Usage {
+                tokens: Some(37),
+                cost_usd: Some(0.125),
+            }),
+            ..bare_end(RunOutcome::Complete)
+        })
+        .await?;
+    sqlx::query(
+        "ALTER TABLE scarlett.event ADD CONSTRAINT reject_run_end CHECK(kind <> 'run_end')",
+    )
+    .execute(&fixture.pool)
+    .await?;
+    let owner = OWNER;
+    let err = fixture.recover(owner).await.unwrap_err();
+    assert!(
+        matches!(&err, Error::Audit(EventError::Store(sqlx::Error::Database(db))) if db.constraint() == Some("reject_run_end"))
+    );
+    assert_eq!(
+        fixture.stored().await?,
+        (json!([OWNER, null, null, null]), vec![], true)
+    );
+
+    sqlx::query("ALTER TABLE scarlett.event DROP CONSTRAINT reject_run_end")
+        .execute(&fixture.pool)
+        .await?;
+    let first_owner = fixture.claim(1).await?;
+    let source = Recovery::Complete(FIRST.into());
+    assert_eq!(fixture.recover(&first_owner).await?, source);
+    let latest_owner = fixture.claim(99).await?;
+    assert_eq!(fixture.recover(&latest_owner).await?, source);
+    assert_eq!(
+        fixture.stored().await?,
+        (
+            json!([OWNER, "complete", ENDED, ENDED]),
+            vec![json!([
+                "run:factory-kickoff:0e392c0e-b9e6-44c1-aa91-98ca2e8cde78:1:end",
+                1,
+                "local",
+                "p1",
+                "work1",
+                "build",
+                ENDED,
+                "complete",
+                "fixture-model",
+                37,
+                0.125,
+                null
+            ])],
+            false,
+        )
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM factory_open_runs")
+            .fetch_one(&fixture.pool)
+            .await?,
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
+async fn admitted_kickoff_cannot_open_after_its_binding_is_revoked() -> Result<(), Box<dyn std::error::Error>> {
+    let lab = crate::fresh_schema::tests::Lab::open("admitted_kickoff").await?
+        .ok_or("requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes")?;
+    let mut fixture = Fixture::seed(lab.pool.clone(), None).await.map_err(|error| error.to_string())?;
+    let owner = fixture.claim(2).await.map_err(|error| error.to_string())?;
+    let active: bool = sqlx::query_scalar(
+        "SELECT status = 'active' AND stop_requested_at IS NULL
+         FROM factory_run_bindings WHERE id = $1::uuid",
+    )
+    .bind(BINDING)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert!(active);
+    sqlx::query("UPDATE factory_run_bindings SET status = 'revoked', revoked_at = now() WHERE id = $1::uuid")
+        .bind(BINDING)
+        .execute(&fixture.pool)
+        .await?;
+
+    let mut run = fixture.run();
+    run.owner_id = Some(owner.clone());
+    let result = fixture.attempt(&owner).open(&fixture.pool, &run, STARTED).await;
+    let opened: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_open_runs WHERE kickoff_id = $1)",
+    )
+    .bind(&run.kickoff_id)
+    .fetch_one(&fixture.pool)
+    .await?;
+    drop(fixture);
+    lab.finish().await?;
+    assert!(!opened, "revoked binding allowed kickoff to open");
+    assert!(matches!(result, Err(Error::OwnershipLost)), "{result:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_history_has_one_start_and_end_after_replay() -> TestResult {
+    for (outcome, reason) in [
+        (RunOutcome::Complete, "completed"),
+        (RunOutcome::Error, "error"),
+        (RunOutcome::Interrupted, "aborted"),
+    ] {
+        let fixture = Fixture::start().await?;
+        fixture.stage(bare_end(outcome)).await?;
+        sqlx::query("ALTER TABLE audit_events ADD CONSTRAINT reject_history CHECK(action <> 'factory.run.ended')")
+            .execute(&fixture.pool)
+            .await?;
+        assert!(matches!(
+            fixture.recover(OWNER).await,
+            Err(Error::Audit(EventError::Store(sqlx::Error::Database(db))))
+                if db.constraint() == Some("reject_history")
+        ));
+        assert_eq!(fixture.stored().await?, (json!([OWNER, null, null, null]), vec![], true));
+        sqlx::query("ALTER TABLE audit_events DROP CONSTRAINT reject_history")
+            .execute(&fixture.pool)
+            .await?;
+        fixture.recover(OWNER).await?;
+        if outcome == RunOutcome::Complete {
+            fixture.recover(OWNER).await?;
+        }
+        let events: Vec<(String, String, String, Value, Value)> = sqlx::query_as(
+            "SELECT action, actor_type, actor_id, targets, metadata FROM audit_events
+             WHERE org_id='local' AND factory_project_id='p1' ORDER BY occurred_at",
+        )
+        .fetch_all(&fixture.pool)
+        .await?;
+        let targets = json!([{"type": "work_item", "id": "work1"}]);
+        let meta = json!({
+            "bindingId":BINDING, "role":"build", "startedBy":"local", "sessionId":"session1",
+            "threadId":"thread1", "branch":"main", "kickoffId":FIRST,
+        });
+        let mut ending = meta.clone();
+        ending["reason"] = json!(reason);
+        ending["startedAt"] = json!(STARTED);
+        ending["usage"] = json!({"status":"unreported"});
+        assert_eq!(events, vec![
+            ("factory.run.started".into(), "user".into(), "local".into(), targets.clone(), meta),
+            ("factory.run.ended".into(), "agent".into(), "agent:thread1".into(), targets, ending),
+        ]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_releases_its_claim_lock_if_the_audit_table_is_blocked() -> TestResult {
+    let fixture = Fixture::start().await?;
+    fixture.stage(bare_end(RunOutcome::Complete)).await?;
+    let owner = OWNER;
+    let mut blocker = fixture.pool.begin().await?;
+    sqlx::query("LOCK TABLE scarlett.event IN SHARE MODE")
+        .execute(&mut *blocker)
+        .await?;
+    let result =
+        tokio::time::timeout(std::time::Duration::from_secs(4), fixture.recover(owner)).await?;
+    assert!(
+        matches!(result, Err(Error::Audit(EventError::Store(sqlx::Error::Database(db))))
+        if db.code().as_deref() == Some("55P03"))
+    );
+    let store = scarlett_runtime::dispatcher::pending_store::PgPendingStartStore {
+        pool: fixture.pool.clone(),
+        owner_id: owner.into(),
+    };
+    let now = chrono::Utc::now().timestamp_millis();
+    assert!(store.renew(&fixture.record, now + 30_000).await?);
+    assert_eq!(
+        fixture.stored().await?,
+        (json!([OWNER, null, null, null]), vec![], true)
+    );
+    blocker.rollback().await?;
+    assert_eq!(
+        fixture.recover(owner).await?,
+        Recovery::Complete(FIRST.into())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_rejects_stale_pending_lease_and_changed_run_owner() -> TestResult {
+    let mut fixture = Fixture::start().await?;
+    let end = bare_end(RunOutcome::Complete);
+    fixture.stage(end).await?;
+    fixture.stage(end).await?;
+    let stale_owner = fixture.claim(1).await?;
+    let current_owner = fixture.claim(1).await?;
+    let mut stale_record = fixture.record.clone();
+    stale_record.attempts = 1;
+    let stale = Attempt {
+        record: &stale_record,
+        owner: &stale_owner,
+    };
+    assert!(matches!(
+        stale.resume(&fixture.pool, RESUMED, false).await,
+        Err(Error::OwnershipLost)
+    ));
+    assert!(matches!(
+        stale
+            .stage_completion(&fixture.pool, FIRST, ENDED, &end)
+            .await,
+        Err(Error::OwnershipLost)
+    ));
+    assert_eq!(
+        fixture.stored().await?,
+        (json!([OWNER, null, null, null]), vec![], true)
+    );
+    sqlx::query("UPDATE factory_open_runs SET owner_id='replaced' WHERE kickoff_id=$1")
+        .bind(FIRST)
+        .execute(&fixture.pool)
+        .await?;
+    assert!(matches!(
+        fixture.recover(&current_owner).await,
+        Err(Error::OwnershipLost)
+    ));
+    assert_eq!(
+        fixture.stored().await?,
+        (json!(["replaced", null, null, null]), vec![], true)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_preserves_legacy_rows_and_preserves_existing_audit() -> TestResult {
+    let mut fixture = Fixture::start().await?;
+    sqlx::query(
+        "UPDATE factory_open_runs SET end_reason='complete', ended_at=$2 WHERE kickoff_id=$1",
+    )
+    .bind(FIRST)
+    .bind(ENDED)
+    .execute(&fixture.pool)
+    .await?;
+    let mut historical = fixture.run();
+    historical.kickoff_id = "different-kickoff".into();
+    historical.owner_id = None;
+    assert!(runs::open(&fixture.pool, &historical, 1).await?);
+    sqlx::query("UPDATE factory_open_runs SET end_reason='aborted', ended_at=2, closed_at=3 WHERE kickoff_id='different-kickoff'")
+        .execute(&fixture.pool).await?;
+    let current_owner = fixture.claim(2).await?;
+    assert_eq!(
+        fixture.recover(&current_owner).await?,
+        Recovery::Complete(FIRST.into())
+    );
+    assert_eq!(
+        fixture.stored().await?,
+        (
+            json!([OWNER, "complete", ENDED, RESUMED]),
+            vec![json!([
+                "run:factory-kickoff:0e392c0e-b9e6-44c1-aa91-98ca2e8cde78:1:end",
+                1,
+                "local",
+                "p1",
+                "work1",
+                "build",
+                ENDED,
+                "complete",
+                null,
+                null,
+                null,
+                null
+            ])],
+            false,
+        )
+    );
+    let snapshot = fixture.stored().await?;
+    sqlx::query("ALTER TABLE scarlett.event ADD CONSTRAINT reject_inserted_model CHECK (model IS NOT NULL) NOT VALID")
+        .execute(&fixture.pool).await?;
+    assert_eq!(
+        fixture.recover(&current_owner).await?,
+        Recovery::Complete(FIRST.into())
+    );
+    assert_eq!(fixture.stored().await?, snapshot);
+    assert_eq!(
+        sqlx::query_scalar::<_, Value>(
+            "SELECT jsonb_build_array(owner_id, end_reason, ended_at, closed_at)
+         FROM factory_open_runs WHERE kickoff_id='different-kickoff'",
+        )
+        .fetch_one(&fixture.pool)
+        .await?,
+        json!([null, "aborted", 2, 3])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_leaves_unknown_legacy_end_untouched() -> TestResult {
+    let mut fixture = Fixture::start().await?;
+    sqlx::query(
+        "UPDATE factory_open_runs SET end_reason='aborted', ended_at=$2 WHERE kickoff_id=$1",
+    )
+    .bind(FIRST)
+    .bind(ENDED)
+    .execute(&fixture.pool)
+    .await?;
+    let current_owner = fixture.claim(2).await?;
+    assert_eq!(fixture.recover(&current_owner).await?, Recovery::Settled);
+    assert_eq!(fixture.pending().await?, ("failed".into(), 1, None));
+    assert_eq!(
+        fixture.stored().await?,
+        (json!([OWNER, "aborted", ENDED, null]), vec![], false)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_does_not_relaunch_an_open_attempt_with_unknown_outcome() -> TestResult {
+    let fixture = Fixture::start().await?;
+    sqlx::query("UPDATE factory_pending_starts SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id=$1::uuid")
+        .bind(ID).execute(&fixture.pool).await?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let claim = LeaseClaim {
+        owner_id: "factory:74a08ae6-55bf-46e7-9ae7-9368f161444a",
+        now_ms: now,
+        lease_expires_at_ms: now + 30_000,
+        limit: 1,
+    };
+    let rows = claim_pending_starts_for_org(&fixture.pool, claim, "local").await?;
+    let row = rows.first().ok_or("expired claim was not recovered")?;
+    let owner = row.lease_owner.as_deref().ok_or("claim has no owner")?;
+    assert_ne!(owner, OWNER);
+    assert_eq!(row.attempts, 2);
+    assert_eq!(row.claim_generation, 2);
+    let store = scarlett_runtime::dispatcher::pending_store::PgPendingStartStore {
+        pool: fixture.pool.clone(),
+        owner_id: OWNER.into(),
+    };
+    assert!(!store.renew(&fixture.record, now + 30_000).await?);
+    assert!(!store.complete_claim(&fixture.record).await?);
+    assert!(!store.defer(&fixture.record, now).await?);
+    assert!(
+        !store
+            .settle_failure(
+                &fixture.record,
+                &scarlett_runtime::run_start::StartError::unknown("stale"),
+                now,
+            )
+            .await
+            .map_err(|error| format!("{error:?}"))?
+    );
+    let (_stop, shutdown) = tokio::sync::watch::channel(false);
+    let effects = Effects {
+        runtime: Runtime::new(fixture.pool.clone(), shutdown),
+        storage: crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+            &fixture._database.as_ref().ok_or("missing replay database")?.url(),
+        ),
+        feed: Default::default(),
+        owner: claim.owner_id.to_owned(),
+    };
+    let mut reclaimed_record = fixture.record.clone();
+    reclaimed_record.attempts = i64::from(row.attempts);
+    let result = effects
+        .run(reclaimed_record, owner)
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+    assert_eq!(result, PendingStartDisposition::Settled);
+    assert_eq!(fixture.pending().await?, ("failed".into(), 1, None));
+    let (run, ends, has_receipt) = fixture.stored().await?;
+    assert_eq!(run[0], OWNER);
+    assert!(run[1].is_null() && run[2].is_null());
+    assert!(run[3].as_i64().is_some());
+    assert!(ends.is_empty());
+    assert!(!has_receipt);
+    assert!(
+        claim_pending_starts_for_org(&fixture.pool, claim, "local")
+            .await?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_leaves_matching_ownerless_completion_unchanged() -> TestResult {
+    let mut fixture = Fixture::start().await?;
+    sqlx::query("UPDATE factory_open_runs SET owner_id=NULL, end_reason='complete', ended_at=$2 WHERE kickoff_id=$1")
+        .bind(FIRST).bind(ENDED).execute(&fixture.pool).await?;
+    let current_owner = fixture.claim(2).await?;
+    assert_eq!(
+        fixture.recover(&current_owner).await?,
+        Recovery::LegacyComplete
+    );
+    assert_eq!(
+        fixture.stored().await?,
+        (json!([null, "complete", ENDED, null]), vec![], false)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_keeps_receipt_if_the_caller_rolls_back_the_transaction() -> TestResult {
+    let fixture = Fixture::start().await?;
+    fixture.stage(bare_end(RunOutcome::Complete)).await?;
+    let owner = OWNER;
+    let (tx, disposition) = fixture
+        .attempt(owner)
+        .resume(&fixture.pool, RESUMED, false)
+        .await?;
+    assert_eq!(disposition, Recovery::Complete(FIRST.to_owned()));
+    assert_eq!(
+        fixture.stored().await?,
+        (json!([OWNER, null, null, null]), vec![], true)
+    );
+    tx.rollback().await?;
+    assert_eq!(
+        fixture.stored().await?,
+        (json!([OWNER, null, null, null]), vec![], true)
+    );
+    assert_eq!(
+        fixture.recover(owner).await?,
+        Recovery::Complete(FIRST.into())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_publishes_terminal_failure_using_the_recovered_run_attempt()
+-> TestResult {
+    let mut fixture = Fixture::start().await?;
+    let fifth = kickoff_run_id(ID, 5);
+    let fifth_owner = fixture.claim(5).await?;
+    let mut run = fixture.run();
+    run.owner_id = Some(fifth_owner.clone());
+    fixture
+        .attempt(&fifth_owner)
+        .open(&fixture.pool, &run, STARTED)
+        .await?;
+    fixture
+        .attempt(&fifth_owner)
+        .stage_completion(&fixture.pool, &fifth, ENDED, &bare_end(RunOutcome::Error))
+        .await?
+        .commit()
+        .await?;
+    let sixth_owner = fixture.claim(6).await?;
+    let (tx, state) = fixture
+        .attempt(&sixth_owner)
+        .resume(&fixture.pool, RESUMED, false)
+        .await?;
+    assert_eq!(state, Recovery::Settled);
+    assert_eq!(
+        fixture.pending().await?,
+        ("leased".into(), 6, Some(sixth_owner.clone()))
+    );
+    tx.rollback().await?;
+    assert_eq!(
+        fixture.pending().await?,
+        ("leased".into(), 6, Some(sixth_owner.clone()))
+    );
+    assert_eq!(fixture.recover(&sixth_owner).await?, Recovery::Settled);
+    assert_eq!(fixture.pending().await?, ("failed".into(), 5, None));
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_terminalizes_consumed_manual_consent_with_receipt() -> TestResult {
+    let fixture = Fixture::start().await?;
+    fixture.stage(bare_end(RunOutcome::Error)).await?;
+    seed_consumed_manual_consent(&fixture).await?;
+
+    assert_eq!(fixture.recover(OWNER).await?, Recovery::Settled);
+    assert_eq!(fixture.pending().await?, ("failed".into(), 1, None));
+    assert_eq!(fixture.stored().await?, (json!([OWNER, "error", ENDED, ENDED]), vec![json!([
+        "run:factory-kickoff:0e392c0e-b9e6-44c1-aa91-98ca2e8cde78:1:end",
+        1, "local", "p1", "work1", "build", ENDED, "error", null, null, null, null
+    ])], false));
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_terminalizes_consumed_manual_consent_without_receipt() -> TestResult {
+    let fixture = Fixture::start().await?;
+    sqlx::query(
+        "UPDATE factory_open_runs SET end_reason='error', ended_at=$2 WHERE kickoff_id=$1",
+    )
+    .bind(FIRST)
+    .bind(ENDED)
+    .execute(&fixture.pool)
+    .await?;
+    seed_consumed_manual_consent(&fixture).await?;
+
+    assert_eq!(fixture.recover(OWNER).await?, Recovery::Settled);
+    assert_eq!(fixture.pending().await?, ("failed".into(), 1, None));
+    let (run, audits, receipt) = fixture.stored().await?;
+    assert_eq!(run, json!([OWNER, "error", ENDED, RESUMED]));
+    assert_eq!(audits.len(), 1);
+    assert_eq!(audits[0][7], "error");
+    assert!(!receipt);
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_retries_statement_timeout_inside_the_owned_claim() -> TestResult {
+    let fixture = Fixture::start().await?;
+    sqlx::raw_sql(
+        "CREATE SEQUENCE scarlett.receipt_write_attempt;
+         CREATE FUNCTION scarlett.slow_once() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF nextval('scarlett.receipt_write_attempt') = 1 THEN
+                 PERFORM pg_sleep(4);
+             END IF;
+             RETURN NEW;
+         END;
+         $$;
+         CREATE TRIGGER slow_once BEFORE INSERT ON scarlett.kickoff_completion
+         FOR EACH ROW EXECUTE FUNCTION scarlett.slow_once()",
+    )
+    .execute(&fixture.pool)
+    .await?;
+    let meter = super::super::TurnMeter::default();
+    let end = super::super::metered_end(&meter, RunOutcome::Complete);
+    persist_kickoff_completion(
+        &fixture.attempt(OWNER),
+        &fixture.pool,
+        &fixture.run(),
+        ENDED,
+        &end,
+        &meter,
+    )
+    .await?;
+    let writes: i64 = sqlx::query_scalar("SELECT last_value FROM scarlett.receipt_write_attempt")
+        .fetch_one(&fixture.pool)
+        .await?;
+    assert_eq!(writes, 2);
+    assert_eq!(
+        fixture.recover(OWNER).await?,
+        Recovery::Complete(FIRST.to_owned())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_audits_run_end_for_matching_native_owner_without_receipt() -> TestResult
+{
+    let fixture = Fixture::start().await?;
+    sqlx::query(
+        "UPDATE factory_open_runs SET end_reason='complete', ended_at=$2 WHERE kickoff_id=$1",
+    )
+    .bind(FIRST)
+    .bind(ENDED)
+    .execute(&fixture.pool)
+    .await?;
+
+    assert_eq!(
+        fixture.recover(OWNER).await?,
+        Recovery::Complete(FIRST.to_owned())
+    );
+    let (stored_run, audits, receipt) = fixture.stored().await?;
+    assert_eq!(stored_run, json!([OWNER, "complete", ENDED, RESUMED]));
+    assert!(!receipt);
+    assert_eq!(
+        audits,
+        [json!([
+            "run:factory-kickoff:0e392c0e-b9e6-44c1-aa91-98ca2e8cde78:1:end",
+            1,
+            "local",
+            "p1",
+            "work1",
+            "build",
+            ENDED,
+            "complete",
+            null,
+            null,
+            null,
+            null
+        ])]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_rejects_run_end_from_a_different_native_owner_generation() -> TestResult
+{
+    let fixture = Fixture::start().await?;
+    let different_generation_owner = owner_token(1, 2);
+    sqlx::query(
+        "UPDATE factory_open_runs
+         SET owner_id=$1, end_reason='complete', ended_at=$2 WHERE kickoff_id=$3",
+    )
+    .bind(&different_generation_owner)
+    .bind(ENDED)
+    .bind(FIRST)
+    .execute(&fixture.pool)
+    .await?;
+
+    assert_eq!(fixture.recover(OWNER).await?, Recovery::LegacyComplete);
+    assert_eq!(
+        fixture.stored().await?,
+        (
+            json!([different_generation_owner, "complete", ENDED, null]),
+            vec![],
+            false,
+        )
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_retries_lock_timeout_inside_the_owned_claim() -> TestResult {
+    let fixture = Fixture::start().await?;
+    sqlx::raw_sql(
+        "CREATE SEQUENCE scarlett.receipt_write_attempt;
+         CREATE FUNCTION scarlett.lock_once() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             IF nextval('scarlett.receipt_write_attempt') = 1 THEN
+                 PERFORM pg_advisory_xact_lock(712314);
+             END IF;
+             RETURN NEW;
+         END;
+         $$;
+         CREATE TRIGGER lock_once BEFORE INSERT ON scarlett.kickoff_completion
+         FOR EACH ROW EXECUTE FUNCTION scarlett.lock_once()",
+    )
+    .execute(&fixture.pool)
+    .await?;
+    let mut blocker = fixture.pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(712314)")
+        .execute(&mut *blocker)
+        .await?;
+    let meter = TurnMeter::default();
+    let end = super::super::metered_end(&meter, RunOutcome::Complete);
+    persist_kickoff_completion(
+        &fixture.attempt(OWNER),
+        &fixture.pool,
+        &fixture.run(),
+        ENDED,
+        &end,
+        &meter,
+    )
+    .await?;
+    blocker.rollback().await?;
+    let writes: i64 = sqlx::query_scalar("SELECT last_value FROM scarlett.receipt_write_attempt")
+        .fetch_one(&fixture.pool)
+        .await?;
+    assert_eq!(writes, 2);
+    assert_eq!(
+        fixture.recover(OWNER).await?,
+        Recovery::Complete(FIRST.to_owned())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_classifies_transient_database_failures_for_retry() -> TestResult {
+    let fixture = Fixture::start().await?;
+    let mut blocker = fixture.pool.acquire().await?;
+    sqlx::query("BEGIN").execute(&mut *blocker).await?;
+    sqlx::query("LOCK TABLE scarlett.kickoff_completion IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await?;
+    let mut locked_conn = fixture.pool.acquire().await?;
+    sqlx::query("SET lock_timeout = '500ms'")
+        .execute(&mut *locked_conn)
+        .await?;
+    let locked = sqlx::query(
+        "INSERT INTO scarlett.kickoff_completion (run_id, owner_id, at_ms, outcome)
+         VALUES ('lock-probe', 'local', 0, 'complete')",
+    )
+    .execute(&mut *locked_conn)
+    .await
+    .unwrap_err();
+    sqlx::query("COMMIT").execute(&mut *blocker).await?;
+    assert!(retryable_receipt_write(&Error::Database(locked)));
+    let mut timed_conn = fixture.pool.acquire().await?;
+    sqlx::query("SET statement_timeout = '500ms'")
+        .execute(&mut *timed_conn)
+        .await?;
+    let timed_out = sqlx::query("SELECT pg_sleep(3)")
+        .execute(&mut *timed_conn)
+        .await
+        .unwrap_err();
+    assert!(retryable_receipt_write(&Error::Database(timed_out)));
+    let fatal = sqlx::query("SELECT 1/0")
+        .fetch_one(&fixture.pool)
+        .await
+        .unwrap_err();
+    assert!(!retryable_receipt_write(&Error::Database(fatal)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_cascades_staged_telemetry_when_receipt_is_deleted() -> TestResult {
+    let fixture = Fixture::start().await?;
+    let meter = super::super::TurnMeter::default();
+    let end = super::super::metered_end(&meter, RunOutcome::Complete);
+    fixture.stage(end).await?;
+    sqlx::query(
+        "INSERT INTO scarlett.kickoff_completion_telemetry
+            (run_id, org_id, factory_project_id, attempt, at_ms, evidence)
+         VALUES ($1, 'local', 'p1', 1, $2, '{\"calls\":[],\"incomplete\":false}'::jsonb)",
+    )
+    .bind(FIRST)
+    .bind(ENDED)
+    .execute(&fixture.pool)
+    .await?;
+    sqlx::query("DELETE FROM scarlett.kickoff_completion WHERE run_id = $1")
+        .bind(FIRST)
+        .execute(&fixture.pool)
+        .await?;
+    let staged: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM scarlett.kickoff_completion_telemetry WHERE run_id = $1",
+    )
+    .bind(FIRST)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(staged, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn flag_off_recovery_parks_original_telemetry_until_enabled_startup() -> TestResult {
+    let mut fixture = Fixture::start().await?;
+    fixture.stage(bare_end(RunOutcome::Complete)).await?;
+    let evidence = json!({
+        "calls": [{
+            "started_at_ms": STARTED + 2, "ended_at_ms": ENDED - 1, "provider": "openai", "model": null,
+            "input_tokens": 13, "output_tokens": 7, "cache_read_tokens": 5, "reasoning_tokens": 2,
+            "price": null,
+        }],
+        "incomplete": false,
+    });
+    sqlx::query(
+        "INSERT INTO scarlett.kickoff_completion_telemetry
+            (run_id, org_id, factory_project_id, attempt, at_ms, evidence)
+         VALUES ($1, 'local', 'p1', 1, $2, $3)",
+    )
+    .bind(FIRST)
+    .bind(ENDED)
+    .bind(sqlx::types::Json(&evidence))
+    .execute(&fixture.pool)
+    .await?;
+    let current_owner = fixture.claim(1).await?;
+    assert_eq!(
+        fixture.recover(&current_owner).await?,
+        Recovery::Complete(FIRST.to_owned())
+    );
+    let (run, audits, has_receipt) = fixture.stored().await?;
+    assert_eq!(run, json!([OWNER, "complete", ENDED, ENDED]));
+    assert_eq!(audits.len(), 1);
+    assert!(!has_receipt);
+    let sidecar_left: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM scarlett.kickoff_completion_telemetry WHERE run_id = $1",
+    )
+    .bind(FIRST)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert_eq!(sidecar_left, 0);
+    let parked = |pool: PgPool| async move {
+        sqlx::query_as::<_, (String, String, String, i64, i64, i64, Value, String)>(
+            "SELECT run_id, org_id, factory_project_id, attempt, started_at_ms, at_ms, evidence, outcome
+             FROM scarlett.kickoff_telemetry_drain",
+        ).fetch_one(&pool).await
+    };
+    let expected = (
+        FIRST.to_owned(),
+        "local".to_owned(),
+        "p1".to_owned(),
+        1,
+        STARTED,
+        ENDED,
+        evidence,
+        "complete".to_owned(),
+    );
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        telemetry_settlement::run_drain(fixture.pool.clone(), stopped, false),
+    )
+    .await?;
+    assert_eq!(parked(fixture.pool.clone()).await?, expected);
+    assert!(
+        !sqlx::query_scalar::<_, bool>(
+            "SELECT to_regclass('public.scarlett_observability_events') IS NOT NULL"
+        )
+        .fetch_one(&fixture.pool)
+        .await?
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.scarlett_ai_spans")
+            .fetch_one(&fixture.pool)
+            .await?,
+        0
+    );
+
+    scarlett_runtime::events::ensure_schema(&fixture.pool).await?;
+    assert_eq!(parked(fixture.pool.clone()).await?, expected);
+    crate::units::observability_store::install(&fixture.pool).await?;
+    let mut worker = tokio::task::JoinSet::new();
+    worker.spawn(telemetry_settlement::run_drain(
+        fixture.pool.clone(),
+        stop.subscribe(),
+        true,
+    ));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM scarlett.kickoff_telemetry_drain)",
+            )
+            .fetch_one(&fixture.pool)
+            .await?
+            {
+                return Ok::<(), sqlx::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await??;
+    stop.send(true)?;
+    tokio::time::timeout(Duration::from_secs(5), worker.join_next())
+        .await?
+        .ok_or("missing drain worker")??;
+    let spans: Vec<(String, i64, i64)> = sqlx::query_as(
+        r#"SELECT "spanType", (extract(epoch FROM "startedAtZ")*1000)::bigint,
+               (extract(epoch FROM "endedAtZ")*1000)::bigint
+           FROM public.scarlett_ai_spans ORDER BY "parentSpanId" NULLS FIRST"#,
+    )
+    .fetch_all(&fixture.pool)
+    .await?;
+    assert_eq!(
+        spans,
+        [
+            ("agent_run".to_owned(), STARTED, ENDED),
+            ("model_generation".to_owned(), STARTED + 2, ENDED - 1)
+        ]
+    );
+    let metrics: Vec<(String, i32)> = sqlx::query_as(
+        "SELECT payload->>'name', (payload->>'value')::int FROM scarlett_observability_events
+         WHERE kind='metric' ORDER BY payload->>'name'",
+    )
+    .fetch_all(&fixture.pool)
+    .await?;
+    assert_eq!(
+        metrics,
+        [
+            ("scarlett_model_input_cache_read_tokens".to_owned(), 5),
+            ("scarlett_model_output_reasoning_tokens".to_owned(), 2),
+            ("scarlett_model_total_input_tokens".to_owned(), 13),
+            ("scarlett_model_total_output_tokens".to_owned(), 7)
+        ]
+    );
+    assert_eq!(telemetry_settlement::drain(&fixture.pool).await?, 0);
+    Ok(())
+}
+
+async fn card_movable(pool: &PgPool) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM factory_run_bindings rb \
+         WHERE rb.org_id='local' AND rb.factory_project_id='p1' AND rb.work_item_id='work1' \
+           AND rb.status='active' AND ( \
+             EXISTS (SELECT 1 FROM factory_open_runs r \
+                     WHERE r.binding_id=rb.id::text AND r.closed_at IS NULL) OR \
+             EXISTS (SELECT 1 FROM factory_pending_starts p \
+                     WHERE p.binding_id=rb.id::text AND p.status IN ('pending','retry','leased'))))",
+    )
+    .fetch_one(pool)
+    .await
+}
+
+#[tokio::test]
+async fn nonretryable_setup_failure_closes_open_run_exactly_once() -> TestResult {
+    let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let pool = PgPool::connect(&database.url()).await?;
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    scarlett_runtime::events::ensure_schema(&pool).await?;
+    let id = "2e392c0e-b9e6-44c1-aa91-98ca2e8cde78";
+    let binding = "3e392c0e-b9e6-44c1-aa91-98ca2e8cde78";
+    let run_id = kickoff_run_id(id, 1);
+    sqlx::query(
+        "INSERT INTO factory_pending_starts
+         (id, org_id, factory_project_id, binding_id, kickoff_key, message, status,
+          attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at)
+         VALUES ($1::uuid, 'local', 'p1', $2, 'setup-failure-kickoff', 'execute', 'leased',
+                 1, 1, now(), $3, now() + interval '1 minute', now(), now())",
+    )
+    .bind(id)
+    .bind(binding)
+    .bind(OWNER)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id,
+             role, thread_id, resource_id, session_id, branch, status, created_at)
+         VALUES ($1::uuid, 'local', 'p1', 'work1', 'work', 'test-thread', 'test-thread',
+                 'test-thread', 'fixture', 'active', now())",
+    )
+    .bind(binding)
+    .execute(&pool)
+    .await?;
+    let record = PendingStart {
+        id: id.into(),
+        org_id: "local".into(),
+        factory_project_id: "p1".into(),
+        binding_id: binding.into(),
+        message: Some("execute".into()),
+        kickoff_key: "setup-failure-kickoff".into(),
+        attempts: 1,
+    };
+    let attempt = Attempt {
+        record: &record,
+        owner: OWNER,
+    };
+    attempt
+        .open(
+            &pool,
+            &FactoryOpenRun {
+                kickoff_id: run_id.clone(),
+                binding_id: binding.into(),
+                role: "work".into(),
+                started_by: "local".into(),
+                org_id: "local".into(),
+                factory_project_id: "p1".into(),
+                work_item_id: "work1".into(),
+                work_item_name: None,
+                session_id: "test-thread".into(),
+                thread_id: "test-thread".into(),
+                branch: "fixture".into(),
+                owner_id: Some(OWNER.into()),
+                heartbeat_at: Some(STARTED),
+                started_at: Some(STARTED),
+            },
+            STARTED,
+        )
+        .await?;
+    assert!(!card_movable(&pool).await?);
+
+    let disposition = super::super::reject_nonretryable_setup(&attempt, &pool).await;
+    assert!(matches!(disposition, Ok(PendingStartDisposition::Settled)));
+
+    let (end_reason, ended_at, closed_at) = sqlx::query_as::<
+        _,
+        (Option<String>, Option<i64>, Option<i64>),
+    >("SELECT end_reason, ended_at, closed_at FROM factory_open_runs WHERE kickoff_id=$1")
+    .bind(&run_id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(end_reason.as_deref(), Some(RunOutcome::Error.code()));
+    assert!(ended_at.is_some() && closed_at.is_some());
+    let (status, code) = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT status, failure_code FROM factory_pending_starts WHERE id=$1::uuid",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(status, "failed");
+    assert_eq!(code.as_deref(), Some(FailureCode::RunConfigurationInvalid.as_str()));
+    assert!(card_movable(&pool).await?);
+    let run_ends = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM scarlett.event WHERE run_id=$1 AND kind='run_end'",
+        )
+        .bind(&run_id)
+        .fetch_one(&pool)
+        .await
+    };
+    assert_eq!(run_ends().await?, 1);
+
+    assert!(super::super::reject_nonretryable_setup(&attempt, &pool).await.is_err());
+    if let Ok((tx, _)) = attempt.resume(&pool, RESUMED, false).await {
+        tx.commit().await?;
+    }
+    assert_eq!(run_ends().await?, 1);
+    let (end_reason, closed_at) = sqlx::query_as::<_, (Option<String>, Option<i64>)>(
+        "SELECT end_reason, closed_at FROM factory_open_runs WHERE kickoff_id=$1",
+    )
+    .bind(&run_id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(end_reason.as_deref(), Some(RunOutcome::Error.code()));
+    assert!(closed_at.is_some());
+    let status: String = sqlx::query_scalar(
+        "SELECT status FROM factory_pending_starts WHERE id=$1::uuid",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(status, "failed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_distinguishes_current_provider_failure_from_next_attempt() -> TestResult
+{
+    let mut fixture = Fixture::start().await?;
+    fixture
+        .stage(RunEnd {
+            failure: Some(FailureClass::EnvFailure),
+            ..bare_end(RunOutcome::Error)
+        })
+        .await?;
+    assert_eq!(fixture.recover(OWNER).await?, Recovery::Settled);
+    assert_eq!(fixture.pending().await?, ("retry".into(), 1, None));
+    let current_owner = fixture.claim(2).await?;
+    assert_eq!(fixture.recover(&current_owner).await?, Recovery::Start);
+    assert_eq!(
+        fixture.stored().await?,
+        (
+            json!([OWNER, "error", ENDED, ENDED]),
+            vec![json!([
+                "run:factory-kickoff:0e392c0e-b9e6-44c1-aa91-98ca2e8cde78:1:end",
+                1,
+                "local",
+                "p1",
+                "work1",
+                "build",
+                ENDED,
+                "error",
+                null,
+                null,
+                null,
+                "env_failure"
+            ])],
+            false,
+        )
+    );
+    Ok(())
+}

@@ -1,1 +1,0 @@
-{"sourceId":"gitlab-project:eyJ2ZXJzaW9uIjoyLCJob3N0Ijoib3RoZXIuZXhhbXBsZS5jb20iLCJwcm9qZWN0SWQiOiIxMjM0In0","body":{"items":[],"nextCursor":null,"failures":[{"integrationId":"gitlab","message":"No active GitLab connection can access this source."}]}}

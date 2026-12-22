@@ -1,6 +1,14 @@
+//! Raw `/api/memory/save-messages` and `/api/memory/messages/delete` mutations.
+//!
+//! Contract: freeze the discovered message targets before locking parents,
+//! revalidate destination and source scope after the parent locks, lock child
+//! tuples in stable order, then write only the verified plan in one
+//! READ COMMITTED transaction. Discovery-absent saves are insert-only;
+//! delete uses the discovered tuples as its predicate, never a bare ID list.
+
 use crate::mastra_memory::{MemoryError, NewMessage};
-use sqlx::{PgPool, Postgres, Transaction};
-use std::collections::{BTreeMap, HashMap};
+use sqlx::{PgPool, Postgres, Row, Transaction};
+use std::collections::HashMap;
 
 type Discovered = (String, String, Option<String>);
 
@@ -9,11 +17,13 @@ const BEGIN_READ_COMMITTED: &str = "SET TRANSACTION ISOLATION LEVEL READ COMMITT
 const DISCOVER_MESSAGES: &str =
     r#"SELECT id, thread_id, "resourceId" FROM mastra_messages WHERE id = ANY($1)"#;
 
-const LOCK_THREAD: &str = r#"SELECT id, "resourceId" FROM mastra_threads WHERE id = $1 FOR UPDATE"#;
+const LOCK_THREAD: &str =
+    r#"SELECT id, "resourceId" FROM mastra_threads WHERE id = $1 FOR UPDATE"#;
 
 const LOCK_MESSAGE_TUPLE: &str = r#"SELECT id FROM mastra_messages WHERE id = $1 AND thread_id = $2 AND "resourceId" IS NOT DISTINCT FROM $3 FOR UPDATE"#;
 
-const DELETE_MESSAGE_TUPLE: &str = r#"DELETE FROM mastra_messages WHERE id = $1 AND thread_id = $2 AND "resourceId" IS NOT DISTINCT FROM $3"#;
+const DELETE_MESSAGE_TUPLE: &str =
+    r#"DELETE FROM mastra_messages WHERE id = $1 AND thread_id = $2 AND "resourceId" IS NOT DISTINCT FROM $3"#;
 
 const BUMP_THREAD: &str =
     r#"UPDATE mastra_threads SET "updatedAt"=NOW(),"updatedAtZ"=NOW() WHERE id=$1"#;
@@ -83,15 +93,29 @@ async fn delete_in_tx(
     if discovered.is_empty() {
         return Ok(());
     }
-    let mut parents: Vec<String> = discovered
-        .values()
-        .map(|discovered| discovered.1.clone())
-        .collect();
+    let mut parents: Vec<String> = discovered.values().map(|discovered| discovered.1.clone()).collect();
     parents.sort_unstable();
     parents.dedup();
     let locked = lock_threads(tx, &parents).await?;
-    revalidate_sources(tx, &discovered, &locked).await?;
-    for (id, (_, thread_id, resource)) in discovered {
+    let mut ordered: Vec<&String> = discovered.keys().collect();
+    ordered.sort_unstable();
+    for id in ordered {
+        let Some((_id, thread_id, resource)) = discovered.get(id) else {
+            return Err(MemoryError::MessageScope);
+        };
+        match locked.get(thread_id.as_str()) {
+            Some(parent_resource) if parent_resource.as_deref() == resource.as_deref() => {}
+            _ => return Err(MemoryError::MessageScope),
+        }
+        let locked_tuple = sqlx::query(LOCK_MESSAGE_TUPLE)
+            .bind(id)
+            .bind(thread_id)
+            .bind(resource.as_deref())
+            .fetch_optional(&mut **tx)
+            .await?;
+        if locked_tuple.is_none() {
+            return Err(MemoryError::MessageScope);
+        }
         let deleted = sqlx::query(DELETE_MESSAGE_TUPLE)
             .bind(id)
             .bind(thread_id)
@@ -107,7 +131,7 @@ async fn delete_in_tx(
 
 fn save_parent_threads(
     messages: &[NewMessage<'_>],
-    discovered: &BTreeMap<String, Discovered>,
+    discovered: &HashMap<String, Discovered>,
 ) -> Vec<String> {
     let mut parents: Vec<String> = messages
         .iter()
@@ -122,33 +146,38 @@ fn save_parent_threads(
 async fn discover_messages(
     tx: &mut Transaction<'_, Postgres>,
     ids: &[String],
-) -> Result<BTreeMap<String, Discovered>, MemoryError> {
+) -> Result<HashMap<String, Discovered>, MemoryError> {
     let rows = sqlx::query_as::<_, Discovered>(DISCOVER_MESSAGES)
         .bind(ids)
         .fetch_all(&mut **tx)
         .await?;
-    Ok(rows.into_iter().map(|row| (row.0.clone(), row)).collect())
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.0.clone(), row))
+        .collect())
 }
 
 async fn lock_threads(
     tx: &mut Transaction<'_, Postgres>,
     ids: &[String],
-) -> Result<HashMap<String, String>, MemoryError> {
+) -> Result<HashMap<String, Option<String>>, MemoryError> {
     let mut locked = HashMap::with_capacity(ids.len());
     for thread_id in ids {
-        let row = sqlx::query_as::<_, (String, String)>(LOCK_THREAD)
+        let row = sqlx::query(LOCK_THREAD)
             .bind(thread_id)
             .fetch_optional(&mut **tx)
             .await?;
-        if let Some((id, resource)) = row {
-            locked.insert(id, resource);
-        }
+        let resource = match row {
+            Some(row) => row.try_get::<Option<String>, _>("resourceId")?,
+            None => None,
+        };
+        locked.insert(thread_id.clone(), resource);
     }
     Ok(locked)
 }
 
 fn revalidate_destinations<'a>(
-    locked: &HashMap<String, String>,
+    locked: &HashMap<String, Option<String>>,
     messages: &'a [NewMessage<'a>],
 ) -> Result<Vec<(&'a str, &'a str)>, MemoryError> {
     let mut destinations: Vec<(&str, &str)> = messages
@@ -159,7 +188,7 @@ fn revalidate_destinations<'a>(
     destinations.dedup();
     for (thread_id, resource_id) in &destinations {
         match locked.get(*thread_id) {
-            Some(resource) if resource == resource_id => {}
+            Some(Some(resource)) if resource == resource_id => {}
             _ => return Err(MemoryError::ThreadNotFound((*thread_id).to_owned())),
         }
     }
@@ -168,15 +197,18 @@ fn revalidate_destinations<'a>(
 
 async fn revalidate_sources(
     tx: &mut Transaction<'_, Postgres>,
-    discovered: &BTreeMap<String, Discovered>,
-    locked: &HashMap<String, String>,
+    discovered: &HashMap<String, Discovered>,
+    locked: &HashMap<String, Option<String>>,
 ) -> Result<(), MemoryError> {
-    for (id, (_, thread_id, resource)) in discovered {
-        let Some(parent_resource) = locked.get(thread_id) else {
+    let mut ids: Vec<&String> = discovered.keys().collect();
+    ids.sort_unstable();
+    for id in ids {
+        let Some((_id, thread_id, resource)) = discovered.get(id) else {
             return Err(MemoryError::MessageScope);
         };
-        if resource.as_ref() != Some(parent_resource) {
-            return Err(MemoryError::MessageScope);
+        match locked.get(thread_id.as_str()) {
+            Some(parent_resource) if parent_resource.as_deref() == resource.as_deref() => {}
+            _ => return Err(MemoryError::MessageScope),
         }
         let locked_tuple = sqlx::query(LOCK_MESSAGE_TUPLE)
             .bind(id)
@@ -193,11 +225,13 @@ async fn revalidate_sources(
 
 fn verify_sources_match_destinations(
     messages: &[NewMessage<'_>],
-    discovered: &BTreeMap<String, Discovered>,
+    discovered: &HashMap<String, Discovered>,
 ) -> Result<(), MemoryError> {
     for message in messages {
         if let Some((_id, thread_id, resource)) = discovered.get(message.id) {
-            if thread_id != message.thread_id || resource.as_deref() != Some(message.resource_id) {
+            if thread_id != message.thread_id
+                || resource.as_deref() != Some(message.resource_id)
+            {
                 return Err(MemoryError::MessageScope);
             }
         }
@@ -224,12 +258,10 @@ async fn bump_threads(
 async fn write_verified_plan(
     tx: &mut Transaction<'_, Postgres>,
     messages: &[NewMessage<'_>],
-    discovered: &BTreeMap<String, Discovered>,
+    discovered: &HashMap<String, Discovered>,
 ) -> Result<(), MemoryError> {
     let mut inserted: HashMap<&str, (&str, &str)> = HashMap::with_capacity(messages.len());
-    let mut ordered: Vec<_> = messages.iter().collect();
-    ordered.sort_by_key(|message| message.id);
-    for message in ordered {
+    for message in messages {
         if discovered.contains_key(message.id) {
             update_message(tx, message).await?;
             continue;
