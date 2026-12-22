@@ -567,7 +567,7 @@ impl Network {
             #[cfg(test)]
             endpoint_override: self.parts.extensions.get().cloned().map(Extension),
             headers: self.parts.headers.clone(),
-            agent_id: self.agent_id.clone(),
+            agent_id: format!("{}:routing", self.agent_id),
             agent: json!({"name":self.root["name"],"instructions":self.root["instructions"]}),
             stored_model: Some(self.model.clone()),
             tool_policy: ToolPolicy::Disabled,

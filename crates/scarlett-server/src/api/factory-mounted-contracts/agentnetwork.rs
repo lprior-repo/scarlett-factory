@@ -365,9 +365,9 @@ async fn stored_agent_network_routes_through_generation_and_emits_sse() -> TestR
     .await?;
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[0]["role"], "user");
-    assert_eq!(messages[0]["content"]["content"], "Handle the request");
+    assert_eq!(messages[0]["content"]["parts"][0]["text"], "Handle the request");
     assert_eq!(messages[1]["role"], "assistant");
-    assert_eq!(messages[1]["content"]["content"], "No additional action is needed.");
+    assert_eq!(messages[1]["content"]["parts"][0]["text"], "No additional action is needed.");
     assert_eq!(messages[0]["resourceId"], "mounted-network-resource");
     assert_eq!(messages[1]["resourceId"], "mounted-network-resource");
     let foreign_thread = "foreign-network-thread";
