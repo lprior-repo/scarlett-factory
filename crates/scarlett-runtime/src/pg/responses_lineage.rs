@@ -72,6 +72,7 @@ pub async fn ensure_schema_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), 
     .execute(&mut **tx)
     .await?;
     sqlx::Executor::execute(&mut **tx, include_str!("responses_lineage.sql")).await?;
+    sqlx::Executor::execute(&mut **tx, include_str!("responses_lineage_triggers.sql")).await?;
     Ok(())
 }
 
