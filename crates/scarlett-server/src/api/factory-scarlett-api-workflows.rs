@@ -905,13 +905,11 @@ pub(super) async fn handle(
 #[path = "factory-scarlett-api-workflows-cancel-tests.rs"]
 mod cancel_tests;
 #[cfg(test)]
-<<<<<<< HEAD
 #[path = "factory-scarlett-api-workflow-timetravel-tests.rs"]
 mod timetravel_tests;
-=======
+#[cfg(test)]
 #[path = "factory-scarlett-api-workflows-bulk-restart-tests.rs"]
 mod bulk_restart_tests;
->>>>>>> origin/main
 #[cfg(test)]
 #[path = "factory-scarlett-api-workflows-start-tests.rs"]
 mod start_tests;
