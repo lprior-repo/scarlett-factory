@@ -1,0 +1,26 @@
+- ddl_function: crates/scarlett-server/src/api/factory-github-project-git.rs:304 publish_pull
+  runs: every_call
+  reached_from_startup: false
+  operations:
+  - id: post_web_github_projects_id_pr
+    method: POST
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:944 (route /web/github/projects/{id}/pr guard) -> crates/scarlett-server/src/api/factory-github-project-reads.rs:12 (mounts git.rs as git::handle) -> crates/scarlett-server/src/api/factory-github-project-git.rs:89 handle -> :170 context.perform inside the run_git closure (:155-172) -> :191 perform -> :263 Action::Pull arm -> :283 self.publish_pull -> :326 CREATE TABLE IF NOT EXISTS scarlett_session_pull_receipts
+    note: Action::parse routes paths not ending in /commit or /push to the Pull branch (factory-github-project-git.rs:31, :45, :59, :80). The DDL at :326 has no once-guard (:304-325). The /commit and /push routes share handle but dispatch to Action::Commit (:208) and Action::Push (:227), which do not reach publish_pull, so they are not listed.
+
+- ddl_function: crates/scarlett-runtime/src/pg/workflow_schema.rs:12 initialize_workflow_schema_in
+  runs: every_call
+  reached_from_startup: false
+  operations: []
+  note: Executes DDL through create_snapshot (:56-81), create_runs (:83-98), create_entries (:100-115) and create_default_indexes (:117-179), with IF NOT EXISTS and an advisory xact lock, but no once-per-process guard. The only callers are initialize_public_workflow_schema (:8-10) and test code (scarlett-server src/workflow_import_boot/tests.rs:290,334, factory-legacy-api-workflow-follow.rs:500 inside #[cfg(test)] at :465, and scarlett-runtime tests/pg/*). No production (non-test) caller was found under crates/*/src, so no HTTP operation or startup path reaches it.
+
+- ddl_function: crates/scarlett-server/src/api/factory-mounted-contracts/agentnetwork.rs:137 ensure_agent_tables
+  runs: every_call
+  reached_from_startup: false
+  operations: []
+  note: CREATE TABLE IF NOT EXISTS legacy_agents and legacy_agent_versions. Only caller is seed_network_root (agentnetwork.rs:147-148), a test helper. The module is included only under #[cfg(test)] (factory-units.rs:29-31, factory-mounted-contracts.rs). No handler path reaches it.
+
+- ddl_function: crates/scarlett-server/src/api/factory-mounted-contracts/githubpublish.rs:122 publish_session
+  runs: every_call
+  reached_from_startup: false
+  operations: []
+  note: Contains ALTER TABLE audit_events ADD CONSTRAINT fixture_break_audit (:220) and DROP CONSTRAINT (:229). This is test fixture code called from #[tokio::test] fns (:113, :118-120). The file is included only from factory-legacy-api-workspace-start-tests.rs:7-8, which sits inside a #[cfg(all(target_os = "linux", test))] module (factory-legacy-api-workspaces.rs:22-23). No handler path reaches it.

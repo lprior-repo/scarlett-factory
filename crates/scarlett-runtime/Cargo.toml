@@ -1,0 +1,82 @@
+[package]
+name = "scarlett-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = "0.1.92"
+axum = { version = "0.8", default-features = false }
+base64 = "0.22"
+blake3 = "1"
+bytes = "1.12.2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = "=0.10.4"
+clap = { version = "4", features = ["derive", "env"] }
+form_urlencoded = "1"
+futures = "0.3"
+futures-executor = "0.3.34"
+futures-util = { version = "0.3.34", features = ["std"] }
+hmac = "0.13"
+http = "1.6.0"
+iana-time-zone = "0.1"
+icu_collator = { version = "=2.4.0", features = ["serde"] }
+icu_locale = "=2.4.0"
+icu_provider = "=2.4.0"
+icu_provider_blob = { version = "=2.4.0", features = ["alloc"] }
+indexmap = "2"
+log = "0.4"
+ort = { version = "=2.0.0-rc.9", default-features = false, features = ["load-dynamic"] }
+ort-sys = { version = "=2.0.0-rc.9", default-features = false }
+percent-encoding = "2"
+regex = "=1.13.2"
+reqwest = { version = "=0.13.5", default-features = false, features = ["brotli", "deflate", "gzip", "rustls", "stream", "zstd"] }
+rig-agent = { version = "=0.47.1", default-features = false }
+rig-core = { version = "=0.47.1", default-features = false, features = ["reqwest"] }
+rig-reqwest = "=0.47.1"
+rkyv = "0.8"
+rustix = { version = "1", features = ["fs", "process"] }
+ring = "0.17"
+ryu-js = "=1.0.4"
+scarlett-core = { path = "../scarlett-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order", "raw_value"] }
+sha1 = "0.10"
+sha2 = "=0.10.9"
+sha2-modern = { version = "0.11", package = "sha2" }
+sqlx = { version = "0.8", default-features = false, features = ["chrono", "derive", "json", "macros", "postgres", "runtime-tokio", "runtime-tokio-rustls"] }
+tempfile = "3"
+thiserror = "2"
+tokenizers = { version = "=0.21.4", default-features = false, features = ["onig"] }
+tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tracing = { version = "0.1", features = ["attributes"] }
+unicode-normalization = "0.1.26"
+url = "2.5.9"
+uuid = { version = "1", features = ["v4"] }
+xxhash-rust = { version = "0.8.21", features = ["xxh32", "xxh64"] }
+
+[dev-dependencies]
+assert_cmd = "2"
+bytes = "1"
+futures-executor = "0.3"
+proptest = "1"
+scarlett-types = { path = "../scarlett-types" }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+saphyr = "=0.0.6"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["chrono", "json", "macros", "migrate", "postgres", "runtime-tokio"] }
+strum = "0.28"
+tempfile = "3"
+tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
+tokio-postgres = "0.7"
+tower = { version = "0.5", features = ["util"] }
+url = "2"
+
+[build-dependencies]
+saphyr = "=0.0.6"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+
+[lints]
+workspace = true
