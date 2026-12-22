@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 
 use crate::{api, feed};
 
+const INTERRUPTED: &str = "A previous tool approval is no longer available. If the turn did not finish, send your message again.";
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Request {
@@ -70,6 +72,7 @@ pub(super) fn ToolApprovals(
     on_failure: EventHandler<Option<TurnFailure>>,
 ) -> Element {
     let url = super::session_url(&session_id);
+    let approval_key = format!("{url}/{thread_id}/pending-approval");
     let mut pending = use_signal(|| None::<Request>);
     let mut submitting = use_signal(|| false);
     let mut submitted = use_signal(|| None::<(String, bool)>);
@@ -77,8 +80,13 @@ pub(super) fn ToolApprovals(
 
     feed::use_events(&format!("{url}/stream"), |events| {
         let mut opened = false;
+        let key_on_open = approval_key.clone();
+        let key_on_message = approval_key.clone();
         events.listen("open", move |_| {
             pending.set(None);
+            if remembered_approval(&key_on_open).is_some() {
+                failure.set(Some(INTERRUPTED.into()));
+            }
             if opened {
                 on_binding.call(());
             }
@@ -90,16 +98,25 @@ pub(super) fn ToolApprovals(
                 on_binding.call(());
             }
             Some(Frame::ToolApprovalRequired(request)) if request.thread_id == thread_id => {
+                remember_approval(&key_on_message, Some(&request.tool_call_id));
                 submitted.set(None);
                 pending.set(Some(request));
                 failure.set(None);
             }
             Some(Frame::ToolEnd { id }) => {
+                if remembered_approval(&key_on_message).as_deref() == Some(&id) {
+                    remember_approval(&key_on_message, None);
+                    failure.set(None);
+                }
                 clear_matching(pending, &id);
             }
             Some(Frame::AgentStart {
                 thread_id: event_thread,
-            }) if event_thread.as_deref().is_none_or(|id| id == thread_id) => on_failure.call(None),
+            }) if event_thread.as_deref().is_none_or(|id| id == thread_id) => {
+                remember_approval(&key_on_message, None);
+                failure.set(None);
+                on_failure.call(None);
+            }
             Some(Frame::TranscriptCommitted {
                 thread_id: event_thread,
                 persisted_error_message_id,
@@ -114,6 +131,7 @@ pub(super) fn ToolApprovals(
                 reason,
                 persisted_error_message_id,
             }) if event_thread.as_deref().is_none_or(|id| id == thread_id) => {
+                remember_approval(&key_on_message, None);
                 pending.set(None);
                 on_failure.call((reason.as_deref() == Some("error")).then(|| {
                     persisted_error_message_id.map_or(TurnFailure::Unsaved, TurnFailure::Saved)
@@ -123,6 +141,7 @@ pub(super) fn ToolApprovals(
             Some(Frame::Error {
                 thread_id: event_thread,
             }) if event_thread.as_deref().is_none_or(|id| id == thread_id) => {
+                remember_approval(&key_on_message, None);
                 pending.set(None);
                 on_end.call(());
             }
@@ -138,6 +157,7 @@ pub(super) fn ToolApprovals(
         failure.set(None);
         submitted.set(None);
         let path = format!("{url}/tool-approval");
+        let approval_key = approval_key.clone();
         spawn(async move {
             let input = json!({"toolCallId": id, "approved": approved});
             match api::post::<Answer>(&path, &input).await {
@@ -147,14 +167,16 @@ pub(super) fn ToolApprovals(
                         .as_ref()
                         .is_some_and(|call| call.tool_call_id != id);
                     if !newer_pending {
+                        remember_approval(&approval_key, None);
                         clear_matching(pending, &id);
                         submitted.set(Some((id, approved)));
                     }
                 }
                 Ok(response) if matches_id(pending, &id) => {
+                    remember_approval(&approval_key, None);
                     clear_matching(pending, &id);
                     failure.set(Some(match response.reason.as_deref() {
-                        Some("not_pending") => "This request is no longer pending.".into(),
+                        Some("not_pending") => INTERRUPTED.into(),
                         _ => "The decision was not accepted. Refresh the session to check its status.".into(),
                     }));
                 }
@@ -204,6 +226,22 @@ pub(super) fn ToolApprovals(
             }
         }
     }
+}
+
+fn approval_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.session_storage().ok().flatten()
+}
+
+fn remembered_approval(key: &str) -> Option<String> {
+    approval_storage()?.get_item(key).ok().flatten()
+}
+
+fn remember_approval(key: &str, id: Option<&str>) {
+    let Some(storage) = approval_storage() else { return };
+    let _ = match id {
+        Some(id) => storage.set_item(key, id),
+        None => storage.remove_item(key),
+    };
 }
 
 fn matches_id(pending: Signal<Option<Request>>, id: &str) -> bool {
