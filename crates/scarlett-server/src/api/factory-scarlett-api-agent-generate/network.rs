@@ -857,7 +857,7 @@ impl Network {
             endpoint_override: self.parts.extensions.get().cloned().map(Extension),
             headers: self.parts.headers.clone(),
             agent_id: format!("{}:routing", self.agent_id),
-            agent: json!({"name":self.root["name"],"instructions":self.root["instructions"]}),
+            agent: json!({"name":self.root["name"],"instructions":"Return a single network routing decision JSON object with no surrounding text."}),
             stored_model: Some(self.model.clone()),
             tool_policy: ToolPolicy::Disabled,
             input,
@@ -1184,6 +1184,11 @@ fn routing_prompt(
 }
 
 fn parse_decision(text: &str) -> Option<Value> {
+    let text = text.trim();
+    let text = text
+        .strip_prefix("```json")
+        .and_then(|text| text.strip_suffix("```"))
+        .unwrap_or(text);
     let decision: Value = serde_json::from_str(text.trim()).ok()?;
     let object = decision.as_object()?;
     ["primitiveId", "primitiveType", "prompt", "selectionReason"]

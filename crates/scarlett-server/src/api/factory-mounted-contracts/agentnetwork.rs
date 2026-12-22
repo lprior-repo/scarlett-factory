@@ -66,7 +66,7 @@ async fn code_agent_network_uses_builtin_memory_and_runs() -> TestResult {
         .route("/v1/responses", axum::routing::post(route_network_provider))
         .with_state(NetworkProviderState {
             captured,
-            output_text: r#"{"primitiveId":"none","primitiveType":"none","prompt":"","selectionReason":"Complete"}"#,
+            output_text: "```json\n{\"primitiveId\":\"none\",\"primitiveType\":\"none\",\"prompt\":\"\",\"selectionReason\":\"Complete\"}\n```",
         });
     let server = tokio::spawn(async move {
         let _ = axum::serve(listener, provider).await;
