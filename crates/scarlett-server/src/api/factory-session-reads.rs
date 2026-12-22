@@ -1,0 +1,350 @@
+use chrono::{
+    DateTime, Duration, Local, LocalResult, NaiveDateTime, Offset, SecondsFormat, TimeZone, Utc,
+};
+use serde_json::{Value, json};
+use sqlx::{PgConnection, PgPool};
+
+use super::factory_projects::is_uuid;
+
+const LOCAL: &str = "local";
+
+pub(super) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+
+#[derive(sqlx::FromRow)]
+struct Session {
+    org_id: String,
+    user_id: String,
+    visibility: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+pub(super) struct Thread {
+    pub(super) resource_id: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+pub(super) struct MessageRow {
+    pub(super) id: String,
+    pub(super) content: String,
+    pub(super) role: String,
+    pub(super) kind: Option<String>,
+    pub(super) created_at_z: Option<DateTime<Utc>>,
+    pub(super) created_at: Option<NaiveDateTime>,
+    pub(super) thread_id: String,
+    pub(super) resource_id: String,
+    pub(super) total: i64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum PerPage {
+    Count(u64),
+    All,
+}
+
+pub(super) struct Query {
+    pub(super) page: u64,
+    pub(super) per_page: PerPage,
+}
+
+const SESSION_SQL: &str = "SELECT s.org_id, s.user_id, s.visibility \
+    FROM source_control_sessions s \
+    JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid \
+    JOIN factory_project_source_control_connections c ON c.id = pr.connection_id::uuid \
+    WHERE s.session_id = $1 AND c.integration_id = ANY($2)";
+
+const SESSION_CREATE_SQL: &str = "SELECT s.org_id, s.user_id, s.visibility \
+    FROM source_control_sessions s \
+    JOIN factory_project_repositories pr ON pr.id = s.project_repository_id::uuid \
+    JOIN factory_project_source_control_connections c ON c.id = pr.connection_id::uuid \
+    WHERE s.session_id = $1 AND c.integration_id = ANY($2) FOR KEY SHARE OF s";
+
+const THREAD_SQL: &str = "SELECT \"resourceId\" AS resource_id FROM scarlett_threads WHERE id = $1";
+
+const PROJECT_SQL: &str =
+    "SELECT EXISTS (SELECT 1 FROM factory_projects WHERE id = $2::uuid AND org_id = $1)";
+
+const PROJECT_CREATE_SQL: &str =
+    "SELECT id::text FROM factory_projects WHERE id = $1::uuid AND org_id = $2 FOR KEY SHARE";
+
+pub(super) async fn thread_row(pool: &PgPool, id: &str) -> Result<Option<Thread>, sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    thread_row_on(&mut connection, id).await
+}
+
+async fn thread_row_on(
+    connection: &mut PgConnection,
+    id: &str,
+) -> Result<Option<Thread>, sqlx::Error> {
+    sqlx::query_as::<_, Thread>(THREAD_SQL)
+        .bind(id)
+        .fetch_optional(&mut *connection)
+        .await
+}
+
+const OWN_THREAD_SQL: &str = r#"SELECT id FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2"#;
+
+const LATEST_THREAD_SQL: &str = r#"SELECT id FROM scarlett_threads WHERE "resourceId" = $1
+    AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
+    ORDER BY "updatedAt" DESC, id DESC LIMIT 1"#;
+
+pub(super) async fn bound_thread(
+    pool: &PgPool,
+    session_id: &str,
+    resource: &str,
+    live_thread: Option<String>,
+) -> Result<Option<String>, sqlx::Error> {
+    if let Some(thread) = live_thread {
+        return Ok(Some(thread));
+    }
+    if let Some(thread) = own_thread(pool, session_id, resource).await? {
+        return Ok(Some(thread));
+    }
+    let latest = sqlx::query_scalar::<_, Option<String>>(LATEST_THREAD_SQL)
+        .bind(resource)
+        .fetch_optional(pool)
+        .await?
+        .flatten();
+    Ok(latest)
+}
+
+pub(super) async fn own_thread(
+    pool: &PgPool,
+    id: &str,
+    resource: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(OWN_THREAD_SQL)
+        .bind(id)
+        .bind(resource)
+        .fetch_optional(pool)
+        .await
+}
+
+async fn session_row_on(
+    connection: &mut PgConnection,
+    session_id: &str,
+    integrations: &[&str],
+) -> Result<Option<Session>, sqlx::Error> {
+    sqlx::query_as::<_, Session>(SESSION_SQL)
+        .bind(session_id)
+        .bind(integrations)
+        .fetch_optional(&mut *connection)
+        .await
+}
+
+pub(super) async fn guarded_session_resource_with_live(
+    pool: &PgPool,
+    session_id: &str,
+    integrations: &[&str],
+    live_resource: Option<&str>,
+) -> Result<Option<String>, sqlx::Error> {
+    guarded_session_resource_with_policy(pool, session_id, integrations, live_resource, false).await
+}
+
+pub(super) async fn guarded_session_resource_with_live_strict(
+    pool: &PgPool,
+    session_id: &str,
+    integrations: &[&str],
+    live_resource: Option<&str>,
+) -> Result<Option<String>, sqlx::Error> {
+    guarded_session_resource_with_policy(pool, session_id, integrations, live_resource, true).await
+}
+
+async fn guarded_session_resource_with_policy(
+    pool: &PgPool,
+    session_id: &str,
+    integrations: &[&str],
+    live_resource: Option<&str>,
+    require_existing_session: bool,
+) -> Result<Option<String>, sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    let session = session_row_on(&mut connection, session_id, integrations).await?;
+    if session.as_ref().is_some_and(|session| !can_view(session)) {
+        return Ok(None);
+    }
+    let (thread, resource) = match live_resource {
+        Some(resource) => (None, resource.to_owned()),
+        None => {
+            let thread = thread_row_on(&mut connection, session_id).await?;
+            let resource = thread
+                .as_ref()
+                .and_then(|thread| thread.resource_id.clone())
+                .unwrap_or_else(|| session_id.to_owned());
+            (thread, resource)
+        }
+    };
+    if require_existing_session
+        && session.is_none()
+        && live_resource.is_none()
+        && thread.is_none()
+    {
+        return Ok(None);
+    }
+    if !resource.is_empty()
+        && resource != session_id
+        && !reaches_resource_on(&mut connection, &resource, integrations).await?
+    {
+        return Ok(None);
+    }
+    Ok(Some(resource))
+}
+
+fn can_view(session: &Session) -> bool {
+    session.org_id == LOCAL
+        && (session.visibility.as_deref() != Some("private") || session.user_id == LOCAL)
+}
+
+pub(super) async fn reaches_resource(
+    pool: &PgPool,
+    resource: &str,
+    integrations: &[&str],
+) -> Result<bool, sqlx::Error> {
+    if resource == LOCAL {
+        return Ok(true);
+    }
+    let mut connection = pool.acquire().await?;
+    reaches_resource_on(&mut connection, resource, integrations).await
+}
+
+pub(super) async fn reaches_resource_for_create_on(
+    connection: &mut PgConnection,
+    resource: &str,
+    integrations: &[&str],
+) -> Result<bool, sqlx::Error> {
+    if resource == LOCAL {
+        return Ok(true);
+    }
+    if is_uuid(resource) {
+        if sqlx::query_scalar::<_, String>(PROJECT_CREATE_SQL)
+            .bind(resource)
+            .bind(LOCAL)
+            .fetch_optional(&mut *connection)
+            .await?
+            .is_some()
+        {
+            return Ok(true);
+        }
+        let session = sqlx::query_as::<_, Session>(SESSION_CREATE_SQL)
+            .bind(resource)
+            .bind(integrations)
+            .fetch_optional(&mut *connection)
+            .await?;
+        if let Some(session) = session {
+            return Ok(can_view(&session));
+        }
+    }
+    reaches_resource_on(connection, resource, integrations).await
+}
+
+pub(super) async fn reaches_resource_on(
+    connection: &mut PgConnection,
+    resource: &str,
+    _integrations: &[&str],
+) -> Result<bool, sqlx::Error> {
+    if resource == LOCAL {
+        return Ok(true);
+    }
+    if !is_uuid(resource) {
+        return Ok(false);
+    }
+    sqlx::query_scalar::<_, bool>(PROJECT_SQL)
+        .bind(LOCAL)
+        .bind(resource)
+        .fetch_one(&mut *connection)
+        .await
+}
+
+pub(super) fn canonical_content(raw: &str) -> Option<Value> {
+    let Value::Object(map) = serde_json::from_str::<Value>(raw).ok()? else {
+        return None;
+    };
+    if map.get("format").and_then(Value::as_u64) != Some(2) {
+        return None;
+    }
+    let Some(Value::Array(parts)) = map.get("parts") else {
+        return None;
+    };
+    if !parts
+        .iter()
+        .all(|part| part.get("type").and_then(Value::as_str).is_some())
+    {
+        return None;
+    }
+    Some(Value::Object(map))
+}
+
+pub(super) fn message_json_typed(
+    row: &MessageRow,
+    created: DateTime<Utc>,
+    content: Value,
+    typed: bool,
+) -> Value {
+    let mut message = json!({
+        "id": row.id,
+        "role": row.role,
+        "content": content,
+        "createdAt": created.to_rfc3339_opts(SecondsFormat::Millis, true),
+        "threadId": row.thread_id,
+        "resourceId": row.resource_id,
+    });
+    if let Some(kind) = row
+        .kind
+        .as_deref()
+        .filter(|kind| typed && !kind.is_empty() && *kind != "v2")
+    {
+        message["type"] = json!(kind);
+    }
+    message
+}
+
+pub(super) fn transcript_content(raw: &str) -> Option<(Value, bool)> {
+    match serde_json::from_str::<Value>(raw) {
+        Ok(Value::Object(map)) => match map.get("format").and_then(Value::as_u64) {
+            Some(2) => canonical_content(raw).map(|content| (content, true)),
+            Some(1) => Some((json!({"format": 2, "parts": []}), false)),
+            _ => None,
+        },
+        Ok(Value::String(text)) => Some((plain_text_content(&text), false)),
+        Err(_) => Some((plain_text_content(raw), false)),
+        Ok(_) => None,
+    }
+}
+
+fn plain_text_content(text: &str) -> Value {
+    json!({
+        "format": 2,
+        "parts": [{"type": "text", "text": text}],
+        "content": text,
+    })
+}
+
+pub(super) fn message_time(row: &MessageRow) -> Option<DateTime<Utc>> {
+    row.created_at_z
+        .or_else(|| row.created_at.map(local_naive_to_utc))
+}
+
+fn local_naive_to_utc(naive: NaiveDateTime) -> DateTime<Utc> {
+    match Local.from_local_datetime(&naive) {
+        LocalResult::Single(at) => at.with_timezone(&Utc),
+        LocalResult::Ambiguous(first, _) => first.with_timezone(&Utc),
+        LocalResult::None => {
+            let offset = Local
+                .offset_from_local_datetime(&(naive - Duration::days(1)))
+                .earliest()
+                .map_or(0, |offset| offset.fix().local_minus_utc());
+            DateTime::from_naive_utc_and_offset(naive - Duration::seconds(i64::from(offset)), Utc)
+        }
+    }
+}
+
+pub(super) fn page_json(messages: Vec<Value>, total: u64, query: &Query, has_more: bool) -> Value {
+    json!({
+        "messages": messages,
+        "total": total,
+        "page": query.page,
+        "perPage": match query.per_page {
+            PerPage::Count(count) => json!(count),
+            PerPage::All => json!(false),
+        },
+        "hasMore": has_more,
+    })
+}
