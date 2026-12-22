@@ -330,6 +330,122 @@ async fn rewrites_only_rows_with_old_values_and_keeps_newer_ones() -> TestResult
 }
 
 #[tokio::test]
+async fn renames_reserved_context_keys_only_where_the_server_wrote_them() -> TestResult {
+    use serde_json::{Value, json};
+    // Each value names old and new keys in text that belongs to the user.
+    let result = json!({"text":"grep found mastra__resourceId in old.ts, not scarlett__threadId",
+        "mastra__resourceId":["mastra__user",{"requestContextPath":"mastra__resourceId"}],
+        "step":"processor:mastracode-account-start-notice","requestContext":{"mastra__user":1}});
+    let context = |prefix: &str| {
+        json!({format!("{prefix}__resourceId"):"local", format!("{prefix}__messageAuthor"):{"id":"local"},
+            "mine":{"mastra__resourceId":"x","list":["mastra__user",{"mastra__user":1}]},
+            "text":"mastra__resourceId", "mastra__unknown":true})
+    };
+    let graph = |prefix: &str| {
+        let map = json!({
+            "text":{"template":format!("${{requestContext.{prefix}__resourceId}} and ${{requestContext.{prefix}__resourceIds}} said mastra__resourceId, ${{inputData.mastra__user}}")},
+            "path":{"requestContextPath":format!("{prefix}__user.id")},
+            "literal":{"value":{"requestContextPath":"mastra__resourceId","n":1}},
+            "input":{"path":"mastra__resourceId","initData":true}
+        }).to_string();
+        // Only an exact reserved name is one of the server's.
+        let map = map.replace("scarlett__resourceIds", "mastra__resourceIds");
+        json!([
+            {"type":"conditional","id":"mastra__user","predicates":[{"op":"and","args":[
+                {"op":"exists","path":format!("requestContext.{prefix}__threadId")},
+                {"op":"not","arg":{"op":"eq","left":{"path":format!("requestContext.{prefix}__user.id")},
+                    "right":{"literal":"requestContext.mastra__user.id"}}},
+                {"op":"in","value":{"path":"inputData.mastra__user"},"set":["requestContext.mastra__user"]}]}],
+             "steps":[{"type":"mapping","id":"map","mapConfig":map}]},
+            {"type":"loop","id":"loop","loopType":"dountil",
+             "predicate":{"op":"truthy","value":{"path":format!("requestContext.{prefix}__isStudio")}},
+             "step":{"type":"parallel","id":"both","steps":[{"type":"mapping","id":"map2","mapConfig":map}]}}
+        ])
+    };
+    let path = |prefix: &str| {
+        json!(["processor:task-state", format!("processor:{prefix}code-account-start-notice")])
+    };
+    let processors = |prefix: &str| {
+        json!([{"type":"step","step":{"id":format!("processor:{prefix}code-account-start-notice"),
+            "component":"PROCESSOR","canSuspend":false}}])
+    };
+    let rows = |prefix: &str| {
+        json!({
+            "run":{"requestContext":context(prefix),"serializedStepGraph":graph(prefix),
+                   "result":result,"error":result},
+            "processed":{"requestContext":{},"serializedStepGraph":processors(prefix),
+                   "stepExecutionPath":path(prefix),"result":result},
+            "snapshot":{"requestContext":context(prefix),"serializedStepGraph":processors(prefix),
+                   "stepExecutionPath":path(prefix),"context":{"input":result,
+                       format!("processor:{prefix}code-account-start-notice"):{"output":result}}},
+            "graph":graph(prefix),
+            "schedule":[{"cron":"0 * * * *","inputData":result,"requestContext":context(prefix)}],
+            "target":{"type":"workflow","workflowId":"w","inputData":result,"requestContext":context(prefix)},
+            "item":context(prefix),
+            // Per key: a new one that is already there wins, and its old twin stays.
+            "both":{"mastra__resourceId":"old","scarlett__resourceId":"new",
+                    format!("{prefix}__threadId"):"t"},
+            "text":{"note":"mastra__resourceId"}
+        })
+    };
+    const READ: &str = r#"SELECT jsonb_build_object(
+        'run', (SELECT header FROM {p}workflow_runs WHERE run_id = 'run'),
+        'processed', (SELECT header FROM {p}workflow_runs WHERE run_id = 'done'),
+        'snapshot', (SELECT snapshot FROM {p}workflow_snapshot),
+        'graph', (SELECT graph FROM {p}workflow_definitions),
+        'schedule', (SELECT schedule FROM {p}workflow_definitions),
+        'target', (SELECT target FROM {p}schedules),
+        'item', (SELECT "requestContext" FROM {p}dataset_items WHERE id = 'item'),
+        'both', (SELECT "requestContext" FROM {p}dataset_items WHERE id = 'both'),
+        'text', (SELECT "requestContext" FROM {p}dataset_items WHERE id = 'text'))"#;
+
+    let mut server = Server::start().await?;
+    let mut db = server.database("context").await?;
+    run(&mut db, OLD_SCHEMA).await?;
+    let old = rows("mastra");
+    for sql in [
+        r#"INSERT INTO mastra_workflow_runs (workflow_name, run_id, status, header, "lastSeq", "startStateSeq",
+               "stateShared", "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
+           SELECT name, id, 'success', header, 0, 0, false, 0, 0, 0, 't', now(), now()
+           FROM (VALUES ('mine', 'run', $1::jsonb->'run'),
+                        ('code-agent-input-processor', 'done', $1::jsonb->'processed')) v(name, id, header)"#,
+        r#"INSERT INTO mastra_workflow_snapshot (workflow_name, run_id, snapshot, "createdAt", "updatedAt")
+           VALUES ('code-agent-input-processor', 'done', $1::jsonb->'snapshot', now(), now())"#,
+        r#"INSERT INTO mastra_workflow_definitions
+               (id, "inputSchema", "outputSchema", graph, schedule, status, source, "createdAt", "updatedAt")
+           VALUES ('w', '{}', '{}', $1::jsonb->'graph', $1::jsonb->'schedule', 'active', 'stored', now(), now())"#,
+        "INSERT INTO mastra_schedules (id, target, cron, status, next_fire_at, created_at, updated_at)
+         VALUES ('s', $1::jsonb->'target', '0 * * * *', 'active', 1, 1, 1)",
+        r#"INSERT INTO mastra_dataset_items
+               (id, "datasetId", "datasetVersion", "isDeleted", input, "requestContext", "createdAt", "updatedAt")
+           SELECT id, 'd', 1, false, $1::jsonb->'target', $1::jsonb->id, now(), now()
+           FROM unnest(ARRAY['item', 'both', 'text']) AS id"#,
+    ] {
+        sqlx::query(sql).bind(&old).execute(&mut db).await?;
+    }
+    let stored: Value = sqlx::query_scalar(&READ.replace("{p}", "mastra_"))
+        .fetch_one(&mut db)
+        .await?;
+    assert_eq!(stored, old);
+
+    ensure_public_schema(&mut db).await?;
+    let upgraded: Value = sqlx::query_scalar(&READ.replace("{p}", "scarlett_"))
+        .fetch_one(&mut db)
+        .await?;
+    let wanted = rows("scarlett");
+    for (name, value) in wanted.as_object().ok_or("rows")? {
+        assert_eq!(&upgraded[name], value, "{name}");
+    }
+    let input: Value = sqlx::query_scalar("SELECT input FROM scarlett_dataset_items WHERE id = 'item'")
+        .fetch_one(&mut db)
+        .await?;
+    assert_eq!(input, old["target"]);
+    db.close().await?;
+    server.db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn refuses_when_old_and_new_tables_both_hold_rows() -> TestResult {
     let mut server = Server::start().await?;
     let mut db = server.database("two_copies").await?;
