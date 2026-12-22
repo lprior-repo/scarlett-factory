@@ -349,12 +349,8 @@ mod tests {
                 serde_json::from_str(input).expect("valid provider fixture");
             let expected: Value = serde_json::from_str(receipt).expect("valid installed receipt");
             let actual = project(&input).expect("catalog collation is available");
-            assert_eq!(
-                serde_json::to_string(&actual).expect("provider descriptors serialize"),
-                expected["providers"].to_string(),
-                "{}",
-                expected["name"]
-            );
+            let actual = serde_json::to_value(&actual).expect("provider descriptors serialize");
+            assert_eq!(actual, expected["providers"], "{}", expected["name"]);
         }
     }
 }

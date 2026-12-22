@@ -202,6 +202,8 @@ async fn mounted_project_model_pack_head_update_is_persisted_and_project_scoped(
 
 #[tokio::test]
 async fn mounted_model_catalog_and_status_routes_expose_local_data() -> TestResult {
+    const SYNTHETIC_ORG_KEY: &str = "synthetic embedded org key";
+
     let fx = fixture().await?;
     let router = catalog_router(&fx);
 
@@ -236,18 +238,49 @@ async fn mounted_model_catalog_and_status_routes_expose_local_data() -> TestResu
     assert_eq!(synthetic["provider"], "offline-fixture");
     assert_eq!(synthetic["modelName"], "synthetic-model");
 
-    let (status, providers) = send(&router, Method::GET, "/web/config/providers", None).await?;
-    assert_eq!(status, StatusCode::OK, "{providers}");
-    let descriptors = providers["providers"]
+    let (status, providers_without_key) =
+        send(&router, Method::GET, "/web/config/providers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{providers_without_key}");
+    let descriptors = providers_without_key["providers"]
         .as_array()
         .ok_or("provider catalog omitted providers")?;
-    let offline = descriptors
+    let offline_without_key = descriptors
         .iter()
         .find(|provider| provider["provider"] == "offline-fixture")
-        .ok_or("provider catalog omitted synthetic local provider")?;
-    assert_eq!(offline["custom"], true);
-    assert_eq!(offline["source"], "stored-org");
-    assert_eq!(offline["orgKey"], true);
+        .ok_or("provider catalog omitted synthetic local provider without a key")?;
+    assert_eq!(offline_without_key["custom"], true);
+    assert_eq!(offline_without_key["source"], "none");
+    assert!(offline_without_key.get("orgKey").is_none());
+    assert!(offline_without_key.get("orgCredential").is_none());
+
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
+    let org_key = storage.sandbox_env_key.encrypt(&SYNTHETIC_ORG_KEY)?;
+    sqlx::query(
+        "UPDATE custom_providers SET api_key = $1, updated_at = now() \
+         WHERE org_id = 'local' AND provider_id = 'offline-fixture'",
+    )
+    .bind(&org_key)
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, providers_with_key) =
+        send(&router, Method::GET, "/web/config/providers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{providers_with_key}");
+    let descriptors = providers_with_key["providers"]
+        .as_array()
+        .ok_or("provider catalog omitted providers")?;
+    let offline_with_key = descriptors
+        .iter()
+        .find(|provider| provider["provider"] == "offline-fixture")
+        .ok_or("provider catalog omitted synthetic local provider with stored key")?;
+    assert_eq!(offline_with_key["custom"], true);
+    assert_eq!(offline_with_key["source"], "stored-org");
+    assert_eq!(offline_with_key["orgKey"], true);
+    assert_eq!(offline_with_key["orgCredential"], "api_key");
+    let providers_with_key_json = providers_with_key.to_string();
+    assert!(!providers_with_key_json.contains(SYNTHETIC_ORG_KEY));
+    assert!(!providers_with_key_json.contains(&org_key));
     Ok(())
 }
 

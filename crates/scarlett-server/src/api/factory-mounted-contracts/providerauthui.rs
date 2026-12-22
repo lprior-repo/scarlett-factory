@@ -437,23 +437,18 @@ async fn removed_scarlett_gateway_routes_are_not_found() -> TestResult<()> {
     let fx = fixture().await?;
     let router = catalog_router(&fx);
 
-    let (status, _) = send(
-        &router,
-        Method::POST,
-        "/web/config/providers/scarlett/connect",
-        Some(json!({})),
-    )
-    .await?;
+    let (status, headers, body) =
+        raw(&router, Method::POST, "/web/config/providers/scarlett/connect", Some(json!({})))
+            .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "connect");
+    assert_eq!(headers[header::CONTENT_TYPE], "text/plain; charset=UTF-8");
+    assert_eq!(body, "404 Not Found");
 
-    let (status, _) = send(
-        &router,
-        Method::GET,
-        "/web/config/providers/scarlett/credits",
-        None,
-    )
-    .await?;
+    let (status, headers, body) =
+        raw(&router, Method::GET, "/web/config/providers/scarlett/credits", None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "credits");
+    assert_eq!(headers[header::CONTENT_TYPE], "text/plain; charset=UTF-8");
+    assert_eq!(body, "404 Not Found");
     Ok(())
 }
 
