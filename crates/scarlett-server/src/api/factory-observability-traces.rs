@@ -305,7 +305,7 @@ async fn list(
             r#"WITH filtered AS (
         SELECT s.* FROM scarlett_ai_spans s
         WHERE {predicate} AND {SCOPE} AND to_jsonb(s) @> $1
-        AND ($2::text IS NULL OR CASE WHEN error IS NOT NULL THEN 'error' WHEN "endedAt" IS NULL THEN 'running' ELSE 'success' END = $2)
+        AND ($2::text IS NULL OR CASE WHEN error IS NOT NULL AND error <> 'null'::jsonb THEN 'error' WHEN "endedAt" IS NULL THEN 'running' ELSE 'success' END = $2)
         AND ($5::tstzrange IS NULL OR $5 @> ("startedAt" AT TIME ZONE 'UTC'))
         AND ($6::tstzrange IS NULL OR $6 @> ("endedAt" AT TIME ZONE 'UTC'))
     ), page AS (
@@ -334,7 +334,7 @@ async fn list(
     ), filtered AS (
         SELECT s.* FROM canon s
         WHERE {SCOPE} AND to_jsonb(s) @> $1
-        AND ($2::text IS NULL OR CASE WHEN error IS NOT NULL THEN 'error' WHEN "endedAt" IS NULL THEN 'running' ELSE 'success' END = $2)
+        AND ($2::text IS NULL OR CASE WHEN error IS NOT NULL AND error <> 'null'::jsonb THEN 'error' WHEN "endedAt" IS NULL THEN 'running' ELSE 'success' END = $2)
         AND ($5::tstzrange IS NULL OR $5 @> ("startedAt" AT TIME ZONE 'UTC'))
         AND ($6::tstzrange IS NULL OR $6 @> ("endedAt" AT TIME ZONE 'UTC'))
     ), page AS (
