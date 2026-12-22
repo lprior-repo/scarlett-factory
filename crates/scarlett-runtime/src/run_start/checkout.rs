@@ -16,6 +16,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 use tempfile::TempDir;
 
+pub mod candidate;
 pub mod exchange;
 mod publication;
 mod source_overlay;
@@ -258,7 +259,8 @@ impl Checkout {
         git.index = Some(scratch.path().join("index"));
         git.local(&["read-tree", base])?;
         git.local(&["apply", "--cached", "--whitespace=error", "--", input])?;
-        validate_staged_edits(&git.local(&["diff", "--cached", "--raw", "-z", base, "--"])?)?;
+        candidate::ProtectedInputs::read(&self.roots.worktree, &git.local(&["ls-files", "-z"])?)?
+            .check(&git.local(&["diff", "--cached", "--raw", "-z", base, "--"])?)?;
         let tree = git.local(&["write-tree"])?;
         let combined;
         let artifact = if self.applied_tree.is_some() {
@@ -1327,9 +1329,9 @@ fn make_git_auth(remote_url: &str, secret: String) -> GitAuth {
     }
 }
 
-fn validate_staged_edits(raw: &str) -> Result<(), String> {
+fn validate_staged_edits(raw: &str) -> Result<Vec<&str>, String> {
     let mut fields = raw.split('\0');
-    let mut changes = 0;
+    let mut changes = Vec::new();
     while let Some(record) = fields.next().filter(|record| !record.is_empty()) {
         let columns: Vec<_> = record.split_whitespace().collect();
         if columns.len() != 5 || !columns[0].starts_with(':') {
@@ -1337,19 +1339,18 @@ fn validate_staged_edits(raw: &str) -> Result<(), String> {
         }
         let old_mode = columns[0].trim_start_matches(':');
         let new_mode = columns[1];
-        if columns[4] != "M"
-            || old_mode != new_mode
-            || !matches!(old_mode, "100644" | "100755")
-            || fields.next().is_none_or(str::is_empty)
-        {
+        let path = fields.next().filter(|path| !path.is_empty());
+        let Some(path) = path.filter(|_| {
+            columns[4] == "M" && old_mode == new_mode && matches!(old_mode, "100644" | "100755")
+        }) else {
             return Err("patch may modify tracked regular files only".to_owned());
-        }
-        changes += 1;
+        };
+        changes.push(path);
     }
-    if changes == 0 {
+    if changes.is_empty() {
         return Err("patch did not modify tracked files".to_owned());
     }
-    Ok(())
+    Ok(changes)
 }
 
 pub(super) fn paths_overlap(a: &Path, b: &Path) -> bool {

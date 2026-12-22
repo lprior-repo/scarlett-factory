@@ -13,12 +13,13 @@ use ring::{
     rand::SystemRandom,
     signature::{Ed25519KeyPair, KeyPair},
 };
-use scarlett_core::verification::passed_tests;
+use scarlett_core::verification::complete_harness_runs;
 use scarlett_runtime::artifacts::{
     ArtifactStore, MAX_ARTIFACT_BYTES, VerificationCache, VerificationInputs,
     access::AuthorizedAccess,
     rejection::{RejectionCode, RejectionHistory, VerificationRejection},
 };
+use scarlett_runtime::run_start::checkout::candidate::ProtectedInputs;
 use scarlett_runtime::sandbox::{
     AllowedRoots, DEFAULT_STAGING_LIMIT_BYTES, JobRequest, JobSpec, JobStatus, Toolchain,
     supervisor,
@@ -33,13 +34,6 @@ type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 const MAX_REQUIRED_TESTS: usize = 32;
 const MAX_REQUIRED_TEST_NAME_BYTES: usize = 128;
 const TRUSTED_POLICY_FILE: &str = ".scarlett-verification-policy.json";
-const PROTECTED_PATHS: [&str; 4] = [
-    ":(glob)**/tests/**",
-    ":(glob)**/Cargo.toml",
-    ":(glob)**/Cargo.lock",
-    ":(glob)**/.scarlett-verification-policy.json",
-];
-
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct TrustedPolicy {
@@ -223,34 +217,24 @@ impl Verification {
         Ok(())
     }
 
-    /// Keeps tests, Cargo manifests/locks, and verification policy byte-identical
-    /// to the trusted base before any candidate test process is started.
-    fn policy_review(&self) -> Result<(), RejectionCode> {
-        let mut command = Command::new("/usr/bin/git");
-        command
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .current_dir(&self.checkout)
-            .args(["-c", "core.hooksPath=/dev/null", "diff", "--quiet"])
-            .args([
+    /// Checks the applied candidate against the edit rules shared with the
+    /// server before any candidate code is built or run.
+    fn policy_review(&self, protected: &ProtectedInputs) -> Result<(), RejectionCode> {
+        let changes = self
+            .git(&[
+                "diff",
+                "--raw",
+                "-z",
                 "--no-ext-diff",
                 "--no-renames",
                 &self.base,
                 &self.tree,
                 "--",
             ])
-            .args(PROTECTED_PATHS);
-        let output = command.output().map_err(|_| RejectionCode::ManifestPolicy)?;
-        match output.status.code() {
-            Some(0) => {}
-            Some(1) => {
-                return Err(RejectionCode::ManifestPolicy);
-            }
-            _ => {
-                return Err(RejectionCode::ManifestPolicy);
-            }
+            .map_err(|_| RejectionCode::ManifestPolicy)?;
+        if let Err(error) = protected.check(&changes) {
+            eprintln!("{error}");
+            return Err(RejectionCode::ManifestPolicy);
         }
 
         let names = self
@@ -644,6 +628,7 @@ async fn verify_patch(
     let base = v.base.clone();
     v.git(&["checkout", "--detach", &base])?;
     v.check(&v.git(&["rev-parse", "HEAD^{tree}"])?)?;
+    let protected = ProtectedInputs::read(&v.checkout, &v.git(&["ls-files", "-z"])?)?;
     let patch = temp.join("change.patch");
     let mut file = std::fs::File::create_new(&patch)?;
     file.write_all(&approved)?;
@@ -662,7 +647,7 @@ async fn verify_patch(
         return reject(&v.store, RejectionCode::Tree);
     }
     v.check(&v.tree)?;
-    v.policy_review().map_err(|code| {
+    v.policy_review(&protected).map_err(|code| {
         report_rejection(&v.store, code)
     })?;
     let version = Command::new(&v.rustc).arg("-Vv").output()?;
@@ -733,7 +718,7 @@ async fn verify_patch(
         log_tail(&outcome.stderr);
         return reject(&v.store, RejectionCode::VerificationFailed);
     }
-    let passed = match passed_tests(&outcome.stdout) {
+    let passed = match complete_harness_runs(&outcome.stdout) {
         Some(passed) => passed,
         None => return reject(&v.store, RejectionCode::VerificationFailed),
     };
