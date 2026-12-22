@@ -1,8 +1,8 @@
 # Scarlett Outcome Layer: Roadmap and Library Map
 
-**Revised 2026-12-13.** The first version of this roadmap planned a Rust rewrite from nothing. That was wrong: `main` already holds a Rust port of the Factory under `rust/` (about 65 standalone crates), checked against recorded output from the Node original. This version plans only what the port does not have.
+**Revised 2026-12-13.** The first version of this roadmap planned a Rust rewrite from nothing. The repository already holds a Rust implementation under `rust/` (about 65 standalone crates), checked against recorded behavior from source code at revision f342fd8c07f68339b254d15efa4ce91028efb116. This version plans only what the implementation does not have.
 
-**Spec:** `docs/superpowers/specs/2026-12-13-scarlett-factory-design.md` (exported copy of the design doc; live copy at https://claude.ai/artifact/SLcePhKxSKSNinaK5V4NEN). Its Section 19 ("Scarlett today") and Section 22 (build plan) were rewritten on 2026-12-15 to match the port; where they and this roadmap disagree, this roadmap wins.
+**Spec:** `docs/superpowers/specs/2026-12-13-scarlett-factory-design.md` (exported copy of the design spec, revision 111). Its Section 19 ("Scarlett today") and Section 22 (build plan) were rewritten on 2026-12-15 to match the Rust implementation; where they and this roadmap disagree, this roadmap wins.
 
 ## Decisions already made
 
@@ -10,7 +10,7 @@
 |---|---|
 | Rust only. No TypeScript, JavaScript or Python is added. | Lewis; also `AGENTS.md` |
 | Agents and model calls use `rig-core`. | Lewis; already true in `rust/factory-turn` (`rig-core =0.47.1`) |
-| YAML is parsed with saphyr (`serde-saphyr`). | Lewis; the port already uses `saphyr` and `serde-saphyr` |
+| YAML is parsed with saphyr (`serde-saphyr`). | The Rust implementation already uses `saphyr` and `serde-saphyr` |
 | Scarlett never runs a shell and does not start external programs. | Lewis |
 | Git goes through gix (gitoxide). | Lewis |
 | Cargo goes through library crates, not the `cargo` program. | Lewis |
@@ -22,19 +22,19 @@
 - No code comments.
 - Lints: `unsafe_code = "forbid"`; Clippy denies `unwrap_used`, `expect_used`, `panic`.
 - Gate for a touched crate: `cargo test --locked --manifest-path rust/<crate>/Cargo.toml`, `cargo clippy --locked --all-targets --manifest-path … -- -D warnings`, `cargo fmt --manifest-path … --check`.
-- A port needs a replay against captured original output. The outcome layer is new capability with no Node original, so it has no replay; it is tested by spec clauses and property tests instead.
+- Compatibility work needs replay against captured reference output. The outcome layer is new capability without a reference implementation, so it has no replay; it is tested by spec clauses and property tests instead.
 - Postgres access uses `sqlx` 0.8 with `chrono`. Tests that need a database are `#[ignore]` and run with `-- --include-ignored`.
 
-## What the port already has (do not rebuild)
+## What the Rust implementation already has (do not rebuild)
 
 | Need from the design | What exists | Where |
 |---|---|---|
 | Stations | Board phases, stored per project. The Work board is `intake` (resting), `triage`, `planning`, `execute`, `pr-review` (working), `done`, `canceled` (terminal). | `factory_board_phases`; seed in `rust/factory-boards/src/work_seed.rs` |
 | "Entered station X at time T" | `stage_history` on every card: `{stage, enteredAt, exitedAt, by}` | `factory_board_items.stage_history` (jsonb) |
 | Throughput, lead time, work in progress | Computed for the metrics page | `rust/parity/factory-metrics.rs`, `factory-metrics-storage.rs` |
-| Run start and end | `factory_open_runs`, written at one point in the code. Rows are deleted 24 hours after they close. | `rust/parity/factory-dispatch-runtime.rs` (`Effects::run`), `rust/mastra-pg/src/factory_open_runs.rs` |
-| WIP limits | Dispatcher lanes with caps (interactive, automated, bookkeeping) | `rust/mastra-contracts/src/factory_dispatch_policy.rs`, `rust/factory-dispatcher/src/slots.rs` |
-| Model choice | Per project and per mode pack (build, plan, fast roles) with a pack fallback chain | `rust/mastra-contracts/src/model_selection.rs`, `rust/mastra-settings-core/src/packs.rs` |
+| Run start and end | `factory_open_runs`, written at one point in the code. Rows are deleted 24 hours after they close. | `rust/parity/factory-dispatch-runtime.rs` (`Effects::run`), run start and end storage |
+| WIP limits | Dispatcher lanes with caps (interactive, automated, bookkeeping) | Dispatcher policy and `rust/factory-dispatcher/src/slots.rs` |
+| Model choice | Per project and per mode pack (build, plan, fast roles) with a pack fallback chain | Model-selection contracts and settings packs |
 | Sandbox for Cargo | Bubblewrap, started as a program | `rust/factory-sandbox` |
 | Feeder and merger | Native workers | `rust/velvet-feeder-rs`, `rust/velvet-merge-rs` |
 | Audit trail | `audit_events`, append-only, human moves only | `rust/parity/factory-audit-write.rs` |
@@ -71,11 +71,11 @@ What A1 taught us, for the plans that follow:
 - A card can sit in several stages at once (`stages` is an array, and several writers stamp every starting stage with one timestamp). Load counts a card in every phase where it is still open.
 - The constraint is the phase where started work spends the most time. Time before a card first enters a working phase is left out, or the intake backlog would win almost every time.
 - Flow efficiency stays an upper bound until A2 records run start and end, because queue time inside a working phase cannot be told apart from work.
-- The existing port starts outside programs in 46 places across 25 source files, not counting tests (Track B).
+- The Rust implementation starts external programs in 46 places across 25 source files, not counting tests (Track B).
 
-`rust/outcome/types` (built and reviewed before the port was found) holds the failure classes, evidence levels and ids. A2 does not depend on it at run time: it uses `jiff` and a newer `serde`, and adding it to the app would move the app's `serde` and `serde_json` versions under the replay fixtures. `scarlett-events-rs` keeps its own `FailureClass`, and a test checks it against this crate's list. Its `Station` enum is wrong for this repository (phases are per-board data, not a fixed list); A2 stores phase keys instead.
+`rust/outcome/types` (built and reviewed before the existing Rust implementation was identified) holds the failure classes, evidence levels and ids. A2 does not depend on it at run time: it uses `jiff` and a newer `serde`, and adding it to the app would move the app's `serde` and `serde_json` versions under the replay fixtures. `scarlett-events-rs` keeps its own `FailureClass`, and a test checks it against this crate's list. Its `Station` enum is wrong for this repository (phases are per-board data, not a fixed list); A2 stores phase keys instead.
 
-## Track B: remove shell and program starts from the port
+## Track B: remove shell and program starts from the Rust implementation
 
 Inventory of `Command::new` in production code, and the library that replaces each. Every replacement must keep that crate's replay fixtures passing. Nothing here is started until Lewis confirms the scope.
 
@@ -84,12 +84,12 @@ Inventory of `Command::new` in production code, and the library that replaces ea
 | `rust/parity/factory-turn-checkout.rs` | `git` clone, checkout, apply, push | `gix` for clone, checkout and commit | **Blocked on push:** gix 0.91.0 has no push. See open decisions. |
 | `rust/velvet-merge-rs` | `git`, `gh`, `jj`, `moon` | `gix` (fetch, worktree, merge); GitHub REST over the existing `reqwest` for comments; drop `jj` | `moon` has no library. See open decisions. |
 | `rust/velvet-feeder-rs` | `bd` | Read the beads store directly | Needs the beads storage format. See open decisions. |
-| `rust/app` | `gh auth token` | The stored GitHub credential the port already manages | Small |
+| `rust/app` | `gh auth token` | The stored GitHub credential already managed by the Rust implementation | Small |
 | `rust/factory-sandbox` | `bwrap`, `prlimit`, `pkill`, then `cargo test` or `cargo check` | `hakoniwa` (namespaces, Landlock, seccomp, limits as a library); the `cargo` crate for build and test | The sandboxed side is still a separate process: our own binary re-executed inside the sandbox. The `cargo` library itself starts `rustc` and the test binaries. |
-| `rust/mastra-sandbox`, `rust/skill-tools-rs` | `/bin/sh -c`, `bash -c` | Nothing: these are the ported "run a command" agent tools | Under the no-shell rule they are not wired into agents. See open decisions. |
+| Shell compatibility tools | `/bin/sh -c`, `bash -c` | Nothing: these tools provide command execution | Under the no-shell rule they are not wired into agents. See open decisions. |
 | `rust/replay-db-rs`, `browser-parity`, `parity-harness-rs` | `initdb`, `pg_ctl`, `chromedriver` | Left alone: test labs, not the product | Out of scope |
 
-## Track C: cutover to Node-free
+## Track C: standalone runtime cutover
 
 Owned by the existing port slices (`AGENTS.md`, "Cutover definition of done"). Not planned here. Track A does not block it and does not depend on it.
 
@@ -97,8 +97,8 @@ Owned by the existing port slices (`AGENTS.md`, "Cutover definition of done"). N
 
 | Job | Library | Used in |
 |---|---|---|
-| Postgres | `sqlx` 0.8 (the port's version) | A1, A2 |
-| Time | `chrono` (the port's choice) | A1, A2 |
+| Postgres | `sqlx` 0.8 (the Rust implementation's version) | A1, A2 |
+| Time | `chrono` (the Rust implementation's choice) | A1, A2 |
 | Command line | `clap` | A1 |
 | Errors | `thiserror` | A1 |
 | Property tests | `proptest` | A1, A2 |
@@ -116,7 +116,7 @@ Owned by the existing port slices (`AGENTS.md`, "Cutover definition of done"). N
 | Content hashes | `blake3` | A5 |
 | Changed-line counts | `tokei` | A4 |
 
-Dropped from the first version: `git2` (replaced by gix), `octocrab` (the port already talks to GitHub with `reqwest`), `cargo_metadata` and `guppy` (both start `cargo metadata` as a program), `jiff` (the port uses `chrono`), `tower` and `restate-sdk` (the port has its own dispatcher).
+Dropped from the first version: `git2` (replaced by gix), `octocrab` (the Rust implementation already talks to GitHub with `reqwest`), `cargo_metadata` and `guppy` (both start `cargo metadata` as a program), `jiff` (the Rust implementation uses `chrono`), `tower` and `restate-sdk` (the Rust implementation has its own dispatcher).
 
 ## Where each principle lands
 
@@ -161,8 +161,8 @@ Dropped from the first version: `git2` (replaced by gix), `octocrab` (the port a
 
 | Decision | Why it is open | Recommendation |
 |---|---|---|
-| Push without the `git` program | gix 0.91.0 cannot push. The port pushes to GitHub and to plain HTTPS Git servers. | GitHub and GitLab: create the commit through their APIs. Plain HTTPS remotes: keep `git push` as the one listed exception until gix ships push. |
+| Push without the `git` program | gix 0.91.0 cannot push. | Current Rust behavior pushes to GitHub and to plain HTTPS Git servers. | GitHub and GitLab: create the commit through their APIs. Plain HTTPS remotes: keep `git push` as the one listed exception until gix ships push. |
 | `moon ci` in the merge worker | `moon` is a program with no library. | Replace the gate with the `cargo` library plus the checks `moon ci` runs, listed explicitly. |
 | `bd` in the feeder | Beads is a program. | Read its store directly, once the format is confirmed. |
-| The ported shell tools (`mastra-sandbox`, `skill-tools-rs`) | They exist to match the Node original, which gives agents a shell. | Keep them for parity tests; do not register them as agent tools. |
-| Does Track B start now or after cutover? | Changing how the port runs Git and Cargo while cutover evidence is being collected risks both. | After cutover, except the small `gh auth token` fix. |
+| The shell compatibility tools | They provide command execution in the reference implementation. | Keep them for parity tests; do not register them as agent tools. |
+| Does Track B start now or after cutover? | Changing how the Rust implementation runs Git and Cargo while cutover evidence is being collected risks both. | After cutover, except the small `gh auth token` fix. |

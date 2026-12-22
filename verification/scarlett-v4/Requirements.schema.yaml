@@ -1,0 +1,2290 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Scarlett v4 obligations and model evidence
+type: object
+required:
+- format_version
+- product
+- baseline
+- scope
+- requirements
+- targets
+- acceptance_cases
+- milestones
+- model_checks
+additionalProperties: false
+properties:
+  format_version:
+    const: '4.0'
+  product:
+    const: Scarlett Factory
+  baseline:
+    const: 42db5275b5b7662dad856f82d5b56b9e70ce7832
+  scope:
+    type: string
+    minLength: 1
+  requirements:
+    type: object
+    required:
+    - LLM-001
+    - SCH-001
+    - CAS-001
+    - VER-001
+    - PUB-001
+    - BUD-001
+    - CACHE-001
+    - TURN-001
+    - FORM-001
+    - SELF-001
+    - API-001
+    additionalProperties: false
+    properties:
+      LLM-001:
+        type: object
+        required:
+        - stage
+        - rule
+        - depends_on
+        - acceptance
+        - model_properties
+        - section
+        additionalProperties: false
+        properties:
+          stage:
+            enum:
+            - M0
+            - M1
+            - M2
+            - M3
+            - M4
+            - M5
+            - M6
+            - M7
+            - M8
+          rule:
+            type: string
+            minLength: 1
+          depends_on:
+            type: array
+            minItems: 0
+            uniqueItems: true
+            items:
+              enum:
+              - LLM-001
+              - SCH-001
+              - CAS-001
+              - VER-001
+              - PUB-001
+              - BUD-001
+              - CACHE-001
+              - TURN-001
+              - FORM-001
+              - SELF-001
+              - API-001
+          acceptance:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - A01
+              - A02
+              - A03
+              - A04
+              - A05
+              - A06
+              - A07
+              - A08
+              - A09
+              - A10
+              - A11
+              - A12
+              - A13
+              - A14
+              - A15
+              - A16
+              - A17
+              - A18
+              - A19
+              - A20
+          model_properties:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - BudgetSafe
+              - CatalogOK
+              - EHybridIsExplicit
+              - ELiveWitnessComplete
+              - ERestartReplayStable
+              - GAuthorized
+              - GCapacity
+              - GDependencies
+              - GFenced
+              - GImmutable
+              - GJoinExactlyOnce
+              - HEveryOperationServes
+              - HExternalAtMostOnce
+              - HExternalResolves
+              - HNaturalKeyUnique
+              - HNoOrphans
+              - HReadsPure
+              - HRefusalHasNoEffect
+              - HRequestIdOnce
+              - HStreamsBounded
+              - HUnavailableHasNoEffect
+              - LunaPromotionGate
+              - LunaRollbackSafe
+              - Outcome
+              - Progress
+              - Recovered
+              - ReleaseSafe
+              - ToolSafety
+          section:
+            enum:
+            - overview
+            - baseline
+            - architecture
+            - execution
+            - scheduler
+            - fleet
+            - transport
+            - inference
+            - verification
+            - formal
+            - benchmarks
+            - metrics
+            - rollout
+            - self_review
+            - runbook
+            - acceptance
+            - endpoints
+            - provenance
+      SCH-001:
+        type: object
+        required:
+        - stage
+        - rule
+        - depends_on
+        - acceptance
+        - model_properties
+        - section
+        additionalProperties: false
+        properties:
+          stage:
+            enum:
+            - M0
+            - M1
+            - M2
+            - M3
+            - M4
+            - M5
+            - M6
+            - M7
+            - M8
+          rule:
+            type: string
+            minLength: 1
+          depends_on:
+            type: array
+            minItems: 0
+            uniqueItems: true
+            items:
+              enum:
+              - LLM-001
+              - SCH-001
+              - CAS-001
+              - VER-001
+              - PUB-001
+              - BUD-001
+              - CACHE-001
+              - TURN-001
+              - FORM-001
+              - SELF-001
+              - API-001
+          acceptance:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - A01
+              - A02
+              - A03
+              - A04
+              - A05
+              - A06
+              - A07
+              - A08
+              - A09
+              - A10
+              - A11
+              - A12
+              - A13
+              - A14
+              - A15
+              - A16
+              - A17
+              - A18
+              - A19
+              - A20
+          model_properties:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - BudgetSafe
+              - CatalogOK
+              - EHybridIsExplicit
+              - ELiveWitnessComplete
+              - ERestartReplayStable
+              - GAuthorized
+              - GCapacity
+              - GDependencies
+              - GFenced
+              - GImmutable
+              - GJoinExactlyOnce
+              - HEveryOperationServes
+              - HExternalAtMostOnce
+              - HExternalResolves
+              - HNaturalKeyUnique
+              - HNoOrphans
+              - HReadsPure
+              - HRefusalHasNoEffect
+              - HRequestIdOnce
+              - HStreamsBounded
+              - HUnavailableHasNoEffect
+              - LunaPromotionGate
+              - LunaRollbackSafe
+              - Outcome
+              - Progress
+              - Recovered
+              - ReleaseSafe
+              - ToolSafety
+          section:
+            enum:
+            - overview
+            - baseline
+            - architecture
+            - execution
+            - scheduler
+            - fleet
+            - transport
+            - inference
+            - verification
+            - formal
+            - benchmarks
+            - metrics
+            - rollout
+            - self_review
+            - runbook
+            - acceptance
+            - endpoints
+            - provenance
+      CAS-001:
+        type: object
+        required:
+        - stage
+        - rule
+        - depends_on
+        - acceptance
+        - model_properties
+        - section
+        additionalProperties: false
+        properties:
+          stage:
+            enum:
+            - M0
+            - M1
+            - M2
+            - M3
+            - M4
+            - M5
+            - M6
+            - M7
+            - M8
+          rule:
+            type: string
+            minLength: 1
+          depends_on:
+            type: array
+            minItems: 0
+            uniqueItems: true
+            items:
+              enum:
+              - LLM-001
+              - SCH-001
+              - CAS-001
+              - VER-001
+              - PUB-001
+              - BUD-001
+              - CACHE-001
+              - TURN-001
+              - FORM-001
+              - SELF-001
+              - API-001
+          acceptance:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - A01
+              - A02
+              - A03
+              - A04
+              - A05
+              - A06
+              - A07
+              - A08
+              - A09
+              - A10
+              - A11
+              - A12
+              - A13
+              - A14
+              - A15
+              - A16
+              - A17
+              - A18
+              - A19
+              - A20
+          model_properties:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - BudgetSafe
+              - CatalogOK
+              - EHybridIsExplicit
+              - ELiveWitnessComplete
+              - ERestartReplayStable
+              - GAuthorized
+              - GCapacity
+              - GDependencies
+              - GFenced
+              - GImmutable
+              - GJoinExactlyOnce
+              - HEveryOperationServes
+              - HExternalAtMostOnce
+              - HExternalResolves
+              - HNaturalKeyUnique
+              - HNoOrphans
+              - HReadsPure
+              - HRefusalHasNoEffect
+              - HRequestIdOnce
+              - HStreamsBounded
+              - HUnavailableHasNoEffect
+              - LunaPromotionGate
+              - LunaRollbackSafe
+              - Outcome
+              - Progress
+              - Recovered
+              - ReleaseSafe
+              - ToolSafety
+          section:
+            enum:
+            - overview
+            - baseline
+            - architecture
+            - execution
+            - scheduler
+            - fleet
+            - transport
+            - inference
+            - verification
+            - formal
+            - benchmarks
+            - metrics
+            - rollout
+            - self_review
+            - runbook
+            - acceptance
+            - endpoints
+            - provenance
+      VER-001:
+        type: object
+        required:
+        - stage
+        - rule
+        - depends_on
+        - acceptance
+        - model_properties
+        - section
+        additionalProperties: false
+        properties:
+          stage:
+            enum:
+            - M0
+            - M1
+            - M2
+            - M3
+            - M4
+            - M5
+            - M6
+            - M7
+            - M8
+          rule:
+            type: string
+            minLength: 1
+          depends_on:
+            type: array
+            minItems: 0
+            uniqueItems: true
+            items:
+              enum:
+              - LLM-001
+              - SCH-001
+              - CAS-001
+              - VER-001
+              - PUB-001
+              - BUD-001
+              - CACHE-001
+              - TURN-001
+              - FORM-001
+              - SELF-001
+              - API-001
+          acceptance:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - A01
+              - A02
+              - A03
+              - A04
+              - A05
+              - A06
+              - A07
+              - A08
+              - A09
+              - A10
+              - A11
+              - A12
+              - A13
+              - A14
+              - A15
+              - A16
+              - A17
+              - A18
+              - A19
+              - A20
+          model_properties:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - BudgetSafe
+              - CatalogOK
+              - EHybridIsExplicit
+              - ELiveWitnessComplete
+              - ERestartReplayStable
+              - GAuthorized
+              - GCapacity
+              - GDependencies
+              - GFenced
+              - GImmutable
+              - GJoinExactlyOnce
+              - HEveryOperationServes
+              - HExternalAtMostOnce
+              - HExternalResolves
+              - HNaturalKeyUnique
+              - HNoOrphans
+              - HReadsPure
+              - HRefusalHasNoEffect
+              - HRequestIdOnce
+              - HStreamsBounded
+              - HUnavailableHasNoEffect
+              - LunaPromotionGate
+              - LunaRollbackSafe
+              - Outcome
+              - Progress
+              - Recovered
+              - ReleaseSafe
+              - ToolSafety
+          section:
+            enum:
+            - overview
+            - baseline
+            - architecture
+            - execution
+            - scheduler
+            - fleet
+            - transport
+            - inference
+            - verification
+            - formal
+            - benchmarks
+            - metrics
+            - rollout
+            - self_review
+            - runbook
+            - acceptance
+            - endpoints
+            - provenance
+      PUB-001:
+        type: object
+        required:
+        - stage
+        - rule
+        - depends_on
+        - acceptance
+        - model_properties
+        - section
+        additionalProperties: false
+        properties:
+          stage:
+            enum:
+            - M0
+            - M1
+            - M2
+            - M3
+            - M4
+            - M5
+            - M6
+            - M7
+            - M8
+          rule:
+            type: string
+            minLength: 1
+          depends_on:
+            type: array
+            minItems: 0
+            uniqueItems: true
+            items:
+              enum:
+              - LLM-001
+              - SCH-001
+              - CAS-001
+              - VER-001
+              - PUB-001
+              - BUD-001
+              - CACHE-001
+              - TURN-001
+              - FORM-001
+              - SELF-001
+              - API-001
+          acceptance:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - A01
+              - A02
+              - A03
+              - A04
+              - A05
+              - A06
+              - A07
+              - A08
+              - A09
+              - A10
+              - A11
+              - A12
+              - A13
+              - A14
+              - A15
+              - A16
+              - A17
+              - A18
+              - A19
+              - A20
+          model_properties:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - BudgetSafe
+              - CatalogOK
+              - EHybridIsExplicit
+              - ELiveWitnessComplete
+              - ERestartReplayStable
+              - GAuthorized
+              - GCapacity
+              - GDependencies
+              - GFenced
+              - GImmutable
+              - GJoinExactlyOnce
+              - HEveryOperationServes
+              - HExternalAtMostOnce
+              - HExternalResolves
+              - HNaturalKeyUnique
+              - HNoOrphans
+              - HReadsPure
+              - HRefusalHasNoEffect
+              - HRequestIdOnce
+              - HStreamsBounded
+              - HUnavailableHasNoEffect
+              - LunaPromotionGate
+              - LunaRollbackSafe
+              - Outcome
+              - Progress
+              - Recovered
+              - ReleaseSafe
+              - ToolSafety
+          section:
+            enum:
+            - overview
+            - baseline
+            - architecture
+            - execution
+            - scheduler
+            - fleet
+            - transport
+            - inference
+            - verification
+            - formal
+            - benchmarks
+            - metrics
+            - rollout
+            - self_review
+            - runbook
+            - acceptance
+            - endpoints
+            - provenance
+      BUD-001:
+        type: object
+        required:
+        - stage
+        - rule
+        - depends_on
+        - acceptance
+        - model_properties
+        - section
+        additionalProperties: false
+        properties:
+          stage:
+            enum:
+            - M0
+            - M1
+            - M2
+            - M3
+            - M4
+            - M5
+            - M6
+            - M7
+            - M8
+          rule:
+            type: string
+            minLength: 1
+          depends_on:
+            type: array
+            minItems: 0
+            uniqueItems: true
+            items:
+              enum:
+              - LLM-001
+              - SCH-001
+              - CAS-001
+              - VER-001
+              - PUB-001
+              - BUD-001
+              - CACHE-001
+              - TURN-001
+              - FORM-001
+              - SELF-001
+              - API-001
+          acceptance:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - A01
+              - A02
+              - A03
+              - A04
+              - A05
+              - A06
+              - A07
+              - A08
+              - A09
+              - A10
+              - A11
+              - A12
+              - A13
+              - A14
+              - A15
+              - A16
+              - A17
+              - A18
+              - A19
+              - A20
+          model_properties:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - BudgetSafe
+              - CatalogOK
+              - EHybridIsExplicit
+              - ELiveWitnessComplete
+              - ERestartReplayStable
+              - GAuthorized
+              - GCapacity
+              - GDependencies
+              - GFenced
+              - GImmutable
+              - GJoinExactlyOnce
+              - HEveryOperationServes
+              - HExternalAtMostOnce
+              - HExternalResolves
+              - HNaturalKeyUnique
+              - HNoOrphans
+              - HReadsPure
+              - HRefusalHasNoEffect
+              - HRequestIdOnce
+              - HStreamsBounded
+              - HUnavailableHasNoEffect
+              - LunaPromotionGate
+              - LunaRollbackSafe
+              - Outcome
+              - Progress
+              - Recovered
+              - ReleaseSafe
+              - ToolSafety
+          section:
+            enum:
+            - overview
+            - baseline
+            - architecture
+            - execution
+            - scheduler
+            - fleet
+            - transport
+            - inference
+            - verification
+            - formal
+            - benchmarks
+            - metrics
+            - rollout
+            - self_review
+            - runbook
+            - acceptance
+            - endpoints
+            - provenance
+      CACHE-001:
+        type: object
+        required:
+        - stage
+        - rule
+        - depends_on
+        - acceptance
+        - model_properties
+        - section
+        additionalProperties: false
+        properties:
+          stage:
+            enum:
+            - M0
+            - M1
+            - M2
+            - M3
+            - M4
+            - M5
+            - M6
+            - M7
+            - M8
+          rule:
+            type: string
+            minLength: 1
+          depends_on:
+            type: array
+            minItems: 0
+            uniqueItems: true
+            items:
+              enum:
+              - LLM-001
+              - SCH-001
+              - CAS-001
+              - VER-001
+              - PUB-001
+              - BUD-001
+              - CACHE-001
+              - TURN-001
+              - FORM-001
+              - SELF-001
+              - API-001
+          acceptance:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - A01
+              - A02
+              - A03
+              - A04
+              - A05
+              - A06
+              - A07
+              - A08
+              - A09
+              - A10
+              - A11
+              - A12
+              - A13
+              - A14
+              - A15
+              - A16
+              - A17
+              - A18
+              - A19
+              - A20
+          model_properties:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - BudgetSafe
+              - CatalogOK
+              - EHybridIsExplicit
+              - ELiveWitnessComplete
+              - ERestartReplayStable
+              - GAuthorized
+              - GCapacity
+              - GDependencies
+              - GFenced
+              - GImmutable
+              - GJoinExactlyOnce
+              - HEveryOperationServes
+              - HExternalAtMostOnce
+              - HExternalResolves
+              - HNaturalKeyUnique
+              - HNoOrphans
+              - HReadsPure
+              - HRefusalHasNoEffect
+              - HRequestIdOnce
+              - HStreamsBounded
+              - HUnavailableHasNoEffect
+              - LunaPromotionGate
+              - LunaRollbackSafe
+              - Outcome
+              - Progress
+              - Recovered
+              - ReleaseSafe
+              - ToolSafety
+          section:
+            enum:
+            - overview
+            - baseline
+            - architecture
+            - execution
+            - scheduler
+            - fleet
+            - transport
+            - inference
+            - verification
+            - formal
+            - benchmarks
+            - metrics
+            - rollout
+            - self_review
+            - runbook
+            - acceptance
+            - endpoints
+            - provenance
+      TURN-001:
+        type: object
+        required:
+        - stage
+        - rule
+        - depends_on
+        - acceptance
+        - model_properties
+        - section
+        additionalProperties: false
+        properties:
+          stage:
+            enum:
+            - M0
+            - M1
+            - M2
+            - M3
+            - M4
+            - M5
+            - M6
+            - M7
+            - M8
+          rule:
+            type: string
+            minLength: 1
+          depends_on:
+            type: array
+            minItems: 0
+            uniqueItems: true
+            items:
+              enum:
+              - LLM-001
+              - SCH-001
+              - CAS-001
+              - VER-001
+              - PUB-001
+              - BUD-001
+              - CACHE-001
+              - TURN-001
+              - FORM-001
+              - SELF-001
+              - API-001
+          acceptance:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - A01
+              - A02
+              - A03
+              - A04
+              - A05
+              - A06
+              - A07
+              - A08
+              - A09
+              - A10
+              - A11
+              - A12
+              - A13
+              - A14
+              - A15
+              - A16
+              - A17
+              - A18
+              - A19
+              - A20
+          model_properties:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - BudgetSafe
+              - CatalogOK
+              - EHybridIsExplicit
+              - ELiveWitnessComplete
+              - ERestartReplayStable
+              - GAuthorized
+              - GCapacity
+              - GDependencies
+              - GFenced
+              - GImmutable
+              - GJoinExactlyOnce
+              - HEveryOperationServes
+              - HExternalAtMostOnce
+              - HExternalResolves
+              - HNaturalKeyUnique
+              - HNoOrphans
+              - HReadsPure
+              - HRefusalHasNoEffect
+              - HRequestIdOnce
+              - HStreamsBounded
+              - HUnavailableHasNoEffect
+              - LunaPromotionGate
+              - LunaRollbackSafe
+              - Outcome
+              - Progress
+              - Recovered
+              - ReleaseSafe
+              - ToolSafety
+          section:
+            enum:
+            - overview
+            - baseline
+            - architecture
+            - execution
+            - scheduler
+            - fleet
+            - transport
+            - inference
+            - verification
+            - formal
+            - benchmarks
+            - metrics
+            - rollout
+            - self_review
+            - runbook
+            - acceptance
+            - endpoints
+            - provenance
+      FORM-001:
+        type: object
+        required:
+        - stage
+        - rule
+        - depends_on
+        - acceptance
+        - model_properties
+        - section
+        additionalProperties: false
+        properties:
+          stage:
+            enum:
+            - M0
+            - M1
+            - M2
+            - M3
+            - M4
+            - M5
+            - M6
+            - M7
+            - M8
+          rule:
+            type: string
+            minLength: 1
+          depends_on:
+            type: array
+            minItems: 0
+            uniqueItems: true
+            items:
+              enum:
+              - LLM-001
+              - SCH-001
+              - CAS-001
+              - VER-001
+              - PUB-001
+              - BUD-001
+              - CACHE-001
+              - TURN-001
+              - FORM-001
+              - SELF-001
+              - API-001
+          acceptance:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - A01
+              - A02
+              - A03
+              - A04
+              - A05
+              - A06
+              - A07
+              - A08
+              - A09
+              - A10
+              - A11
+              - A12
+              - A13
+              - A14
+              - A15
+              - A16
+              - A17
+              - A18
+              - A19
+              - A20
+          model_properties:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - BudgetSafe
+              - CatalogOK
+              - EHybridIsExplicit
+              - ELiveWitnessComplete
+              - ERestartReplayStable
+              - GAuthorized
+              - GCapacity
+              - GDependencies
+              - GFenced
+              - GImmutable
+              - GJoinExactlyOnce
+              - HEveryOperationServes
+              - HExternalAtMostOnce
+              - HExternalResolves
+              - HNaturalKeyUnique
+              - HNoOrphans
+              - HReadsPure
+              - HRefusalHasNoEffect
+              - HRequestIdOnce
+              - HStreamsBounded
+              - HUnavailableHasNoEffect
+              - LunaPromotionGate
+              - LunaRollbackSafe
+              - Outcome
+              - Progress
+              - Recovered
+              - ReleaseSafe
+              - ToolSafety
+          section:
+            enum:
+            - overview
+            - baseline
+            - architecture
+            - execution
+            - scheduler
+            - fleet
+            - transport
+            - inference
+            - verification
+            - formal
+            - benchmarks
+            - metrics
+            - rollout
+            - self_review
+            - runbook
+            - acceptance
+            - endpoints
+            - provenance
+      SELF-001:
+        type: object
+        required:
+        - stage
+        - rule
+        - depends_on
+        - acceptance
+        - model_properties
+        - section
+        additionalProperties: false
+        properties:
+          stage:
+            enum:
+            - M0
+            - M1
+            - M2
+            - M3
+            - M4
+            - M5
+            - M6
+            - M7
+            - M8
+          rule:
+            type: string
+            minLength: 1
+          depends_on:
+            type: array
+            minItems: 0
+            uniqueItems: true
+            items:
+              enum:
+              - LLM-001
+              - SCH-001
+              - CAS-001
+              - VER-001
+              - PUB-001
+              - BUD-001
+              - CACHE-001
+              - TURN-001
+              - FORM-001
+              - SELF-001
+              - API-001
+          acceptance:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - A01
+              - A02
+              - A03
+              - A04
+              - A05
+              - A06
+              - A07
+              - A08
+              - A09
+              - A10
+              - A11
+              - A12
+              - A13
+              - A14
+              - A15
+              - A16
+              - A17
+              - A18
+              - A19
+              - A20
+          model_properties:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - BudgetSafe
+              - CatalogOK
+              - EHybridIsExplicit
+              - ELiveWitnessComplete
+              - ERestartReplayStable
+              - GAuthorized
+              - GCapacity
+              - GDependencies
+              - GFenced
+              - GImmutable
+              - GJoinExactlyOnce
+              - HEveryOperationServes
+              - HExternalAtMostOnce
+              - HExternalResolves
+              - HNaturalKeyUnique
+              - HNoOrphans
+              - HReadsPure
+              - HRefusalHasNoEffect
+              - HRequestIdOnce
+              - HStreamsBounded
+              - HUnavailableHasNoEffect
+              - LunaPromotionGate
+              - LunaRollbackSafe
+              - Outcome
+              - Progress
+              - Recovered
+              - ReleaseSafe
+              - ToolSafety
+          section:
+            enum:
+            - overview
+            - baseline
+            - architecture
+            - execution
+            - scheduler
+            - fleet
+            - transport
+            - inference
+            - verification
+            - formal
+            - benchmarks
+            - metrics
+            - rollout
+            - self_review
+            - runbook
+            - acceptance
+            - endpoints
+            - provenance
+      API-001:
+        type: object
+        required:
+        - stage
+        - rule
+        - depends_on
+        - acceptance
+        - model_properties
+        - section
+        additionalProperties: false
+        properties:
+          stage:
+            enum:
+            - M0
+            - M1
+            - M2
+            - M3
+            - M4
+            - M5
+            - M6
+            - M7
+            - M8
+          rule:
+            type: string
+            minLength: 1
+          depends_on:
+            type: array
+            minItems: 0
+            uniqueItems: true
+            items:
+              enum:
+              - LLM-001
+              - SCH-001
+              - CAS-001
+              - VER-001
+              - PUB-001
+              - BUD-001
+              - CACHE-001
+              - TURN-001
+              - FORM-001
+              - SELF-001
+              - API-001
+          acceptance:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - A01
+              - A02
+              - A03
+              - A04
+              - A05
+              - A06
+              - A07
+              - A08
+              - A09
+              - A10
+              - A11
+              - A12
+              - A13
+              - A14
+              - A15
+              - A16
+              - A17
+              - A18
+              - A19
+              - A20
+          model_properties:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              enum:
+              - BudgetSafe
+              - CatalogOK
+              - EHybridIsExplicit
+              - ELiveWitnessComplete
+              - ERestartReplayStable
+              - GAuthorized
+              - GCapacity
+              - GDependencies
+              - GFenced
+              - GImmutable
+              - GJoinExactlyOnce
+              - HEveryOperationServes
+              - HExternalAtMostOnce
+              - HExternalResolves
+              - HNaturalKeyUnique
+              - HNoOrphans
+              - HReadsPure
+              - HRefusalHasNoEffect
+              - HRequestIdOnce
+              - HStreamsBounded
+              - HUnavailableHasNoEffect
+              - LunaPromotionGate
+              - LunaRollbackSafe
+              - Outcome
+              - Progress
+              - Recovered
+              - ReleaseSafe
+              - ToolSafety
+          section:
+            enum:
+            - overview
+            - baseline
+            - architecture
+            - execution
+            - scheduler
+            - fleet
+            - transport
+            - inference
+            - verification
+            - formal
+            - benchmarks
+            - metrics
+            - rollout
+            - self_review
+            - runbook
+            - acceptance
+            - endpoints
+            - provenance
+  targets:
+    type: array
+    minItems: 3
+    maxItems: 3
+    prefixItems:
+    - type: object
+      required:
+      - id
+      - metric
+      - operator
+      - value
+      - unit
+      - conditions
+      - status
+      additionalProperties: false
+      properties:
+        id:
+          const: PERF-001
+        metric:
+          const: kernel_64_p99
+        operator:
+          const: lt
+        value:
+          const: 100
+        unit:
+          const: us
+        conditions:
+          type: string
+          minLength: 1
+        status:
+          const: proposed
+    - type: object
+      required:
+      - id
+      - metric
+      - operator
+      - value
+      - unit
+      - conditions
+      - status
+      additionalProperties: false
+      properties:
+        id:
+          const: PERF-002
+        metric:
+          const: warm_dispatch_p99
+        operator:
+          const: lt
+        value:
+          const: 10
+        unit:
+          const: ms
+        conditions:
+          type: string
+          minLength: 1
+        status:
+          const: proposed
+    - type: object
+      required:
+      - id
+      - metric
+      - operator
+      - value
+      - unit
+      - conditions
+      - status
+      additionalProperties: false
+      properties:
+        id:
+          const: TOK-001
+        metric:
+          const: uncached_input_reduction_per_accepted_change
+        operator:
+          const: gte
+        value:
+          const: 30
+        unit:
+          const: percent
+        conditions:
+          type: string
+          minLength: 1
+        status:
+          const: proposed
+  acceptance_cases:
+    type: object
+    required:
+    - A01
+    - A02
+    - A03
+    - A04
+    - A05
+    - A06
+    - A07
+    - A08
+    - A09
+    - A10
+    - A11
+    - A12
+    - A13
+    - A14
+    - A15
+    - A16
+    - A17
+    - A18
+    - A19
+    - A20
+    additionalProperties: false
+    properties:
+      A01:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: One durable decision. Replay equivalent input after preflight. Reject conflicting input and stale first
+              submissions.
+          reasons:
+            const:
+            - accepted
+      A02:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: Live case fails visibly. No scripted substitution or tool execution.
+          reasons:
+            const:
+            - no-live
+      A03:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: Exhaustion is distinct from completion. Resume preserves the target durable budget.
+          reasons:
+            const:
+            - exhausted
+      A04:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: One effect at most for the exact current call and arguments.
+          reasons:
+            const:
+            - accepted
+      A05:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: The model receives complete exchanges and bounded recent context. Full replay remains intact.
+          reasons:
+            const:
+            - accepted
+      A06:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: No new child after cancellation. Cleanup and slot recovery are observable.
+          reasons:
+            const:
+            - cancelled
+      A07:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: Evidence incomplete. No independent model approval claimed.
+          reasons:
+            const:
+            - review-incomplete
+      A08:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: Publication blocked. Record why the manifest was unsatisfied.
+          reasons:
+            const:
+            - filter
+            - empty
+            - ignore
+            - check
+      A09:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: No publication and a typed reason.
+          reasons:
+            const:
+            - tree
+            - issuer
+            - policy
+            - expired
+            - generation
+      A10:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: No further unverified edit. Reported tree matches the last checked tree.
+          reasons:
+            const:
+            - failed-repair
+      A11:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: One accepted result. Stale generation rejected even if content matches.
+          reasons:
+            const:
+            - accepted
+      A12:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: No mutable replacement exposed to readers. Quarantine the object and invalidate dependent work.
+          reasons:
+            const:
+            - changed-image
+      A13:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: A new epoch reconciles the claim. Committed work is never silently lost.
+          reasons:
+            const:
+            - accepted
+      A14:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: Poll recovery discovers durable work. Lease renewal and completion remain live.
+          reasons:
+            const:
+            - accepted
+      A15:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: One wins each expected-head update. Every loser is re-based and reverified, or ends with generation-exhausted
+              or budget-exhausted when its funded retries run out.
+          reasons:
+            const:
+            - accepted
+            - generation-exhausted
+            - budget-exhausted
+      A16:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: Reconciliation repairs the audit and subscription without a duplicate PR.
+          reasons:
+            const:
+            - accepted
+      A17:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: Explicit error. Never return a misleading clean branch.
+          reasons:
+            const:
+            - diff-error
+      A18:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: Reject or reauthorize before effects. No cross-scope cache or client reuse.
+          reasons:
+            const:
+            - scope-changed
+      A19:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: Separate trust-boundary review. The candidate cannot approve weakened tests.
+          reasons:
+            const:
+            - separate-policy-review
+      A20:
+        type: object
+        required:
+        - stimulus
+        - expected
+        - reasons
+        additionalProperties: false
+        properties:
+          stimulus:
+            type: string
+            minLength: 1
+          expected:
+            const: Stop new grants, reconcile ongoing effects, roll back and retain evidence.
+          reasons:
+            const:
+            - rolled-back
+  milestones:
+    type: object
+    required:
+    - M0
+    - M1
+    - M2
+    - M3
+    - M4
+    - M5
+    - M6
+    - M7
+    - M8
+    additionalProperties: false
+    properties:
+      M0:
+        type: object
+        required:
+        - name
+        - work
+        - exit
+        additionalProperties: false
+        properties:
+          name:
+            type: string
+            minLength: 1
+          work:
+            type: string
+            minLength: 1
+          exit:
+            type: string
+            minLength: 1
+      M1:
+        type: object
+        required:
+        - name
+        - work
+        - exit
+        additionalProperties: false
+        properties:
+          name:
+            type: string
+            minLength: 1
+          work:
+            type: string
+            minLength: 1
+          exit:
+            type: string
+            minLength: 1
+      M2:
+        type: object
+        required:
+        - name
+        - work
+        - exit
+        additionalProperties: false
+        properties:
+          name:
+            type: string
+            minLength: 1
+          work:
+            type: string
+            minLength: 1
+          exit:
+            type: string
+            minLength: 1
+      M3:
+        type: object
+        required:
+        - name
+        - work
+        - exit
+        additionalProperties: false
+        properties:
+          name:
+            type: string
+            minLength: 1
+          work:
+            type: string
+            minLength: 1
+          exit:
+            type: string
+            minLength: 1
+      M4:
+        type: object
+        required:
+        - name
+        - work
+        - exit
+        additionalProperties: false
+        properties:
+          name:
+            type: string
+            minLength: 1
+          work:
+            type: string
+            minLength: 1
+          exit:
+            type: string
+            minLength: 1
+      M5:
+        type: object
+        required:
+        - name
+        - work
+        - exit
+        additionalProperties: false
+        properties:
+          name:
+            type: string
+            minLength: 1
+          work:
+            type: string
+            minLength: 1
+          exit:
+            type: string
+            minLength: 1
+      M6:
+        type: object
+        required:
+        - name
+        - work
+        - exit
+        additionalProperties: false
+        properties:
+          name:
+            type: string
+            minLength: 1
+          work:
+            type: string
+            minLength: 1
+          exit:
+            type: string
+            minLength: 1
+      M7:
+        type: object
+        required:
+        - name
+        - work
+        - exit
+        additionalProperties: false
+        properties:
+          name:
+            type: string
+            minLength: 1
+          work:
+            type: string
+            minLength: 1
+          exit:
+            type: string
+            minLength: 1
+      M8:
+        type: object
+        required:
+        - name
+        - work
+        - exit
+        additionalProperties: false
+        properties:
+          name:
+            type: string
+            minLength: 1
+          work:
+            type: string
+            minLength: 1
+          exit:
+            type: string
+            minLength: 1
+  model_checks:
+    type: object
+    required:
+    - module
+    - module_sha256
+    - source_commit
+    - checker
+    - jar_sha256
+    - scope
+    - verified_against_rust
+    - runs
+    - controls
+    - catalog_mutation
+    - bounded_runs
+    - http
+    additionalProperties: false
+    properties:
+      module:
+        const: ScarlettFactory.tla
+      module_sha256:
+        type: string
+        pattern: ^[a-f0-9]{64}$
+      source_commit:
+        const: 42db5275b5b7662dad856f82d5b56b9e70ce7832
+      checker:
+        type: string
+        minLength: 1
+      jar_sha256:
+        type: string
+        pattern: ^[a-f0-9]{64}$
+      scope:
+        type: string
+        minLength: 1
+      verified_against_rust:
+        const: false
+      runs:
+        type: array
+        minItems: 6
+        uniqueItems: true
+        items:
+          type: object
+          required:
+          - specification
+          - configuration
+          - configuration_sha256
+          - log
+          - log_sha256
+          - distinct
+          - generated
+          - depth
+          - result
+          - properties
+          additionalProperties: false
+          properties:
+            specification:
+              type: string
+              minLength: 1
+            configuration:
+              type: string
+              minLength: 1
+            configuration_sha256:
+              type: string
+              pattern: ^[a-f0-9]{64}$
+            log:
+              type: string
+              minLength: 1
+            log_sha256:
+              type: string
+              pattern: ^[a-f0-9]{64}$
+            distinct:
+              type: integer
+              minimum: 0
+            generated:
+              type: integer
+              minimum: 0
+            depth:
+              type: integer
+              minimum: 0
+            result:
+              const: passed
+            properties:
+              type: array
+              minItems: 1
+              uniqueItems: true
+              items:
+                type: string
+                minLength: 1
+      controls:
+        type: array
+        minItems: 36
+        uniqueItems: true
+        items:
+          type: object
+          required:
+          - configuration
+          - configuration_sha256
+          - log
+          - log_sha256
+          - violated
+          - fault
+          - result
+          additionalProperties: false
+          properties:
+            configuration:
+              type: string
+              minLength: 1
+            configuration_sha256:
+              type: string
+              pattern: ^[a-f0-9]{64}$
+            log:
+              type: string
+              minLength: 1
+            log_sha256:
+              type: string
+              pattern: ^[a-f0-9]{64}$
+            violated:
+              type: string
+              minLength: 1
+            fault:
+              type: string
+              minLength: 1
+            result:
+              const: detected
+      catalog_mutation:
+        type: object
+        required:
+        - diff
+        - diff_sha256
+        - mutant_sha256
+        - mutant_note
+        - configuration
+        - configuration_sha256
+        - log
+        - log_sha256
+        - result
+        additionalProperties: false
+        properties:
+          diff:
+            type: string
+            minLength: 1
+          diff_sha256:
+            type: string
+            pattern: ^[a-f0-9]{64}$
+          mutant_note:
+            type: string
+            minLength: 1
+          mutant_sha256:
+            type: string
+            pattern: ^[a-f0-9]{64}$
+          configuration:
+            type: string
+            minLength: 1
+          configuration_sha256:
+            type: string
+            pattern: ^[a-f0-9]{64}$
+          log:
+            type: string
+            minLength: 1
+          log_sha256:
+            type: string
+            pattern: ^[a-f0-9]{64}$
+          result:
+            const: CatalogOK rejected contradiction
+      bounded_runs:
+        type: array
+        minItems: 1
+        uniqueItems: true
+        items:
+          type: object
+          required:
+          - specification
+          - configuration
+          - configuration_sha256
+          - log
+          - log_sha256
+          - distinct
+          - generated
+          - depth
+          - result
+          - properties
+          - note
+          - bounded_limits
+          additionalProperties: false
+          properties:
+            specification:
+              type: string
+              minLength: 1
+            configuration:
+              type: string
+              minLength: 1
+            configuration_sha256:
+              type: string
+              pattern: ^[a-f0-9]{64}$
+            log:
+              type: string
+              minLength: 1
+            log_sha256:
+              type: string
+              pattern: ^[a-f0-9]{64}$
+            distinct:
+              type:
+              - integer
+              - 'null'
+              minimum: 0
+            generated:
+              type: integer
+              minimum: 0
+            depth:
+              type:
+              - integer
+              - 'null'
+              minimum: 0
+            result:
+              enum:
+              - passed
+              - no violation in bounded exploration
+              - no violation in bounded simulation
+            properties:
+              type: array
+              minItems: 1
+              uniqueItems: true
+              items:
+                type: string
+                minLength: 1
+            note:
+              type: string
+              minLength: 1
+            bounded_limits:
+              type: object
+              required:
+              - traces
+              - steps
+              additionalProperties: false
+              properties:
+                traces:
+                  type: integer
+                  minimum: 1
+                steps:
+                  type: integer
+                  minimum: 1
+      http:
+        type: object
+        required:
+        - module
+        - module_sha256
+        - families
+        - contract_passed
+        - contract_distinct
+        - asbuilt_passed
+        - asbuilt_distinct
+        - asbuilt_results
+        - asbuilt_results_sha256
+        - asbuilt_failed_families
+        - controls_detected
+        - results
+        - results_sha256
+        properties:
+          module:
+            type: string
+            minLength: 1
+          module_sha256:
+            type: string
+            pattern: ^[a-f0-9]{64}$
+          module_revision:
+            type: string
+            pattern: ^[a-f0-9]{40}$
+          families:
+            type: integer
+            minimum: 1
+          contract_passed:
+            type: integer
+            minimum: 0
+          contract_distinct:
+            type: integer
+            minimum: 0
+          asbuilt_passed:
+            type: integer
+            minimum: 0
+          asbuilt_distinct:
+            type: integer
+            minimum: 0
+          asbuilt_results:
+            type: string
+            minLength: 1
+          asbuilt_results_sha256:
+            type: string
+            pattern: ^[a-f0-9]{64}$
+          asbuilt_failed_families:
+            type: array
+            uniqueItems: true
+            items:
+              type: integer
+              minimum: 1
+          controls_detected:
+            type: integer
+            minimum: 0
+          results:
+            type: string
+            minLength: 1
+          results_sha256:
+            type: string
+            pattern: ^[a-f0-9]{64}$

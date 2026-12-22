@@ -1,0 +1,116 @@
+use super::{
+    Feed, LinkedIngest, PROVENANCE_SUBSCRIBED_SQL, ParsedWebhook, bump_board_version, record_result,
+};
+use crate::units::factory_work_item_patch_source;
+use chrono::{SubsecRound as _, Utc};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+const OWN_CARD: &str = r#"
+    SELECT b.id::text, b.revision, to_jsonb(b), to_jsonb(s)
+    FROM factory_work_item_sources s
+    JOIN factory_board_items b ON b.org_id=s.org_id AND b.factory_project_id=s.factory_project_id
+        AND b.work_item_id=s.work_item_id
+    WHERE s.org_id=$1 AND s.factory_project_id=$2 AND s.provider='github'
+        AND s.integration_id='github' AND s.source_type='pull-request' AND s.role='origin'
+        AND s.external_id=ANY($3::text[]) AND s.workspace_id IS NULL
+        AND NOT EXISTS (SELECT FROM factory_work_item_sources other
+            WHERE other.org_id=s.org_id AND other.factory_project_id=s.factory_project_id
+            AND other.work_item_id=s.work_item_id AND other.id<>s.id)
+    LIMIT 2 FOR UPDATE OF b,s
+"#;
+
+pub(super) async fn sync(
+    pool: &PgPool,
+    feed: &Feed,
+    linked: &[(String, String)],
+    parsed: &ParsedWebhook,
+    repository_id: &str,
+    ingest: &LinkedIngest,
+) -> sqlx::Result<bool> {
+    let payload = &parsed.payload;
+    let pull = &payload["pull_request"];
+    let patch = match (parsed.event.as_str(), payload["action"].as_str()) {
+        ("pull_request", Some("closed")) => {
+            let Some(merged) = pull["merged"].as_bool() else {
+                return Ok(false);
+            };
+            json!({"state":"closed", "merged":merged})
+        }
+        ("pull_request", Some("reopened")) => {
+            let mut patch = json!({"state":"open", "merged":false});
+            if let Some(draft) = pull["draft"].as_bool() {
+                patch["draft"] = Value::Bool(draft);
+            }
+            patch
+        }
+        _ => return Ok(false),
+    };
+    let Some(number) = pull["number"].as_u64().filter(|n| *n > 0) else {
+        return Ok(false);
+    };
+    let Some(repo) = payload["repository"]["full_name"].as_str() else {
+        return Ok(false);
+    };
+    let by_repo = format!("github:{repository_id}:pull-request:{number}");
+    let by_number = format!("github-pr:{number}");
+    let ids = [
+        format!("pull-request:{by_repo}"),
+        format!("pull-request:{by_number}"),
+        by_repo,
+        by_number,
+    ];
+    let path = format!("/{repo}/pull/{number}");
+    let mut tx = pool.begin().await?;
+    if sqlx::query_scalar::<_, bool>(PROVENANCE_SUBSCRIBED_SQL)
+        .bind(&ingest.provenance_target)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Ok(false);
+    }
+    let mut changed = Vec::new();
+    let now = Utc::now().trunc_subsecs(3);
+    for (org, project) in linked {
+        let mut cards = sqlx::query_as::<_, (String, i32, Value, Value)>(OWN_CARD)
+            .bind(org)
+            .bind(project)
+            .bind(&ids[..])
+            .fetch_all(&mut *tx)
+            .await?;
+        let [(id, revision, board, source)] = cards.as_mut_slice() else {
+            return Ok(false);
+        };
+        let meta = &source["metadata"];
+        if !payload["repository"]["id"].is_u64()
+            || meta["githubRepositoryId"] != payload["repository"]["id"]
+            || meta["githubPullRequestNumber"] != number
+            || source["url"].as_str().is_some_and(|url| {
+                !url::Url::parse(url).is_ok_and(|url| url.path().trim_end_matches('/') == path)
+            })
+        {
+            return Ok(false);
+        }
+        let Some(plan) = factory_work_item_patch_source::plan(board, source, &patch) else {
+            return Ok(false);
+        };
+        let receipt = json!({"status":"accepted", "itemId":id.as_str(), "revision":*revision, "code":null, "reason":null, "decisions":[]});
+        if record_result(&mut tx, org, project, &ingest.identity, &receipt, now)
+            .await?
+            .is_none()
+        {
+            continue;
+        }
+        if plan.update_source(&mut tx, source).await? {
+            sqlx::query("UPDATE factory_board_items SET changed_at=GREATEST(date_trunc('milliseconds',clock_timestamp()),date_trunc('milliseconds',changed_at)+interval '1 millisecond') WHERE id=$1::uuid AND org_id=$2 AND factory_project_id=$3")
+                .bind(id.as_str()).bind(org).bind(project).execute(&mut *tx).await?;
+            bump_board_version(&mut *tx, org, project).await?;
+            changed.push(project);
+        }
+    }
+    tx.commit().await?;
+    for project in changed {
+        feed.touch(project);
+    }
+    Ok(true)
+}

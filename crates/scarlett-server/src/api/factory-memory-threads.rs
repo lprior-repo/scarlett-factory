@@ -1,0 +1,438 @@
+use super::*;
+pub(super) async fn create_thread(
+    pool: &PgPool,
+    agent_id: &str,
+    body: &Value,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let issues = create_thread_body_issues(body);
+    if !issues.is_empty() {
+        return invalid_request_body(headers, issues);
+    }
+    let resource_id = json_string(body, "resourceId").unwrap_or_default();
+    if let Some(response) = agent_gate(pool, agent_id, headers).await {
+        return response;
+    }
+    let thread_id = json_string(body, "threadId").map_or_else(generated_thread_id, str::to_owned);
+    let title = json_string(body, "title").map_or("", |title| title);
+    let metadata = body.get("metadata").unwrap_or(&Value::Null);
+    let result = scarlett_memory::create_thread(
+        pool,
+        NewThread {
+            id: &thread_id,
+            resource_id: &resource_id,
+            title,
+            metadata,
+        },
+    )
+    .await;
+    match result {
+        Ok(Some(mut thread)) => {
+            if body.get("metadata").is_none()
+                && let Some(object) = thread.as_object_mut()
+            {
+                object.remove("metadata");
+            }
+            native_json(StatusCode::OK, thread, headers)
+        }
+        Ok(None) => resource_forbidden(headers),
+        Err(_) => storage_failure(headers),
+    }
+}
+fn generated_thread_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    format!("memory-{nanos}")
+}
+
+pub(super) async fn update_thread(
+    pool: &PgPool,
+    agent_id: &str,
+    thread_id: &str,
+    query: &[QueryPair],
+    body: &Value,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let query_resource = value(query, "resourceId");
+    let body_resource = json_string(body, "resourceId");
+    let issues = update_thread_body_issues(body);
+    if !issues.is_empty() {
+        return invalid_request_body(headers, issues);
+    }
+    if let Some(response) = agent_gate(pool, agent_id, headers).await {
+        return response;
+    }
+    let title = json_string(body, "title");
+    let metadata = body.get("metadata");
+    let mut transaction = match pool.begin().await {
+        Ok(transaction) => transaction,
+        Err(_) => return storage_failure(headers),
+    };
+    let existing_resource = match sqlx::query_scalar::<_, String>(
+        r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 FOR UPDATE"#,
+    )
+    .bind(thread_id)
+    .fetch_optional(&mut *transaction)
+    .await
+    {
+        Ok(Some(owner)) => owner,
+        Ok(None) => return thread_not_found(headers),
+        Err(_) => return storage_failure(headers),
+    };
+    if query_resource.is_some_and(|resource| resource != existing_resource)
+        || body_resource.is_some_and(|resource| resource != existing_resource)
+    {
+        return resource_forbidden(headers);
+    }
+    let result = sqlx::query_scalar::<_, Value>(
+        r#"UPDATE scarlett_threads SET title=COALESCE($2,title), metadata=CASE WHEN $3::boolean THEN $4::jsonb ELSE metadata END,
+             "updatedAt"=NOW(), "updatedAtZ"=NOW()
+           WHERE id=$1 AND "resourceId"=$5
+           RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',to_char(COALESCE("createdAtZ", "createdAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'updatedAt',to_char(COALESCE("updatedAtZ", "updatedAt") AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))"#,
+    )
+    .bind(thread_id)
+    .bind(title)
+    .bind(body.get("metadata").is_some())
+    .bind(metadata)
+    .bind(&existing_resource)
+    .fetch_optional(&mut *transaction)
+    .await;
+    match result {
+        Ok(Some(mut thread)) => match transaction.commit().await {
+            Ok(()) => {
+                if !thread["metadata"].is_object()
+                    && let Some(object) = thread.as_object_mut()
+                {
+                    object.remove("metadata");
+                }
+                native_json(StatusCode::OK, thread, headers)
+            }
+            Err(_) => storage_failure(headers),
+        },
+        Ok(None) => resource_forbidden(headers),
+        Err(_) => storage_failure(headers),
+    }
+}
+
+pub(super) async fn delete_thread(
+    pool: &PgPool,
+    thread_id: &str,
+    owner: Option<&str>,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    let result = async {
+        let mut transaction = pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await?;
+        let deleted = sqlx::query(
+            r#"DELETE FROM scarlett_threads WHERE id=$1 AND ($2::text IS NULL OR "resourceId"=$2)"#,
+        )
+        .bind(thread_id)
+        .bind(owner)
+        .execute(&mut *transaction)
+        .await?
+        .rows_affected();
+        if deleted == 0 && owner.is_some() {
+            return Ok(false);
+        }
+        sqlx::query("DELETE FROM scarlett_messages WHERE thread_id=$1")
+            .bind(thread_id)
+            .execute(&mut *transaction)
+            .await?;
+        transaction.commit().await?;
+        Ok::<bool, sqlx::Error>(deleted > 0)
+    }
+    .await;
+    match result {
+        Ok(true) => native_json(StatusCode::OK, json!({"result":"Thread deleted"}), headers),
+        Ok(false) => thread_not_found(headers),
+        Err(_) => storage_failure(headers),
+    }
+}
+
+fn transfer_body_issues(body: &Value) -> Option<Vec<Value>> {
+    let Some(object) = body.as_object() else {
+        return Some(vec![json!({"field":"root","message":"Expected an object"})]);
+    };
+    let mut issues = object
+        .keys()
+        .filter(|key| key.as_str() != "resourceId")
+        .map(|key| json!({"field":key,"message":"Unrecognized key"}))
+        .collect::<Vec<_>>();
+    match body.get("resourceId") {
+        Some(Value::String(resource_id)) if !resource_id.is_empty() => {}
+        Some(Value::String(_)) => issues.push(json!({"field":"resourceId","message":"Expected a non-empty string"})),
+        _ => issues.push(json!({"field":"resourceId","message":"Expected a string"})),
+    }
+    (!issues.is_empty()).then_some(issues)
+}
+
+pub(super) async fn transfer_thread(
+    pool: &PgPool,
+    thread_id: &str,
+    body: &Value,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    if let Some(issues) = transfer_body_issues(body) {
+        return invalid_request_body(headers, issues);
+    }
+    let Some(resource_id) = json_string(body, "resourceId") else {
+        return invalid_request_body(headers, vec![json!({"field":"resourceId","message":"Expected a string"})]);
+    };
+    let result = async {
+        let mut transaction = pool.begin().await.map_err(|_| ())?;
+        let source_resource = sqlx::query_scalar::<_, String>(
+            r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 FOR UPDATE"#,
+        )
+        .bind(thread_id)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|_| ())?;
+        let Some(source_resource) = source_resource else {
+            return Ok::<Option<Value>, ()>(None);
+        };
+        let thread = sqlx::query_scalar::<_, Value>(
+            r#"UPDATE scarlett_threads SET "resourceId"=$2, "updatedAt"=NOW(), "updatedAtZ"=NOW() WHERE id=$1
+               RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,'createdAt',"createdAtZ",'updatedAt',"updatedAtZ")"#,
+        )
+        .bind(thread_id)
+        .bind(resource_id)
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(|_| ())?;
+        sqlx::query(r#"UPDATE scarlett_messages SET "resourceId"=$1 WHERE thread_id=$2 AND "resourceId"=$3"#)
+            .bind(resource_id)
+            .bind(thread_id)
+            .bind(&source_resource)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|_| ())?;
+        sqlx::query(r#"UPDATE scarlett_observational_memory SET "resourceId"=$1
+            WHERE scope='thread' AND "threadId"=$2 AND "resourceId"=$3"#)
+            .bind(resource_id)
+            .bind(thread_id)
+            .bind(&source_resource)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|_| ())?;
+        transaction.commit().await.map_err(|_| ())?;
+        Ok(Some(thread))
+    }
+    .await;
+    match result {
+        Ok(Some(thread)) => native_json(StatusCode::OK, thread, headers),
+        Ok(None) => thread_not_found(headers),
+        Err(()) => storage_failure(headers),
+    }
+}
+
+fn clone_body_issues(body: &Value) -> Option<Vec<Value>> {
+    let Some(object) = body.as_object() else {
+        return Some(vec![json!({"field":"root","message":"Expected an object"})]);
+    };
+    let mut issues = object
+        .keys()
+        .filter(|key| !["newThreadId", "resourceId", "title", "metadata", "options"].contains(&key.as_str()))
+        .map(|key| json!({"field":key,"message":"Unrecognized key"}))
+        .collect::<Vec<_>>();
+    for field in ["newThreadId", "resourceId", "title"] {
+        if body.get(field).is_some_and(|value| !value.is_string()) {
+            issues.push(json!({"field":field,"message":"Expected a string"}));
+        }
+    }
+    if body.get("metadata").is_some_and(|value| !value.is_object()) {
+        issues.push(json!({"field":"metadata","message":"Expected an object"}));
+    }
+    if json_string(body, "resourceId") == Some("") {
+        issues.push(issue("resourceId", "Expected a non-empty string"));
+    }
+    if let Some(options) = body.get("options") {
+        if let Some(options_object) = options.as_object() {
+            for key in options_object.keys().filter(|key| !["messageLimit", "contextWindowOnly", "messageFilter"].contains(&key.as_str())) {
+                issues.push(json!({"field":format!("options.{key}"),"message":"Unrecognized key"}));
+            }
+            if options.get("messageLimit").is_some_and(|value| value.as_f64().is_none_or(|limit| {
+                limit > 0.0 && (limit.fract() != 0.0 || limit >= i64::MAX as f64)
+            })) {
+                issues.push(json!({"field":"options.messageLimit","message":"Expected a numeric limit with a whole number when positive"}));
+            }
+            if options.get("contextWindowOnly").is_some_and(|value| !value.is_boolean()) {
+                issues.push(json!({"field":"options.contextWindowOnly","message":"Expected a boolean"}));
+            } else if options["contextWindowOnly"].as_bool() == Some(true)
+                && (options.get("messageFilter").is_some() || options.get("messageLimit").is_some())
+            {
+                issues.push(json!({"field":"options.contextWindowOnly","message":"Cannot be combined with messageFilter or messageLimit"}));
+            }
+            if let Some(filter) = options.get("messageFilter") {
+                if let Some(filter_object) = filter.as_object() {
+                    for key in filter_object.keys().filter(|key| !["startDate", "endDate", "messageIds"].contains(&key.as_str())) {
+                        issues.push(json!({"field":format!("options.messageFilter.{key}"),"message":"Unrecognized key"}));
+                    }
+                    for field in ["startDate", "endDate"] {
+                        if filter.get(field).is_some_and(|value| value.as_str().and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok()).is_none()) {
+                            issues.push(json!({"field":format!("options.messageFilter.{field}"),"message":"Expected a date-time"}));
+                        }
+                    }
+                    if filter.get("messageIds").is_some_and(|value| !value.as_array().is_some_and(|ids| ids.iter().all(Value::is_string))) {
+                        issues.push(json!({"field":"options.messageFilter.messageIds","message":"Expected an array of strings"}));
+                    }
+                } else {
+                    issues.push(json!({"field":"options.messageFilter","message":"Expected an object"}));
+                }
+            }
+        } else {
+            issues.push(json!({"field":"options","message":"Expected an object"}));
+        }
+    }
+    (!issues.is_empty()).then_some(issues)
+}
+
+pub(super) async fn clone_thread(
+    pool: &PgPool,
+    thread_id: &str,
+    owner: Option<&str>,
+    body: &Value,
+    headers: &axum::http::HeaderMap,
+) -> Response {
+    if let Some(issues) = clone_body_issues(body) {
+        return invalid_request_body(headers, issues);
+    }
+    let options = &body["options"];
+    let filter = &options["messageFilter"];
+    let message_ids = filter["messageIds"].as_array().map(|ids| {
+        ids.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    });
+    let start_date = filter["startDate"].as_str().and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok()).map(|date| date.with_timezone(&chrono::Utc));
+    let end_date = filter["endDate"].as_str().and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok()).map(|date| date.with_timezone(&chrono::Utc));
+    let message_limit = options["messageLimit"].as_f64().filter(|limit| *limit > 0.0).map(|limit| limit as i64);
+    let new_id = json_string(body, "newThreadId").map_or_else(generated_thread_id, str::to_owned);
+    let result = async {
+        let mut transaction = pool.begin().await.map_err(|_| ())?;
+        let source_resource = sqlx::query_scalar::<_, String>(
+            r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 AND ($2::text IS NULL OR "resourceId"=$2) FOR SHARE"#,
+        )
+        .bind(thread_id)
+        .bind(owner)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|_| ())?;
+        let Some(source_resource) = source_resource else {
+            return Ok::<Option<Value>, ()>(None);
+        };
+        let observation = super::clone_om::active_thread_om_snapshot(
+            &mut transaction, thread_id, &source_resource,
+        ).await.map_err(|_| ())?;
+        let context_watermark = if options["contextWindowOnly"].as_bool() == Some(true) {
+            observation.as_ref().and_then(|record| record.last_observed_at_ms)
+                .and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis)
+        } else {
+            None
+        };
+        let mut cloned = sqlx::query_scalar::<_, Value>(
+            r#"WITH selected AS MATERIALIZED (
+                   SELECT m.id AS old_id, m.thread_id, m.content, m.role, m.type,
+                          m."createdAt", m."createdAtZ"
+                   FROM scarlett_messages m
+                   WHERE m.thread_id=$1 AND m."resourceId"=$2
+                     AND ($7::text[] IS NULL OR cardinality($7::text[])=0 OR m.id=ANY($7))
+                     AND ($8::timestamptz IS NULL OR COALESCE(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC') >= $8)
+                     AND ($9::timestamptz IS NULL OR COALESCE(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC') <= $9)
+                     AND ($11::timestamptz IS NULL OR date_trunc('milliseconds',COALESCE(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC')) > $11)
+                   ORDER BY COALESCE(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC') DESC,m.id DESC
+                   LIMIT $10
+               ), copied AS MATERIALIZED (
+                   SELECT old_id,gen_random_uuid()::text AS new_id,thread_id,content,role,type,"createdAt","createdAtZ"
+                   FROM selected
+               ), new_thread AS (
+                   INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","createdAtZ","updatedAt","updatedAtZ")
+                   SELECT $3,COALESCE($4,$2),COALESCE(NULLIF($5,''),'Clone of ' || source.title),
+                     CASE WHEN jsonb_typeof(source.metadata->'workingMemory')='string'
+                       THEN jsonb_build_object('workingMemory',source.metadata->'workingMemory')
+                       ELSE '{}'::jsonb END || COALESCE($6,'{}'::jsonb) || jsonb_build_object('clone',jsonb_build_object(
+                       'sourceThreadId',$1,'clonedAt',NOW(),
+                       'lastMessageId',(SELECT old_id FROM copied ORDER BY COALESCE("createdAtZ","createdAt" AT TIME ZONE 'UTC') DESC,old_id DESC LIMIT 1)
+                     )),NOW(),NOW(),NOW(),NOW()
+                   FROM scarlett_threads source WHERE source.id=$1
+                   RETURNING jsonb_build_object('id',id,'resourceId',"resourceId",'title',title,'metadata',metadata,
+                       'createdAt',"createdAtZ",'updatedAt',"updatedAtZ") AS thread
+               ), inserted AS (
+                   INSERT INTO scarlett_messages (id,thread_id,content,role,type,"createdAt","createdAtZ","resourceId")
+                   SELECT copied.new_id,$3,copied.content,copied.role,copied.type,copied."createdAt",copied."createdAtZ",COALESCE($4,$2)
+                   FROM copied CROSS JOIN new_thread
+                   RETURNING id
+               )
+               SELECT jsonb_build_object(
+                   'thread',new_thread.thread,
+                   'idMap',COALESCE(jsonb_object_agg(copied.old_id,copied.new_id)
+                       FILTER (WHERE copied.old_id IS NOT NULL),'{}'::jsonb),
+                   'clonedMessages',COALESCE(jsonb_agg(jsonb_build_object(
+                       'id',copied.new_id,'content',copied.content,
+                       'role',copied.role,'type',copied.type,
+                       'createdAt',to_char(COALESCE(copied."createdAtZ" AT TIME ZONE 'UTC',copied."createdAt"), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+                       'threadId',$3,'resourceId',COALESCE($4,$2)
+                   ) ORDER BY COALESCE(copied."createdAtZ",copied."createdAt" AT TIME ZONE 'UTC'),copied.old_id)
+                     FILTER (WHERE copied.old_id IS NOT NULL),'[]'::jsonb)
+               )
+               FROM new_thread LEFT JOIN copied ON TRUE LEFT JOIN inserted ON inserted.id=copied.new_id
+               GROUP BY new_thread.thread"#,
+        )
+        .bind(thread_id)
+        .bind(&source_resource)
+        .bind(&new_id)
+        .bind(json_string(body, "resourceId"))
+        .bind(json_string(body, "title"))
+        .bind(body.get("metadata"))
+        .bind(message_ids.as_deref())
+        .bind(start_date)
+        .bind(end_date)
+        .bind(message_limit)
+        .bind(context_watermark)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|_| ())?;
+        if let Some(value) = cloned.as_mut().and_then(Value::as_object_mut) {
+            let id_map = value.remove("idMap").ok_or(())?;
+            if let Some(observation) = observation {
+                super::clone_om::clone_active_thread_om(
+                    &mut transaction,
+                    &observation,
+                    &new_id,
+                    json_string(body, "resourceId").unwrap_or(&source_resource),
+                    &id_map,
+                ).await.map_err(|_| ())?;
+            }
+        }
+        transaction.commit().await.map_err(|_| ())?;
+        Ok(cloned)
+    }
+    .await;
+    match result {
+        Ok(Some(mut cloned)) => {
+            if let Some(messages) = cloned.get_mut("clonedMessages").and_then(Value::as_array_mut) {
+                for message in messages {
+                    if let Some(content) = message.get_mut("content")
+                        && let Some(raw) = content.as_str()
+                    {
+                        *content = serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_owned()));
+                    }
+                    if matches!(message.get("type").and_then(Value::as_str), None | Some("v2"))
+                        && let Some(object) = message.as_object_mut()
+                    {
+                        object.remove("type");
+                    }
+                }
+            }
+            native_json(StatusCode::OK, cloned, headers)
+        }
+        Ok(None) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Source thread not found"}),
+            headers,
+        ),
+        Err(()) => storage_failure(headers),
+    }
+}
