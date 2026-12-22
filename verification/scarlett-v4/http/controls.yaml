@@ -1,0 +1,40 @@
+---
+read-mutates:
+- HReadsPure
+- 4
+denied-writes:
+- HRefusalHasNoEffect
+- 3
+unavailable-serves:
+- HUnavailableHasNoEffect
+- 1
+retired-serves:
+- HUnavailableHasNoEffect
+- 1
+rid-twice:
+- HRequestIdOnce
+- 154
+orphan-create:
+- HNoOrphans
+- 10
+no-cascade:
+- HNoOrphans
+- 27
+duplicate-natural:
+- HNaturalKeyUnique
+- 4
+resend:
+- HExternalAtMostOnce
+- 1
+stuck-reconcile:
+- HExternalResolves
+- 1
+stream-unbounded:
+- HStreamsBounded
+- 1
+block-op:
+- HEveryOperationServes
+- 1
+open-gate:
+- HMutationsGated
+- 1
