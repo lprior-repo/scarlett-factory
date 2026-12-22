@@ -84,7 +84,7 @@ fn statement_count_and_tables_match_the_pinned_manifest() {
     actual.sort();
     expected.sort();
 
-    assert_eq!(expected.len(), 91);
+    assert_eq!(expected.len(), 90);
     assert_eq!(actual.len(), expected.len());
     assert_eq!(actual, expected);
 }
