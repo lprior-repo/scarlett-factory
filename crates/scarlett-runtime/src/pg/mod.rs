@@ -26,6 +26,7 @@ pub mod memory_message_query;
 pub mod memory_message_save;
 pub mod memory_message_write;
 pub mod memory_messages;
+pub mod memory_semantic_hydration;
 pub mod memory_settings;
 pub mod memory_thread_list;
 pub mod memory_threads;
