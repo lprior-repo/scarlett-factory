@@ -146,7 +146,7 @@ async fn check_anchor(fixture: &Fixture, response: &Value, id: &str, thread: &st
     ).bind(id).bind(thread).fetch_one(&fixture.pool).await?;
     assert_eq!((role.as_str(), owner.as_str(), thread_owner.as_str()), ("assistant", OWNER, OWNER));
     assert_eq!(content["parts"], json!([{"type":"text","text":TEST_REPLY}]));
-    let metadata = &content["metadata"]["mastra"]["response"];
+    let metadata = &content["metadata"]["scarlett"]["response"];
     assert_eq!(metadata["agentId"], AGENT);
     assert_eq!(metadata["messageIds"], json!([id]));
     assert_eq!(metadata["outputItems"], output);
@@ -195,9 +195,9 @@ async fn check_lineage_guards(fixture: &Fixture, anchor_id: &str, thread: &str) 
     .bind(anchor_id)
     .fetch_one(&fixture.pool)
     .await?;
-    child["metadata"]["mastra"]["response"]["messageIds"] = json!([child_id]);
-    child["metadata"]["mastra"]["response"]["outputItems"][0]["id"] = json!(child_id);
-    child["metadata"]["mastra"]["response"]["parentResponseId"] = json!(anchor_id);
+    child["metadata"]["scarlett"]["response"]["messageIds"] = json!([child_id]);
+    child["metadata"]["scarlett"]["response"]["outputItems"][0]["id"] = json!(child_id);
+    child["metadata"]["scarlett"]["response"]["parentResponseId"] = json!(anchor_id);
     sqlx::query(
         r#"INSERT INTO public.scarlett_messages (id, thread_id, content, role, type, "resourceId", "createdAt", "createdAtZ")
            VALUES ($1, $2, $3, 'assistant', 'v2', $4, now() AT TIME ZONE 'UTC', now())"#,
@@ -214,7 +214,7 @@ async fn check_lineage_guards(fixture: &Fixture, anchor_id: &str, thread: &str) 
         .fetch_one(&fixture.pool)
         .await?;
     let decoded_child: Value = serde_json::from_str(&raw_child)?;
-    assert_eq!(decoded_child["metadata"]["mastra"]["response"]["parentResponseId"], anchor_id);
+    assert_eq!(decoded_child["metadata"]["scarlett"]["response"]["parentResponseId"], anchor_id);
     let (child_is_anchor, child_parent): (bool, Option<String>) = sqlx::query_as(
         "SELECT public.scarlett_responses_is_anchor(id, role, content), public.scarlett_responses_parent(content) FROM public.scarlett_messages WHERE id=$1",
     )
@@ -355,7 +355,7 @@ async fn check_json_object(fixture: &Fixture) -> TestResult {
         "SELECT content::jsonb FROM public.scarlett_messages WHERE id=$1",
     ).bind(anchor_id).fetch_one(&fixture.pool).await?;
     assert_eq!(content["parts"], json!([{"type":"text","text":"{\"verdict\":\"ready\",\"count\":7}"}]));
-    let metadata = &content["metadata"]["mastra"]["response"];
+    let metadata = &content["metadata"]["scarlett"]["response"];
     assert_eq!(metadata["text"], json!({"format":{"type":"json_object"}}));
     assert_eq!(metadata["agentId"], agent);
     assert_eq!(metadata["store"], true);
@@ -725,7 +725,7 @@ async fn check_stored_format(fixture: &Fixture, response: &Value, agent: &str, f
     let content: Value = sqlx::query_scalar(
         "SELECT content::jsonb FROM public.scarlett_messages WHERE id=$1",
     ).bind(id).fetch_one(&fixture.pool).await?;
-    let metadata = &content["metadata"]["mastra"]["response"];
+    let metadata = &content["metadata"]["scarlett"]["response"];
     assert_eq!(metadata["text"], json!({"format":format}));
     assert_eq!(metadata["agentId"], agent);
     assert_eq!(metadata["store"], true);

@@ -12,9 +12,9 @@ BEGIN
     END IF;
     body := message_content::jsonb;
     RETURN body->>'format' = '2'
-        AND body#>>'{metadata,mastra,response,store}' = 'true'
-        AND body#>'{metadata,mastra,response,messageIds}' = jsonb_build_array(message_id)
-        AND body#>>'{metadata,mastra,response,outputItems,0,id}' = message_id;
+        AND body#>>'{metadata,scarlett,response,store}' = 'true'
+        AND body#>'{metadata,scarlett,response,messageIds}' = jsonb_build_array(message_id)
+        AND body#>>'{metadata,scarlett,response,outputItems,0,id}' = message_id;
 EXCEPTION WHEN invalid_text_representation THEN
     RETURN false;
 END;
@@ -26,7 +26,7 @@ LANGUAGE plpgsql IMMUTABLE AS $$
 DECLARE body jsonb;
 BEGIN
     body := message_content::jsonb;
-    RETURN body#>>'{metadata,mastra,response,parentResponseId}';
+    RETURN body#>>'{metadata,scarlett,response,parentResponseId}';
 EXCEPTION WHEN invalid_text_representation THEN
     RETURN NULL;
 END;
