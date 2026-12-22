@@ -1,0 +1,68 @@
+- ddl_function: crates/scarlett-server/src/api/factory-observability-store.rs:45 install
+  runs: once_per_process
+  reached_from_startup: true
+  operations: []
+  note: "install is reached only via ensure_schema (factory-observability-store.rs:38), whose only non-test caller is the boot sequence at crates/scarlett-server/src/main.rs:474. No static guard, but there is no request-path caller. The install call is gated by the SCARLETT_LOCAL_OBSERVABILITY check at factory-observability-store.rs:39. Other install callers are tests (factory-observability-trace-delta-tests-removal.rs:167,173)."
+
+- ddl_function: crates/scarlett-server/src/api/factory-status-voice.rs:132 ensure_installation_schema
+  runs: every_call
+  reached_from_startup: false
+  operations:
+  - id: get_web_github_status
+    method: GET
+    call_chain: "handle (crates/scarlett-server/src/api/factory-status-voice.rs:21, route crates/scarlett-server/src/api/factory-router.rs:1632) -> github_configured_status (crates/scarlett-server/src/api/factory-status-voice.rs:41 call, :83 def) -> ensure_installation_schema (crates/scarlett-server/src/api/factory-status-voice.rs:84 call, :132 def; CREATE TABLE at :133, CREATE UNIQUE INDEX at :136)"
+  note: "Reached only when storage.github_configured is true and local_request passes (factory-status-voice.rs:24-41). The missing-config branch returns before the DDL."
+
+- ddl_function: crates/scarlett-server/src/api/factory-web-voice.rs:343 ensure_schema
+  runs: every_call
+  reached_from_startup: false
+  operations:
+  - id: get_web_voice_settings
+    method: GET
+    call_chain: "handle (crates/scarlett-server/src/api/factory-status-voice.rs:21, route crates/scarlett-server/src/api/factory-router.rs:1667) -> settings call (crates/scarlett-server/src/api/factory-status-voice.rs:47) -> settings (crates/scarlett-server/src/api/factory-web-voice.rs:450) -> ensure_schema call (crates/scarlett-server/src/api/factory-web-voice.rs:481) -> ensure_schema (crates/scarlett-server/src/api/factory-web-voice.rs:343; CREATE TABLE at :344, CREATE UNIQUE INDEX at :347)"
+  - id: put_web_voice_settings
+    method: PUT
+    call_chain: "handle (crates/scarlett-server/src/api/factory-status-voice.rs:21, route crates/scarlett-server/src/api/factory-router.rs:1667) -> settings call (crates/scarlett-server/src/api/factory-status-voice.rs:47) -> settings (crates/scarlett-server/src/api/factory-web-voice.rs:450) -> ensure_schema call (crates/scarlett-server/src/api/factory-web-voice.rs:481) -> ensure_schema (crates/scarlett-server/src/api/factory-web-voice.rs:343; CREATE TABLE at :344, CREATE UNIQUE INDEX at :347)"
+  - id: post_web_voice_transcribe
+    method: POST
+    call_chain: "transcribe (crates/scarlett-server/src/api/factory-web-voice.rs:623) -> selection call (crates/scarlett-server/src/api/factory-web-voice.rs:642) -> selection (crates/scarlett-server/src/api/factory-web-voice.rs:528; ensure_schema call at :534) -> ensure_schema (crates/scarlett-server/src/api/factory-web-voice.rs:343)"
+  - id: post_web_voice_live_session
+    method: POST
+    call_chain: "live_session (crates/scarlett-server/src/api/factory-web-voice.rs:689) -> selection call (crates/scarlett-server/src/api/factory-web-voice.rs:695) -> selection (crates/scarlett-server/src/api/factory-web-voice.rs:528; ensure_schema call at :534) -> ensure_schema (crates/scarlett-server/src/api/factory-web-voice.rs:343)"
+  - id: get_api_agents_agentId_voice_listener
+    method: GET
+    call_chain: "get_listener (crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs:34) -> dispatch (crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs:77) -> agent::execute call (crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs:113) -> execute (crates/scarlett-server/src/api/factory-web-voice-agent.rs:21) Listener arm -> selection call (crates/scarlett-server/src/api/factory-web-voice-agent.rs:52) -> selection (crates/scarlett-server/src/api/factory-web-voice.rs:528; ensure_schema call at :534) -> ensure_schema (crates/scarlett-server/src/api/factory-web-voice.rs:343)"
+  - id: post_api_agents_agentId_listen
+    method: POST
+    call_chain: "listen (crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs:61) -> dispatch (crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs:77) -> agent::execute call (crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs:113) -> execute (crates/scarlett-server/src/api/factory-web-voice-agent.rs:21) Listen arm -> selection call (crates/scarlett-server/src/api/factory-web-voice-agent.rs:52) -> selection (crates/scarlett-server/src/api/factory-web-voice.rs:528; ensure_schema call at :534) -> ensure_schema (crates/scarlett-server/src/api/factory-web-voice.rs:343)"
+  - id: post_api_agents_agentId_voice_listen
+    method: POST
+    call_chain: "listen (crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs:61) -> dispatch (crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs:77) -> agent::execute call (crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs:113) -> execute (crates/scarlett-server/src/api/factory-web-voice-agent.rs:21) Listen arm -> selection call (crates/scarlett-server/src/api/factory-web-voice-agent.rs:52) -> selection (crates/scarlett-server/src/api/factory-web-voice.rs:528; ensure_schema call at :534) -> ensure_schema (crates/scarlett-server/src/api/factory-web-voice.rs:343)"
+  note: "Speakers and Speak actions (get_speakers at factory-legacy-api-agent-voice.rs:23, speak at :45; web speakers/speak ids) return inside the Speakers|Speak arm of execute and never reach selection (factory-web-voice-agent.rs:52). Listen with a missing audio body returns 400 before execute (factory-legacy-api-agent-voice.rs dispatch, validation arm), so it does not reach the DDL either."
+
+- ddl_function: crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:82 ensure_schemas
+  runs: once_per_process
+  reached_from_startup: false
+  operations:
+  - id: get_web_config_custom_providers
+    method: GET
+    call_chain: "custom_providers (crates/scarlett-server/src/api/factory-catalog-routes.rs:224) -> ensure_ready call (crates/scarlett-server/src/api/factory-catalog-routes.rs:242) -> ensure_ready (crates/scarlett-server/src/api/factory-catalog-routes.rs:142; start_attempt at :157) -> start_attempt (crates/scarlett-server/src/api/factory-catalog-routes.rs:170) -> readiness::init call in spawned task (crates/scarlett-server/src/api/factory-catalog-routes.rs:176) -> init (crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:195; ensure_schemas call at :208) -> ensure_schemas (crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:82; CREATE TABLE custom_providers :84, user_custom_providers :120, indexes :114 and :152) -> evolve_columns (crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:160) -> ALTER TABLE (crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:166)"
+  - id: get_web_config_providers
+    method: GET
+    call_chain: "providers (crates/scarlett-server/src/api/factory-provider-listing.rs:24; model_catalog_data call at :35 in the local branch) -> model_catalog_data (crates/scarlett-server/src/api/factory-catalog-routes.rs:69; ensure_model_catalog_ready call at :74) -> ensure_model_catalog_ready (crates/scarlett-server/src/api/factory-catalog-routes.rs:125; ensure_ready call at :126) -> ensure_ready (crates/scarlett-server/src/api/factory-catalog-routes.rs:142) -> start_attempt (:170) -> readiness::init (:176) -> init (crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:195) -> ensure_schemas call (:208) -> ensure_schemas (factory-custom-provider-readiness.rs:82) -> evolve_columns (:160) -> ALTER TABLE (:166)"
+  - id: get_web_config_models
+    method: GET
+    call_chain: "models (crates/scarlett-server/src/api/factory-models-route.rs:34; model_catalog_data call at :155) -> model_catalog_data (crates/scarlett-server/src/api/factory-catalog-routes.rs:69) -> ensure_model_catalog_ready (:125) -> ensure_ready (:142) -> start_attempt (:170) -> readiness::init (:176) -> init (crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:195) -> ensure_schemas call (:208) -> ensure_schemas (factory-custom-provider-readiness.rs:82) -> evolve_columns (:160) -> ALTER TABLE (:166)"
+  - id: get_web_config_om
+    method: GET
+    call_chain: "get (crates/scarlett-server/src/api/factory-om-observe-attachments.rs:128; run call at :153) -> run (crates/scarlett-server/src/api/factory-om-observe-attachments.rs:243; model_catalog_data call at :257) -> model_catalog_data (crates/scarlett-server/src/api/factory-catalog-routes.rs:69) -> ensure_model_catalog_ready (:125) -> ensure_ready (:142) -> start_attempt (:170) -> readiness::init (:176) -> init (crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:195) -> ensure_schemas call (:208) -> ensure_schemas (factory-custom-provider-readiness.rs:82) -> evolve_columns (:160) -> ALTER TABLE (:166)"
+  - id: put_web_config_om_observe_attachments
+    method: PUT
+    call_chain: "put_observe_attachments (crates/scarlett-server/src/api/factory-om-observe-attachments.rs:163; put call at :169) -> put (crates/scarlett-server/src/api/factory-om-observe-attachments.rs:213; run call at :230) -> run (factory-om-observe-attachments.rs:243; model_catalog_data call at :257) -> model_catalog_data (crates/scarlett-server/src/api/factory-catalog-routes.rs:69) -> ensure_model_catalog_ready (:125) -> ensure_ready (:142) -> start_attempt (:170) -> readiness::init (:176) -> init (crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:195) -> ensure_schemas call (:208) -> ensure_schemas (factory-custom-provider-readiness.rs:82) -> evolve_columns (:160) -> ALTER TABLE (:166)"
+  - id: put_web_config_om_thresholds
+    method: PUT
+    call_chain: "put_thresholds (crates/scarlett-server/src/api/factory-om-observe-attachments.rs:179; put call at :185) -> put (crates/scarlett-server/src/api/factory-om-observe-attachments.rs:213; run call at :230) -> run (factory-om-observe-attachments.rs:243; model_catalog_data call at :257) -> model_catalog_data (crates/scarlett-server/src/api/factory-catalog-routes.rs:69) -> ensure_model_catalog_ready (:125) -> ensure_ready (:142) -> start_attempt (:170) -> readiness::init (:176) -> init (crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:195) -> ensure_schemas call (:208) -> ensure_schemas (factory-custom-provider-readiness.rs:82) -> evolve_columns (:160) -> ALTER TABLE (:166)"
+  - id: put_web_config_om_role_model
+    method: PUT
+    call_chain: "put_model (crates/scarlett-server/src/api/factory-om-observe-attachments.rs:195; put call at :202) -> put (crates/scarlett-server/src/api/factory-om-observe-attachments.rs:213; run call at :230) -> run (factory-om-observe-attachments.rs:243; model_catalog_data call at :257) -> model_catalog_data (crates/scarlett-server/src/api/factory-catalog-routes.rs:69) -> ensure_model_catalog_ready (:125) -> ensure_ready (:142) -> start_attempt (:170) -> readiness::init (:176) -> init (crates/scarlett-server/src/api/factory-custom-provider-readiness.rs:195) -> ensure_schemas call (:208) -> ensure_schemas (factory-custom-provider-readiness.rs:82) -> evolve_columns (:160) -> ALTER TABLE (:166)"
+  note: "Guard: ensure_ready (factory-catalog-routes.rs:142-160) caches the attempt in init.attempt and returns early once it is Ready (:147), so DDL runs once per process on success. It starts a new attempt after a Failed outcome, so the DDL can run again after a failure. The PUT operations reach the DDL only when the request body parses (route.parse in put). Not reached, checked by grep: credentials_ready callers (factory-oauth-routes.rs:70, factory-web-legacy-gateway.rs:41,74, factory-web-provider-key.rs:47) call ensure_ready_soft (factory-catalog-routes.rs:102-105), which is a different gate. POST and DELETE /web/config/custom-providers (factory-custom-providers.rs:166, :253) have no ensure_ready or model_catalog_data call. Test-only callers: factory-legacy-api-agent-controller-model.rs:214 (inside cfg(test) at :150) and factory-controller-turn-tests.rs:728."

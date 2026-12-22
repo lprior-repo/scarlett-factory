@@ -1,0 +1,39 @@
+- ddl_function: crates/scarlett-runtime/src/pg/collection.rs:190 ensure_collection
+  runs: once_per_process
+  reached_from_startup: true
+  operations:
+  - id: get_web_config_default_model
+    method: GET
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:1387-1388 (route "/web/config/default-model" -> any(factory_model_preferences::handle)) -> handle crates/scarlett-server/src/api/factory-model-preferences.rs:78 -> ensure_ready call at factory-model-preferences.rs:120 (fn at :48, get_or_try_init at :55-57) -> closure at factory-model-preferences.rs:56 -> ensure_collection crates/scarlett-runtime/src/pg/collection.rs:190 (guard-free itself; the OnceCell is Readiness at factory-model-preferences.rs:46). Handler get at factory-model-preferences.rs:352 runs only after the guard (dispatch at :124).
+  - id: put_web_config_default_model
+    method: PUT
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:1387-1388 -> handle crates/scarlett-server/src/api/factory-model-preferences.rs:78 -> ensure_ready at factory-model-preferences.rs:120 (fn :48, closure :56) -> ensure_collection crates/scarlett-runtime/src/pg/collection.rs:190. Handler set_default_model at factory-model-preferences.rs:360, dispatched at :157.
+  - id: put_web_config_model_packs
+    method: PUT
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:1405-1406 (route "/web/config/model-packs") -> handle crates/scarlett-server/src/api/factory-model-preferences.rs:78 -> ensure_ready at factory-model-preferences.rs:120 (fn :48, closure :56) -> ensure_collection crates/scarlett-runtime/src/pg/collection.rs:190. Handler set_model_packs at factory-model-preferences.rs:409, dispatched at :159.
+  - id: put_web_config_session_model
+    method: PUT
+    call_chain: crates/scarlett-server/src/api/factory-router.rs:1627-1628 (route "/web/config/session-model") -> handle crates/scarlett-server/src/api/factory-model-preferences.rs:78 -> ensure_ready at factory-model-preferences.rs:120 (fn :48, closure :56) -> ensure_collection crates/scarlett-runtime/src/pg/collection.rs:190. Handler set_session_model at factory-model-preferences.rs:162, dispatched at :154.
+  note: >-
+    Guard: Readiness(OnceCell<()>) at factory-model-preferences.rs:46 is attached as an Extension layer at crates/scarlett-server/src/api/factory-router.rs:2107 inside the single router chain built by router_with_provider_registry (factory-router.rs:921, chain starts at :933). That router is built once at startup by units::router in crates/scarlett-server/src/main.rs:704. The OnceCell uses get_or_try_init, so a failed ensure is retried on the next request until it succeeds; "once_per_process" holds only after the first success. The same function is also reached at startup: crates/scarlett-server/src/main.rs:467 -> fresh_schema::reconcile_legacy_tables (crates/scarlett-server/src/api/factory-fresh-schema.rs:161) -> ensure_collection at factory-fresh-schema.rs:166 (no request-path caller of reconcile_legacy_tables found; only tests). Other ensure_collection call sites not counted: factory-legacy-api-schedules.rs:206-207 is #[cfg(test)] only; factory-intake-init.rs:261 defines its own local ensure_collection and does not call the runtime function; factory-model-preferences is the only request-path caller.
+
+- ddl_function: crates/scarlett-runtime/src/pg/workflow_history_import.rs:234 ensure_retired_table
+  runs: every_call
+  reached_from_startup: true
+  operations: []
+  note: >-
+    Not guarded: CREATE TABLE IF NOT EXISTS and ALTER TABLE run on every call of import_workflow_history_v1 (workflow_history_import.rs:134) and import_workflow_history_v1_page (:152). The only non-test caller of the page function is the startup boot path: crates/scarlett-server/src/main.rs:504 -> workflow_import_boot::complete (crates/scarlett-server/src/workflow_import_boot.rs, drain at :38 closure calls import_workflow_history_v1_page). The non-page function import_workflow_history_v1 has no non-test caller in crates/. No HTTP handler under crates/scarlett-server/src/api/ reaches either function (only test files call them), so no operation is reported.
+
+- ddl_function: crates/scarlett-runtime/src/pg/protected_incarnation/schema.rs:338 install_guards
+  runs: every_call
+  reached_from_startup: false
+  operations: []
+  note: >-
+    DDL (CREATE TABLE via GRANT_TABLE at :345-347, ALTER TABLE ENABLE ALWAYS TRIGGER via install_triggers at :358-374) runs from reconcile (schema.rs:38, install_guards call at :64) when install=true, reached from the pub fn ensure_protected_incarnation_schema (schema.rs:24). That pub fn has no guard and no non-test caller in crates/ (re-exported at crates/scarlett-runtime/src/pg/protected_incarnation.rs:6; only used in crates/scarlett-runtime/tests/pg/protected_incarnation*). check_protected_incarnation_schema (:28) passes install=false and does not run this DDL. No request path found, so no operation is reported.
+
+- ddl_function: crates/scarlett-runtime/src/embed/observation_sql.rs:11 CREATE_TABLE (with CREATE_EXTENSION :9, ADD_NAMESPACE :49, CREATE_NAMESPACE_INDEX :51, CREATE_IVFFLAT :96)
+  runs: unknown
+  reached_from_startup: false
+  operations: []
+  note: >-
+    These are SQL string constants, not functions. They are consumed only by observation_index::create_statements (crates/scarlett-runtime/src/embed/observation_index.rs:47) and metadata_index_statement (:39), and neither has a caller outside crates/scarlett-runtime/tests/embed/ in crates/. No code that executes these strings was found outside tests, so no request path could be traced and no operation is reported.
