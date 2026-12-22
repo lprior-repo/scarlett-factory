@@ -7,6 +7,9 @@ use std::str::FromStr;
 use super::{FRESH_SCHEMA_STATEMENT_COUNT, StartupSchemaOutcome, ensure_public_schema, sources};
 use scarlett_runtime::pg::collection::{CollectionSchema, Column, ColumnType, ensure_collection};
 
+#[path = "workspace-timeout-tests.rs"]
+mod workspace_timeout_tests;
+
 pub(crate) struct Lab {
     pub(crate) pool: PgPool,
     admin: PgConnection,
@@ -971,3 +974,4 @@ async fn generated_composite_tables_accept_rows_sharing_one_key_component()
         .await?;
     Ok(())
 }
+

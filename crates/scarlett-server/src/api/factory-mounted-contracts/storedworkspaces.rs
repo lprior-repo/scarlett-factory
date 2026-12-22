@@ -75,7 +75,13 @@ async fn mounted_stored_workspace_crud_paginates_and_deletes_only_requested_work
     assert_eq!(created["tools"], json!({"enabled":false}));
     assert_eq!(created["autoSync"], true);
     assert_eq!(created["operationTimeout"], 45000);
-    assert!(created["resolvedVersionId"].is_string(), "{created}");
+    assert!(created.get("resolvedVersionId").is_none(), "{created}");
+    let initial_version: String = sqlx::query_scalar(
+        "SELECT id FROM scarlett_workspace_versions WHERE \"workspaceId\"=$1 ORDER BY \"versionNumber\" DESC LIMIT 1",
+    )
+    .bind("mounted-ws-delete-target")
+    .fetch_one(&fx.pool)
+    .await?;
 
     let (status, retained) = send(
         &router,
@@ -135,7 +141,7 @@ async fn mounted_stored_workspace_crud_paginates_and_deletes_only_requested_work
     assert_eq!(status, StatusCode::OK, "{detail}");
     assert_eq!(detail["filesystem"], created["filesystem"]);
     assert_eq!(detail["metadata"], json!({"team":"alpha"}));
-    let initial_version = detail["resolvedVersionId"].clone();
+    assert!(detail.get("resolvedVersionId").is_none(), "{detail}");
 
     let (status, updated) = send(
         &router,
@@ -148,7 +154,14 @@ async fn mounted_stored_workspace_crud_paginates_and_deletes_only_requested_work
     assert_eq!(updated["description"], "Updated description");
     assert_eq!(updated["autoSync"], false);
     assert_eq!(updated["filesystem"], created["filesystem"]);
-    assert_ne!(updated["resolvedVersionId"], initial_version);
+    assert!(updated.get("resolvedVersionId").is_none(), "{updated}");
+    let updated_version: String = sqlx::query_scalar(
+        "SELECT id FROM scarlett_workspace_versions WHERE \"workspaceId\"=$1 ORDER BY \"versionNumber\" DESC LIMIT 1",
+    )
+    .bind("mounted-ws-delete-target")
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_ne!(updated_version, initial_version);
 
     let (status, retained_detail) = send(
         &router,
@@ -159,7 +172,13 @@ async fn mounted_stored_workspace_crud_paginates_and_deletes_only_requested_work
     .await?;
     assert_eq!(status, StatusCode::OK, "{retained_detail}");
     assert_eq!(retained_detail["name"], "Retained Workspace");
-    let retained_version = retained_detail["resolvedVersionId"].clone();
+    assert!(retained_detail.get("resolvedVersionId").is_none(), "{retained_detail}");
+    let retained_version: String = sqlx::query_scalar(
+        "SELECT id FROM scarlett_workspace_versions WHERE \"workspaceId\"=$1 ORDER BY \"versionNumber\" DESC LIMIT 1",
+    )
+    .bind("retained-workspace")
+    .fetch_one(&fx.pool)
+    .await?;
 
     let (status, deleted) = send(
         &router,
@@ -210,7 +229,14 @@ async fn mounted_stored_workspace_crud_paginates_and_deletes_only_requested_work
     .await?;
     assert_eq!(status, StatusCode::OK, "{retained_after_delete}");
     assert_eq!(retained_after_delete["id"], "retained-workspace");
-    assert_eq!(retained_after_delete["resolvedVersionId"], retained_version);
+    assert!(retained_after_delete.get("resolvedVersionId").is_none(), "{retained_after_delete}");
+    let retained_version_after_delete: String = sqlx::query_scalar(
+        "SELECT id FROM scarlett_workspace_versions WHERE \"workspaceId\"=$1 ORDER BY \"versionNumber\" DESC LIMIT 1",
+    )
+    .bind("retained-workspace")
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(retained_version_after_delete, retained_version);
 
     let (status, final_list) = send(&router, Method::GET, "/api/stored/workspaces", None).await?;
     assert_eq!(status, StatusCode::OK, "{final_list}");
@@ -223,5 +249,290 @@ async fn mounted_stored_workspace_crud_paginates_and_deletes_only_requested_work
         retained["filesystem"]
     );
     assert_eq!(final_list["workspaces"][0]["runtimeRegistered"], false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_stored_workspace_empty_id_uses_derived_id() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let (status, created) = send(
+        &router,
+        Method::POST,
+        "/api/stored/workspaces",
+        Some(json!({
+            "id": "",
+            "name": "Derived Workspace From Empty ID",
+            "filesystem": {"provider": "local", "config": {}}
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["id"], "derived-workspace-from-empty-id");
+
+    let (status, detail) = send(
+        &router,
+        Method::GET,
+        "/api/stored/workspaces/derived-workspace-from-empty-id",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["id"], created["id"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_stored_workspace_lists_more_than_one_hundred_items() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    sqlx::query(
+        "INSERT INTO scarlett_workspaces (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\") SELECT 'mounted-ws-page-' || n,'draft','local','{}'::jsonb,now(),now() FROM generate_series(1,101) AS n",
+    )
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO scarlett_workspace_versions (id,\"workspaceId\",\"versionNumber\",name,filesystem,\"createdAt\") SELECT 'mounted-ws-page-version-' || n,'mounted-ws-page-' || n,1,'Paged Workspace','{\"provider\":\"local\",\"config\":{}}'::jsonb,now() FROM generate_series(1,101) AS n",
+    )
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, listed) = send(
+        &router,
+        Method::GET,
+        "/api/stored/workspaces?perPage=101",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["total"], 101);
+    assert_eq!(listed["perPage"], 101);
+    assert_eq!(listed["workspaces"].as_array().map(Vec::len), Some(101));
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_stored_workspace_enforces_schema_without_invalid_mutation() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let (status, created) = send(
+        &router,
+        Method::POST,
+        "/api/stored/workspaces",
+        Some(json!({
+            "id": "mounted-ws-schema-check",
+            "name": "Schema Check",
+            "filesystem": {"provider": "local", "config": {}}
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert!(created.get("resolvedVersionId").is_none(), "{created}");
+    for field in [
+        "metadata",
+        "description",
+        "sandbox",
+        "mounts",
+        "search",
+        "skills",
+        "tools",
+        "autoSync",
+        "operationTimeout",
+    ] {
+        assert!(
+            created.get(field).is_none_or(|value| !value.is_null()),
+            "{field} was null: {created}"
+        );
+    }
+
+    for invalid_create in [
+        json!({
+            "id": "mounted-ws-invalid-provider",
+            "name": "Invalid provider",
+            "filesystem": {"provider": 4, "config": {}}
+        }),
+        json!({
+            "id": "mounted-ws-invalid-extra",
+            "name": "Invalid extra",
+            "filesystem": {"provider": "local", "config": {}, "extra": true}
+        }),
+        json!({"id": "mounted-ws-invalid-metadata", "name": "Invalid metadata", "metadata": null}),
+    ] {
+        let (status, rejected) = send(
+            &router,
+            Method::POST,
+            "/api/stored/workspaces",
+            Some(invalid_create.clone()),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+        let id = invalid_create["id"].as_str().ok_or("test workspace id")?;
+        let (status, missing) = send(
+            &router,
+            Method::GET,
+            &format!("/api/stored/workspaces/{id}"),
+            None,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+        let versions: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM scarlett_workspace_versions WHERE \"workspaceId\"=$1",
+        )
+        .bind(id)
+        .fetch_one(&fx.pool)
+        .await?;
+        assert_eq!(versions, 0, "invalid create wrote a version for {id}");
+    }
+
+    for invalid_patch in [
+        json!({"filesystem": {"provider": "local", "config": {}, "extra": true}}),
+        json!({"autoSync": "yes"}),
+        json!({"metadata": null}),
+    ] {
+        let (status, rejected) = send(
+            &router,
+            Method::PATCH,
+            "/api/stored/workspaces/mounted-ws-schema-check",
+            Some(invalid_patch),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    }
+    let versions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM scarlett_workspace_versions WHERE \"workspaceId\"=$1",
+    )
+    .bind("mounted-ws-schema-check")
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(versions, 1);
+    let (status, unchanged) = send(
+        &router,
+        Method::GET,
+        "/api/stored/workspaces/mounted-ws-schema-check",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{unchanged}");
+    assert_eq!(unchanged["autoSync"], false);
+    assert_eq!(unchanged["filesystem"], json!({"provider":"local","config":{}}));
+    assert_eq!(created.get("metadata"), unchanged.get("metadata"));
+
+    for (timeout, expected_count) in [(json!(1.25), 2), (json!(2147483648_i64), 3)] {
+        let (status, patched) = send(
+            &router,
+            Method::PATCH,
+            "/api/stored/workspaces/mounted-ws-schema-check",
+            Some(json!({"operationTimeout": timeout})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{patched}");
+        assert_eq!(patched["operationTimeout"], timeout);
+
+        let (status, listed) = send(&router, Method::GET, "/api/stored/workspaces", None).await?;
+        assert_eq!(status, StatusCode::OK, "{listed}");
+        let listed_workspace = listed["workspaces"]
+            .as_array()
+            .and_then(|workspaces| {
+                workspaces
+                    .iter()
+                    .find(|workspace| workspace["id"] == "mounted-ws-schema-check")
+            })
+            .ok_or("workspace missing from collection")?;
+        assert_eq!(listed_workspace["operationTimeout"], timeout);
+        assert!(listed_workspace.get("resolvedVersionId").is_none(), "{listed_workspace}");
+
+        let (status, detail) = send(
+            &router,
+            Method::GET,
+            "/api/stored/workspaces/mounted-ws-schema-check",
+            None,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["operationTimeout"], timeout);
+        let versions: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM scarlett_workspace_versions WHERE \"workspaceId\"=$1",
+        )
+        .bind("mounted-ws-schema-check")
+        .fetch_one(&fx.pool)
+        .await?;
+        assert_eq!(versions, expected_count);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_stored_workspace_rejects_persisted_invalid_config_until_repaired() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let id = "mounted-ws-invalid-persisted-config";
+    let version_id = "mounted-ws-invalid-persisted-config-v1";
+    let timestamp = "2024-02-03T04:05:06.123456Z";
+
+    sqlx::query(
+        "INSERT INTO scarlett_workspaces (id,status,\"authorId\",metadata,\"createdAt\",\"updatedAt\") VALUES ($1,'draft','local',$2,$3::timestamp,$3::timestamp)",
+    )
+    .bind(id)
+    .bind(json!({}))
+    .bind(timestamp)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO scarlett_workspace_versions (id,\"workspaceId\",\"versionNumber\",name,filesystem,\"createdAt\") VALUES ($1,$2,1,'Invalid persisted workspace',$3,$4::timestamp)",
+    )
+    .bind(version_id)
+    .bind(id)
+    .bind(json!({"provider": 4, "config": {}}))
+    .bind(timestamp)
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, rejected_list) = send(&router, Method::GET, "/api/stored/workspaces", None).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{rejected_list}");
+    let (status, rejected_detail) = send(
+        &router,
+        Method::GET,
+        &format!("/api/stored/workspaces/{id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{rejected_detail}");
+
+    let (status, repaired) = send(
+        &router,
+        Method::PATCH,
+        &format!("/api/stored/workspaces/{id}"),
+        Some(json!({"filesystem":{"provider":"local","config":{}}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{repaired}");
+    assert_eq!(repaired["filesystem"], json!({"provider":"local","config":{}}));
+    assert_eq!(repaired["createdAt"], timestamp);
+    let repaired_updated_at = repaired["updatedAt"]
+        .as_str()
+        .ok_or("repaired updatedAt missing")?;
+    assert!(chrono::DateTime::parse_from_rfc3339(repaired_updated_at).is_ok());
+
+    let (status, listed) = send(&router, Method::GET, "/api/stored/workspaces", None).await?;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let listed_workspace = listed["workspaces"]
+        .as_array()
+        .and_then(|workspaces| workspaces.iter().find(|workspace| workspace["id"] == id))
+        .ok_or("repaired workspace missing from collection")?;
+    assert_eq!(listed_workspace["filesystem"], repaired["filesystem"]);
+    assert_eq!(listed_workspace["createdAt"], timestamp);
+    assert_eq!(listed_workspace["updatedAt"], repaired["updatedAt"]);
+
+    let (status, detail) = send(
+        &router,
+        Method::GET,
+        &format!("/api/stored/workspaces/{id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["filesystem"], repaired["filesystem"]);
+    assert_eq!(detail["createdAt"], timestamp);
+    assert_eq!(detail["updatedAt"], repaired["updatedAt"]);
     Ok(())
 }
