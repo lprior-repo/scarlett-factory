@@ -17,8 +17,7 @@ use super::{Original, ProjectReads, hono_decode_component, native_json};
 
 #[path = "factory-scarlett-api-scores-save.rs"]
 mod score_save;
-const SCORERS: &str = r"{}
-";
+const SCORERS: &str = include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-api-scores-registry.json"));
 const DEFAULT_PAGE: i64 = 0;
 const DEFAULT_PER_PAGE: i64 = 10;
 const MAX_PER_PAGE: i64 = 100;

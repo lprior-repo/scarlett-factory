@@ -31,7 +31,8 @@ pub(super) struct ReasoningRegistry {
 
 impl ReasoningRegistry {
     pub(super) fn pinned() -> Result<Self, serde_json::Error> {
-        serde_json::from_str(r#"{"version":"","providers":{}}"#)
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/factory-model-reasoning-registry.json")))
+
     }
 
     pub(super) fn get_model_reasoning_options(
@@ -134,10 +135,20 @@ fn split_nested_model(model_id: &str) -> Option<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::ReasoningRegistry;
+    use super::{ReasoningOption, ReasoningRegistry};
     use serde_json::Value;
 
-    
+    #[test]
+    fn resolves_reasoning_options_for_known_model() {
+        let registry = ReasoningRegistry::pinned().expect("embedded reasoning registry is valid");
+        let options = registry
+            .get_model_reasoning_options("openai/gpt-5.1")
+            .expect("known model has reasoning options");
+        assert!(options.iter().any(|option| matches!(
+            option,
+            ReasoningOption::Effort { values } if !values.is_empty()
+        )));
+    }
 
     #[test]
     #[ignore = "requires SCARLETT_REASONING_RECEIPTS pointing to factory-model-reasoning-all.json"]

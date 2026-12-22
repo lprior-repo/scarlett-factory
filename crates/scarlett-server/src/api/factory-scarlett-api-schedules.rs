@@ -39,7 +39,7 @@ pub(crate) use schedule_worker::{SCHEDULE_DRAIN_BUDGET, ScheduleWake, run as run
 #[path = "factory-scarlett-api-schedules-tests.rs"]
 mod tests;
 
-const API_SCHEMA: &str = "{}";
+const API_SCHEMA: &str = include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-api-schema.json"));
 
 pub(super) async fn handle(
     Extension(projects): Extension<ProjectReads>,

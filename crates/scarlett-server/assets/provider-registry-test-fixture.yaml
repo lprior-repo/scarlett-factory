@@ -1,0 +1,46 @@
+processorProviders:
+  sample-processor:
+    info:
+      id: sample-processor
+      name: Sample processor
+      description: Fixture provider
+    availablePhases:
+    - inputStep
+    configSchema:
+      type: object
+      properties: {}
+toolProviders:
+  sample-tools:
+    info:
+      id: sample-tools
+      name: Sample tools
+      description: Fixture provider
+    displayName: Sample tools
+    capabilities:
+      oauth: false
+    toolkits:
+      data:
+      - id: sample
+    tools:
+      data:
+      - id: echo
+        name: Echo
+    schemas:
+      echo:
+        inputSchema:
+          type: object
+    health:
+      ok: true
+    authStatus:
+      sample-auth: complete
+    connections:
+      sample:
+        items: []
+        pagination:
+          page: 1
+          hasMore: false
+    connection-fields:
+      fields: []
+    usage:
+      sample-connection:
+        agents: []

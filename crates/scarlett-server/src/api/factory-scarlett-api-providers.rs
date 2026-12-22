@@ -13,7 +13,8 @@ use std::path::PathBuf;
 
 use super::factory_request_auth::{RequestAuth, RequestAuthError, resolve_request_auth};
 use super::{ProjectReads, native_json};
-const REGISTRY_SNAPSHOT: &str = "{}";
+const REGISTRY_SNAPSHOT: &str = include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-api-providers.snapshot.json"));
+
 
 enum ProviderBodyParseError {
     Empty,

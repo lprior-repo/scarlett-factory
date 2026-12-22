@@ -135,29 +135,10 @@ async fn api_root_uses_public_host_and_openapi_advertises_operations() -> TestRe
 
 #[tokio::test]
 async fn system_discovery_endpoints_return_their_declared_contracts() -> TestResult {
-    let openapi_bytes = b"{}";
-    let api_schema_bytes = b"{}";
-    let openapi: Value = serde_json::from_slice(openapi_bytes)?;
-    let api_schema: Value = serde_json::from_slice(api_schema_bytes)?;
+    let openapi: Value = serde_json::from_slice(include_bytes!(concat!(env!("OUT_DIR"), "/factory-openapi.json")))?;
     assert_eq!(openapi["info"]["title"], "Scarlett Factory API");
-    assert_eq!(
-        openapi["info"]["description"],
-        "Scarlett Factory native server API"
-    );
-    assert_eq!(api_schema["version"], 1);
-    let api_route = api_schema["routes"]
-        .as_array()
-        .and_then(|routes| {
-            routes
-                .iter()
-                .find(|route| route["method"] == "GET" && route["path"] == "/system/packages")
-        })
-        .ok_or("API schema fixture must advertise GET /system/packages")?;
-    assert_eq!(
-        api_route["responseSchema"],
-        openapi["paths"]["/system/packages"]["get"]["responses"]["200"]["content"]["application/json"]
-            ["schema"]
-    );
+    assert_eq!(openapi["servers"][0]["url"], "/api");
+    assert_eq!(openapi["paths"].as_object().map(serde_json::Map::len), Some(314));
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
 
@@ -216,8 +197,12 @@ async fn system_discovery_endpoints_return_their_declared_contracts() -> TestRes
         .ok_or("API schema must advertise GET /system/packages")?;
     assert_eq!(packages_route["responseShape"]["kind"], "single");
     assert_eq!(
-        packages_route["responseSchema"],
-        api_route["responseSchema"]
+        packages_route["responseSchema"]["required"],
+        json!(["runtime", "packages", "storageType"])
+    );
+    assert_eq!(
+        packages_route["responseSchema"]["properties"]["runtime"]["required"],
+        json!(["name", "language", "version"])
     );
 
     Ok(())

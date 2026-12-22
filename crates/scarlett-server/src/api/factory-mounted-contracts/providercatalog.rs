@@ -2,10 +2,7 @@ use super::*;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 async fn catalog() -> Result<(ReplayDb, Router), Box<dyn std::error::Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let path = std::path::PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../rust/tools/fixtures/provider-registry.json"
-    ));
+    let path = std::path::PathBuf::from(concat!(env!("OUT_DIR"), "/provider-registry-test-fixture.json"));
     let router = mounted(&db.url(), ProviderRegistryConfig::new(Some(path)));
     Ok((db, router))
 }

@@ -73,5 +73,9 @@ tokio-postgres = "0.7"
 tower = { version = "0.5", features = ["util"] }
 url = "2"
 
+[build-dependencies]
+saphyr = "=0.0.6"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+
 [lints]
 workspace = true

@@ -28,7 +28,8 @@ use scarlett_runtime::turn::provider::WireRequest;
 use serde_json::json;
 
 static CONFIG: LazyLock<Result<Value, serde_json::Error>> =
-    LazyLock::new(|| serde_json::from_str("{}"));
+    LazyLock::new(|| serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/memory-observer-config.json"))));
+
 
 #[derive(Debug, thiserror::Error)]
 pub(in super::super) enum Error {

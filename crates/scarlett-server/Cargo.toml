@@ -57,6 +57,10 @@ tracing = { version = "0.1", features = ["attributes"] }
 url = "2.5.9"
 uuid = { version = "1", features = ["v4"] }
 
+[build-dependencies]
+saphyr = "=0.0.6"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+
 [dev-dependencies]
 toml = "1"
 replay-db-rs = { path = "../../rust/replay-db-rs" }

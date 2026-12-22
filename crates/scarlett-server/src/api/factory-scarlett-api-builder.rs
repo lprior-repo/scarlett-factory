@@ -357,8 +357,7 @@ async fn editor_registry(
             );
         }
         if path == "/api/editor/builder/infrastructure" {
-            let mut body: Value = match serde_json::from_str(r#"{"channels":{"providers":[]},"browser":{"type":null,"provider":null,"env":null,"registered":false,"availableProviders":[],"config":[]},"workspace":{"type":null,"workspaceId":null,"name":null,"source":null,"registered":false,"hasFilesystem":false,"hasSandbox":false,"filesystemProvider":null,"sandboxProvider":null,"config":[]},"registries":{"skillsSh":{"enabled":false}}}
-"#) {
+            let mut body: Value = match serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-api-builder-infrastructure.json"))) {
                 Ok(body) => body,
                 Err(_) => return not_found(),
             };
@@ -793,6 +792,74 @@ pub(crate) async fn handle(
 }
 fn not_found() -> Response {
     (StatusCode::NOT_FOUND, "404 Not Found").into_response()
+}
+
+#[cfg(test)]
+mod embedded_builder_registry_tests {
+    use super::{ACTIONS, action_workflow, builder_graph};
+    use serde_json::Value;
+
+    fn embedded_actions() -> Value {
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-api-builder-actions.json")))
+            .expect("generated builder actions YAML is valid JSON")
+    }
+
+    fn embedded_graphs() -> Value {
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/factory-scarlett-builder-graphs.json")))
+            .expect("generated builder graphs YAML is valid JSON")
+    }
+
+    #[test]
+    fn embedded_actions_and_graphs_cover_native_builder_contracts() {
+        let actions = embedded_actions();
+        assert_eq!(actions.as_object().map(serde_json::Map::len), Some(2));
+        assert!(actions.get("code-agent-input-processor").is_some());
+        assert!(actions.get("code-agent-output-processor").is_some());
+
+        let graphs = embedded_graphs();
+        for action in ACTIONS {
+            let workflow = action_workflow(action);
+            let original = graphs.get(workflow).expect("native workflow has historical graph");
+            let native = builder_graph(workflow).expect("native workflow graph exists");
+            let original_ids = step_ids(original);
+            let native_ids = step_ids(&native);
+            let mut original_positions = native_ids
+                .iter()
+                .map(|id| original_ids.iter().position(|candidate| candidate == id))
+                .collect::<Option<Vec<_>>>()
+                .expect("native steps exist in original graph");
+            let ordered_positions = original_positions.clone();
+            original_positions.sort_unstable();
+            original_positions.dedup();
+            assert_eq!(original_positions, ordered_positions, "{workflow}");
+            assert!(!native_ids.is_empty(), "{workflow}");
+        }
+    }
+
+    fn step_ids(value: &Value) -> Vec<String> {
+        let mut ids = Vec::new();
+        visit(value, &mut ids);
+        ids
+    }
+
+    fn visit(value: &Value, ids: &mut Vec<String>) {
+        match value {
+            Value::Array(values) => values.iter().for_each(|value| visit(value, ids)),
+            Value::Object(fields) => {
+                if fields.get("type").and_then(Value::as_str) == Some("step") {
+                    if let Some(id) = fields
+                        .get("step")
+                        .and_then(|step| step.get("id"))
+                        .and_then(Value::as_str)
+                    {
+                        ids.push(id.to_owned());
+                    }
+                }
+                fields.values().for_each(|value| visit(value, ids));
+            }
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]

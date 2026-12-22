@@ -119,8 +119,8 @@ fn published_query_schemas(
 
 #[test]
 fn published_workspace_skills_sh_paging_schema_is_the_enforced_contract() -> TestResult {
-    let openapi: Value = serde_json::from_slice(b"{}")?;
-    let manifest: Value = serde_json::from_slice(b"{}")?;
+    let openapi: Value = serde_json::from_slice(include_bytes!(concat!(env!("OUT_DIR"), "/factory-openapi.json")))?;
+    let manifest: Value = serde_json::from_slice(include_bytes!(concat!(env!("OUT_DIR"), "/factory-scarlett-api-schema.json")))?;
 
     // `limit` is the registry page size: an integer in 1..=100, rejected outside that range by
     // `mounted_skill_catalog_rejects_invalid_paging_before_upstream_fetch`.

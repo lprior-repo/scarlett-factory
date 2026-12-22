@@ -123,7 +123,8 @@ fn openapi_json(request_headers: &HeaderMap) -> Response {
     let mut response = (
         StatusCode::OK,
         [(axum::http::header::CONTENT_TYPE, "application/json")],
-        &b"{}"[..],
+        include_bytes!(concat!(env!("OUT_DIR"), "/factory-openapi.json")).as_slice(),
+
     )
         .into_response();
     super::factory_health::add_cors(request_headers, response.headers_mut());

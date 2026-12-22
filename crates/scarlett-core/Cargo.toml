@@ -18,5 +18,9 @@ sha2 = "0.10"
 subtle = "2.6"
 url = "2.5"
 
+[build-dependencies]
+saphyr = "=0.0.6"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+
 [lints]
 workspace = true
