@@ -166,7 +166,7 @@ impl<'a> IndexName<'a> {
     fn new(schema: &str, logical: &'a str) -> Result<Self, VectorPgError> {
         if !is_identifier(logical) || logical.starts_with(INDEX_PREFIX) {
             return Err(VectorPgError::new(
-                500,
+                400,
                 "Invalid vector index name or reserved prefix",
             ));
         }
@@ -738,7 +738,7 @@ impl VectorPgStore {
             let state = self.require_index(&mut tx, &name, LockMode::Read).await?;
             if input.dimension != state.dimension {
                 return Err(VectorPgError::new(
-                    500,
+                    400,
                     format!(
                         "expected {} dimensions, not {}",
                         state.dimension, input.dimension
@@ -978,7 +978,7 @@ impl<'a> Upsert<'a> {
             .find(|len| *len != dim)
         {
             return Err(VectorPgError::new(
-                500,
+                400,
                 format!(
                     "Vector dimension mismatch: Index \"{index}\" expects {dim} dimensions but got {actual} dimensions. Either use a matching embedding model or delete and recreate the index with the new dimension."
                 ),

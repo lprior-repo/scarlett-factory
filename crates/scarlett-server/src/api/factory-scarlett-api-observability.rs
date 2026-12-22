@@ -796,6 +796,24 @@ fn query_value<'a>(query: Option<&'a str>, key: &str) -> Option<&'a str> {
         .find_map(|(name, value)| (name == key).then_some(value))
 }
 
+#[cfg(test)]
+mod query_validation_tests {
+    use super::{validate_pagination_and_filters, StatusCode};
+
+    #[test]
+    fn mode_must_be_a_supported_value_for_every_occurrence() {
+        let headers = axum::http::HeaderMap::new();
+        assert!(validate_pagination_and_filters(Some("mode=page"), &headers).is_none());
+        assert!(validate_pagination_and_filters(Some("mode=delta"), &headers).is_none());
+        let response = validate_pagination_and_filters(Some("mode=unknown"), &headers)
+            .expect("unknown mode must be rejected");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let response = validate_pagination_and_filters(Some("mode=page&mode=unknown"), &headers)
+            .expect("an unknown repeated mode must be rejected");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+}
+
 fn validate_pagination_and_filters(
     query: Option<&str>,
     headers: &axum::http::HeaderMap,
@@ -833,6 +851,17 @@ fn validate_pagination_and_filters(
                 issues.push(json!({"field": "perPage", "message": "Invalid input: expected number, received NaN"}));
             }
         }
+    }
+
+    let invalid_mode = query
+        .into_iter()
+        .flat_map(|query| form_urlencoded::parse(query.as_bytes()))
+        .any(|(name, mode)| name == "mode" && !matches!(mode.as_ref(), "page" | "delta"));
+    if invalid_mode {
+        issues.push(json!({
+            "field": "mode",
+            "message": "Invalid option: expected one of \"page\"|\"delta\""
+        }));
     }
 
     if let Some(entity_type) = query_value(query, "entityType") {

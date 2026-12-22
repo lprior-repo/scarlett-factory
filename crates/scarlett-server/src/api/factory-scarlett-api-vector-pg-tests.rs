@@ -288,7 +288,7 @@ async fn native_vector_store_full_lifecycle() -> Result<(), Box<dyn Error>> {
     )
     .await?;
     assert_eq!(
-        json_body(response, StatusCode::INTERNAL_SERVER_ERROR).await?,
+        json_body(response, StatusCode::BAD_REQUEST).await?,
         json!({"error":"Vector dimension mismatch: Index \"embeddings\" expects 4 dimensions but got 3 dimensions. Either use a matching embedding model or delete and recreate the index with the new dimension."})
     );
 
@@ -300,7 +300,7 @@ async fn native_vector_store_full_lifecycle() -> Result<(), Box<dyn Error>> {
     )
     .await?;
     assert_eq!(
-        json_body(response, StatusCode::INTERNAL_SERVER_ERROR).await?,
+        json_body(response, StatusCode::BAD_REQUEST).await?,
         json!({"error":"expected 4 dimensions, not 3"})
     );
 
@@ -1019,6 +1019,78 @@ async fn body_validation_precedes_store_dispatch() -> Result<(), Box<dyn Error>>
 
     let response = request(
         &router,
+        Method::GET,
+        &format!("{base}/indexes/no-such-index"),
+        None,
+    )
+    .await?;
+    assert_eq!(
+        json_body(response, StatusCode::BAD_REQUEST).await?,
+        json!({"error":"Invalid vector index name or reserved prefix"})
+    );
+
+    let response = request(
+        &router,
+        Method::GET,
+        &format!("{base}/indexes/missing"),
+        None,
+    )
+    .await?;
+    assert_eq!(
+        json_body(response, StatusCode::NOT_FOUND).await?,
+        json!({"error":"Vector index \"missing\" does not exist in this store; legacy relations are not adopted"})
+    );
+
+    let response = request(
+        &router,
+        Method::DELETE,
+        &format!("{base}/indexes/no-such-index"),
+        None,
+    )
+    .await?;
+    assert_eq!(
+        json_body(response, StatusCode::BAD_REQUEST).await?,
+        json!({"error":"Invalid vector index name or reserved prefix"})
+    );
+
+    let response = request(
+        &router,
+        Method::POST,
+        &format!("{base}/create-index"),
+        Some(json!({"indexName":"no-such-index","dimension":2})),
+    )
+    .await?;
+    assert_eq!(
+        json_body(response, StatusCode::BAD_REQUEST).await?,
+        json!({"error":"Invalid vector index name or reserved prefix"})
+    );
+
+    let response = request(
+        &router,
+        Method::POST,
+        &format!("{base}/upsert"),
+        Some(json!({"indexName":"no-such-index","vectors":[[1,0]]})),
+    )
+    .await?;
+    assert_eq!(
+        json_body(response, StatusCode::BAD_REQUEST).await?,
+        json!({"error":"Invalid vector index name or reserved prefix"})
+    );
+
+    let response = request(
+        &router,
+        Method::POST,
+        &format!("{base}/query"),
+        Some(json!({"indexName":"no-such-index","queryVector":[1,0]})),
+    )
+    .await?;
+    assert_eq!(
+        json_body(response, StatusCode::BAD_REQUEST).await?,
+        json!({"error":"Invalid vector index name or reserved prefix"})
+    );
+
+    let response = request(
+        &router,
         Method::POST,
         &format!("{base}/create-index"),
         Some(json!({"indexName":"","dimension":4})),
@@ -1039,6 +1111,35 @@ async fn body_validation_precedes_store_dispatch() -> Result<(), Box<dyn Error>>
     assert_eq!(
         json_body(response, StatusCode::INTERNAL_SERVER_ERROR).await?,
         json!({"error":"Unknown error"})
+    );
+
+    for (path, body) in [
+        ("create-index", json!({"indexName":"extra","dimension":2,"unexpected":true})),
+        ("upsert", json!({"indexName":"extra","vectors":[[1,0]],"unexpected":true})),
+        ("query", json!({"indexName":"extra","queryVector":[1,0],"unexpected":true})),
+    ] {
+        let response = request(
+            &router,
+            Method::POST,
+            &format!("{base}/{path}"),
+            Some(body),
+        )
+        .await?;
+        assert_eq!(
+            json_body(response, StatusCode::BAD_REQUEST).await?,
+            json!({
+                "error":"Invalid request body",
+                "issues":[{"field":"unexpected","message":"Unrecognized field"}]
+            })
+        );
+    }
+    assert_eq!(
+        json_body(
+            request(&router, Method::GET, &format!("{base}/indexes"), None).await?,
+            StatusCode::OK,
+        )
+        .await?,
+        json!([])
     );
     Ok(())
 }
