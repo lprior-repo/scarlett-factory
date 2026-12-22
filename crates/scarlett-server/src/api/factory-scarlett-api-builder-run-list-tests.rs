@@ -23,12 +23,12 @@ async fn seed_journals(pool: &PgPool) -> TestResult {
         SELECT workflow, run, resource, status, header::jsonb, seq, 0, true, seq, 0, 0, 'fixture',
             stamp::timestamp, stamp::timestamp + interval '1 second', display::timestamptz, NULL
         FROM (VALUES
-            ('agent-builder-template', 'new-run', 'other', 'running', '{"status":"running","timestamp":51}', 0, '2023-11-14 22:14:00', NULL),
-            ('agent-builder-template', 'base-time', 'selected', 'running', '{"status":"running","timestamp":41}', 0, '2023-11-14 22:13:20', NULL),
-            ('agent-builder-template', 'no-resource', NULL, 'pending', '{"status":"pending","timestamp":null}', 0, '2023-11-14 22:12:00', NULL),
-            ('agent-builder-template', 'shared', 'selected', 'running', '{"status":"running","timestamp":42,"parentWorkflow":{"workflowId":"parent-flow","runId":"parent"},"value":{"stale":true},"context":{"stale":true}}', 9, '2023-11-14 22:13:20.000400', '2021-01-01 00:00:00Z'),
-            ('agent-builder-template', 'other-status', 'selected', 'failed', '{"status":"running","timestamp":43}', 0, '2023-11-14 22:13:19', NULL),
-            ('agent-builder-template', 'zzz-tied-resource', 'other', 'running', '{"status":"running","timestamp":44}', 0, '2023-11-14 22:13:20', NULL),
+            ('agent-builder-template', 'new-run', 'other', 'running', '{"status":"running","timestamp":51,"__scarlettTemplateOwner":"local"}', 0, '2023-11-14 22:14:00', NULL),
+            ('agent-builder-template', 'base-time', 'selected', 'running', '{"status":"running","timestamp":41,"__scarlettTemplateOwner":"local"}', 0, '2023-11-14 22:13:20', NULL),
+            ('agent-builder-template', 'no-resource', NULL, 'pending', '{"status":"pending","timestamp":null,"__scarlettTemplateOwner":"local"}', 0, '2023-11-14 22:12:00', NULL),
+            ('agent-builder-template', 'shared', 'selected', 'running', '{"status":"running","timestamp":42,"__scarlettTemplateOwner":"local","parentWorkflow":{"workflowId":"parent-flow","runId":"parent"},"value":{"stale":true},"context":{"stale":true}}', 9, '2023-11-14 22:13:20.000400', '2021-01-01 00:00:00Z'),
+            ('agent-builder-template', 'other-status', 'selected', 'failed', '{"status":"running","timestamp":43,"__scarlettTemplateOwner":"local"}', 0, '2023-11-14 22:13:19', NULL),
+            ('agent-builder-template', 'zzz-tied-resource', 'other', 'running', '{"status":"running","timestamp":44,"__scarlettTemplateOwner":"local"}', 0, '2023-11-14 22:13:20', NULL),
             ('workflow-builder', 'foreign', 'selected', 'running', '{"status":"running","timestamp":55}', 0, '2023-11-14 22:15:00', NULL),
             ('code-agent-input-processor', 'generic', 'selected', 'running', '{"status":"running","timestamp":56}', 0, '2023-11-14 22:15:00', NULL),
             ('parent-flow', 'parent', NULL, 'running', '{"status":"running"}', 3, '2023-11-14 22:09:00', NULL)
@@ -57,6 +57,11 @@ async fn get(router: &Router, path: &str) -> TestResult<Value> {
     assert_eq!(status, StatusCode::OK, "{path}: {body}");
     Ok(body)
 }
+async fn get_status(router: &Router, path: &str, expected: StatusCode) -> TestResult<Value> {
+    let (status, body) = request(router, Method::GET, path, None).await?;
+    assert_eq!(status, expected, "{path}: {body}");
+    Ok(body)
+}
 
 fn run_ids(body: &Value) -> TestResult<Vec<&str>> {
     body["runs"]
@@ -68,6 +73,30 @@ fn run_ids(body: &Value) -> TestResult<Vec<&str>> {
             run["runId"].as_str().ok_or_else(|| "missing runId".into())
         })
         .collect()
+}
+
+#[tokio::test]
+async fn template_run_list_filters_foreign_owner_before_count_and_pagination() -> TestResult {
+    let (db, router) = mounted_router().await?;
+    let pool = PgPool::connect(&db.url()).await?;
+    seed_journals(&pool).await?;
+    sqlx::raw_sql(r#"
+        INSERT INTO public.scarlett_workflow_runs
+            (workflow_name, run_id, "resourceId", status, header, "lastSeq", "startStateSeq", "stateShared",
+             "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+        VALUES ('agent-builder-template', 'private-to-other', 'only-foreign', 'running',
+            '{"status":"running","timestamp":100,"__scarlettTemplateOwner":"someone-else"}',
+            0, 0, true, 0, 0, 0, 'fixture', '2023-11-14 22:16:00', '2023-11-14 22:16:00', NULL, NULL);
+    "#).execute(&pool).await?;
+    let page = get(&router, &format!("{TEMPLATE_PATH}?summary=true&perPage=2&page=0&resourceId=selected")).await?;
+    assert_eq!(page["total"], 2);
+    assert_eq!(run_ids(&page)?, ["shared", "base-time"]);
+    let all = get(&router, &format!("{TEMPLATE_PATH}?summary=true&resourceId=selected")).await?;
+    assert_eq!(all["total"], 2);
+    assert_eq!(run_ids(&all)?, ["shared", "base-time"]);
+    let foreign_only = get(&router, &format!("{TEMPLATE_PATH}?summary=true&resourceId=only-foreign&status=running")).await?;
+    assert_eq!(foreign_only, json!({"runs": [], "total": 0}));
+    Ok(())
 }
 
 #[tokio::test]
@@ -154,6 +183,13 @@ async fn runs_list_pages_checkpoint_headers_by_raw_created_at() -> TestResult {
     )
     .await?;
     assert_eq!(run_ids(&builder)?, ["foreign"]);
+    let generic_template = get_status(
+        &router,
+        &format!("/api/workflows/{TEMPLATE_WORKFLOW}/runs?summary=true"),
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
+    assert_eq!(generic_template, json!({"error":"Workflow not found"}));
     Ok(())
 }
 
@@ -358,7 +394,7 @@ async fn runs_list_reads_older_text_rows_only_after_explicit_import() -> TestRes
         );
         INSERT INTO public.scarlett_workflow_snapshot
             (workflow_name, run_id, snapshot, "createdAt", "updatedAt") VALUES
-            ('agent-builder-template', 'legacy', '{"status":"suspended","timestamp":99,"context":{"input":{"legacy":true}}}',
+            ('agent-builder-template', 'legacy', '{"status":"suspended","timestamp":99,"context":{"input":{"legacy":true}},"__scarlettTemplateOwner":"local"}',
              '1969-12-31 23:59:59.999600', '1970-01-01');
     "#).execute(&pool).await?;
     let query = format!("{TEMPLATE_PATH}?summary=true&status=suspended&toDate=1970-01-01");

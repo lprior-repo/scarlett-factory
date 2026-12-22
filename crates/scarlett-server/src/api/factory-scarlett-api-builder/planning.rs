@@ -298,10 +298,10 @@ impl Engine<'_> {
         let mut definition = self
             .generate("task-execution", prompt, definition_schema())
             .await?;
-        validate_definition(&definition)?;
-        if input["workflowName"].is_string() && definition["id"] != input["workflowName"] {
-            return Err(RuntimeError::InvalidDefinition("workflow id changed"));
+        if let Some(workflow_name) = input["workflowName"].as_str() {
+            definition["id"] = json!(workflow_name);
         }
+        validate_definition(&definition)?;
         if let Some(previous) = &existing {
             for field in [
                 "metadata",

@@ -229,7 +229,11 @@ async fn no_wait_returns_while_provider_is_blocked_and_observer_follows_the_run(
     let router = ctx.router(&fx).await?;
     let events = stream(&router, "stream", "held", start("hold-model")).await?;
     assert_eq!(events[0]["type"], "workflow-start");
-    assert_eq!(events[2]["payload"]["status"], "suspended", "{events:?}");
+    assert!(events.iter().any(|event| {
+        event["type"] == "workflow-step-result"
+            && event["payload"]["stepName"] == "planning-and-approval"
+            && event["payload"]["status"] == "suspended"
+    }), "{events:?}");
     let id = timeout(
         Duration::from_secs(3),
         post_run(
@@ -292,10 +296,11 @@ async fn existing_run_start_and_resume_acknowledge_and_reject_foreign_ownership(
     let result = post_run(&router, "start", "own", start("wait")).await?;
     assert_eq!(result["message"], "Workflow run started");
     let observed = stream(&router, "observe", "own", json!({})).await?;
-    assert_eq!(
-        observed[2]["payload"]["status"], "suspended",
-        "{observed:?}"
-    );
+    assert!(observed.iter().any(|event| {
+        event["type"] == "workflow-step-result"
+            && event["payload"]["stepName"] == "planning-and-approval"
+            && event["payload"]["status"] == "suspended"
+    }), "{observed:?}");
     let result = post_run(
         &router,
         "resume",

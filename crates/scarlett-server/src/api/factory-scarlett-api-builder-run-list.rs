@@ -7,7 +7,7 @@ use scarlett_runtime::js_date::{
 };
 use scarlett_runtime::pg::workflow_summary_list::{
     PublicWorkflowRunFilter, WorkflowRunListError, WorkflowRunListTime,
-    list_public_v2_workflow_runs,
+    list_public_v2_workflow_runs, list_public_v2_workflow_runs_with_header_owner,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -271,10 +271,11 @@ pub(super) async fn list(
     pool: &PgPool,
     workflow: &str,
     params: RunList,
+    owner: Option<&str>,
     headers: &HeaderMap,
 ) -> Response {
     match params.pagination(headers) {
-        Ok(page) => read(pool, workflow, params, page, headers).await,
+        Ok(page) => read(pool, workflow, params, page, owner, headers).await,
         Err(response) => response,
     }
 }
@@ -284,6 +285,7 @@ pub(in super::super) async fn read(
     workflow: &str,
     params: RunList,
     page: Option<(i64, i64)>,
+    owner: Option<&str>,
     headers: &HeaderMap,
 ) -> Response {
     let filter = PublicWorkflowRunFilter {
@@ -295,7 +297,20 @@ pub(in super::super) async fn read(
         summary: params.summary,
         pagination: page,
     };
-    match list_public_v2_workflow_runs(pool, filter).await {
+    let result = if workflow == "agent-builder-template" {
+        match owner {
+            Some(owner) => list_public_v2_workflow_runs_with_header_owner(
+                pool,
+                filter,
+                Some((super::actions::TEMPLATE_OWNER, owner)),
+            )
+            .await,
+            None => return error(StatusCode::UNAUTHORIZED, "unauthorized", headers),
+        }
+    } else {
+        list_public_v2_workflow_runs(pool, filter).await
+    };
+    match result {
         Ok(page) => {
             let runs = page
                 .runs
@@ -306,6 +321,7 @@ pub(in super::super) async fn read(
                             NATIVE_ORIGIN,
                             "__scarlettImportedV1Snapshot",
                             "__scarlettDisplacedNativeHistory",
+                            super::TEMPLATE_OWNER,
                         ] {
                             snapshot.shift_remove(key);
                         }
