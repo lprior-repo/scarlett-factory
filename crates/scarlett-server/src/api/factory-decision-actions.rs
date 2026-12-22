@@ -355,7 +355,8 @@ async fn approval_gate(
              ) OR EXISTS (\
                  SELECT 1 FROM factory_open_runs r WHERE r.org_id = d.org_id \
                    AND r.factory_project_id = d.factory_project_id \
-                   AND r.work_item_id = d.work_item_id AND r.end_reason IS NULL\
+                   AND r.work_item_id = d.work_item_id AND r.end_reason IS NULL \
+                   AND r.ended_at IS NULL AND r.closed_at IS NULL\
              )\
          )",
     )

@@ -746,6 +746,11 @@ impl TurnCancellationRegistry {
         }
     }
 
+    fn with_run<T>(&self, session: &str, thread: &str, run: &str, f: impl FnOnce(&TurnCancellation) -> T) -> Option<T> {
+        let sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        sessions.get(session)?.get(thread)?.values().find(|entry| entry.run == run).map(f)
+    }
+
     fn cancel_session_thread(&self, session: &str, thread: &str) -> bool {
         let sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(cancellations) = sessions
@@ -830,6 +835,14 @@ impl TurnRuntime {
 
     pub(super) fn abort_thread_for_delete(&self, thread_id: &str) {
         self.cancellations.cancel_thread(thread_id);
+    }
+
+    pub(in crate::units) fn owns_move_run(&self, session: &str, thread: &str, run: &str) -> bool {
+        self.cancellations.with_run(session, thread, run, |_| ()).is_some()
+    }
+
+    pub(in crate::units) fn abort_move_run(&self, session: &str, thread: &str, run: &str) {
+        self.cancellations.with_run(session, thread, run, TurnCancellation::cancel);
     }
 
     pub(in crate::units) fn abort_session_thread(&self, session_id: &str, thread_id: &str) -> bool {

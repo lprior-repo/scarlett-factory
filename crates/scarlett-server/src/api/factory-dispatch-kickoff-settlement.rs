@@ -183,18 +183,21 @@ impl Attempt<'_> {
         message: &str,
     ) -> Result<(), Error> {
         let mut tx = self.begin(pool).await?;
-        if let Some(run) = self.latest(&mut tx).await?
-            && run.attempt == self.record.attempts
-            && is_open(&run)
-        {
+        let run = self.latest(&mut tx).await?
+            .filter(|run| run.attempt == self.record.attempts && is_open(run));
+        if let Some(run) = &run {
             if run.run.owner_id.as_deref() != Some(self.owner) {
                 return Err(Error::OwnershipLost);
             }
-            record_unmetered_end(&mut tx, &run, now, history_reason(end.outcome)).await?;
-            apply_end(&mut tx, &run, self.record.attempts, now, end).await?;
+            lock_settling_binding(&mut tx, run).await?;
+            record_unmetered_end(&mut tx, run, now, history_reason(end.outcome)).await?;
+            apply_end(&mut tx, run, self.record.attempts, now, end).await?;
         }
         self.acknowledge_failure(&mut tx, self.record.attempts, now, true, code, message)
             .await?;
+        if let Some(run) = &run {
+            retire_stopped_run(&mut tx, run).await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -291,6 +294,7 @@ impl Attempt<'_> {
         {
             return Err(Error::OwnershipLost);
         }
+        lock_settling_binding(tx, run).await?;
         let usage = telemetry_settlement::settle(
             tx, &run.run, run.attempt, receipt, observability_enabled,
         )
@@ -304,6 +308,9 @@ impl Attempt<'_> {
         }
         let end = receipt.end();
         apply_end(tx, run, run.attempt, receipt.at_ms, &end).await?;
+        if retire_stopped_run(tx, run).await? {
+            return Ok(Recovery::Settled);
+        }
         if end.outcome == RunOutcome::Complete {
             return Ok(Recovery::Complete(run.run.kickoff_id.clone()));
         }
@@ -342,7 +349,19 @@ impl Attempt<'_> {
     ) -> Result<Recovery, Error> {
         let attempt = run.attempt;
         let native = self.owns_native_owner(run);
+        if native {
+            lock_settling_binding(tx, run).await?;
+        }
         let outcome = recover_without_receipt(tx, run, now, native).await?;
+        if native {
+            if outcome.is_none() && is_open(run) {
+                record_unmetered_end(tx, run, now, unknown_reason).await?;
+                runs::detach_unknown_kickoff(tx, run, now).await?;
+            }
+            if retire_stopped_run(tx, run).await? {
+                return Ok(Recovery::Settled);
+            }
+        }
         match outcome {
             Some(RunOutcome::Complete) if native => {
                 Ok(Recovery::Complete(run.run.kickoff_id.clone()))
@@ -357,13 +376,7 @@ impl Attempt<'_> {
                     .await
             }
             Some(_) => Ok(Recovery::Start),
-            None => {
-                if is_open(run) && native {
-                    record_unmetered_end(tx, run, now, unknown_reason).await?;
-                    runs::detach_unknown_kickoff(tx, run, now).await?;
-                }
-                self.acknowledge_run_failure(tx, attempt, now, true).await
-            }
+            None => self.acknowledge_run_failure(tx, attempt, now, true).await,
         }
     }
 }
@@ -445,6 +458,24 @@ pub(super) fn event_run(run: &FactoryOpenRun, attempt: i64) -> Run<'_> {
         role: &run.role,
         attempt,
     }
+}
+
+async fn lock_settling_binding(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT id FROM factory_run_bindings WHERE id::text=$1 AND org_id=$2
+           AND factory_project_id=$3 AND work_item_id=$4 AND status='active' FOR UPDATE",
+    )
+    .bind(&run.run.binding_id).bind(&run.run.org_id)
+    .bind(&run.run.factory_project_id).bind(&run.run.work_item_id)
+    .execute(&mut **tx).await?;
+    Ok(())
+}
+
+async fn retire_stopped_run(tx: &mut Tx<'_>, run: &KickoffRun) -> Result<bool, sqlx::Error> {
+    let run = &run.run;
+    super::super::factory_work_item_transition_store::retire_stopped_bindings(
+        tx, &run.org_id, &run.factory_project_id, &run.work_item_id, &[&run.binding_id],
+    ).await
 }
 
 async fn apply_end(
