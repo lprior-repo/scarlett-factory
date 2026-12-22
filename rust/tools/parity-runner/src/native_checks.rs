@@ -31,7 +31,7 @@ pub fn run_outer(args: &[String]) -> Result<()> {
     let log_root = unique_temp_dir(&tmp_root, "scarlett-native-checks")?;
 
     let cfg = validate_config(&log_root)?;
-    let manifests = discover_manifests(&repo.join("rust"))?;
+    let manifests = discover_manifests(&repo)?;
     if manifests.is_empty() {
         return Err(RunnerError::usage(format!(
             "No Rust Cargo manifests were found.\nEvidence directory: {}",
@@ -74,6 +74,12 @@ pub fn run_outer(args: &[String]) -> Result<()> {
             &format!("{relative}\t{status}\t{rc}\t{}", log_path.display()),
         )?;
         println!("FETCH {status} {relative} exit={rc}");
+    }
+    if fetch_failed != 0 {
+        return Err(RunnerError::fail(format!(
+            "Cargo fetch failed for {fetch_failed} manifest(s); see {}.",
+            fetch_tsv.display()
+        )));
     }
 
     require_tools(&["bwrap", "socat"])?;
@@ -127,6 +133,9 @@ pub fn run_outer(args: &[String]) -> Result<()> {
         "--bind",
         &tmp_root.to_string_lossy(),
         "/tmp",
+        "--ro-bind",
+        &repo.to_string_lossy(),
+        &repo.to_string_lossy(),
         "--proc",
         "/proc",
         "--dev",
@@ -146,9 +155,6 @@ pub fn run_outer(args: &[String]) -> Result<()> {
         "--setenv",
         "SCARLETT_NATIVE_CHECKS_PROVIDER_SOCKET",
         &provider_socket.to_string_lossy(),
-        "--setenv",
-        "SCARLETT_NATIVE_CHECKS_FETCH_FAILED",
-        &fetch_failed.to_string(),
         "--setenv",
         "CARGO_NET_OFFLINE",
         "true",
@@ -177,13 +183,13 @@ pub fn run_outer(args: &[String]) -> Result<()> {
         "RUSTC_WORKSPACE_WRAPPER",
         "",
         "--setenv",
-        "MASTRA_EMBED_MODEL_DIR",
+        "SCARLETT_EMBED_MODEL_DIR",
         &cfg.embed_model_dir.to_string_lossy(),
         "--setenv",
-        "MASTRA_EMBED_ORT_DYLIB",
+        "SCARLETT_EMBED_ORT_DYLIB",
         &cfg.embed_ort_dylib.to_string_lossy(),
         "--setenv",
-        "MASTRACODE_UI_DIST",
+        "SCARLETT_UI_DIST",
         &cfg.ui_dist.to_string_lossy(),
         "--setenv",
         "SCARLETT_PARITY_REPO",
@@ -416,7 +422,7 @@ fn run_inner_with_pg(
     let cred_url = "postgres://factory:factory@127.0.0.1:54339/scarlett_credential_reads";
     let session_policy_url = "postgres://factory:factory@127.0.0.1:54339/scarlett_session_policy";
 
-    let manifests = discover_manifests(&repo.join("rust"))?;
+    let manifests = discover_manifests(&repo)?;
     let total = manifests.len();
     if total == 0 {
         return Err(RunnerError::usage("No Rust Cargo manifests were found."));
@@ -470,7 +476,12 @@ fn run_inner_with_pg(
             .unwrap_or(&relative)
             .strip_suffix("/Cargo.toml")
             .unwrap_or(&relative);
-        let log_path = log_root.join(format!("{}.log", trimmed.replace('/', "_")));
+        let is_root_workspace = manifest == &repo.join("Cargo.toml");
+        let log_path = if is_root_workspace {
+            log_root.join("root-workspace.log")
+        } else {
+            log_root.join(format!("{}.log", trimmed.replace('/', "_")))
+        };
 
         reset_databases(&pg_db_log)?;
         println!("RUN {relative}");
@@ -516,14 +527,26 @@ fn run_inner_with_pg(
             )
             .env(
                 "SCARLETT_REASONING_RECEIPTS",
-                repo.join("rust/parity/factory-model-reasoning-oracle.json"),
+                repo.join("rust/parity/factory-model-reasoning-all.json"),
             )
-            .env("MASTRA_EMBED_ORT_DYLIB", &cfg.embed_ort_dylib)
-            .env("MASTRA_EMBED_MODEL_DIR", &cfg.embed_model_dir)
-            .env("MASTRACODE_UI_DIST", &cfg.ui_dist);
+            .env("SCARLETT_EMBED_ORT_DYLIB", &cfg.embed_ort_dylib)
+            .env("SCARLETT_EMBED_MODEL_DIR", &cfg.embed_model_dir)
+            .env("SCARLETT_UI_DIST", &cfg.ui_dist);
 
         let is_static_ui = relative == "rust/static-ui-smoke/Cargo.toml";
-        if is_static_ui {
+        if is_root_workspace {
+            cmd.args([
+                "test",
+                "--locked",
+                "--no-fail-fast",
+                "--workspace",
+                "--manifest-path",
+                &manifest.to_string_lossy(),
+                "--",
+                "--include-ignored",
+                "--test-threads=1",
+            ]);
+        } else if is_static_ui {
             cmd.args([
                 "run",
                 "--locked",
@@ -659,13 +682,13 @@ fn resolve_disk_backed_tmp() -> Result<PathBuf> {
 fn validate_config(log_root: &Path) -> Result<NativeChecksConfig> {
     let cargo = PathBuf::from(require_env("SCARLETT_CARGO")?);
     let rustc = PathBuf::from(require_env("SCARLETT_RUSTC")?);
-    let embed_model_dir = PathBuf::from(require_env("MASTRA_EMBED_MODEL_DIR")?);
-    let embed_ort_dylib = PathBuf::from(require_env("MASTRA_EMBED_ORT_DYLIB")?);
-    let ui_dist_raw = PathBuf::from(require_env("MASTRACODE_UI_DIST")?);
+    let embed_model_dir = PathBuf::from(require_env("SCARLETT_EMBED_MODEL_DIR")?);
+    let embed_ort_dylib = PathBuf::from(require_env("SCARLETT_EMBED_ORT_DYLIB")?);
+    let ui_dist_raw = PathBuf::from(require_env("SCARLETT_UI_DIST")?);
 
     if !embed_model_dir.is_dir() {
         return Err(RunnerError::usage(format!(
-            "MASTRA_EMBED_MODEL_DIR is not a directory: {}",
+            "SCARLETT_EMBED_MODEL_DIR is not a directory: {}",
             embed_model_dir.display()
         )));
     }
@@ -683,13 +706,13 @@ fn validate_config(log_root: &Path) -> Result<NativeChecksConfig> {
     }
     if !embed_ort_dylib.is_file() {
         return Err(RunnerError::usage(format!(
-            "MASTRA_EMBED_ORT_DYLIB is not a file: {}",
+            "SCARLETT_EMBED_ORT_DYLIB is not a file: {}",
             embed_ort_dylib.display()
         )));
     }
     if !ui_dist_raw.is_absolute() || !ui_dist_raw.is_dir() {
         return Err(RunnerError::usage(format!(
-            "MASTRACODE_UI_DIST must be an existing absolute release bundle directory: {}",
+            "SCARLETT_UI_DIST must be an existing absolute release bundle directory: {}",
             ui_dist_raw.display()
         )));
     }
@@ -859,9 +882,9 @@ fn reset_databases(log_path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn discover_manifests(rust_dir: &Path) -> Result<Vec<PathBuf>> {
-    let mut found = Vec::new();
-    walk_manifests(rust_dir, &mut found)?;
+pub fn discover_manifests(repo: &Path) -> Result<Vec<PathBuf>> {
+    let mut found = vec![repo.join("Cargo.toml")];
+    walk_manifests(&repo.join("rust"), &mut found)?;
     found.sort();
     Ok(found)
 }
@@ -876,7 +899,14 @@ fn walk_manifests(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
             continue;
         }
         if meta.is_dir() {
-            if name == "vendor" || name == "target" {
+            let is_separate_proof_toolchain =
+                dir.file_name().is_some_and(|parent| parent == "verify")
+                    && dir
+                        .parent()
+                        .and_then(Path::file_name)
+                        .is_some_and(|parent| parent == "verified-factory")
+                    && matches!(name.to_str(), Some("flux-check" | "verus-check"));
+            if name == "vendor" || name == "target" || is_separate_proof_toolchain {
                 continue;
             }
             walk_manifests(&path, out)?;

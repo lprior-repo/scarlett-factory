@@ -13,6 +13,8 @@ pub(crate) struct State {
     pub settled: IndexMap<String, Settlement>,
     pub retried: IndexMap<String, String>,
     pub reported: IndexMap<String, String>,
+    #[serde(skip_serializing_if = "IndexMap::is_empty")]
+    pub admissions: IndexMap<String, Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub push_pending: Option<bool>,
     #[serde(flatten)]

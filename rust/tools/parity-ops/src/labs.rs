@@ -296,7 +296,7 @@ pub fn cmd_factory_observer_replay(args: &[String]) -> Result<(), String> {
             let db = env::var("DATABASE_URL").map_err(|_| "DATABASE_URL required".to_string())?;
             run_psql_sql(
                 &db,
-                "INSERT INTO mastra_threads (id,\"resourceId\",title,\"createdAt\",\"updatedAt\") SELECT id,'local','Test card',now(),now() FROM (VALUES ('openai'),('anthropic')) AS t(id); INSERT INTO mastra_messages (id,thread_id,content,role,type,\"createdAt\",\"createdAtZ\",\"resourceId\") SELECT id||'-prior',id,'{\"format\":2,\"parts\":[{\"type\":\"tool-invocation\",\"toolInvocation\":{\"state\":\"result\",\"toolCallId\":\"call_lookup\",\"toolName\":\"lookup\",\"args\":{\"card\":\"test\"},\"result\":\"Ready for review.\"}}]}','assistant','v2',now()-interval '30 seconds',now()-interval '30 seconds','local' FROM mastra_threads WHERE id IN ('openai','anthropic');",
+                "INSERT INTO scarlett_threads (id,\"resourceId\",title,\"createdAt\",\"updatedAt\") SELECT id,'local','Test card',now(),now() FROM (VALUES ('openai'),('anthropic')) AS t(id); INSERT INTO scarlett_messages (id,thread_id,content,role,type,\"createdAt\",\"createdAtZ\",\"resourceId\") SELECT id||'-prior',id,'{\"format\":2,\"parts\":[{\"type\":\"tool-invocation\",\"toolInvocation\":{\"state\":\"result\",\"toolCallId\":\"call_lookup\",\"toolName\":\"lookup\",\"args\":{\"card\":\"test\"},\"result\":\"Ready for review.\"}}]}','assistant','v2',now()-interval '30 seconds',now()-interval '30 seconds','local' FROM scarlett_threads WHERE id IN ('openai','anthropic');",
             )?;
             Ok(())
         }
@@ -305,7 +305,7 @@ pub fn cmd_factory_observer_replay(args: &[String]) -> Result<(), String> {
             let label = args.get(1).map(String::as_str).unwrap_or("native");
             let out = run_psql_sql(
                 &db,
-                "SELECT json_build_object('thread', \"threadId\", 'observations', \"activeObservations\", 'tokens', \"observationTokenCount\", 'ids', \"observedMessageIds\", 'cursor', t.metadata #>> '{mastra,om,lastObservedMessageCursor,id}', 'source', m.id, 'sameTime', m.\"createdAtZ\" = om.\"lastObservedAtZ\") FROM mastra_observational_memory om JOIN mastra_threads t ON t.id = om.\"threadId\" AND t.\"resourceId\" = om.\"resourceId\" LEFT JOIN mastra_messages m ON m.thread_id = t.id AND m.\"resourceId\" = t.\"resourceId\" AND m.id = t.id || '-source' WHERE \"threadId\" IN ('openai','anthropic') ORDER BY \"threadId\";",
+                "SELECT json_build_object('thread', \"threadId\", 'observations', \"activeObservations\", 'tokens', \"observationTokenCount\", 'ids', \"observedMessageIds\", 'cursor', t.metadata #>> '{scarlett,om,lastObservedMessageCursor,id}', 'source', m.id, 'sameTime', m.\"createdAtZ\" = om.\"lastObservedAtZ\") FROM scarlett_observational_memory om JOIN scarlett_threads t ON t.id = om.\"threadId\" AND t.\"resourceId\" = om.\"resourceId\" LEFT JOIN scarlett_messages m ON m.thread_id = t.id AND m.\"resourceId\" = t.\"resourceId\" AND m.id = t.id || '-source' WHERE \"threadId\" IN ('openai','anthropic') ORDER BY \"threadId\";",
             )?;
             fs::write(
                 lab.join(format!("{label}.observer.jsonl")),
@@ -379,19 +379,21 @@ pub fn cmd_run_factory_agent_stream_cancel_native_only(args: &[String]) -> Resul
         );
     }
     let source_root = fs::canonicalize(&args[0]).map_err(|e| format!("resolve source: {e}"))?;
-    let root = parity_root()?;
     let target_root = env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| {
         let tmp = env::var("TMPDIR").unwrap_or_else(|_| "/tmp".to_string());
         format!("{tmp}/scarlett-stream-cancel-native-target")
     });
     fs::create_dir_all(&target_root).map_err(|e| format!("mkdir {target_root}: {e}"))?;
-    let manifest = root.join("../app/Cargo.toml");
+    let repo = repo_root()?;
+    let manifest = repo.join("Cargo.toml");
     let status = Command::new("cargo")
         .args([
             "build",
             "--locked",
             "--manifest-path",
             &manifest.to_string_lossy(),
+            "--package",
+            "scarlett-server",
             "--bin",
             "dev",
         ])
@@ -412,21 +414,24 @@ pub fn cmd_run_scoped_turn_lab(args: &[String]) -> Result<(), String> {
     if args.first().map(String::as_str) == Some("--inner") {
         let lab = PathBuf::from(env::var("LAB").map_err(|_| "LAB required".to_string())?);
         let cargo_bin = env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-        let crate_dir = PathBuf::from(env::var("CRATE").map_err(|_| "CRATE required".to_string())?);
         fs::create_dir_all(lab.join("pgsock")).map_err(|e| format!("mkdir pgsock: {e}"))?;
         fs::create_dir_all(lab.join("home")).map_err(|e| format!("mkdir home: {e}"))?;
         fs::create_dir_all(lab.join("target")).map_err(|e| format!("mkdir target: {e}"))?;
         let mut pg = PgCluster::from_existing(&lab, DEFAULT_PG_PORT);
         pg.start(30)?;
+        let workspace_root = repo_root()?;
         let status = Command::new(&cargo_bin)
             .args([
                 "test",
                 "--locked",
                 "--offline",
                 "--manifest-path",
-                &crate_dir.join("Cargo.toml").to_string_lossy(),
+                &workspace_root.join("Cargo.toml").to_string_lossy(),
+                "--package",
+                "scarlett-runtime",
                 "--test",
-                "controller_turn_messages",
+                "turn_pg_turn_storage",
+                "scoped_turn_",
                 "--",
                 "--ignored",
             ])
@@ -435,7 +440,7 @@ pub fn cmd_run_scoped_turn_lab(args: &[String]) -> Result<(), String> {
                 "postgres://factory@127.0.0.1:54339/postgres",
             )
             .status()
-            .map_err(|e| format!("cargo test controller_turn_messages: {e}"))?;
+            .map_err(|e| format!("cargo test pg::controller_turn_messages: {e}"))?;
         pg.stop();
         if !status.success() {
             return Err(format!("controller_turn_messages exited with {status}"));
@@ -443,8 +448,7 @@ pub fn cmd_run_scoped_turn_lab(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
-    let root = parity_root()?;
-    let crate_dir = root.join("../mastra-pg");
+    let workspace_root = repo_root()?;
     let lab = TempDir::new("pg")?;
     let lab_path = lab.path();
     let _pg = PgCluster::init(lab_path, DEFAULT_PG_PORT)?;
@@ -456,7 +460,7 @@ pub fn cmd_run_scoped_turn_lab(args: &[String]) -> Result<(), String> {
     let home_str = lab_path.join("home").to_string_lossy().into_owned();
     let target_str = lab_path.join("target").to_string_lossy().into_owned();
     let lab_str = lab_path.to_string_lossy().into_owned();
-    let crate_str = crate_dir.to_string_lossy().into_owned();
+    let repo_str = workspace_root.to_string_lossy().into_owned();
 
     run_self_in_bwrap(
         lab_path,
@@ -469,7 +473,7 @@ pub fn cmd_run_scoped_turn_lab(args: &[String]) -> Result<(), String> {
             ("CARGO_TARGET_DIR", &target_str),
             ("LAB", &lab_str),
             ("CARGO", "cargo"),
-            ("CRATE", &crate_str),
+            ("SCARLETT_REPO_ROOT", &repo_str),
         ],
         &["run-scoped-turn-lab", "--inner"],
     )
@@ -562,8 +566,8 @@ pub fn run_slice_replay(
             ("PATH", "/usr/bin:/bin"),
             ("HOME", &lab_path.join("pghome").to_string_lossy()),
             ("TMPDIR", &lab_path.to_string_lossy()),
-            ("MASTRA_SKIP_DOTENV", "1"),
-            ("MASTRA_OFFLINE", "true"),
+            ("SCARLETT_SKIP_DOTENV", "1"),
+            ("SCARLETT_OFFLINE", "true"),
         ],
         None,
         &loop_log,
@@ -606,7 +610,7 @@ pub fn run_slice_replay(
         &lab_path.join("app").to_string_lossy(),
         "--sql",
         &format!(
-            "SELECT id, role, type, content FROM mastra_messages WHERE thread_id='{session}' ORDER BY \"createdAt\", id"
+            "SELECT id, role, type, content FROM scarlett_messages WHERE thread_id='{session}' ORDER BY \"createdAt\", id"
         ),
         "--prepare-path",
         "/api/agent-controller/code/sessions",
@@ -671,7 +675,7 @@ pub fn run_slice_replay(
     let denied = run_psql_sql(
         &db,
         &format!(
-            "SELECT count(*) FROM mastra_messages WHERE thread_id='{session}' AND content::text LIKE '%output-denied%';"
+            "SELECT count(*) FROM scarlett_messages WHERE thread_id='{session}' AND content::text LIKE '%output-denied%';"
         ),
     )?;
     if denied != "0" {
@@ -737,27 +741,131 @@ pub fn cmd_run_slice_03_approved_tool(_args: &[String]) -> Result<(), String> {
     )
 }
 
+const DISPATCH_TEST: &str = "admitted_fleet_dispatch_uses_loopback_and_settles_ledger_terminal";
+
+pub(crate) fn validate_dispatch_test_result(
+    status_success: bool,
+    stdout: &str,
+    stderr: &str,
+) -> Result<(), String> {
+    if !status_success {
+        return Err(format!("isolated dispatch test failed:\n{stdout}\n{stderr}"));
+    }
+    let expected_test_line_suffix = format!("::{DISPATCH_TEST} ... ok");
+    let matching_passes = stdout
+        .lines()
+        .filter(|line| line.starts_with("test ") && line.ends_with(&expected_test_line_suffix))
+        .count();
+    let summary_passed = stdout
+        .lines()
+        .any(|line| line.starts_with("test result: ok. 1 passed; 0 failed;"));
+    if matching_passes == 1 && summary_passed {
+        Ok(())
+    } else {
+        Err(format!(
+            "cargo succeeded but did not report {DISPATCH_TEST} passing exactly once:\n{stdout}\n{stderr}"
+        ))
+    }
+}
+
+fn dispatch_turn_offline_mode(args: &[String]) -> Result<(), String> {
+    if args.len() == 1 && args[0] == "--offline" {
+        Ok(())
+    } else {
+        Err("usage: parity-ops run-dispatch-turn --offline (live mode is unsupported)".to_string())
+    }
+}
+
 pub fn cmd_run_dispatch_turn(args: &[String]) -> Result<(), String> {
-    let mode = args.first().map(String::as_str).unwrap_or("--live");
-    let lab = TempDir::new("dispatch-turn")?;
-    setup_slice_sandbox(lab.path())?;
+    dispatch_turn_offline_mode(args)?;
+
+    let repo = repo_root()?;
+    let output = Command::new("cargo")
+        .current_dir(&repo)
+        .args([
+            "test",
+            "--locked",
+            "--offline",
+            "-p",
+            "scarlett-server",
+            "--bin",
+            "dev",
+            DISPATCH_TEST,
+        ])
+        .output()
+        .map_err(|error| format!("failed to run isolated dispatch test: {error}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    validate_dispatch_test_result(output.status.success(), &stdout, &stderr)?;
+    print!("{stdout}");
+    eprint!("{stderr}");
     println!(
-        "Prepared dispatch-turn sandbox at {} (mode={mode})",
-        lab.path().display()
+        "Dispatch execution used the test's fresh temporary PostgreSQL database and loopback provider."
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod dispatch_turn_tests {
+    use super::{dispatch_turn_offline_mode, validate_dispatch_test_result};
+
+    const PASS_OUTPUT: &str = concat!(
+        "running 1 test\n",
+        "test api::factory_fleet_turn_tests::admitted_fleet_dispatch_uses_loopback_and_settles_ledger_terminal ... ok\n",
+        "\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 123 filtered out; finished in 0.01s\n"
+    );
+
+    #[test]
+    fn dispatch_turn_accepts_only_explicit_offline_mode() {
+        assert!(dispatch_turn_offline_mode(&["--offline".to_string()]).is_ok());
+        for args in [
+            vec![],
+            vec!["--live".to_string()],
+            vec!["--progression".to_string()],
+            vec!["--offline".to_string(), "--live".to_string()],
+        ] {
+            let error = dispatch_turn_offline_mode(&args).unwrap_err();
+            assert!(error.contains("live mode is unsupported"));
+        }
+    }
+
+    #[test]
+    fn dispatch_turn_requires_the_filtered_test_to_pass_exactly_once() {
+        assert!(validate_dispatch_test_result(true, PASS_OUTPUT, "").is_ok());
+        let failed = validate_dispatch_test_result(false, PASS_OUTPUT, "database unavailable");
+        assert!(failed.is_err_and(|error| error.contains("database unavailable")));
+        assert!(validate_dispatch_test_result(
+            true,
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 123 filtered out; finished in 0.01s\n",
+            ""
+        )
+        .is_err());
+        assert!(validate_dispatch_test_result(
+            true,
+            &PASS_OUTPUT.replace("... ok", "... FAILED"),
+            ""
+        )
+        .is_err());
+        assert!(validate_dispatch_test_result(
+            true,
+            &PASS_OUTPUT.replace("1 passed; 0 failed", "2 passed; 0 failed"),
+            ""
+        )
+        .is_err());
+    }
 }
 
 pub fn cmd_run_rust_anything_app_replay(args: &[String]) -> Result<(), String> {
     let repo = repo_root()?;
     let mut build = env::var("SCARLETT_NATIVE_BINARY")
-        .unwrap_or_else(|_| format!("{}/target/debug/dev", repo.display()));
+        .unwrap_or_else(|_| repo.join("target/debug/dev").display().to_string());
     let mut port = env_u16("SCARLETT_REPLAY_PORT", 43119)?;
     let mut timeout: u64 = env::var("SCARLETT_REPLAY_TIMEOUT")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(60);
     let mut case_name: Option<String> = None;
+    let mut ui_dist = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -782,6 +890,11 @@ pub fn cmd_run_rust_anything_app_replay(args: &[String]) -> Result<(), String> {
                 i += 2;
             }
             "--ui-dist" if i + 1 < args.len() => {
+                let dist = fs::canonicalize(&args[i + 1]).map_err(|e| format!("UI distribution: {e}"))?;
+                if !dist.join("index.html").is_file() {
+                    return Err("UI distribution is missing index.html".into());
+                }
+                ui_dist = Some(dist);
                 i += 2;
             }
             other => {
@@ -791,10 +904,32 @@ pub fn cmd_run_rust_anything_app_replay(args: &[String]) -> Result<(), String> {
             }
         }
     }
-    println!(
-        "App replay configured: build={build} port={port} timeout={timeout}s case={}",
-        case_name.as_deref().unwrap_or("all")
-    );
+    ensure_loopback_only("app replay")?;
+    ensure_disposable_db("postgres://factory:factory@127.0.0.1:55451/scarlett_rust_parity")?;
+    ensure_no_runtime_env_files(&repo)?;
+    if !repo.join("rust/app-cases/rust-anything.json").is_file() {
+        return Err("Missing original rust/app-cases/rust-anything.json; restore the recorded cases before replay".into());
+    }
+    let build = fs::canonicalize(build).map_err(|e| format!("resolve replay binary: {e}"))?;
+    let mut replay = Command::new("rust-anything");
+    replay.current_dir(&repo)
+        .args(["app", "replay", ".", "--build"])
+        .arg(build)
+        .arg("--port").arg(port.to_string())
+        .arg("--timeout").arg(timeout.to_string())
+        .env("SCARLETT_SKIP_DOTENV", "true")
+        .env("SCARLETT_DIOXUS_UI_DIST", "")
+        .env("FACTORY_CREDENTIAL_ENCRYPTION_KEY", DEFAULT_ENCRYPTION_KEY);
+    if let Some(dist) = ui_dist {
+        replay.env("SCARLETT_UI_DIST", dist);
+    }
+    if let Some(case) = case_name {
+        replay.arg("--case").arg(case);
+    }
+    let status = replay.status().map_err(|e| format!("start app replay: {e}"))?;
+    if !status.success() {
+        return Err(format!("app replay failed: {status}"));
+    }
     Ok(())
 }
 
@@ -820,8 +955,8 @@ pub fn cmd_run_ui_native_only_smoke(args: &[String]) -> Result<(), String> {
                 ("DATABASE_URL", &db),
                 ("SCARLETT_PARITY_DISPOSABLE_DB", "yes"),
                 ("SCARLETT_PARITY_NATIVE_ONLY", "yes"),
-                ("MASTRACODE_UI_DIST", &dist),
-                ("MASTRA_SKIP_DOTENV", "true"),
+                ("SCARLETT_UI_DIST", &dist),
+                ("SCARLETT_SKIP_DOTENV", "true"),
                 (
                     "RUST_ANYTHING_FALLBACK_LOG",
                     &fallback_log.to_string_lossy(),

@@ -44,16 +44,36 @@ impl SubagentRole {
 
     pub fn system_prompt(self) -> &'static str {
         match self {
-            Self::SpecArchitect => "You are Subagent 1 (SpecArchitect). Edit ONLY specs/*.qnt to formalize requirements into typed Quint state machines with inductive safety invariants.",
-            Self::VeilLeanProver => "You are Subagent 2 (VeilLeanProver). Given a failing Veil/Lean 4 obligation or counterexample trace, strengthen inductive invariants or close Lean proofs without sorry/admit.",
-            Self::BuilderCore => "You are Subagent 3 (BuilderCore). Edit ONLY crates/engine/src/*.rs. Write strict #![no_std], #![forbid(unsafe_code)], zero-allocation Rust without touching Zone 1.",
-            Self::FluxRefiner => "You are Subagent 4 (FluxRefiner). Fix Flux refinement signatures in verify/flux-check/src/*.rs without weakening postconditions.",
-            Self::KaniHarnessAgent => "You are Subagent 5 (KaniHarnessAgent). Use Kani concrete playback to fix UB, overflow, or invariant violations in crates/engine/src/*.rs.",
-            Self::VerusProver => "You are Subagent 6 (VerusProver). Staged repair for verify/verus-check/src/lib.rs: fix wf invariants, loop invariants, and proof blocks without assume(false) or admit().",
-            Self::MutantHunter => "You are Subagent 7 (MutantHunter). Surviving cargo-mutants detected. Strengthen proptest/conformance assertions in crates/conformance/tests/ to kill every surviving mutant.",
-            Self::ShellBuilder => "You are Subagent 8 (ShellBuilder). Fix checksummed binary framing, connection limits, timeouts, or shard loops in crates/shell/src/.",
-            Self::RedTeamChaos => "You are Subagent 9 (RedTeamChaos). Synthesize deterministic turmoil partition, bounce/crash, stale-fence, IDOR, and fuzzing attacks in crates/shell/tests/.",
-            Self::GatekeeperAuditor => "You are Subagent 10 (GatekeeperAuditor). Audit diffs for reward hacking (assume(false), admit(), sorry, #[ignore], weakened asserts, Zone 1 violations).",
+            Self::SpecArchitect => {
+                "You are Subagent 1 (SpecArchitect). Edit ONLY specs/*.qnt to formalize requirements into typed Quint state machines with inductive safety invariants."
+            }
+            Self::VeilLeanProver => {
+                "You are Subagent 2 (VeilLeanProver). Given a failing Veil/Lean 4 obligation or counterexample trace, strengthen inductive invariants or close Lean proofs without sorry/admit."
+            }
+            Self::BuilderCore => {
+                "You are Subagent 3 (BuilderCore). Edit ONLY crates/engine/src/*.rs. Write strict #![no_std], #![forbid(unsafe_code)], zero-allocation Rust without touching Zone 1."
+            }
+            Self::FluxRefiner => {
+                "You are Subagent 4 (FluxRefiner). Fix Flux refinement signatures in verify/flux-check/src/*.rs without weakening postconditions."
+            }
+            Self::KaniHarnessAgent => {
+                "You are Subagent 5 (KaniHarnessAgent). Use Kani concrete playback to fix UB, overflow, or invariant violations in crates/engine/src/*.rs."
+            }
+            Self::VerusProver => {
+                "You are Subagent 6 (VerusProver). Staged repair for verify/verus-check/src/lib.rs: fix wf invariants, loop invariants, and proof blocks without assume(false) or admit()."
+            }
+            Self::MutantHunter => {
+                "You are Subagent 7 (MutantHunter). Surviving cargo-mutants detected. Strengthen proptest/conformance assertions in crates/conformance/tests/ to kill every surviving mutant."
+            }
+            Self::ShellBuilder => {
+                "You are Subagent 8 (ShellBuilder). Fix checksummed binary framing, connection limits, timeouts, or shard loops in crates/shell/src/."
+            }
+            Self::RedTeamChaos => {
+                "You are Subagent 9 (RedTeamChaos). Synthesize deterministic turmoil partition, bounce/crash, stale-fence, IDOR, and fuzzing attacks in crates/shell/tests/."
+            }
+            Self::GatekeeperAuditor => {
+                "You are Subagent 10 (GatekeeperAuditor). Audit diffs for reward hacking (assume(false), admit(), sorry, #[ignore], weakened asserts, Zone 1 violations)."
+            }
         }
     }
 
@@ -151,6 +171,9 @@ impl LlmClient {
                 .or_else(|_| env::var("FACTORY_LLM_URL"))
                 .unwrap_or_else(|_| "https://api.openai.com/v1/chat/completions".into());
             let model = env::var("FACTORY_REVIEWER_MODEL").unwrap_or_else(|_| "o3".into());
+            let builder = env::var("FACTORY_LLM_MODEL").unwrap_or_else(|_| "gpt-4.1".into());
+            let isolated =
+                !model.trim().is_empty() && !model.trim().eq_ignore_ascii_case(builder.trim());
             return Some((
                 Self {
                     http: reqwest::Client::new(),
@@ -158,7 +181,7 @@ impl LlmClient {
                     api_key,
                     model,
                 },
-                true, // cross-model isolated
+                isolated,
             ));
         }
         Self::from_env().map(|c| (c, false))
@@ -182,6 +205,7 @@ impl LlmClient {
         let resp = self
             .http
             .post(&self.endpoint)
+            .timeout(std::time::Duration::from_secs(90))
             .bearer_auth(&self.api_key)
             .json(&payload)
             .send()
@@ -308,12 +332,23 @@ pub fn scan_anti_cheat(path: &str, content: &str) -> Option<&'static str> {
     None
 }
 
-/// Applies patches ONLY if path passes zone lock, symlink check, and anti-cheat scan.
+/// Applies a bundle only after every patch has passed policy and filesystem preflight.
+/// If a write fails, every attempted path is restored to its preflight state.
 pub async fn apply_guarded_patches(
     role: SubagentRole,
     bundle: &AgentPatchBundle,
 ) -> Result<Vec<PathBuf>, String> {
-    let mut written = Vec::new();
+    apply_guarded_patches_at(role, bundle, Path::new(".")).await
+}
+
+async fn apply_guarded_patches_at(
+    role: SubagentRole,
+    bundle: &AgentPatchBundle,
+    root: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    let mut snapshots: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::with_capacity(bundle.patches.len());
+    let mut seen = std::collections::HashSet::with_capacity(bundle.patches.len());
+
     for patch in &bundle.patches {
         if !role.can_write_path(&patch.path) {
             return Err(format!(
@@ -321,22 +356,9 @@ pub async fn apply_guarded_patches(
                 role, patch.path
             ));
         }
-        // Reject symlinks anywhere along the target path
-        let target = Path::new(&patch.path);
-        let mut prefix = PathBuf::new();
-        for comp in target.components() {
-            prefix.push(comp);
-            if let Ok(meta) = fs::symlink_metadata(&prefix).await {
-                if meta.file_type().is_symlink() {
-                    return Err(format!(
-                        "SYMLINK ESCAPE BLOCKED: `{}` contains symlink `{}`",
-                        patch.path,
-                        prefix.display()
-                    ));
-                }
-            }
+        if !seen.insert(patch.path.as_str()) {
+            return Err(format!("DUPLICATE PATCH BLOCKED: `{}` appears more than once", patch.path));
         }
-
         if let Some(reason) = scan_anti_cheat(&patch.path, &patch.content) {
             return Err(format!(
                 "GATEKEEPER REJECTED PATCH to `{}`: {}",
@@ -344,10 +366,123 @@ pub async fn apply_guarded_patches(
             ));
         }
 
-        fs::write(&patch.path, &patch.content)
-            .await
-            .map_err(|e| format!("Write failed for `{}`: {e}", patch.path))?;
-        written.push(PathBuf::from(&patch.path));
+        let target = root.join(&patch.path);
+        let mut prefix = root.to_path_buf();
+        for comp in Path::new(&patch.path).components() {
+            prefix.push(comp);
+            match fs::symlink_metadata(&prefix).await {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(format!(
+                        "SYMLINK ESCAPE BLOCKED: `{}` contains symlink `{}`",
+                        patch.path,
+                        prefix.display()
+                    ));
+                }
+                Ok(meta) if prefix == target && !meta.is_file() => {
+                    return Err(format!("PATCH TARGET IS NOT A FILE: `{}`", patch.path));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(format!("Preflight failed for `{}`: {error}", patch.path));
+                }
+            }
+        }
+
+        let original = match fs::read(&target).await {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(format!("Preflight failed for `{}`: {error}", patch.path)),
+        };
+        snapshots.push((target, original));
     }
-    Ok(written)
+
+    let mut attempted = 0;
+    for (patch, (target, _)) in bundle.patches.iter().zip(&snapshots) {
+        attempted += 1;
+        if let Err(write_error) = fs::write(target, &patch.content).await {
+            let mut rollback_errors = Vec::new();
+            for (rollback_target, original) in snapshots[..attempted].iter().rev() {
+                let result = match original {
+                    Some(bytes) => fs::write(rollback_target, bytes).await,
+                    None => match fs::remove_file(rollback_target).await {
+                        Ok(()) => Ok(()),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                        Err(error) => Err(error),
+                    },
+                };
+                if let Err(error) = result {
+                    rollback_errors.push(format!("{}: {error}", rollback_target.display()));
+                }
+            }
+            let rollback = if rollback_errors.is_empty() {
+                String::new()
+            } else {
+                format!("; rollback incomplete ({})", rollback_errors.join(", "))
+            };
+            return Err(format!("Write failed for `{}`: {}{rollback}", patch.path, write_error));
+        }
+    }
+
+    Ok(bundle.patches.iter().map(|patch| PathBuf::from(&patch.path)).collect())
+}
+
+#[cfg(test)]
+mod guarded_patch_tests {
+    use super::*;
+
+    fn patch(path: &str, content: &str) -> FilePatch {
+        FilePatch { path: path.into(), content: content.into(), rationale: String::new() }
+    }
+
+    #[tokio::test]
+    async fn invalid_second_patch_leaves_first_file_unchanged() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("crates/engine/first.rs");
+        std::fs::create_dir_all(first.parent().unwrap()).unwrap();
+        std::fs::write(&first, "before").unwrap();
+        let bundle = AgentPatchBundle { patches: vec![
+            patch("crates/engine/first.rs", "after"),
+            patch("crates/engine/second.rs", "todo!()"),
+        ] };
+
+        let result = apply_guarded_patches_at(SubagentRole::BuilderCore, &bundle, root.path()).await;
+        assert!(result.unwrap_err().contains("GATEKEEPER REJECTED PATCH"));
+        assert_eq!(std::fs::read_to_string(first).unwrap(), "before");
+        assert!(!root.path().join("crates/engine/second.rs").exists());
+    }
+
+    #[tokio::test]
+    async fn valid_multi_file_bundle_writes_every_file() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("crates/engine")).unwrap();
+        std::fs::create_dir_all(root.path().join("crates/shell/src")).unwrap();
+        let bundle = AgentPatchBundle { patches: vec![
+            patch("crates/engine/first.rs", "pub fn first() {}"),
+            patch("crates/shell/src/second.rs", "pub fn second() {}"),
+        ] };
+
+        let written = apply_guarded_patches_at(SubagentRole::BuilderCore, &bundle, root.path()).await.unwrap();
+        assert_eq!(written, vec![PathBuf::from("crates/engine/first.rs"), PathBuf::from("crates/shell/src/second.rs")]);
+        assert_eq!(std::fs::read_to_string(root.path().join("crates/engine/first.rs")).unwrap(), "pub fn first() {}");
+        assert_eq!(std::fs::read_to_string(root.path().join("crates/shell/src/second.rs")).unwrap(), "pub fn second() {}");
+    }
+
+    #[tokio::test]
+    async fn write_failure_restores_previously_modified_file() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("crates/engine/first.rs");
+        std::fs::create_dir_all(first.parent().unwrap()).unwrap();
+        std::fs::write(&first, "original").unwrap();
+        let bundle = AgentPatchBundle {
+            patches: vec![
+                patch("crates/engine/first.rs", "replacement"),
+                patch("crates/engine/missing/second.rs", "second"),
+            ],
+        };
+
+        let result = apply_guarded_patches_at(SubagentRole::BuilderCore, &bundle, root.path()).await;
+        assert!(result.unwrap_err().contains("Write failed for `crates/engine/missing/second.rs`"));
+        assert_eq!(std::fs::read_to_string(first).unwrap(), "original");
+    }
 }

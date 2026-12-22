@@ -24,7 +24,7 @@ path = "src/bin/raw_socket_check.rs"
 
 [dependencies]
 anyhow = "1"
-mastra-contracts = { path = "../mastra-contracts" }
+scarlett-core = { path = "../../crates/scarlett-core" }
 form_urlencoded = "=1.2.3"
 regex = "1"
 rustix = { version = "1", default-features = false, features = ["process", "std"] }

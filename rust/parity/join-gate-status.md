@@ -30,15 +30,15 @@ The run exceeded the one-hour tool cap, so it was executed in three resumed segm
 - run-factory-controller-thread-messages-http-oracle
 - run-factory-intake-catalog-http-oracle
 - run-factory-intake-mutations-http-oracle
-- run-factory-mastra-api-agent-controller-http-oracle
-- run-factory-mastra-api-agent-stream-memory-http-oracle
-- run-factory-mastra-api-agents-http-oracle
-- run-factory-mastra-api-datasets-http-oracle
-- run-factory-mastra-api-gate-http-oracle
-- run-factory-mastra-api-mcp-http-oracle
-- run-factory-mastra-api-observability-http-oracle
-- run-factory-mastra-api-scores-http-oracle
-- run-factory-mastra-api-workflows-http-oracle
+- run-factory-scarlett-api-agent-controller-http-oracle
+- run-factory-scarlett-api-agent-stream-memory-http-oracle
+- run-factory-scarlett-api-agents-http-oracle
+- run-factory-scarlett-api-datasets-http-oracle
+- run-factory-scarlett-api-gate-http-oracle
+- run-factory-scarlett-api-mcp-http-oracle
+- run-factory-scarlett-api-observability-http-oracle
+- run-factory-scarlett-api-scores-http-oracle
+- run-factory-scarlett-api-workflows-http-oracle
 - run-factory-method-fallthrough-http-oracle
 - run-factory-request-gate-http-oracle
 - run-factory-rule-ingestion-http-oracle
@@ -48,7 +48,7 @@ The run exceeded the one-hour tool cap, so it was executed in three resumed segm
 
 ## Failure categories
 
-- Real behavior gaps (native 501 `native_route_unavailable` or body/status diffs): session reads, controller thread-messages, agent stream-memory, session-repository, session-sandbox-start, session-active-run, agent-controller-discovery, default-model-catalog, decision-list, tool-run, manual-run-delegates, intake reroute/legacy-reroute, sandbox-envs, board-paths, github-pat, integration-readiness, mastra-api agents/datasets/scores/workflows/gate, method-fallthrough (85 of 1231 cases differ, mostly malformed-id 500 vs native 404/400), rule-ingestion, status-voice.
+- Real behavior gaps (native 501 `native_route_unavailable` or body/status diffs): session reads, controller thread-messages, agent stream-memory, session-repository, session-sandbox-start, session-active-run, agent-controller-discovery, default-model-catalog, decision-list, tool-run, manual-run-delegates, intake reroute/legacy-reroute, sandbox-envs, board-paths, github-pat, integration-readiness, scarlett-api agents/datasets/scores/workflows/gate, method-fallthrough (85 of 1231 cases differ, mostly malformed-id 500 vs native 404/400), rule-ingestion, status-voice.
 - Non-deterministic noise needing a wildcard: oauth-start random sessionId.
 - Harness/lab problems, not port gaps: manual-run-preflight (no package.json in recording dir), provider-capability-source (pinned source unavailable), webhook-ingress (dropdb socket), resting-transitions (SQL insert error), intake-mutations (jq parse), agent-controller oracle (jq filter), work-item-routes (target-reaper-scratch under sandbox HOME), curl 10s timeouts on debug build in mcp/observability/request-gate oracles, jira-platform-status.
 - status-voice: regenerate with `regen-factory-status-voice-versions.sh` before judging.
@@ -59,11 +59,11 @@ Logs: `~/.cache/tmp/replay-logs/sr.*/<script>.run.log`. This gate is distinct fr
 
 Re-run per script against a rebuilt debug binary:
 
-- Now passing: replay-manual-run-preflight, replay-jira-platform-status, run-factory-mastra-api-agent-controller-http-oracle, run-factory-work-item-routes-http-oracle, run-factory-session-reads-http-oracle, run-factory-controller-thread-messages-http-oracle, replay-session-mutations (still passing).
+- Now passing: replay-manual-run-preflight, replay-jira-platform-status, run-factory-scarlett-api-agent-controller-http-oracle, run-factory-work-item-routes-http-oracle, run-factory-session-reads-http-oracle, run-factory-controller-thread-messages-http-oracle, replay-session-mutations (still passing).
 - Harness fixes: resting-transitions fixture uuids and a dedicated card-gone fixture (item 7 had been moved to the Work board by the terminal step); manual-run-preflight records under the lab; work-item-routes nests the scratch root and pins the PG port; oracle curl timeouts raised to 60s; jira-platform-status accepts an ELF recorder.
 - Route work: malformed project and repository ids answer the original's 500 `invalid input syntax for type uuid`; session mutations check the session before parsing the body; transcript reads answer `Thread not found` for a missing or foreign thread, return an empty page with the true total for oversized offsets, order rows by `createdAtZ` (falling back to local-time `createdAt`) with the original's locale tie-break, and canonicalize plain-string and format-1 content. Anything the narrow transcript route cannot decide falls through to the generic agent-controller handler, which validates the query; it no longer ends at 501.
 - Still red: replay-resting-transitions (recovery step). The in-tree dispatch worker (`factory-dispatch-runtime.rs`) claims every `sendMessage` decision and its `execute` is a feed touch only, so a decision for a card with an active run binding is marked `succeeded` where the original leaves it `pending`. This is a route-slice gap, not a harness problem.
-- Still red, unchanged: intake-mutations (native 400 `invalid_binding` vs original 404 html for some binding and config paths), the mcp, observability and request-gate oracles (first curl never returns on the debug build), webhook-ingress (GitLab note and merge-request hooks), provider-capability-source (pinned source unavailable), method-fallthrough (83 of 1231 cases differ, down from 85; the rest are Mastra API validation bodies and intake routes the original lab does not serve).
+- Still red, unchanged: intake-mutations (native 400 `invalid_binding` vs original 404 html for some binding and config paths), the mcp, observability and request-gate oracles (first curl never returns on the debug build), webhook-ingress (GitLab note and merge-request hooks), provider-capability-source (pinned source unavailable), method-fallthrough (83 of 1231 cases differ, down from 85; the rest are Scarlett API validation bodies and intake routes the original lab does not serve).
 - `units::factory_credential_writer` needs an isolated PostgreSQL and fails without one; unrelated to these changes.
 
 ## Focused rerun on 2026-12-12

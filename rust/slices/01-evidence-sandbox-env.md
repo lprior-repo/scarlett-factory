@@ -2,14 +2,14 @@
 
 Removes the slice-01 recording blocker: a real rust-anything record/diff artifact for a
 recordable shipped unit. The shipped unit
-`@mastra/factory` `dist/sandbox/sandbox-env.js` (6 exports) is bridged, recorded, ported,
+The Factory `dist/sandbox/sandbox-env.js` entry (6 exports) is bridged, recorded, ported,
 built, and diffed: **228/228 recorded cases match, diff exit 0**.
 
 ## Read status
 
 | Source | Status |
 | --- | --- |
-| `skill://mastra` | read |
+| `skill://scarlett` | read |
 | `skill://holzman-rust` | read |
 | `skill://functional-rust` | read |
 | `AGENTS.md` | read |
@@ -77,7 +77,7 @@ unless noted; tooling via `mise x node@20.20.2`.
 ### 1. Bridge (assignment form with `--resolve-from` → rejected)
 
 ```
-$ mise x node@20.20.2 -- rust-anything bridge /home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules/@mastra/factory/dist/sandbox sandbox-env.js -o rust/sandbox-env-rs --name sandbox-env-rs --resolve-from /home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules
+$ mise x node@20.20.2 -- rust-anything bridge /home/lewis/.cache/factory-lab/node_modules/factory/dist/sandbox sandbox-env.js -o rust/sandbox-env-rs --name sandbox-env-rs --resolve-from /home/lewis/.cache/factory-lab/node_modules
 error: unexpected argument '--resolve-from' found
 
   tip: to pass '--resolve-from' as a value, use '-- --resolve-from'
@@ -91,7 +91,7 @@ EXIT: 2
 ### 2. Bridge (required flags only → success)
 
 ```
-$ mise x node@20.20.2 -- rust-anything bridge /home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules/@mastra/factory/dist/sandbox sandbox-env.js -o rust/sandbox-env-rs --name sandbox-env-rs
+$ mise x node@20.20.2 -- rust-anything bridge /home/lewis/.cache/factory-lab/node_modules/factory/dist/sandbox sandbox-env.js -o rust/sandbox-env-rs --name sandbox-env-rs
 Created rust/sandbox-env-rs (napi-rs) for appliedSandboxEnv, maskSandboxEnvValues
   Cargo.toml
   src/lib.rs

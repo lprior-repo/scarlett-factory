@@ -1,6 +1,6 @@
 BEGIN;
 
-INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
+INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
 SELECT capture->'created'->>'threadId', capture->'created'->>'resourceId', '', '{}',
        z.first_at AT TIME ZONE 'UTC', z.last_at AT TIME ZONE 'UTC'
 FROM (VALUES (:'capture'::json)) AS source(capture)
@@ -9,7 +9,7 @@ CROSS JOIN LATERAL (
   FROM json_array_elements(capture->'transcript'->'messages') AS messages(entry)
 ) AS z(first_at, last_at);
 
-INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
 SELECT stored->>'id', stored->>'threadId', (stored->'content')::text,
        stored->>'role', stored->>'type', z.created_at AT TIME ZONE 'UTC', z.created_at,
        stored->>'resourceId'

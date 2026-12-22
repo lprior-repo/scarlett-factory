@@ -1,4 +1,4 @@
-use crate::swarm::{scan_anti_cheat, LlmClient, SubagentRole};
+use crate::swarm::{LlmClient, SubagentRole, scan_anti_cheat};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -61,6 +61,10 @@ pub struct ValidationCertificate {
     pub issued_by: ReviewerRole,
     pub approved: bool,
     pub unanimous_required: bool,
+    pub reviewer_required: bool,
+    pub reviewer_model: Option<String>,
+    pub evidence_complete: bool,
+    pub llm_reviews: usize,
     pub reviewers_approved: usize,
     pub reviewers_total: usize,
     pub critical_count: usize,
@@ -87,16 +91,36 @@ impl ReviewerRole {
 
     pub fn system_prompt(self) -> &'static str {
         match self {
-            Self::SpecFidelityReviewer => "You are Subagent 11 (SpecFidelityReviewer). Audit Quint specs against Rust implementations and quint-connect drivers for missing guards, action drift, or unmapped state transitions.",
-            Self::ProofIntegrityAuditor => "You are Subagent 12 (ProofIntegrityAuditor). Audit Kani, Verus, Flux, and Lean/Quint files for vacuous proofs, assume(false), admit(), sorry, unbounded loops, or missing unwind bounds.",
-            Self::DeterminismPurityValidator => "You are Subagent 13 (DeterminismPurityValidator). Verify strict #![no_std], #![forbid(unsafe_code)], and zero hidden non-determinism (HashMap, SystemTime, Instant, thread_rng, OnceLock) in crates/engine.",
-            Self::BareMetalPerfReviewer => "You are Subagent 14 (BareMetalPerfReviewer). Verify zero heap allocations on hot paths, lock-free thread-per-core shards (no Mutex/Arc contention), and bounded fixed-capacity state.",
-            Self::SecurityRbacReviewer => "You are Subagent 15 (SecurityRbacReviewer). Audit multi-tenant RBAC checks, IDOR vectors, integer narrowing casts, and orchestrator path-traversal/symlink defenses.",
-            Self::ProtocolFuzzValidator => "You are Subagent 16 (ProtocolFuzzValidator). Audit binary wire framing for magic headers, checksums, reserved-byte validation, Slowloris timeouts, and connection caps.",
-            Self::MutationTestAuditor => "You are Subagent 17 (MutationTestAuditor). Verify proptest, boundary tests (0/MAX/len), wire round-trip fuzzing, and zero #[ignore] or weakened assertions.",
-            Self::ChaosCoverageReviewer => "You are Subagent 18 (ChaosCoverageReviewer). Audit turmoil chaos tests for deterministic seeding, partitions, host crash/bounce recovery, stale-fence replays, truncation, and capacity saturation.",
-            Self::ToolchainBuildValidator => "You are Subagent 19 (ToolchainBuildValidator). Audit Cargo.toml manifests for clean stable resolution, isolated Flux/Verus crates, feature-gated optional tools, and OS portability.",
-            Self::ReleaseQuorumJudge => "You are Subagent 20 (ReleaseQuorumJudge). Aggregate specialist verdicts and enforce zero Critical/High defects before signing the ValidationCertificate.",
+            Self::SpecFidelityReviewer => {
+                "You are Subagent 11 (SpecFidelityReviewer). Audit Quint specs against Rust implementations and quint-connect drivers for missing guards, action drift, or unmapped state transitions."
+            }
+            Self::ProofIntegrityAuditor => {
+                "You are Subagent 12 (ProofIntegrityAuditor). Audit Kani, Verus, Flux, and Lean/Quint files for vacuous proofs, assume(false), admit(), sorry, unbounded loops, or missing unwind bounds."
+            }
+            Self::DeterminismPurityValidator => {
+                "You are Subagent 13 (DeterminismPurityValidator). Verify strict #![no_std], #![forbid(unsafe_code)], and zero hidden non-determinism (HashMap, SystemTime, Instant, thread_rng, OnceLock) in crates/engine."
+            }
+            Self::BareMetalPerfReviewer => {
+                "You are Subagent 14 (BareMetalPerfReviewer). Verify zero heap allocations on hot paths, lock-free thread-per-core shards (no Mutex/Arc contention), and bounded fixed-capacity state."
+            }
+            Self::SecurityRbacReviewer => {
+                "You are Subagent 15 (SecurityRbacReviewer). Audit multi-tenant RBAC checks, IDOR vectors, integer narrowing casts, and orchestrator path-traversal/symlink defenses."
+            }
+            Self::ProtocolFuzzValidator => {
+                "You are Subagent 16 (ProtocolFuzzValidator). Audit binary wire framing for magic headers, checksums, reserved-byte validation, Slowloris timeouts, and connection caps."
+            }
+            Self::MutationTestAuditor => {
+                "You are Subagent 17 (MutationTestAuditor). Verify proptest, boundary tests (0/MAX/len), wire round-trip fuzzing, and zero #[ignore] or weakened assertions."
+            }
+            Self::ChaosCoverageReviewer => {
+                "You are Subagent 18 (ChaosCoverageReviewer). Audit turmoil chaos tests for deterministic seeding, partitions, host crash/bounce recovery, stale-fence replays, truncation, and capacity saturation."
+            }
+            Self::ToolchainBuildValidator => {
+                "You are Subagent 19 (ToolchainBuildValidator). Audit Cargo.toml manifests for clean stable resolution, isolated Flux/Verus crates, feature-gated optional tools, and OS portability."
+            }
+            Self::ReleaseQuorumJudge => {
+                "You are Subagent 20 (ReleaseQuorumJudge). Aggregate specialist verdicts and enforce zero Critical/High defects before signing the ValidationCertificate."
+            }
         }
     }
 
@@ -186,6 +210,16 @@ fn fnv1a_64_workspace(files: &BTreeMap<String, String>) -> String {
         }
     }
     format!("{h:016x}")
+}
+
+pub async fn workspace_evidence_digest() -> Result<String, Vec<String>> {
+    let paths: std::collections::BTreeSet<_> = ReviewerRole::specialist_panel()
+        .into_iter()
+        .flat_map(|role| role.scope_files().iter().copied())
+        .collect();
+    let paths: Vec<_> = paths.into_iter().collect();
+    let files = read_scope(&paths).await?;
+    Ok(fnv1a_64_workspace(&files))
 }
 
 /// Layer A: Deterministic static validation for each specialist reviewer (Subagents 11–19).
@@ -510,7 +544,12 @@ struct LlmReviewPayload {
 pub async fn run_review_board(
     reviewer_llm: Option<(Arc<LlmClient>, bool)>,
     unanimous: bool,
+    require_independent: bool,
 ) -> ValidationCertificate {
+    let reviewer_required = require_independent || reviewer_llm.is_some();
+    let reviewer_model = reviewer_llm
+        .as_ref()
+        .map(|(client, _)| client.model_name().to_owned());
     let mut set = JoinSet::new();
 
     for role in ReviewerRole::specialist_panel() {
@@ -539,7 +578,7 @@ pub async fn run_review_board(
 
             if scope_complete {
             if let Some((client, isolated)) = llm_opt {
-                cross_model_isolated = isolated;
+
                 let mut prompt = format!(
                     "DETERMINISTIC PRE-CHECK FINDINGS ({}):\n{}\n\nFILES IN YOUR REVIEW SCOPE:\n",
                     findings.len(),
@@ -555,6 +594,7 @@ pub async fn run_review_board(
                 if let Ok(raw) = client.chat_json(role.system_prompt(), &prompt).await {
                     if let Ok(parsed) = serde_json::from_str::<LlmReviewPayload>(&raw) {
                         llm_audited = true;
+                        cross_model_isolated = isolated;
                         findings.extend(parsed.findings);
                     }
                 }
@@ -569,7 +609,7 @@ pub async fn run_review_board(
                 scope,
                 ReviewerVerdict {
                     reviewer: role,
-                    approved: !has_blocking,
+                    approved: !has_blocking && (!reviewer_required || llm_audited) && (!require_independent || cross_model_isolated),
                     llm_audited,
                     cross_model_isolated,
                     findings,
@@ -620,13 +660,20 @@ pub async fn run_review_board(
         reviewers_approved * 9 >= reviewers_total * 8
     };
 
-    let approved =
-        panel_complete(&verdicts) && critical_count == 0 && high_count == 0 && quorum_met;
+    let llm_reviews = verdicts.iter().filter(|v| v.llm_audited).count();
+    let evidence_complete = panel_complete(&verdicts)
+        && (!reviewer_required || llm_reviews == reviewers_total)
+        && (!require_independent || verdicts.iter().all(|v| v.cross_model_isolated));
+    let approved = evidence_complete && critical_count == 0 && high_count == 0 && quorum_met;
 
     ValidationCertificate {
         issued_by: ReviewerRole::ReleaseQuorumJudge,
         approved,
         unanimous_required: unanimous,
+        reviewer_required,
+        reviewer_model,
+        evidence_complete,
+        llm_reviews,
         reviewers_approved,
         reviewers_total,
         critical_count,

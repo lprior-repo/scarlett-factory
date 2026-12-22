@@ -6,6 +6,9 @@ edition = "2021"
 [package.metadata.flux]
 enabled = true
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(flux)'] }
+
 [dependencies]
 # Requires `cargo-flux` installed from https://github.com/flux-rs/flux
 flux-rs = { git = "https://github.com/flux-rs/flux.git" }

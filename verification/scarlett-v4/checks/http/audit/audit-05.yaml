@@ -1,0 +1,155 @@
+- id: get_web_voice_settings
+  verdict: disagree
+  field_issues:
+  - field: mutates
+    claimed: "false"
+    actual: "The GET path runs ensure_schema, which issues CREATE TABLE IF NOT EXISTS voice_settings and CREATE UNIQUE INDEX IF NOT EXISTS on every call; the first call on a database without the table changes schema."
+    evidence: "crates/scarlett-server/src/api/factory-web-voice.rs:481 calls ensure_schema before the method check, and lines 343-349 hold the CREATE statements."
+  - field: effects
+    claimed: "none"
+    actual: "ddl (CREATE TABLE IF NOT EXISTS and CREATE UNIQUE INDEX IF NOT EXISTS) runs on a read request."
+    evidence: "crates/scarlett-server/src/api/factory-web-voice.rs:344 and :347 contain the DDL executed from the GET path."
+  note: "The read itself (SELECT provider, model FROM voice_settings) is correct; only the schema setup is missing from the claim, and it is a no-op after the first call."
+
+- id: post_api_agents_agentId_resume_stream
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "store_update, model_inference, store_create, stream_open"
+    actual: "Also store_delete: after the resumed run, release deletes the legacy_workflow_snapshot row for the run when its claim token matches and status is still resuming, so the row is removed when that condition holds."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-agent-generate/approval.rs:352 holds the DELETE, called from crates/scarlett-server/src/api/factory-legacy-api-tool-approval.rs:196."
+  note: "The claim is taken with an upsert on the same snapshot table (approval.rs:230-231), and the idempotency and caller-ownership preconditions match the code; a repeat call returns a 500 'could not find a suspended run' with no state change."
+
+- id: get_web_factory_projects_id_metrics
+  verdict: agree
+  field_issues: []
+  note: "Read-only: resolve_window caps the end at the end of today and the start at MAX_WINDOW_DAYS (366) days, and no write statements were found in the metrics read path."
+
+- id: post_api_mcp
+  verdict: disagree
+  field_issues:
+  - field: mutates
+    claimed: "true"
+    actual: "Depends on the JSON-RPC method and tool: initialize, tools/list and the list_* and get_* operations are reads, while call_agent, start_workflow, resume_workflow_run, cancel_workflow_run and call_tool write. In read-only mode, write operations are filtered out of the offered set."
+    evidence: "crates/scarlett-server/src/api/factory-builtin-mcp-catalogue.rs:217 filters op.write when read_only is set, and lines 283-284 show list_agents and list_tools as GET reads."
+  note: "The effects list is the union over all tools; a flat mutates true overstates a tools/list or get call, and the idempotency value none is right for the write tools."
+
+- id: get_api_stored_scorers_storedScorerId
+  verdict: disagree
+  field_issues:
+  - field: mutates
+    claimed: "false"
+    actual: "The handler calls ensure_tables before dispatching on method, which runs CREATE TABLE IF NOT EXISTS for the scorer and prompt tables and CREATE UNIQUE INDEX on the first call in each process (guarded by a OnceCell)."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:916 calls ensure_tables, and lines 41-56 hold the DDL behind the once-cell."
+  - field: effects
+    claimed: "none"
+    actual: "One-time DDL per process on first request; the scorer lookup itself is a SELECT (get_resolved)."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-stored-resources.rs:41-56."
+  note: "Once the schema exists in a process the call has no effect, so the idempotency value safe is still acceptable."
+
+- id: get_web_factory_projects_id_decisions
+  verdict: agree
+  field_issues: []
+  note: "The read runs in a READ ONLY transaction and the only execute in the path is SET TRANSACTION; cursor and project-not-found responses match the claim."
+
+- id: get_web_factory_projects_id_audit
+  verdict: disagree
+  field_issues:
+  - field: preconditions
+    claimed: "Namespace and action filters parse or are ignored"
+    actual: "A namespace or action filter that resolves to nothing is rejected with 400 (unknown_namespaces or unknown_actions) rather than ignored."
+    evidence: "crates/scarlett-server/src/api/factory-audit-read.rs:112-113 returns BAD_REQUEST on a filter error, and lines 240-261 return Err(\"unknown_namespaces\") and Err(\"unknown_actions\")."
+  note: "The limit clamp to 1 to 200 is confirmed at factory-audit-read.rs:189-209, and the mutates false and read kinds are right."
+
+- id: get_web_factory_projects_id_environment_builds
+  verdict: agree
+  field_issues: []
+  note: "The handler is a loopback-gated lookup that always returns 404 with body no_builds for an existing project (factory-build-history.rs:12-35), so no build rows are read or written."
+
+- id: delete_api_v1_conversations_conversationId
+  verdict: disagree
+  field_issues:
+  - field: preconditions
+    claimed: "Caller matches the thread resource or the thread has no owner"
+    actual: "The owner check runs only when a caller resource is present; if context_resource returns none, the delete proceeds for a thread that has an owner."
+    evidence: "crates/scarlett-runtime/src/pg/memory_threads.rs:234-238 applies the ResourceDenied check only when resource_id is Some, and crates/scarlett-server/src/api/factory-legacy-api-conversations.rs:328 passes caller.as_deref() taken from context_resource."
+  note: "The effects are right: the handler deletes the thread row, its messages, and the metadata thread_id rows in memory_messages tables in one transaction (memory_threads.rs:217-246)."
+
+- id: post_api_agents_agentId_stream_vnext
+  verdict: disagree
+  field_issues:
+  - field: idempotency
+    claimed: "request_id"
+    actual: "none: there is no request-ID dedupe. A client runId is only rejected while a run with that id is active or queued, and otherwise a repeat call starts a new run and model inference."
+    evidence: "crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:226-231 checks duplicates only against the active run and the deferred queue, and crates/scarlett-server/src/api/factory-legacy-api-agent-generate.rs:168-175 uses the client runId or a fresh UUID."
+  note: "The effects (model_inference, store_create, stream_open) and the record-separator framing are consistent with the code path."
+
+- id: post_api_mcp_serverId_tools_toolId_execute
+  verdict: disagree
+  field_issues:
+  - field: mutates
+    claimed: "true"
+    actual: "Depends on the toolId: the execute path dispatches to the catalogue, where read operations (list_agents, list_tools, get_agent and similar) do not write and call_tool does."
+    evidence: "crates/scarlett-server/src/api/factory-mcp-registry.rs:104-112 routes tools/{name}/execute to catalogue.execute, and factory-builtin-mcp-catalogue.rs:283-284 shows GET-only reads."
+  note: "The cited handler at factory-legacy-api-mcp.rs:608 is a generic dispatcher; the execute route is actually handled in factory-mcp-registry.rs:104, so the line citation should point there."
+
+- id: post_web_agent_controller_controllerId_skills_invoke
+  verdict: agree
+  field_issues: []
+  note: "The runtime is a required Extension in invoke, so a successful call always submits the wrapped skill message as a controller turn (factory-agent-skills.rs:47-51 and 224-226); the review-skill binding check matches the precondition."
+
+- id: post_web_voice_transcribe
+  verdict: disagree
+  field_issues:
+  - field: kind
+    claimed: "external_effect"
+    actual: "action: a POST that calls the speech provider and returns text; the value external_effect is not one of the brief's kinds (read, list, create, update, delete, action, stream)."
+    evidence: "crates/scarlett-server/src/api/factory-web-voice.rs:647 charges the rate limit and the provider call follows the body read."
+  - field: postconditions
+    claimed: "Shared quota is consumed for the attempt"
+    actual: "The quota is a process-local static map (rate_limit), so it is per process and not shared across instances."
+    evidence: "crates/scarlett-server/src/api/factory-web-voice.rs:580-581 defines the static HITS map, consumed at line 647."
+  note: "No database write is made; mutates true is defensible only because the in-process rate bucket is updated."
+
+- id: post_api_channels_platform_agentId_disconnect
+  verdict: agree
+  field_issues: []
+  note: "channel_action only handles POST paths ending in /connect; any other path, including /disconnect, falls through to channel_not_found and returns 404 with no state change (factory-legacy-api-auth.rs:480-520)."
+
+- id: get_web_factory_projects_id_run_queue
+  verdict: agree
+  field_issues: []
+  note: "factory-run-queue.rs:263-275 opens a READ ONLY transaction, slots are null when dispatch is disabled (factory-router.rs:739-755), and no write statements are reached on the read path."
+
+- id: delete_api_workspaces_workspaceId_fs_delete
+  verdict: disagree
+  field_issues:
+  - field: preconditions
+    claimed: "Path is given and resolves inside the workspace and exists"
+    actual: "With force set, a missing path is a success and nothing is removed, so existence is not required."
+    evidence: "crates/scarlett-runtime/src/session_runtime/workspace_fs/mutations.rs:84 returns Ok(()) on NOENT when force is set."
+  note: "The effects are right (the write goes through run_mutation and writer.delete, factory-legacy-api-workspace-native-fs.rs:68-70 and mutations.rs:78-110). The idempotent value holds only with force; without force a repeat fails with not-found."
+
+- id: delete_web_config_providers_provider_oauth
+  verdict: agree
+  field_issues: []
+  note: "delete_oauth issues one DELETE on model_provider_credentials scoped by org and user, and no revocation call is made (factory-model-credential-write.rs:75-88); the handler returns ok true even when no row matched."
+
+- id: get_api_workspaces_workspaceId_fs_stat
+  verdict: agree
+  field_issues: []
+  note: "The stat is a Read operation dispatched through read_entry; I did not trace the checkout acquisition inside try_read, so the claim of no file changes rests on the read-only dispatch."
+
+- id: post_api_agents_agentId_queue_signal
+  verdict: disagree
+  field_issues:
+  - field: idempotency
+    claimed: "request_id"
+    actual: "none: the signal id is stored on the in-memory deferred item and used only to match cancellations; it is not a dedupe key, so the same signal id is queued again."
+    evidence: "crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:240-246 stores signal_id on the deferred work, and line 515-520 matches it only for cancellation."
+  note: "The receipt with accepted true and runId is returned as claimed (factory-legacy-api-agent-generate/queue.rs:181); the queue is process memory, so the enqueue effect is not durable."
+
+- id: get_api_observability_scores_scoreId
+  verdict: agree
+  field_issues: []
+  note: "The detail read runs inside a transaction and returns the score or null through fetch_optional (factory-observability-events.rs:119-140 and 222-240); the local-store enablement precondition is in the gate, which I did not trace."

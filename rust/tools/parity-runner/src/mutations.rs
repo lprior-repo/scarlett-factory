@@ -56,55 +56,69 @@ pub fn run(args: &[String]) -> Result<()> {
         .and_then(|n| n.to_str())
         .ok_or_else(|| RunnerError::usage("Could not determine crate directory name."))?
         .to_string();
+    let workspace_root = if matches!(crate_name.as_str(), "scarlett-runtime" | "scarlett-core") {
+        crate_path
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(|| RunnerError::usage("workspace package must be under crates/"))?
+            .to_path_buf()
+    } else {
+        return Err(RunnerError::usage("Only scarlett-runtime and scarlett-core workspace packages support mutation lists."));
+    };
 
     let list_path = match list_file {
         Some(p) => canonical_existing(&p)?,
+        None if crate_name == "scarlett-runtime" => {
+            let module = env_non_empty("MUTATION_MODULE")
+                .ok_or_else(|| RunnerError::usage("MUTATION_MODULE is required when mutating a grouped runtime package"))?;
+            canonical_existing(&crate_path.join(format!("tests/{module}/mutants/list.txt")))?
+        }
+        None if crate_name == "scarlett-core" => {
+            canonical_existing(&crate_path.join("tests/board_workflow/mutants/list.txt"))?
+        }
         None => canonical_existing(&crate_path.join("tests/mutants/list.txt"))?,
     };
 
     let home = home_dir()?;
     let (scratch_dir, test_args): (PathBuf, Vec<String>) = match crate_name.as_str() {
-        "factory-boards" => {
-            let dir = env_non_empty("BOARDS_MUTANTS_DIR")
+        "scarlett-runtime" => {
+            let module = mutation_module(&list_path).ok_or_else(|| {
+                RunnerError::usage("runtime mutation list must be under tests/<module>/mutants/list.txt")
+            })?;
+            let (env_name, default_dir) = match module {
+                "boards" => ("BOARDS_MUTANTS_DIR", ".cache/boards-mutants"),
+                "turn" => ("AH_MUTANTS_DIR", ".cache/ah-mutants"),
+                "slack" => ("SLACK_MUTANTS_DIR", ".cache/factory-slack-mutants"),
+                _ => return Err(RunnerError::usage(format!("Unsupported runtime mutation module '{module}'"))),
+            };
+            let scratch_dir = env_non_empty(env_name)
                 .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".cache/boards-mutants"));
-            let extra = env_non_empty("BOARDS_MUTANTS_TEST_ARGS")
-                .map(|s| s.split_whitespace().map(ToOwned::to_owned).collect())
-                .unwrap_or_default();
-            (dir, extra)
+                .unwrap_or_else(|| home.join(default_dir));
+            (scratch_dir, runtime_test_args(module))
         }
-        "factory-board-workflow" => {
-            let dir = env_non_empty("FBW_MUTANTS_DIR")
+        "scarlett-core" => {
+            let module = mutation_module(&list_path).ok_or_else(|| {
+                RunnerError::usage("core mutation list must be under tests/<module>/mutants/list.txt")
+            })?;
+            if module != "board_workflow" {
+                return Err(RunnerError::usage(format!("Unsupported core mutation module '{module}'")));
+            }
+            let scratch_dir = env_non_empty("FBW_MUTANTS_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home.join(".cache/fbw-mutants"));
             (
-                dir,
-                vec!["--test".to_string(), "start_coordinator_replay".to_string()],
-            )
-        }
-        "factory-turn" => {
-            let dir = env_non_empty("AH_MUTANTS_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".cache/ah-mutants"));
-            (
-                dir,
+                scratch_dir,
                 vec![
+                    "--package".to_string(),
+                    "scarlett-core".to_string(),
                     "--test".to_string(),
-                    "approval_park".to_string(),
-                    "--test".to_string(),
-                    "replay_approval_classes".to_string(),
+                    "board_workflow".to_string(),
                 ],
             )
         }
-        "factory-slack" => {
-            let dir = env_non_empty("SLACK_MUTANTS_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".cache/factory-slack-mutants"));
-            (dir, Vec::new())
-        }
         _ => {
             return Err(RunnerError::usage(format!(
-                "Unsupported mutation crate '{crate_name}'. Expected one of: factory-boards, factory-board-workflow, factory-turn, factory-slack."
+                "Unsupported mutation crate '{crate_name}'. Expected scarlett-runtime or scarlett-core."
             )));
         }
     };
@@ -117,6 +131,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let root = unique_temp_dir(&scratch_dir, "run")?;
     let outcome = run_mutations_in_workspace(
         &crate_path,
+        &workspace_root,
         &crate_name,
         &list_path,
         &filter,
@@ -130,6 +145,7 @@ pub fn run(args: &[String]) -> Result<()> {
 
 fn run_mutations_in_workspace(
     crate_path: &Path,
+    workspace_root: &Path,
     crate_name: &str,
     list_path: &Path,
     filter: &str,
@@ -137,21 +153,26 @@ fn run_mutations_in_workspace(
     cargo_target_dir: &Path,
     root: &Path,
 ) -> Result<()> {
-    let work = root.join(crate_name);
-    if let Some(parent) = crate_path.parent() {
-        for entry in fs::read_dir(parent)? {
-            let entry = entry?;
-            let dep_dir = entry.path();
-            if dep_dir.is_dir()
-                && dep_dir.join("Cargo.toml").is_file()
-                && let Some(dep_name) = dep_dir.file_name()
-                && dep_name.to_string_lossy() != crate_name
-            {
-                let link_dst = root.join(dep_name);
-                let _ = std::os::unix::fs::symlink(&dep_dir, &link_dst);
-            }
+    let work = root.join("crates").join(crate_name);
+    let crates_root = root.join("crates");
+    fs::create_dir_all(&crates_root)?;
+    let source_crates = crate_path.parent().ok_or_else(|| {
+        RunnerError::usage("workspace package must have a crates/ parent")
+    })?;
+    for entry in fs::read_dir(source_crates)? {
+        let entry = entry?;
+        let dep_dir = entry.path();
+        let dep_name = entry.file_name();
+        if dep_dir.is_dir()
+            && dep_name.to_string_lossy() != crate_name
+            && dep_dir.join("Cargo.toml").is_file()
+        {
+            std::os::unix::fs::symlink(&dep_dir, crates_root.join(dep_name))?;
         }
     }
+    fs::copy(workspace_root.join("Cargo.toml"), root.join("Cargo.toml"))?;
+    fs::copy(workspace_root.join("Cargo.lock"), root.join("Cargo.lock"))?;
+    std::os::unix::fs::symlink(workspace_root.join("rust"), root.join("rust"))?;
 
     copy_dir_recursive(crate_path, &work, &["target"])?;
 
@@ -166,6 +187,7 @@ fn run_mutations_in_workspace(
     }
 
     let list_text = fs::read_to_string(list_path)?;
+    let module = mutation_module(list_path);
     let mut caught = 0usize;
     let mut survived = 0usize;
     let mut broken = 0usize;
@@ -189,7 +211,9 @@ fn run_mutations_in_workspace(
                 "Unsafe mutation target path: {file_rel}"
             )));
         }
-        let target_file = work.join(&file_rel);
+        let target_rel = relocated_source_path(crate_name, module, &file_rel)?;
+        let source_target_rel = relocated_source_path(crate_name, module, &file_rel)?;
+        let target_file = work.join(&target_rel);
         let meta = fs::symlink_metadata(&target_file).map_err(|_| {
             RunnerError::usage(format!(
                 "Missing mutation target: {}",
@@ -225,16 +249,18 @@ fn run_mutations_in_workspace(
                     broken += 1;
                     eprintln!("{}", tail_file(&test_log, 8));
                 }
+                fs::write(&target_file, original_src)?;
             }
         }
 
-        if crate_name == "factory-boards"
+        if crate_name == "scarlett-runtime"
+            && module == Some("boards")
             && let Some(log_dir) = env_non_empty("BOARDS_MUTANTS_LOG_DIR")
         {
             let dst = PathBuf::from(log_dir).join(format!("{id}.log"));
             let _ = fs::copy(&test_log, dst);
         }
-        fs::copy(crate_path.join(&file_rel), &target_file)?;
+        fs::copy(crate_path.join(&source_target_rel), &target_file)?;
     }
 
     let total = caught + survived + broken;
@@ -246,6 +272,48 @@ fn run_mutations_in_workspace(
             "Mutation check failed (caught={caught}, survived={survived}, broken={broken})"
         )))
     }
+}
+
+fn mutation_module(list_path: &Path) -> Option<&str> {
+    list_path
+        .parent()?
+        .parent()?
+        .file_name()?
+        .to_str()
+}
+
+fn runtime_test_args(module: &str) -> Vec<String> {
+    if !matches!(module, "boards" | "slack" | "turn") {
+        return Vec::new();
+    }
+    vec![
+        "--package".to_string(),
+        "scarlett-runtime".to_string(),
+        "--test".to_string(),
+        module.to_string(),
+    ]
+}
+
+fn relocated_source_path(crate_name: &str, module: Option<&str>, file_rel: &str) -> Result<PathBuf> {
+    let path = Path::new(file_rel);
+    let module = module.ok_or_else(|| RunnerError::usage("mutation list must be under tests/<module>/mutants/list.txt"))?;
+    if matches!(crate_name, "scarlett-runtime" | "scarlett-core") {
+        if crate_name == "scarlett-core" && module == "board_workflow" {
+            if let Ok(relative) = path.strip_prefix("src/start_coordinator") {
+                return Ok(Path::new("src/board_workflow/start_coordinator").join(relative));
+            }
+            if let Ok(relative) = path.strip_prefix("src") {
+                return Ok(Path::new("src/board_workflow").join(relative));
+            }
+        }
+        if let Ok(relative) = path.strip_prefix("src") {
+            return Ok(Path::new("src").join(module).join(relative));
+        }
+        if let Ok(relative) = path.strip_prefix("tests") {
+            return Ok(Path::new("tests").join(module).join(relative));
+        }
+    }
+    Ok(path.to_path_buf())
 }
 
 pub fn parse_mutation_line(line: &str) -> Option<(String, String, String, String)> {

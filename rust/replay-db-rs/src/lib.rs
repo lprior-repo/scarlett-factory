@@ -51,9 +51,19 @@ impl ReplayDb {
         let socket_dir = root.join(SOCKET_SUBDIR);
         let log_path = root.join(LOG_FILE);
         fs::create_dir_all(&socket_dir)?;
-        let port = allocate_port()?;
         run_initdb(&tools, &data_dir).await?;
-        run_pg_ctl_start(&tools, &data_dir, &log_path, &socket_dir, port).await?;
+        // PostgreSQL must bind the port itself. Minimize the handoff window and
+        // retry once only if another process won the bind.
+        let mut port = allocate_port()?;
+        if let Err(error) = run_pg_ctl_start(&tools, &data_dir, &log_path, &socket_dir, port).await {
+            if !matches!(&error, ReplayDbError::ToolFailed { stderr, .. }
+                if stderr.contains("Address already in use"))
+            {
+                return Err(error);
+            }
+            port = allocate_port()?;
+            run_pg_ctl_start(&tools, &data_dir, &log_path, &socket_dir, port).await?;
+        }
         if let Err(error) = wait_for_ready(port, &log_path).await {
             let _ = run_pg_ctl_stop(&tools, &data_dir).await;
             return Err(error);

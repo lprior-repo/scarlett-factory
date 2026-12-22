@@ -44,8 +44,7 @@ pub const PORTED_COMMANDS: &[&str] = &[
     "factory-observer-replay",
     "intake-read-provider-standin",
     "integration-readiness-seed",
-    "inventory-mastra-upstream",
-    "jira-platform-status-postgres",
+    "inventory-source-snapshot",
     "project-delete-reset",
     "project-patch-effects",
     "provider-check-effects",
@@ -60,11 +59,10 @@ pub const PORTED_COMMANDS: &[&str] = &[
     "record-gitlab-subscriptions",
     "record-integration-readiness",
     "record-integration-readiness-origin",
-    "record-jira-platform-status",
     "record-model-catalog",
     "record-webhook-ingress-original",
     "refresh-factory-provider-registries",
-    "regen-factory-mastra-api-scores",
+    "regen-factory-scarlett-api-scores",
     "regen-factory-status-voice-versions",
     "run-dispatch-turn",
     "run-factory-agent-stream-cancel-native-only",
@@ -161,22 +159,20 @@ fn dispatch(cmd: &str, args: &[String]) -> Result<(), String> {
         "provider-check-effects" => effects::cmd_provider_check_effects(args),
         "provider-removal-effects" => effects::cmd_provider_removal_effects(args),
         "provider-save-effects" => effects::cmd_provider_save_effects(args),
-        "regen-factory-mastra-api-scores" => regen::cmd_regen_factory_mastra_api_scores(args),
+        "regen-factory-scarlett-api-scores" => regen::cmd_regen_factory_scarlett_api_scores(args),
         "regen-factory-status-voice-versions" => {
             regen::cmd_regen_factory_status_voice_versions(args)
         }
         "refresh-factory-provider-registries" => {
             regen::cmd_refresh_factory_provider_registries(args)
         }
-        "inventory-mastra-upstream" => regen::cmd_inventory_mastra_upstream(args),
+        "inventory-source-snapshot" => regen::cmd_inventory_source_snapshot(args),
         "integration-readiness-seed" => record::cmd_integration_readiness_seed(args),
-        "jira-platform-status-postgres" => record::cmd_jira_platform_status_postgres(args),
         "record-webhook-ingress-original" => record::cmd_record_webhook_ingress_original(args),
         "record-integration-readiness" => record::cmd_record_integration_readiness(args),
         "record-integration-readiness-origin" => {
             record::cmd_record_integration_readiness_origin(args)
         }
-        "record-jira-platform-status" => record::cmd_record_jira_platform_status(args),
         "record-github-pat" => record::cmd_record_github_pat(args),
         "record-gitlab-issue-read" => record::cmd_record_gitlab_issue_read(args),
         "record-gitlab-merge-request-read" => record::cmd_record_gitlab_merge_request_read(args),
@@ -238,12 +234,13 @@ mod tests {
     use crate::json::{JsonValue, parse_json, parse_jsonl};
     use crate::labs::{
         build_observer_fake_provider_script, build_observer_inputs_jsonl, cursor_etag_suffix,
-        fnv1a_32, parse_iso_utc_millis, setup_slice_sandbox, work_item_wire_check,
+        cmd_run_dispatch_turn, fnv1a_32, parse_iso_utc_millis,
+        setup_slice_sandbox, work_item_wire_check,
     };
     use crate::record::{hmac_sha256_hex, parse_integration_readiness_seeds};
     use crate::regen::{
-        build_status_voice_versions, canonicalize_scores_registry, extract_openrouter_catalog,
-        parse_pnpm_workspace_patterns, resolve_status_voice_node_version, workspace_membership,
+        build_status_voice_versions, canonicalize_scores_registry, parse_pnpm_workspace_patterns,
+        resolve_status_voice_node_version, workspace_membership,
     };
     use crate::util::{
         TempDir, check_disposable_db, ensure_no_runtime_env_files, is_uuid_v4,
@@ -252,10 +249,10 @@ mod tests {
     use crate::{PORTED_COMMANDS, dispatch};
 
     #[test]
-    fn registry_has_all_62_unique_commands() {
-        assert_eq!(PORTED_COMMANDS.len(), 62);
+    fn registry_has_all_60_unique_commands() {
+        assert_eq!(PORTED_COMMANDS.len(), 60);
         let unique: BTreeSet<&str> = PORTED_COMMANDS.iter().copied().collect();
-        assert_eq!(unique.len(), 62);
+        assert_eq!(unique.len(), 60);
         assert!(dispatch("list", &[]).is_ok());
         assert!(dispatch("--help", &[]).is_ok());
         assert!(dispatch("nonexistent-command", &[]).is_err());
@@ -480,7 +477,7 @@ mod tests {
         assert_eq!(resolve_status_voice_node_version(None, None), "v24.14.0");
 
         let versions = build_status_voice_versions(
-            r#"[{"name":"@mastra/z","version":"2.0.0"},{"name":"@mastra/a","version":"1.0.0"}]"#,
+            r#"[{"name":"z","version":"2.0.0"},{"name":"a","version":"1.0.0"}]"#,
             "v20.20.2",
         )?;
         assert_eq!(
@@ -494,15 +491,7 @@ mod tests {
                 .and_then(|a| a.first())
                 .and_then(|p| p.get("name"))
                 .and_then(JsonValue::as_str),
-            Some("@mastra/a")
-        );
-
-        let extracted = extract_openrouter_catalog(
-            r#"{"providers":{"openrouter":{"models":["m1"],"modelReleaseDates":{"m1":"2026-01-01"}}}}"#,
-        )?;
-        assert_eq!(
-            extracted.trim(),
-            r#"{"modelReleaseDates":{"m1":"2026-01-01"},"models":["m1"]}"#
+            Some("a")
         );
 
         let pats = parse_pnpm_workspace_patterns(

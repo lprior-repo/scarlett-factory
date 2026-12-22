@@ -63,8 +63,42 @@ fn add(
     }
 }
 
+fn locate_factory_routes(modules: &Path) -> Result<PathBuf> {
+    let mut matches = Vec::new();
+    for entry in fs::read_dir(modules).with_context(|| format!("read {}", modules.display()))? {
+        let entry = entry?;
+        let first = entry.path();
+        if !fs::metadata(&first)
+            .with_context(|| format!("read module metadata {}", first.display()))?
+            .is_dir()
+        {
+            continue;
+        }
+        if first.file_name().is_some_and(|name| name.to_string_lossy().starts_with('@')) {
+            for package in fs::read_dir(&first)? {
+                let package = package?;
+                let routes = package.path().join("dist/routes");
+                if routes.join("contracts.js").is_file() {
+                    matches.push(routes);
+                }
+            }
+        } else {
+            let routes = first.join("dist/routes");
+            if routes.join("contracts.js").is_file() {
+                matches.push(routes);
+            }
+        }
+    }
+    match matches.as_slice() {
+        [routes] => Ok(routes.clone()),
+        [] => bail!("missing installed Factory route contracts under {}", modules.display()),
+        _ => bail!("multiple installed route contract packages under {}", modules.display()),
+    }
+}
+
 fn generated(app: &Path, extras: &Path) -> Result<String> {
-    let routes = app.join("node_modules/@mastra/factory/dist/routes");
+    let routes = app.join("node_modules");
+    let routes = locate_factory_routes(&routes)?;
     let contracts_path = routes.join("contracts.js");
     if !contracts_path.is_file() {
         bail!(

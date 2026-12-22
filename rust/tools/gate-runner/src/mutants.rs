@@ -23,9 +23,12 @@ impl Drop for TempDirGuard {
 }
 
 struct CrateConfig {
-    name: &'static str,
+    package: &'static str,
+    crate_dir: &'static str,
+    source_prefix: &'static str,
+    mutant_list: &'static str,
     scratch_dir: PathBuf,
-    test_args: Vec<String>,
+    test_args: Vec<Vec<String>>,
     boards_log_dir: Option<PathBuf>,
 }
 
@@ -43,47 +46,69 @@ fn env_path_or(var: &str, default: PathBuf) -> PathBuf {
         .unwrap_or(default)
 }
 
+fn crate_test_selections(name: &str) -> Vec<Vec<String>> {
+    let test = |target: &str, filter: Option<&str>| {
+        let mut args = vec!["--test".to_owned(), target.to_owned()];
+        if let Some(filter) = filter {
+            args.push(filter.to_owned());
+        }
+        args
+    };
+    match name {
+        "scarlett-runtime/boards" => vec![vec!["--lib".to_owned()], test("boards", None)],
+        "scarlett-core/board-workflow" => vec![
+            vec!["--lib".to_owned()],
+            test("board_workflow", Some("start_coordinator_replay::")),
+        ],
+        "scarlett-runtime/turn" => vec![
+            vec!["--lib".to_owned()],
+            test("turn", Some("approval_park::")),
+            test("turn", Some("replay_approval_classes::")),
+        ],
+        "scarlett-runtime/slack" => vec![vec!["--lib".to_owned()], test("slack", None)],
+        _ => Vec::new(),
+    }
+}
+
 fn crate_config(name: &str) -> Option<CrateConfig> {
     let cache = home_dir().join(".cache");
     match name {
-        "factory-boards" => {
-            let scratch_dir = env_path_or("BOARDS_MUTANTS_DIR", cache.join("boards-mutants"));
-            let test_args = env::var("BOARDS_MUTANTS_TEST_ARGS")
-                .unwrap_or_default()
-                .split_ascii_whitespace()
-                .map(str::to_owned)
-                .collect();
-            let boards_log_dir = env::var_os("BOARDS_MUTANTS_LOG_DIR")
+        "scarlett-runtime/boards" => Some(CrateConfig {
+            package: "scarlett-runtime",
+            crate_dir: "crates/scarlett-runtime",
+            source_prefix: "src/boards",
+            mutant_list: "crates/scarlett-runtime/tests/boards/mutants/list.txt",
+            scratch_dir: env_path_or("BOARDS_MUTANTS_DIR", cache.join("boards-mutants")),
+            test_args: crate_test_selections("scarlett-runtime/boards"),
+            boards_log_dir: env::var_os("BOARDS_MUTANTS_LOG_DIR")
                 .filter(|v| !v.is_empty())
-                .map(PathBuf::from);
-            Some(CrateConfig {
-                name: "factory-boards",
-                scratch_dir,
-                test_args,
-                boards_log_dir,
-            })
-        }
-        "factory-board-workflow" => Some(CrateConfig {
-            name: "factory-board-workflow",
+                .map(PathBuf::from),
+        }),
+        "scarlett-core/board-workflow" => Some(CrateConfig {
+            package: "scarlett-core",
+            crate_dir: "crates/scarlett-core",
+            source_prefix: "src/board_workflow",
+            mutant_list: "crates/scarlett-core/tests/board_workflow/mutants/list.txt",
             scratch_dir: env_path_or("FBW_MUTANTS_DIR", cache.join("fbw-mutants")),
-            test_args: vec!["--test".to_owned(), "start_coordinator_replay".to_owned()],
+            test_args: crate_test_selections("scarlett-core/board-workflow"),
             boards_log_dir: None,
         }),
-        "factory-turn" => Some(CrateConfig {
-            name: "factory-turn",
+        "scarlett-runtime/turn" => Some(CrateConfig {
+            package: "scarlett-runtime",
+            crate_dir: "crates/scarlett-runtime",
+            source_prefix: "src/turn",
+            mutant_list: "crates/scarlett-runtime/tests/turn/mutants/list.txt",
             scratch_dir: env_path_or("AH_MUTANTS_DIR", cache.join("ah-mutants")),
-            test_args: vec![
-                "--test".to_owned(),
-                "approval_park".to_owned(),
-                "--test".to_owned(),
-                "replay_approval_classes".to_owned(),
-            ],
+            test_args: crate_test_selections("scarlett-runtime/turn"),
             boards_log_dir: None,
         }),
-        "factory-slack" => Some(CrateConfig {
-            name: "factory-slack",
+        "scarlett-runtime/slack" => Some(CrateConfig {
+            package: "scarlett-runtime",
+            crate_dir: "crates/scarlett-runtime",
+            source_prefix: "src/slack",
+            mutant_list: "crates/scarlett-runtime/tests/slack/mutants/list.txt",
             scratch_dir: env_path_or("SLACK_MUTANTS_DIR", cache.join("factory-slack-mutants")),
-            test_args: Vec::new(),
+            test_args: crate_test_selections("scarlett-runtime/slack"),
             boards_log_dir: None,
         }),
         _ => None,
@@ -133,67 +158,137 @@ fn make_unique_run_dir(scratch: &Path) -> io::Result<PathBuf> {
     ))
 }
 
-fn copy_dir_excluding_target(src: &Path, dst: &Path, is_root: bool) -> io::Result<()> {
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
+fn test_targets_exist(repo_root: &Path, config: &CrateConfig) -> bool {
+    config.test_args.iter().all(|selection| {
+        let Some(kind) = selection.first().map(String::as_str) else {
+            return false;
+        };
+        match kind {
+            "--lib" => repo_root
+                .join(config.crate_dir)
+                .join("src/lib.rs")
+                .is_file(),
+            "--test" => selection.get(1).is_some_and(|target| {
+                repo_root
+                    .join(config.crate_dir)
+                    .join("tests")
+                    .join(target)
+                    .join("main.rs")
+                    .is_file()
+            }),
+            _ => false,
+        }
+    })
+}
+
+fn copy_package_tree(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
         let entry = entry?;
         let name = entry.file_name();
-        if is_root && name == "target" {
+        if matches!(name.to_str(), Some("target" | ".git" | "node_modules")) {
             continue;
         }
-        let src_path = entry.path();
-        let dst_path = dst.join(&name);
-        let meta = fs::symlink_metadata(&src_path)?;
-        let ftype = meta.file_type();
-        if ftype.is_symlink() {
-            let link_target = fs::read_link(&src_path)?;
-            unix_fs::symlink(link_target, dst_path)?;
-        } else if ftype.is_dir() {
-            copy_dir_excluding_target(&src_path, &dst_path, false)?;
-        } else if ftype.is_file() {
-            fs::copy(&src_path, &dst_path)?;
-            let _ = fs::set_permissions(&dst_path, meta.permissions());
+        let source_path = entry.path();
+        let destination_path = destination.join(&name);
+        let metadata = fs::symlink_metadata(&source_path)?;
+        let file_type = metadata.file_type();
+        if file_type.is_symlink() {
+            unix_fs::symlink(fs::read_link(&source_path)?, destination_path)?;
+        } else if file_type.is_dir() {
+            copy_package_tree(&source_path, &destination_path)?;
+        } else if file_type.is_file() {
+            fs::copy(&source_path, &destination_path)?;
+            let _ = fs::set_permissions(&destination_path, metadata.permissions());
         }
     }
     Ok(())
 }
 
 fn run_tests_with_timeout(
-    work_dir: &Path,
+    workspace_root: &Path,
     target_dir: &Path,
-    test_args: &[String],
+    package: &str,
+    test_args: &[Vec<String>],
     log_path: &Path,
 ) -> io::Result<i32> {
-    let log_file = File::create(log_path)?;
-    let log_err = log_file.try_clone()?;
-    let manifest = work_dir.join("Cargo.toml");
-    let mut cmd = Command::new("cargo");
-    cmd.arg("test")
-        .arg("--locked")
-        .arg("--offline")
-        .arg("-q")
-        .arg("--manifest-path")
-        .arg(&manifest)
-        .args(test_args)
-        .env("CARGO_TARGET_DIR", target_dir)
-        .stdout(Stdio::from(log_file))
-        .stderr(Stdio::from(log_err));
-    let mut child = cmd.spawn()?;
-    let deadline = Instant::now() + Duration::from_secs(TEST_TIMEOUT_SECS);
-    loop {
-        if let Some(status) = child.try_wait()? {
-            let code = status
-                .code()
-                .unwrap_or_else(|| status.signal().map_or(1, |s| 128 + s));
-            return Ok(code);
+    File::create(log_path)?;
+    let mut first_failure = 0;
+    for selection in test_args {
+        let log_file = fs::OpenOptions::new().append(true).open(log_path)?;
+        let log_err = log_file.try_clone()?;
+        let mut cmd = Command::new("cargo");
+        cmd.current_dir(workspace_root)
+            .args(["test", "--locked", "--offline", "-q", "--package", package])
+            .args(selection)
+            .env("CARGO_TARGET_DIR", target_dir)
+            .stdout(Stdio::from(log_file))
+            .stderr(Stdio::from(log_err));
+        let mut child = cmd.spawn()?;
+        let deadline = Instant::now() + Duration::from_secs(TEST_TIMEOUT_SECS);
+        let status_code = loop {
+            if let Some(status) = child.try_wait()? {
+                break status
+                    .code()
+                    .unwrap_or_else(|| status.signal().map_or(1, |signal| 128 + signal));
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                break 124;
+            }
+            thread::sleep(Duration::from_millis(25));
+        };
+        if first_failure == 0 && status_code != 0 {
+            first_failure = status_code;
         }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Ok(124);
-        }
-        thread::sleep(Duration::from_millis(25));
     }
+    Ok(first_failure)
+}
+
+fn crate_source_dir(repo_root: &Path, config: &CrateConfig) -> PathBuf {
+    repo_root.join(config.crate_dir)
+}
+
+fn prepare_workspace(repo_root: &Path, destination: &Path, crate_dir: &str) -> io::Result<()> {
+    for name in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain",
+        "rust-toolchain.toml",
+    ] {
+        let source = repo_root.join(name);
+        if source.is_file() {
+            fs::copy(source, destination.join(name))?;
+        }
+    }
+    let cargo_config = repo_root.join(".cargo");
+    if cargo_config.is_dir() {
+        unix_fs::symlink(cargo_config, destination.join(".cargo"))?;
+    }
+    unix_fs::symlink(repo_root.join("rust"), destination.join("rust"))?;
+    let crates_dir = destination.join("crates");
+    fs::create_dir(&crates_dir)?;
+    for member in [
+        "scarlett-core",
+        "scarlett-runtime",
+        "scarlett-server",
+        "scarlett-web",
+    ] {
+        let source = repo_root.join("crates").join(member);
+        let target = crates_dir.join(member);
+        if crate_dir == format!("crates/{member}") {
+            copy_package_tree(&source, &target)?;
+        } else {
+            unix_fs::symlink(source, target)?;
+        }
+    }
+    Ok(())
+}
+
+fn mapped_mutant_path(rel: &str, source_prefix: &str) -> Option<PathBuf> {
+    rel.strip_prefix("src/")
+        .map(|relative| Path::new(source_prefix).join(relative))
 }
 
 fn print_tail_stderr(path: &Path, count: usize) {
@@ -231,18 +326,35 @@ pub fn split_mutation_line(line: &str) -> Option<(&str, &str, &str, &str)> {
     Some((fields[0], fields[1], fields[2], rest))
 }
 
-fn is_safe_mutant_file(work_dir: &Path, rel: &str) -> bool {
-    if !(rel.starts_with("src/") || rel.starts_with("tests/")) {
+fn is_safe_mutant_path(work_dir: &Path, rel: &Path) -> bool {
+    if !rel.to_str().is_some_and(|path| path.starts_with("src/"))
+        || !rel
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)))
+    {
         return false;
     }
-    if rel.contains("..") {
-        return false;
+    let mut current = work_dir.to_path_buf();
+    let parts: Vec<_> = rel.components().collect();
+    for (index, component) in parts.iter().enumerate() {
+        current.push(component.as_os_str());
+        let Ok(metadata) = fs::symlink_metadata(&current) else {
+            return false;
+        };
+        let is_last = index + 1 == parts.len();
+        if metadata.file_type().is_symlink()
+            || (!is_last && !metadata.is_dir())
+            || (is_last && !metadata.is_file())
+        {
+            return false;
+        }
     }
-    let full = work_dir.join(rel);
-    match fs::symlink_metadata(&full) {
-        Ok(meta) => meta.file_type().is_file(),
-        Err(_) => false,
-    }
+    true
+}
+
+fn default_cargo_target(repo_root: &Path) -> PathBuf {
+    let target = repo_root.join("target");
+    env_path_or("CARGO_TARGET_DIR", target)
 }
 
 pub fn run_mutants(args: &[String]) -> i32 {
@@ -273,76 +385,63 @@ pub fn run_mutants(args: &[String]) -> i32 {
         eprintln!("usage: gate-runner mutants <crate> [FILTER] [--repo-root PATH]");
         return 2;
     }
-    let crate_name = &positional[0];
+    let target = &positional[0];
     let filter = positional.get(1).map(String::as_str).unwrap_or("");
-    let Some(cfg) = crate_config(crate_name) else {
+    let Some(config) = crate_config(target) else {
         eprintln!(
-            "mutants: unsupported crate '{crate_name}' (expected one of: factory-boards, factory-board-workflow, factory-turn, factory-slack)"
+            "mutants: unsupported target '{target}' (expected one of: scarlett-runtime/boards, scarlett-core/board-workflow, scarlett-runtime/turn, scarlett-runtime/slack)"
         );
         return 2;
     };
-
     let repo_root = resolve_repo_root(repo_arg.as_deref());
-    let rust_dir = repo_root.join("rust");
-    let crate_dir = rust_dir.join(cfg.name);
-    let list_path = crate_dir.join("tests").join("mutants").join("list.txt");
-    if !list_path.is_file() {
-        eprintln!("mutants: missing mutant list at {}", list_path.display());
+    let source_crate = crate_source_dir(&repo_root, &config);
+    let list_path = repo_root.join(config.mutant_list);
+    if !source_crate.is_dir() || !list_path.is_file() {
+        eprintln!("mutants: missing crate source or mutant list for '{target}'");
         return 2;
     }
-
-    let target_dir = env_path_or(
-        "CARGO_TARGET_DIR",
-        home_dir().join(".cache").join("scarlett-mutants-target"),
-    );
-
-    let root = match make_unique_run_dir(&cfg.scratch_dir) {
-        Ok(dir) => dir,
+    if !test_targets_exist(&repo_root, &config) {
+        eprintln!("mutants: missing configured test target for '{target}'");
+        return 2;
+    }
+    let target_dir = default_cargo_target(&repo_root);
+    let root = match make_unique_run_dir(&config.scratch_dir) {
+        Ok(directory) => directory,
         Err(err) => {
             eprintln!("mutants: failed to create scratch dir: {err}");
             return 2;
         }
     };
     let _guard = TempDirGuard { path: root.clone() };
-    let work = root.join(cfg.name);
-
-    if let Ok(entries) = fs::read_dir(&rust_dir) {
-        for entry in entries.flatten() {
-            let dep_dir = entry.path();
-            if dep_dir.join("Cargo.toml").is_file()
-                && let Some(dep_name) = dep_dir.file_name()
-                && dep_name != cfg.name
-            {
-                let link_path = root.join(dep_name);
-                if let Err(err) = unix_fs::symlink(&dep_dir, &link_path) {
-                    eprintln!("mutants: failed to symlink {}: {err}", dep_dir.display());
-                    return 2;
-                }
-            }
-        }
-    }
-
-    if let Err(err) = copy_dir_excluding_target(&crate_dir, &work, true) {
-        eprintln!("mutants: failed to copy crate: {err}");
+    if let Err(err) = prepare_workspace(&repo_root, &root, config.crate_dir) {
+        eprintln!("mutants: failed to prepare workspace: {err}");
         return 2;
     }
 
-    let test_log = root.join("test.log");
-    match run_tests_with_timeout(&work, &target_dir, &cfg.test_args, &test_log) {
+    let workspace_root = root;
+    let work_crate = workspace_root.join(config.crate_dir);
+    let test_log = workspace_root.join("test.log");
+    match run_tests_with_timeout(
+        &workspace_root,
+        &target_dir,
+        config.package,
+        &config.test_args,
+        &test_log,
+    ) {
         Ok(0) => {}
         Ok(_) => {
-            eprintln!("Baseline failed for {}", cfg.name);
+            eprintln!("Baseline failed for {target}");
             print_tail_stderr(&test_log, 30);
             return 2;
         }
         Err(err) => {
-            eprintln!("Baseline failed for {}: {err}", cfg.name);
+            eprintln!("Baseline failed for {target}: {err}");
             return 2;
         }
     }
 
     let list_content = match fs::read_to_string(&list_path) {
-        Ok(s) => s,
+        Ok(content) => content,
         Err(err) => {
             eprintln!("mutants: failed to read {}: {err}", list_path.display());
             return 2;
@@ -352,7 +451,6 @@ pub fn run_mutants(args: &[String]) -> i32 {
     let mut caught = 0u64;
     let mut survived = 0u64;
     let mut broken = 0u64;
-
     for raw_line in list_content.lines() {
         if raw_line.is_empty() || raw_line.starts_with('#') {
             continue;
@@ -363,60 +461,97 @@ pub fn run_mutants(args: &[String]) -> i32 {
         if !id.contains(filter) {
             continue;
         }
-        if !is_safe_mutant_file(&work, file_rel) {
+        let Some(mutant_path) = mapped_mutant_path(file_rel, config.source_prefix) else {
+            eprintln!("mutants: invalid mutant path for {id}");
+            return 2;
+        };
+        if !is_safe_mutant_path(&work_crate, &mutant_path) {
+            eprintln!("mutants: unsafe or missing mutant file for {id}");
             return 2;
         }
-        let _ = File::create(&test_log);
-        let work_file = work.join(file_rel);
-        let orig_file = crate_dir.join(file_rel);
+        let work_file = work_crate.join(&mutant_path);
+        let original_file = source_crate.join(&mutant_path);
         let mutated = match fs::read_to_string(&work_file) {
             Ok(text) => replace_single_match(&text, from_pat, to_rep),
             Err(err) => Err(err.to_string()),
         };
-
-        match mutated {
-            Err(_) => {
-                println!("BROKEN   {id}");
-                broken += 1;
+        match run_one_mutant(
+            &test_log,
+            &workspace_root,
+            &target_dir,
+            &work_file,
+            &original_file,
+            mutated,
+            &config,
+            id,
+        ) {
+            MutantResult::Caught => caught += 1,
+            MutantResult::Survived => survived += 1,
+            MutantResult::Broken => broken += 1,
+            MutantResult::RestoreFailed(err) => {
+                eprintln!("mutants: failed to restore {}: {err}", work_file.display());
+                return 2;
             }
-            Ok(new_text) => {
-                if fs::write(&work_file, new_text).is_err() {
-                    println!("BROKEN   {id}");
-                    broken += 1;
-                } else {
-                    match run_tests_with_timeout(&work, &target_dir, &cfg.test_args, &test_log) {
-                        Ok(0) => {
-                            println!("SURVIVED {id}");
-                            survived += 1;
-                        }
-                        Ok(101) if log_has_test_failed(&test_log) => {
-                            println!("CAUGHT   {id}");
-                            caught += 1;
-                        }
-                        _ => {
-                            println!("BROKEN   {id}");
-                            broken += 1;
-                            print_tail_stderr(&test_log, 8);
-                        }
-                    }
-                }
-            }
-        }
-
-        if let Some(ref log_dir) = cfg.boards_log_dir {
-            let _ = fs::copy(&test_log, log_dir.join(format!("{id}.log")));
-        }
-        if let Err(err) = fs::copy(&orig_file, &work_file) {
-            eprintln!("mutants: failed to restore {}: {err}", work_file.display());
-            return 2;
         }
     }
-
     let total = caught + survived + broken;
     println!("mutants: {total}  caught: {caught}  survived: {survived}  broken: {broken}");
     if caught > 0 && survived == 0 && broken == 0 {
         0
     } else {
         1
+    }
+}
+
+#[derive(Debug)]
+enum MutantResult {
+    Caught,
+    Survived,
+    Broken,
+    RestoreFailed(io::Error),
+}
+
+fn run_one_mutant(
+    log: &Path,
+    workspace: &Path,
+    target_dir: &Path,
+    work_file: &Path,
+    original_file: &Path,
+    mutation: Result<String, String>,
+    config: &CrateConfig,
+    id: &str,
+) -> MutantResult {
+    let result = match mutation {
+        Err(_) => MutantResult::Broken,
+        Ok(content) if fs::write(work_file, &content).is_err() => MutantResult::Broken,
+        Ok(_) => match run_tests_with_timeout(
+            workspace,
+            target_dir,
+            config.package,
+            &config.test_args,
+            log,
+        ) {
+            Ok(0) => MutantResult::Survived,
+            Ok(101) if log_has_test_failed(log) => MutantResult::Caught,
+            _ => {
+                print_tail_stderr(log, 8);
+                MutantResult::Broken
+            }
+        },
+    };
+    println!(
+        "{} {id}",
+        match result {
+            MutantResult::Caught => "CAUGHT  ",
+            MutantResult::Survived => "SURVIVED",
+            _ => "BROKEN  ",
+        }
+    );
+    if let Some(log_dir) = &config.boards_log_dir {
+        let _ = fs::copy(log, log_dir.join(format!("{id}.log")));
+    }
+    match fs::copy(original_file, work_file) {
+        Ok(_) => result,
+        Err(err) => MutantResult::RestoreFailed(err),
     }
 }

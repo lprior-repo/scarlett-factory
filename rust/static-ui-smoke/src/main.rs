@@ -15,7 +15,7 @@ use reqwest::{Client, Url};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-#[path = "../../parity/factory-spa.rs"]
+#[path = "../../../crates/scarlett-server/src/api/factory-spa.rs"]
 mod factory_spa;
 
 use factory_spa::UiDist;

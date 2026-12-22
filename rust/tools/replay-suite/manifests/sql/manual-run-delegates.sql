@@ -10,7 +10,7 @@ INSERT INTO source_control_sessions (id,session_id,project_repository_id,factory
 -- Loaded sessions have already undergone the original's startup migrations.
 UPDATE source_control_sessions SET resources_migrated_at=created_at, visibility_checked_at=created_at
 WHERE id BETWEEN 'e4100000-0000-4000-8000-000000000001' AND 'e4100000-0000-4000-8000-000000000006';
-INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
 VALUES
     ('e4200000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000001','Shared memory','{}','2026-01-01','2026-01-01','2026-01-01','2026-01-01'),
     ('e4200000-0000-4000-8000-000000000006','a1000000-0000-4000-8000-000000000001','Shared memory, unreadable repository','{}','2026-01-01','2026-01-01','2026-01-01','2026-01-01');
@@ -92,7 +92,7 @@ INSERT INTO work_items (
 COMMIT;
 
 SELECT jsonb_build_object(
-    'threads', (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM mastra_threads t),
+    'threads', (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM scarlett_threads t),
     'sourceSessions', (SELECT jsonb_agg(to_jsonb(s) ORDER BY id) FROM source_control_sessions s),
     'cards', (SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM factory_board_items c),
     'work', (SELECT jsonb_agg(to_jsonb(w) ORDER BY id) FROM factory_work_items w),

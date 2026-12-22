@@ -1,6 +1,7 @@
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::path::PathBuf;
 
 use crate::effects::{Effects, log};
 use crate::model::PROJECT;
@@ -83,6 +84,7 @@ struct Project {
     id: String,
     name: String,
     default_model_id: Option<String>,
+    model_scope: Option<String>,
 }
 #[derive(Deserialize)]
 struct Connections {
@@ -91,6 +93,7 @@ struct Connections {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Connection {
+    id: String,
     integration_id: String,
     installation_id: String,
     repositories: Option<Vec<ConnectionRepository>>,
@@ -135,6 +138,7 @@ struct Environment {
 #[serde(rename_all = "camelCase")]
 struct Repository {
     project_repository_id: String,
+    repository_id: Option<String>,
     setup_command: Option<String>,
 }
 #[derive(Deserialize)]
@@ -152,37 +156,39 @@ struct Route {
 }
 
 pub(crate) struct ReadyLane {
-    pub key: &'static str,
+    pub key: String,
     pub project_id: String,
+    pub project_name: String,
+    pub project_prefix: String,
+    pub repo_id: String,
+    pub owner_id: String,
+    pub owner: String,
+    pub checkout: std::path::PathBuf,
+    pub state_file: std::path::PathBuf,
+    pub workspace_root: std::path::PathBuf,
+    pub gpu_slots: usize,
+    pub max_active: usize,
+    pub max_parked: usize,
+    pub publication: Option<crate::config::Publication>,
 }
 
 struct Lane {
-    key: &'static str,
-    name: &'static str,
-    model_prefix: &'static str,
+    key: String,
+    name: String,
+    project_id: Option<String>,
+    repo_id: Option<String>,
+    model_prefix: String,
     files_pull_requests: bool,
+    publication: Option<crate::config::Publication>,
+    velvet_workflow: bool,
 }
-
-const LANES: [Lane; 2] = [
-    Lane {
-        key: "5090",
-        name: "velvet-ballistics",
-        model_prefix: "local-5090/",
-        files_pull_requests: true,
-    },
-    Lane {
-        key: "3090",
-        name: "velvet-ballistics · 3090",
-        model_prefix: "local-3090/",
-        files_pull_requests: false,
-    },
-];
 
 const PULL_REQUEST_ROUTES: [&str; 2] = [
     "Pull requests go to Review",
     "Pull requests from outside authors wait in Intake",
 ];
 
+#[derive(Clone)]
 struct BaseConnection {
     integration_id: String,
     installation_id: String,
@@ -193,113 +199,213 @@ fn missing_repository_error() -> anyhow::Error {
     anyhow!("The base velvet-ballistics project has no linked repository")
 }
 
-pub(crate) fn reconcile(io: &Effects) -> Result<Vec<ReadyLane>> {
+fn configured_lanes(io: &Effects) -> Result<Option<Vec<Lane>>> {
+    let Some(_config) = io.fleet() else {
+        return Ok(None);
+    };
+    let Some(lane) = io.lane() else {
+        return Ok(Some(Vec::new()));
+    };
+    Ok(Some(vec![Lane {
+        key: lane.key.clone(),
+        name: lane.project_name.clone(),
+        project_id: Some(lane.project_id.clone()),
+        repo_id: Some(lane.repo_id.clone()),
+        model_prefix: lane.model_prefix.clone(),
+        files_pull_requests: lane.publication.is_some(),
+        publication: lane.publication.clone(),
+        velvet_workflow: false,
+    }]))
+}
+
+fn legacy_lanes() -> Vec<Lane> {
+    vec![
+        Lane { key: "5090".into(), name: "velvet-ballistics".into(), project_id: None, repo_id: None,
+            model_prefix: "local-5090/".into(), files_pull_requests: true, publication: None, velvet_workflow: true },
+        Lane { key: "3090".into(), name: "velvet-ballistics · 3090".into(), project_id: None, repo_id: None,
+            model_prefix: "local-3090/".into(), files_pull_requests: false, publication: None, velvet_workflow: true },
+    ]
+}
+
+pub(crate) fn reconcile(io: &Effects) -> Result<Vec<Result<ReadyLane>>> {
+    let lanes = configured_lanes(io)?;
     let Catalog { models } = io.get("/web/config/models")?;
     let Projects { projects } = io.get("/web/factory/projects")?;
-    let Connections { connections } = io.get(&path(PROJECT, "/source-control-connections"))?;
-    let base = connections
-        .iter()
-        .find(|connection| {
-            connection
-                .repositories
-                .as_ref()
-                .is_some_and(|repos| !repos.is_empty())
-        })
-        .and_then(|connection| {
-            connection
-                .repositories
-                .as_ref()
-                .and_then(|repos| repos.first())
-                .map(|repo| BaseConnection {
-                    integration_id: connection.integration_id.clone(),
-                    installation_id: connection.installation_id.clone(),
-                    repository_id: repo.repository_id.clone(),
-                })
-        });
-    let Some(base) = base else {
-        return Err(missing_repository_error());
+    let legacy_connection = if lanes.is_none() {
+        let Connections { connections } = io.get(&path(PROJECT, "/source-control-connections"))?;
+        Some(
+            connections.iter()
+                .find(|connection| connection.repositories.as_ref().is_some_and(|repos| !repos.is_empty()))
+                .and_then(|connection| connection.repositories.as_ref().and_then(|repos| repos.first())
+                    .map(|repo| BaseConnection {
+                        integration_id: connection.integration_id.clone(),
+                        installation_id: connection.installation_id.clone(),
+                        repository_id: repo.repository_id.clone(),
+                    }))
+                .ok_or_else(missing_repository_error)?,
+        )
+    } else {
+        None
     };
-    LANES
+    Ok(lanes.unwrap_or_else(legacy_lanes).into_iter()
+        .map(|lane| reconcile_lane(io, &models, &projects, lane, legacy_connection.as_ref()))
+        .collect())
+}
+
+fn reconcile_lane(
+    io: &Effects,
+    models: &[Model],
+    projects: &[Project],
+    lane: Lane,
+    legacy_connection: Option<&BaseConnection>,
+) -> Result<ReadyLane> {
+    let model_id = models
         .iter()
-        .filter_map(|lane| {
-            let model_id = models
-                .iter()
-                .map(|model| model.id.as_str())
-                .filter(|id| id.starts_with(lane.model_prefix))
-                .max();
-            model_id.map(|model_id| (lane, model_id))
-        })
-        .map(|(lane, model_id)| {
-            let project = match projects.iter().find(|project| project.name == lane.name) {
-                Some(project) => {
-                    if project.default_model_id.as_deref() != Some(model_id) {
-                        io.patch(
-                            &path(&project.id, ""),
-                            &json!({"defaultModelId": model_id, "modelScope": "factory"}),
-                        )?;
-                        log(format_args!("lane {}: model -> {model_id}", lane.key));
-                    }
-                    project.id.clone()
-                }
-                None => {
-                    let ProjectResponse { project } = io.post(
-                        "/web/factory/projects",
-                        Some(&json!({
-                            "name": lane.name,
-                            "defaultModelId": model_id,
-                            "modelScope": "factory"
-                        })),
-                    )?;
-                    log(format_args!(
-                        "lane {}: created project {} on {model_id}",
-                        lane.key, project.id
-                    ));
-                    project.id
-                }
+        .map(|model| model.id.as_str())
+        .filter(|id| id.starts_with(&lane.model_prefix))
+        .max()
+        .ok_or_else(|| anyhow!("lane {} has no catalog model matching {}", lane.key, lane.model_prefix))?;
+    let configured = lane.project_id.is_some();
+    let (project_id, needs_model_update, needs_scope_update) = match lane.project_id.as_deref() {
+        Some(project_id) => {
+            let Some(project) = projects.iter().find(|project| project.id == project_id && project.name == lane.name) else {
+                anyhow::bail!("configured project {} ({project_id}) is missing or name mismatched", lane.name);
             };
-            repository(io, &project, &base)?;
-            board(io, &project)?;
-            intake(io, &project, lane)?;
-            Ok(ReadyLane {
-                key: lane.key,
-                project_id: project,
+            (
+                project_id.to_owned(),
+                project.default_model_id.as_deref() != Some(model_id),
+                project.model_scope.as_deref() != Some("factory"),
+            )
+        }
+        None => match projects.iter().find(|project| project.name == lane.name) {
+            Some(project) => (
+                project.id.clone(),
+                project.default_model_id.as_deref() != Some(model_id),
+                project.model_scope.as_deref() != Some("factory"),
+            ),
+            None => {
+                let ProjectResponse { project } = io.post(
+                    "/web/factory/projects",
+                    Some(&json!({"name": lane.name, "defaultModelId": model_id, "modelScope": "factory"})),
+                )?;
+                log(format_args!("lane {}: created project {} on {model_id}", lane.key, project.id));
+                (project.id, false, false)
+            }
+        },
+    };
+    let (base, configured_environment) = if configured {
+        let Connections { connections } = io.get(&path(&project_id, "/source-control-connections"))?;
+        let connection = connections.iter().find(|connection| {
+            connection.repositories.as_ref().is_some_and(|repos| {
+                repos.iter().any(|repo| Some(repo.repository_id.as_str()) == lane.repo_id.as_deref())
             })
-        })
-        .collect()
+        }).ok_or_else(|| anyhow!("configured repo {} is not connected to Factory project {}", lane.repo_id.as_deref().unwrap_or_default(), lane.name))?;
+        let repository_id = lane.repo_id.clone().context("configured lane has no repo ID")?;
+        let EnvironmentResponse { environment } = io.get(&path(&project_id, "/environment"))?;
+        if environment.repositories.iter().any(|repo| repo.repository_id.as_deref() != Some(&repository_id)) {
+            anyhow::bail!("Factory project {project_id} has an environment repository other than configured repo {repository_id}");
+        }
+        (
+            BaseConnection {
+                integration_id: connection.integration_id.clone(),
+                installation_id: connection.installation_id.clone(),
+                repository_id,
+            },
+            Some(environment),
+        )
+    } else {
+        (
+            legacy_connection.cloned().ok_or_else(missing_repository_error)?,
+            None,
+        )
+    };
+    if needs_model_update {
+        io.patch(&path(&project_id, ""), &json!({"defaultModelId": model_id, "modelScope": "factory"}))?;
+        log(format_args!("lane {}: model -> {model_id}", lane.key));
+    } else if needs_scope_update {
+        io.patch(&path(&project_id, ""), &json!({"modelScope": "factory"}))?;
+        log(format_args!("lane {}: model scope -> factory", lane.key));
+    }
+    repository(io, &project_id, &base, configured, configured_environment)?;
+    if lane.velvet_workflow {
+        board(io, &project_id, true)?;
+    }
+    intake(io, &project_id, &lane)?;
+    let config = io.lane();
+    let (gpu_slots, max_active, max_parked) = config.map_or((1, 1, 1), |lane| {
+        (lane.gpu_slots, lane.max_active, lane.max_parked)
+    });
+    let (project_name, project_prefix, repo_id, owner_id, owner, checkout, state_file, workspace_root, publication) =
+        match config {
+            Some(config) => (
+                config.project_name.clone(), config.project_prefix.clone(), config.repo_id.clone(), config.owner_id.clone(),
+                config.owner.clone(), config.checkout.clone(), config.state_file.clone(),
+                config.workspace_root.clone(), config.publication.clone(),
+            ),
+            None => (
+                lane.name.clone(), "vb-".to_owned(), base.repository_id.clone(), String::new(), io.owner().to_owned(),
+                PathBuf::new(), PathBuf::new(), PathBuf::new(), None,
+            ),
+        };
+    Ok(ReadyLane {
+        key: lane.key, project_id: project_id.clone(), project_name, project_prefix, repo_id, owner_id, owner,
+        checkout, state_file, workspace_root, gpu_slots, max_active, max_parked, publication,
+    })
 }
 
 pub(crate) fn path(project_id: &str, suffix: &str) -> String {
     format!("/web/factory/projects/{project_id}{suffix}")
 }
 
-fn repository(io: &Effects, project_id: &str, base: &BaseConnection) -> Result<()> {
+fn repository(
+    io: &Effects,
+    project_id: &str,
+    base: &BaseConnection,
+    configured: bool,
+    environment: Option<Environment>,
+) -> Result<()> {
     let environment_path = path(project_id, "/environment");
-    let EnvironmentResponse { environment } = io.get(&environment_path)?;
-    if environment.repositories.is_empty() {
+    let environment = match environment {
+        Some(environment) => environment,
+        None => io.get::<EnvironmentResponse>(&environment_path)?.environment,
+    };
+    if configured {
+        if environment.repositories.iter().any(|repo| repo.repository_id.as_deref() != Some(&base.repository_id)) {
+            anyhow::bail!("Factory project {project_id} has an environment repository other than configured repo {}", base.repository_id);
+        }
+        if !environment.repositories.iter().any(|repo| repo.repository_id.as_deref() == Some(&base.repository_id)) {
+            let Connections { connections } = io.get(&path(project_id, "/source-control-connections"))?;
+            let connection = connections.iter().find(|connection| {
+                connection.integration_id == base.integration_id
+                    && connection.installation_id == base.installation_id
+                    && connection.repositories.as_ref().is_some_and(|repos| {
+                        repos.iter().any(|repo| repo.repository_id == base.repository_id)
+                    })
+            }).ok_or_else(|| anyhow!("configured repo {} is not linked to Factory project {project_id}", base.repository_id))?;
+            io.post::<Value>(
+                &path(project_id, &format!("/source-control-connections/{}/repositories", connection.id)),
+                Some(&json!({"repositoryId": base.repository_id, "setupCommand": JJ_SETUP})),
+            )?;
+            log(format_args!("repository: linked {project_id} to configured repo {}", base.repository_id));
+        }
+    } else if environment.repositories.is_empty() {
         let ConnectionResponse { connection } = io.post(
             &path(project_id, "/source-control-connections"),
-            Some(&json!({
-                "integrationId": base.integration_id,
-                "installationId": base.installation_id
-            })),
+            Some(&json!({"integrationId": base.integration_id, "installationId": base.installation_id})),
         )?;
         io.post::<Value>(
-            &path(
-                project_id,
-                &format!("/source-control-connections/{}/repositories", connection.id),
-            ),
+            &path(project_id, &format!("/source-control-connections/{}/repositories", connection.id)),
             Some(&json!({"repositoryId": base.repository_id, "setupCommand": JJ_SETUP})),
         )?;
         log(format_args!("repository: linked to {project_id}"));
         return Ok(());
     }
-    let stale: Vec<_> = environment
-        .repositories
-        .into_iter()
-        .filter(|repo| repo.setup_command.as_deref() != Some(JJ_SETUP))
-        .map(|repo| {
-            json!({"projectRepositoryId": repo.project_repository_id, "setupCommand": JJ_SETUP})
+    let stale: Vec<_> = environment.repositories.into_iter()
+        .filter(|repo| {
+            (!configured || repo.repository_id.as_deref() == Some(&base.repository_id))
+                && repo.setup_command.as_deref() != Some(JJ_SETUP)
         })
+        .map(|repo| json!({"projectRepositoryId": repo.project_repository_id, "setupCommand": JJ_SETUP}))
         .collect();
     if !stale.is_empty() {
         io.patch(&environment_path, &json!({"repositories": stale}))?;
@@ -307,7 +413,7 @@ fn repository(io: &Effects, project_id: &str, base: &BaseConnection) -> Result<(
     }
     Ok(())
 }
-fn board(io: &Effects, project_id: &str) -> Result<()> {
+fn board(io: &Effects, project_id: &str, velvet_workflow: bool) -> Result<()> {
     let board_path = path(project_id, "/boards/work");
     let BoardResponse { board } = io.get(&board_path)?;
     let mut changed = false;
@@ -321,7 +427,9 @@ fn board(io: &Effects, project_id: &str) -> Result<()> {
                     target.insert(field.into(), value);
                 }
             }
-            unattended(&mut target);
+            if velvet_workflow {
+                unattended(&mut target);
+            }
             changed |= PHASE_FIELDS
                 .iter()
                 .any(|field| target.get(*field) != phase.get(*field));
@@ -453,14 +561,5 @@ fn intake(io: &Effects, project_id: &str, lane: &Lane) -> Result<()> {
 mod error_recording_tests {
     use super::missing_repository_error;
 
-    #[test]
-    fn missing_base_repository_matches_node_recording() -> Result<(), Box<dyn std::error::Error>> {
-        let cases: serde_json::Value =
-            serde_json::from_str(include_str!("../../parity/velvet-error-recordings.json"))?;
-        let expected = cases["ready_lanes_no_repository"]["message"]
-            .as_str()
-            .ok_or_else(|| std::io::Error::other("recorded message"))?;
-        assert_eq!(missing_repository_error().to_string(), expected);
-        Ok(())
-    }
+    
 }

@@ -1,5 +1,6 @@
 use crate::json::{self, JsonValue};
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read, Seek};
 #[cfg(unix)]
@@ -68,11 +69,11 @@ pub fn parse_args(prog_name: &str, args: &[String]) -> Result<Option<BuildWebOpt
 
 pub fn resolve_repo_root(explicit: Option<&Path>) -> Result<PathBuf, String> {
     if let Some(root) = explicit {
-        if root.join("rust").join("web").is_dir() {
+        if web_manifest(root).is_file() {
             return Ok(root.to_path_buf());
         }
         return Err(format!(
-            "repo root {} does not contain rust/web",
+            "repo root {} does not contain crates/scarlett-web/Cargo.toml",
             root.display()
         ));
     }
@@ -80,11 +81,11 @@ pub fn resolve_repo_root(explicit: Option<&Path>) -> Result<PathBuf, String> {
         && !env_root.is_empty()
     {
         let root = PathBuf::from(&env_root);
-        if root.join("rust").join("web").is_dir() {
+        if web_manifest(&root).is_file() {
             return Ok(root);
         }
         return Err(format!(
-            "SCARLETT_REPO_ROOT {} does not contain rust/web",
+            "SCARLETT_REPO_ROOT {} does not contain crates/scarlett-web/Cargo.toml",
             root.display()
         ));
     }
@@ -100,22 +101,22 @@ pub fn resolve_repo_root(explicit: Option<&Path>) -> Result<PathBuf, String> {
         return Ok(found);
     }
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    if let Some(candidate) = manifest_dir.parent().and_then(Path::parent)
-        && candidate.join("rust").join("web").is_dir()
-    {
-        return Ok(candidate.to_path_buf());
+    if let Some(found) = find_ancestor_with_web(manifest_dir) {
+        return Ok(found);
     }
-    Err("could not locate repository root containing rust/web".to_owned())
+    Err("could not locate repository root containing crates/scarlett-web/Cargo.toml".to_owned())
+}
+
+fn web_manifest(repo_root: &Path) -> PathBuf {
+    repo_root
+        .join("crates")
+        .join("scarlett-web")
+        .join("Cargo.toml")
 }
 
 fn find_ancestor_with_web(start: &Path) -> Option<PathBuf> {
     for ancestor in start.ancestors() {
-        if ancestor
-            .join("rust")
-            .join("web")
-            .join("Cargo.toml")
-            .is_file()
-        {
+        if web_manifest(ancestor).is_file() {
             return Some(ancestor.to_path_buf());
         }
     }
@@ -124,11 +125,10 @@ fn find_ancestor_with_web(start: &Path) -> Option<PathBuf> {
 
 pub fn run(opts: &BuildWebOptions) -> Result<PathBuf, String> {
     let repo_root = resolve_repo_root(opts.repo_root.as_deref())?;
-    let web_dir = repo_root.join("rust").join("web");
-    let dx_bin = env::var("DX_BIN")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "dx".to_owned());
+    let web_dir = repo_root.join("crates").join("scarlett-web");
+    let dx_bin = env::var_os("DX_BIN")
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "dx".into());
 
     let output = Command::new(&dx_bin)
         .args([
@@ -143,13 +143,10 @@ pub fn run(opts: &BuildWebOptions) -> Result<PathBuf, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .output()
-        .map_err(|e| format!("failed to run {dx_bin} in {}: {e}", web_dir.display()))?;
+        .map_err(|e| format!("failed to run {:?} in {}: {e}", dx_bin, web_dir.display()))?;
 
     if !output.status.success() {
-        return Err(format!(
-            "{dx_bin} build exited with status {}",
-            output.status
-        ));
+        return Err(dx_build_failure(&dx_bin, output.status));
     }
 
     let stdout_str = String::from_utf8_lossy(&output.stdout);
@@ -158,6 +155,13 @@ pub fn run(opts: &BuildWebOptions) -> Result<PathBuf, String> {
 
     validate_and_install(&ui_dir, &ui_str, opts.dest_dir.as_deref())?;
     Ok(ui_dir)
+}
+
+fn dx_build_failure(dx_bin: &OsStr, status: impl std::fmt::Display) -> String {
+    format!(
+        "{} build exited with status {status}",
+        dx_bin.to_string_lossy()
+    )
 }
 
 pub fn parse_dx_client_path(stdout: &str) -> Result<String, String> {
@@ -457,6 +461,49 @@ mod tests {
         ));
         let _ = fs::create_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn resolves_the_four_crate_workspace_web_path() -> Result<(), Box<dyn std::error::Error>> {
+        let root = unique_tmp_dir("web-root");
+        let legacy = unique_tmp_dir("legacy-web-root");
+        for crate_name in [
+            "scarlett-core",
+            "scarlett-runtime",
+            "scarlett-server",
+            "scarlett-web",
+        ] {
+            let crate_dir = root.join("crates").join(crate_name);
+            fs::create_dir_all(&crate_dir)?;
+            fs::write(crate_dir.join("Cargo.toml"), "[package]\n")?;
+        }
+        let cli_source = root.join("rust/factory-ops-cli/src");
+        fs::create_dir_all(&cli_source)?;
+        fs::create_dir_all(legacy.join("rust/web"))?;
+        fs::write(legacy.join("rust/web/Cargo.toml"), "[package]\n")?;
+
+        assert_eq!(resolve_repo_root(Some(&root))?, root);
+        assert_eq!(find_ancestor_with_web(&cli_source), Some(root.clone()));
+        assert!(find_ancestor_with_web(&legacy).is_none());
+        let error = resolve_repo_root(Some(&legacy)).err();
+        assert_eq!(
+            error,
+            Some(format!(
+                "repo root {} does not contain crates/scarlett-web/Cargo.toml",
+                legacy.display()
+            ))
+        );
+        fs::remove_dir_all(root)?;
+        fs::remove_dir_all(legacy)?;
+        Ok(())
+    }
+
+    #[test]
+    fn formats_dx_failure_diagnostic_for_os_string_path() {
+        assert_eq!(
+            dx_build_failure(OsStr::new("dx-custom"), "exit status: 9"),
+            "dx-custom build exited with status exit status: 9"
+        );
     }
 
     #[test]

@@ -30,7 +30,7 @@ fn run_inner() -> Result<()> {
         format!("{}:{current_path}", cargo_bin_dir.display())
     };
 
-    let manifest = repo.join("rust/app/Cargo.toml");
+    let manifest = repo.join("crates/scarlett-server/Cargo.toml");
     let output = Command::new("cargo")
         .env("PATH", &full_path)
         .args([
@@ -39,7 +39,7 @@ fn run_inner() -> Result<()> {
             "--offline",
             "--manifest-path",
             &manifest.to_string_lossy(),
-            "-p",
+            "--bin",
             "dev",
             "--no-run",
             "--message-format=json",
@@ -51,7 +51,9 @@ fn run_inner() -> Result<()> {
         eprint!("{stderr_str}");
     }
     if !output.status.success() {
-        return Err(RunnerError::fail("cargo test --no-run -p dev failed"));
+        return Err(RunnerError::fail(
+            "cargo test --no-run -p scarlett-server --bin dev failed",
+        ));
     }
 
     let stdout_str = String::from_utf8_lossy(&output.stdout);
@@ -109,6 +111,12 @@ pub fn extract_dev_test_binary(cargo_json_stdout: &str) -> Result<PathBuf> {
         if !is_test {
             continue;
         }
+        let is_dev_bin = val
+            .get("target")
+            .is_some_and(|target| target.get("name").and_then(JsonValue::as_str) == Some("dev"));
+        if !is_dev_bin {
+            continue;
+        }
         let is_bin = val
             .get("target")
             .and_then(|t| t.get("kind"))
@@ -123,7 +131,7 @@ pub fn extract_dev_test_binary(cargo_json_stdout: &str) -> Result<PathBuf> {
         }
     }
     Err(RunnerError::fail(
-        "Could not locate dev bin test executable from cargo JSON output",
+        "Could not locate the dev binary test executable from cargo JSON output",
     ))
 }
 
@@ -165,8 +173,8 @@ mod tests {
 
     #[test]
     fn extracts_bin_test_executable_from_cargo_json() {
-        let sample = r#"{"reason":"compiler-artifact","profile":{"test":true},"target":{"kind":["lib"]},"executable":"/tmp/lib_test"}
-{"reason":"compiler-artifact","profile":{"test":true},"target":{"kind":["bin"]},"executable":"/tmp/dev_bin_test"}"#;
+        let sample = r#"{"reason":"compiler-artifact","profile":{"test":true},"target":{"name":"dev","kind":["bin"]},"executable":"/tmp/dev_bin_test"}
+{"reason":"compiler-artifact","profile":{"test":true},"target":{"name":"other","kind":["bin"]},"executable":"/tmp/other_bin_test"}"#;
         let found = extract_dev_test_binary(sample);
         assert!(found.is_ok());
         if let Ok(path) = found {

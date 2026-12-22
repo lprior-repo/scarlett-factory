@@ -1,5 +1,5 @@
 \ir ../project-storage-fixtures.sql
-INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
+INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
 VALUES
   ('perm-view-glm-cold','local','Cold synthetic','{}',now(),now()),
   ('perm-view-glm-cold-empty','local','Cold empty rules','{"permissionRules":{"categories":{},"tools":{}}}',now(),now()),
@@ -34,6 +34,6 @@ INSERT INTO source_control_sessions (
   ('76000000-0000-4000-8000-00000000a106', 'perm-view-glm-project-no-project',
    'e1000000-0000-4000-8000-000000000001', NULL, 'local', 'local',
    'parity/perm-view-glm-no-project', 'main', 'No factory project', 'org', now(), now());
-INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
+INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
 VALUES
   ('perm-view-glm-project-no-project','local','Session row without factory project','{"permissionRules":{"categories":{},"tools":{}}}',now(),now());

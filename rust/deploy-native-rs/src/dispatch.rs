@@ -21,6 +21,13 @@ impl VelvetTarget {
     pub fn manifest_path(self, repo_root: &Path) -> PathBuf {
         repo_root.join(self.manifest_rel_path())
     }
+
+    fn binary_name(self) -> &'static str {
+        match self {
+            Self::Feed => "velvet-feeder",
+            Self::Merge => "velvet-merge",
+        }
+    }
 }
 
 pub fn build_cargo_command(
@@ -38,6 +45,8 @@ pub fn build_cargo_command(
         .arg("--locked")
         .arg("--manifest-path")
         .arg(&manifest)
+        .arg("--bin")
+        .arg(target.binary_name())
         .arg("--")
         .args(args);
     Ok(cmd)
@@ -116,6 +125,8 @@ mod tests {
                 OsString::from("--manifest-path"),
                 root.join("rust/velvet-feeder-rs/Cargo.toml")
                     .into_os_string(),
+                OsString::from("--bin"),
+                OsString::from("velvet-feeder"),
                 OsString::from("--"),
                 OsString::from("feed"),
                 OsString::from("--once"),
@@ -137,6 +148,8 @@ mod tests {
                 OsString::from("--manifest-path"),
                 root.join("rust/velvet-merge-rs/Cargo.toml")
                     .into_os_string(),
+                OsString::from("--bin"),
+                OsString::from("velvet-merge"),
                 OsString::from("--"),
                 OsString::from("merge"),
             ]

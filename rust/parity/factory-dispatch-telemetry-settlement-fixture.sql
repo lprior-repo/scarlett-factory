@@ -17,7 +17,7 @@ VALUES ('a1000000-0000-4000-8000-000000000004', 'fixture-session',
         'a1000000-0000-4000-8000-000000000003', 'a1000000-0000-4000-8000-000000000001',
         'local', 'local', 'fixture-branch', 'main', 'Fixture session', 'private', now(), now());
 
-INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
+INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
 VALUES ('fixture-session', 'a1000000-0000-4000-8000-000000000001', '',
         '{"factorySessionId":"fixture-session"}', now(), now());
 

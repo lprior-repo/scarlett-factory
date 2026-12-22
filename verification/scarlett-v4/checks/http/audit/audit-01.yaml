@@ -1,0 +1,111 @@
+- id: get_api_agent_controller_controllerId_sessions_sessionId_stream
+  verdict: agree
+  field_issues: []
+  note: "open_stream calls resume_session, which inserts a live Session into an in-memory map when none is live (crates/scarlett-server/src/api/factory-legacy-api-agent-controller-lifecycle.rs:477-485); that memoizes a thread lookup, so it is not counted as a mutation. The body of model_context::check_authority was not opened."
+
+- id: get_api_v1_conversations_conversationId_items
+  verdict: agree
+  field_issues: []
+  note: "The list query is a WITH ... SELECT over legacy_threads and legacy_messages with no write statements (crates/scarlett-server/src/api/factory-legacy-api-conversations.rs:216-237)."
+
+- id: patch_web_factory_work_items_id
+  verdict: agree
+  field_issues: []
+  note: "Writes happen in one transaction that updates board and work rows only when a field changed (crates/scarlett-server/src/api/factory-work-item-patch-store.rs:230-300); audit is written on every successful call even when nothing changed (crates/scarlett-server/src/api/factory-work-item-patch-route.rs:80, 111-129), so 'none' for idempotency holds."
+
+- id: get_api_system_packages
+  verdict: agree
+  field_issues: []
+  note: "The route returns the compiled-in PACKAGES asset with no database access (crates/scarlett-server/src/api/factory-legacy-api-schedules.rs:71-72), after the local_mutation_request gate (factory-legacy-api-schedules.rs:55-60)."
+
+- id: get_api_auth_sso_callback
+  verdict: agree
+  field_issues: []
+  note: "A provider error returns 400 with the provider's error text (crates/scarlett-server/src/api/factory-legacy-api-auth.rs:432-442), and the non-error path only issues a 302 to a sso_not_configured URL with no token exchange (factory-legacy-api-auth.rs:410-500); the 302 path is not mentioned in the batch postconditions."
+
+- id: get_web_github_pat
+  verdict: agree
+  field_issues: []
+  note: "The GET branch only calls load, which runs a single SELECT on integration_settings (crates/scarlett-server/src/api/factory-github-pat.rs:68-75, 148-170); the INSERT is only on the POST path at line 195."
+
+- id: get_web_github_status
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "store_create"
+    actual: "Schema DDL on every configured status read: CREATE TABLE IF NOT EXISTS source_control_installations and CREATE UNIQUE INDEX IF NOT EXISTS on it. This handler creates no rows; the following SELECT is read-only."
+    evidence: "crates/scarlett-server/src/api/factory-status-voice.rs:132-140 defines the DDL and line 84 calls it, and lines 87-91 run the read-only SELECT."
+  note: "mutates true and idempotent are right, since the DDL is idempotent. The public gate is consistent with the handler's own documented unauthenticated disabled response (factory-status-voice.rs:30-33)."
+
+- id: post_api_workflows_workflowId_time_travel_stream
+  verdict: agree
+  field_issues: []
+  note: "The route is dispatched to handle_replay (crates/scarlett-server/src/api/factory-legacy-api-workflows.rs:826); a successful replay persists the run through persist_replay and commits (factory-legacy-api-workflows-execution.rs:508-511). The response is a framed body built from completed events (factory-legacy-api-workflow-resume.rs:412-417, factory-legacy-api-workflow-stream.rs:238-252), so 'not a live stream' holds. The claim_execution fence write (factory-legacy-api-workflows-execution.rs:451-500) is an additional store write that is not listed."
+
+- id: get_api_observability_logs
+  verdict: agree
+  field_issues: []
+  note: "The read path only parses parameters and calls read_page; the file contains no INSERT, UPDATE, DELETE or CREATE statements (crates/scarlett-server/src/api/factory-observability-events.rs:119-162)."
+
+- id: post_api_agents_agentId_stream_until_idle
+  verdict: disagree
+  field_issues:
+  - field: idempotency
+    claimed: "request_id"
+    actual: "none. The handler reads no request ID or idempotency key, and the file has no requestId or idempotency handling; each call starts a new generation."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-agent-generate.rs:301-303 sets until_idle from the path, and line 1106 maps stream-until-idle to the stream action; a grep of this file for request_id, requestId, idempot and dedup returns nothing."
+  note: "The model_inference and stream_open effects fit the stream path; store_create was not traced separately."
+
+- id: post_api_observability_scores_aggregate
+  verdict: agree
+  field_issues: []
+  note: "The aggregate runs inside a BEGIN READ ONLY transaction that is rolled back (crates/scarlett-server/src/api/factory-observability-score-aggregate.rs:217-245), and the file has no write statements. The ADMISSION semaphore is in-memory concurrency control, not state."
+
+- id: get_api_v1_conversations_conversationId
+  verdict: agree
+  field_issues: []
+  note: "fetch_thread calls get_thread_by_id and returns the thread JSON with no writes (crates/scarlett-server/src/api/factory-legacy-api-conversations.rs:173-203)."
+
+- id: post_api_memory_threads_threadId_working_memory
+  verdict: agree
+  field_issues: []
+  note: "The handler opens a transaction and locks the thread row with SELECT FOR UPDATE, then writes working memory (crates/scarlett-server/src/api/factory-memory-working.rs:157-200, 271-275). The agent_gate body was not opened, so the agentId precondition was checked only in the signature."
+
+- id: get_api_datasets_datasetId_experiments_experimentId
+  verdict: agree
+  field_issues: []
+  note: "get_dataset_experiment runs one SELECT with a dataset ownership filter (crates/scarlett-server/src/api/factory-legacy-api-datasets-experiments.rs:632-658)."
+
+- id: post_api_agents_agentId_model
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "store_update"
+    actual: "In-memory write to the process-wide Selections map (an RwLock over a HashMap). Nothing is written to the database or a file, so the selection is lost on restart."
+    evidence: "crates/scarlett-server/src/api/factory-agent-model-selection.rs:202-206 calls selections.change, and lines 119-133 write only self.0 with no persist call."
+  note: "mutates true is right because the registry outlives the request, and idempotent holds because repeating the same selection leaves the same entry (factory-agent-model-selection.rs:119-133)."
+
+- id: delete_api_stored_workspaces_storedWorkspaceId
+  verdict: agree
+  field_issues: []
+  note: "The handler checks existence, then runs two DELETE statements (versions first, then the workspace) on the pool without a transaction (crates/scarlett-server/src/api/factory-stored-workspaces.rs:353-400). cascade_delete describes application-level deletes, not a database cascade. A failure between the two statements would leave the workspace row with its versions gone."
+
+- id: delete_api_observability_scores
+  verdict: agree
+  field_issues: []
+  note: "DELETE_SQL removes matching rows from scarlett_observability_events inside a transaction (crates/scarlett-server/src/api/factory-observability-signal-delete.rs:31, 146-158), and an empty id list returns early with no change (factory-observability-signal-delete.rs:176-177)."
+
+- id: post_api_stored_mcp_clients_mcpClientId_versions_versionId_restore
+  verdict: agree
+  field_issues: []
+  note: "The restore branch takes the old version's name, description and servers and calls create_mcp_version, which INSERTs a new version row (crates/scarlett-server/src/api/factory-stored-mcp.rs:55-66, 600-615). The UPDATE of activeVersionId is only in the activate branch, so the active pointer is unchanged. Each call adds a new version, so 'none' holds."
+
+- id: post_api_observability_spans_query
+  verdict: agree
+  field_issues: []
+  note: "The query runs under SET TRANSACTION READ ONLY, and the file has no INSERT, UPDATE or DELETE (crates/scarlett-server/src/api/factory-legacy-api-observability-span-query.rs:201-254, 318-343)."
+
+- id: get_web_gitlab_subscriptions
+  verdict: agree
+  field_issues: []
+  note: "list_subscriptions calls fetch_subscriptions, which runs query_as SELECTs scoped to the organization (crates/scarlett-server/src/api/factory-gitlab-subscriptions-read.rs:40-94, 120-150)."

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, Read, Write};
 
 use anyhow::{Result, ensure};
-use mastra_contracts::js_json::{parse_js_json, write_js_string, write_js_value};
+use scarlett_core::contracts::js_json::{parse_js_json, write_js_string, write_js_value};
 use regex::{Captures, Regex};
 use serde_json::{Value, value::RawValue};
 use sha2::{Digest, Sha256};
@@ -90,7 +90,7 @@ fn normalize(input: impl BufRead, mut out: impl Write) -> Result<()> {
 
 fn verify(part: &Value, source: &mut String) -> Result<()> {
     if part["type"] == "error"
-        && let Some(key) = part["providerMetadata"]["mastra"]["tokenEstimate"]["key"]
+        && let Some(key) = part["providerMetadata"]["scarlett"]["tokenEstimate"]["key"]
             .as_str()
             .filter(|key| key.starts_with("part-error:"))
     {
@@ -102,8 +102,8 @@ fn verify(part: &Value, source: &mut String) -> Result<()> {
         );
         let mut payload = part.clone();
         for (parent, field) in [
-            ("/providerMetadata/mastra", "tokenEstimate"),
-            ("/providerMetadata", "mastra"),
+            ("/providerMetadata/scarlett", "tokenEstimate"),
+            ("/providerMetadata", "scarlett"),
             ("", "providerMetadata"),
         ] {
             let Some(map) = payload.pointer_mut(parent).and_then(Value::as_object_mut) else {

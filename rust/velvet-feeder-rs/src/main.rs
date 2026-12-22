@@ -1,9 +1,10 @@
 mod board;
+mod config;
 mod effects;
 mod model;
 mod worker;
 
-#[path = "../../parity/velvet-cli.rs"]
+ #[path = "../../velvet-cli.rs"]
 mod cli;
 
 use cli::{once_exit_code, pass_failure};
@@ -25,18 +26,36 @@ fn main() -> ExitCode {
     let io = match Effects::from_env() {
         Ok(io) => io,
         Err(error) => {
-            log(format_args!("{}", pass_failure(&error)));
+            eprintln!("{}", pass_failure(&error));
             return ExitCode::FAILURE;
         }
     };
-    let mut state = io.load();
     loop {
-        let outcome = worker::run(&io, &mut state);
-        if let Err(error) = &outcome {
-            log(format_args!("{}", pass_failure(error)));
+        let mut all_ok = true;
+        for profile in io.profiles() {
+            let profile = match profile {
+                Ok(profile) => profile,
+                Err(error) => {
+                    all_ok = false;
+                    log(format_args!("{}", pass_failure(&error)));
+                    continue;
+                }
+            };
+            let mut state = match profile.load() {
+                Ok(state) => state,
+                Err(error) => {
+                    all_ok = false;
+                    log(format_args!("{}", pass_failure(&error)));
+                    continue;
+                }
+            };
+            if let Err(error) = worker::run(&profile, &mut state) {
+                all_ok = false;
+                log(format_args!("{}", pass_failure(&error)));
+            }
         }
         if once {
-            return ExitCode::from(once_exit_code(outcome.is_ok()));
+            return ExitCode::from(once_exit_code(all_ok));
         }
         thread::sleep(TICK);
     }

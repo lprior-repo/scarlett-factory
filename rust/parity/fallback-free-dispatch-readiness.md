@@ -24,7 +24,7 @@ Replay labs were `dispatch-turn.pn04rY`, `dispatch-turn.YoaSwk`, and `dispatch-t
 
 ## Verification
 
-On this dispatch-only worktree candidate, the locked app tests passed (32 library, 495 binary, 20 provider-registry tests; 40 binary tests ignored as marked). Strict app Clippy, app formatting, replay script syntax and `git diff --check` passed. The locked `factory-dispatcher` tests, strict Clippy and formatting passed. The locked `mastra-pg` suite passed against a freshly initialized private PostgreSQL cluster with separate test/workflow databases; strict Clippy and formatting passed. The ignored lease regression was also executed against private PostgreSQL and passed.
+On this dispatch-only worktree candidate, the locked app tests passed (32 library, 495 binary, 20 provider-registry tests; 40 binary tests ignored as marked). Strict app Clippy, app formatting, replay script syntax and `git diff --check` passed. The locked `factory-dispatcher` tests, strict Clippy and formatting passed. The locked `scarlett-pg` suite passed against a freshly initialized private PostgreSQL cluster with separate test/workflow databases; strict Clippy and formatting passed. The ignored lease regression was also executed against private PostgreSQL and passed.
 
 The native app binary used for the three loopback runs had SHA-256 `f633577256d0aac93c1052b52df52d176cac5cc9bc363b55ef41c1689a002d25`. Its source included the f54 base and this dispatch-only diff, with no selection-origin marker changes.
 

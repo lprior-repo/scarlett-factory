@@ -15,7 +15,11 @@ pub const UNITS: [&str; 3] = [
     "scarlett-native-velvet-merge.service",
 ];
 
-const BUILD_CRATES: [&str; 3] = ["app", "velvet-feeder-rs", "velvet-merge-rs"];
+const BUILD_MANIFESTS: [&str; 3] = [
+    "crates/scarlett-server/Cargo.toml",
+    "rust/velvet-feeder-rs/Cargo.toml",
+    "rust/velvet-merge-rs/Cargo.toml",
+];
 
 const BIN_MAPPINGS: [(&str, &str); 3] = [
     ("dev", "scarlett-native"),
@@ -29,10 +33,15 @@ const RELEASE_BINS: [&str; 3] = [
     "scarlett-velvet-merge",
 ];
 
+const FLEET_CONTROL_MANIFEST: &str = "crates/scarlett-runtime/Cargo.toml";
+const FLEET_CONTROL_BIN: &str = "scarlett-fleet-control";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     StageAndActivate,
+    StageAndActivateWithFleetControl,
     StageOnly,
+    StageOnlyWithFleetControl,
     Activate(PathBuf),
     Rollback,
 }
@@ -63,7 +72,14 @@ impl Paths {
 pub fn parse_args(args: &[OsString]) -> Option<Action> {
     match args {
         [] => Some(Action::StageAndActivate),
+        [flag] if flag == "--with-fleet-control" => Some(Action::StageAndActivateWithFleetControl),
         [flag] if flag == "--stage" => Some(Action::StageOnly),
+        [stage, fleet] if stage == "--stage" && fleet == "--with-fleet-control" => {
+            Some(Action::StageOnlyWithFleetControl)
+        }
+        [fleet, stage] if fleet == "--with-fleet-control" && stage == "--stage" => {
+            Some(Action::StageOnlyWithFleetControl)
+        }
         [flag] if flag == "--rollback" => Some(Action::Rollback),
         [flag, release] if flag == "--activate" => Some(Action::Activate(PathBuf::from(release))),
         _ => None,
@@ -78,7 +94,7 @@ pub fn run_cli(program: &OsStr, args: &[OsString]) -> ExitCode {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| String::from("install-native-user-service"));
-            eprintln!("Usage: {name} [--stage | --activate RELEASE | --rollback]");
+            eprintln!("Usage: {name} [--with-fleet-control [--stage] | --stage | --activate RELEASE | --rollback]");
             return ExitCode::from(2);
         }
     };
@@ -108,7 +124,9 @@ pub fn run_cli(program: &OsStr, args: &[OsString]) -> ExitCode {
 }
 
 pub fn execute(paths: &Paths, action: &Action) -> Result<(), String> {
-    if !matches!(action, Action::StageOnly) && !paths.native_env.is_file() {
+    if !matches!(action, Action::StageOnly | Action::StageOnlyWithFleetControl)
+        && !paths.native_env.is_file()
+    {
         return Err(format!(
             "Create {} from {}/deploy/native.env.example and set a dedicated database and encryption key.",
             paths.native_env.display(),
@@ -129,8 +147,13 @@ pub fn execute(paths: &Paths, action: &Action) -> Result<(), String> {
 
     let staged = match action {
         Action::StageAndActivate => Some(stage(&paths)?),
+        Action::StageAndActivateWithFleetControl => Some(stage_with_fleet_control(&paths, true)?),
         Action::StageOnly => {
             let _ = stage(&paths)?;
+            return Ok(());
+        }
+        Action::StageOnlyWithFleetControl => {
+            let _ = stage_with_fleet_control(&paths, true)?;
             return Ok(());
         }
         Action::Activate(_) | Action::Rollback => None,
@@ -435,8 +458,11 @@ fn stage_web_bundle(ui_dir: &Path, dest_ui_dir: &Path) -> Result<(), String> {
 }
 
 fn build_web_ui(repo_root: &Path, dest_ui_dir: &Path) -> Result<(), String> {
-    let web_dir = repo_root.join("rust").join("web");
-    let output = Command::new("dx")
+    let web_dir = repo_root.join("crates").join("scarlett-web");
+    let dx_bin = env::var_os("DX_BIN")
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| OsString::from("dx"));
+    let output = Command::new(&dx_bin)
         .args([
             "build",
             "--platform",
@@ -449,9 +475,12 @@ fn build_web_ui(repo_root: &Path, dest_ui_dir: &Path) -> Result<(), String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .output()
-        .map_err(|err| format!("Failed to invoke dx build: {err}"))?;
+        .map_err(|err| format!("Failed to invoke {:?} build: {err}", dx_bin))?;
     if !output.status.success() {
-        return Err(format!("dx build failed with status {}", output.status));
+        return Err(format!(
+            "{:?} build failed with status {}",
+            dx_bin, output.status
+        ));
     }
     let stdout = String::from_utf8(output.stdout)
         .map_err(|err| format!("dx build output was not valid UTF-8: {err}"))?;
@@ -461,40 +490,79 @@ fn build_web_ui(repo_root: &Path, dest_ui_dir: &Path) -> Result<(), String> {
 }
 
 fn resolve_cargo_target_dir(repo_root: &Path) -> PathBuf {
-    match env::var_os("CARGO_TARGET_DIR") {
+    resolve_cargo_target_dir_from(repo_root, env::var_os("CARGO_TARGET_DIR"))
+}
+
+fn resolve_cargo_target_dir_from(repo_root: &Path, configured: Option<OsString>) -> PathBuf {
+    match configured {
         Some(val) if !val.is_empty() => {
-            let p = PathBuf::from(val);
-            if p.is_absolute() {
-                p
+            let path = PathBuf::from(val);
+            if path.is_absolute() {
+                path
             } else {
-                repo_root.join(p)
+                repo_root.join(path)
             }
         }
-        _ => repo_root.join("rust").join("app").join("target"),
+        _ => repo_root.join("target"),
     }
 }
 
+fn release_build_command(
+    repo_root: &Path,
+    cargo_target_dir: &Path,
+    manifest_rel: &str,
+) -> Result<Command, String> {
+    let manifest = repo_root.join(manifest_rel);
+    if !manifest.is_file() {
+        return Err(format!("Missing manifest {}", manifest.display()));
+    }
+    let mut command = Command::new("cargo");
+    command
+        .arg("build")
+        .arg("--locked")
+        .arg("--release")
+        .arg("--manifest-path")
+        .arg(manifest);
+    if manifest_rel == BUILD_MANIFESTS[0] {
+        command.arg("--bin").arg("dev");
+    } else if manifest_rel == FLEET_CONTROL_MANIFEST {
+        command.arg("--bin").arg(FLEET_CONTROL_BIN);
+    }
+    command
+        .current_dir(repo_root)
+        .env("CARGO_TARGET_DIR", cargo_target_dir);
+    Ok(command)
+}
+
 pub fn stage(paths: &Paths) -> Result<PathBuf, String> {
+    stage_with_fleet_control(paths, false)
+}
+
+fn stage_with_fleet_control(paths: &Paths, fleet_control: bool) -> Result<PathBuf, String> {
     let cargo_target_dir = resolve_cargo_target_dir(&paths.repo_root);
-    for crate_name in BUILD_CRATES {
-        let manifest = paths
-            .repo_root
-            .join("rust")
-            .join(crate_name)
-            .join("Cargo.toml");
-        let status = Command::new("cargo")
-            .arg("build")
-            .arg("--locked")
-            .arg("--release")
-            .arg("--manifest-path")
-            .arg(&manifest)
-            .current_dir(&paths.repo_root)
-            .env("CARGO_TARGET_DIR", &cargo_target_dir)
+    for manifest_rel in BUILD_MANIFESTS {
+        let mut command = release_build_command(&paths.repo_root, &cargo_target_dir, manifest_rel)?;
+        let status = command
             .status()
-            .map_err(|err| format!("Failed to run cargo build for {crate_name}: {err}"))?;
+            .map_err(|err| format!("Failed to run cargo build for {manifest_rel}: {err}"))?;
         if !status.success() {
             return Err(format!(
-                "cargo build failed for {crate_name} with status {status}"
+                "cargo build failed for {manifest_rel} with status {status}"
+            ));
+        }
+    }
+    if fleet_control {
+        let mut command = release_build_command(
+            &paths.repo_root,
+            &cargo_target_dir,
+            FLEET_CONTROL_MANIFEST,
+        )?;
+        let status = command.status().map_err(|err| {
+            format!("Failed to run cargo build for {FLEET_CONTROL_MANIFEST}: {err}")
+        })?;
+        if !status.success() {
+            return Err(format!(
+                "cargo build failed for {FLEET_CONTROL_MANIFEST} with status {status}"
             ));
         }
     }
@@ -508,6 +576,7 @@ pub fn stage(paths: &Paths) -> Result<PathBuf, String> {
     for (src_bin, dst_bin) in BIN_MAPPINGS {
         install_file(&release_target.join(src_bin), &release.join(dst_bin), 0o755)?;
     }
+    install_optional_fleet_control(&release_target, &release, fleet_control)?;
 
     let release_systemd = release.join("systemd");
     fs::create_dir(&release_systemd)
@@ -525,7 +594,31 @@ pub fn stage(paths: &Paths) -> Result<PathBuf, String> {
     Ok(release)
 }
 
+fn install_optional_fleet_control(
+    release_target: &Path,
+    release: &Path,
+    enabled: bool,
+) -> Result<(), String> {
+    if enabled {
+        install_file(
+            &release_target.join(FLEET_CONTROL_BIN),
+            &release.join(FLEET_CONTROL_BIN),
+            0o755,
+        )?;
+    }
+    Ok(())
+}
+
 fn validate_release(release: &Path) -> Result<(), String> {
+    let fleet_control = release.join(FLEET_CONTROL_BIN);
+    match fs::symlink_metadata(&fleet_control) {
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() || !is_executable(&meta) => {
+            return Err(format!("Invalid executable {FLEET_CONTROL_BIN}"));
+        }
+        Ok(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(format!("Failed to inspect {FLEET_CONTROL_BIN}: {err}")),
+    }
     for bin in RELEASE_BINS {
         let path = release.join(bin);
         let ok = fs::symlink_metadata(&path)
@@ -742,8 +835,12 @@ pub fn activate(
             }
             resolve_release(&paths.root, &previous)?
         }
-        Action::StageAndActivate => staged.ok_or_else(|| String::from("Invalid release path"))?,
-        Action::StageOnly => return Err(String::from("Cannot activate in --stage mode")),
+        Action::StageAndActivate | Action::StageAndActivateWithFleetControl => {
+            staged.ok_or_else(|| String::from("Invalid release path"))?
+        }
+        Action::StageOnly | Action::StageOnlyWithFleetControl => {
+            return Err(String::from("Cannot activate in --stage mode"));
+        }
     };
 
     validate_release(&release)?;
@@ -777,8 +874,10 @@ pub fn activate(
 #[cfg(test)]
 mod tests {
     use super::{
-        Action, Paths, RELEASE_BINS, UNITS, activate, execute, extract_dx_client_path,
-        is_valid_release_name, parse_args, set_mode, stage_web_bundle,
+        Action, BUILD_MANIFESTS, FLEET_CONTROL_BIN, FLEET_CONTROL_MANIFEST, Paths, RELEASE_BINS,
+        UNITS, activate, execute, extract_dx_client_path, install_optional_fleet_control,
+        is_valid_release_name, parse_args, release_build_command, resolve_cargo_target_dir_from,
+        set_mode, stage_web_bundle, validate_release,
     };
     use std::ffi::{OsStr, OsString};
     use std::fs;
@@ -828,7 +927,33 @@ mod tests {
         );
         assert!(parse_args(&[OsString::from("--activate")]).is_none());
         assert!(parse_args(&[OsString::from("--unknown")]).is_none());
+        assert_eq!(
+            parse_args(&[OsString::from("--with-fleet-control")]),
+            Some(Action::StageAndActivateWithFleetControl)
+        );
+        assert_eq!(
+            parse_args(&[OsString::from("--with-fleet-control"), OsString::from("--stage")]),
+            Some(Action::StageOnlyWithFleetControl)
+        );
+        assert_eq!(
+            parse_args(&[OsString::from("--stage"), OsString::from("--with-fleet-control")]),
+            Some(Action::StageOnlyWithFleetControl)
+        );
         assert!(parse_args(&[OsString::from("--stage"), OsString::from("extra")]).is_none());
+    }
+
+    #[test]
+    fn native_units_load_optional_fleet_config_without_staging_it() {
+        let native = include_str!("../../../deploy/systemd/scarlett-native.service");
+        let feeder = include_str!("../../../deploy/systemd/scarlett-native-velvet-feeder.service");
+        let merge = include_str!("../../../deploy/systemd/scarlett-native-velvet-merge.service");
+        for unit in [native, feeder, merge] {
+            assert!(unit.contains("EnvironmentFile=-%h/.config/scarlett/fleet.env"));
+            assert!(!unit.contains("Environment=SCARLETT_FLEET_CONFIG="));
+        }
+        assert!(native.contains("EnvironmentFile=%h/.config/scarlett/native.env"));
+        assert!(feeder.contains("ExecStart=%h/.local/lib/scarlett-native/current/scarlett-velvet-feeder feed"));
+        assert!(merge.contains("ExecStart=%h/.local/lib/scarlett-native/current/scarlett-velvet-merge merge"));
     }
 
     #[test]
@@ -868,6 +993,9 @@ mod tests {
 
         let rel1 = make_valid_release(&canonical_root, "AAAA1111")?;
         let rel2 = make_valid_release(&canonical_root, "BBBB2222")?;
+        let binary = rel2.join(FLEET_CONTROL_BIN);
+        fs::write(&binary, b"fleet-control-b")?;
+        set_mode(&binary, 0o755)?;
 
         let paths = Paths {
             repo_root: base.join("repo"),
@@ -880,6 +1008,7 @@ mod tests {
         assert_eq!(activated1, rel1);
         assert_eq!(fs::read_link(canonical_root.join("current"))?, rel1);
         assert!(fs::symlink_metadata(canonical_root.join("previous")).is_err());
+        assert!(!canonical_root.join("current").join(FLEET_CONTROL_BIN).exists());
         for unit in UNITS {
             assert_eq!(
                 fs::read_link(unit_dir.join(unit))?,
@@ -891,14 +1020,158 @@ mod tests {
         assert_eq!(activated2, rel2);
         assert_eq!(fs::read_link(canonical_root.join("current"))?, rel2);
         assert_eq!(fs::read_link(canonical_root.join("previous"))?, rel1);
+        assert_eq!(
+            fs::read(canonical_root.join("current").join(FLEET_CONTROL_BIN))?,
+            b"fleet-control-b"
+        );
 
         let rolled_back = activate(&paths, &Action::Rollback, None)?;
         assert_eq!(rolled_back, rel1);
         assert_eq!(fs::read_link(canonical_root.join("current"))?, rel1);
         assert_eq!(fs::read_link(canonical_root.join("previous"))?, rel2);
+        assert!(!canonical_root.join("current").join(FLEET_CONTROL_BIN).exists());
 
         let _ = fs::remove_dir_all(&base);
         Ok(())
+    }
+
+    #[test]
+    fn release_build_commands_use_root_target_and_native_entry()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = temp_test_dir("build-command")?;
+        let target = root.join("target");
+        for manifest in BUILD_MANIFESTS {
+            let path = root.join(manifest);
+            fs::create_dir_all(path.parent().ok_or("manifest has no parent")?)?;
+            fs::write(&path, "[package]\n")?;
+        }
+
+        let server = release_build_command(&root, &target, BUILD_MANIFESTS[0])?;
+        let server_manifest = root.join(BUILD_MANIFESTS[0]);
+        let server_args: Vec<_> = server.get_args().collect();
+        assert_eq!(server.get_program(), "cargo");
+        assert_eq!(server.get_current_dir(), Some(root.as_path()));
+        assert_eq!(
+            server
+                .get_envs()
+                .find(|(key, _)| *key == "CARGO_TARGET_DIR")
+                .map(|(_, value)| value),
+            Some(Some(target.as_os_str()))
+        );
+        assert_eq!(
+            server_args,
+            [
+                std::ffi::OsStr::new("build"),
+                std::ffi::OsStr::new("--locked"),
+                std::ffi::OsStr::new("--release"),
+                std::ffi::OsStr::new("--manifest-path"),
+                server_manifest.as_os_str(),
+                std::ffi::OsStr::new("--bin"),
+                std::ffi::OsStr::new("dev"),
+            ]
+        );
+
+        let feeder = release_build_command(&root, &target, BUILD_MANIFESTS[1])?;
+        assert!(!feeder.get_args().any(|arg| arg == "--bin"));
+        let runtime_manifest = root.join(FLEET_CONTROL_MANIFEST);
+        fs::create_dir_all(runtime_manifest.parent().ok_or("runtime manifest has no parent")?)?;
+        fs::write(&runtime_manifest, "[package]\n")?;
+        let fleet = release_build_command(&root, &target, FLEET_CONTROL_MANIFEST)?;
+        let fleet_args: Vec<_> = fleet.get_args().collect();
+        assert_eq!(
+            fleet_args,
+            [
+                std::ffi::OsStr::new("build"),
+                std::ffi::OsStr::new("--locked"),
+                std::ffi::OsStr::new("--release"),
+                std::ffi::OsStr::new("--manifest-path"),
+                runtime_manifest.as_os_str(),
+                std::ffi::OsStr::new("--bin"),
+                std::ffi::OsStr::new(FLEET_CONTROL_BIN),
+            ]
+        );
+        assert_eq!(
+            fleet.get_envs()
+                .find(|(key, _)| *key == "CARGO_TARGET_DIR")
+                .map(|(_, value)| value),
+            Some(Some(target.as_os_str()))
+        );
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn packages_fleet_control_only_when_opted_in() -> Result<(), Box<dyn std::error::Error>> {
+        let base = temp_test_dir("fleet-control-package")?;
+        let target = base.join("target/release");
+        let release = base.join("release");
+        fs::create_dir_all(&target)?;
+        fs::create_dir_all(&release)?;
+        let binary = target.join(FLEET_CONTROL_BIN);
+        fs::write(&binary, b"fixture executable")?;
+
+        install_optional_fleet_control(&target, &release, false)?;
+        assert!(!release.join(FLEET_CONTROL_BIN).exists());
+        install_optional_fleet_control(&target, &release, true)?;
+        assert_eq!(
+            fs::read(release.join(FLEET_CONTROL_BIN))?,
+            b"fixture executable"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(release.join(FLEET_CONTROL_BIN))?
+                .permissions()
+                .mode();
+            assert_ne!(mode & 0o111, 0);
+        }
+        fs::remove_dir_all(base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn release_validation_accepts_optional_fleet_control()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let base = temp_test_dir("optional-fleet-validation")?;
+        let legacy_release = make_valid_release(&base, "AAAA1111")?;
+        validate_release(&legacy_release)?;
+
+        let binary = legacy_release.join(FLEET_CONTROL_BIN);
+        fs::write(&binary, b"fixture executable")?;
+        set_mode(&binary, 0o755)?;
+        validate_release(&legacy_release)?;
+        fs::remove_file(&binary)?;
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("missing", &binary)?;
+            assert!(validate_release(&legacy_release).is_err());
+        }
+        fs::remove_dir_all(base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn native_build_inputs_use_new_server_and_root_target_layout() {
+        assert_eq!(
+            BUILD_MANIFESTS,
+            [
+                "crates/scarlett-server/Cargo.toml",
+                "rust/velvet-feeder-rs/Cargo.toml",
+                "rust/velvet-merge-rs/Cargo.toml",
+            ]
+        );
+        assert_eq!(
+            resolve_cargo_target_dir_from(Path::new("/repo"), None),
+            PathBuf::from("/repo/target")
+        );
+        assert_eq!(
+            resolve_cargo_target_dir_from(Path::new("/repo"), Some(OsString::from("cache"))),
+            PathBuf::from("/repo/cache")
+        );
+        assert_eq!(
+            resolve_cargo_target_dir_from(Path::new("/repo"), Some(OsString::from("/tmp/cache"))),
+            PathBuf::from("/tmp/cache")
+        );
     }
 
     #[test]
@@ -920,7 +1193,9 @@ mod tests {
         )?;
         fs::write(
             dx_public.join("assets/scarlett-web_bg-def456.wasm"),
-            b"WASM",
+            &[
+                0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 10, 4, 1, 2, 0, 11,
+            ],
         )?;
 
         let dest = base.join("out-ui");
