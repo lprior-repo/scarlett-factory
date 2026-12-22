@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use super::factory_feed_events::bump_board_version;
+use super::factory_metrics_storage::SplitWindow;
 use super::factory_work_item_split_migration::{Error, LEGACY_TABLE_SQL, reconcile_legacy_card};
 
 const PAGE_SIZE: i64 = 200;
@@ -12,8 +13,8 @@ const STATE_DDL: &str = "CREATE TABLE IF NOT EXISTS factory_work_item_split_stat
     completed_at timestamptz NOT NULL)";
 const RECORD_SQL: &str = "INSERT INTO factory_work_item_split_state
     (id, legacy_updated_at, legacy_id, completed_at)
-    SELECT 'work_item_split', l.updated_at, l.id::text, now()
-    FROM (VALUES (1)) AS anchor(value)
+    SELECT version.id, l.updated_at, l.id::text, now()
+    FROM (VALUES ('work_item_split_v2'), ('work_item_split')) AS version(id)
     LEFT JOIN LATERAL (SELECT id, updated_at FROM work_items
         ORDER BY updated_at DESC, id DESC LIMIT 1) l ON true
     ON CONFLICT (id) DO UPDATE SET legacy_updated_at = excluded.legacy_updated_at,
@@ -39,8 +40,8 @@ const PAGE_SQL: &str = "SELECT l.id::text, l.org_id, l.factory_project_id FROM w
 
 type Candidate = (String, String, String);
 
-pub(crate) async fn complete_legacy_split(pool: &PgPool) -> Result<usize, Error> {
-    let Some(through) = begin_split(pool).await? else {
+pub(crate) async fn complete_legacy_split(pool: &PgPool, window: &SplitWindow) -> Result<usize, Error> {
+    let Some(through) = begin_split_window(pool, window).await? else {
         return Ok(0);
     };
     let mut copied = 0;
@@ -49,16 +50,16 @@ pub(crate) async fn complete_legacy_split(pool: &PgPool) -> Result<usize, Error>
         copied += batch.written;
         after = Some(batch.last_id);
     }
+    window.set(false);
     Ok(copied)
 }
 
-async fn begin_split(pool: &PgPool) -> Result<Option<String>, sqlx::Error> {
+async fn begin_split_window(pool: &PgPool, window: &SplitWindow) -> Result<Option<String>, sqlx::Error> {
     let mut tx = split_transaction(pool).await?;
-    let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL)
-        .fetch_one(&mut *tx)
-        .await?;
+    let exists: bool = sqlx::query_scalar(LEGACY_TABLE_SQL).fetch_one(&mut *tx).await?;
     if !exists {
         tx.commit().await?;
+        window.set(false);
         return Ok(None);
     }
     lock_legacy(&mut tx).await?;
@@ -67,34 +68,25 @@ async fn begin_split(pool: &PgPool) -> Result<Option<String>, sqlx::Error> {
         sqlx::query(RECORD_SQL).execute(&mut *tx).await?;
         None
     } else {
-        sqlx::query("DELETE FROM factory_work_item_split_state WHERE id = 'work_item_split'")
+        sqlx::query("DELETE FROM factory_work_item_split_state WHERE id IN ('work_item_split_v2', 'work_item_split')")
             .execute(&mut *tx)
             .await?;
-        Some(
-            sqlx::query_scalar(LATEST_ID_SQL)
-                .fetch_one(&mut *tx)
-                .await?,
-        )
+        Some(sqlx::query_scalar(LATEST_ID_SQL).fetch_one(&mut *tx).await?)
     };
     tx.commit().await?;
+    window.set(through.is_some());
     Ok(through)
 }
 
 async fn split_transaction(pool: &PgPool) -> Result<Transaction<'_, Postgres>, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    sqlx::query("SET LOCAL lock_timeout = '5s'")
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("SET LOCAL statement_timeout = '60s'")
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query("SET LOCAL lock_timeout = '5s'").execute(&mut *tx).await?;
+    sqlx::query("SET LOCAL statement_timeout = '60s'").execute(&mut *tx).await?;
     Ok(tx)
 }
 
 async fn lock_legacy(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
-    sqlx::query("LOCK TABLE work_items IN EXCLUSIVE MODE")
-        .execute(conn)
-        .await?;
+    sqlx::query("LOCK TABLE work_items IN EXCLUSIVE MODE").execute(conn).await?;
     Ok(())
 }
 
@@ -117,11 +109,7 @@ struct Batch {
     written: usize,
 }
 
-async fn split_batch(
-    pool: &PgPool,
-    after: Option<&str>,
-    through: &str,
-) -> Result<Option<Batch>, Error> {
+async fn split_batch(pool: &PgPool, after: Option<&str>, through: &str) -> Result<Option<Batch>, Error> {
     let mut tx = split_transaction(pool).await?;
     lock_legacy(&mut tx).await?;
     let page = candidates(&mut tx, after, Some(through), PAGE_SIZE).await?;

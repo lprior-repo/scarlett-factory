@@ -399,7 +399,7 @@ async fn mounted_transition_only_changes_cards_normalized_at_boot() -> Result<()
     .await?;
     let payload = response_json(response, StatusCode::NOT_FOUND).await?;
     assert_eq!(payload["error"], "Work item not found");
-    assert_eq!(crate::units::complete_legacy_split(&f.pool).await?, 1);
+    assert_eq!(crate::units::complete_legacy_split(&f.pool, &crate::units::SplitWindow::default()).await?, 1);
     let mut guard = f.pool.begin().await?;
     sqlx::query("LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *guard)
@@ -677,7 +677,7 @@ async fn mounted_transition_preserves_explicit_empty_edges_and_same_phase_revisi
 }
 
 #[tokio::test]
-async fn mounted_transition_preserves_explicit_edges_and_does_not_enable_terminal_reopens()
+async fn mounted_transition_preserves_explicit_edges_and_enables_declared_terminal_reopens()
 -> Result<(), Box<dyn Error>> {
     let f = TransitionFixture::start(Some(json!(["done"]))).await?;
     let before = f.placement().await?;
@@ -697,15 +697,17 @@ async fn mounted_transition_preserves_explicit_edges_and_does_not_enable_termina
     let after = f.placement().await?;
     assert_eq!(after.0, json!(["done"]));
     let id = uuid::Uuid::new_v4();
-    f.move_to("queued", after.2, id, StatusCode::NOT_IMPLEMENTED)
-        .await?;
-    assert_eq!(f.placement().await?, after);
-    assert_eq!(f.effects(id).await?, (0, 0, 0));
+    let reopened = f.move_to("queued", after.2, id, StatusCode::OK).await?;
+    assert_eq!(reopened["stage"], "queued");
+    let placement = f.placement().await?;
+    assert_eq!(placement.0, json!(["queued"]));
+    assert_eq!(placement.2, after.2 + 1);
+    assert_eq!(f.effects(id).await?, (1, 1, 1));
     Ok(())
 }
 
 #[tokio::test]
-async fn mounted_transition_allows_null_edges_but_keeps_working_moves_disabled()
+async fn mounted_transition_allows_null_edges_and_declared_working_exits()
 -> Result<(), Box<dyn Error>> {
     let f = TransitionFixture::start(Some(Value::Null)).await?;
     let (_, _, revision) = f.placement().await?;
@@ -713,20 +715,171 @@ async fn mounted_transition_allows_null_edges_but_keeps_working_moves_disabled()
         .move_to("held", revision, uuid::Uuid::new_v4(), StatusCode::OK)
         .await?;
     assert_eq!(moved["stage"], "held");
-    // Seed a card placed by another writer. This endpoint cannot enter a working
-    // phase on a custom board; that destination check is not what we exercise here.
-    sqlx::query("UPDATE factory_board_items SET stages = '[\"busy\"]' WHERE id = $1::uuid")
-        .bind(&f.card)
-        .execute(&f.pool)
-        .await?;
+    let current = f.placement().await?;
+    let entered = f.move_to("busy", current.2, uuid::Uuid::new_v4(), StatusCode::OK).await?;
+    assert_eq!(entered["stage"], "busy");
     let before = f.placement().await?;
     assert_eq!(before.0, json!(["busy"]));
     let id = uuid::Uuid::new_v4();
-    f.move_to("held", before.2, id, StatusCode::NOT_IMPLEMENTED)
-        .await?;
-    assert_eq!(f.placement().await?, before);
-    assert_eq!(f.effects(id).await?, (0, 0, 0));
+    let exited = f.move_to("held", before.2, id, StatusCode::OK).await?;
+    assert_eq!(exited["stage"], "held");
+    let after = f.placement().await?;
+    assert_eq!(after.0, json!(["held"]));
+    assert_eq!(after.2, before.2 + 1);
+    assert_eq!(f.effects(id).await?, (1, 1, 1));
     Ok(())
+}
+
+struct WorkMoveFixture {
+    router: Router,
+    project: String,
+    pool: sqlx::PgPool,
+    turns: std::sync::Arc<crate::units::factory_scarlett_api_agent_controller::TurnRuntime>,
+}
+
+impl WorkMoveFixture {
+    async fn mount(pool: sqlx::PgPool) -> Result<Self, Box<dyn Error>> {
+        use sqlx::ConnectOptions as _;
+        let mut storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+            pool.connect_options().to_url_lossy().as_str(),
+        );
+        storage.pool = pool.clone();
+        storage.native_features = true;
+        let runtime = crate::units::DispatchRuntime::new(pool.clone(), tokio::sync::watch::channel(false).1);
+        let turns = runtime.turns.clone();
+        let router = crate::units::router(
+            storage, Default::default(), Default::default(), crate::units::Original::Disabled, runtime,
+        );
+        let project = project(&router, "Work stage moves").await?;
+        sqlx::query("UPDATE factory_projects SET default_model_id = 'openai/test' WHERE id = $1::uuid")
+            .bind(&project).execute(&pool).await?;
+        Ok(Self { router, project, pool, turns })
+    }
+
+    async fn card(&self, stage: &str) -> Result<String, Box<dyn Error>> {
+        let created = response_json(request(&self.router, Method::POST,
+            &format!("/web/factory/projects/{}/work-items", self.project),
+            Some(json!({"board":"work","title":format!("Card in {stage}")})),
+        ).await?, StatusCode::OK).await?;
+        let card = created["workItem"]["id"].as_str().ok_or("missing card ID")?.to_owned();
+        sqlx::query("UPDATE factory_board_items SET stages = $2 WHERE id = $1::uuid")
+            .bind(&card).bind(json!([stage])).execute(&self.pool).await?;
+        Ok(card)
+    }
+
+    async fn move_card(&self, card: &str, stage: &str, revision: i32, status: StatusCode)
+    -> Result<Value, Box<dyn Error>> {
+        let response = request(&self.router, Method::POST,
+            &format!("/web/factory/projects/{}/work-items/{card}/transition", self.project),
+            Some(json!({"board":"work","stage":stage,"expectedRevision":revision,
+                "requestId":uuid::Uuid::new_v4().to_string(),"cause":"board_drag"})),
+        ).await?;
+        Ok(response_json(response, status).await?["result"].clone())
+    }
+
+    async fn assert_card(&self, card: &str, stage: &str, revision: i32) -> Result<(), Box<dyn Error>> {
+        let payload = response_json(request(&self.router, Method::GET,
+            &format!("/web/factory/projects/{}/work-items?workItemId={card}", self.project), None,
+        ).await?, StatusCode::OK).await?;
+        let cards = payload["workItems"].as_array().ok_or("missing card list")?;
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0]["id"], card);
+        assert_eq!(cards[0]["stages"], json!([stage]), "card: {}", cards[0]);
+        assert_eq!(cards[0]["revision"], revision, "card: {}", cards[0]);
+        Ok(())
+    }
+
+    async fn bind_open_run(&self, card: &str) -> Result<String, sqlx::Error> {
+        let binding: String = sqlx::query_scalar(
+            "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
+                 thread_id, resource_id, session_id, branch, status, created_at)
+             VALUES (gen_random_uuid(), 'local', $1, $2, 'work', $2, $1, $2, 'branch', 'active', now())
+             RETURNING id::text",
+        ).bind(&self.project).bind(card).fetch_one(&self.pool).await?;
+        sqlx::query(
+            "INSERT INTO factory_open_runs (kickoff_id, binding_id, role, started_by, org_id,
+                 factory_project_id, work_item_id, session_id, thread_id, branch, created_at)
+             VALUES ($1, $2, 'work', 'local', 'local', $3, $1, $1, $1, 'branch', now())",
+        ).bind(card).bind(&binding).bind(&self.project).execute(&self.pool).await?;
+        Ok(binding)
+    }
+
+    async fn assert_binding(&self, card: &str, expected: &str) -> Result<(), sqlx::Error> {
+        let state: (String, bool, bool) = sqlx::query_as(
+            "SELECT b.status, b.revoked_at IS NOT NULL, r.closed_at IS NULL
+             FROM factory_run_bindings b JOIN factory_open_runs r ON r.binding_id = b.id::text
+             WHERE b.work_item_id = $1",
+        ).bind(card).fetch_one(&self.pool).await?;
+        assert_eq!(state, (expected.to_owned(), expected == "revoked", true));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
+async fn mounted_work_stage_manual_moves() -> Result<(), Box<dyn Error>> {
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    use scarlett_runtime::turn::approval_park::ApprovalHub;
+
+    let lab = crate::fresh_schema::tests::Lab::open("mounted_work_stage_moves").await?
+        .ok_or("requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes")?;
+    let f = WorkMoveFixture::mount(lab.pool.clone()).await?;
+    for (from, to) in [("planning", "execute"), ("execute", "planning"), ("pr-review", "intake")] {
+        let card = f.card(from).await?;
+        let moved = f.move_card(&card, to, 1, StatusCode::OK).await?;
+        assert_eq!(moved["stage"], to);
+        f.assert_card(&card, to, 2).await?;
+    }
+    for (from, to, expected_binding, abort) in [
+        ("planning", "intake", "active", false),
+        ("execute", "done", "revoked", true),
+        ("pr-review", "canceled", "revoked", true),
+    ] {
+        let card = f.card(from).await?;
+        f.bind_open_run(&card).await?;
+        let canceled = Arc::new(AtomicBool::new(false));
+        let _register = f.turns.register_cancellation(
+            card.clone(), canceled.clone(), Arc::new(ApprovalHub::default()), card.clone(), card.clone(),
+        );
+        let stale = f.move_card(&card, to, 2, StatusCode::CONFLICT).await?;
+        assert_eq!(stale["code"], "stale");
+        f.assert_binding(&card, "active").await?;
+        assert!(!canceled.load(Ordering::Acquire));
+        let invalid = f.move_card(&card, "missing", 1, StatusCode::UNPROCESSABLE_ENTITY).await?;
+        assert_eq!(invalid["code"], "invalid_transition");
+        assert!(invalid["reason"].as_str().ok_or("missing reason")?
+            .starts_with(&format!("The Work board does not allow moving from {from} to missing. Next stages declared from {from}: ")));
+        f.assert_card(&card, from, 1).await?;
+        f.assert_binding(&card, "active").await?;
+        assert!(!canceled.load(Ordering::Acquire));
+        let moved = f.move_card(&card, to, 1, StatusCode::OK).await?;
+        assert_eq!(moved["stage"], to);
+        f.assert_card(&card, to, 2).await?;
+        f.assert_binding(&card, expected_binding).await?;
+        assert_eq!(canceled.load(Ordering::Acquire), abort);
+    }
+    let card = f.card("execute").await?;
+    let binding = f.bind_open_run(&card).await?;
+    let moved = f.move_card(&card, "done", 1, StatusCode::OK).await?;
+    assert_eq!(moved["stage"], "done");
+    f.assert_card(&card, "done", 2).await?;
+    f.assert_binding(&card, "revoked").await?;
+    use crate::units::factory_work_item_transition_store::{Allowance, Move, Outcome, commit_with_binding};
+    let (board_id, board_revision): (String, i32) = sqlx::query_as(
+        "SELECT id::text, revision FROM factory_boards WHERE factory_project_id = $1 AND board_key = 'work'",
+    ).bind(&f.project).fetch_one(&f.pool).await?;
+    let leftover = Move {
+        org: "local", project: &f.project, actor: "local", card: &card, board: "work",
+        board_id: &board_id, board_revision, stage: "planning", expected: 2, ingress: "leftover-run",
+        cause: "phase_outcome", reenter: false, runner: None,
+    };
+    assert!(matches!(
+        commit_with_binding(&f.pool, &leftover, Some(&binding), |_| Some(Allowance::Allowed)).await?,
+        Outcome::OutsideContract
+    ));
+    f.assert_card(&card, "done", 2).await?;
+    drop(f);
+    lab.finish().await
 }
 
 #[tokio::test]

@@ -61,11 +61,29 @@ pub struct WorkspaceBinding {
     pub repository_slug: String,
     pub org_id: String,
     pub owner_id: String,
+    pub pinned_revision: Option<String>,
 }
 
 impl WorkspaceBinding {
     pub fn key(&self) -> String {
         format!("mfw-{}-{}-web-factory", self.link_id, self.row_id)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct WorkspaceReadIdentity {
+    registration: Arc<WorkspaceRegistration>,
+    pinned_revision: String,
+}
+
+impl WorkspaceReadIdentity {
+    pub fn pinned_revision(&self) -> &str {
+        &self.pinned_revision
+    }
+
+    pub fn same_registration(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.registration, &other.registration)
+            && self.pinned_revision == other.pinned_revision
     }
 }
 
@@ -251,6 +269,31 @@ pub struct ReadEscrow {
     _reader: OwnedSemaphorePermit,
 }
 
+pub struct WorkspaceReadLease {
+    identity: WorkspaceReadIdentity,
+    _checkout: Arc<Checkout>,
+    _scope: Transaction<'static, Postgres>,
+    _slot: PoolSlot,
+    _reader: OwnedSemaphorePermit,
+}
+
+impl WorkspaceReadLease {
+    pub fn pinned_revision(&self) -> &str {
+        self.identity.pinned_revision()
+    }
+
+    pub fn identity(&self) -> &WorkspaceReadIdentity {
+        &self.identity
+    }
+
+    pub async fn release(self) -> Result<(), ReadError> {
+        let Self { _scope, _checkout, _slot, _reader, .. } = self;
+        _scope.rollback().await?;
+        drop((_checkout, _slot, _reader));
+        Ok(())
+    }
+}
+
 impl ReadEscrow {
     pub async fn run<T: Send + 'static>(
         self,
@@ -297,6 +340,130 @@ impl ReadEscrow {
         supported?;
         released?;
         value
+    }
+
+    pub async fn verify_identity(
+        self,
+        expected: &WorkspaceReadIdentity,
+    ) -> Result<Option<WorkspaceReadLease>, ReadError> {
+        if !Arc::ptr_eq(&self.registration, &expected.registration)
+            || self.registration.binding.pinned_revision.as_deref()
+                != Some(expected.pinned_revision())
+        {
+            return Ok(None);
+        }
+        let runtime = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || self.verify_owned(&runtime)).await?
+    }
+
+    fn verify_owned(
+        self,
+        runtime: &tokio::runtime::Handle,
+    ) -> Result<Option<WorkspaceReadLease>, ReadError> {
+        let entry = &self.registration;
+        if !entry.is_live() {
+            return Ok(None);
+        }
+        let mut scope = match runtime.block_on(authorize(
+            &self.pool,
+            self.integrations,
+            &entry.binding.org_id,
+            &self.user_id,
+            entry.session.id(),
+            &entry.binding,
+        ))? {
+            Some(scope) => scope,
+            None => return Ok(None),
+        };
+        let pinned_revision = match entry.binding.pinned_revision.clone() {
+            Some(revision) => revision,
+            None => {
+                runtime.block_on(scope.rollback())?;
+                return Ok(None);
+            }
+        };
+        match runtime.block_on(snapshot_supported(
+            &mut scope,
+            entry.session.id(),
+            &entry.binding,
+        )) {
+            Ok(true) if entry.is_live() && self.checkout.is_current() => Ok(Some(
+                WorkspaceReadLease {
+                    identity: WorkspaceReadIdentity {
+                        registration: entry.clone(),
+                        pinned_revision,
+                    },
+                    _checkout: self.checkout,
+                    _scope: scope,
+                    _slot: self._slot,
+                    _reader: self._reader,
+                },
+            )),
+            result => {
+                let released = runtime.block_on(scope.rollback());
+                if let Err(error) = released {
+                    return Err(error.into());
+                }
+                match result {
+                    Err(error) => Err(error.into()),
+                    Ok(_) => Ok(None),
+                }
+            }
+        }
+    }
+
+    pub async fn run_with_identity<T: Send + 'static>(
+        self,
+        read: impl FnOnce(&Checkout, &str) -> T + Send + 'static,
+    ) -> Result<Option<(T, WorkspaceReadIdentity)>, ReadError> {
+        let runtime = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || self.run_owned_with_identity(&runtime, read)).await?
+    }
+
+    fn run_owned_with_identity<T>(
+        self,
+        runtime: &tokio::runtime::Handle,
+        read: impl FnOnce(&Checkout, &str) -> T,
+    ) -> Result<Option<(T, WorkspaceReadIdentity)>, ReadError> {
+        let entry = &self.registration;
+        if !entry.is_live() {
+            return Ok(None);
+        }
+        let Some(lease) = runtime.block_on(authorize(
+            &self.pool,
+            self.integrations,
+            &entry.binding.org_id,
+            &self.user_id,
+            entry.session.id(),
+            &entry.binding,
+        ))?
+        else {
+            return Ok(None);
+        };
+        let mut lease = lease;
+        let supported = runtime.block_on(snapshot_supported(
+            &mut lease,
+            entry.session.id(),
+            &entry.binding,
+        ));
+        let value = if matches!(supported, Ok(true))
+            && entry.is_live()
+            && self.checkout.is_current()
+        {
+            entry.binding.pinned_revision.as_ref().map(|revision| (
+                read(&self.checkout, revision),
+                WorkspaceReadIdentity {
+                    registration: entry.clone(),
+                    pinned_revision: revision.clone(),
+                },
+            ))
+        } else {
+            None
+        };
+        let released = runtime.block_on(lease.rollback());
+        supported?;
+        released?;
+        Ok(value)
     }
 }
 

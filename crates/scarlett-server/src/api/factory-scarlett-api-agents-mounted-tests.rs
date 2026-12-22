@@ -106,7 +106,7 @@ async fn agent_reads_never_initialize_schema() -> Result<(), Box<dyn Error + Sen
     .await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
-        body["resolvedVersionId"],
+        body["activeVersionId"],
         json!("mounted-read-only-version")
     );
 

@@ -435,7 +435,9 @@ async fn editor_discovery_only_advertises_owned_stored_agent_operations() -> Res
         readback["tools"]["fixture"]["description"],
         "edited description"
     );
-    assert_eq!(readback["model"]["name"], "gpt-4o");
+    assert_eq!(readback["modelId"], "gpt-4o");
+    assert_eq!(readback["provider"], "openai");
+    assert!(readback.get("model").is_none());
 
     sqlx::query(r#"UPDATE scarlett_agents SET "authorId"='other-org' WHERE id='subject'"#)
         .execute(&app.pool)
@@ -450,7 +452,7 @@ async fn editor_discovery_only_advertises_owned_stored_agent_operations() -> Res
     assert_eq!(catalog["page"], 0);
     assert_eq!(catalog["perPage"], 100);
     assert_eq!(catalog["hasMore"], false);
-    let version_id = readback["resolvedVersionId"]
+    let version_id = changed["resolvedVersionId"]
         .as_str()
         .ok_or("missing draft version id")?;
     for path in [

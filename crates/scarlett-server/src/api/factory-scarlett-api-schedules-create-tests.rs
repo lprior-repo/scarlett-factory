@@ -245,3 +245,116 @@ async fn cron_schedule_ticks_through_worker_and_publishes_processor_run_snapshot
     assert!(rows.iter().all(|row| row["outcome"] == "succeeded"));
     Ok(())
 }
+
+#[tokio::test]
+async fn workflow_schedule_create_rejects_unregistered_workflows_without_persistence()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (db, router) = mounted_router().await?;
+    let pool = sqlx::PgPool::connect(&db.url()).await?;
+    super::super::ensure_schedule_storage(&pool).await?;
+    let run_at = Utc::now().timestamp_millis() + 60_000;
+    let body = json!({
+        "id": "unregistered-schedule",
+        "workflowId": "no-native-workflow",
+        "runAt": run_at
+    });
+    let (status, error) = request(&router, Method::POST, "/api/schedules", Some(body)).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+    assert_eq!(error["error"], "Workflow \"no-native-workflow\" not found");
+    assert_eq!(
+        request(&router, Method::GET, "/api/schedules", None).await?,
+        (StatusCode::OK, json!({"schedules":[]}))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn registered_output_processor_schedule_runs_through_native_worker_executor()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (db, router) = mounted_router().await?;
+    let pool = sqlx::PgPool::connect(&db.url()).await?;
+    super::super::ensure_schedule_storage(&pool).await?;
+    let created_at = Utc::now().timestamp_millis();
+    let input_data = json!({"phase": "outputStep", "messages": []});
+    let body = json!({
+        "id": "output-processor-worker-fixture",
+        "workflowId": "code-agent-output-processor",
+        "cron": "* * * * *",
+        "timezone": "UTC",
+        "inputData": input_data
+    });
+    let (status, created) = request(&router, Method::POST, "/api/schedules", Some(body)).await?;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let first_slot = created["nextFireAt"]
+        .as_i64()
+        .ok_or("missing first fire slot")?;
+    assert!(first_slot > created_at, "first cron slot must be after creation");
+    assert_eq!(created["status"], "active");
+    assert!(super::super::schedule_worker::tick(&pool, first_slot).await?);
+
+    let path = "/api/schedules/schedule_output-processor-worker-fixture";
+    let (status, schedule) = request(&router, Method::GET, path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{schedule}");
+    assert_eq!(schedule["lastFireAt"], first_slot);
+    let run_id = schedule["lastRunId"]
+        .as_str()
+        .ok_or("missing last run id")?
+        .to_owned();
+    assert!(run_id.starts_with("sched_"), "{run_id}");
+    assert_eq!(
+        schedule["nextFireAt"],
+        first_slot + 60_000,
+        "cron cursor must roll to the next slot"
+    );
+    assert_eq!(schedule["status"], "active");
+
+    let run_path = format!("/api/workflows/code-agent-output-processor/runs/{run_id}");
+    let (status, run) = request(&router, Method::GET, &run_path, None).await?;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    assert_eq!(run["runId"], run_id);
+    assert_eq!(run["status"], "success");
+    assert_eq!(run["payload"], input_data);
+    let steps = run["steps"].as_object().ok_or("missing processor steps")?;
+    assert_eq!(
+        steps.len(),
+        2,
+        "output processor must execute both output steps: {steps:?}"
+    );
+    assert!(steps.values().all(|step| {
+        step["status"] == "success" && step["output"]["messageList"].is_object()
+    }));
+
+    let (status, listed) = request(
+        &router,
+        Method::GET,
+        "/api/workflows/code-agent-output-processor/runs",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let runs = listed["runs"].as_array().ok_or("missing runs")?;
+    assert_eq!(runs.len(), 1);
+    let snapshot = &runs[0]["snapshot"];
+    assert_eq!(snapshot["runId"], run_id);
+    assert_eq!(snapshot["status"], "success");
+    assert_eq!(
+        snapshot["context"]["scheduleTrigger"],
+        json!({
+            "scheduleId": "schedule_output-processor-worker-fixture",
+            "scheduledFireAt": first_slot,
+            "triggerKind": "schedule-fire"
+        })
+    );
+
+    let (status, triggers) =
+        request(&router, Method::GET, &format!("{path}/triggers"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{triggers}");
+    let rows = triggers["triggers"].as_array().ok_or("missing triggers")?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["scheduleId"], "schedule_output-processor-worker-fixture");
+    assert_eq!(rows[0]["runId"], run_id);
+    assert_eq!(rows[0]["scheduledFireAt"], first_slot);
+    assert_eq!(rows[0]["outcome"], "succeeded");
+    assert_eq!(rows[0]["triggerKind"], "schedule-fire");
+    Ok(())
+}

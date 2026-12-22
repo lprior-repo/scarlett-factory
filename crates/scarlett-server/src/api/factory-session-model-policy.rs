@@ -60,8 +60,17 @@ impl Policy<'_> {
     }
 
     pub(super) fn catalog(self, models: Vec<Value>, metadata: Option<&Value>) -> Value {
-        let selection = self
-            .selected_pack(metadata)
+        let stored = metadata
+            .and_then(|value| value.get("factoryModelSelection"))
+            .and_then(parse_stored_model_selection);
+        let pack = if stored.is_none() && self.default_model_id().is_some() {
+            self.packs.packs.as_array().and_then(|packs| {
+                resolve_model_selection(packs, self.packs.default_id.as_str(), None, self.default_model_id())
+            })
+        } else {
+            self.selected_pack(metadata)
+        };
+        let selection = pack
             .and_then(|pack| pack.get("id"))
             .map_or_else(
                 || json!({"kind": "model"}),

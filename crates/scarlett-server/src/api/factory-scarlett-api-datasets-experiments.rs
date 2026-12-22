@@ -594,42 +594,92 @@ pub(super) async fn list_experiment_results(
         .map_or(10, |value| value);
     let per_page = per_page.max(0);
     let offset = page.saturating_mul(per_page);
-    let status = query_value(query, "status");
-    let tags = form_urlencoded::parse(query.as_bytes())
-        .filter_map(|(key, value)| (key == "tags").then(|| value.into_owned()))
+    let pairs = form_urlencoded::parse(query.as_bytes());
+    let status = pairs
+        .clone()
+        .find(|(name, _)| name == "status")
+        .map(|(_, value)| value.into_owned());
+    if let Some(status) = status.as_deref()
+        && !matches!(status, "needs-review" | "reviewed" | "complete")
+    {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid query parameters","issues":[{"field":"status","message":"Invalid option: expected one of \"needs-review\"|\"reviewed\"|\"complete\""}]}),
+            headers,
+        );
+    }
+    let tags = pairs
+        .filter(|(name, _)| name == "tags")
+        .map(|(_, value)| value.into_owned())
         .collect::<Vec<_>>();
-    let order_field = query_value(query, "orderBy[field]");
-    let order_direction = query_value(query, "orderBy[direction]");
-    let (order_column, order_desc) = match (order_field.as_deref(), order_direction.as_deref()) {
-        (Some("createdAt"), Some("ASC")) => ("r.\"createdAt\"", false),
-        (Some("createdAt"), Some("DESC")) => ("r.\"createdAt\"", true),
-        (Some("startedAt"), Some("ASC")) => ("r.\"startedAt\"", false),
-        (Some("startedAt"), Some("DESC")) => ("r.\"startedAt\"", true),
-        _ => ("r.\"startedAt\"", false),
+    let tags = (!tags.is_empty()).then_some(tags);
+    let order_by = form_urlencoded::parse(query.as_bytes())
+        .find(|(name, _)| name == "orderBy")
+        .and_then(|(_, value)| serde_json::from_str::<Value>(&value).ok());
+    let (sort_column, sort_direction) = match order_by {
+        None => ("startedAt", "ASC"),
+        Some(Value::Object(fields)) => {
+            let column = match fields.get("field").and_then(Value::as_str) {
+                Some("startedAt") => "startedAt",
+                Some("createdAt") => "createdAt",
+                _ => {
+                    return native_json(
+                        StatusCode::BAD_REQUEST,
+                        json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.field","message":"Invalid input: expected one of \"startedAt\"|\"createdAt\""}]}),
+                        headers,
+                    );
+                }
+            };
+            let direction = match fields.get("direction").and_then(Value::as_str) {
+                Some("ASC") => "ASC",
+                Some("DESC") => "DESC",
+                _ => {
+                    return native_json(
+                        StatusCode::BAD_REQUEST,
+                        json!({"error":"Invalid query parameters","issues":[{"field":"orderBy.direction","message":"Invalid option: expected one of \"ASC\"|\"DESC\""}]}),
+                        headers,
+                    );
+                }
+            };
+            (column, direction)
+        }
+        Some(value) => {
+            let received = match value {
+                Value::Null => "null",
+                Value::Bool(_) => "boolean",
+                Value::Number(_) => "number",
+                Value::String(_) => "string",
+                _ => "array",
+            };
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Invalid query parameters","issues":[{"field":"orderBy","message":format!("Invalid input: expected object, received {received}")}]}),
+                headers,
+            );
+        }
     };
-    let order_direction_sql = if order_desc { "DESC" } else { "ASC" };
     let projection =
         super::analysis::targeted_results::experiment_result_projection(r#"e."targetType""#);
     let query = format!(
         r#"SELECT
-           (SELECT COALESCE(jsonb_agg(({projection}) ORDER BY {order_column} {order_direction_sql},r.id ASC),'[]'::jsonb)
-            FROM (SELECT * FROM scarlett_experiment_results r WHERE r."experimentId"=e.id
-                  AND ($5::text IS NULL OR r.status=$5)
-                  AND ($6::text[] IS NULL OR r.tags @> to_jsonb($6::text[]))
-                  ORDER BY {order_column} {order_direction_sql},r.id ASC LIMIT $3 OFFSET $4) r),
-           (SELECT count(*) FROM scarlett_experiment_results r WHERE r."experimentId"=e.id
-            AND ($5::text IS NULL OR r.status=$5)
-            AND ($6::text[] IS NULL OR r.tags @> to_jsonb($6::text[])))
+           (SELECT COALESCE(jsonb_agg(({projection}) ORDER BY r."{sort_column}" {sort_direction},r.id {sort_direction}),'[]'::jsonb)
+            FROM (SELECT * FROM scarlett_experiment_results
+                  WHERE "experimentId"=e.id AND ($3::text IS NULL OR status=$3)
+                    AND ($4::text[] IS NULL OR tags @> to_jsonb($4::text[]))
+                  ORDER BY "{sort_column}" {sort_direction},id {sort_direction} LIMIT $5 OFFSET $6) r),
+           (SELECT count(*) FROM scarlett_experiment_results
+            WHERE "experimentId"=e.id AND ($3::text IS NULL OR status=$3)
+              AND ($4::text[] IS NULL OR tags @> to_jsonb($4::text[])))
            FROM scarlett_experiments e WHERE e.id=$1 AND e."datasetId"=$2"#,
 
     );
     let result = sqlx::query_as::<_, (Value, i64)>(&query)
         .bind(experiment_id)
         .bind(dataset_id)
+        .bind(status)
+        .bind(tags)
         .bind(per_page)
         .bind(offset)
-        .bind(status.as_deref())
-        .bind((!tags.is_empty()).then_some(tags))
         .fetch_optional(pool)
         .await;
     match result {

@@ -26,6 +26,16 @@ const CARDS: &str = "SELECT b.id::text, b.work_item_id, b.board, b.stages, w.id 
         s.created_at, s.id LIMIT 1) source ON true \
     WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.id::text = ANY($3) \
     ORDER BY b.created_at ASC, b.id ASC";
+const LEGACY_CARDS: &str = "SELECT l.id::text, l.board, l.stages, l.title, l.external_source, l.metadata \
+    FROM work_items l \
+    WHERE l.org_id = $1 AND l.factory_project_id = $2 AND l.id::text = ANY($3) \
+    AND NOT EXISTS (SELECT 1 FROM factory_board_items b WHERE b.id = l.id) \
+    AND NOT EXISTS (SELECT 1 FROM factory_board_item_tombstones t WHERE t.id = l.id) \
+    ORDER BY l.created_at ASC, l.id ASC";
+const LEGACY_REVIEW_OPEN: &str = "SELECT EXISTS (SELECT 1 FROM factory_board_items r \
+    WHERE r.org_id = $1 AND r.factory_project_id = $2 \
+    AND r.board = 'review' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(r.stages::jsonb) s(stage) \
+        WHERE stage NOT IN ('done', 'canceled')))";
 
 #[derive(Clone, Copy, Serialize)]
 pub(super) struct SlotUsage {
@@ -146,6 +156,52 @@ impl Card {
         };
         let body = json!({ "id": self.id, "key": self.key, "title": title, "board": board, "phase": phase });
         Some((self.id, body))
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct LegacyCard {
+    id: String,
+    board: Option<String>,
+    stages: Value,
+    title: String,
+    external_source: Value,
+    metadata: Value,
+}
+
+impl LegacyCard {
+    /// Projects a legacy-only card with the same wire shape as `Card::projection`: the split
+    /// migration never copied it (source conflict) or the backfill has not reached it, so the
+    /// legacy row is the only authority. Source key derivation matches the split migration's
+    /// `source_row`, so the value matches what a successful copy would have stored.
+    fn projection(self, review_open: bool) -> Value {
+        let source = super::factory_work_item_split_migration::source_row(
+            Some(&self.external_source),
+            &self.metadata,
+        )
+        .flatten();
+        let review_alias = self.board.as_deref() == Some("review") && !review_open
+            || self.board.is_none()
+                && source
+                    .as_ref()
+                    .is_some_and(|source| source.source_type == "pull-request");
+        let phase = match self.stages.as_array().map(|stages| stages.as_slice()) {
+            Some([phase]) if review_alias && *phase == "review" => json!("pr-review"),
+            Some([phase]) => phase.clone(),
+            _ => Value::Null,
+        };
+        let board = if review_alias {
+            json!("work")
+        } else {
+            self.board.map_or(Value::Null, Value::String)
+        };
+        json!({
+            "id": self.id,
+            "key": source.as_ref().and_then(|source| source.key.as_deref()),
+            "title": self.title,
+            "board": board,
+            "phase": phase,
+        })
     }
 }
 
@@ -295,6 +351,7 @@ pub(super) async fn read(
             .bind(&ids)
             .fetch_all(&mut *tx)
             .await?;
+        let missing = rows.len() < ids.len();
         for row in rows {
             if !row.work_item_exists {
                 return Ok(Read::CorruptLinkage {
@@ -306,6 +363,29 @@ pub(super) async fn read(
                 return Ok(Read::NeedsMigration);
             };
             cards.insert(id, card);
+        }
+        if missing
+            && sqlx::query_scalar::<_, bool>("SELECT to_regclass('work_items') IS NOT NULL")
+                .fetch_one(&mut *tx)
+                .await?
+        {
+            let legacy_rows = sqlx::query_as::<_, LegacyCard>(LEGACY_CARDS)
+                .bind(org)
+                .bind(project)
+                .bind(&ids)
+                .fetch_all(&mut *tx)
+                .await?;
+            if !legacy_rows.is_empty() {
+                let review_open = sqlx::query_scalar::<_, bool>(LEGACY_REVIEW_OPEN)
+                    .bind(org)
+                    .bind(project)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                for row in legacy_rows {
+                    let id = row.id.clone();
+                    cards.insert(id, row.projection(review_open));
+                }
+            }
         }
     }
     let body = queue.body(slots, &cards);
@@ -325,6 +405,143 @@ mod tests {
     use std::sync::Arc;
     use tokio::sync::{Notify, watch};
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn mounted_queue_projects_legacy_only_cards_beside_normalized_and_tombstoned()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::units::{self, factory_scarlett_api_agent_controller::test_support::storage_at};
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let storage = storage_at(&db.url());
+        crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+        db.apply(r#"
+            CREATE TABLE work_items (
+                id uuid NOT NULL PRIMARY KEY,
+                org_id text NOT NULL,
+                factory_project_id text NOT NULL,
+                board text,
+                external_source jsonb,
+                source_key text,
+                claim_key text,
+                parent_work_item_id text,
+                title text NOT NULL,
+                description text,
+                stages jsonb NOT NULL,
+                stage_history jsonb NOT NULL,
+                sessions jsonb NOT NULL,
+                metadata jsonb,
+                triage_type text,
+                autonomy_armed_at timestamp with time zone,
+                plans_preapproved_at timestamp with time zone,
+                accepted_at timestamp with time zone,
+                comment_count integer DEFAULT 0 NOT NULL,
+                feed_activity_at timestamp with time zone,
+                revision integer DEFAULT 1 NOT NULL,
+                created_by text NOT NULL,
+                created_at timestamp with time zone NOT NULL,
+                updated_at timestamp with time zone NOT NULL
+            );
+            INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES
+                ('c0ffee00-0000-4000-8000-000000000001', 'local', 'owner', 'Legacy queue', now(), now()),
+                ('c0ffee00-0000-4000-8000-000000000002', 'other', 'owner', 'Foreign', now(), now());
+            INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at) VALUES
+                ('71000000-0000-4000-8000-0000000000a1', 'local',
+                 'c0ffee00-0000-4000-8000-000000000001', 'Normalized planning card', now(), now());
+            INSERT INTO factory_board_items (id, org_id, factory_project_id, work_item_id, board,
+                stages, stage_history, sessions, created_by, created_at, updated_at) VALUES
+                ('72000000-0000-4000-8000-0000000000a1', 'local',
+                 'c0ffee00-0000-4000-8000-000000000001', '71000000-0000-4000-8000-0000000000a1',
+                 'work', '["planning"]', '[]', '{}', 'legacy-queue', now(), now());
+            INSERT INTO factory_work_item_sources (id, org_id, factory_project_id, work_item_id,
+                provider, integration_id, source_type, external_id, key, labels, created_at, updated_at)
+            VALUES (gen_random_uuid(), 'local', 'c0ffee00-0000-4000-8000-000000000001',
+                '71000000-0000-4000-8000-0000000000a1', 'github', 'github', 'issue', 'issue:42',
+                '#42', '[]', now(), now());
+            INSERT INTO work_items (id, org_id, factory_project_id, board, external_source, title,
+                stages, stage_history, sessions, metadata, created_by, created_at, updated_at) VALUES
+                ('73000000-0000-4000-8000-0000000000b1', 'local',
+                 'c0ffee00-0000-4000-8000-000000000001', 'review',
+                 '{"type":"issue","integrationId":"github","externalId":"42"}',
+                 'Legacy review conflict card', '["review"]', '[]', '{}',
+                 '{"githubIssueNumber":42}', 'legacy-queue', now(), now()),
+                ('73000000-0000-4000-8000-0000000000c1', 'local',
+                 'c0ffee00-0000-4000-8000-000000000001', 'work', NULL,
+                 'Tombstoned legacy card', '["building"]', '[]', '{}', NULL,
+                 'legacy-queue', now(), now());
+            INSERT INTO factory_board_item_tombstones (id, org_id, factory_project_id, deleted_at) VALUES
+                ('73000000-0000-4000-8000-0000000000c1', 'local',
+                 'c0ffee00-0000-4000-8000-000000000001', now());
+            INSERT INTO factory_deferred_decisions (id, org_id, factory_project_id, evaluation_id,
+                work_item_id, idempotency_key, causal_chain, decision, status, attempts,
+                available_at, created_at, updated_at) VALUES
+                ('c0ffee01-0000-4000-8000-0000000000d1', 'local',
+                 'c0ffee00-0000-4000-8000-000000000001', 'eval-legacy-queue',
+                 '72000000-0000-4000-8000-0000000000a1', 'job-legacy-normalized', '[]',
+                 '{"type":"invokeSkill","skillName":"qa-normalized"}', 'pending', 0,
+                 '2026-02-01T00:00:00Z', '2026-02-01T00:00:00Z', '2026-02-01T00:00:00Z'),
+                ('c0ffee01-0000-4000-8000-0000000000d2', 'local',
+                 'c0ffee00-0000-4000-8000-000000000001', 'eval-legacy-queue',
+                 '73000000-0000-4000-8000-0000000000b1', 'job-legacy-only', '[]',
+                 '{"type":"invokeSkill","skillName":"qa-legacy"}', 'pending', 0,
+                 '2026-02-01T00:00:01Z', '2026-02-01T00:00:01Z', '2026-02-01T00:00:01Z'),
+                ('c0ffee01-0000-4000-8000-0000000000d3', 'local',
+                 'c0ffee00-0000-4000-8000-000000000001', 'eval-legacy-queue',
+                 '73000000-0000-4000-8000-0000000000c1', 'job-legacy-tombstoned', '[]',
+                 '{"type":"invokeSkill","skillName":"qa-tombstoned"}', 'pending', 0,
+                 '2026-02-01T00:00:02Z', '2026-02-01T00:00:02Z', '2026-02-01T00:00:02Z');
+        "#).await?;
+        let (_stop, shutdown) = watch::channel(false);
+        let local = "c0ffee00-0000-4000-8000-000000000001";
+        let router = || {
+            let storage = units::ProjectReads {
+                dispatch_enabled: true,
+                ..storage.clone()
+            };
+            let runtime = units::DispatchRuntime::new(storage.pool.clone(), shutdown.clone());
+            units::router(
+                storage,
+                Arc::default(),
+                Arc::new(Notify::new()),
+                units::Original::Disabled,
+                runtime,
+            )
+        };
+        let (status, body) = queue_response(router(), local).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            body["slots"],
+            json!({"scope":"server","inUse":0,"cap":8,
+            "interactive":{"inUse":0,"cap":2}})
+        );
+        assert_eq!(body["running"], 0);
+        assert_eq!(body["claimed"], json!([]));
+        assert_eq!(body["queuedCount"], 3);
+        assert_eq!(
+            body["queuedByLane"],
+            json!({"automated":3,"interactive":0})
+        );
+        let queued = body["queued"].as_array().ok_or("queued missing")?;
+        assert_eq!(queued.len(), 3);
+        assert_eq!(queued[0]["decisionId"], "c0ffee01-0000-4000-8000-0000000000d1");
+        assert_eq!(
+            queued[0]["workItem"],
+            json!({"id":"72000000-0000-4000-8000-0000000000a1","key":"#42",
+            "title":"Normalized planning card","board":"work","phase":"planning"})
+        );
+        assert_eq!(queued[1]["decisionId"], "c0ffee01-0000-4000-8000-0000000000d2");
+        assert_eq!(
+            queued[1]["workItem"],
+            json!({"id":"73000000-0000-4000-8000-0000000000b1","key":"#42",
+            "title":"Legacy review conflict card","board":"work","phase":"pr-review"})
+        );
+        assert_eq!(queued[2]["decisionId"], "c0ffee01-0000-4000-8000-0000000000d3");
+        assert_eq!(queued[2]["workItem"], Value::Null);
+        let (status, _) =
+            queue_response(router(), "c0ffee00-0000-4000-8000-000000000002").await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        drop(storage);
+        db.stop().await?;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn mounted_queue_distinguishes_missing_card_from_broken_native_linkage()

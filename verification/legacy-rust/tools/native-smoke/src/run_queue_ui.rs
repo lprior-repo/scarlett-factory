@@ -11,6 +11,17 @@
 //! `signalActivity` run (no work item), one interactive waiting reply, and
 //! three automated waiting runs including one expired-lease row and one
 //! missing-card row.
+//!
+//! Checks, on the `/work` route:
+//! - the queue trigger renders even though the popover must also carry the
+//!   claimed run, with the queued count, per-lane breakdown, and claimed count
+//!   in its accessible name;
+//! - clicking the trigger opens the popover with the original section order:
+//!   waiting runs with positions, then the claimed run under "Running now"
+//!   with the no-card title fallback and its type label;
+//! - the scoped card refresh (metadata save / move settlement) restarts the
+//!   run-queue resource: a move submitted on the card detail page produces a
+//!   second `/run-queue` fetch captured by a `window.fetch` hook.
 
 use std::net::TcpListener;
 use std::process::{Child, Command, Stdio};

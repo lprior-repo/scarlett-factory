@@ -7,6 +7,7 @@ use scarlett_runtime::run_start::kickoff::kickoff_run_id;
 use serde_json::{Value, json};
 
 const ID: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde78";
+const BINDING: &str = "3dc042b1-5d1d-4bd0-8ca1-ffdee9a38451";
 const FIRST: &str = "factory-kickoff:0e392c0e-b9e6-44c1-aa91-98ca2e8cde78:1";
 const WORKER: &str = "74a08ae6-55bf-46e7-9ae7-9368f161444a";
 const OWNER: &str =
@@ -25,7 +26,7 @@ struct Fixture {
     pool: PgPool,
     record: PendingStart,
     claim_generation: i64,
-    _database: replay_db_rs::ReplayDb,
+    _database: Option<replay_db_rs::ReplayDb>,
 }
 
 impl Fixture {
@@ -33,23 +34,37 @@ impl Fixture {
         let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
         let pool = PgPool::connect(&database.url()).await?;
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+        Self::seed(pool, Some(database)).await
+    }
+
+    async fn seed(pool: PgPool, database: Option<replay_db_rs::ReplayDb>) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         scarlett_runtime::events::ensure_schema(&pool).await?;
+        sqlx::query(
+            "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id,
+                 role, thread_id, resource_id, session_id, branch, status, created_at)
+             VALUES ($1::uuid, 'local', 'p1', 'work1', 'build', 'thread1', 'p1',
+                     'session1', 'main', 'active', now())",
+        )
+        .bind(BINDING)
+        .execute(&pool)
+        .await?;
         sqlx::query(
             "INSERT INTO factory_pending_starts
              (id, org_id, factory_project_id, binding_id, kickoff_key, message, status,
               attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at)
-             VALUES ($1::uuid, 'local', 'p1', 'b1', 'decision-kickoff', 'execute', 'leased',
+             VALUES ($1::uuid, 'local', 'p1', $3, 'decision-kickoff', 'execute', 'leased',
                      1, 1, now(), $2, now() + interval '1 minute', now(), now())",
         )
         .bind(ID)
         .bind(OWNER)
+        .bind(BINDING)
         .execute(&pool)
         .await?;
         let record = PendingStart {
             id: ID.into(),
             org_id: "local".into(),
             factory_project_id: "p1".into(),
-            binding_id: "b1".into(),
+            binding_id: BINDING.into(),
             message: Some("execute".into()),
             kickoff_key: "decision-kickoff".into(),
             attempts: 1,
@@ -77,7 +92,7 @@ impl Fixture {
     fn run(&self) -> FactoryOpenRun {
         FactoryOpenRun {
             kickoff_id: kickoff_run_id(ID, self.record.attempts),
-            binding_id: "b1".into(),
+            binding_id: BINDING.into(),
             role: "build".into(),
             started_by: "local".into(),
             org_id: "local".into(),
@@ -244,6 +259,90 @@ async fn kickoff_settlement_rolls_back_audit_failure_and_retries_original_comple
             .await?,
         1
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database"]
+async fn admitted_kickoff_cannot_open_after_its_binding_is_revoked() -> Result<(), Box<dyn std::error::Error>> {
+    let lab = crate::fresh_schema::tests::Lab::open("admitted_kickoff").await?
+        .ok_or("requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes")?;
+    let mut fixture = Fixture::seed(lab.pool.clone(), None).await.map_err(|error| error.to_string())?;
+    let owner = fixture.claim(2).await.map_err(|error| error.to_string())?;
+    let active: bool = sqlx::query_scalar(
+        "SELECT status = 'active' AND stop_requested_at IS NULL
+         FROM factory_run_bindings WHERE id = $1::uuid",
+    )
+    .bind(BINDING)
+    .fetch_one(&fixture.pool)
+    .await?;
+    assert!(active);
+    sqlx::query("UPDATE factory_run_bindings SET status = 'revoked', revoked_at = now() WHERE id = $1::uuid")
+        .bind(BINDING)
+        .execute(&fixture.pool)
+        .await?;
+
+    let mut run = fixture.run();
+    run.owner_id = Some(owner.clone());
+    let result = fixture.attempt(&owner).open(&fixture.pool, &run, STARTED).await;
+    let opened: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_open_runs WHERE kickoff_id = $1)",
+    )
+    .bind(&run.kickoff_id)
+    .fetch_one(&fixture.pool)
+    .await?;
+    drop(fixture);
+    lab.finish().await?;
+    assert!(!opened, "revoked binding allowed kickoff to open");
+    assert!(matches!(result, Err(Error::OwnershipLost)), "{result:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_history_has_one_start_and_end_after_replay() -> TestResult {
+    for (outcome, reason) in [
+        (RunOutcome::Complete, "completed"),
+        (RunOutcome::Error, "error"),
+        (RunOutcome::Interrupted, "aborted"),
+    ] {
+        let fixture = Fixture::start().await?;
+        fixture.stage(bare_end(outcome)).await?;
+        sqlx::query("ALTER TABLE audit_events ADD CONSTRAINT reject_history CHECK(action <> 'factory.run.ended')")
+            .execute(&fixture.pool)
+            .await?;
+        assert!(matches!(
+            fixture.recover(OWNER).await,
+            Err(Error::Audit(EventError::Store(sqlx::Error::Database(db))))
+                if db.constraint() == Some("reject_history")
+        ));
+        assert_eq!(fixture.stored().await?, (json!([OWNER, null, null, null]), vec![], true));
+        sqlx::query("ALTER TABLE audit_events DROP CONSTRAINT reject_history")
+            .execute(&fixture.pool)
+            .await?;
+        fixture.recover(OWNER).await?;
+        if outcome == RunOutcome::Complete {
+            fixture.recover(OWNER).await?;
+        }
+        let events: Vec<(String, String, String, Value, Value)> = sqlx::query_as(
+            "SELECT action, actor_type, actor_id, targets, metadata FROM audit_events
+             WHERE org_id='local' AND factory_project_id='p1' ORDER BY occurred_at",
+        )
+        .fetch_all(&fixture.pool)
+        .await?;
+        let targets = json!([{"type": "work_item", "id": "work1"}]);
+        let meta = json!({
+            "bindingId":BINDING, "role":"build", "startedBy":"local", "sessionId":"session1",
+            "threadId":"thread1", "branch":"main", "kickoffId":FIRST,
+        });
+        let mut ending = meta.clone();
+        ending["reason"] = json!(reason);
+        ending["startedAt"] = json!(STARTED);
+        ending["usage"] = json!({"status":"unreported"});
+        assert_eq!(events, vec![
+            ("factory.run.started".into(), "user".into(), "local".into(), targets.clone(), meta),
+            ("factory.run.ended".into(), "agent".into(), "agent:thread1".into(), targets, ending),
+        ]);
+    }
     Ok(())
 }
 
@@ -444,7 +543,7 @@ async fn kickoff_settlement_does_not_relaunch_an_open_attempt_with_unknown_outco
     let effects = Effects {
         runtime: Runtime::new(fixture.pool.clone(), shutdown),
         storage: crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
-            &fixture._database.url(),
+            &fixture._database.as_ref().ok_or("missing replay database")?.url(),
         ),
         feed: Default::default(),
         owner: claim.owner_id.to_owned(),
@@ -1005,15 +1104,15 @@ async fn nonretryable_setup_failure_closes_open_run_exactly_once() -> TestResult
             &FactoryOpenRun {
                 kickoff_id: run_id.clone(),
                 binding_id: binding.into(),
-                role: "build".into(),
+                role: "work".into(),
                 started_by: "local".into(),
                 org_id: "local".into(),
                 factory_project_id: "p1".into(),
                 work_item_id: "work1".into(),
                 work_item_name: None,
-                session_id: "session1".into(),
-                thread_id: "thread1".into(),
-                branch: "main".into(),
+                session_id: "test-thread".into(),
+                thread_id: "test-thread".into(),
+                branch: "fixture".into(),
                 owner_id: Some(OWNER.into()),
                 heartbeat_at: Some(STARTED),
                 started_at: Some(STARTED),
