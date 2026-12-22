@@ -222,6 +222,68 @@ async fn mounted_agent_objective_lifecycle_scopes_mutations_and_rejects_invalid_
     Ok(())
 }
 
+#[tokio::test]
+async fn repeating_an_objective_keeps_its_id_and_usage() -> TestResult<()> {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let thread_id = "mounted-agent-objective-repeat";
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, "createdAt", "updatedAt")
+           VALUES ($1, 'local', 'objective repeat fixture', now(), now())"#,
+    )
+    .bind(thread_id)
+    .execute(&fx.pool)
+    .await?;
+    let path = format!("/api/agents/code-agent/threads/{thread_id}/objective");
+    let body = json!({"objective":"Ship it","judgeModelId":"openai/fixture-judge","maxRuns":5});
+    let put = |body: Value| send(&router, Method::PUT, &path, Some(body));
+
+    let (first, second) = tokio::try_join!(put(body.clone()), put(body.clone()))?;
+    assert_eq!((first.0, second.0), (StatusCode::OK, StatusCode::OK));
+    let id = first.1["goal"]["id"].clone();
+    assert!(id.is_string());
+    assert_eq!(second.1["goal"]["id"], id, "a simultaneous repeat is the same goal");
+    sqlx::query(
+        r#"UPDATE scarlett_thread_state
+           SET value = value || '{"runsUsed":3,"activeDurationMs":4500,"startedAt":7,"status":"paused","pausedReason":"waiting"}'
+           WHERE "threadId" = $1 AND type = 'goal'"#,
+    )
+    .bind(thread_id)
+    .execute(&fx.pool)
+    .await?;
+
+    let fresh = router_for(&fx).await?;
+    let (status, repeated) = send(&fresh, Method::PUT, &path, Some(body)).await?;
+    assert_eq!(status, StatusCode::OK, "{repeated}");
+    assert_eq!(repeated["goal"]["id"], id);
+    assert_eq!(repeated["goal"]["runsUsed"], 3);
+    assert_eq!(repeated["goal"]["startedAt"], 7);
+    assert_eq!(repeated["goal"]["status"], "active");
+    assert!(repeated["goal"].get("pausedReason").is_none());
+    assert_eq!(repeated["goal"]["maxRuns"], 5);
+    let active: Value = sqlx::query_scalar(
+        r#"SELECT value->'activeDurationMs' FROM scarlett_thread_state
+           WHERE "threadId" = $1 AND type = 'goal'"#,
+    )
+    .bind(thread_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(active, 4500);
+
+    let (status, options) = put(json!({"objective":"Ship it","maxRuns":9})).await?;
+    assert_eq!(status, StatusCode::OK, "{options}");
+    assert_eq!(options["goal"]["id"], id);
+    assert_eq!(options["goal"]["runsUsed"], 3);
+    assert_eq!(options["goal"]["maxRuns"], 9);
+
+    let (status, replaced) = put(json!({"objective":"Ship something else"})).await?;
+    assert_eq!(status, StatusCode::OK, "{replaced}");
+    assert_ne!(replaced["goal"]["id"], id);
+    assert_eq!(replaced["goal"]["runsUsed"], 0);
+    assert_ne!(replaced["goal"]["startedAt"], 7);
+    Ok(())
+}
+
 fn assert_objective_response_fields(goal: &Value) {
     let fields = goal
         .as_object()
