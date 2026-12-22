@@ -129,9 +129,9 @@ impl<'a> V2ListPlan<'a> {
         if let Some((key, owner)) = self.scope.header_owner {
             query
                 .push(join)
-                .push("p.header ->> ")
+                .push("COALESCE(p.header ->> ")
                 .push_bind(key)
-                .push(" = ")
+                .push(", 'local') = ")
                 .push_bind(owner);
             join = " AND ";
         }

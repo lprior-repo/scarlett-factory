@@ -534,7 +534,7 @@ async fn builder_create_run(
         .map_err(|_| ())?;
         if exists && let Some(owner) = owner {
             let owned = sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 AND header ->> $3 = $4::text)",
+                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 AND COALESCE(header ->> $3, 'local') = $4::text)",
             )
             .bind(workflow_id)
             .bind(&run_id)

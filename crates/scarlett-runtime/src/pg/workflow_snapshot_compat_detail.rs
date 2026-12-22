@@ -155,7 +155,7 @@ async fn select_v2_run(
         FROM public.scarlett_workflow_runs
         WHERE workflow_name = $1 AND run_id = $2
           AND ($3::boolean OR "resourceId" IS NOT DISTINCT FROM $4::text)
-          AND ($6::boolean OR header ->> $7 = $8::text)
+          AND ($6::boolean OR COALESCE(header ->> $7, 'local') = $8::text)
         "#
     );
     let (unscoped, resource_id) =

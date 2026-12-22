@@ -434,7 +434,11 @@ async fn fail_template_import(
                 .try_get::<sqlx::types::Json<Value>, _>("header")
                 .map_err(|_| STORE_ERROR)?
                 .0;
-            if header.get(TEMPLATE_OWNER).and_then(Value::as_str) != Some(owner) {
+            let owned = match header.get(TEMPLATE_OWNER) {
+                None | Some(Value::Null) => owner == "local",
+                Some(value) => value.as_str() == Some(owner),
+            };
+            if !owned {
                 tx.commit().await.map_err(|_| STORE_ERROR)?;
                 return Err(MISSING);
             }
@@ -511,7 +515,7 @@ pub(super) async fn cancel_template_run(
             .await
             .map_err(|_| ())?;
         let owned = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 AND header ->> $3 = $4::text)",
+            "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 AND COALESCE(header ->> $3, 'local') = $4::text)",
         )
         .bind("agent-builder-template")
         .bind(id)
@@ -569,7 +573,7 @@ async fn handle_template(
                     tokio::time::sleep(backoff).await;
                     let status = sqlx::query_scalar::<_, String>(
                         "SELECT status FROM public.scarlett_workflow_runs
-                         WHERE workflow_name = 'agent-builder-template' AND run_id = $1 AND header ->> $2 = $3::text",
+                         WHERE workflow_name = 'agent-builder-template' AND run_id = $1 AND COALESCE(header ->> $2, 'local') = $3::text",
                     )
                     .bind(&id)
                     .bind(TEMPLATE_OWNER)
