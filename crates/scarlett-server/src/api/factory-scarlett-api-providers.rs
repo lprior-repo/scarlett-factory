@@ -74,6 +74,8 @@ mod authorize;
 mod composio;
 #[path = "factory-scarlett-api-providers-connection-status.rs"]
 mod connection_status;
+#[path = "factory-scarlett-api-provider-catalog-wire.rs"]
+mod catalog_wire;
 #[path = "factory-scarlett-api-providers-update-connection.rs"]
 mod update_connection;
 #[path = "factory-scarlett-api-provider-usage.rs"]
@@ -709,28 +711,36 @@ async fn provider_read(
                 .unwrap_or("");
             if tail.is_empty() {
                 let is_processor = key == "processorProviders";
-                let list = providers
-                    .values()
-                    .filter(|provider| {
-                        provider.get("enabled").and_then(Value::as_bool) != Some(false)
-                    })
-                    .map(|provider| {
-                        provider_projection(
-                            provider,
-                            if is_processor {
-                                &["availablePhases"]
-                            } else {
-                                &["displayName", "capabilities"]
-                            },
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                return native_json(StatusCode::OK, json!({"providers": list}), headers);
+                if is_processor {
+                    let list = providers
+                        .values()
+                        .filter(|provider| {
+                            provider.get("enabled").and_then(Value::as_bool) != Some(false)
+                        })
+                        .map(|provider| provider_projection(provider, &["availablePhases"]))
+                        .collect::<Vec<_>>();
+                    return native_json(StatusCode::OK, json!({"providers": list}), headers);
+                }
+                return match catalog_wire::providers(&registry) {
+                    Ok(body) => native_json(StatusCode::OK, body, headers),
+                    Err(()) => error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Invalid provider registry",
+                        headers,
+                    ),
+                };
             }
             let Some(rest) = tail.strip_prefix('/') else {
                 return error(StatusCode::NOT_FOUND, "Not found", headers);
             };
-            let (id, route) = rest.split_once('/').unwrap_or((rest, ""));
+            let (raw_id, route) = rest.split_once('/').unwrap_or((rest, ""));
+            let decoded_id;
+            let id = if key == "toolProviders" {
+                decoded_id = super::hono_decode_component(raw_id);
+                decoded_id.as_ref()
+            } else {
+                raw_id
+            };
             let Some(provider) = providers.get(id) else {
                 return error(StatusCode::NOT_FOUND, "Provider not found", headers);
             };
@@ -790,16 +800,36 @@ async fn provider_read(
             } else {
                 (route, "")
             };
-            if route == "tools" {
-                let value = provider.get("tools").cloned();
-                return match (value, tools_query.as_ref()) {
-                    (Some(value), Some(query)) => {
-                        native_json(StatusCode::OK, catalog_tools(value, query), headers)
-                    }
-                    (Some(value), None) => native_json(StatusCode::OK, value, headers),
-                    (None, _) => error(
+            if route == "tools" || route == "toolkits" {
+                let field = if route == "tools" { "tools" } else { "toolkits" };
+                let Some(value) = provider.get(field) else {
+                    return error(
                         StatusCode::NOT_FOUND,
                         "Provider resource not found",
+                        headers,
+                    );
+                };
+                let normalized = if route == "tools" {
+                    catalog_wire::tools(value)
+                } else {
+                    catalog_wire::toolkits(value)
+                };
+                return match normalized {
+                    Ok(value) => {
+                        let value = if route == "tools" {
+                            if let Some(query) = tools_query.as_ref() {
+                                catalog_tools(value, query)
+                            } else {
+                                value
+                            }
+                        } else {
+                            value
+                        };
+                        native_json(StatusCode::OK, value, headers)
+                    }
+                    Err(()) => error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Invalid provider registry",
                         headers,
                     ),
                 };
