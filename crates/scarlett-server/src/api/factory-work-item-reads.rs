@@ -940,7 +940,12 @@ mod tests {
             "revision": 1, "created_at": "2026-01-01T00:00:00Z",
             "updated_at": "2026-01-01T00:00:00Z"
         });
-        let history = serde_json::json!([{"stage": "review", "by": "local"}, {"stage": "done"}]);
+        let history = serde_json::json!([
+            {"by": "local"},
+            {"stage": "review", "by": "local"},
+            {"stage": "done"},
+            "legacy entry"
+        ]);
         let review = row("review".into(), history.clone());
 
         let redundant = super::joined_card_wire(&review, &work, &[], false).expect("redundant");
@@ -951,7 +956,12 @@ mod tests {
         );
         assert_eq!(
             redundant["stageHistory"],
-            serde_json::json!([{"stage": "pr-review", "by": "local"}, {"stage": "done"}])
+            serde_json::json!([
+                {"by": "local"},
+                {"stage": "pr-review", "by": "local"},
+                {"stage": "done"},
+                "legacy entry"
+            ])
         );
 
         let kept = super::joined_card_wire(&review, &work, &[], true).expect("kept");
