@@ -375,6 +375,23 @@ mod git_timeout_tests {
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn expired_child_is_killed_and_reaped() -> Result<(), std::io::Error> {
+        let dir = tempfile::tempdir()?;
+        let pid_file = dir.path().join("pid");
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "echo $$ > \"$0\"; exec sleep 60"])
+            .arg(&pid_file);
+        assert!(bounded_output(command, Duration::from_secs(2)).is_none());
+        let pid = std::fs::read_to_string(&pid_file)?;
+        // A child that was killed but not reaped would remain here as a zombie.
+        let entry = std::path::Path::new("/proc").join(pid.trim());
+        assert!(!pid.trim().is_empty() && !entry.exists(), "{entry:?} remains");
+        Ok(())
+    }
+
     #[test]
     fn command_within_the_deadline_returns_its_output() {
         let mut command = Command::new("sh");
@@ -628,7 +645,15 @@ pub(super) async fn handle(State(_original): State<Original>, mut request: Reque
                     &request,
                 );
             };
-            codebase(&root, &path)
+            // Git may take its whole timeout, so it must not hold an async worker.
+            tokio::task::spawn_blocking(move || codebase(&root, &path))
+                .await
+                .unwrap_or_else(|_| {
+                    Err((
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Codebase lookup failed".to_owned(),
+                    ))
+                })
         }
         "/web/workspace/changes" => {
             let Some(workspace) = workspace else {
