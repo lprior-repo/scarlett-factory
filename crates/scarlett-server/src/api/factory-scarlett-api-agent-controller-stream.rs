@@ -114,10 +114,16 @@ pub(super) fn publish_model_events<const N: usize>(events: &Events, raw: [Value;
     }
 }
 
-pub(super) fn clear_approval(events: &Events, tool_call_id: &str) {
-    if let Err(error) = events.publish_with(
+pub(super) fn clear_approval(events: &Events, thread_id: &str, tool_call_id: &str) {
+    let event = json!({
+        "type": "tool_approval_resolved",
+        "threadId": thread_id,
+        "toolCallId": tool_call_id,
+    });
+    let frames = EventFrames::shared(SseFrame::new(format!("data: {event}\n\n")));
+    if let Err(error) = events.publish(
         &Update::ApprovalCleared(tool_call_id.to_owned()),
-        |_| Vec::<EventFrames>::new(),
+        &frames,
         Instant::now(),
     ) {
         tracing::debug!(%error, "controller approval clear not delivered");
@@ -317,10 +323,10 @@ mod tests {
         let request = |id| json!({"type":"tool_approval_required","toolCallId":id});
         publish_model_events(&events, [request("a")]);
         assert_eq!(replay(&events), [request("a")]);
-        clear_approval(&events, "a");
+        clear_approval(&events, "thread", "a");
         assert!(replay(&events).is_empty());
         publish_model_events(&events, [request("b")]);
-        clear_approval(&events, "a");
+        clear_approval(&events, "thread", "a");
         publish_model_events(&events, [json!({"type":"tool_end","toolCallId":"a"})]);
         assert_eq!(replay(&events), [request("b")]);
         publish_model_events(&events, [json!({"type":"tool_end","toolCallId":"b"})]);

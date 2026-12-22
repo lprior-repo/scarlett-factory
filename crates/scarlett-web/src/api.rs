@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt::{self, Display};
 
 use gloo_net::http::{Request, Response};
@@ -266,6 +267,38 @@ pub(super) async fn board(id: &str, key: &str) -> Result<Board, ApiError> {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct CardSession {
+    pub session_id: String,
+    pub thread_id: String,
+}
+
+fn deserialize_card_sessions<'de, D>(deserializer: D) -> Result<BTreeMap<String, CardSession>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let sessions = serde_json::Value::deserialize(deserializer)?;
+    let Some(sessions) = sessions.as_object() else {
+        return Ok(BTreeMap::new());
+    };
+    Ok(sessions
+        .iter()
+        .filter_map(|(role, value)| {
+            serde_json::from_value(value.clone())
+                .ok()
+                .map(|session| (role.clone(), session))
+        })
+        .collect())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct CardSessionView<'a> {
+    pub role: &'a str,
+    pub session_id: &'a str,
+    pub thread_id: &'a str,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 pub(super) struct Card {
     pub id: String,
     #[serde(rename = "workItemId")]
@@ -275,6 +308,18 @@ pub(super) struct Card {
     pub description: Option<String>,
     pub stages: Vec<String>,
     pub revision: u64,
+    #[serde(default, deserialize_with = "deserialize_card_sessions")]
+    pub sessions: BTreeMap<String, CardSession>,
+}
+
+impl Card {
+    pub(super) fn session_views(&self) -> impl Iterator<Item = CardSessionView<'_>> + '_ {
+        self.sessions.iter().map(|(role, session)| CardSessionView {
+            role,
+            session_id: &session.session_id,
+            thread_id: &session.thread_id,
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -298,6 +343,49 @@ pub(super) struct BoardView {
     pub work_items: Vec<Card>,
 }
 
+#[cfg(test)]
+mod card_session_tests {
+    use super::*;
+
+    #[test]
+    fn card_sessions_decode_native_slots_and_skip_legacy_entries() {
+        let card: Card = serde_json::from_value(serde_json::json!({
+            "id": "board-card",
+            "title": "Card",
+            "stages": ["planning"],
+            "revision": 1,
+            "sessions": {
+                "work": {
+                    "sessionId": "session-1",
+                    "threadId": "thread-1",
+                    "branch": "feature/run-start",
+                    "startedBy": "local"
+                },
+                "review": {
+                    "sessionId": "session-2",
+                    "threadId": "thread-2"
+                },
+                "legacy": {"threadId": "thread-legacy"},
+                "null-slot": null,
+                "string-slot": "old"
+            }
+        }))
+        .expect("wire card with mixed slots");
+
+        let sessions: Vec<_> = card.session_views().collect();
+        assert_eq!(sessions.len(), 2);
+        assert!(sessions.iter().any(|session| {
+            session.role == "work"
+                && session.session_id == "session-1"
+                && session.thread_id == "thread-1"
+        }));
+        assert!(sessions.iter().any(|session| {
+            session.role == "review"
+                && session.session_id == "session-2"
+                && session.thread_id == "thread-2"
+        }));
+    }
+}
 pub(super) async fn board_view(
     id: &str,
     key: &str,

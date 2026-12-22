@@ -110,6 +110,14 @@ pub(crate) fn StartWork(
     rsx! {
         section { class: "work-item-start", "data-testid": "work-item-start",
             h3 { "Start work" }
+            for session in card.session_views().filter(|session| !session.session_id.is_empty() && !session.thread_id.is_empty()) {
+                crate::card_run_approval::CardRunApproval {
+                    key: "{session.role}/{session.session_id}/{session.thread_id}",
+                    project_id: project_id.clone(),
+                    session_id: session.session_id.to_owned(),
+                    thread_id: session.thread_id.to_owned(),
+                }
+            }
             if choices.is_empty() {
                 p { class: "muted", "No runnable roles or skills are configured for this work item." }
             } else {

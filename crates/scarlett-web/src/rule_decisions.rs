@@ -323,6 +323,15 @@ fn RuleDecisions(project_id: String, group: Group, fragment: String) -> Element 
                                 if let Some(item) = &decision.work_item_id { span { class: "decision-item", "Work item {item}" } }
                                 " "
                                 span { class: "badge", "{status_label(&decision.status)}" }
+                                if matches!(decision.decision_type.as_str(), "invokeSkill" | "sendMessage") {
+                                    if let (Some(item), Some(role)) = (&decision.work_item_id, &decision.role) {
+                                        crate::card_run_approval::RunViewApproval {
+                                            project_id: project_id.clone(),
+                                            work_item_id: item.clone(),
+                                            role: role.clone(),
+                                        }
+                                    }
+                                }
                                 if decision.status == "proposed" {
                                     button {
                                         id: "decision-{decision.id}-run",

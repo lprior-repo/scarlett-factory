@@ -8,7 +8,7 @@ pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
     let navigator = use_navigator();
     let mut card_refresh = use_signal(|| 0_u64);
     let mut header = use_signal(|| None::<Item>);
-    let navigator = use_navigator();
+    let crate::feed::ProjectFeed { revision, .. } = use_context();
     let heading = header
         .read()
         .as_ref()
@@ -16,11 +16,14 @@ pub(super) fn CardPage(project_id: String, work_item_id: String) -> Element {
     let project = project_id.clone();
     let item = work_item_id.clone();
     let refresh = card_refresh();
-    let work_item = use_resource(use_reactive!(|(project, item, refresh)| async move {
-        let _ = refresh;
-        let card = api::card_for_route(&project, &item).await?;
-        let board = api::board(&project, card.board.as_deref().unwrap_or("work")).await?;
-        Ok::<_, api::ApiError>((card, board))
+    let work_item = use_resource(use_reactive!(|(project, item, refresh)| {
+        revision();
+        async move {
+            let _ = refresh;
+            let card = api::card_for_route(&project, &item).await?;
+            let board = api::board(&project, card.board.as_deref().unwrap_or("work")).await?;
+            Ok::<_, api::ApiError>((card, board))
+        }
     }));
     let current_item = work_item.read();
 

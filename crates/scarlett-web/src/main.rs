@@ -8,6 +8,7 @@ mod board_run_queue;
 mod board_settings;
 mod card_metadata;
 mod card_page;
+mod card_run_approval;
 mod card_timeline;
 mod command_palette;
 mod create_board;

@@ -265,7 +265,7 @@ pub(super) async fn handle(
         if body["ok"].as_bool() == Some(true)
             && let Some(events) = registry.stream_for(&session_id).await
         {
-            super::stream::clear_approval(&events, &parsed.tool_call_id);
+            super::stream::clear_approval(&events, &thread, &parsed.tool_call_id);
         }
         (status, body, None)
     } else {
@@ -350,7 +350,7 @@ impl Registry {
         if let Some((call, _)) = &answered
             && let Some(events) = &session.stream
         {
-            super::stream::clear_approval(events, call);
+            super::stream::clear_approval(events, &session.thread, call);
         }
         Ok(answered)
     }
