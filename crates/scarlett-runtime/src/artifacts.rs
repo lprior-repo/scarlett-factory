@@ -549,11 +549,7 @@ impl ArtifactStore {
 
     fn pin_with_lock(&self, digest: &str, exclusive: bool, nonblocking: bool) -> io::Result<ArtifactPin> {
         validate_digest(digest)?;
-        let reader = if nonblocking {
-            self.try_lock_shard(digest, exclusive)?
-        } else {
-            self.lock_shard(digest, exclusive)?
-        };
+        let reader = self.lock_shard(digest, exclusive)?;
         let index_path = self.index_path(digest);
         let index = match read_artifact_index(&index_path) {
             Ok(index) => index,
