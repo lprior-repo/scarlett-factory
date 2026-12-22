@@ -128,7 +128,13 @@ fn duration_ms(ms: f64) -> String {
         return NOT_AVAILABLE.to_owned();
     }
     let hours = ms / 3_600_000.0;
-    if ms < 60_000.0 {
+    if ms == 0.0 {
+        "0 ms".to_owned()
+    } else if ms < 1.0 {
+        "<1 ms".to_owned()
+    } else if ms < 1000.0 {
+        format!("{:.0} ms", ms.floor())
+    } else if ms < 60_000.0 {
         format!("{:.1} s", ms / 1000.0)
     } else if hours < 1.0 {
         format!("{:.0} min", ms / 60_000.0)
@@ -399,4 +405,23 @@ fn coverage(by_agent: u64, passes: u64) -> String {
         return NOT_AVAILABLE.to_owned();
     }
     format!("{:.0}%", by_agent as f64 / passes as f64 * 100.0)
+}
+
+#[cfg(test)]
+mod duration_tests {
+    use super::*;
+
+    #[test]
+    fn distinguishes_zero_short_and_missing_measurements() {
+        assert_eq!(optional_duration(None), NOT_AVAILABLE);
+        assert_eq!(duration_ms(f64::NAN), NOT_AVAILABLE);
+        assert_eq!(duration_ms(-1.0), NOT_AVAILABLE);
+        assert_eq!(duration_ms(0.0), "0 ms");
+        assert_eq!(duration_ms(0.25), "<1 ms");
+        assert_eq!(duration_ms(1.0), "1 ms");
+        assert_eq!(duration_ms(12.0), "12 ms");
+        assert_eq!(duration_ms(999.9), "999 ms");
+        assert_eq!(duration_ms(1000.0), "1.0 s");
+        assert_eq!(duration_ms(60_000.0), "1 min");
+    }
 }
