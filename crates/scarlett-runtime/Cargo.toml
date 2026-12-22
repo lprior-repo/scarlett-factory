@@ -64,6 +64,7 @@ futures-executor = "0.3"
 proptest = "1"
 scarlett-types = { path = "../../rust/outcome/types" }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+saphyr = "=0.0.6"
 sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["chrono", "json", "macros", "migrate", "postgres", "runtime-tokio"] }
 strum = "0.28"
