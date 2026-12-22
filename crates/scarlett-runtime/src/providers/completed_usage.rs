@@ -14,8 +14,24 @@ pub struct CompletedUsage {
     pub model: Option<String>,
     pub started_at: SystemTime,
     pub ended_at: SystemTime,
+    /// An exact USD charge stated by the provider. No supported provider API
+    /// states one: OpenAI and Anthropic report only tokens, and a `cost` from
+    /// an arbitrary compatible gateway has no known currency or basis.
     pub provider_reported_cost: Option<String>,
+    pub billable: BillableTokens,
     pub usage: Usage,
+}
+
+/// Provider-reported token counts split into separately priced, disjoint
+/// classes. A counter the provider did not report stays `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BillableTokens {
+    /// Input neither read from nor written to a cache. Input whose cache
+    /// share was not reported is counted here.
+    pub uncached_input: Option<u64>,
+    pub cached_input_read: Option<u64>,
+    pub cache_write: Option<u64>,
+    pub output: Option<u64>,
 }
 
 /// Provider-reported usage observed before a stream ended. Missing counters
@@ -109,6 +125,7 @@ impl ObservedInvocation {
             started_at: self.started_at,
             ended_at,
             provider_reported_cost: None,
+            billable: billable_tokens(response),
             usage: reported_usage(response),
         };
         if let Some(observer) = self.observer {
@@ -182,6 +199,61 @@ mod tests {
             serde_json::json!({"usage":{"input_tokens":11,"output_tokens":3}}),
         );
         assert_eq!(reported_usage(&response).input_tokens, Some(11));
+        assert_eq!(billable_tokens(&response).uncached_input, None);
+    }
+
+    fn billable(api: &'static str, usage: Usage, raw: Value) -> BillableTokens {
+        let origin = rig_core::completion::message::Origin::new(api, "provider", "model");
+        billable_tokens(&CompletionResponse::new(Vec::new(), usage, origin, raw))
+    }
+
+    #[test]
+    fn billable_tokens_never_count_cached_input_twice() {
+        let mut usage = Usage::new();
+        usage.input_tokens = Some(23);
+        usage.output_tokens = Some(3);
+        usage.cached_input_tokens = Some(5);
+        usage.cache_creation_input_tokens = Some(7);
+        let split = BillableTokens {
+            uncached_input: Some(11),
+            cached_input_read: Some(5),
+            cache_write: Some(7),
+            output: Some(3),
+        };
+        // Anthropic reports 11 uncached tokens beside the 12 cached ones.
+        let raw = serde_json::json!({"usage":{"input_tokens":11,"output_tokens":3}});
+        assert_eq!(billable("anthropic.messages", usage, raw), split);
+        // OpenAI reports 23 input tokens with the 12 cached ones inside.
+        let raw = serde_json::json!({"usage":{"input_tokens":23,"output_tokens":3}});
+        assert_eq!(billable("openai.responses", usage, raw), split);
+        let raw = serde_json::json!({"usage":{"prompt_tokens":23,"completion_tokens":3,
+            "prompt_tokens_details":{"cached_tokens":5,"cache_write_tokens":7}}});
+        assert_eq!(billable("openai.chat", usage, raw), split);
+        assert_eq!(
+            billable("other.api", usage, Value::Null),
+            BillableTokens::default()
+        );
+    }
+
+    #[test]
+    fn unreported_or_inconsistent_billable_counters_stay_unknown() {
+        let mut usage = Usage::new();
+        usage.input_tokens = Some(10);
+        usage.output_tokens = Some(2);
+        usage.cached_input_tokens = Some(0);
+        for details in [serde_json::json!({}), serde_json::json!({"cached_tokens":null})] {
+            let raw = serde_json::json!({"usage":{"prompt_tokens":10,"total_tokens":12,
+                "prompt_tokens_details":details}});
+            let tokens = billable("openai.chat", usage, raw);
+            assert_eq!(tokens.cached_input_read, None);
+            assert_eq!(tokens.uncached_input, Some(10));
+            assert_eq!(tokens.output, None, "an output derived from the total is not reported");
+        }
+        usage.cached_input_tokens = Some(11);
+        assert_eq!(
+            billable("openai.responses", usage, Value::Null).uncached_input,
+            None
+        );
     }
 }
 
@@ -209,6 +281,40 @@ fn reported_usage(response: &CompletionResponse) -> Usage {
             .and_then(|(input, output)| input.checked_add(output));
     }
     usage
+}
+
+/// OpenAI counts cached tokens inside its input count and Anthropic counts them
+/// beside it. The decoder's `input_tokens` includes them for both, so the
+/// uncached share is what remains after the reported cache counts.
+/// [`reported_input`] is not used: its fallback for a missing Anthropic count
+/// can be an uncached count or a cache-only sum.
+fn billable_tokens(response: &CompletionResponse) -> BillableTokens {
+    let usage = &response.usage;
+    let cached_input_read = match response.origin.api.as_str() {
+        // The decoder fills an absent Chat cache count with zero.
+        "openai.chat" => chat_usage(&response.raw).and_then(|usage| {
+            [
+                "/prompt_tokens_details/cached_tokens",
+                "/num_cached_tokens",
+                "/prompt_cache_hit_tokens",
+            ]
+            .iter()
+            .find_map(|counter| usage.pointer(counter)?.as_u64())
+        }),
+        "openai.responses" | "anthropic.messages" => usage.cached_input_tokens,
+        _ => return BillableTokens::default(),
+    };
+    let cache_write = usage.cache_creation_input_tokens;
+    BillableTokens {
+        uncached_input: usage.input_tokens.and_then(|input| {
+            input
+                .checked_sub(cached_input_read.unwrap_or(0))?
+                .checked_sub(cache_write.unwrap_or(0))
+        }),
+        cached_input_read,
+        cache_write,
+        output: reported_output(response),
+    }
 }
 
 fn interrupted_usage(response: &CompletionResponse) -> Usage {
@@ -265,21 +371,23 @@ fn reported_input(response: &CompletionResponse) -> Option<u64> {
         .checked_add(response.usage.cache_creation_input_tokens.unwrap_or(0))
 }
 
-fn reported_output(response: &CompletionResponse) -> Option<u64> {
-    if response.origin.api.as_str() != "openai.chat" {
-        return response.usage.output_tokens;
-    }
-    let raw = &response.raw;
+fn chat_usage(raw: &Value) -> Option<&Value> {
     let top_usage = raw.get("usage").filter(|usage| !usage.is_null());
-    let reported = top_usage.or_else(|| {
+    top_usage.or_else(|| {
         let first = raw.pointer("/choices/0")?;
         if first.get("index").and_then(Value::as_u64).unwrap_or(0) == 0 {
             first.get("usage")
         } else {
             None
         }
-    })?;
-    let count = reported.get("completion_tokens")?.as_u64()?;
+    })
+}
+
+fn reported_output(response: &CompletionResponse) -> Option<u64> {
+    if response.origin.api.as_str() != "openai.chat" {
+        return response.usage.output_tokens;
+    }
+    let count = chat_usage(&response.raw)?.get("completion_tokens")?.as_u64()?;
     response
         .usage
         .output_tokens

@@ -13,6 +13,7 @@ mod factory_schema;
 mod factory_dispatch_leases;
 mod factory_dispatch_loop;
 mod factory_run_bindings;
+mod funded_controller_spend;
 mod scarlett_memory_append_turn;
 mod memory_settings;
 mod notification_receipt;

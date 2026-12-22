@@ -6,10 +6,16 @@ use std::path::Path;
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::providers::BillableTokens;
+
 const CONFIG_ENV: &str = "SCARLETT_FUNDING_POLICY";
 const CONFIG_LIMIT: u64 = 1_048_576;
 const MAX_ENTRIES: usize = 4096;
 const MAX_SCOPE_BYTES: usize = 256;
+/// 10,000 USD per million tokens; a larger price is a unit mistake.
+const MAX_MICROUSD_PER_MILLION: u64 = 10_000_000_000;
+const MAX_REPORTED_MODELS: usize = 64;
+const TOKENS_PER_PRICE: u128 = 1_000_000;
 const MAX_RETRY_DELAY_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +38,7 @@ pub struct FundingAuthorization {
     limit_microusd: u64,
     per_call_max_microusd: u64,
     retry_policy: RetryPolicy,
+    pricing: Option<ModelPricing>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +46,28 @@ pub struct RetryPolicy {
     generation_cap: u32,
     reservation_microusd: u64,
     retry_delay_ms: u64,
+}
+
+/// Operator-configured prices in micro-USD per million tokens.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelPricing {
+    input_microusd_per_million: u64,
+    output_microusd_per_million: u64,
+    cached_input_read_microusd_per_million: u64,
+    cache_write_microusd_per_million: u64,
+    /// Model names, besides the entry's own, that the provider may report for
+    /// a call these prices cover, such as the dated snapshot behind an alias.
+    #[serde(default)]
+    reported_models: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+pub enum ChargeError {
+    #[error("the provider's {0} token count was not reported but has a price")]
+    MissingCounter(&'static str),
+    #[error("the computed charge exceeds the supported range")]
+    Overflow,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +85,7 @@ struct FundingEntry {
     limit_microusd: u64,
     per_call_max_microusd: u64,
     retry_policy: RetryPolicy,
+    pricing: Option<ModelPricing>,
 }
 
 #[derive(Debug, Error)]
@@ -78,6 +108,8 @@ pub enum FundingPolicyError {
     InvalidIdentity,
     #[error("funding policy entry has an invalid or unbounded amount")]
     InvalidAmount,
+    #[error("funding policy pricing has an out-of-range price or invalid reported model")]
+    InvalidPricing,
     #[error("funding policy retry fields are invalid")]
     InvalidRetryPolicy,
     #[error("funding policy contains a duplicate work-item/provider-scope pair")]
@@ -114,6 +146,7 @@ struct RawEntry {
     limit_microusd: u64,
     per_call_max_microusd: u64,
     retry_policy: RawRetryPolicy,
+    pricing: Option<ModelPricing>,
 }
 
 #[derive(Deserialize)]
@@ -269,6 +302,7 @@ impl FundingPolicy {
             limit_microusd: entry.limit_microusd,
             per_call_max_microusd: entry.per_call_max_microusd,
             retry_policy: entry.retry_policy.clone(),
+            pricing: entry.pricing.clone(),
         }
     }
 
@@ -326,6 +360,9 @@ impl FundingPolicy {
             {
                 return Err(FundingPolicyError::InvalidRetryPolicy);
             }
+            if raw_entry.pricing.as_ref().is_some_and(|pricing| !pricing.is_valid()) {
+                return Err(FundingPolicyError::InvalidPricing);
+            }
             if entries.iter().any(|entry: &FundingEntry| {
                 entry.logical_turn_id == raw_entry.logical_turn_id
                     && entry.provider_funding_scope == raw_entry.provider_funding_scope
@@ -371,6 +408,7 @@ impl FundingPolicy {
                     reservation_microusd: raw_entry.retry_policy.reservation_microusd,
                     retry_delay_ms: raw_entry.retry_policy.retry_delay_ms,
                 },
+                pricing: raw_entry.pricing,
             });
         }
         Ok(Self { entries })
@@ -433,6 +471,57 @@ impl FundingAuthorization {
     pub const fn retry_policy(&self) -> &RetryPolicy {
         &self.retry_policy
     }
+
+    pub const fn pricing(&self) -> Option<&ModelPricing> {
+        self.pricing.as_ref()
+    }
+}
+
+impl ModelPricing {
+    fn is_valid(&self) -> bool {
+        [
+            self.input_microusd_per_million,
+            self.output_microusd_per_million,
+            self.cached_input_read_microusd_per_million,
+            self.cache_write_microusd_per_million,
+        ]
+        .iter()
+        .all(|price| *price <= MAX_MICROUSD_PER_MILLION)
+            && self.reported_models.len() <= MAX_REPORTED_MODELS
+            && self.reported_models.iter().all(|model| {
+                !model.trim().is_empty() && model.len() <= MAX_SCOPE_BYTES && !model.contains('\0')
+            })
+    }
+
+    pub fn covers_reported_model(&self, model: &str) -> bool {
+        self.reported_models.iter().any(|covered| covered == model)
+    }
+
+    /// The call's charge in micro-USD, rounded up once on the exact total. A
+    /// counter is required only when its class has a non-zero price.
+    pub fn charge_microusd(&self, tokens: &BillableTokens) -> Result<i64, ChargeError> {
+        let mut total = 0_u128;
+        for (name, count, price) in [
+            ("uncached input", tokens.uncached_input, self.input_microusd_per_million),
+            ("output", tokens.output, self.output_microusd_per_million),
+            (
+                "cached input",
+                tokens.cached_input_read,
+                self.cached_input_read_microusd_per_million,
+            ),
+            ("cache write", tokens.cache_write, self.cache_write_microusd_per_million),
+        ] {
+            if price == 0 {
+                continue;
+            }
+            let count = count.ok_or(ChargeError::MissingCounter(name))?;
+            total = u128::from(count)
+                .checked_mul(u128::from(price))
+                .and_then(|charge| total.checked_add(charge))
+                .ok_or(ChargeError::Overflow)?;
+        }
+        i64::try_from(total.div_ceil(TOKENS_PER_PRICE)).map_err(|_| ChargeError::Overflow)
+    }
 }
 
 impl RetryPolicy {
@@ -454,6 +543,105 @@ mod tests {
     use super::*;
 
     const VALID: &str = r#"{"entries":[{"logicalTurnId":"factory-kickoff:item-1","providerFundingScope":"billing-main","provider":"ai-deals","model":"auto","credentialScope":"system","owner":"factory-owner","endpoint":"https://provider.example/v1","orgId":"org-1","projectId":"project-1","workItemId":"item-1","limitMicrousd":5000000,"perCallMaxMicrousd":1000000,"retryPolicy":{"generationCap":3,"reservationMicrousd":2000000,"retryDelayMs":1500}}]}"#;
+
+    const PRICING: &str = r#""pricing":{"inputMicrousdPerMillion":3000000,"outputMicrousdPerMillion":15000000,"cachedInputReadMicrousdPerMillion":300000,"cacheWriteMicrousdPerMillion":3750000}"#;
+
+    fn priced(pricing: &str) -> Result<FundingPolicy, FundingPolicyError> {
+        let policy = VALID.replace("\"retryPolicy\"", &format!("{pricing},\"retryPolicy\""));
+        FundingPolicy::from_json(policy.as_bytes())
+    }
+
+    fn pricing(input: u64, output: u64, cached_read: u64, cache_write: u64) -> ModelPricing {
+        ModelPricing {
+            input_microusd_per_million: input,
+            output_microusd_per_million: output,
+            cached_input_read_microusd_per_million: cached_read,
+            cache_write_microusd_per_million: cache_write,
+            reported_models: Vec::new(),
+        }
+    }
+
+    fn tokens(input: u64, output: u64, cached_read: u64, cache_write: u64) -> BillableTokens {
+        BillableTokens {
+            uncached_input: Some(input),
+            output: Some(output),
+            cached_input_read: Some(cached_read),
+            cache_write: Some(cache_write),
+        }
+    }
+
+    #[test]
+    fn pricing_is_optional_strict_and_bounded() {
+        let unpriced = FundingPolicy::from_json(VALID.as_bytes()).expect("policy without pricing");
+        let auth = unpriced.authorize("factory-kickoff:item-1", "billing-main").expect("entry");
+        assert_eq!(auth.pricing(), None);
+
+        let policy = priced(PRICING).expect("priced policy");
+        let auth = policy.authorize("factory-kickoff:item-1", "billing-main").expect("entry");
+        assert_eq!(auth.pricing(), Some(&pricing(3_000_000, 15_000_000, 300_000, 3_750_000)));
+
+        assert!(priced(&PRICING.replace("3000000,", "0,")).is_ok(), "explicit zero is a price");
+        for malformed in [
+            PRICING.replace("3000000,", "3.5,"),
+            PRICING.replace("3000000,", "-1,"),
+            PRICING.replace("\"inputMicrousdPerMillion\":3000000,", ""),
+            PRICING.replace("}", ",\"reasoningMicrousdPerMillion\":1}"),
+        ] {
+            assert!(matches!(priced(&malformed), Err(FundingPolicyError::Json(_))), "{malformed}");
+        }
+        assert!(priced(&PRICING.replace("3000000,", "10000000000,")).is_ok());
+        for invalid in [
+            PRICING.replace("3000000,", "10000000001,"),
+            PRICING.replace("}", ",\"reportedModels\":[\"\"]}"),
+        ] {
+            assert!(matches!(priced(&invalid), Err(FundingPolicyError::InvalidPricing)), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn charge_sums_every_class_and_rounds_the_total_up_once() {
+        let prices = pricing(3_000_000, 15_000_000, 300_000, 3_750_000);
+        // 1000*3 + 200*15 + 5000*0.3 + 400*3.75 = 9000 micro-USD exactly.
+        assert_eq!(prices.charge_microusd(&tokens(1000, 200, 5000, 400)), Ok(9000));
+        // 0.3 + 0.3 = 0.6, one micro-USD rather than two.
+        assert_eq!(pricing(300_000, 300_000, 0, 0).charge_microusd(&tokens(1, 1, 0, 0)), Ok(1));
+        assert_eq!(pricing(1, 0, 0, 0).charge_microusd(&tokens(1_000_000, 0, 0, 0)), Ok(1));
+        assert_eq!(pricing(1, 0, 0, 0).charge_microusd(&tokens(1_000_001, 0, 0, 0)), Ok(2));
+        assert_eq!(prices.charge_microusd(&tokens(0, 0, 0, 0)), Ok(0));
+    }
+
+    #[test]
+    fn charge_fails_on_overflow_instead_of_wrapping() {
+        let highest = pricing(MAX_MICROUSD_PER_MILLION, 0, 0, 0);
+        assert_eq!(
+            highest.charge_microusd(&tokens(u64::MAX, 0, 0, 0)),
+            Err(ChargeError::Overflow)
+        );
+        assert_eq!(
+            pricing(1_000_000, 0, 0, 0).charge_microusd(&tokens(i64::MAX as u64, 0, 0, 0)),
+            Ok(i64::MAX)
+        );
+        assert_eq!(
+            pricing(1_000_000, 1, 0, 0).charge_microusd(&tokens(i64::MAX as u64, 1, 0, 0)),
+            Err(ChargeError::Overflow)
+        );
+    }
+
+    #[test]
+    fn a_missing_counter_is_unknown_only_when_it_has_a_price() {
+        let prices = pricing(1, 1, 1, 1);
+        let complete = tokens(1, 1, 1, 1);
+        for (missing, name) in [
+            (BillableTokens { uncached_input: None, ..complete }, "uncached input"),
+            (BillableTokens { output: None, ..complete }, "output"),
+            (BillableTokens { cached_input_read: None, ..complete }, "cached input"),
+            (BillableTokens { cache_write: None, ..complete }, "cache write"),
+        ] {
+            assert_eq!(prices.charge_microusd(&missing), Err(ChargeError::MissingCounter(name)));
+        }
+        let free = pricing(0, 0, 0, 0);
+        assert_eq!(free.charge_microusd(&BillableTokens::default()), Ok(0));
+    }
 
     #[test]
     fn exact_scope_authorizes_configured_amounts_and_identity() {

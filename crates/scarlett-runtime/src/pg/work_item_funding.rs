@@ -3,6 +3,14 @@ use thiserror::Error;
 use uuid::Uuid;
 
 const MIGRATION: &str = include_str!("../../../../migrations/factory-work-item-funding.sql");
+const MAX_OPERATOR_TEXT_BYTES: usize = 1024;
+/// Whether ticket `t` was reserved under a lease that is still running. The
+/// statement's start time precedes its snapshot, so a lease renewed in time is
+/// never read as expired.
+const LEASE_IS_LIVE: &str = "EXISTS (SELECT 1 FROM factory_pending_starts p \
+     WHERE p.id = t.pending_start_id AND p.status = 'leased' \
+     AND p.lease_owner = t.lease_owner AND p.claim_generation = t.claim_generation \
+     AND p.lease_expires_at > statement_timestamp())";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttemptIdentity {
@@ -57,6 +65,29 @@ pub struct Settlement {
     pub refunded_microusd: i64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct UnsettledTicket {
+    pub ticket_id: String,
+    pub org_id: String,
+    pub factory_project_id: String,
+    pub work_item_id: String,
+    pub call_number: i64,
+    pub provider: String,
+    pub model: String,
+    pub reserved_microusd: i64,
+    pub status: String,
+    pub unknown_reason: Option<String>,
+    pub lease_live: bool,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reconciliation {
+    pub settlement: Settlement,
+    /// The ticket already had this exact charge, so nothing was written.
+    pub already_settled: bool,
+}
+
 #[derive(Debug, Error)]
 pub enum FundingError {
     #[error("Funding amount must be positive and within the supported range")]
@@ -86,6 +117,17 @@ pub enum FundingError {
     CallAlreadyReserved { ticket_id: String },
     #[error("Call ticket is already settled with a different actual charge")]
     SettlementConflict,
+    #[error("No call ticket has this id")]
+    MissingTicket,
+    #[error("Charge of {actual_microusd} micro-USD exceeds the {reserved_microusd} reserved for this ticket")]
+    ChargeAboveReservation {
+        actual_microusd: i64,
+        reserved_microusd: i64,
+    },
+    #[error("The ticket's call may still be running under a live lease")]
+    CallInProgress,
+    #[error("Operator actor and reason must be non-empty, control-free and at most 1024 bytes")]
+    InvalidOperatorText,
     #[error("Attempt has unresolved held or unknown provider calls")]
     UnresolvedCalls,
     #[error(transparent)]
@@ -746,8 +788,25 @@ async fn settle_call_in_inner(
 }
 
 pub async fn mark_unknown(pool: &PgPool, ticket_id: &str) -> Result<CallTicket, FundingError> {
+    mark_unknown_with(pool, ticket_id, None).await
+}
+
+/// Like [`mark_unknown`], recording why the charge cannot be settled.
+pub async fn mark_unknown_because(
+    pool: &PgPool,
+    ticket_id: &str,
+    reason: &str,
+) -> Result<CallTicket, FundingError> {
+    mark_unknown_with(pool, ticket_id, Some(reason)).await
+}
+
+async fn mark_unknown_with(
+    pool: &PgPool,
+    ticket_id: &str,
+    reason: Option<&str>,
+) -> Result<CallTicket, FundingError> {
     let mut tx = pool.begin().await?;
-    let ticket = mark_unknown_in(&mut tx, ticket_id).await?;
+    let ticket = mark_unknown_in(&mut tx, ticket_id, reason).await?;
     tx.commit().await?;
     Ok(ticket)
 }
@@ -755,6 +814,7 @@ pub async fn mark_unknown(pool: &PgPool, ticket_id: &str) -> Result<CallTicket, 
 pub async fn mark_unknown_in(
     tx: &mut Transaction<'_, Postgres>,
     ticket_id: &str,
+    reason: Option<&str>,
 ) -> Result<CallTicket, FundingError> {
     let ticket = read_ticket(tx, ticket_id, true)
         .await?
@@ -764,14 +824,136 @@ pub async fn mark_unknown_in(
     }
     sqlx::query(
         "UPDATE factory_work_item_funding_tickets SET status = 'unknown', \
-         updated_at = clock_timestamp() WHERE ticket_id = $1::uuid AND status = 'held'",
+         unknown_reason = COALESCE($2, unknown_reason), \
+         updated_at = clock_timestamp() WHERE ticket_id = $1::uuid AND status IN ('held', 'unknown')",
     )
     .bind(ticket_id)
+    .bind(reason)
     .execute(&mut **tx)
     .await?;
     read_ticket(tx, ticket_id, false)
         .await?
         .ok_or(FundingError::TicketConflict)
+}
+
+/// Marks up to `limit` tickets still `held` by a dead lease as `unknown`. The
+/// reservation stays held: only the call's own late result or an operator can
+/// settle it.
+pub async fn hold_dead_lease_tickets(pool: &PgPool, limit: u16) -> Result<u64, FundingError> {
+    // The locking CTE runs once. As an `IN` subquery it can be rescanned per
+    // row, which skips past locked rows and ignores the limit.
+    let marked = sqlx::query(&format!(
+        "WITH dead AS ( \
+             SELECT t.ticket_id FROM factory_work_item_funding_tickets t \
+             WHERE t.status = 'held' AND NOT {LEASE_IS_LIVE} \
+             ORDER BY t.created_at LIMIT $1 FOR UPDATE OF t SKIP LOCKED) \
+         UPDATE factory_work_item_funding_tickets held SET status = 'unknown', \
+         unknown_reason = 'the lease ended before the call was settled', \
+         updated_at = clock_timestamp() \
+         FROM dead WHERE held.ticket_id = dead.ticket_id AND held.status = 'held'"
+    ))
+    .bind(i64::from(limit))
+    .execute(pool)
+    .await?;
+    Ok(marked.rows_affected())
+}
+
+/// The oldest `limit` tickets whose charge is not settled.
+pub async fn unsettled_tickets(
+    pool: &PgPool,
+    limit: u16,
+) -> Result<Vec<UnsettledTicket>, FundingError> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT t.ticket_id::text, t.org_id, t.factory_project_id, t.work_item_id, t.call_number, \
+         t.provider, t.model, t.reserved_microusd, t.status, t.unknown_reason, \
+         {LEASE_IS_LIVE} AS lease_live, t.created_at \
+         FROM factory_work_item_funding_tickets t WHERE t.status IN ('held', 'unknown') \
+         ORDER BY t.created_at, t.ticket_id LIMIT $1"
+    ))
+    .bind(i64::from(limit))
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Settles one ticket at an amount an operator established outside this
+/// system, and appends who did it and why.
+pub async fn reconcile_ticket(
+    pool: &PgPool,
+    ticket_id: &str,
+    actual_microusd: i64,
+    actor: &str,
+    reason: &str,
+) -> Result<Reconciliation, FundingError> {
+    if actual_microusd < 0 {
+        return Err(FundingError::InvalidAmount);
+    }
+    if [actor, reason].iter().any(|text| {
+        text.trim().is_empty()
+            || text.len() > MAX_OPERATOR_TEXT_BYTES
+            || text.chars().any(char::is_control)
+    }) {
+        return Err(FundingError::InvalidOperatorText);
+    }
+    if Uuid::parse_str(ticket_id).is_err() {
+        return Err(FundingError::MissingTicket);
+    }
+    let mut tx = pool.begin().await?;
+    let observed = read_ticket(&mut tx, ticket_id, false)
+        .await?
+        .ok_or(FundingError::MissingTicket)?;
+    // Same lock order as `settle_call_in`: reservation, then ticket.
+    read_reservation(&mut tx, &observed.identity, true)
+        .await?
+        .ok_or(FundingError::MissingReservation)?;
+    let ticket = read_ticket(&mut tx, ticket_id, true)
+        .await?
+        .ok_or(FundingError::MissingTicket)?;
+    if let Some(stored) = ticket.actual_microusd {
+        if stored != actual_microusd {
+            return Err(FundingError::SettlementConflict);
+        }
+        return Ok(Reconciliation {
+            settlement: Settlement {
+                actual_microusd,
+                refunded_microusd: ticket.reserved_microusd - actual_microusd,
+            },
+            already_settled: true,
+        });
+    }
+    if actual_microusd > ticket.reserved_microusd {
+        return Err(FundingError::ChargeAboveReservation {
+            actual_microusd,
+            reserved_microusd: ticket.reserved_microusd,
+        });
+    }
+    let lease_live: bool = sqlx::query_scalar(&format!(
+        "SELECT {LEASE_IS_LIVE} FROM factory_work_item_funding_tickets t WHERE t.ticket_id = $1::uuid"
+    ))
+    .bind(ticket_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if ticket.status == CallStatus::Held && lease_live {
+        return Err(FundingError::CallInProgress);
+    }
+    let settlement = settle_call_in(&mut tx, ticket_id, actual_microusd).await?;
+    sqlx::query(
+        "INSERT INTO factory_work_item_funding_reconciliations \
+         (ticket_id, reserved_microusd, actual_microusd, previous_status, actor, reason) \
+         VALUES ($1::uuid, $2, $3, $4, $5, $6)",
+    )
+    .bind(ticket_id)
+    .bind(ticket.reserved_microusd)
+    .bind(actual_microusd)
+    .bind(if ticket.status == CallStatus::Held { "held" } else { "unknown" })
+    .bind(actor)
+    .bind(reason)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Reconciliation {
+        settlement,
+        already_settled: false,
+    })
 }
 
 pub async fn release_retry(

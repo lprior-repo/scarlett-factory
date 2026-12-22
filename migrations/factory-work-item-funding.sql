@@ -93,3 +93,30 @@ WHERE r.pending_start_id = calls.pending_start_id
   AND r.attempt_ordinal = calls.attempt_ordinal
   AND r.next_call_number < calls.next_call_number;
 
+ALTER TABLE factory_work_item_funding_tickets
+    ADD COLUMN IF NOT EXISTS unknown_reason text;
+
+CREATE TABLE IF NOT EXISTS factory_work_item_funding_reconciliations (
+    ticket_id uuid PRIMARY KEY REFERENCES factory_work_item_funding_tickets (ticket_id),
+    reserved_microusd bigint NOT NULL,
+    actual_microusd bigint NOT NULL,
+    previous_status text NOT NULL,
+    actor text NOT NULL,
+    reason text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    CONSTRAINT factory_work_item_funding_reconciliation_amounts_check CHECK (
+        actual_microusd BETWEEN 0 AND reserved_microusd
+    ),
+    CONSTRAINT factory_work_item_funding_reconciliation_text_check CHECK (actor <> '' AND reason <> '')
+);
+
+CREATE OR REPLACE FUNCTION factory_work_item_funding_reconciliations_append_only() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'factory_work_item_funding_reconciliations is append-only';
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER factory_work_item_funding_reconciliations_append_only
+    BEFORE UPDATE OR DELETE OR TRUNCATE ON factory_work_item_funding_reconciliations
+    FOR EACH STATEMENT EXECUTE FUNCTION factory_work_item_funding_reconciliations_append_only();

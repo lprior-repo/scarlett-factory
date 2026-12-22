@@ -789,6 +789,7 @@ fn observed_provider_usage_sums_once_and_preserves_prior_session_usage() {
         provider: Some(Arc::from("auto")),
         model: Some("reported-model".to_owned()),
         provider_reported_cost: None,
+        billable: Default::default(),
         started_at: SystemTime::UNIX_EPOCH,
         ended_at: SystemTime::UNIX_EPOCH,
         usage: Usage::new()
@@ -852,6 +853,7 @@ async fn observed_controller_usage_persists_and_reloads_without_fabrication()
         provider: Some(Arc::from("auto")),
         model: Some("reported-model".to_owned()),
         provider_reported_cost: None,
+        billable: Default::default(),
         started_at: SystemTime::UNIX_EPOCH,
         ended_at: SystemTime::UNIX_EPOCH,
         usage: Usage::new()
@@ -909,6 +911,7 @@ fn unreported_provider_usage_is_not_fabricated_or_counted_twice() {
         provider: Some(Arc::from("auto")),
         model: Some("reported-model".to_owned()),
         provider_reported_cost: None,
+        billable: Default::default(),
         started_at: SystemTime::UNIX_EPOCH,
         ended_at: SystemTime::UNIX_EPOCH,
         usage: Usage::new().input_tokens(11).output_tokens(3),
@@ -929,6 +932,7 @@ fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
         ended_at: SystemTime::UNIX_EPOCH,
         usage: Usage::new().input_tokens(0),
         provider_reported_cost: None,
+        billable: Default::default(),
     };
     meter.record_completion(first.clone());
     meter.add(&json!({"total_tokens": null, "cost_usd": null}));

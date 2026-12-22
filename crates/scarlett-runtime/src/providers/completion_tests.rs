@@ -184,6 +184,15 @@ fn anthropic_replay_hands_off_directional_and_detail_counts_once() {
     assert_eq!(sample.usage.reasoning_tokens, Some(2));
     assert_eq!(sample.usage.cost, None);
     assert_eq!(
+        sample.billable,
+        BillableTokens {
+            uncached_input: Some(11),
+            cached_input_read: Some(5),
+            cache_write: Some(7),
+            output: Some(3),
+        }
+    );
+    assert_eq!(
         legacy,
         json!({
             "object": "chat.completion.chunk",
@@ -241,6 +250,7 @@ fn anthropic_replay_keeps_terminal_input_zero_when_no_input_was_in_message_start
     replay.text_only();
     let (sample, legacy) = replay.finish();
     assert_eq!(sample.usage.input_tokens, Some(12));
+    assert_eq!(sample.billable.uncached_input, None, "a gateway's filler zero is not a count");
     assert_eq!(sample.usage.output_tokens, Some(3));
     assert_eq!(sample.usage.cost, None);
     assert_eq!(

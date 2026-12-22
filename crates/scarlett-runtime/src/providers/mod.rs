@@ -381,7 +381,7 @@ use rig_core::completion::message::{
 use rig_core::streaming::{CompletionStream, Item, StreamEvent};
 
 mod completed_usage;
-pub use completed_usage::{CompletedUsage, PartialUsage};
+pub use completed_usage::{BillableTokens, CompletedUsage, PartialUsage};
 use completed_usage::{CompletionObserver, InterruptedCompletionObserver, ObservedInvocation};
 pub mod provider_usage;
 pub mod funded_controller;
