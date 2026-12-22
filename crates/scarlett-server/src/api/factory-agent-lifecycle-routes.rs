@@ -86,11 +86,42 @@ pub(super) async fn handle(
                 }
             }
         }
-        Ok(None) if !registered => native_json(
+        Ok(None) if !registered && recover => native_json(
             StatusCode::NOT_FOUND,
             json!({"error":format!("Agent with id {agent_id} not found")}),
             headers,
         ),
+        Ok(None) if !registered => {
+            let exists = sqlx::query_scalar::<_, bool>(
+                r#"SELECT EXISTS (SELECT 1 FROM scarlett_agents
+                   WHERE id=$1 AND status='published'
+                     AND ("authorId"=$2 OR visibility='public'))"#,
+            )
+            .bind(&agent_id)
+            .bind(&auth.user_id)
+            .fetch_one(&storage.pool)
+            .await;
+            match exists {
+                Ok(true) => native_json(
+                    StatusCode::NOT_FOUND,
+                    json!({"error":"Run not found"}),
+                    headers,
+                ),
+                Ok(false) => native_json(
+                    StatusCode::NOT_FOUND,
+                    json!({"error":format!("Agent with id {agent_id} not found")}),
+                    headers,
+                ),
+                Err(error) => {
+                    tracing::warn!(%error, "Could not verify stored agent visibility");
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Error reading agent run"}),
+                        headers,
+                    )
+                }
+            }
+        }
         Ok(None) => native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Run not found"}),

@@ -492,6 +492,17 @@ async fn stored_agent_network_routes_through_generation_and_emits_sse() -> TestR
     )
     .await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{denied}");
+    assert_eq!(denied, json!({"error":"Run not found"}));
+    let unknown_observer = "/api/agents/missing-network-observer/observe";
+    let (status, unknown) = send(
+        &router,
+        Method::POST,
+        unknown_observer,
+        Some(json!({"runId":"mounted-network-run","offset":0})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{unknown}");
+    assert_eq!(unknown, json!({"error":"Agent with id missing-network-observer not found"}));
     sqlx::query(
         "UPDATE public.scarlett_workflow_snapshot SET snapshot=jsonb_set(snapshot,'{owner}','\"local\"'::jsonb) WHERE workflow_name='native-agent-stream' AND run_id='mounted-network-run'",
     )
