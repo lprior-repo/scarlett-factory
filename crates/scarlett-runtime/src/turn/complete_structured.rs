@@ -1,4 +1,6 @@
 use std::fmt;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use http::header;
 use rig_reqwest::reqwest;
@@ -57,6 +59,28 @@ impl fmt::Display for StructuredError {
 }
 
 impl std::error::Error for StructuredError {}
+
+/// Matches the buffered-reply limits in `rig_http`: a structured completion
+/// waits for headers after the whole generation, then reads the body.
+const STRUCTURED_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const STRUCTURED_REQUEST_TIMEOUT: Duration = Duration::from_secs(720);
+static STRUCTURED_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn build_structured_client(request_timeout: Duration) -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .connect_timeout(STRUCTURED_CONNECT_TIMEOUT)
+        .timeout(request_timeout)
+        .build()
+}
+
+fn structured_client() -> Result<&'static reqwest::Client, StructuredError> {
+    if let Some(client) = STRUCTURED_CLIENT.get() {
+        return Ok(client);
+    }
+    let client = build_structured_client(STRUCTURED_REQUEST_TIMEOUT)
+        .map_err(|_| StructuredError::ProviderFailed)?;
+    Ok(STRUCTURED_CLIENT.get_or_init(|| client))
+}
 
 pub async fn structured_output_text(
     model: &str,
@@ -119,7 +143,7 @@ async fn post_chat_completions(
 ) -> Result<Option<String>, StructuredError> {
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
     let response = send_json(
-        reqwest::Client::new()
+        structured_client()?
             .post(url)
             .header(header::USER_AGENT, structured_user_agent(provider))
             .bearer_auth(api_key)
@@ -172,7 +196,7 @@ async fn gemini_generate_content(
         base_url.trim_end_matches('/')
     );
     let response = send_json(
-        reqwest::Client::new()
+        structured_client()?
             .post(url)
             .header(header::USER_AGENT, structured_user_agent("google"))
             .header("x-goog-api-key", api_key)
@@ -361,7 +385,7 @@ async fn anthropic_messages(
     });
     let url = format!("{}/messages", base_url.trim_end_matches('/'));
     let response = send_json(
-        reqwest::Client::new()
+        structured_client()?
             .post(url)
             .header(header::USER_AGENT, structured_user_agent("anthropic"))
             .header("x-api-key", api_key)
@@ -500,5 +524,29 @@ mod tests {
     fn chat_content_extracts_string() {
         let body = json!({"choices": [{"message": {"content": "{\"items\":[]}"}}]});
         assert_eq!(chat_content(&body), Ok(Some("{\"items\":[]}".to_owned())));
+    }
+
+    #[tokio::test]
+    async fn silent_provider_is_abandoned_at_the_request_timeout() -> Result<(), String> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|error| error.to_string())?;
+        let address = listener.local_addr().map_err(|error| error.to_string())?;
+        // Accept connections and never answer them.
+        let silent = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                held.push(stream);
+            }
+        });
+        let client = build_structured_client(Duration::from_millis(200))
+            .map_err(|error| error.to_string())?;
+        let request = client.post(format!("http://{address}/chat/completions"));
+        let outcome = tokio::time::timeout(Duration::from_secs(10), send_json(request))
+            .await
+            .map_err(|_| "the silent provider was not abandoned".to_owned())?;
+        silent.abort();
+        assert_eq!(outcome, Err(StructuredError::ProviderFailed));
+        Ok(())
     }
 }
