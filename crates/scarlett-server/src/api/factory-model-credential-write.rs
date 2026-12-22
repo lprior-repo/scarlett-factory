@@ -21,75 +21,79 @@ pub(super) struct Tenant<'a> {
     pub user_id: Option<&'a str>,
 }
 
-pub(super) async fn set_credential(
+pub(super) async fn finish_oauth(
     pool: &PgPool,
     key: &SecretKey,
     tenant: Tenant<'_>,
     provider: &str,
-    credential_type: &str,
+    session_id: &str,
     credential: &Value,
-) -> Result<(), WriteError> {
-    let encrypted = Json(key.encrypt(credential)?);
-    let mut last_error = None;
-    for _ in 0..2 {
-        let updated = sqlx::query(
-            "UPDATE model_provider_credentials
-             SET type = $4, data = $5, updated_at = now(), refresh_failed_at = NULL
-             WHERE org_id = $1 AND provider = $2 AND user_id IS NOT DISTINCT FROM $3",
-        )
-        .bind(tenant.org_id)
-        .bind(provider)
-        .bind(tenant.user_id)
-        .bind(credential_type)
-        .bind(&encrypted)
-        .execute(pool)
+) -> Result<bool, WriteError> {
+    let mut tx = pool.begin().await?;
+    let consumed = sqlx::query("DELETE FROM oauth_login_sessions WHERE session_id = $1")
+        .bind(session_id)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
-        if updated > 0 {
-            return Ok(());
-        }
-        let inserted = sqlx::query(
-            "INSERT INTO model_provider_credentials
-                (id, org_id, user_id, provider, type, data, created_at, updated_at)
-             VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, now(), now())",
-        )
+    if consumed == 0 {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+
+    let encrypted = Json(key.encrypt(credential)?);
+    let query = if tenant.user_id.is_some() {
+        "INSERT INTO model_provider_credentials
+            (id, org_id, user_id, provider, type, data, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, 'oauth', $4, now(), now())
+         ON CONFLICT (org_id, user_id, provider) WHERE user_id IS NOT NULL
+         DO UPDATE SET type = EXCLUDED.type, data = EXCLUDED.data,
+                       updated_at = now(), refresh_failed_at = NULL"
+    } else {
+        "INSERT INTO model_provider_credentials
+            (id, org_id, user_id, provider, type, data, created_at, updated_at)
+         VALUES (gen_random_uuid(), $1, $2, $3, 'oauth', $4, now(), now())
+         ON CONFLICT (org_id, provider) WHERE user_id IS NULL
+         DO UPDATE SET type = EXCLUDED.type, data = EXCLUDED.data,
+                       updated_at = now(), refresh_failed_at = NULL"
+    };
+    sqlx::query(query)
         .bind(tenant.org_id)
         .bind(tenant.user_id)
         .bind(provider)
-        .bind(credential_type)
-        .bind(&encrypted)
-        .execute(pool)
-        .await;
-        match inserted {
-            Ok(_) => return Ok(()),
-            Err(error) if is_unique_violation(&error) => last_error = Some(error),
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Err(last_error.map_or(
-        WriteError::Database(sqlx::Error::RowNotFound),
-        WriteError::from,
-    ))
+        .bind(encrypted)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
-pub(super) async fn remove_credential(
+pub(super) async fn remove_oauth(
     pool: &PgPool,
     tenant: Tenant<'_>,
     provider: &str,
-) -> Result<bool, sqlx::Error> {
-    let removed = sqlx::query(
+    alias: Option<&str>,
+) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "DELETE FROM oauth_login_sessions
+         WHERE org_id = $1 AND (provider = $2 OR provider = $4)
+           AND (($3::text IS NULL AND credential_scope = 'org')
+             OR (user_id = $3 AND credential_scope IS DISTINCT FROM 'org'))",
+    )
+    .bind(tenant.org_id)
+    .bind(provider)
+    .bind(tenant.user_id)
+    .bind(alias)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
         "DELETE FROM model_provider_credentials
          WHERE org_id = $1 AND provider = $2 AND user_id IS NOT DISTINCT FROM $3",
     )
     .bind(tenant.org_id)
     .bind(provider)
     .bind(tenant.user_id)
-    .execute(pool)
-    .await?
-    .rows_affected();
-    Ok(removed > 0)
-}
-
-fn is_unique_violation(error: &sqlx::Error) -> bool {
-    matches!(error, sqlx::Error::Database(db) if db.is_unique_violation())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
 }

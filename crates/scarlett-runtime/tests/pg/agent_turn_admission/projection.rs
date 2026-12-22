@@ -12,7 +12,7 @@ async fn redacted_projection_never_carries_effect_token_or_payload()
         const THREAD: &str = "projection";
         const RESOURCE: &str = "resource-alpha";
         const MARKER: &str = "payload-secret-77";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let payload = json!({"marker": MARKER, "turn": 1});
         let receipt = admit_turn(&pool, &AdmissionRequest {
             thread_id: THREAD,
@@ -33,7 +33,7 @@ async fn redacted_projection_never_carries_effect_token_or_payload()
         // The server-side row really carries the token and payload, so the
         // projection assertions below strip them rather than trivially pass.
         let stored: Option<(Option<String>, Value)> = sqlx::query_as(
-            "SELECT effect_token, payload FROM mastra_agent_turn_admissions WHERE admission_id = $1",
+            "SELECT effect_token, payload FROM scarlett_agent_turn_admissions WHERE admission_id = $1",
         )
         .bind(&redacted.admission_id)
         .fetch_optional(&pool)
@@ -65,6 +65,10 @@ async fn redacted_projection_never_carries_effect_token_or_payload()
             assert!(
                 !serialized.contains(MARKER),
                 "projection must not leak the payload marker"
+            );
+            assert!(
+                !serialized.contains(&token),
+                "projection must not leak the effect token"
             );
         }
 

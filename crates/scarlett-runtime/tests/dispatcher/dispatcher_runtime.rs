@@ -10,7 +10,7 @@ use scarlett_runtime::pg::factory_dispatch_leases::{
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
-use std::error::Error;
+use std::{error::Error, net::IpAddr};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -60,52 +60,175 @@ CREATE TABLE factory_pending_starts (
     available_at timestamp with time zone NOT NULL,
     lease_owner text,
     lease_expires_at timestamp with time zone,
+    failure_code text,
+    last_error text,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL
 );
 ";
 
-async fn fresh_pool(label: &str) -> Result<Option<(PgPool, String)>, Box<dyn Error>> {
-    let Ok(url) = std::env::var("SCARLETT_PG_TEST_URL") else {
-        eprintln!("skipping {label}: SCARLETT_PG_TEST_URL is not set");
-        return Ok(None);
-    };
-    let schema = format!("dispatcher_{}", label.replace('-', "_"));
-    let admin = PgPool::connect(&url).await?;
-    sqlx::query(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE"))
+fn disposable_test_url(opt_in: Option<&str>, url: Option<&str>) -> Result<String, Box<dyn Error>> {
+    if opt_in != Some("yes") {
+        return Err(
+            "SCARLETT_PARITY_DISPOSABLE_DB=yes is required to run dispatcher PostgreSQL tests"
+                .into(),
+        );
+    }
+    let url = url.ok_or(
+        "SCARLETT_PG_TEST_URL must point to a disposable local PostgreSQL database",
+    )?;
+    let options = url.parse::<sqlx::postgres::PgConnectOptions>()?;
+    let host = options.get_host();
+    let address = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host);
+    if address != "localhost" && !address.parse::<IpAddr>()?.is_loopback() {
+        return Err("dispatcher PostgreSQL tests require a loopback URL".into());
+    }
+    Ok(url.to_owned())
+}
+
+fn isolated_schema_name(label: &str) -> String {
+    let label: String = label
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric() || *character == '_')
+        .take(16)
+        .collect();
+    let label = if label.is_empty() { "test" } else { &label };
+    format!("dispatcher_{label}_{}", uuid::Uuid::new_v4().simple())
+}
+
+struct SchemaCleanup {
+    url: String,
+    schema: String,
+    pool: Option<PgPool>,
+    armed: bool,
+}
+
+impl SchemaCleanup {
+    fn new(url: &str, schema: &str) -> Self {
+        Self {
+            url: url.to_owned(),
+            schema: schema.to_owned(),
+            pool: None,
+            armed: true,
+        }
+    }
+
+    fn set_pool(&mut self, pool: PgPool) {
+        self.pool = Some(pool);
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for SchemaCleanup {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let url = self.url.clone();
+        let schema = self.schema.clone();
+        let pool = self.pool.take();
+        let worker = std::thread::Builder::new()
+            .name("dispatcher-schema-cleanup".to_owned())
+            .spawn(move || {
+                drop(pool);
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build();
+                match runtime {
+                    Ok(runtime) => {
+                        if let Err(error) = runtime.block_on(remove_schema(&url, &schema)) {
+                            eprintln!("failed to clean up dispatcher schema: {error}");
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("failed to create dispatcher cleanup runtime: {error}")
+                    }
+                }
+            });
+        match worker {
+            Ok(worker) => {
+                if worker.join().is_err() {
+                    eprintln!("dispatcher schema cleanup worker panicked");
+                }
+            }
+            Err(error) => eprintln!("failed to start dispatcher schema cleanup: {error}"),
+        }
+    }
+}
+
+async fn remove_schema(url: &str, schema: &str) -> Result<(), sqlx::Error> {
+    let admin = PgPool::connect(url).await?;
+    let result = sqlx::query(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE"))
         .execute(&admin)
-        .await?;
+        .await
+        .map(|_| ());
+    admin.close().await;
+    result
+}
+
+async fn fresh_pool(label: &str) -> Result<(PgPool, String, SchemaCleanup), Box<dyn Error>> {
+    let opt_in = std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").ok();
+    let url = std::env::var("SCARLETT_PG_TEST_URL").ok();
+    let url = disposable_test_url(opt_in.as_deref(), url.as_deref())?;
+    let schema = isolated_schema_name(label);
+    let mut cleanup = SchemaCleanup::new(&url, &schema);
+    let admin = PgPool::connect(&url).await?;
     sqlx::query(&format!("CREATE SCHEMA {schema}"))
         .execute(&admin)
         .await?;
     admin.close().await;
 
-    let search_path = schema.clone();
-    let pool = PgPoolOptions::new()
-        .max_connections(4)
-        .after_connect(move |conn, _meta| {
-            let search_path = search_path.clone();
-            Box::pin(async move {
-                sqlx::query(&format!("SET search_path TO {search_path}"))
-                    .execute(&mut *conn)
-                    .await?;
-                Ok(())
+    let setup = async {
+        let search_path = schema.clone();
+        let pool = PgPoolOptions::new()
+            .max_connections(4)
+            .after_connect(move |conn, _meta| {
+                let search_path = search_path.clone();
+                Box::pin(async move {
+                    sqlx::query(&format!("SET search_path TO {search_path}"))
+                        .execute(&mut *conn)
+                        .await?;
+                    Ok(())
+                })
             })
-        })
-        .connect(&url)
-        .await?;
-    sqlx::raw_sql(DDL).execute(&pool).await?;
-    Ok(Some((pool, schema)))
+            .connect(&url)
+            .await?;
+        sqlx::raw_sql(DDL).execute(&pool).await?;
+        Ok::<_, sqlx::Error>(pool)
+    }
+    .await;
+
+    match setup {
+        Ok(pool) => {
+            cleanup.set_pool(pool.clone());
+            Ok((pool, schema, cleanup))
+        }
+        Err(setup_error) => match remove_schema(&url, &schema).await {
+            Ok(()) => {
+                cleanup.disarm();
+                Err(setup_error.into())
+            }
+            Err(cleanup_error) => Err(format!(
+                "{setup_error}; failed to clean up isolated schema: {cleanup_error}"
+            )
+            .into()),
+        },
+    }
 }
 
-async fn drop_schema(pool: PgPool, schema: &str) -> TestResult {
+async fn drop_schema(pool: PgPool, schema: &str, mut cleanup: SchemaCleanup) -> TestResult {
     pool.close().await;
-    let url = std::env::var("SCARLETT_PG_TEST_URL")?;
-    let admin = PgPool::connect(&url).await?;
-    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
-        .execute(&admin)
-        .await?;
-    admin.close().await;
+    let opt_in = std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").ok();
+    let url = std::env::var("SCARLETT_PG_TEST_URL").ok();
+    let url = disposable_test_url(opt_in.as_deref(), url.as_deref())?;
+    remove_schema(&url, schema).await?;
+    cleanup.disarm();
     Ok(())
 }
 
@@ -178,6 +301,58 @@ fn identity<'a>(id: &'a str, owner: &'a str) -> LeaseIdentity<'a> {
 fn lazy_pool() -> Result<PgPool, Box<dyn Error>> {
     Ok(PgPoolOptions::new().connect_lazy("postgres://localhost/dispatcher_unit")?)
 }
+#[test]
+fn dispatcher_postgres_requires_explicit_disposable_database_opt_in() {
+    for opt_in in [None, Some("no"), Some("YES")] {
+        assert!(
+            disposable_test_url(opt_in, Some("postgres://127.0.0.1/db")).is_err(),
+            "accepted opt-in value {opt_in:?}"
+        );
+    }
+}
+
+#[test]
+fn dispatcher_postgres_rejects_non_loopback_urls_before_connecting() {
+    for url in [
+        "postgres://localhost.example/db",
+        "postgres://192.0.2.10/db",
+        "postgres://[2001:db8::1]/db",
+        "postgres://db.example/db",
+    ] {
+        assert!(
+            disposable_test_url(Some("yes"), Some(url)).is_err(),
+            "accepted non-loopback URL {url}"
+        );
+    }
+}
+
+#[test]
+fn dispatcher_postgres_accepts_parsed_loopback_urls() {
+    for url in [
+        "postgres://localhost/db",
+        "postgres://127.0.0.1/db",
+        "postgres://[::1]/db",
+    ] {
+        assert_eq!(
+            disposable_test_url(Some("yes"), Some(url)).as_deref().ok(),
+            Some(url)
+        );
+    }
+}
+
+#[test]
+fn dispatcher_postgres_schema_names_are_isolated_and_valid() {
+    let first = isolated_schema_name("two-worker-race");
+    let second = isolated_schema_name("two-worker-race");
+    assert_ne!(first, second);
+    for schema in [first, second] {
+        assert!(schema.len() <= 63);
+        assert!(schema.starts_with("dispatcher_"));
+        assert!(schema
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_'));
+    }
+}
 
 #[tokio::test]
 async fn dispatcher_starts_with_no_slots() -> TestResult {
@@ -202,6 +377,10 @@ async fn cycle_lease_spans_the_lease_window() -> TestResult {
     assert_eq!(lease.now_ms, T0);
     assert_eq!(lease.lease_expires_at_ms, T0 + LEASE_MS);
     assert_eq!(LEASE_MS, LEASE);
+    assert_eq!(
+        dispatcher.cycle_lease(i64::MAX).lease_expires_at_ms,
+        i64::MAX
+    );
     Ok(())
 }
 
@@ -228,11 +407,33 @@ async fn wake_while_idle_starts_a_cycle_and_coalesces() -> TestResult {
 }
 
 #[tokio::test]
-#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn dispatcher_schema_is_removed_when_test_body_fails() -> TestResult {
+    let (pool, schema, cleanup) = fresh_pool("body-failure-cleanup").await?;
+    let body_result: TestResult = Err("injected test-body failure".into());
+    drop(pool);
+    drop(cleanup);
+    assert!(body_result.is_err());
+
+    let opt_in = std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").ok();
+    let url = std::env::var("SCARLETT_PG_TEST_URL").ok();
+    let url = disposable_test_url(opt_in.as_deref(), url.as_deref())?;
+    let admin = PgPool::connect(&url).await?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)",
+    )
+    .bind(schema)
+    .fetch_one(&admin)
+    .await?;
+    admin.close().await;
+    assert!(!exists, "failed test body must not leave its schema behind");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn future_decision_does_not_block_ready_decision_across_workers() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("due-time-order").await? else {
-        return Ok(());
-    };
+    let (pool, schema, cleanup) = fresh_pool("due-time-order").await?;
     let mut future = automated_seed(1);
     future.available_ms = T0 + LEASE;
     seed_decision(&pool, future).await?;
@@ -269,15 +470,88 @@ async fn future_decision_does_not_block_ready_decision_across_workers() -> TestR
     assert_eq!(ready_status, "leased");
     assert_eq!(ready_attempts, 1);
 
-    drop_schema(pool, &schema).await
+    drop_schema(pool, &schema, cleanup).await
 }
 
 #[tokio::test]
-#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
+async fn supported_cycle_claims_only_configured_org() -> TestResult {
+    let (pool, schema, cleanup) = fresh_pool("supported-org-scope").await?;
+    for (n, org, project) in [(1, "local", "proj-local"), (2, "org-1", "proj-foreign")] {
+        sqlx::query(
+            "INSERT INTO factory_deferred_decisions (
+                id, org_id, factory_project_id, evaluation_id, idempotency_key,
+                causal_chain, work_item_id, decision, status, attempts, available_at,
+                created_at, updated_at)
+             VALUES ($1::uuid, $2, $3, 'eval-1', $4, '[]', 'work-1',
+                '{\"type\":\"invokeSkill\"}', 'pending', 0,
+                to_timestamp($5::float8 / 1000.0),
+                to_timestamp($5::float8 / 1000.0), to_timestamp($5::float8 / 1000.0))",
+        )
+        .bind(uuid(n))
+        .bind(org)
+        .bind(project)
+        .bind(format!("key-{n}"))
+        .bind(T0 as f64)
+        .execute(&pool)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO factory_pending_starts (
+                id, org_id, factory_project_id, binding_id, kickoff_key, message,
+                status, attempts, available_at, created_at, updated_at)
+             VALUES ($1::uuid, $2, $3, 'binding-1', $4, 'start run', 'pending', 0,
+                to_timestamp($5::float8 / 1000.0),
+                to_timestamp($5::float8 / 1000.0), to_timestamp($5::float8 / 1000.0))",
+        )
+        .bind(uuid(n + 10))
+        .bind(org)
+        .bind(project)
+        .bind(format!("kickoff-{n}"))
+        .bind(T0 as f64)
+        .execute(&pool)
+        .await?;
+    }
+
+    let mut dispatcher = Dispatcher::new("owner-a", pool.clone()).with_supported_claims("local");
+    let claims = dispatcher.run_cycle(T0).await?;
+    assert_eq!(claimed_ids(&claims), vec![uuid(1)]);
+    assert_eq!(claims.pending_starts.len(), 1);
+    assert_eq!(claims.pending_starts[0].id, uuid(11));
+    assert_eq!(claims.slots.run, 2);
+
+    let decision_rows: Vec<(String, String, i32)> = sqlx::query_as(
+        "SELECT org_id, status, attempts FROM factory_deferred_decisions ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await?;
+    assert_eq!(
+        decision_rows,
+        vec![
+            ("local".to_owned(), "leased".to_owned(), 1),
+            ("org-1".to_owned(), "pending".to_owned(), 0),
+        ]
+    );
+
+    let pending_rows: Vec<(String, String, i32)> =
+        sqlx::query_as("SELECT org_id, status, attempts FROM factory_pending_starts ORDER BY id")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(
+        pending_rows,
+        vec![
+            ("local".to_owned(), "leased".to_owned(), 1),
+            ("org-1".to_owned(), "pending".to_owned(), 0),
+        ]
+    );
+
+    drop_schema(pool, &schema, cleanup).await
+}
+
+#[tokio::test]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn two_workers_race_one_ready_queue_produces_exactly_one_lease() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("two-worker-race").await? else {
-        return Ok(());
-    };
+    let (pool, schema, cleanup) = fresh_pool("two-worker-race").await?;
     seed_decision(&pool, automated_seed(1)).await?;
 
     let mut worker_a = Dispatcher::new("owner-a", pool.clone());
@@ -327,15 +601,13 @@ async fn two_workers_race_one_ready_queue_produces_exactly_one_lease() -> TestRe
     assert_eq!(attempts, 1);
     assert_eq!(status, "leased");
 
-    drop_schema(pool, &schema).await
+    drop_schema(pool, &schema, cleanup).await
 }
 
 #[tokio::test]
-#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn wake_while_idle_is_not_lost() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("wake-idle").await? else {
-        return Ok(());
-    };
+    let (pool, schema, cleanup) = fresh_pool("wake-idle").await?;
     seed_decision(&pool, automated_seed(1)).await?;
 
     let mut dispatcher = Dispatcher::new("owner-a", pool.clone());
@@ -368,15 +640,13 @@ async fn wake_while_idle_is_not_lost() -> TestResult {
     assert!(!dispatcher.finish_cycle());
     assert_eq!(dispatcher.wake(), WakeAction::StartCycle);
 
-    drop_schema(pool, &schema).await
+    drop_schema(pool, &schema, cleanup).await
 }
 
 #[tokio::test]
-#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn kill_restart_recovers_expired_lease() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("kill-restart").await? else {
-        return Ok(());
-    };
+    let (pool, schema, cleanup) = fresh_pool("kill-restart").await?;
     seed_decision(&pool, automated_seed(1)).await?;
     let id = uuid(1);
 
@@ -384,9 +654,23 @@ async fn kill_restart_recovers_expired_lease() -> TestResult {
     let claims = first.run_cycle(T0).await?;
     assert_eq!(claimed_ids(&claims), vec![id.clone()]);
     assert_eq!(claims.slots.run, 1);
+    let retry_now_ms: i64 = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint - $1",
+    )
+    .bind(LEASE)
+    .fetch_one(&pool)
+    .await?;
+    sqlx::query(
+        "UPDATE factory_deferred_decisions \
+         SET lease_expires_at = clock_timestamp() - interval '1 second' \
+         WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(&pool)
+    .await?;
 
     let mut second = Dispatcher::new("owner-b", pool.clone());
-    let reclaimed = second.run_cycle(T0 + LEASE).await?;
+    let reclaimed = second.run_cycle(retry_now_ms).await?;
     assert_eq!(claimed_ids(&reclaimed), vec![id.clone()]);
     assert_eq!(reclaimed.decisions[0].row.attempts, 2);
     let owner = reclaimed.decisions[0]
@@ -406,22 +690,19 @@ async fn kill_restart_recovers_expired_lease() -> TestResult {
         .lease_owner
         .as_deref()
         .ok_or("stale token missing")?;
-    let fenced = complete_deferred_decision(&pool, identity(&id, stale), T0 + LEASE).await?;
+    let fenced = complete_deferred_decision(&pool, identity(&id, stale), retry_now_ms).await?;
     assert!(
         fenced.is_none(),
         "the dead owner must not settle a reclaimed lease"
     );
 
-    drop_schema(pool, &schema).await
+    drop_schema(pool, &schema, cleanup).await
 }
 
 #[tokio::test]
-#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn shutdown_restart_recovers_an_expired_pending_start_lease() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("pending-restart").await? else {
-        eprintln!("skipping pending-start restart proof: SCARLETT_PG_TEST_URL is not set");
-        return Ok(());
-    };
+    let (pool, schema, cleanup) = fresh_pool("pending-restart").await?;
     let id = uuid(1);
     sqlx::query(
         "INSERT INTO factory_pending_starts (
@@ -456,13 +737,27 @@ async fn shutdown_restart_recovers_an_expired_pending_start_lease() -> TestResul
             .as_deref()
             .is_some_and(|owner| owner.starts_with("owner-a:"))
     );
+    let retry_now_ms: i64 = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM clock_timestamp()) * 1000)::bigint - $1",
+    )
+    .bind(LEASE)
+    .fetch_one(&pool)
+    .await?;
+    sqlx::query(
+        "UPDATE factory_pending_starts \
+         SET lease_expires_at = clock_timestamp() - interval '1 second' \
+         WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .execute(&pool)
+    .await?;
 
     let restarted = claim_pending_starts(
         &pool,
         LeaseClaim {
             owner_id: "owner-b",
-            now_ms: T0 + LEASE,
-            lease_expires_at_ms: T0 + 2 * LEASE,
+            now_ms: retry_now_ms,
+            lease_expires_at_ms: retry_now_ms + LEASE,
             limit: 1,
         },
     )
@@ -480,7 +775,7 @@ async fn shutdown_restart_recovers_an_expired_pending_start_lease() -> TestResul
                     .as_deref()
                     .ok_or("first owner claim token missing")?
             ),
-            T0 + LEASE
+            retry_now_ms
         )
         .await?
         .is_none()
@@ -511,7 +806,7 @@ async fn shutdown_restart_recovers_an_expired_pending_start_lease() -> TestResul
         Some(2)
     );
     assert!(
-        complete_pending_start(&pool, identity(&id, stale), T0 + LEASE)
+        complete_pending_start(&pool, identity(&id, stale), retry_now_ms)
             .await?
             .is_none()
     );
@@ -521,15 +816,13 @@ async fn shutdown_restart_recovers_an_expired_pending_start_lease() -> TestResul
             .is_some()
     );
 
-    drop_schema(pool, &schema).await
+    drop_schema(pool, &schema, cleanup).await
 }
 
 #[tokio::test]
-#[ignore = "requires disposable local PostgreSQL via SCARLETT_PG_TEST_URL"]
+#[ignore = "requires SCARLETT_PARITY_DISPOSABLE_DB=yes and disposable loopback SCARLETT_PG_TEST_URL"]
 async fn full_slots_block_claims_until_a_slot_is_released() -> TestResult {
-    let Some((pool, schema)) = fresh_pool("release-slot").await? else {
-        return Ok(());
-    };
+    let (pool, schema, cleanup) = fresh_pool("release-slot").await?;
     for n in 1..=10 {
         seed_decision(&pool, automated_seed(n)).await?;
     }
@@ -569,5 +862,5 @@ async fn full_slots_block_claims_until_a_slot_is_released() -> TestResult {
     assert_eq!(claimed_ids(&third), vec![uuid(11)]);
     assert_eq!(third.slots.run, 1);
 
-    drop_schema(pool, &schema).await
+    drop_schema(pool, &schema, cleanup).await
 }

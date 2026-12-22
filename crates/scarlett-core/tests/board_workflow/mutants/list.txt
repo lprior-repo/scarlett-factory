@@ -2,11 +2,11 @@ credential-snapshot-never-fresh @@@ src/start_coordinator/credentials.rs @@@ con
 credential-init-always-retried @@@ src/start_coordinator/credentials.rs @@@ const INIT_RETRY_MS: i64 = 15_000; @@@ const INIT_RETRY_MS: i64 = 0;
 credential-factory-scope-reads-user @@@ src/start_coordinator/credentials.rs @@@ == Some\("factory"\) @@@ == Some("never")
 credential-usable-check-dropped @@@ src/start_coordinator/credentials.rs @@@ if self\.usable\(model\) \{ @@@ if false {
-credential-gateway-default-dropped @@@ src/start_coordinator/credentials.rs @@@ self\.has\(MASTRA_GATEWAY_PROVIDER\) @@@ self.has("no-gateway")
+credential-gateway-default-dropped @@@ src/start_coordinator/credentials.rs @@@ self\.has\(SCARLETT_GATEWAY_PROVIDER\) @@@ self.has("no-gateway")
 credential-anthropic-default-changed @@@ src/start_coordinator/credentials.rs @@@ "anthropic/claude-fable-5" @@@ "anthropic/claude-other-5"
 credential-openai-alias-dropped @@@ src/start_coordinator/credentials.rs @@@ "openai" => "openai-codex", @@@ "openai" => "openai",
 credential-kimi-alias-dropped @@@ src/start_coordinator/credentials.rs @@@ "kimi-code-plan-cn" => "kimi-for-coding", @@@ "kimi-code-plan-cn" => "kimi-code-plan-cn",
-credential-mastra-alias-dropped @@@ src/start_coordinator/credentials.rs @@@ "mastra" => MASTRA_GATEWAY_PROVIDER, @@@ "mastra" => "mastra",
+credential-scarlett-alias-dropped @@@ src/start_coordinator/credentials.rs @@@ "scarlett" => SCARLETT_GATEWAY_PROVIDER, @@@ "scarlett" => "scarlett",
 credential-prime-warn-drops-scope @@@ src/start_coordinator/credentials.rs @@@ \s*\("credentialScope", self\.scope\.clone\(\)\), @@@ 
 credential-deployment-providers-ignored @@@ src/start_coordinator/credentials.rs @@@ \|\| self\.deployment_providers\.iter\(\)\.any\(\|p\| p == provider\) @@@ || false
 credential-failed-init-forgotten @@@ src/start_coordinator/credentials.rs @@@ failed_init_at\.set\(Some\(self\.now_ms\)\); @@@ failed_init_at.set(None);

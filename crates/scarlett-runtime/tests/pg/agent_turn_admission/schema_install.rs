@@ -3,9 +3,9 @@ use scarlett_runtime::pg::agent_turn_admission::{AdmissionRequest, admit_turn};
 use serde_json::json;
 
 const SCHEMA_LOCK: &str =
-    "SELECT pg_advisory_xact_lock(hashtextextended('mastra_agent_turn_admissions_schema', 0))";
-const DROP_FINGERPRINT_CHECK: &str = "ALTER TABLE mastra_agent_turn_admissions DROP CONSTRAINT mastra_agent_turn_admissions_settlement_fingerprint_check";
-const ADD_FINGERPRINT_CHECK: &str = "ALTER TABLE mastra_agent_turn_admissions ADD CONSTRAINT mastra_agent_turn_admissions_settlement_fingerprint_check CHECK (settlement_fingerprint IS NULL OR octet_length(settlement_fingerprint) = 32)";
+    "SELECT pg_advisory_xact_lock(hashtextextended('scarlett_agent_turn_admissions_schema', 0))";
+const DROP_FINGERPRINT_CHECK: &str = "ALTER TABLE scarlett_agent_turn_admissions DROP CONSTRAINT scarlett_agent_turn_admissions_settlement_fingerprint_check";
+const ADD_FINGERPRINT_CHECK: &str = "ALTER TABLE scarlett_agent_turn_admissions ADD CONSTRAINT scarlett_agent_turn_admissions_settlement_fingerprint_check CHECK (settlement_fingerprint IS NULL OR octet_length(settlement_fingerprint) = 32)";
 
 #[tokio::test]
 #[ignore = "requires disposable PostgreSQL lab: SCARLETT_PG_WORKFLOW_DISPOSABLE_DB=yes + SCARLETT_PG_WORKFLOW_TEST_URL"]
@@ -72,7 +72,7 @@ async fn concurrent_schema_install_serializes_and_reinstall_is_idempotent()
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "schema-install";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
 
         // Eight concurrent installs must serialize on the transaction-scoped
         // advisory lock and all report success; none may deadlock or trip on
@@ -111,7 +111,7 @@ async fn concurrent_schema_install_serializes_and_reinstall_is_idempotent()
 
         // The transfer guard created by the trigger is present and blocks a
         // live queue, proving the post-install schema is functionally intact.
-        let blocked = sqlx::query(r#"UPDATE mastra_threads SET "resourceId" = $2 WHERE id = $1"#)
+        let blocked = sqlx::query(r#"UPDATE scarlett_threads SET "resourceId" = $2 WHERE id = $1"#)
             .bind(THREAD)
             .bind("resource-beta")
             .execute(&pool)

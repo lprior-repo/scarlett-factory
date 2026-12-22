@@ -1,8 +1,10 @@
 pub mod agent_turn_admission;
 pub mod collection;
+pub mod controller_turn_budget;
 pub mod controller_turn_messages;
 pub mod dataset_items;
 pub mod factory_board_workflow;
+pub mod fleet;
 
 pub mod factory_dispatch_cycle;
 pub mod factory_dispatch_lease_renewal;
@@ -15,8 +17,8 @@ pub mod factory_tool_result_cursors;
 pub mod js_json;
 pub mod js_value;
 pub mod locale_order;
-pub mod mastra_memory;
-pub mod mastra_schemas;
+pub mod scarlett_memory;
+pub mod scarlett_schemas;
 pub mod memory_message_include;
 pub mod memory_message_list;
 pub mod memory_message_query;
@@ -69,4 +71,6 @@ pub mod workflow_state_writes;
 pub mod workflow_step_merge;
 pub mod workflow_step_reads;
 pub mod workflow_summary_list;
+pub mod work_item_funding;
+pub mod factory_attempt_archive;
 pub mod workflow_write_fence;

@@ -73,7 +73,6 @@ impl Execution<'_> {
                         Some("tool") => match entry.get("toolId").and_then(Value::as_str) {
                             Some(tool_id) => invoke_tool(
                                 self.services.storage,
-                                self.services.readiness.clone(),
                                 tool_id,
                                 &input,
                                 self.services.headers,

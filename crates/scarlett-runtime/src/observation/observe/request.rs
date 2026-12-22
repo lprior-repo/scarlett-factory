@@ -281,7 +281,7 @@ mod tests {
     }
 
     #[test]
-    fn part_times_fall_back_to_message_time_and_render_roles_like_mastra() {
+    fn part_times_fall_back_to_message_time_and_render_roles_like_scarlett() {
         let timestamp = at(15, 19).unwrap_or_default();
         let message = OmMessage {
             id: "parts".to_owned(),

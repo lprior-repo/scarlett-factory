@@ -297,7 +297,7 @@ async fn persist_experiment(
     let now = chrono::Utc::now();
     let reason = judged.reason.trim();
     sqlx::query(
-        r#"INSERT INTO public.mastra_scorers
+        r#"INSERT INTO public.scarlett_scorers
            (id,"userId","organizationId","scorerId","entityId","entityType","runId",scorer,score,reason,
             input,output,entity,source,"datasetId","datasetItemId","analyzeStepResult",metadata,
             "createdAt","updatedAt","createdAtZ","updatedAtZ")

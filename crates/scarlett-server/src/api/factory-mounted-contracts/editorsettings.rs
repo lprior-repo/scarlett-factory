@@ -57,13 +57,49 @@ async fn workflow_builder_stream_valid_body_returns_disabled_error_without_provi
         })
     );
 
-    let (status, disabled) = send(
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let calls = Arc::clone(&provider_calls);
+    let provider = Router::new().route(
+        "/v1/responses",
+        axum::routing::post(move |axum::Json(_input): axum::Json<Value>| {
+            let calls = Arc::clone(&calls);
+            async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                (StatusCode::SERVICE_UNAVAILABLE, "unexpected provider call")
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, provider).await;
+    });
+    let router = router.layer(axum::Extension(
+        crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride {
+            base,
+            key: "local-test-key".to_owned(),
+        },
+    ));
+
+    let result = send(
         &router,
         Method::POST,
         "/api/editor/workflow-builder/stream",
         Some(json!({"messages":[{"role":"user","content":"Create a workflow"}],"model":"openai/gpt-4o-mini"})),
     )
-    .await?;
+    .await;
+    server.abort();
+    let (status, disabled) = result?;
+    assert_eq!(
+        provider_calls.load(Ordering::SeqCst),
+        0,
+        "disabled workflow builder must not contact the configured provider"
+    );
     assert_eq!(status, StatusCode::NOT_FOUND, "{disabled}");
     assert_eq!(disabled, json!({"error":"Workflow builder is not enabled"}));
     Ok(())

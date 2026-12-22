@@ -1,12 +1,14 @@
 use std::future::Future;
 
 use serde_json::Value;
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{PgConnection, PgPool};
 
 use crate::pg::factory_dispatch_leases::{
     PENDING_START_COLUMNS, PendingStartRow, pending_start_from_row,
 };
-use crate::pg::factory_run_bindings::{BINDING_COLUMNS, RunBinding, binding_from_row};
+use crate::pg::factory_run_bindings::{
+    BINDING_COLUMNS, RunBinding, RunBindingScope, binding_from_row,
+};
 
 const PREPARE_ATTEMPTS: u32 = 3;
 
@@ -149,6 +151,31 @@ async fn prepare_once<S: CardStore>(
     Ok(prepared)
 }
 
+async fn kickoff_scope_is_available(
+    conn: &mut PgConnection,
+    ctx: &RunStartContext<'_>,
+    kickoff_key: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('factory_run_start:' || $1::text, 0))",
+    )
+    .bind(kickoff_key)
+    .execute(&mut *conn)
+    .await?;
+    let conflicting_scope: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM factory_pending_starts
+             WHERE kickoff_key = $1 AND (org_id <> $2 OR factory_project_id <> $3)
+         )",
+    )
+    .bind(kickoff_key)
+    .bind(ctx.org_id)
+    .bind(ctx.factory_project_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(!conflicting_scope)
+}
+
 fn is_unique_violation<S: CardStore>(error: &PrepareRunStartError<S::Error>) -> bool {
     match error {
         PrepareRunStartError::Sql(error) => error
@@ -172,25 +199,30 @@ async fn prepare_in_tx<S: CardStore>(
         session: input.session,
         now_ms: input.now_ms,
     };
+    if !kickoff_scope_is_available(conn, &ctx, input.kickoff_key).await? {
+        return Err(PrepareRunStartError::Superseded);
+    }
     let work_item_id = non_empty(input.work_item_id);
 
     if let Some(expected) = non_empty(input.expected_binding_id) {
         let Some(item_id) = work_item_id else {
             return Err(PrepareRunStartError::Superseded);
         };
-        let active = sqlx::query(
-            "SELECT 1 FROM factory_run_bindings
+        let row = sqlx::query(&format!(
+            "SELECT {BINDING_COLUMNS} FROM factory_run_bindings
              WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
-               AND work_item_id = $4 AND role = $5 AND status = 'active'",
-        )
+               AND status = 'active' FOR UPDATE"
+        ))
         .bind(expected)
         .bind(ctx.org_id)
         .bind(ctx.factory_project_id)
-        .bind(item_id)
-        .bind(ctx.role)
         .fetch_optional(&mut *conn)
         .await?;
-        if active.is_none() {
+        let Some(row) = row else {
+            return Err(PrepareRunStartError::Superseded);
+        };
+        let binding = binding_from_row(&row)?;
+        if !binding_matches_start_scope(&binding, &ctx, input, Some(item_id)) {
             return Err(PrepareRunStartError::Superseded);
         }
     }
@@ -198,7 +230,7 @@ async fn prepare_in_tx<S: CardStore>(
     let prior = sqlx::query(&format!(
         "SELECT {PENDING_START_COLUMNS} FROM factory_pending_starts
          WHERE org_id = $1 AND factory_project_id = $2 AND kickoff_key = $3
-         LIMIT 1"
+         LIMIT 1 FOR UPDATE"
     ))
     .bind(ctx.org_id)
     .bind(ctx.factory_project_id)
@@ -207,23 +239,16 @@ async fn prepare_in_tx<S: CardStore>(
     .await?;
     if let Some(prior) = prior {
         let prior = pending_start_from_row(&prior)?;
-        if let Some((card, binding)) = replayable(store, &mut *conn, &ctx, &prior).await? {
-            return Ok(PreparedRunStart {
-                card,
-                binding,
-                pending_start: prior,
-                replayed: true,
-            });
-        }
-        sqlx::query(
-            "DELETE FROM factory_pending_starts
-             WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3",
-        )
-        .bind(&prior.id)
-        .bind(ctx.org_id)
-        .bind(ctx.factory_project_id)
-        .execute(&mut *conn)
-        .await?;
+        let Some((card, binding)) = replayable(store, &mut *conn, &ctx, input, &prior).await?
+        else {
+            return Err(PrepareRunStartError::Superseded);
+        };
+        return Ok(PreparedRunStart {
+            card,
+            binding,
+            pending_start: prior,
+            replayed: true,
+        });
     }
 
     let source_key = external_source_key(input.work_item.external_source.as_ref());
@@ -325,10 +350,12 @@ async fn prepare_in_tx<S: CardStore>(
     let pending_row = sqlx::query(&format!(
         "INSERT INTO factory_pending_starts
             (id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts,
-             available_at, lease_owner, lease_expires_at, created_at, updated_at)
+             available_at, lease_owner, lease_expires_at, created_at, updated_at,
+             work_item_generation, observed_parent, attempt_ordinal)
          VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, 'pending', 0,
                  to_timestamp($6::float8 / 1000::float8), NULL, NULL,
-                 to_timestamp($6::float8 / 1000::float8), to_timestamp($6::float8 / 1000::float8))
+                 to_timestamp($6::float8 / 1000::float8), to_timestamp($6::float8 / 1000::float8),
+                 1, NULL, NULL)
          RETURNING {PENDING_START_COLUMNS}"
     ))
     .bind(ctx.org_id)
@@ -353,11 +380,16 @@ async fn replayable<S: CardStore>(
     store: &S,
     conn: &mut PgConnection,
     ctx: &RunStartContext<'_>,
+    input: &RunStartInput<'_>,
     prior: &PendingStartRow,
 ) -> Result<Option<(S::Card, RunBinding)>, PrepareRunStartError<S::Error>> {
+    if !pending_start_matches_replay_scope(prior, ctx, input) {
+        return Ok(None);
+    }
     let Some(row) = sqlx::query(&format!(
-        "SELECT {BINDING_COLUMNS}, status FROM factory_run_bindings
-         WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3"
+        "SELECT {BINDING_COLUMNS} FROM factory_run_bindings
+         WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3
+           AND status = 'active' FOR SHARE"
     ))
     .bind(&prior.binding_id)
     .bind(ctx.org_id)
@@ -367,15 +399,29 @@ async fn replayable<S: CardStore>(
     else {
         return Ok(None);
     };
-    let status: String = row.try_get("status")?;
     let binding = binding_from_row(&row)?;
+    if !binding_matches_start_scope(&binding, ctx, input, non_empty(input.work_item_id)) {
+        return Ok(None);
+    }
+    if non_empty(input.work_item_id).is_none()
+        && let Some(source_key) = external_source_key(input.work_item.external_source.as_ref())
+    {
+        let source_card = store
+            .find_by_source_key(&mut *conn, ctx, &source_key)
+            .await
+            .map_err(PrepareRunStartError::Store)?;
+        if source_card
+            .as_ref()
+            .is_none_or(|card| S::card_id(card) != binding.work_item_id)
+        {
+            return Ok(None);
+        }
+    }
     let card = store
         .find_by_id(&mut *conn, ctx, &binding.work_item_id)
         .await
         .map_err(PrepareRunStartError::Store)?;
-    Ok(card
-        .filter(|_| status == "active")
-        .map(|card| (card, binding)))
+    Ok(card.map(|card| (card, binding)))
 }
 
 pub fn external_source_key(source: Option<&Value>) -> Option<String> {
@@ -412,4 +458,197 @@ fn js_text(value: &Value) -> String {
 
 fn non_empty(value: Option<&str>) -> Option<&str> {
     value.filter(|text| !text.is_empty())
+}
+
+fn binding_matches_start_scope(
+    binding: &RunBinding,
+    ctx: &RunStartContext<'_>,
+    input: &RunStartInput<'_>,
+    work_item_id: Option<&str>,
+) -> bool {
+    binding.matches_scope(RunBindingScope {
+        org_id: ctx.org_id,
+        factory_project_id: ctx.factory_project_id,
+        work_item_id,
+        role: ctx.role,
+        thread_id: &ctx.session.thread_id,
+        resource_id: input.resource_id,
+        session_id: &ctx.session.session_id,
+        branch: &ctx.session.branch,
+    })
+}
+
+fn pending_start_matches_replay_scope(
+    prior: &PendingStartRow,
+    ctx: &RunStartContext<'_>,
+    input: &RunStartInput<'_>,
+) -> bool {
+    prior.org_id == ctx.org_id
+        && prior.factory_project_id == ctx.factory_project_id
+        && prior.kickoff_key == input.kickoff_key
+        && prior.message.as_deref() == input.kickoff_message
+        && non_empty(input.expected_binding_id).is_none_or(|expected| prior.binding_id == expected)
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    fn input<'a>(session: &'a WorkItemSession, work_item: &'a NewWorkItem) -> RunStartInput<'a> {
+        RunStartInput {
+            org_id: "org-a",
+            factory_project_id: "project-a",
+            user_id: "user-a",
+            role: "build",
+            session,
+            resource_id: "resource-a",
+            kickoff_key: "kickoff-a",
+            kickoff_message: Some("start"),
+            expected_binding_id: Some("binding-a"),
+            work_item_id: Some("item-a"),
+            work_item,
+            now_ms: 0,
+        }
+    }
+
+    fn binding() -> RunBinding {
+        RunBinding {
+            id: "binding-a".to_owned(),
+            org_id: "org-a".to_owned(),
+            factory_project_id: "project-a".to_owned(),
+            work_item_id: "item-a".to_owned(),
+            role: "build".to_owned(),
+            thread_id: "thread-a".to_owned(),
+            resource_id: "resource-a".to_owned(),
+            session_id: "session-a".to_owned(),
+            branch: "branch-a".to_owned(),
+            created_at_ms: 0,
+        }
+    }
+
+    #[test]
+    fn start_binding_replay_requires_the_full_tenant_project_and_session_scope() {
+        let binding = binding();
+        let scope = RunBindingScope {
+            org_id: "org-a",
+            factory_project_id: "project-a",
+            work_item_id: Some("item-a"),
+            role: "build",
+            thread_id: "thread-a",
+            resource_id: "resource-a",
+            session_id: "session-a",
+            branch: "branch-a",
+        };
+        assert!(binding.matches_scope(scope));
+
+        for conflicting_scope in [
+            RunBindingScope {
+                org_id: "org-b",
+                ..scope
+            },
+            RunBindingScope {
+                factory_project_id: "project-b",
+                ..scope
+            },
+            RunBindingScope {
+                work_item_id: Some("item-b"),
+                ..scope
+            },
+            RunBindingScope {
+                role: "review",
+                ..scope
+            },
+            RunBindingScope {
+                thread_id: "thread-b",
+                ..scope
+            },
+            RunBindingScope {
+                resource_id: "resource-b",
+                ..scope
+            },
+            RunBindingScope {
+                session_id: "session-b",
+                ..scope
+            },
+            RunBindingScope {
+                branch: "branch-b",
+                ..scope
+            },
+        ] {
+            assert!(!binding.matches_scope(conflicting_scope));
+        }
+    }
+
+    #[test]
+    fn pending_start_replay_rejects_tenant_project_attempt_and_payload_conflicts() {
+        let session = WorkItemSession {
+            session_id: "session-a".to_owned(),
+            branch: "branch-a".to_owned(),
+            thread_id: "thread-a".to_owned(),
+        };
+        let work_item = NewWorkItem {
+            board: None,
+            external_source: None,
+            parent_work_item_id: None,
+            title: "item".to_owned(),
+            description: None,
+            stages: None,
+            metadata: None,
+        };
+        let mut request = input(&session, &work_item);
+        let context = RunStartContext {
+            org_id: "org-a",
+            factory_project_id: "project-a",
+            user_id: "user-a",
+            role: "build",
+            session: &session,
+            now_ms: 0,
+        };
+        let mut prior = PendingStartRow {
+            id: "pending-a".to_owned(),
+            org_id: "org-a".to_owned(),
+            factory_project_id: "project-a".to_owned(),
+            binding_id: "binding-a".to_owned(),
+            kickoff_key: "kickoff-a".to_owned(),
+            message: Some("start".to_owned()),
+            status: "pending".to_owned(),
+            attempts: 0,
+            claim_generation: 0,
+            available_at_ms: 0,
+            lease_owner: None,
+            lease_expires_at_ms: None,
+            failure_code: None,
+            last_error: None,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        };
+        assert!(pending_start_matches_replay_scope(
+            &prior, &context, &request
+        ));
+
+        prior.org_id = "org-b".to_owned();
+        assert!(!pending_start_matches_replay_scope(
+            &prior, &context, &request
+        ));
+        prior.org_id = "org-a".to_owned();
+        prior.factory_project_id = "project-b".to_owned();
+        assert!(!pending_start_matches_replay_scope(
+            &prior, &context, &request
+        ));
+        prior.factory_project_id = "project-a".to_owned();
+        request.kickoff_key = "kickoff-b";
+        assert!(!pending_start_matches_replay_scope(
+            &prior, &context, &request
+        ));
+        request.kickoff_key = "kickoff-a";
+        request.expected_binding_id = Some("binding-b");
+        assert!(!pending_start_matches_replay_scope(
+            &prior, &context, &request
+        ));
+        request.expected_binding_id = Some("binding-a");
+        request.kickoff_message = Some("changed");
+        assert!(!pending_start_matches_replay_scope(
+            &prior, &context, &request
+        ));
+    }
 }

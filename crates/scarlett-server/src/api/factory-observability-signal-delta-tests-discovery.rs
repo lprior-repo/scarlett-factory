@@ -76,7 +76,7 @@ async fn insert_metric(
 /// environment and the storage-domain-unavailable gate governs reads.
 async fn router_without_local_extension(fx: &Fixture) -> Result<Router, Box<dyn Error>> {
     let storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     Ok(crate::units::test_app(storage))
 }
 

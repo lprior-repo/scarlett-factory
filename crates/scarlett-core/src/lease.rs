@@ -137,12 +137,29 @@ mod tests {
 
         assert_eq!(pool.acquire(1), Ok(2));
         assert!(pool.check_invariant());
+        let before_stale_release = pool.clone();
         assert_eq!(pool.release(0), Err(LeaseError::NotOwner));
-        assert_eq!(pool.owner(), Some(1));
+        assert_eq!(pool, before_stale_release);
         assert!(pool.check_invariant());
 
         assert_eq!(pool.release(1), Ok(()));
         assert_eq!(pool.owner(), None);
+        assert!(pool.check_invariant());
+    }
+
+    #[test]
+    fn exhausted_fence_does_not_mutate_a_released_pool() {
+        let mut pool = LeasePool::<2>::new();
+        pool.fence = u64::MAX - 1;
+
+        assert_eq!(pool.acquire(0), Ok(u64::MAX));
+        assert!(pool.check_invariant());
+        assert_eq!(pool.release(0), Ok(()));
+        assert!(pool.check_invariant());
+
+        let before_exhausted_acquire = pool.clone();
+        assert_eq!(pool.acquire(1), Err(LeaseError::FenceExhausted));
+        assert_eq!(pool, before_exhausted_acquire);
         assert!(pool.check_invariant());
     }
 

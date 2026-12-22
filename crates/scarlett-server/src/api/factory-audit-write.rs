@@ -2,7 +2,7 @@ use axum::http::{HeaderMap, header};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use super::factory_js_text;
 
@@ -36,7 +36,15 @@ pub(super) async fn record<T: Serialize>(
     event: Event<'_, T>,
     headers: &HeaderMap,
 ) -> Result<(), Error> {
-    record_human(pool, event, None, None, headers).await
+    let mut conn = pool.acquire().await?;
+    record_human(&mut conn, event, None, None, headers).await
+}
+pub(super) async fn record_tx<T: Serialize>(
+    conn: &mut PgConnection,
+    event: Event<'_, T>,
+    headers: &HeaderMap,
+) -> Result<(), Error> {
+    record_human(conn, event, None, None, headers).await
 }
 
 pub(super) async fn record_org<T: Serialize>(
@@ -44,7 +52,8 @@ pub(super) async fn record_org<T: Serialize>(
     event: Event<'_, T, Option<&str>>,
     headers: &HeaderMap,
 ) -> Result<(), Error> {
-    record_human(pool, event, None, None, headers).await
+    let mut conn = pool.acquire().await?;
+    record_human(&mut conn, event, None, None, headers).await
 }
 
 pub(super) async fn record_human_once<T: Serialize>(
@@ -54,7 +63,8 @@ pub(super) async fn record_human_once<T: Serialize>(
     headers: &HeaderMap,
 ) -> Result<(), Error> {
     let id = idempotent_id(&event, key)?;
-    record_human(pool, event, Some(id), None, headers).await
+    let mut conn = pool.acquire().await?;
+    record_human(&mut conn, event, Some(id), None, headers).await
 }
 
 pub(super) async fn record_repository<T: Serialize>(
@@ -64,11 +74,12 @@ pub(super) async fn record_repository<T: Serialize>(
     id: Option<String>,
     headers: &HeaderMap,
 ) -> Result<(), Error> {
-    record_human(pool, event, id, Some(repository), headers).await
+    let mut conn = pool.acquire().await?;
+    record_human(&mut conn, event, id, Some(repository), headers).await
 }
 
 async fn record_human<'a, T: Serialize, P: Into<Option<&'a str>>>(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     event: Event<'a, T, P>,
     id: Option<String>,
     repository: Option<&str>,
@@ -94,7 +105,7 @@ async fn record_human<'a, T: Serialize, P: Into<Option<&'a str>>>(
     .bind(event.project.into())
     .bind(request_context(headers))
     .bind(repository)
-    .execute(pool)
+    .execute(&mut *conn)
     .await?;
     Ok(())
 }

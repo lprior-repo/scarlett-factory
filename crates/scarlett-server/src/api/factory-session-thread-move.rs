@@ -84,7 +84,7 @@ async fn migrate_session(pool: &PgPool, id: &str) -> sqlx::Result<()> {
     if session.migrate && resource != id {
         let own_only = session.private && project == Some(resource);
         let threads = sqlx::query_scalar::<_, String>(
-            r#"SELECT id FROM mastra_threads
+            r#"SELECT id FROM scarlett_threads
                WHERE ("resourceId"=$1 AND (NOT $3 OR id=$1))
                   OR ("resourceId"=$2 AND metadata::jsonb @> jsonb_build_object(
                         'factorySessionId',$1::text,'factoryResourceMovePending',true))
@@ -98,7 +98,7 @@ async fn migrate_session(pool: &PgPool, id: &str) -> sqlx::Result<()> {
         for thread in threads {
             reassign(&mut tx, &thread, resource).await?;
             move_observation_vectors(&mut tx, &thread, resource).await?;
-            sqlx::query("UPDATE mastra_threads SET metadata = COALESCE(metadata::jsonb,'{}') ||
+            sqlx::query("UPDATE scarlett_threads SET metadata = COALESCE(metadata::jsonb,'{}') ||
                 jsonb_build_object('factorySessionId',$2::text,'factoryResourceMovePending',false) WHERE id=$1")
                 .bind(thread).bind(id).execute(&mut *tx).await?;
         }
@@ -116,7 +116,7 @@ async fn migrate_session(pool: &PgPool, id: &str) -> sqlx::Result<()> {
         && !session.private
         && personal
         && sqlx::query_scalar::<_, bool>(
-            r#"SELECT EXISTS (SELECT 1 FROM mastra_threads WHERE id=$1 AND "resourceId"=$2)"#,
+            r#"SELECT EXISTS (SELECT 1 FROM scarlett_threads WHERE id=$1 AND "resourceId"=$2)"#,
         )
         .bind(id)
         .bind(&session.user_id)
@@ -145,7 +145,7 @@ pub(super) async fn threads_to_move(
 ) -> Result<Vec<String>, sqlx::Error> {
     let movable: Vec<&str> = std::iter::once(user_id).chain(factory_project_id).collect();
     sqlx::query_scalar::<_, String>(
-        "SELECT t.id FROM mastra_threads t \
+        "SELECT t.id FROM scarlett_threads t \
          WHERE (t.id = $1 OR t.metadata::jsonb @> jsonb_build_object('factorySessionId', $1)) \
            AND t.\"resourceId\" = ANY($2) AND t.\"resourceId\" <> $3",
     )
@@ -183,7 +183,7 @@ pub(super) async fn move_threads(
 async fn move_thread(pool: &PgPool, thread_id: &str, resource_id: &str) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     let current: Option<String> =
-        sqlx::query_scalar("SELECT \"resourceId\" FROM mastra_threads WHERE id = $1 FOR UPDATE")
+        sqlx::query_scalar("SELECT \"resourceId\" FROM scarlett_threads WHERE id = $1 FOR UPDATE")
             .bind(thread_id)
             .fetch_optional(&mut *tx)
             .await?;
@@ -197,14 +197,14 @@ async fn move_thread(pool: &PgPool, thread_id: &str, resource_id: &str) -> Resul
 
 async fn reassign(conn: &mut PgConnection, thread_id: &str, resource_id: &str) -> sqlx::Result<()> {
     sqlx::query(
-            "UPDATE mastra_threads SET \"resourceId\" = $2, \"updatedAt\" = NOW(), \"updatedAtZ\" = NOW() \
+            "UPDATE scarlett_threads SET \"resourceId\" = $2, \"updatedAt\" = NOW(), \"updatedAtZ\" = NOW() \
              WHERE id = $1",
         )
         .bind(thread_id)
         .bind(resource_id)
         .execute(&mut *conn)
         .await?;
-    sqlx::query("UPDATE mastra_messages SET \"resourceId\" = $2 WHERE thread_id = $1")
+    sqlx::query("UPDATE scarlett_messages SET \"resourceId\" = $2 WHERE thread_id = $1")
         .bind(thread_id)
         .bind(resource_id)
         .execute(conn)

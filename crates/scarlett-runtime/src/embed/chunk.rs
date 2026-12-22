@@ -49,6 +49,9 @@ fn split_js_whitespace(units: &[u16]) -> Vec<&[u16]> {
 }
 
 pub fn chunk_message_text(units: &[u16], max_chars: usize) -> Vec<Vec<u16>> {
+    if max_chars == 0 {
+        return Vec::new();
+    }
     let mut chunks: Vec<Vec<u16>> = Vec::new();
     let mut current: Vec<u16> = Vec::new();
 
@@ -57,7 +60,22 @@ pub fn chunk_message_text(units: &[u16], max_chars: usize) -> Vec<Vec<u16>> {
             if !current.is_empty() {
                 chunks.push(std::mem::take(&mut current));
             }
-            chunks.extend(word.chunks(max_chars).map(<[u16]>::to_vec));
+            let mut start = 0;
+            while start < word.len() {
+                let mut end = start + (word.len() - start).min(max_chars);
+                if end < word.len()
+                    && (0xD800..=0xDBFF).contains(&word[end - 1])
+                    && (0xDC00..=0xDFFF).contains(&word[end])
+                {
+                    if end == start + 1 {
+                        end += 1;
+                    } else {
+                        end -= 1;
+                    }
+                }
+                chunks.push(word[start..end].to_vec());
+                start = end;
+            }
             continue;
         }
         let separator = usize::from(!current.is_empty());

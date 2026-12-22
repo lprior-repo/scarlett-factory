@@ -6,7 +6,6 @@ pub enum RunErrorRecovery {
     Credentials,
     Model,
     MemoryModel,
-    Credits,
     Continue,
     NewSession,
 }
@@ -156,9 +155,7 @@ fn link_for_recovery(
         RunErrorRecovery::Credentials => settings_link(input, false),
         RunErrorRecovery::Model => session_link(input, "Change model"),
         RunErrorRecovery::MemoryModel => settings_link(input, true),
-        RunErrorRecovery::Credits | RunErrorRecovery::Continue | RunErrorRecovery::NewSession => {
-            None
-        }
+        RunErrorRecovery::Continue | RunErrorRecovery::NewSession => None,
     }
 }
 

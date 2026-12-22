@@ -1,15 +1,15 @@
 use super::PROTECTED_ID_PREFIX;
 
-pub(super) const GRANTS: &str = "mastra_protected_incarnations";
-pub(super) const PREFIX: &str = "mastra_protected_incarnation_";
-pub(super) const CANONICAL: &str = "mastra_protected_incarnation_canonical";
-pub(super) const VALID_SCOPE: &str = "mastra_protected_incarnation_valid_scope";
-pub(super) const THREAD: &str = "mastra_protected_incarnation_guard";
-pub(super) const GRANT: &str = "mastra_protected_incarnation_grant_guard";
-pub(super) const DISABLED: &str = "mastra_protected_incarnation_00_mint_disabled";
-pub(super) const CHILD: &str = "mastra_protected_incarnation_child_guard";
+pub(super) const GRANTS: &str = "scarlett_protected_incarnations";
+pub(super) const PREFIX: &str = "scarlett_protected_incarnation_";
+pub(super) const CANONICAL: &str = "scarlett_protected_incarnation_canonical";
+pub(super) const VALID_SCOPE: &str = "scarlett_protected_incarnation_valid_scope";
+pub(super) const THREAD: &str = "scarlett_protected_incarnation_guard";
+pub(super) const GRANT: &str = "scarlett_protected_incarnation_grant_guard";
+pub(super) const DISABLED: &str = "scarlett_protected_incarnation_00_mint_disabled";
+pub(super) const CHILD: &str = "scarlett_protected_incarnation_child_guard";
 
-pub(super) const GRANT_TABLE: &str = r#"CREATE TABLE public.mastra_protected_incarnations (
+pub(super) const GRANT_TABLE: &str = r#"CREATE TABLE public.scarlett_protected_incarnations (
     thread_id text COLLATE pg_catalog."C" PRIMARY KEY DEFAULT
         ('__PREFIX__'::text || pg_catalog.gen_random_uuid()::text),
     resource_id text NOT NULL,
@@ -17,12 +17,12 @@ pub(super) const GRANT_TABLE: &str = r#"CREATE TABLE public.mastra_protected_inc
     user_id text NOT NULL,
     profile_revision bigint NOT NULL,
     created_at bigint NOT NULL,
-    CONSTRAINT mastra_protected_incarnations_parent_fkey FOREIGN KEY (thread_id)
-        REFERENCES public.mastra_threads(id) DEFERRABLE INITIALLY DEFERRED,
-    CONSTRAINT mastra_protected_incarnations_id_check
-        CHECK (public.mastra_protected_incarnation_canonical(thread_id)),
-    CONSTRAINT mastra_protected_incarnations_scope_check
-        CHECK (public.mastra_protected_incarnation_valid_scope(resource_id, org_id, user_id, profile_revision))
+    CONSTRAINT scarlett_protected_incarnations_parent_fkey FOREIGN KEY (thread_id)
+        REFERENCES public.scarlett_threads(id) DEFERRABLE INITIALLY DEFERRED,
+    CONSTRAINT scarlett_protected_incarnations_id_check
+        CHECK (public.scarlett_protected_incarnation_canonical(thread_id)),
+    CONSTRAINT scarlett_protected_incarnations_scope_check
+        CHECK (public.scarlett_protected_incarnation_valid_scope(resource_id, org_id, user_id, profile_revision))
 )"#;
 
 const CANONICAL_BODY: &str = r#"SELECT octet_length($1) = 51 AND $1 COLLATE pg_catalog."C" ~
@@ -39,7 +39,7 @@ DECLARE
 BEGIN
     IF TG_OP = 'TRUNCATE' THEN
         IF current_setting('transaction_isolation') <> 'read committed'
-            OR EXISTS (SELECT 1 FROM public.mastra_threads WHERE starts_with(id COLLATE pg_catalog."C", '__PREFIX__')) THEN
+            OR EXISTS (SELECT 1 FROM public.scarlett_threads WHERE starts_with(id COLLATE pg_catalog."C", '__PREFIX__')) THEN
             RAISE EXCEPTION 'cannot truncate protected threads' USING ERRCODE = 'SQ103';
         END IF;
         RETURN NULL;
@@ -52,17 +52,17 @@ BEGIN
     IF starts_with(scoped_id COLLATE pg_catalog."C", '__PREFIX__') IS NOT TRUE THEN
         RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
     END IF;
-    IF to_regclass('public.mastra_protected_incarnations') IS NULL THEN
+    IF to_regclass('public.scarlett_protected_incarnations') IS NULL THEN
         RAISE EXCEPTION 'protected incarnation schema is missing' USING ERRCODE = 'SQ107';
     END IF;
-    SELECT resource_id, public.mastra_protected_incarnation_valid_scope(resource_id, org_id, user_id, profile_revision), xmin
-        INTO protected_resource, valid_scope, grant_origin FROM public.mastra_protected_incarnations
+    SELECT resource_id, public.scarlett_protected_incarnation_valid_scope(resource_id, org_id, user_id, profile_revision), xmin
+        INTO protected_resource, valid_scope, grant_origin FROM public.scarlett_protected_incarnations
         WHERE thread_id = scoped_id COLLATE pg_catalog."C";
-    IF valid_scope IS NOT TRUE OR NOT public.mastra_protected_incarnation_canonical(scoped_id) THEN
+    IF valid_scope IS NOT TRUE OR NOT public.scarlett_protected_incarnation_canonical(scoped_id) THEN
         RAISE EXCEPTION 'protected thread has no canonical grant' USING ERRCODE = 'SQ105';
     END IF;
     IF TG_OP = 'INSERT' THEN
-        IF EXISTS (SELECT 1 FROM public.mastra_threads WHERE id = scoped_id) THEN
+        IF EXISTS (SELECT 1 FROM public.scarlett_threads WHERE id = scoped_id) THEN
             RAISE EXCEPTION 'protected parent already exists' USING ERRCODE = 'SQ104';
         END IF;
         IF grant_origin IS DISTINCT FROM pg_current_xact_id()::xid THEN
@@ -93,10 +93,10 @@ BEGIN
     IF TG_OP <> 'INSERT' THEN
         RAISE EXCEPTION 'protected grant is immutable' USING ERRCODE = 'SQ106';
     END IF;
-    IF public.mastra_protected_incarnation_canonical(NEW.thread_id) IS NOT TRUE THEN
+    IF public.scarlett_protected_incarnation_canonical(NEW.thread_id) IS NOT TRUE THEN
         RAISE EXCEPTION 'grant thread id is not canonical' USING ERRCODE = 'SQ105';
     END IF;
-    IF EXISTS (SELECT 1 FROM public.mastra_threads WHERE id = (NEW.thread_id COLLATE pg_catalog."default")) THEN
+    IF EXISTS (SELECT 1 FROM public.scarlett_threads WHERE id = (NEW.thread_id COLLATE pg_catalog."default")) THEN
         RAISE EXCEPTION 'cannot promote an existing parent' USING ERRCODE = 'SQ104';
     END IF;
     RETURN NEW;
@@ -236,7 +236,7 @@ impl Trigger {
                 arg: Some(arg),
             },
             Self {
-                name: "mastra_protected_incarnation_child_truncate",
+                name: "scarlett_protected_incarnation_child_truncate",
                 function: CHILD,
                 event: Event::Truncate,
                 arg: Some(arg),
@@ -260,13 +260,13 @@ impl Trigger {
 
 pub(super) const THREAD_TRIGGERS: [Trigger; 2] = [
     Trigger {
-        name: "mastra_protected_incarnation_thread_guard",
+        name: "scarlett_protected_incarnation_thread_guard",
         function: THREAD,
         event: Event::RowWrite,
         arg: None,
     },
     Trigger {
-        name: "mastra_protected_incarnation_thread_truncate",
+        name: "scarlett_protected_incarnation_thread_truncate",
         function: THREAD,
         event: Event::Truncate,
         arg: None,
@@ -274,13 +274,13 @@ pub(super) const THREAD_TRIGGERS: [Trigger; 2] = [
 ];
 pub(super) const GRANT_TRIGGERS: [Trigger; 3] = [
     Trigger {
-        name: "mastra_protected_incarnation_grant_guard",
+        name: "scarlett_protected_incarnation_grant_guard",
         function: GRANT,
         event: Event::RowWrite,
         arg: None,
     },
     Trigger {
-        name: "mastra_protected_incarnation_grant_truncate",
+        name: "scarlett_protected_incarnation_grant_truncate",
         function: GRANT,
         event: Event::Truncate,
         arg: None,

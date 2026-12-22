@@ -171,6 +171,8 @@ async fn mounted_board_lifecycle_persists_reads_and_scopes_project_changes() -> 
     let (status, phases_after_update) = send(&router, Method::GET, &phases_path, None).await?;
     assert_eq!(status, StatusCode::OK, "{phases_after_update}");
     assert_eq!(phases_after_update["phases"][0]["phase"], "ready");
+    assert_eq!(phases_after_update["phases"][0]["total"], 1);
+    assert_eq!(phases_after_update["workItems"][0]["id"], board_item_id);
     let (status, peer_after_update) = send(&router, Method::GET, &peer_detail_path, None).await?;
     assert_eq!(status, StatusCode::OK, "{peer_after_update}");
     assert_eq!(peer_after_update["board"]["name"], "Peer launch board");

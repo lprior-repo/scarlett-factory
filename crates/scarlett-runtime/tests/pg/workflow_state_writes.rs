@@ -25,23 +25,23 @@ static WRITE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new((
 
 async fn reset_run(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "DELETE FROM public.mastra_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2",
+        "DELETE FROM public.scarlett_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2",
     )
     .bind(WRITE_WORKFLOW)
     .bind(WRITE_RUN)
     .execute(pool)
     .await?;
-    sqlx::query("DELETE FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
+    sqlx::query("DELETE FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
         .bind(WRITE_WORKFLOW)
         .bind(WRITE_RUN)
         .execute(pool)
         .await?;
-    sqlx::query("DELETE FROM public.mastra_workflow_run_owners WHERE \"runId\" = $1")
+    sqlx::query("DELETE FROM public.scarlett_workflow_run_owners WHERE \"runId\" = $1")
         .bind(WRITE_RUN)
         .execute(pool)
         .await?;
     sqlx::query(
-        r#"INSERT INTO public.mastra_workflow_runs
+        r#"INSERT INTO public.scarlett_workflow_runs
             (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
              "stateSeq", "statePatchCount", "statePatchBytes", "stateBytes", "runToken",
              "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
@@ -54,7 +54,7 @@ async fn reset_run(pool: &PgPool) -> Result<(), sqlx::Error> {
     .execute(pool)
     .await?;
     sqlx::query(
-        r#"INSERT INTO public.mastra_workflow_run_entries
+        r#"INSERT INTO public.scarlett_workflow_run_entries
             (workflow_name, run_id, seq, kind, step_id, payload)
             VALUES ($1, $2, 1, 'state', NULL, $3::jsonb),
                    ($1, $2, 2, 'state-patch', NULL, $4::jsonb)"#,
@@ -79,7 +79,7 @@ async fn checkpoint_replaces_state_only_when_state_sequence_is_current()
     write_state_checkpoint(&pool, WRITE_WORKFLOW, WRITE_RUN, 1, &json!({"stale": true})).await?;
     let stale = sqlx::query(
         r#"SELECT "lastSeq", "stateSeq", "statePatchCount", "statePatchBytes", "stateBytes",
-                  "updatedAtZ" FROM public.mastra_workflow_runs WHERE workflow_name=$1 AND run_id=$2"#,
+                  "updatedAtZ" FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2"#,
     )
     .bind(WRITE_WORKFLOW)
     .bind(WRITE_RUN)
@@ -88,12 +88,18 @@ async fn checkpoint_replaces_state_only_when_state_sequence_is_current()
     assert_eq!(stale.try_get::<i32, _>("lastSeq")?, 2);
     assert_eq!(stale.try_get::<i32, _>("stateSeq")?, 2);
     assert_eq!(stale.try_get::<i32, _>("statePatchCount")?, 2);
+    assert_eq!(stale.try_get::<i32, _>("statePatchBytes")?, 12);
+    assert_eq!(stale.try_get::<Option<i32>, _>("stateBytes")?, Some(20));
+    assert_eq!(
+        load_workflow_run_state(&pool, WRITE_WORKFLOW, WRITE_RUN, None, None).await?,
+        Some(json!({"count": 2, "keep": "initial"}))
+    );
 
     write_state_checkpoint(&pool, WRITE_WORKFLOW, WRITE_RUN, 2, &state).await?;
     let current = sqlx::query(
         r#"SELECT "lastSeq", "stateSeq", "statePatchCount", "statePatchBytes", "stateBytes",
                   "updatedAtZ" = '2026-01-01T00:00:00Z' AS original_timestamp
-           FROM public.mastra_workflow_runs WHERE workflow_name=$1 AND run_id=$2"#,
+           FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2"#,
     )
     .bind(WRITE_WORKFLOW)
     .bind(WRITE_RUN)
@@ -135,7 +141,7 @@ async fn due_checkpoint_rebuilds_state_and_resets_patch_counters() -> Result<(),
     );
     let run = sqlx::query(
         r#"SELECT "lastSeq", "stateSeq", "statePatchCount", "statePatchBytes", "stateBytes"
-        FROM public.mastra_workflow_runs WHERE workflow_name=$1 AND run_id=$2"#,
+        FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2"#,
     )
     .bind(WRITE_WORKFLOW)
     .bind(WRITE_RUN)
@@ -146,6 +152,10 @@ async fn due_checkpoint_rebuilds_state_and_resets_patch_counters() -> Result<(),
     assert_eq!(run.try_get::<i32, _>("statePatchCount")?, 0);
     assert_eq!(run.try_get::<i32, _>("statePatchBytes")?, 0);
     assert_eq!(run.try_get::<Option<i32>, _>("stateBytes")?, Some(28));
+    assert_eq!(
+        load_workflow_run_state(&pool, WRITE_WORKFLOW, WRITE_RUN, None, None).await?,
+        Some(json!({"count": 2, "keep": "initial"}))
+    );
     assert!(
         !checkpoint_state_if_due(
             &pool,
@@ -217,7 +227,7 @@ async fn drafts_preserve_full_and_delta_payloads_without_changing_state_counters
     assert_eq!(draft_seq, 5);
 
     let payloads = sqlx::query(
-        r#"SELECT seq, payload FROM public.mastra_workflow_run_entries
+        r#"SELECT seq, payload FROM public.scarlett_workflow_run_entries
         WHERE workflow_name=$1 AND run_id=$2 AND kind='state-draft' ORDER BY seq"#,
     )
     .bind(WRITE_WORKFLOW)
@@ -240,7 +250,7 @@ async fn drafts_preserve_full_and_delta_payloads_without_changing_state_counters
 
     let run = sqlx::query(
         r#"SELECT "lastSeq", "stateShared", "stateSeq", "statePatchCount", "statePatchBytes", "stateBytes"
-        FROM public.mastra_workflow_runs WHERE workflow_name=$1 AND run_id=$2"#,
+        FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2"#,
     )
     .bind(WRITE_WORKFLOW)
     .bind(WRITE_RUN)
@@ -312,7 +322,7 @@ async fn draft_requires_current_explicit_owner_generation() -> Result<(), Box<dy
     .await;
     assert!(matches!(stale, Err(WorkflowStateWriteError::Fence(_))));
     let run = sqlx::query(
-        r#"SELECT "lastSeq" FROM public.mastra_workflow_runs WHERE workflow_name=$1 AND run_id=$2"#,
+        r#"SELECT "lastSeq" FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2"#,
     )
     .bind(WRITE_WORKFLOW)
     .bind(WRITE_RUN)

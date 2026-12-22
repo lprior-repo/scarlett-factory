@@ -20,7 +20,7 @@ package-native --prefix "$prefix" --bin "$binary"
 The server discovers the packaged Dioxus files under
 `current/share/scarlett/studio` relative to the installed executable.
 Run it from a clean directory with a dedicated database and encryption key.
-A project-local UI or an explicit `MASTRACODE_UI_DIST` can override the
+A project-local UI or an explicit `SCARLETT_UI_DIST` can override the
 installed assets. Repeating the packaging command switches the current
 release and retains the previous one. This package contains the server and
 UI only. The user service installer also builds both workers. Both paths

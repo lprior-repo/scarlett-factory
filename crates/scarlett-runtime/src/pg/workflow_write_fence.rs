@@ -23,7 +23,7 @@ pub enum WorkflowWriteFenceError {
     },
 }
 
-const WORKFLOW_RUN_CLAIMS: &str = "public.mastra_workflow_run_owners";
+const WORKFLOW_RUN_CLAIMS: &str = "public.scarlett_workflow_run_owners";
 
 pub(crate) async fn assert_write_fence(
     tx: &mut Transaction<'_, Postgres>,

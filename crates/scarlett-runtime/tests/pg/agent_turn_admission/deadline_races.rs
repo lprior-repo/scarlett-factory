@@ -2,7 +2,7 @@ use super::*;
 use scarlett_runtime::pg::agent_turn_admission::{
     ClaimOutcome, Settlement, begin_effect, claim_next_turn, settle_admission_turn,
 };
-use scarlett_runtime::pg::mastra_memory::{NewMessage, Order};
+use scarlett_runtime::pg::scarlett_memory::{NewMessage, Order};
 use serde_json::json;
 use sqlx::{Connection, Executor, PgConnection};
 
@@ -13,7 +13,7 @@ async fn effect_expiry_blocks_claim_and_settlement_then_keeps_successor_queued()
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "deadline-races";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let first = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let second = admit(&pool, THREAD, RESOURCE, json!({"turn": 2})).await?;
         assert_eq!(second.seq, first.seq + 1);
@@ -66,7 +66,7 @@ async fn effect_expiry_blocks_claim_and_settlement_then_keeps_successor_queued()
             "an expired effect deadline must fail the settlement, got {expired:?}"
         );
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             0,
             "the expired settlement must write no transcript rows"
         );
@@ -104,7 +104,7 @@ async fn settlement_first_blocks_claim_and_terminal_replay_ignores_deadline()
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "deadline-settled";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {
@@ -161,7 +161,7 @@ async fn settlement_first_blocks_claim_and_terminal_replay_ignores_deadline()
         );
         assert_eq!(replayed.state, AdmissionState::Completed);
         assert_eq!(
-            scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?,
+            scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?,
             2
         );
         Ok(())
@@ -176,7 +176,7 @@ async fn settlement_waiting_on_row_lock_fails_when_its_deadline_passes()
     with_scratch(|pool, options| async move {
         const THREAD: &str = "deadline-lock-wait";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {
@@ -189,7 +189,7 @@ async fn settlement_waiting_on_row_lock_fails_when_its_deadline_passes()
             &admitted.admission_id,
             1,
             "owner-1",
-            1_000,
+            600_000,
         )
         .await?;
 
@@ -198,11 +198,15 @@ async fn settlement_waiting_on_row_lock_fails_when_its_deadline_passes()
         let mut blocker = PgConnection::connect_with(&options.clone()).await?;
         sqlx::query("BEGIN").execute(&mut blocker).await?;
         sqlx::query(
-            "SELECT admission_id FROM mastra_agent_turn_admissions WHERE admission_id=$1 FOR UPDATE",
+            "SELECT admission_id FROM scarlett_agent_turn_admissions WHERE admission_id=$1 FOR UPDATE",
         )
         .bind(&admitted.admission_id)
         .execute(&mut blocker)
         .await?;
+        let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut blocker)
+            .await?;
+        let mut observer = PgConnection::connect_with(&options.clone()).await?;
 
         let settle_pool = pool.clone();
         let completion = Settlement::Completed {
@@ -228,10 +232,55 @@ async fn settlement_waiting_on_row_lock_fails_when_its_deadline_passes()
             settle_admission_turn(&settle_pool, RESOURCE, THREAD, &permission, &completion).await
         });
 
+        // Do not expire the lease until PostgreSQL confirms this settlement
+        // backend is waiting on the admission row lock held by `blocker`.
+        let wait_for_lock = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            async {
+                loop {
+                    let waiting_pid = sqlx::query_scalar::<_, i32>(
+                        "SELECT activity.pid FROM pg_stat_activity AS activity \
+                         WHERE activity.datname = current_database() \
+                           AND activity.pid <> pg_backend_pid() AND activity.pid <> $1 \
+                           AND activity.state = 'active' AND activity.wait_event_type = 'Lock' \
+                           AND $1 = ANY(pg_blocking_pids(activity.pid)) \
+                           AND activity.query LIKE '%FROM scarlett_agent_turn_admissions WHERE thread_id =%' \
+                         LIMIT 1",
+                    )
+                    .bind(blocker_pid)
+                    .fetch_optional(&mut observer)
+                    .await?;
+                    if let Some(pid) = waiting_pid {
+                        break Ok::<_, sqlx::Error>(pid);
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            },
+        )
+        .await;
+        let settlement_pid = match wait_for_lock {
+            Ok(Ok(pid)) => pid,
+            Ok(Err(error)) => {
+                settle_task.abort();
+                let _ = settle_task.await;
+                sqlx::query("ROLLBACK").execute(&mut blocker).await?;
+                return Err(error.into());
+            }
+            Err(_) => {
+                settle_task.abort();
+                let _ = settle_task.await;
+                sqlx::query("ROLLBACK").execute(&mut blocker).await?;
+                return Err(io::Error::other(
+                    "settlement did not block on the held admission row lock",
+                )
+                .into());
+            }
+        };
+
         // Expire through the lock holder itself: the pool's UPDATE would
         // block on the same row lock the settlement waits on.
         sqlx::query(
-            "UPDATE mastra_agent_turn_admissions SET effect_lease_expires_at = 1 WHERE admission_id = $1",
+            "UPDATE scarlett_agent_turn_admissions SET effect_lease_expires_at = 1 WHERE admission_id = $1",
         )
         .bind(&admitted.admission_id)
         .execute(&mut blocker)
@@ -242,14 +291,15 @@ async fn settlement_waiting_on_row_lock_fails_when_its_deadline_passes()
         })?;
         assert!(
             matches!(outcome, Err(QueueAdmissionError::EffectExpired)),
-            "a settlement whose deadline passes while waiting on the row lock must fail, got {outcome:?}"
+            "settlement backend {settlement_pid} must fail when its deadline passes while waiting on the row lock, got {outcome:?}"
         );
         let row = read_admission(&pool, RESOURCE, THREAD, &admitted.admission_id)
             .await?
             .ok_or_else(|| io::Error::other("admission vanished"))?;
         assert_eq!(row.state, AdmissionState::EffectStarted);
+        assert_eq!(row.effect_lease_expires_at, Some(1));
         assert!(row.settled_at.is_none());
-        assert_eq!(scarlett_runtime::pg::mastra_memory::count_messages(&pool, THREAD, RESOURCE).await?, 0);
+        assert_eq!(scarlett_runtime::pg::scarlett_memory::count_messages(&pool, THREAD, RESOURCE).await?, 0);
         Ok(())
     })
     .await
@@ -262,7 +312,7 @@ async fn pair_write_is_utc_ordered_under_a_non_utc_session_spanning_a_backward_c
     with_scratch(|pool, options| async move {
         const THREAD: &str = "dst-backward";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {
@@ -322,7 +372,7 @@ async fn pair_write_is_utc_ordered_under_a_non_utc_session_spanning_a_backward_c
         .await?;
         assert!(!settled.already_settled);
 
-        let messages = scarlett_runtime::pg::mastra_memory::list_messages(&local_pool, THREAD, RESOURCE, 0, 10, Order::Asc).await?;
+        let messages = scarlett_runtime::pg::scarlett_memory::list_messages(&local_pool, THREAD, RESOURCE, 0, 10, Order::Asc).await?;
         assert_eq!(messages.len(), 2);
         assert_eq!(
             messages[0]["id"], json!("msg-dst-u"),
@@ -331,11 +381,11 @@ async fn pair_write_is_utc_ordered_under_a_non_utc_session_spanning_a_backward_c
         assert_eq!(messages[1]["id"], json!("msg-dst-a"));
 
         let created_at_user: String =
-            sqlx::query_scalar("SELECT \"createdAt\"::text FROM mastra_messages WHERE id='msg-dst-u'")
+            sqlx::query_scalar("SELECT \"createdAt\"::text FROM scarlett_messages WHERE id='msg-dst-u'")
                 .fetch_one(&local_pool)
                 .await?;
         let created_at_assistant: String =
-            sqlx::query_scalar("SELECT \"createdAt\"::text FROM mastra_messages WHERE id='msg-dst-a'")
+            sqlx::query_scalar("SELECT \"createdAt\"::text FROM scarlett_messages WHERE id='msg-dst-a'")
                 .fetch_one(&local_pool)
                 .await?;
         assert_eq!(created_at_user, "2026-11-01 05:50:00");

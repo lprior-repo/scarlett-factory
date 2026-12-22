@@ -11,7 +11,7 @@ async fn prepared(router: &Router) -> TestResult<Value> {
             {"type":"mapping","id":"first","mapConfig":json!({"answer":{"value":0}}).to_string()},
             {"type":"mapping","id":"second","mapConfig":json!({
                 "answer":{"path":"answer","step":"first"},
-                "owner":{"requestContextPath":"mastra__resourceId"},
+                "owner":{"requestContextPath":"scarlett__resourceId"},
                 "name":{"path":"name","initData":true}
             }).to_string()}
         ]
@@ -35,7 +35,7 @@ async fn prepared(router: &Router) -> TestResult<Value> {
     Ok(json!({
         "stepId":"second", "executionPath":[1], "stepResults":{
             "first":{"status":"success","output":{"answer":42}}, "input":{"name":"Ada"}
-        }, "state":{}, "requestContext":{"mastra__resourceId":"other"},
+        }, "state":{}, "requestContext":{"scarlett__resourceId":"other"},
         "input":{"name":"not initial"}, "format":"vnext", "perStep":true
     }))
 }
@@ -64,7 +64,7 @@ async fn remote_step_executes_only_selected_mapping_under_server_identity() -> T
         "{failure}"
     );
     let pending: String = sqlx::query_scalar(
-        "SELECT status FROM public.mastra_workflow_runs WHERE run_id = 'worker-run'",
+        "SELECT status FROM public.scarlett_workflow_runs WHERE run_id = 'worker-run'",
     )
     .fetch_one(&fx.pool)
     .await?;
@@ -103,7 +103,7 @@ async fn remote_step_rejects_mismatched_paths_missing_runs_and_forged_ownership(
     assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
     assert_eq!(error["error"], "Workflow run not found");
     sqlx::query(
-        "UPDATE public.mastra_workflow_runs SET \"resourceId\"='other' WHERE run_id='worker-run'",
+        "UPDATE public.scarlett_workflow_runs SET \"resourceId\"='other' WHERE run_id='worker-run'",
     )
     .execute(&fx.pool)
     .await?;

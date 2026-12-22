@@ -38,7 +38,7 @@ const INVALID_REPOSITORY: &str = "GitHub repository is invalid.";
 const REPOSITORY_MISMATCH: &str =
     "Pull request repository does not match the active project repository.";
 const ENVIRONMENT_LINK_SKIPPED: &str =
-    "[Mastra Factory] Environment repository link cannot be resolved; skipping it";
+    "[Scarlett Factory] Environment repository link cannot be resolved; skipping it";
 const FOREIGN_URL_NOT_SUBSCRIBING: &str =
     "[GitHub] Pull request URL is not in this Factory's environment; not subscribing";
 

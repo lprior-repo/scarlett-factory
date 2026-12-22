@@ -3,7 +3,7 @@ use super::{
     execution_header, invalid_query, owner_conflict, run_admission, workflow_execution_body,
 };
 use crate::units::{
-    ProjectReads, factory_mastra_api_stored_extra as store, factory_mastra_api_workflow_stream,
+    ProjectReads, factory_scarlett_api_workflow_stream,
     factory_workflow_dynamic_invoke::{invoke_agent, invoke_tool, matches_schema},
     factory_workflow_live_catalog, native_json,
 };
@@ -19,15 +19,14 @@ use scarlett_runtime::pg::{
     workflow_run_checkpoints::{RunWriteFence, lock_workflow_run_checkpoint},
 };
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 #[path = "factory-workflow-dynamic-run/graph.rs"]
 mod graph;
 #[path = "factory-workflow-dynamic-run/remote.rs"]
-pub(in crate::units::factory_mastra_api_workflows) mod remote;
+pub(in crate::units::factory_scarlett_api_workflows) mod remote;
 
 pub(in crate::units) struct Services<'a> {
     pub storage: &'a ProjectReads,
-    pub readiness: Arc<store::Readiness>,
     pub extensions: &'a axum::http::Extensions,
     pub headers: &'a HeaderMap,
 }
@@ -282,42 +281,82 @@ async fn start(
         force: false,
         back_off: false,
     };
-    match with_workflow_run_lease(run.pool, lease, async |fence| {
+    let (settled, lost_ownership) = match with_workflow_run_lease(run.pool, lease, async |fence| {
         execute(services, run, body, existing, fence).await
     })
     .await
     {
-        Ok(LeasedWorkflowRun::Settled(Ok(Some(result)))) => Ok(result),
-        Ok(LeasedWorkflowRun::Settled(Ok(None))) => Err(error(
+        Ok(LeasedWorkflowRun::Settled(result)) => (result, false),
+        Ok(LeasedWorkflowRun::LostOwnership(result)) => (result, true),
+        Ok(LeasedWorkflowRun::Contended(_)) => return Err(owner_conflict(headers)),
+        Err(cause) => {
+            tracing::warn!(%cause,"Workflow lease failed");
+            return Err(error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Error starting workflow run",
+                headers,
+            ));
+        }
+    };
+    start_outcome(settled, lost_ownership, headers)
+}
+
+fn start_outcome(
+    settled: Result<Option<Value>, StartError>,
+    lost_ownership: bool,
+    headers: &HeaderMap,
+) -> Result<Value, Response> {
+    match settled {
+        // Another executor took the run over before this one finished: never report success.
+        Ok(Some(_)) if lost_ownership => Err(owner_conflict(headers)),
+        Ok(Some(result)) => Ok(result),
+        Ok(None) => Err(error(
             StatusCode::NOT_FOUND,
             "Workflow run not found",
             headers,
         )),
-        Ok(LeasedWorkflowRun::Settled(Err(cause))) => Err(checkpoint_failure(
+        Err(cause) => Err(checkpoint_failure(
             cause,
             "Error starting workflow run",
             headers,
         )),
-        Ok(LeasedWorkflowRun::Contended(_)) => Err(owner_conflict(headers)),
-        Err(cause) => {
-            tracing::warn!(%cause,"Workflow lease failed");
-            Err(error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Error starting workflow run",
-                headers,
-            ))
-        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_that_lost_its_lease_never_reports_success() {
+        let headers = HeaderMap::new();
+        let result = json!({"status": "success"});
+        assert_eq!(
+            start_outcome(Ok(Some(result.clone())), false, &headers).ok(),
+            Some(result.clone())
+        );
+        let status = |outcome: Result<Value, Response>| outcome.err().map(|r| r.status());
+        assert_eq!(
+            status(start_outcome(Ok(Some(result)), true, &headers)),
+            Some(StatusCode::CONFLICT)
+        );
+        assert_eq!(
+            status(start_outcome(Ok(None), true, &headers)),
+            Some(StatusCode::NOT_FOUND)
+        );
+        assert_eq!(
+            status(start_outcome(Err(StartError::OwnedRun), true, &headers)),
+            Some(StatusCode::CONFLICT)
+        );
     }
 }
 
 pub(in crate::units) async fn lookup(
     storage: &ProjectReads,
-    readiness: &store::Readiness,
     id: &str,
     headers: &HeaderMap,
 ) -> Result<Value, Response> {
     let result = async {
-        store::ensure_tables(&storage.pool, readiness).await?;
         factory_workflow_live_catalog::get_active(&storage.pool, id).await
     }
     .await;
@@ -343,7 +382,6 @@ pub(in crate::units) fn run_new<'a>(
     Box::pin(async move {
         let workflow = lookup(
             services.storage,
-            &services.readiness,
             workflow_id,
             services.headers,
         )
@@ -359,9 +397,8 @@ pub(in crate::units) fn run_new<'a>(
     })
 }
 
-pub(in crate::units::factory_mastra_api_workflows) async fn handle(
+pub(in crate::units::factory_scarlett_api_workflows) async fn handle(
     storage: &ProjectReads,
-    readiness: Arc<store::Readiness>,
     workflow_id: &str,
     workflow: &Value,
     requested: Option<&str>,
@@ -370,21 +407,13 @@ pub(in crate::units::factory_mastra_api_workflows) async fn handle(
     headers: &HeaderMap,
 ) -> Response {
     let existing = route == "start";
-    let streaming = matches!(route, "stream" | "stream-legacy");
-    let generated;
-    let run_id = match requested.filter(|s| !s.is_empty()) {
-        Some(id) => id,
-        None if existing || streaming => {
-            return invalid_query(
-                "runId",
-                "Invalid input: expected string, received undefined",
-                headers,
-            );
-        }
-        None => {
-            generated = uuid::Uuid::new_v4().to_string();
-            &generated
-        }
+    let streaming = route == "stream";
+    let Some(run_id) = requested.filter(|id| !id.is_empty()) else {
+        return invalid_query(
+            "runId",
+            "Invalid input: expected string, received undefined",
+            headers,
+        );
     };
     let run = MountedRun {
         pool: &storage.pool,
@@ -395,7 +424,6 @@ pub(in crate::units::factory_mastra_api_workflows) async fn handle(
     let extensions = request.extensions().clone();
     let services = Services {
         storage,
-        readiness,
         extensions: &extensions,
         headers,
     };
@@ -405,18 +433,17 @@ pub(in crate::units::factory_mastra_api_workflows) async fn handle(
     };
     match start(&services, run, &body, existing).await {
         Err(response) => response,
-        Ok(result) if streaming => factory_mastra_api_workflow_stream::respond_run(
+        Ok(result) if streaming => factory_scarlett_api_workflow_stream::respond_run(
             workflow_id,
             run_id,
             &result,
-            route == "stream-legacy",
+            false,
             headers,
         ),
-        Ok(_) if existing => native_json(
+        Ok(_) => native_json(
             StatusCode::OK,
             json!({"message":"Workflow run started"}),
             headers,
         ),
-        Ok(result) => native_json(StatusCode::OK, result, headers),
     }
 }

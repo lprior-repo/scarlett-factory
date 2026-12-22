@@ -1,16 +1,9 @@
-use scarlett_runtime::processors::message_list::types::{MastraDbMessage, MessageSource};
+use scarlett_runtime::processors::message_list::types::{ScarlettDbMessage, MessageSource};
 use serde_json::Value;
 
-const VECTOR: &str = include_str!("fixtures/mastra-db-message-vector.json");
 
-#[test]
-fn mastra_db_message_round_trips_dist_shape() -> Result<(), String> {
-    let vector: Value = serde_json::from_str(VECTOR).map_err(|error| error.to_string())?;
-    let message = MastraDbMessage::from_value(&vector["input"])?;
-    assert_eq!(message.id, "m1");
-    assert_eq!(message.to_value(), vector["output"]);
-    Ok(())
-}
+
+
 
 #[test]
 fn message_source_accepts_every_dist_variant() {

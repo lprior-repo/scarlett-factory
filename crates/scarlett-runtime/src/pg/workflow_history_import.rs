@@ -17,12 +17,16 @@ use crate::pg::{
     workflow_snapshot_compat::MAX_WORKFLOW_RUN_DETAIL_BYTES,
 };
 
-const RUNS: &str = "public.mastra_workflow_runs";
-const ENTRIES: &str = "public.mastra_workflow_run_entries";
-const OWNERS: &str = "public.mastra_workflow_run_owners";
+const RUNS: &str = "public.scarlett_workflow_runs";
+const ENTRIES: &str = "public.scarlett_workflow_run_entries";
+const OWNERS: &str = "public.scarlett_workflow_run_owners";
 const MAX_IMPORTED_ENTRIES: usize = 16_384;
 const MAX_IMPORT_PAGE: u32 = 32;
-const RETIRED_V1: &str = "public.mastra_workflow_v1_retired";
+const RETIRED_V1: &str = "public.scarlett_workflow_v1_retired";
+pub const NATIVE_AGENT_STREAM: &str = "native-agent-stream";
+pub const NATIVE_AGENT_APPROVAL: &str = "native-agent-generate-approval";
+const LIVE_SNAPSHOT_WORKFLOWS: &[&str] = &[NATIVE_AGENT_STREAM, NATIVE_AGENT_APPROVAL];
+const LEGACY_SOURCE_PREDICATE: &str = "NOT COALESCE(s.workflow_name = ANY($1), false)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkflowHistoryImportPage {
@@ -129,6 +133,9 @@ pub async fn import_workflow_history_v1(
     if !valid_schema_name(schema) {
         return Err(WorkflowHistoryImportError::InvalidSchema);
     }
+    if LIVE_SNAPSHOT_WORKFLOWS.contains(&workflow_name) {
+        return Ok(WorkflowHistoryImportOutcome::NoLegacySnapshot);
+    }
     let mut tx = pool.begin().await?;
     configure_import_transaction(&mut tx).await?;
     ensure_retired_table(&mut tx).await?;
@@ -154,7 +161,7 @@ pub async fn import_workflow_history_v1_page(
         tx.commit().await?;
         return Ok(WorkflowHistoryImportPage::Complete);
     }
-    sqlx::query("LOCK TABLE public.mastra_workflow_snapshot IN SHARE ROW EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE public.scarlett_workflow_snapshot IN SHARE ROW EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
     ensure_supported_source_columns(&mut tx).await?;
@@ -249,9 +256,29 @@ async fn ensure_retired_table(tx: &mut Transaction<'_, Postgres>) -> Result<(), 
 }
 
 async fn source_table_exists(tx: &mut Transaction<'_, Postgres>) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT to_regclass('public.mastra_workflow_snapshot') IS NOT NULL")
+    sqlx::query_scalar("SELECT to_regclass('public.scarlett_workflow_snapshot') IS NOT NULL")
         .fetch_one(&mut **tx)
         .await
+}
+
+pub async fn workflow_history_v1_source_is_empty(
+    pool: &PgPool,
+) -> Result<bool, WorkflowHistoryImportError> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.scarlett_workflow_snapshot') IS NOT NULL")
+            .fetch_one(pool)
+            .await?;
+    if !exists {
+        return Ok(true);
+    }
+    let query = format!(
+        "SELECT NOT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot s \
+         WHERE {LEGACY_SOURCE_PREDICATE})"
+    );
+    Ok(sqlx::query_scalar(&query)
+        .bind(LIVE_SNAPSHOT_WORKFLOWS)
+        .fetch_one(pool)
+        .await?)
 }
 
 async fn ensure_supported_source_columns(
@@ -263,7 +290,7 @@ async fn ensure_supported_source_columns(
          COALESCE(bool_or(column_name = 'snapshot'), false), \
          COALESCE(bool_or(column_name = 'createdAt'), false) \
          FROM information_schema.columns WHERE table_schema = 'public' \
-         AND table_name = 'mastra_workflow_snapshot'",
+         AND table_name = 'scarlett_workflow_snapshot'",
     )
     .fetch_one(&mut **tx)
     .await?;
@@ -277,14 +304,16 @@ async fn source_v1_keys(
     tx: &mut Transaction<'_, Postgres>,
     limit: u32,
 ) -> Result<Vec<(Option<String>, Option<String>, bool)>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT s.workflow_name, s.run_id, EXISTS (SELECT 1 FROM public.mastra_workflow_v1_retired r \
+    let query = format!(
+        "SELECT s.workflow_name, s.run_id, EXISTS (SELECT 1 FROM public.scarlett_workflow_v1_retired r \
              WHERE r.source_schema = 'public' \
                AND r.workflow_name IS NOT DISTINCT FROM s.workflow_name \
                AND r.run_id IS NOT DISTINCT FROM s.run_id AND r.source_retired) \
-         FROM public.mastra_workflow_snapshot s \
-         ORDER BY s.workflow_name NULLS FIRST, s.run_id NULLS FIRST LIMIT $1",
-    )
+         FROM public.scarlett_workflow_snapshot s WHERE {LEGACY_SOURCE_PREDICATE} \
+         ORDER BY s.workflow_name NULLS FIRST, s.run_id NULLS FIRST LIMIT $2"
+    );
+    sqlx::query_as(&query)
+    .bind(LIVE_SNAPSHOT_WORKFLOWS)
     .bind(i64::from(limit))
     .fetch_all(&mut **tx)
     .await
@@ -296,7 +325,7 @@ async fn source_key_row_count(
     run_id: &str,
 ) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM public.mastra_workflow_snapshot \
+        "SELECT count(*)::bigint FROM public.scarlett_workflow_snapshot \
          WHERE workflow_name = $1 AND run_id = $2",
     )
     .bind(workflow_name)
@@ -389,7 +418,7 @@ async fn import_one_in_transaction(
     run_id: &str,
     retire_source: bool,
 ) -> Result<WorkflowHistoryImportOutcome, WorkflowHistoryImportError> {
-    let legacy_table = format!("\"{schema}\".\"mastra_workflow_snapshot\"");
+    let legacy_table = format!("\"{schema}\".\"scarlett_workflow_snapshot\"");
     lock_run_ownership_claim(tx, run_id).await?;
     if active_owner(tx, run_id).await? {
         return Ok(WorkflowHistoryImportOutcome::ActiveOwner);
@@ -527,7 +556,7 @@ async fn read_legacy_snapshot(
         Option<String>,
     ) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = $1 \
-         AND table_name = 'mastra_workflow_snapshot'), \
+         AND table_name = 'scarlett_workflow_snapshot'), \
          bool_or(column_name = 'snapshot'), \
          bool_or(column_name = 'createdAt'), \
          bool_or(column_name = 'updatedAt'), \
@@ -539,7 +568,7 @@ async fn read_legacy_snapshot(
          MAX(data_type) FILTER (WHERE column_name = 'createdAtZ'), \
          MAX(data_type) FILTER (WHERE column_name = 'updatedAtZ') \
          FROM information_schema.columns WHERE table_schema = $1 \
-         AND table_name = 'mastra_workflow_snapshot'",
+         AND table_name = 'scarlett_workflow_snapshot'",
     )
     .bind(schema)
     .fetch_one(&mut **tx)

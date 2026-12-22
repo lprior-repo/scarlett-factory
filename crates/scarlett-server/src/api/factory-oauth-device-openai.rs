@@ -14,12 +14,12 @@ pub(super) const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const ISSUER: &str = "https://auth.openai.com";
 const VERIFY_URL: &str = "https://auth.openai.com/codex/device";
 const CALLBACK_URL: &str = "https://auth.openai.com/deviceauth/callback";
-const ORIGINATOR: &str = "mastracode";
+const ORIGINATOR: &str = "scarlettcode";
 const TIMEOUT: Duration = Duration::from_secs(15);
 const DEADLINE_MS: f64 = 900_000.0;
 const DEFAULT_INTERVAL_SECONDS: f64 = 5.0;
 const JWT_CLAIM_PATH: &str = "https://api.openai.com/auth";
-const UA: &str = "mastracode";
+const UA: &str = "scarlettcode";
 
 pub(super) fn endpoint(path: &str) -> String {
     let issuer = if std::env::var("SCARLETT_PARITY_DISPOSABLE_DB").is_ok_and(|flag| flag == "yes")

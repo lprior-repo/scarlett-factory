@@ -244,9 +244,55 @@ async fn locked_cargo_test_runs_in_the_sandbox() -> TestResult {
     let outcome = run(job).await?;
     assert_eq!(outcome.status, JobStatus::Succeeded, "{:?}", outcome.stderr);
     assert!(
-        outcome.stdout.contains("test result: ok"),
-        "{}",
+        outcome
+            .stdout
+            .lines()
+            .any(|line| line.trim() == "test source_is_read_only ... ok"),
+        "source_is_read_only did not run:\n{}",
         outcome.stdout
+    );
+    assert!(
+        outcome.stdout.contains("test result: ok. 1 passed;"),
+        "expected exactly one passing test:\n{}",
+        outcome.stdout
+    );
+
+    // A successful cargo command can still select no tests. This real Cargo
+    // counterexample satisfies the old broad "test result: ok" check.
+    let mut empty_job = spec(
+        worktree.path(),
+        temp.path(),
+        JobRequest::CargoTest {
+            package: String::from("tiny"),
+            filter: Some(String::from("__no_such_test_selected__")),
+        },
+    )?;
+    empty_job.directory = Some(PathBuf::from("crates/tiny"));
+    let empty_outcome = run(empty_job).await?;
+    assert_eq!(
+        empty_outcome.status,
+        JobStatus::Succeeded,
+        "{:?}",
+        empty_outcome.stderr
+    );
+    assert!(
+        empty_outcome.stdout.contains("test result: ok"),
+        "counterexample should show the old broad check passes:\n{}",
+        empty_outcome.stdout
+    );
+    assert!(
+        empty_outcome.stdout.contains("test result: ok. 0 passed;")
+            && empty_outcome.stdout.contains("1 filtered out"),
+        "expected Cargo to run zero tests and filter out the fixture test:\n{}",
+        empty_outcome.stdout
+    );
+    assert!(
+        !empty_outcome
+            .stdout
+            .lines()
+            .any(|line| line.trim() == "test source_is_read_only ... ok"),
+        "filtered counterexample unexpectedly ran source_is_read_only:\n{}",
+        empty_outcome.stdout
     );
     assert_eq!(std::fs::read_dir(temp.path())?.count(), 0);
     Ok(())

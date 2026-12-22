@@ -4,7 +4,7 @@ use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::original::Original;
 
@@ -49,10 +49,15 @@ pub(super) async fn handle(
     match preflight(&storage.pool, &project_id, storage.integrations).await {
         Ok(Preflight::NotFound) => not_found(headers),
         Ok(Preflight::Ready(connections)) => {
+            let deletion = match begin_project_delete(&storage.pool, &project_id).await {
+                Ok(Some(deletion)) => deletion,
+                Ok(None) => return not_found(headers),
+                Err(error) => return internal(&error, headers),
+            };
             if let Err(error) = delete_connections(&storage, &connections).await {
                 return internal(&error, headers);
             }
-            if let Err(error) = delete_project(&storage.pool, &project_id).await {
+            if let Err(error) = delete_project(deletion, &project_id).await {
                 return internal(&error, headers);
             }
             let mut response = StatusCode::NO_CONTENT.into_response();
@@ -151,22 +156,32 @@ pub(super) async fn remove_connection(
     }
 }
 
-async fn delete_project(pool: &PgPool, project_id: &str) -> Result<(), sqlx::Error> {
+async fn begin_project_delete(
+    pool: &PgPool,
+    project_id: &str,
+) -> Result<Option<Transaction<'static, Postgres>>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
         .execute(&mut *tx)
         .await?;
-    if !sqlx::query_scalar::<_, bool>(PROJECT_FOUND)
-        .bind(LOCAL)
-        .bind(project_id)
-        .fetch_one(&mut *tx)
-        .await?
-    {
-        return Ok(());
-    }
-    sqlx::query(
-        "DELETE FROM intake_source_subscriptions WHERE org_id = $1 AND factory_project_id = $2",
+    let project: Option<String> = sqlx::query_scalar(
+        "SELECT id::text FROM factory_projects WHERE org_id = $1 AND id = $2::uuid FOR UPDATE",
     )
+    .bind(LOCAL)
+    .bind(project_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if project.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(tx))
+}
+
+async fn delete_project(
+    mut tx: Transaction<'static, Postgres>,
+    project_id: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM intake_source_subscriptions WHERE org_id = $1 AND factory_project_id = $2")
     .bind(LOCAL)
     .bind(project_id)
     .execute(&mut *tx)

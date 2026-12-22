@@ -5,7 +5,7 @@ async fn call(router: &Router, path: &str, data: Value) -> TestResult<(StatusCod
 }
 async fn seed_thread(pool: &PgPool, thread_id: &str, resource_id: &str) -> TestResult {
     sqlx::query(
-        r#"INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt","createdAtZ","updatedAtZ")
+        r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt","createdAtZ","updatedAtZ")
            VALUES ($1,$2,'mounted inbox thread','{}'::jsonb,now(),now(),now(),now())"#,
     )
     .bind(thread_id)
@@ -23,7 +23,7 @@ async fn seed_notification(
     status: &str,
 ) -> TestResult {
     sqlx::query(
-        r#"INSERT INTO mastra_notifications
+        r#"INSERT INTO scarlett_notifications
            (id,"threadId","resourceId","agentId",source,kind,priority,status,summary,
             "coalescedCount","deliveryAttempts","createdAt","updatedAt","createdAtZ","updatedAtZ")
            VALUES ($1,$2,$3,'code-agent','mounted','build-result','medium',$4,$5,1,0,now(),now(),now(),now())"#,
@@ -100,7 +100,7 @@ async fn global_and_agent_inboxes_list_owned_records_and_mark_them_seen() -> Tes
     assert_eq!(listed["notifications"][0]["status"], "seen");
     assert_eq!(listed["markedSeen"], 2);
     let stored_status: String = sqlx::query_scalar(
-        r#"SELECT status FROM mastra_notifications WHERE "threadId"=$1 AND id=$2"#,
+        r#"SELECT status FROM scarlett_notifications WHERE "threadId"=$1 AND id=$2"#,
     )
     .bind(&thread_id)
     .bind(&notification_id)
@@ -167,7 +167,7 @@ async fn agent_inbox_read_delivers_once_and_updates_status() -> TestResult {
     assert_eq!(second_read["alreadyRead"], 1);
 
     let row = sqlx::query(
-        r#"SELECT status,"deliveredSignalId" FROM mastra_notifications WHERE "threadId"=$1 AND id=$2"#,
+        r#"SELECT status,"deliveredSignalId" FROM scarlett_notifications WHERE "threadId"=$1 AND id=$2"#,
     )
     .bind(&thread_id)
     .bind(&notification_id)
@@ -178,7 +178,7 @@ async fn agent_inbox_read_delivers_once_and_updates_status() -> TestResult {
     let signal_id = row.try_get::<Option<String>, _>("deliveredSignalId")?;
     assert!(signal_id.is_some());
     let signal_count: i64 = sqlx::query_scalar(
-        r#"SELECT count(*) FROM mastra_messages WHERE thread_id=$1 AND "resourceId"='local' AND id=$2 AND role='signal' AND type='notification'"#,
+        r#"SELECT count(*) FROM scarlett_messages WHERE thread_id=$1 AND "resourceId"='local' AND id=$2 AND role='signal' AND type='notification'"#,
     )
     .bind(&thread_id)
     .bind(signal_id.as_deref())
@@ -238,11 +238,11 @@ async fn bulk_read_skips_unavailable_and_lists_failed_once() -> TestResult {
     ] {
         seed_notification(pool, thread, "local", id, status).await?;
     }
-    sqlx::query(r#"UPDATE mastra_notifications SET "agentId"=NULL WHERE id='missing'"#)
+    sqlx::query(r#"UPDATE scarlett_notifications SET "agentId"=NULL WHERE id='missing'"#)
         .execute(pool)
         .await?;
     sqlx::query(
-        r#"UPDATE mastra_notifications SET "deliveredSignalId"='already' WHERE id='prior'"#,
+        r#"UPDATE scarlett_notifications SET "deliveredSignalId"='already' WHERE id='prior'"#,
     )
     .execute(pool)
     .await?;
@@ -251,7 +251,7 @@ async fn bulk_read_skips_unavailable_and_lists_failed_once() -> TestResult {
     assert_eq!(body["delivered"], 1);
     assert_eq!(body["markedSeen"], 1);
     assert_eq!(body["unavailable"], 1);
-    sqlx::query(r#"UPDATE mastra_notifications SET payload='{"debug":1}'::jsonb,metadata='{"hidden":true}'::jsonb WHERE id='failed'"#).execute(pool).await?;
+    sqlx::query(r#"UPDATE scarlett_notifications SET payload='{"debug":1}'::jsonb,metadata='{"hidden":true}'::jsonb WHERE id='failed'"#).execute(pool).await?;
     let (_, page) = call(
         &router,
         path,

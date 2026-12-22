@@ -46,6 +46,8 @@ pub enum FactoryBoardWorkflowError {
     Decode(#[from] serde_json::Error),
     #[error("another driver owns this board workflow run")]
     Contended,
+    #[error("this driver lost its ownership of the board workflow run before it finished")]
+    OwnershipLost,
     #[error("the board workflow run already exists")]
     AlreadyExists,
     #[error("the board workflow run is not suspended")]
@@ -182,6 +184,10 @@ fn settled<T>(
 ) -> Result<T, FactoryBoardWorkflowError> {
     match run {
         LeasedWorkflowRun::Settled(result) => result,
+        // The callback's own failure explains the outcome better; a success never survives a
+        // lost lease.
+        LeasedWorkflowRun::LostOwnership(Err(error)) => Err(error),
+        LeasedWorkflowRun::LostOwnership(Ok(_)) => Err(FactoryBoardWorkflowError::OwnershipLost),
         LeasedWorkflowRun::Contended(_) => Err(FactoryBoardWorkflowError::Contended),
     }
 }
@@ -276,12 +282,12 @@ async fn board_run_row(
             concat!(
                 r#"SELECT r.status, r."runToken", r.xmin::text AS revision, r."threadId",
                           r."stateShared" OR EXISTS (
-                              SELECT 1 FROM public.mastra_workflow_run_entries e
+                              SELECT 1 FROM public.scarlett_workflow_run_entries e
                               WHERE e.kind = 'state-base'
                                 AND ((e.payload ->> 'workflowName', e.payload ->> 'runId') = ($1, $2)
                                   OR (e.workflow_name, e.run_id) = ($1, $2))
                           ) AS shared
-                   FROM public.mastra_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2"#,
+                   FROM public.scarlett_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2"#,
                 $suffix,
             )
         };
@@ -453,6 +459,27 @@ impl<'a> WorkflowRunStore<'a> {
     fn now(&self) -> u64 {
         self.clock.fetch_add(1, Ordering::SeqCst)
     }
+
+    async fn resume(
+        &self,
+        work_item_id: &str,
+        state: RunState,
+    ) -> Result<(), FactoryBoardWorkflowError> {
+        let input_id = format!(
+            "board-input-{}",
+            self.input_counter.fetch_add(1, Ordering::SeqCst)
+        );
+        self.workflow
+            .resume(
+                work_item_id,
+                self.owner_id,
+                &input_id,
+                || self.now(),
+                async move |_, _, _, _| Ok(Some(state)),
+            )
+            .await?;
+        Ok(())
+    }
 }
 
 fn run_item(run_id: &str) -> Result<&str, String> {
@@ -479,36 +506,47 @@ impl RunStore for WorkflowRunStore<'_> {
         let item = run_item(run_id)?;
         let state = RunState::deserialize(&payload).map_err(|e| e.to_string())?;
         block_on_async(async {
-            match self.workflow.load(item).await.map_err(|e| e.to_string())? {
-                None => {
-                    self.workflow
-                        .start_if_missing(item, self.owner_id, &state, || self.now())
-                        .await
-                        .map_err(|e| e.to_string())?;
-                }
-                Some(_) => {
-                    let input_id = format!(
-                        "board-input-{}",
-                        self.input_counter.fetch_add(1, Ordering::SeqCst)
-                    );
-                    self.workflow
-                        .resume(
-                            item,
-                            self.owner_id,
-                            &input_id,
-                            || self.now(),
-                            async move |_, _, _, _| Ok(Some(state)),
-                        )
-                        .await
-                        .map_err(|e| e.to_string())?;
-                }
+            match self.workflow.load(item).await? {
+                None => match self
+                    .workflow
+                    .start_if_missing(item, self.owner_id, &state, || self.now())
+                    .await
+                {
+                    Ok(_) => Ok(()),
+                    Err(FactoryBoardWorkflowError::AlreadyExists) => self.resume(item, state).await,
+                    Err(error) => Err(error),
+                },
+                Some(_) => self.resume(item, state).await,
             }
-            Ok(())
         })
+        .map_err(|error| error.to_string())
     }
 
     fn delete(&self, run_id: &str) -> Result<(), String> {
         let item = run_item(run_id)?;
         block_on_async(self.workflow.delete(item, self.owner_id)).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lost_lease_never_reports_success_but_keeps_the_callbacks_own_failure() {
+        assert!(matches!(
+            settled(LeasedWorkflowRun::LostOwnership(Ok(()))),
+            Err(FactoryBoardWorkflowError::OwnershipLost)
+        ));
+        assert!(matches!(
+            settled(LeasedWorkflowRun::LostOwnership(Err::<(), _>(
+                FactoryBoardWorkflowError::NotSuspended
+            ))),
+            Err(FactoryBoardWorkflowError::NotSuspended)
+        ));
+        assert!(matches!(
+            settled(LeasedWorkflowRun::Settled(Ok(()))),
+            Ok(())
+        ));
     }
 }

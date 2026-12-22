@@ -1,5 +1,5 @@
 use super::*;
-use crate::units::factory_mastra_api_agent_generate::ProviderEndpointOverride;
+use crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride;
 
 #[tokio::test]
 async fn idle_stream_emits_only_this_runs_tasks_before_single_end_marker() -> TestResult {
@@ -20,22 +20,31 @@ async fn idle_stream_emits_only_this_runs_tasks_before_single_end_marker() -> Te
             base,
             key: "test-key".into(),
         }));
-    for (id, route) in [("explicit", "stream-until-idle"), ("option", "stream")] {
-        for (task, agent, resource, status) in [
-            ("owned", "workflow-builder", None, "completed"),
-            ("foreign", "workflow-builder", Some("private"), "completed"),
-            ("other", "code-agent", None, "failed"),
-            ("still-running", "workflow-builder", None, "running"),
+    for (id, route) in [("explicit", "stream"), ("option", "stream")] {
+        for (task, agent, task_run, resource, status) in [
+            ("owned", "workflow-builder", id, None, "completed"),
+            (
+                "foreign",
+                "workflow-builder",
+                id,
+                Some("private"),
+                "completed",
+            ),
+            ("other", "code-agent", id, None, "failed"),
+            ("still-running", "workflow-builder", id, None, "running"),
+            (
+                "other-run",
+                "workflow-builder",
+                "other-run",
+                None,
+                "completed",
+            ),
         ] {
-            sqlx::query(r#"INSERT INTO public.mastra_background_tasks(id,tool_call_id,tool_name,agent_id,run_id,resource_id,status,args,result,retry_count,max_retries,timeout_ms,"createdAt") VALUES($1,$1,'archive',$2,$3,$4,$5,'{}',$6,0,1,2000,now())"#).bind(format!("{task}-{id}")).bind(agent).bind(id).bind(resource).bind(status).bind(json!({"receipt":task})).execute(&fx.pool).await?;
+            sqlx::query(r#"INSERT INTO public.scarlett_background_tasks(id,tool_call_id,tool_name,agent_id,run_id,resource_id,status,args,result,retry_count,max_retries,timeout_ms,"createdAt") VALUES($1,$1,'archive',$2,$3,$4,$5,'{}',$6,0,1,2000,now())"#).bind(format!("{task}-{id}")).bind(agent).bind(task_run).bind(resource).bind(status).bind(json!({"receipt":task})).execute(&fx.pool).await?;
         }
         let mut input =
             json!({"runId":id,"messages":"archive","model":"openai/gpt-4o-mini","activeTools":[]});
-        if route == "stream" {
-            input["untilIdle"] = json!({"maxIdleMs":20});
-        } else {
-            input["maxIdleMs"] = json!(20);
-        }
+        input["untilIdle"] = json!({"maxIdleMs":20});
         let (status, _, bytes) = tokio::time::timeout(
             std::time::Duration::from_secs(5),
             raw(
@@ -76,6 +85,12 @@ async fn idle_stream_emits_only_this_runs_tasks_before_single_end_marker() -> Te
                 .any(|event| event["type"] == "background-task-running"
                     && event["payload"]["taskId"] == format!("still-running-{id}"))
         );
+        assert!(
+            tasks
+                .iter()
+                .all(|event| event["payload"]["taskId"] != format!("other-run-{id}")),
+            "task from another run was emitted: {body}"
+        );
         assert_eq!(body.matches("data: [DONE]").count(), 1);
         assert!(body.ends_with("data: [DONE]\n\n"));
     }
@@ -87,27 +102,19 @@ async fn idle_stream_emits_only_this_runs_tasks_before_single_end_marker() -> Te
 async fn invalid_idle_deadlines_are_rejected_before_generation() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
-    for (route, input, field) in [
-        (
-            "stream-until-idle",
-            json!({"messages":"hi","maxIdleMs":0}),
-            "maxIdleMs",
-        ),
-        (
-            "stream",
-            json!({"messages":"hi","untilIdle":{"maxIdleMs":1.5}}),
-            "untilIdle",
-        ),
+    for input in [
+        json!({"messages":"hi","untilIdle":{"maxIdleMs":0}}),
+        json!({"messages":"hi","untilIdle":{"maxIdleMs":1.5}}),
     ] {
         let (status, body) = send(
             &router,
             Method::POST,
-            &format!("/api/agents/workflow-builder/{route}"),
+            "/api/agents/workflow-builder/stream",
             Some(input),
         )
         .await?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        assert_eq!(body["issues"][0]["field"], field);
+        assert_eq!(body["issues"][0]["field"], "untilIdle");
     }
     Ok(())
 }

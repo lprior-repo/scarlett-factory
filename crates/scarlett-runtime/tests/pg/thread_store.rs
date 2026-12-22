@@ -23,7 +23,7 @@ fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
 static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
 
 const SCHEMA: &str = r#"
-CREATE TABLE public.mastra_threads (
+CREATE TABLE public.scarlett_threads (
     id text NOT NULL PRIMARY KEY,
     "resourceId" text NOT NULL,
     title text,
@@ -88,7 +88,7 @@ async fn seed(
     metadata: Option<Value>,
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query(
-        r#"INSERT INTO public.mastra_threads
+        r#"INSERT INTO public.scarlett_threads
            (id, "resourceId", title, metadata, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
            VALUES ($1, $2, $3, $4, '2026-01-01 00:00:00', '2026-01-01T00:00:00Z',
                    '2026-01-01 00:00:00', '2026-01-01T00:00:00Z')"#,
@@ -259,7 +259,7 @@ async fn scoped_patch_plans_after_waiting_for_a_concurrent_metadata_update()
             "t1",
             "r1",
             Some("before"),
-            Some(json!({"mastra":{"om":{"currentTask":"before"}}})),
+            Some(json!({"scarlett":{"om":{"currentTask":"before"}}})),
         )
         .await?;
 
@@ -267,7 +267,7 @@ async fn scoped_patch_plans_after_waiting_for_a_concurrent_metadata_update()
         let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
             .fetch_one(&mut *held)
             .await?;
-        sqlx::query("SELECT id FROM public.mastra_threads WHERE id = 't1' FOR UPDATE")
+        sqlx::query("SELECT id FROM public.scarlett_threads WHERE id = 't1' FOR UPDATE")
             .execute(&mut *held)
             .await?;
 
@@ -275,7 +275,7 @@ async fn scoped_patch_plans_after_waiting_for_a_concurrent_metadata_update()
         let patch = tokio::spawn(async move {
             patch_thread_scoped_at(&task_pool, 1_767_312_000_000, "t1", "r1", |current| {
                 let mut metadata = current.metadata.as_object().cloned().unwrap_or_default();
-                let latest_task = current.metadata["mastra"]["om"]["currentTask"].clone();
+                let latest_task = current.metadata["scarlett"]["om"]["currentTask"].clone();
                 metadata.insert("plannedFromTask".to_owned(), latest_task);
                 Ok::<_, ThreadStoreError>((Some("planned".to_owned()), Some(metadata)))
             })
@@ -308,8 +308,8 @@ async fn scoped_patch_plans_after_waiting_for_a_concurrent_metadata_update()
         }
 
         sqlx::query(
-            r#"UPDATE public.mastra_threads
-               SET metadata = '{"mastra":{"om":{"currentTask":"committed-latest"}}}'::jsonb
+            r#"UPDATE public.scarlett_threads
+               SET metadata = '{"scarlett":{"om":{"currentTask":"committed-latest"}}}'::jsonb
                WHERE id = 't1'"#,
         )
         .execute(&mut *held)
@@ -320,7 +320,7 @@ async fn scoped_patch_plans_after_waiting_for_a_concurrent_metadata_update()
             .await??
             .ok_or("scoped thread should be patched after the lock is released")?;
         assert_eq!(
-            patched.metadata["mastra"]["om"]["currentTask"],
+            patched.metadata["scarlett"]["om"]["currentTask"],
             "committed-latest"
         );
         assert_eq!(patched.metadata["plannedFromTask"], "committed-latest");

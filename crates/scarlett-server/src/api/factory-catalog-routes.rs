@@ -74,6 +74,15 @@ impl CustomProviders {
         if !self.ensure_model_catalog_ready().await {
             return Err(());
         }
+        self.model_catalog_data_read(user, scope).await
+    }
+
+    #[tracing::instrument(skip(self))]
+    pub(super) async fn model_catalog_data_read(
+        &self,
+        user: &str,
+        scope: Option<CredentialScope>,
+    ) -> Result<(CredentialCatalog, Vec<reads::ProviderInfo>), ()> {
         let credentials =
             credential_readiness::list_initialized(&self.pool, LOCAL, user, &self.key)
                 .await
@@ -99,18 +108,8 @@ impl CustomProviders {
         Ok((credentials, providers))
     }
 
-    pub(super) async fn credentials_ready(&self) -> bool {
-        match self
-            .credential_readiness
-            .ensure_ready_soft(&self.pool, &self.key)
-            .await
-        {
-            Ok(ready) => ready,
-            Err(error) => {
-                tracing::warn!(%error, "model credential readiness failed");
-                false
-            }
-        }
+    pub(super) async fn initialize_model_catalog(&self) -> bool {
+        self.ensure_model_catalog_ready().await
     }
 
     pub(super) fn credentials_key_mismatch(&self) -> bool {
@@ -173,7 +172,7 @@ impl CustomProviders {
         let owner = Arc::clone(&self.migrations);
         let crypto = Arc::new(FactorySecretCrypto::new(self.key.clone()));
         let task = tokio::spawn(async move {
-            let outcome = match readiness::init(&owner, &pool, crypto).await {
+            let outcome = match readiness::migrate_secrets(&owner, &pool, crypto).await {
                 Ok(()) => Readiness::Ready,
                 Err(error) => {
                     eprintln!("Native Factory custom-provider readiness failed: {error}");
@@ -221,6 +220,17 @@ pub(super) fn local_origin(headers: &HeaderMap) -> bool {
     })
 }
 
+pub(super) fn custom_providers_unavailable(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({
+            "error": "custom_providers_unavailable",
+            "message": "Custom provider storage is unavailable — the app database is not configured or failed to start."
+        }),
+        headers,
+    )
+}
+
 pub(super) async fn custom_providers(
     Extension(domain): Extension<Arc<CustomProviders>>,
     request: Request,
@@ -236,16 +246,6 @@ pub(super) async fn custom_providers(
         return native_json(
             StatusCode::UNAUTHORIZED,
             json!({"error": "unauthorized"}),
-            headers,
-        );
-    }
-    if !domain.ensure_ready().await {
-        return native_json(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({
-                "error": "custom_providers_unavailable",
-                "message": "Custom provider storage is unavailable — the app database is not configured or failed to start."
-            }),
             headers,
         );
     }

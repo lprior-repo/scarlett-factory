@@ -8,19 +8,16 @@ use axum::{
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::{net::Ipv4Addr, sync::Arc};
-use tokio::sync::OnceCell;
 
 use super::{
     Original, ProjectReads, factory_health,
-    factory_mastra_api_agent_controller::{ModelSwitch, Registry},
+    factory_scarlett_api_agent_controller::{ModelSwitch, Registry},
     factory_session_model_policy::Address,
     local_auth_host, native_json,
 };
 use scarlett_runtime::pg::collection::{CollectionSchema, Column, ColumnType, Index, Partial};
 
 const BODY_LIMIT: usize = 4_718_592;
-const DEFAULTS_UNAVAILABLE: &str =
-    "Default model storage is unavailable — the app database is not configured or failed to start.";
 const USER_DEFAULT_MODELS: CollectionSchema = CollectionSchema {
     name: "user_default_models",
     columns: &[
@@ -42,29 +39,13 @@ const USER_DEFAULT_MODELS: CollectionSchema = CollectionSchema {
 };
 const UPSERT_DEFAULTS: &str = "INSERT INTO user_default_models (id, org_id, user_id, model_id, thinking_level, model_packs, default_model_pack_id, updated_at) VALUES (gen_random_uuid(), 'local', 'local', $1, $2, $3, $4, now()) ON CONFLICT (org_id, user_id) DO UPDATE SET model_id = EXCLUDED.model_id, thinking_level = EXCLUDED.thinking_level, model_packs = EXCLUDED.model_packs, default_model_pack_id = EXCLUDED.default_model_pack_id, updated_at = EXCLUDED.updated_at";
 
-#[derive(Default)]
-pub(super) struct Readiness(OnceCell<()>);
-
-async fn ensure_ready(
+pub(crate) async fn ensure_schema(
     pool: &PgPool,
-    readiness: &Readiness,
-    headers: &HeaderMap,
-) -> Result<(), Response> {
-    readiness
-        .0
-        .get_or_try_init(|| {
-            scarlett_runtime::pg::collection::ensure_collection(pool, &USER_DEFAULT_MODELS)
-        })
-        .await
-        .map(|&()| ())
-        .map_err(|_| {
-            native_json(
-                StatusCode::SERVICE_UNAVAILABLE,
-                json!({"error":"model_defaults_unavailable","message":DEFAULTS_UNAVAILABLE}),
-                headers,
-            )
-        })
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    scarlett_runtime::pg::collection::ensure_collection(pool, &USER_DEFAULT_MODELS).await?;
+    Ok(())
 }
+
 const LEVELS: [&str; 6] = ["off", "low", "medium", "high", "xhigh", "max"];
 
 #[derive(sqlx::FromRow)]
@@ -79,7 +60,6 @@ pub(super) async fn handle(
     State(original): State<Original>,
     Extension(storage): Extension<ProjectReads>,
     Extension(registry): Extension<Arc<Registry>>,
-    Extension(readiness): Extension<Arc<Readiness>>,
     request: Request,
 ) -> Response {
     if request.method() == Method::OPTIONS {
@@ -117,9 +97,6 @@ pub(super) async fn handle(
             request.headers(),
         );
     }
-    if let Err(response) = ensure_ready(&storage.pool, &readiness, request.headers()).await {
-        return response;
-    }
     if *request.method() == Method::GET {
         return get(&storage.pool, request.headers()).await;
     }
@@ -154,9 +131,22 @@ pub(super) async fn handle(
         return set_session_model(&storage, &registry, &parts.headers, &value).await;
     }
     if path == "/web/config/default-model" {
+        if value.get("modelId").and_then(parse_model_id).is_none() {
+            return bad_body(&parts.headers, "Invalid modelId", StatusCode::BAD_REQUEST);
+        }
         return set_default_model(&storage.pool, &parts.headers, &value).await;
     }
-    set_model_packs(&storage.pool, &parts.headers, &value).await
+    let (packs, default_id) = match parse_pack_set(&value) {
+        Ok(set) => set,
+        Err(message) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"invalid_model_packs","message":message}),
+                &parts.headers,
+            );
+        }
+    };
+    set_model_packs(&storage.pool, &parts.headers, packs, default_id).await
 }
 
 async fn set_session_model(
@@ -214,6 +204,17 @@ async fn set_session_model(
             headers,
         );
     };
+    match session_model_chat_route(storage, &policy, model).await {
+        Ok(Ok(())) => {}
+        Ok(Err(reason)) => {
+            return native_json(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"unsupported_chat_route", "message":reason}),
+                headers,
+            );
+        }
+        Err(error) => return storage_error(error, headers),
+    }
     match registry
         .switch_session_model(
             &storage.pool,
@@ -238,6 +239,36 @@ async fn set_session_model(
         ),
         Err(error) => storage_error(error, headers),
     }
+}
+
+pub(super) async fn session_model_chat_route(
+    storage: &ProjectReads,
+    policy: &super::factory_session_model_policy::Policy<'_>,
+    model_id: &str,
+) -> Result<Result<(), &'static str>, sqlx::Error> {
+    let (provider, model) = model_id.split_once('/').ok_or_else(|| {
+        sqlx::Error::Protocol("session model passed chat guard without provider separator".into())
+    })?;
+    let evidence = if scarlett_core::catalog::registry_entry(provider).is_some() {
+        super::factory_model_chat_route::ChatRouteEvidence::BuiltinModel
+    } else if super::factory_custom_providers::reserved_id(provider) {
+        return Ok(Err(super::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON));
+    } else {
+        use scarlett_core::contracts::model_selection::CredentialScope;
+        let owner = (policy.scope() == CredentialScope::User).then(|| policy.owner());
+        if !super::factory_custom_providers::preference_model_allowed(
+            storage, provider, model, owner,
+        )
+        .await?
+        {
+            return Ok(Err(super::factory_model_chat_route::INVALID_CUSTOM_ROUTE_REASON));
+        }
+        super::factory_model_chat_route::ChatRouteEvidence::ScopedCustom { callable: true }
+    };
+    Ok(match super::factory_model_chat_route::resolve_chat_route(provider, model, evidence) {
+        Ok(_) => Ok(()),
+        Err(reason) => Err(reason),
+    })
 }
 
 fn session_model_host(request: &Request) -> bool {
@@ -351,10 +382,25 @@ fn object_type_error(value: &Value) -> &'static str {
 
 async fn get(pool: &PgPool, headers: &HeaderMap) -> Response {
     match load(pool, "local", "local").await {
-        Ok(Some(record)) => native_json(StatusCode::OK, personal_defaults(Some(record)), headers),
-        Ok(None) => native_json(StatusCode::OK, personal_defaults(None), headers),
+        Ok(record) => native_json(StatusCode::OK, personal_defaults(record), headers),
+        Err(error) if is_missing_preferences_table(&error) => {
+            native_json(StatusCode::OK, personal_defaults(None), headers)
+        }
         Err(error) => storage_error(error, headers),
     }
+}
+
+fn is_missing_preferences_table(error: &sqlx::Error) -> bool {
+    is_missing_preferences_table_code(
+        error
+            .as_database_error()
+            .and_then(|database_error| database_error.code())
+            .as_deref(),
+    )
+}
+
+fn is_missing_preferences_table_code(code: Option<&str>) -> bool {
+    code == Some("42P01")
 }
 
 async fn set_default_model(pool: &PgPool, headers: &HeaderMap, value: &Value) -> Response {
@@ -406,17 +452,12 @@ async fn set_default_model(pool: &PgPool, headers: &HeaderMap, value: &Value) ->
     }
 }
 
-async fn set_model_packs(pool: &PgPool, headers: &HeaderMap, value: &Value) -> Response {
-    let (packs, default_id) = match parse_pack_set(value) {
-        Ok(set) => set,
-        Err(message) => {
-            return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error":"invalid_model_packs","message":message}),
-                headers,
-            );
-        }
-    };
+async fn set_model_packs(
+    pool: &PgPool,
+    headers: &HeaderMap,
+    packs: Value,
+    default_id: Value,
+) -> Response {
     if packs.as_array().is_some_and(Vec::is_empty) {
         return match sqlx::query(
             "DELETE FROM user_default_models WHERE org_id = 'local' AND user_id = 'local'",
@@ -681,3 +722,7 @@ fn storage_error(error: sqlx::Error, headers: &HeaderMap) -> Response {
 fn bad_body(headers: &HeaderMap, message: &str, status: StatusCode) -> Response {
     native_json(status, json!({"error":message}), headers)
 }
+
+#[cfg(test)]
+#[path = "factory-model-preferences-tests.rs"]
+mod tests;

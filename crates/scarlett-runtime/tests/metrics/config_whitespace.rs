@@ -13,7 +13,7 @@ fn metrics_config_trims_ecmascript_whitespace_only() {
         ),
         ("FACTORY_METRICS_INTERVAL_MS".into(), "\u{feff}45000".into()),
         ("FACTORY_METRICS_MAX_PER_MIN".into(), "75\u{feff}".into()),
-        ("MASTRA_WORKERS".into(), "\u{feff}false".into()),
+        ("SCARLETT_WORKERS".into(), "\u{feff}false".into()),
     ]);
     let Some(config) = resolve_metrics_config(&MetricsOption::default(), &env) else {
         unreachable!("valid metrics options");

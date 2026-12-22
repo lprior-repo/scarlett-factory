@@ -205,7 +205,7 @@ fn proxy_error(error: &ConnectProxyError) -> (Value, bool, bool) {
 async fn proxy_bootstrap_and_transport_match_installed_factory_capture() -> TestResult {
     let rows = fixture_rows()?;
     assert_eq!(rows.len(), 27, "captured fixture row count");
-    assert_eq!(CONNECT_PROXY_TOKEN, "mastra-connect");
+    assert_eq!(CONNECT_PROXY_TOKEN, "scarlett-connect");
     let mut proxy_count = 0_usize;
 
     for row in rows

@@ -55,7 +55,7 @@ pub async fn load_v2_workflow_run_status(
     set_statement_timeout(&mut tx).await?;
     let (unscoped, resource_id) = scope_parts(resource_scope);
     let status = sqlx::query_scalar::<_, String>(
-        "SELECT status FROM public.mastra_workflow_runs \
+        "SELECT status FROM public.scarlett_workflow_runs \
          WHERE workflow_name = $1 AND run_id = $2 \
            AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text)",
     )
@@ -102,7 +102,7 @@ pub async fn cancel_v2_workflow_run_in_tx(
         .await
         .map_err(map_database_error)?;
     let row = sqlx::query(
-        "SELECT status FROM public.mastra_workflow_runs \
+        "SELECT status FROM public.scarlett_workflow_runs \
          WHERE workflow_name = $1 AND run_id = $2 \
            AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text) FOR UPDATE",
     )
@@ -123,7 +123,7 @@ pub async fn cancel_v2_workflow_run_in_tx(
     ensure_no_active_owner(tx, workflow_name, run_id).await?;
     invalidate_owner_fence(tx, run_id).await?;
     sqlx::query(
-        "UPDATE public.mastra_workflow_runs \
+        "UPDATE public.scarlett_workflow_runs \
          SET status = 'canceled', header = jsonb_set(header, '{status}', '\"canceled\"'::jsonb, true), \
              \"updatedAt\" = statement_timestamp(), \"updatedAtZ\" = statement_timestamp() \
          WHERE workflow_name = $1 AND run_id = $2 \
@@ -191,7 +191,7 @@ async fn delete_run_in_tx(
         .await
         .map_err(map_database_error)?;
     let row = sqlx::query(
-        "SELECT \"stateShared\" FROM public.mastra_workflow_runs \
+        "SELECT \"stateShared\" FROM public.scarlett_workflow_runs \
          WHERE workflow_name = $1 AND run_id = $2 \
            AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text) FOR UPDATE",
     )
@@ -210,7 +210,7 @@ async fn delete_run_in_tx(
     }
     let state_shared: bool = row.try_get("stateShared").map_err(map_database_error)?;
     let has_children = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM public.mastra_workflow_run_entries \
+        "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_run_entries \
          WHERE kind = 'state-base' AND payload ->> 'workflowName' = $1 AND payload ->> 'runId' = $2)",
     )
     .bind(workflow_name)
@@ -228,7 +228,7 @@ async fn delete_run_in_tx(
         invalidate_owner_fence(tx, run_id).await?;
     }
     sqlx::query(
-        "DELETE FROM public.mastra_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2",
+        "DELETE FROM public.scarlett_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2",
     )
     .bind(workflow_name)
     .bind(run_id)
@@ -236,7 +236,7 @@ async fn delete_run_in_tx(
     .await
     .map_err(map_database_error)?;
     let deleted = sqlx::query(
-        "DELETE FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2 \
+        "DELETE FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 \
          AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text)",
     )
     .bind(workflow_name)
@@ -259,7 +259,7 @@ async fn run_exists(
     resource_id: Option<&str>,
 ) -> Result<bool, WorkflowLifecycleError> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM public.mastra_workflow_runs \
+        "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_runs \
          WHERE workflow_name = $1 AND run_id = $2 \
            AND ($3::boolean OR \"resourceId\" IS NOT DISTINCT FROM $4::text))",
     )
@@ -278,7 +278,7 @@ async fn ensure_no_active_owner(
     run_id: &str,
 ) -> Result<(), WorkflowLifecycleError> {
     let owner = sqlx::query_as::<_, (String, Option<i64>)>(
-        "SELECT \"ownerId\", \"leaseExpiresAt\" FROM public.mastra_workflow_run_owners \
+        "SELECT \"ownerId\", \"leaseExpiresAt\" FROM public.scarlett_workflow_run_owners \
          WHERE \"runId\" = $1 FOR UPDATE",
     )
     .bind(run_id)
@@ -308,7 +308,7 @@ async fn invalidate_owner_fence(
     run_id: &str,
 ) -> Result<(), WorkflowLifecycleError> {
     sqlx::query(
-        r#"UPDATE public.mastra_workflow_run_owners
+        r#"UPDATE public.scarlett_workflow_run_owners
            SET generation = generation + 1, "leaseExpiresAt" = NULL,
                "updatedAt" = (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint
            WHERE "runId" = $1"#,

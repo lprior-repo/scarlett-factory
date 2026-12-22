@@ -81,7 +81,7 @@ pub async fn list_items_at_version_on(
                    i."requestContext" AS request_context,
                    i.metadata,
                    i."scorerIds" AS scorer_ids
-               FROM mastra_dataset_items AS i
+               FROM scarlett_dataset_items AS i
                WHERE i."datasetId" = $1
                  AND i."datasetVersion" <= $2
                  AND (i."validTo" IS NULL OR i."validTo" > $2)
@@ -89,7 +89,7 @@ pub async fn list_items_at_version_on(
                  AND ($3::text IS NULL OR i.id COLLATE "C" > $3::text COLLATE "C")
                  AND NOT EXISTS (
                      SELECT 1
-                     FROM mastra_dataset_items AS newer
+                     FROM scarlett_dataset_items AS newer
                      WHERE newer."datasetId" = i."datasetId"
                        AND newer.id = i.id
                        AND newer."datasetVersion" > i."datasetVersion"

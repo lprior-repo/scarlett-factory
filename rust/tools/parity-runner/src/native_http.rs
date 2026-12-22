@@ -111,7 +111,7 @@ pub fn run_with_paths(
             "FACTORY_CREDENTIAL_ENCRYPTION_KEY",
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         )
-        .env("MASTRACODE_UI_DIST", &ui_dist)
+        .env("SCARLETTCODE_UI_DIST", &ui_dist)
         .args([
             "app",
             "record",
@@ -129,7 +129,7 @@ pub fn run_with_paths(
             "--",
             "env",
             &format!("HOME={}", original_home.display()),
-            "MASTRA_AUTO_REFRESH_PROVIDERS=false",
+            "SCARLETT_AUTO_REFRESH_PROVIDERS=false",
             "SCARLETT_PARITY_NATIVE_ONLY=yes",
             "SCARLETT_PARITY_DISPOSABLE_DB=yes",
             &format!("DATABASE_URL={expected_db}"),
@@ -165,7 +165,7 @@ pub fn run_with_paths(
             "FACTORY_CREDENTIAL_ENCRYPTION_KEY",
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         )
-        .env("MASTRACODE_UI_DIST", &ui_dist)
+        .env("SCARLETTCODE_UI_DIST", &ui_dist)
         .args(["app", "replay", &recording.to_string_lossy()])
         .status()?;
     if !baseline_replay.success() {
@@ -183,7 +183,7 @@ pub fn run_with_paths(
             "FACTORY_CREDENTIAL_ENCRYPTION_KEY",
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         )
-        .env("MASTRACODE_UI_DIST", &ui_dist)
+        .env("SCARLETT_UI_DIST", &ui_dist)
         .args([
             "app",
             "replay",

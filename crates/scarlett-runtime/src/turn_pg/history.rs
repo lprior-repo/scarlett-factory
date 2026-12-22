@@ -3,7 +3,7 @@ use serde_json::{Map, Value, json};
 use crate::pg::controller_turn_messages::{TurnScope, load_turn_messages};
 use crate::pg::memory_threads::MemoryThreadError;
 use crate::turn::FactoryError;
-use crate::turn::thread_history::{ThreadHistory, recent_chat};
+use crate::turn::thread_history::{ThreadHistory, recent_chat, serialized_size};
 use sqlx::PgPool;
 
 use crate::turn_pg::rows::stored_row;
@@ -63,20 +63,68 @@ pub async fn load_thread_history(
 
 /// Byte-bounded, exchange-safe prompt projection over stored turn rows.
 ///
-/// `recent_chat` drops whole older exchanges, but stored rows can carry
-/// pending or failed tool invocations and shapes it refuses outright, which
-/// would brick the projection for the whole thread. Normalize those rows
-/// first, then repair call/result pairing on the flat chat so the projection
-/// never starts mid-exchange and every tool result has a matching assistant
-/// tool call. The full transcript stays intact for durable replay via
-/// `stored_rows`.
+/// `recent_chat` bounds work by stored-row bytes, but the emitted chat
+/// re-embeds tool arguments/results as escaped JSON strings and
+/// `repair_tool_pairing` can synthesize results for interrupted calls. Enforce
+/// the budget again against final serialized chat bytes — escaping included —
+/// by dropping whole older exchanges, never mid-exchange. The full transcript
+/// stays intact for durable replay via `stored_rows`.
 pub fn project_prompt_rows(
     rows: &[Value],
     budget_bytes: usize,
 ) -> Result<Vec<Value>, FactoryError> {
     let normalized = normalize_prompt_rows(rows);
     let chat = recent_chat(&normalized, budget_bytes)?;
-    Ok(repair_tool_pairing(&chat))
+    let repaired = repair_tool_pairing(&chat);
+    enforce_serialized_budget(repaired, budget_bytes)
+}
+
+/// Drop whole leading exchanges until the serialized chat fits `budget_bytes`.
+/// `chat` begins at a user message after `repair_tool_pairing`; the next user
+/// marks the first message of the exchange to retain. Price the original array
+/// once, then subtract each removed exchange, including its JSON separators.
+fn enforce_serialized_budget(
+    mut chat: Vec<Value>,
+    budget_bytes: usize,
+) -> Result<Vec<Value>, FactoryError> {
+    let empty_chat: &[Value] = &[];
+    if serialized_size(&empty_chat)? > budget_bytes {
+        return Err(FactoryError::new(
+            "prompt byte budget is smaller than an empty serialized chat",
+        ));
+    }
+
+    let mut start = 0;
+    let mut serialized_bytes = serialized_size(&chat)?;
+    while serialized_bytes > budget_bytes {
+        let Some(relative_next_user) = chat[start + 1..]
+            .iter()
+            .position(|message| message.get("role").and_then(Value::as_str) == Some("user"))
+        else {
+            // Only the newest exchange remains and it still overflows: emit
+            // nothing rather than a projection that starts mid-exchange.
+            return Ok(Vec::new());
+        };
+        let next_user = start + relative_next_user + 1;
+        let removed_bytes = chat[start..next_user]
+            .iter()
+            .try_fold(0usize, |total, message| {
+                total
+                    .checked_add(serialized_size(message)?)
+                    .ok_or_else(|| FactoryError::new("serialized chat size overflow"))
+            })?;
+        // Removing k messages also removes k commas: the new array still has
+        // its brackets but has k fewer separators than the old array.
+        let removed_with_separators = removed_bytes
+            .checked_add(next_user - start)
+            .ok_or_else(|| FactoryError::new("serialized chat size overflow"))?;
+        serialized_bytes = serialized_bytes
+            .checked_sub(removed_with_separators)
+            .ok_or_else(|| FactoryError::new("serialized chat size underflow"))?;
+        start = next_user;
+    }
+    chat.drain(..start);
+    Ok(chat)
 }
 
 fn normalize_prompt_rows(rows: &[Value]) -> Vec<Value> {

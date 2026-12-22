@@ -1,8 +1,8 @@
 use crate::processors::js::{TypeError, length_prefixed, opt_prop, to_js_string, truthy};
 use serde_json::{Value, json};
 
-pub const GOAL_REQUEST_CONTEXT_KEY: &str = "mastra:goal";
-pub const GOAL_OBJECTIVE_CACHE_KEY: &str = "__mastra_goal_objective_cache";
+pub const GOAL_REQUEST_CONTEXT_KEY: &str = "scarlett:goal";
+pub const GOAL_OBJECTIVE_CACHE_KEY: &str = "__scarlett_goal_objective_cache";
 pub const GOAL_STATE_ID: &str = "goal";
 pub const GOAL_STATE_TYPE: &str = "goal";
 

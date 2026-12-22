@@ -1,9 +1,6 @@
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use ring::{
-    rand::{SecureRandom, SystemRandom},
-    signature::{Ed25519KeyPair, KeyPair},
-};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::Value;
 use std::{
     ffi::OsStr,
@@ -57,7 +54,6 @@ pub(super) struct Lab {
     pub execution: String,
     password: String,
     key: String,
-    pub signer: Ed25519KeyPair,
     cargo: String,
     rustc: String,
     compiler: String,
@@ -79,14 +75,6 @@ impl Drop for Database<'_> {
             eprintln!("Cannot stop private database at {}", self.0.dir.display());
         }
     }
-}
-
-pub(super) fn signing_key() -> Result<Ed25519KeyPair> {
-    let mut seed = [0; 32];
-    SystemRandom::new()
-        .fill(&mut seed)
-        .map_err(|_| anyhow::anyhow!("no signing entropy"))?;
-    Ed25519KeyPair::from_seed_unchecked(&seed).map_err(|_| anyhow::anyhow!("invalid signing seed"))
 }
 
 impl Lab {
@@ -137,7 +125,7 @@ impl Lab {
                 .all(|b| b.is_ascii_alphanumeric() || b"/_.-".contains(&b)),
             "expected simple absolute lab path"
         );
-        for d in ["home", "tmp", "model", "receipts"] {
+        for d in ["home", "tmp", "model", "receipts", "verifier-keys"] {
             fs::create_dir(dir.join(d))?;
         }
         let mut bytes = [0; 32];
@@ -147,8 +135,26 @@ impl Lab {
         let key = STANDARD.encode(bytes);
         let password = uuid::Uuid::new_v4().simple().to_string();
         fs::write(dir.join("pw"), format!("{password}\n"))?;
-        let signer = signing_key()?;
-        fs::write(dir.join("verifier.pub"), signer.public_key().as_ref())?;
+        let private_key = dir.join("verifier-keys/verifier.pk8");
+        let public_key = dir.join("verifier.pub");
+        let rogue_private_key = dir.join("verifier-keys/rogue-verifier.pk8");
+        let rogue_public_key = dir.join("rogue-verifier.pub");
+        let caller_private_key = dir.join("verifier-keys/caller.pk8");
+        let caller_public_key = dir.join("caller.pub");
+        for (private, public) in [
+            (&private_key, &public_key),
+            (&rogue_private_key, &rogue_public_key),
+            (&caller_private_key, &caller_public_key),
+        ] {
+            output(
+                &mut Command::new(bin.join("scarlett-verify"))
+                    .arg("keygen")
+                    .arg("--private-key")
+                    .arg(private)
+                    .arg("--public-key")
+                    .arg(public),
+            )?;
+        }
         Ok(Self {
             root,
             dir,
@@ -157,7 +163,6 @@ impl Lab {
             execution: execution.to_owned(),
             password,
             key,
-            signer,
             cargo,
             rustc,
             compiler,
@@ -266,6 +271,39 @@ impl Lab {
         ensure!((200..300).contains(&status), "fixture HTTP {status}");
         Ok(body)
     }
+    fn builder_sandbox(&self) -> Command {
+        let mut command = self.cmd("/usr/bin/bwrap");
+        command
+            .arg("--die-with-parent")
+            .arg("--new-session")
+            .arg("--unshare-pid")
+            .args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind"])
+            .arg(&self.dir)
+            .arg(&self.dir)
+            .arg("--tmpfs")
+            .arg(self.file("verifier-keys"))
+            .arg("--");
+        command
+    }
+    fn ensure_builder_cannot_read_verifier_key(&self) -> Result<()> {
+        for name in ["verifier.pk8", "rogue-verifier.pk8"] {
+            let private_key = self.file(&format!("verifier-keys/{name}"));
+            ensure!(private_key.is_file(), "verifier private key is missing: {name}");
+            let result = self
+                .builder_sandbox()
+                .arg("/usr/bin/cat")
+                .arg(private_key)
+                .output()?;
+            let error = String::from_utf8_lossy(&result.stderr);
+            ensure!(
+                !result.status.success()
+                    && (error.contains("No such file or directory")
+                        || error.contains("Permission denied")),
+                "builder sandbox did not deny verifier private-key access: {name}"
+            );
+        }
+        Ok(())
+    }
     pub(super) fn app(
         &self,
         port: u16,
@@ -277,8 +315,15 @@ impl Lab {
             .create(true)
             .append(true)
             .open(self.file(&format!("app-{port}.log")))?;
+        self.ensure_builder_cannot_read_verifier_key()?;
+        let mut command = self.builder_sandbox();
+        command.arg(self.bin.join("dev"));
+        if self.file("funding-policy.json").is_file() {
+            command.env("SCARLETT_FUNDING_POLICY", self.file("funding-policy.json"));
+        }
         let mut child = ChildGuard::spawn(
-            self.bin_cmd("dev")
+            command
+                .env_remove("SCARLETT_VERIFIER_SIGNING_KEY")
                 .env("PATH", "/usr/bin:/bin")
                 .env("HOST", "127.0.0.1")
                 .env("PORT", port.to_string())
@@ -293,8 +338,11 @@ impl Lab {
                 )
                 .env("FACTORY_CREDENTIAL_ENCRYPTION_KEY", &self.key)
                 .env("SCARLETT_VERIFIER_PUBLIC_KEY", self.file("verifier.pub"))
+                .env("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY", self.file("caller.pub"))
                 .env("SCARLETT_COMPILER_IMAGE_DIR", self.file("worker-images"))
-                .env("MASTRA_SKIP_DOTENV", "true")
+                .env("SCARLETT_SKIP_DOTENV", "true")
+                .env("SCARLETT_PARITY_SOURCE_CONTROL", "github")
+                .env("SCARLETT_OFFLINE", "true")
                 .env("SCARLETT_TURN_PROVIDER_URL", format!("{provider}/v1"))
                 .env("SCARLETT_TURN_PROVIDER_KEY", "synthetic")
                 .env("SCARLETT_TURN_MODEL", model)

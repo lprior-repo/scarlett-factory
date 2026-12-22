@@ -1,5 +1,5 @@
 mod agent_turn_admission;
-mod board_workflow_acceptance;
+mod controller_turn_budget;
 mod controller_turn_messages;
 mod dataset_items;
 mod dispatch_latency;
@@ -7,24 +7,22 @@ mod factory_board_workflow;
 mod factory_board_workflow_native;
 mod factory_dispatch_cycle_atomic;
 mod factory_dispatch_lease_renewal;
+#[allow(dead_code)]
+#[path = "support/factory_schema.rs"]
+mod factory_schema;
 mod factory_dispatch_leases;
 mod factory_dispatch_loop;
-mod factory_dispatch_settle_replay;
-mod factory_open_runs;
 mod factory_run_bindings;
-mod factory_run_start_replay;
-mod factory_tool_result_cursors;
-mod mastra_memory_append_turn;
-mod memory_messages;
+mod scarlett_memory_append_turn;
 mod memory_settings;
-mod memory_threads;
 mod notification_receipt;
 mod om_lifecycle;
 mod om_record;
-mod om_swap;
 mod protected_incarnation;
 mod responses_lineage;
 mod source_control_session_audit;
+#[allow(dead_code)]
+mod support;
 mod task_signal;
 mod thread_state;
 mod thread_store;
@@ -52,3 +50,7 @@ mod workflow_state_writes;
 mod workflow_step_merge;
 mod workflow_step_reads;
 mod workflow_summary_list;
+mod work_item_attempt_archive;
+mod work_item_funding;
+mod work_item_lineage;
+mod verification_rejections;

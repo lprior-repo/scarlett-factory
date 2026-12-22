@@ -11,11 +11,90 @@ use std::{
 mod registry_import;
 pub(in crate::units) use registry_import::import_registry_skill;
 
-async fn resolved_skill(pool: &PgPool, id: &str) -> Result<Option<Value>, sqlx::Error> {
-    let row = sqlx::query("SELECT to_jsonb(s) || jsonb_build_object('isFavorited',EXISTS(SELECT 1 FROM mastra_favorites f WHERE f.\"userId\"=$2 AND f.\"entityType\"='skill' AND f.\"entityId\"=s.id)) AS parent,to_jsonb(v) AS version FROM mastra_skills s LEFT JOIN mastra_skill_versions v ON v.id=COALESCE(s.\"activeVersionId\",(SELECT x.id FROM mastra_skill_versions x WHERE x.\"skillId\"=s.id ORDER BY x.\"versionNumber\" DESC LIMIT 1)) WHERE s.id=$1 AND (s.\"authorId\" IS NULL OR s.\"authorId\"=$2 OR s.visibility='public')").bind(id).bind(crate::units::factory_request_auth::LOCAL_USER_ID).fetch_optional(pool).await?;
+async fn resolved_skill<'e>(
+    executor: impl sqlx::Executor<'e, Database = sqlx::Postgres>,
+    id: &str,
+) -> Result<Option<Value>, sqlx::Error> {
+    let row = sqlx::query("SELECT to_jsonb(s) || jsonb_build_object('isFavorited',EXISTS(SELECT 1 FROM scarlett_favorites f WHERE f.\"userId\"=$2 AND f.\"entityType\"='skill' AND f.\"entityId\"=s.id)) AS parent,to_jsonb(v) AS version FROM scarlett_skills s LEFT JOIN scarlett_skill_versions v ON v.id=COALESCE(s.\"activeVersionId\",(SELECT x.id FROM scarlett_skill_versions x WHERE x.\"skillId\"=s.id ORDER BY x.\"versionNumber\" DESC LIMIT 1)) WHERE s.id=$1 AND (s.\"authorId\" IS NULL OR s.\"authorId\"=$2 OR s.visibility='public')").bind(id).bind(crate::units::factory_request_auth::LOCAL_USER_ID).fetch_optional(executor).await?;
     Ok(row.map(skill_record))
 }
 
+fn valid_skill_source(value: &Value) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    let (kind, path_field) = match object.get("type").and_then(Value::as_str) {
+        Some("external") => ("external", "packagePath"),
+        Some("local") => ("local", "projectPath"),
+        Some("managed") => ("managed", "legacyPath"),
+        _ => return false,
+    };
+    object.len() == 2
+        && object.get("type").and_then(Value::as_str) == Some(kind)
+        && object.get(path_field).is_some_and(Value::is_string)
+}
+
+fn valid_skill_file(value: &Value) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    if object
+        .keys()
+        .any(|key| !["id", "name", "type", "content", "children"].contains(&key.as_str()))
+        || !object.get("name").is_some_and(Value::is_string)
+        || object.get("id").is_some_and(|value| !value.is_string())
+        || object
+            .get("content")
+            .is_some_and(|value| !value.is_string())
+    {
+        return false;
+    }
+    matches!(object.get("type").and_then(Value::as_str), Some("file" | "folder"))
+        && object.get("children").is_none_or(|children| {
+            children
+                .as_array()
+                .is_some_and(|items| items.iter().all(valid_skill_file))
+        })
+}
+
+fn valid_skill_fields(
+    value: &Value,
+    required: &[&str],
+    allowed: &[&str],
+    nullable_author: bool,
+) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    if object.keys().any(|key| !allowed.contains(&key.as_str()))
+        || required.iter().any(|key| !object.contains_key(*key))
+    {
+        return false;
+    }
+    for field in ["id", "authorId", "name", "description", "instructions", "license"] {
+        if object.get(field).is_some_and(|value| {
+            !value.is_string() && !(nullable_author && field == "authorId" && value.is_null())
+        }) {
+            return false;
+        }
+    }
+    if object.get("visibility").is_some_and(|value| {
+        !matches!(value.as_str(), Some("private" | "public"))
+    }) || object.get("source").is_some_and(|value| !valid_skill_source(value))
+        || ["references", "scripts", "assets"].iter().any(|field| {
+            object.get(*field).is_some_and(|value| {
+                !value.as_array().is_some_and(|items| items.iter().all(Value::is_string))
+            })
+        })
+        || object.get("files").is_some_and(|value| {
+            !value.as_array().is_some_and(|items| items.iter().all(valid_skill_file))
+        })
+        || object.get("metadata").is_some_and(|value| !value.is_object())
+    {
+        return false;
+    }
+    true
+}
 fn skill_record(row: sqlx::postgres::PgRow) -> Value {
     let mut parent = value(&row, "parent");
     let version = value(&row, "version");
@@ -61,7 +140,7 @@ async fn create_skill_version<'e>(
     changed: Value,
     message: Option<&str>,
 ) -> Result<Value, sqlx::Error> {
-    let row=sqlx::query("INSERT INTO mastra_skill_versions (id,\"skillId\",\"versionNumber\",name,description,instructions,license,compatibility,source,\"references\",scripts,assets,files,metadata,tree,\"changedFields\",\"changeMessage\",\"createdAt\") VALUES (gen_random_uuid()::text,$1,COALESCE((SELECT MAX(\"versionNumber\")+1 FROM mastra_skill_versions WHERE \"skillId\"=$1),1),COALESCE($2::jsonb->>'name',''),COALESCE($2::jsonb->>'description',''),COALESCE($2::jsonb->>'instructions',''),$2::jsonb->>'license',$2::jsonb->'compatibility',$2::jsonb->'source',$2::jsonb->'references',$2::jsonb->'scripts',$2::jsonb->'assets',$2::jsonb->'files',$2::jsonb->'metadata',$2::jsonb->'tree',$3,$4,now()) RETURNING to_jsonb(mastra_skill_versions.*) AS record").bind(id).bind(config).bind(changed).bind(message).fetch_one(pool).await?;
+    let row=sqlx::query("INSERT INTO scarlett_skill_versions (id,\"skillId\",\"versionNumber\",name,description,instructions,license,compatibility,source,\"references\",scripts,assets,files,metadata,tree,\"changedFields\",\"changeMessage\",\"createdAt\") VALUES (gen_random_uuid()::text,$1,COALESCE((SELECT MAX(\"versionNumber\")+1 FROM scarlett_skill_versions WHERE \"skillId\"=$1),1),COALESCE($2::jsonb->>'name',''),COALESCE($2::jsonb->>'description',''),COALESCE($2::jsonb->>'instructions',''),$2::jsonb->>'license',$2::jsonb->'compatibility',$2::jsonb->'source',$2::jsonb->'references',$2::jsonb->'scripts',$2::jsonb->'assets',$2::jsonb->'files',$2::jsonb->'metadata',$2::jsonb->'tree',$3,$4,now()) RETURNING to_jsonb(scarlett_skill_versions.*) AS record").bind(id).bind(config).bind(changed).bind(message).fetch_one(pool).await?;
     Ok(response_version(
         value(&row, "record"),
         &[
@@ -90,10 +169,10 @@ async fn collection_skill(pool: &PgPool, uri: &axum::http::Uri, headers: &Header
     let metadata =
         query(uri, "metadata").and_then(|input| serde_json::from_str::<Value>(&input).ok());
     let (page, per_page) = pagination(uri);
-    let selection = r#"FROM mastra_skills s
-        JOIN LATERAL (SELECT x.* FROM mastra_skill_versions x WHERE x."skillId"=s.id
+    let selection = r#"FROM scarlett_skills s
+        JOIN LATERAL (SELECT x.* FROM scarlett_skill_versions x WHERE x."skillId"=s.id
         ORDER BY (x.id=s."activeVersionId" AND $1::text IS DISTINCT FROM 'draft') DESC NULLS LAST, x."versionNumber" DESC LIMIT 1) v ON TRUE
-        LEFT JOIN mastra_favorites f ON f."entityId"=s.id AND f."userId"=$2 AND f."entityType"='skill'
+        LEFT JOIN scarlett_favorites f ON f."entityId"=s.id AND f."userId"=$2 AND f."entityType"='skill'
         WHERE ($1::text IS NULL OR s.status=$1)
           AND (s."authorId" IS NULL OR s."authorId"=$3 OR s.visibility='public')
           AND ($4::text IS NULL OR s."authorId"=$4)
@@ -150,7 +229,16 @@ async fn collection_skill(pool: &PgPool, uri: &axum::http::Uri, headers: &Header
 
 async fn create_skill(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
     let config = match read_body(request, headers).await {
-        Ok(v) if v.is_object() => v,
+        Ok(v) if valid_skill_fields(
+            &v,
+            &["name", "description", "instructions"],
+            &[
+                "id", "authorId", "visibility", "name", "description", "instructions",
+                "license", "compatibility", "source", "references", "scripts", "assets",
+                "files", "metadata",
+            ],
+            false,
+        ) => v,
         Ok(_) => return invalid_body(headers),
         Err(response) => return response,
     };
@@ -214,7 +302,7 @@ async fn insert_skill(
 ) -> Result<bool, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let inserted = sqlx::query(
-        r#"INSERT INTO mastra_skills (id,status,"authorId",visibility,"favoriteCount","createdAt","updatedAt")
+        r#"INSERT INTO scarlett_skills (id,status,"authorId",visibility,"favoriteCount","createdAt","updatedAt")
         VALUES ($1,'draft',$2,$3,0,now(),now()) ON CONFLICT (id) DO NOTHING"#,
     )
     .bind(id)
@@ -252,12 +340,36 @@ async fn insert_skill(
 
 async fn update_skill(pool: &PgPool, id: &str, request: Request, headers: &HeaderMap) -> Response {
     let changes = match read_body(request, headers).await {
-        Ok(v) if v.is_object() => v,
+        Ok(value) if valid_skill_fields(
+            &value,
+            &[],
+            &[
+                "authorId", "visibility", "name", "description", "instructions", "license",
+                "compatibility", "source", "references", "scripts", "assets", "files", "metadata",
+            ],
+            true,
+        ) => value,
         Ok(_) => return invalid_body(headers),
         Err(response) => return response,
     };
-    let Some(current) = (match resolved_skill(pool, id).await {
-        Ok(v) => v,
+    let caller = crate::units::factory_request_auth::LOCAL_USER_ID;
+    let target_owner = match changes.get("authorId") {
+        Some(Value::Null) => None,
+        Some(Value::String(owner)) if owner == caller => Some(caller),
+        Some(_) => return err(StatusCode::BAD_REQUEST, "Invalid request body", headers),
+        None => None,
+    };
+    let visibility = match changes.get("visibility").and_then(Value::as_str) {
+        Some("private") => Some("private"),
+        Some("public") => Some("public"),
+        Some(_) => return err(StatusCode::BAD_REQUEST, "Invalid request body", headers),
+        None if changes.get("visibility").is_some() => {
+            return err(StatusCode::BAD_REQUEST, "Invalid request body", headers);
+        }
+        None => None,
+    };
+    let mut tx = match pool.begin().await {
+        Ok(tx) => tx,
         Err(_) => {
             return err(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -265,13 +377,60 @@ async fn update_skill(pool: &PgPool, id: &str, request: Request, headers: &Heade
                 headers,
             );
         }
-    }) else {
+    };
+    let owned = match sqlx::query_scalar::<_, String>(
+        r#"SELECT id FROM scarlett_skills WHERE id=$1 AND ("authorId"=$2 OR "authorId" IS NULL) FOR UPDATE"#,
+    )
+    .bind(id)
+    .bind(caller)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(Some(_)) => true,
+        Ok(None) => false,
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    if !owned {
         return err(
             StatusCode::NOT_FOUND,
             format!("Stored skill with id {id} not found"),
             headers,
         );
+    }
+    let current = match resolved_skill(&mut *tx, id).await {
+        Ok(Some(value)) => value,
+        Ok(None) => {
+            return err(
+                StatusCode::NOT_FOUND,
+                format!("Stored skill with id {id} not found"),
+                headers,
+            );
+        }
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     };
+    let effective_owner = if changes.get("authorId").is_some() {
+        target_owner
+    } else {
+        current.get("authorId").and_then(Value::as_str)
+    };
+    let effective_visibility = visibility
+        .or_else(|| current.get("visibility").and_then(Value::as_str))
+        .unwrap_or("public");
+    if effective_owner.is_none() && effective_visibility != "public" {
+        return err(StatusCode::BAD_REQUEST, "Invalid request body", headers);
+    }
     let fields = [
         "name",
         "description",
@@ -287,15 +446,16 @@ async fn update_skill(pool: &PgPool, id: &str, request: Request, headers: &Heade
     ];
     let mut config = obj();
     for field in fields {
-        if let Some(v) = current.get(field) {
-            config[field] = v.clone();
+        if let Some(value) = current.get(field) {
+            config[field] = value.clone();
         }
     }
     if let Some(patch) = changes.get("metadata").and_then(Value::as_object) {
-        let mut merged = match current.get("metadata").and_then(Value::as_object).cloned() {
-            Some(value) => value,
-            None => serde_json::Map::new(),
-        };
+        let mut merged = current
+            .get("metadata")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
         merged.extend(patch.clone());
         config["metadata"] = Value::Object(merged);
     }
@@ -306,24 +466,45 @@ async fn update_skill(pool: &PgPool, id: &str, request: Request, headers: &Heade
             config[field] = value.clone();
         }
     }
-    let mut changed = Vec::new();
-    for field in fields {
-        if changes.get(field).is_some() && current.get(field) != config.get(field) {
-            changed.push(field)
-        }
-    }
+    let changed = fields
+        .iter()
+        .filter(|field| changes.get(**field).is_some() && current.get(**field) != config.get(**field))
+        .copied()
+        .collect::<Vec<_>>();
+    let mut new_version_id = None;
     if !changed.is_empty() {
-        let msg = format!("Updated {}", changed.join(", "));
-        if create_skill_version(
-            pool,
+        let message = format!("Updated {}", changed.join(", "));
+        let version = match create_skill_version(
+            &mut *tx,
             id,
             &config,
-            serde_json::to_value(changed).unwrap_or_else(|_| json!([])),
-            Some(&msg),
+            serde_json::to_value(&changed).unwrap_or_else(|_| json!([])),
+            Some(&message),
         )
         .await
-        .is_err()
         {
+            Ok(version) => version,
+            Err(_) => {
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal Server Error",
+                    headers,
+                );
+            }
+        };
+        new_version_id = version.get("id").and_then(Value::as_str).map(str::to_owned);
+    }
+    let parent_changed = current.get("authorId").and_then(Value::as_str) != effective_owner
+        || current.get("visibility").and_then(Value::as_str) != Some(effective_visibility);
+    if !changed.is_empty() || parent_changed {
+        let version_result = sqlx::query("UPDATE scarlett_skills SET \"authorId\"=$2,visibility=$3,\"activeVersionId\"=COALESCE($4,\"activeVersionId\"),\"updatedAt\"=now() WHERE id=$1")
+            .bind(id)
+            .bind(effective_owner)
+            .bind(effective_visibility)
+            .bind(new_version_id)
+            .execute(&mut *tx)
+            .await;
+        if version_result.is_err() {
             return err(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal Server Error",
@@ -331,38 +512,15 @@ async fn update_skill(pool: &PgPool, id: &str, request: Request, headers: &Heade
             );
         }
     }
-    let visibility = changes.get("visibility").and_then(Value::as_str).map(|v| {
-        if current.get("authorId").is_none() {
-            "public"
-        } else {
-            v
+    let updated = match resolved_skill(&mut *tx, id).await {
+        Ok(Some(value)) => value,
+        Ok(None) => {
+            return err(
+                StatusCode::NOT_FOUND,
+                format!("Stored skill with id {id} not found"),
+                headers,
+            );
         }
-    });
-    if sqlx::query("UPDATE mastra_skills SET \"authorId\"=COALESCE($2,\"authorId\"),visibility=COALESCE($3,visibility),\"updatedAt\"=now() WHERE id=$1").bind(id).bind(changes.get("authorId").and_then(Value::as_str)).bind(visibility).execute(pool).await.is_err(){return err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers)}
-    match resolved_skill(pool, id).await {
-        Ok(Some(v)) => native_json(StatusCode::OK, v, headers),
-        Ok(None) => err(
-            StatusCode::NOT_FOUND,
-            format!("Stored skill with id {id} not found"),
-            headers,
-        ),
-        Err(_) => err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        ),
-    }
-}
-
-async fn delete_skill(pool: &PgPool, id: &str, headers: &HeaderMap) -> Response {
-    let exists = match sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM mastra_skills WHERE id=$1)",
-    )
-    .bind(id)
-    .fetch_one(pool)
-    .await
-    {
-        Ok(v) => v,
         Err(_) => {
             return err(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -371,31 +529,93 @@ async fn delete_skill(pool: &PgPool, id: &str, headers: &HeaderMap) -> Response 
             );
         }
     };
-    if !exists {
+    if tx.commit().await.is_err() {
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal Server Error",
+            headers,
+        );
+    }
+    native_json(StatusCode::OK, updated, headers)
+}
+
+async fn delete_skill(pool: &PgPool, id: &str, headers: &HeaderMap) -> Response {
+    let mut tx = match pool.begin().await {
+        Ok(tx) => tx,
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    let owned = match sqlx::query_scalar::<_, String>(
+        r#"SELECT id FROM scarlett_skills WHERE id=$1 AND ("authorId"=$2 OR "authorId" IS NULL) FOR UPDATE"#,
+    )
+    .bind(id)
+    .bind(crate::units::factory_request_auth::LOCAL_USER_ID)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(owner) => owner.is_some(),
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    if !owned {
         return err(
             StatusCode::NOT_FOUND,
             format!("Stored skill with id {id} not found"),
             headers,
         );
     }
-    let result = async {
-        sqlx::query(
-            "DELETE FROM mastra_favorites WHERE \"entityType\"='skill' AND \"entityId\"=$1",
-        )
-        .bind(id)
-        .execute(pool)
-        .await?;
-        sqlx::query("DELETE FROM mastra_skill_versions WHERE \"skillId\"=$1")
+    for statement in [
+        r#"DELETE FROM scarlett_favorites WHERE "entityType"='skill' AND "entityId"=$1"#,
+        r#"DELETE FROM scarlett_skill_versions WHERE "skillId"=$1"#,
+    ] {
+        if sqlx::query(statement)
             .bind(id)
-            .execute(pool)
-            .await?;
-        sqlx::query("DELETE FROM mastra_skills WHERE id=$1")
-            .bind(id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await
+            .is_err()
+        {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
     }
-    .await;
-    if result.is_err() {
+    let deleted = match sqlx::query(
+        r#"DELETE FROM scarlett_skills WHERE id=$1 AND ("authorId"=$2 OR "authorId" IS NULL)"#,
+    )
+    .bind(id)
+    .bind(crate::units::factory_request_auth::LOCAL_USER_ID)
+    .execute(&mut *tx)
+    .await
+    {
+        Ok(result) => result.rows_affected() == 1,
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    if !deleted {
+        return err(
+            StatusCode::NOT_FOUND,
+            format!("Stored skill with id {id} not found"),
+            headers,
+        );
+    }
+    if tx.commit().await.is_err() {
         return err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Internal Server Error",
@@ -462,7 +682,14 @@ fn collect_skill_files(
     for entry in fs::read_dir(current)? {
         let entry = entry?;
         let path = entry.path();
-        if entry.file_type()?.is_dir() {
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "skill files must not be symbolic links",
+            ));
+        }
+        if file_type.is_dir() {
             collect_skill_files(root, &path, files)?
         } else {
             let relative = path
@@ -565,28 +792,12 @@ fn subdirectory_paths(paths: &[String], directory: &str) -> Vec<String> {
 
 async fn publish_skill(pool: &PgPool, id: &str, request: Request, headers: &HeaderMap) -> Response {
     let input = match read_body(request, headers).await {
-        Ok(v) if v.is_object() => v,
+        Ok(value) if valid_skill_fields(&value, &["skillPath"], &["skillPath"], false) => value,
         Ok(_) => return invalid_body(headers),
         Err(response) => return response,
     };
     let Some(skill_path) = input.get("skillPath").and_then(Value::as_str) else {
         return invalid_body(headers);
-    };
-    let Some(current) = (match resolved_skill(pool, id).await {
-        Ok(v) => v,
-        Err(_) => {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal Server Error",
-                headers,
-            );
-        }
-    }) else {
-        return err(
-            StatusCode::NOT_FOUND,
-            format!("Stored skill with id {id} not found"),
-            headers,
-        );
     };
     let cwd = match std::env::current_dir() {
         Ok(path) => path,
@@ -614,6 +825,43 @@ async fn publish_skill(pool: &PgPool, id: &str, request: Request, headers: &Head
             headers,
         );
     }
+    let allowed_base = match fs::canonicalize(&allowed_base) {
+        Ok(path) => path,
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    let path = match fs::canonicalize(&path) {
+        Ok(path) if path.starts_with(&allowed_base) => path,
+        Ok(_) => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "skillPath must be within the allowed directory: {}",
+                    allowed_base.display()
+                ),
+                headers,
+            );
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return err(
+                StatusCode::BAD_REQUEST,
+                format!("skillPath does not exist on the server filesystem: {}", path.display()),
+                headers,
+            );
+        }
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
     let metadata = match fs::metadata(&path) {
         Ok(v) => v,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -740,6 +988,57 @@ async fn publish_skill(pool: &PgPool, id: &str, request: Request, headers: &Head
             snapshot.insert(key.to_string(), json!(values));
         }
     }
+    let mut tx = match pool.begin().await {
+        Ok(tx) => tx,
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    let owned = match sqlx::query_scalar::<_, String>(
+        r#"SELECT id FROM scarlett_skills WHERE id=$1 AND ("authorId"=$2 OR "authorId" IS NULL) FOR UPDATE"#,
+    )
+    .bind(id)
+    .bind(crate::units::factory_request_auth::LOCAL_USER_ID)
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(owner) => owner.is_some(),
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
+    if !owned {
+        return err(
+            StatusCode::NOT_FOUND,
+            format!("Stored skill with id {id} not found"),
+            headers,
+        );
+    }
+    let current = match resolved_skill(&mut *tx, id).await {
+        Ok(Some(value)) => value,
+        Ok(None) => {
+            return err(
+                StatusCode::NOT_FOUND,
+                format!("Stored skill with id {id} not found"),
+                headers,
+            );
+        }
+        Err(_) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal Server Error",
+                headers,
+            );
+        }
+    };
     let tree = json!({"entries":tree_entries});
     let mut config = obj();
     for key in [
@@ -766,7 +1065,7 @@ async fn publish_skill(pool: &PgPool, id: &str, request: Request, headers: &Head
     config["tree"] = tree;
     config["files"] = json!(file_nodes);
     for (hash, (content, size, mime)) in blobs {
-        if sqlx::query("INSERT INTO mastra_skill_blobs(hash,content,size,\"mimeType\",\"createdAt\") VALUES($1,$2,$3,$4,now()) ON CONFLICT(hash) DO NOTHING").bind(hash).bind(content).bind(size as i64).bind(mime).execute(pool).await.is_err(){return err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers)}
+        if sqlx::query("INSERT INTO scarlett_skill_blobs(hash,content,size,\"mimeType\",\"createdAt\") VALUES($1,$2,$3,$4,now()) ON CONFLICT(hash) DO NOTHING").bind(hash).bind(content).bind(size as i64).bind(mime).execute(&mut *tx).await.is_err(){return err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers)}
     }
     let field_order = [
         "name",
@@ -789,7 +1088,7 @@ async fn publish_skill(pool: &PgPool, id: &str, request: Request, headers: &Head
         .collect::<Vec<_>>();
     if !changed.is_empty() {
         let msg = format!("Updated {}", changed.join(", "));
-        if create_skill_version(pool, id, &config, json!(changed), Some(&msg))
+        if create_skill_version(&mut *tx, id, &config, json!(changed), Some(&msg))
             .await
             .is_err()
         {
@@ -800,21 +1099,21 @@ async fn publish_skill(pool: &PgPool, id: &str, request: Request, headers: &Head
             );
         }
     }
-    let latest=match sqlx::query_scalar::<_,String>("SELECT id FROM mastra_skill_versions WHERE \"skillId\"=$1 ORDER BY \"versionNumber\" DESC LIMIT 1").bind(id).fetch_optional(pool).await{Ok(v)=>v,Err(_)=>return err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers)};
-    if sqlx::query("UPDATE mastra_skills SET status='published',\"activeVersionId\"=COALESCE($2,\"activeVersionId\"),\"updatedAt\"=now() WHERE id=$1").bind(id).bind(latest).execute(pool).await.is_err(){return err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers)}
-    match resolved_skill(pool, id).await {
-        Ok(Some(value)) => native_json(StatusCode::OK, value, headers),
-        Ok(None) => err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to resolve skill after publish",
-            headers,
-        ),
-        Err(_) => err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal Server Error",
-            headers,
-        ),
+    let latest=match sqlx::query_scalar::<_,String>("SELECT id FROM scarlett_skill_versions WHERE \"skillId\"=$1 ORDER BY \"versionNumber\" DESC LIMIT 1").bind(id).fetch_optional(&mut *tx).await{Ok(v)=>v,Err(_)=>return err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers)};
+    match sqlx::query("UPDATE scarlett_skills SET status='published',\"activeVersionId\"=COALESCE($2,\"activeVersionId\"),\"updatedAt\"=now() WHERE id=$1").bind(id).bind(latest).execute(&mut *tx).await {
+        Ok(result) if result.rows_affected() == 1 => {},
+        Ok(_) => return err(StatusCode::NOT_FOUND, format!("Stored skill with id {id} not found"), headers),
+        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
     }
+    let published = match resolved_skill(&mut *tx, id).await {
+        Ok(Some(value)) => value,
+        Ok(None) => return err(StatusCode::NOT_FOUND, format!("Stored skill with id {id} not found"), headers),
+        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+    };
+    if tx.commit().await.is_err() {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers);
+    }
+    native_json(StatusCode::OK, published, headers)
 }
 
 pub(super) async fn skills(pool: &PgPool, request: Request, headers: &HeaderMap) -> Response {
@@ -837,7 +1136,7 @@ pub(super) async fn skills(pool: &PgPool, request: Request, headers: &HeaderMap)
     if matches!(method, Method::PATCH | Method::DELETE | Method::POST)
         && parts.get(1) != Some(&"favorite")
     {
-        match sqlx::query_scalar::<_,bool>(r#"SELECT EXISTS(SELECT 1 FROM mastra_skills WHERE id=$1 AND ("authorId"=$2 OR "authorId" IS NULL))"#).bind(id).bind(crate::units::factory_request_auth::LOCAL_USER_ID).fetch_one(pool).await {
+        match sqlx::query_scalar::<_,bool>(r#"SELECT EXISTS(SELECT 1 FROM scarlett_skills WHERE id=$1 AND ("authorId"=$2 OR "authorId" IS NULL))"#).bind(id).bind(crate::units::factory_request_auth::LOCAL_USER_ID).fetch_one(pool).await {
             Ok(true) => {},
             Ok(false) => return err(StatusCode::NOT_FOUND, format!("Stored skill with id {id} not found"), headers),
             Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),

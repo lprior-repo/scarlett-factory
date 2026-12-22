@@ -301,12 +301,22 @@ where
         view: SseView,
         now: Instant,
     ) -> Result<SessionSseSubscription, SessionSseError> {
+        self.subscribe_with_tail(view, now, None)
+    }
+
+    pub fn subscribe_with_tail(
+        &self,
+        view: SseView,
+        now: Instant,
+        tail: Option<SseMessage>,
+    ) -> Result<SessionSseSubscription, SessionSseError> {
         let mut state = lock(&self.state);
         if state.shutdown {
             return Err(SessionSseError::SessionShutdown);
         }
         prune_subscribers(&mut state.subscribers)?;
-        let initial_frames = (self.projection)(&state.snapshot, view);
+        let mut initial_frames = (self.projection)(&state.snapshot, view);
+        initial_frames.extend(tail);
         let subscriber = Arc::new(Mutex::new(SubscriberQueue::new(view, now, initial_frames)?));
         let subscribers = subscribers_mut(&mut state.subscribers)?;
         subscribers

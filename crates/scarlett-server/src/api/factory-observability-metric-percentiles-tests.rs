@@ -40,7 +40,7 @@ impl Fixture {
     }
 
     fn router(&self, enable: bool) -> Router {
-        let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
+        let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
             &self.db.url(),
         );
         self.router_with_pool(enable, storage.pool)
@@ -48,7 +48,7 @@ impl Fixture {
 
     fn router_with_pool(&self, enable: bool, pool: PgPool) -> Router {
         let mut storage =
-            crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
                 &self.db.url(),
             );
         storage.pool = pool;
@@ -508,8 +508,9 @@ async fn resource_rejection_fails_explicitly_when_buckets_times_percentiles_exce
 }
 
 #[tokio::test]
-async fn exhausting_admission_returns_503_busy() -> TestResult<()> {
+async fn queued_percentiles_complete_when_database_lock_releases() -> TestResult<()> {
     let f = Fixture::start().await?;
+    let _saturation = super::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION.lock().await;
     let router = f.router_with_pool(true, f.pool.clone());
     let mut blocker = f.pool.begin().await?;
     let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
@@ -526,18 +527,16 @@ async fn exhausting_admission_returns_503_busy() -> TestResult<()> {
         result = &mut second => return Err(format!("second percentile finished before lock: {result:?}").into()),
         blocked = wait_for_metric_block(&f.pool, blocker_pid, 2) => blocked?,
     }
-    let (status, result) = send(&router, Body::from(body), None).await?;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{result}");
-    assert_eq!(
-        result,
-        json!({"error":"Metric percentiles is busy"}),
-        "{result}"
-    );
+    let mut third = std::pin::pin!(send(&router, Body::from(body), None));
+    assert!(futures_util::poll!(&mut third).is_pending());
     blocker.rollback().await?;
-    let (first, second) = tokio::try_join!(first, second)?;
+    let (first, second, third) = tokio::try_join!(first, second, third)?;
+    assert_eq!(third.0, StatusCode::OK, "{}", third.1);
     assert_eq!(first.0, StatusCode::OK, "{}", first.1);
     assert_eq!(second.0, StatusCode::OK, "{}", second.1);
-    Ok(())
+    super::observability_analytics::assert_queued_admission_busy(
+        &router, PATH, body, json!({"error":"Metric percentiles is busy"}),
+    ).await
 }
 
 #[tokio::test]

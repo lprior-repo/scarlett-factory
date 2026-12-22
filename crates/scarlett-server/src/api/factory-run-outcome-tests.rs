@@ -1,5 +1,58 @@
 use super::*;
-use crate::units::factory_mastra_api_agent_controller::test_support::storage_at;
+use crate::units::factory_scarlett_api_agent_controller::test_support::storage_at;
+
+#[test]
+fn attempt_identity_binds_real_run_scope_and_lease_fence() {
+    let record = PendingStart {
+        id: PENDING.into(),
+        org_id: LOCAL.into(),
+        factory_project_id: PROJECT.into(),
+        binding_id: BINDING.into(),
+        message: Some("Build fixture".into()),
+        kickoff_key: "fixture".into(),
+        attempts: 1,
+    };
+    let claim = OutcomeClaim::new(&record, OWNER);
+    let binding = RunBinding {
+        id: BINDING.into(),
+        thread_id: "thread".into(),
+        resource_id: "resource".into(),
+        session_id: "session".into(),
+    };
+    let run = FactoryOpenRun {
+        kickoff_id: claim.run_id(),
+        binding_id: BINDING.into(),
+        role: "work".into(),
+        started_by: "actual-user".into(),
+        org_id: LOCAL.into(),
+        factory_project_id: PROJECT.into(),
+        work_item_id: WORK.into(),
+        work_item_name: Some("Fixture".into()),
+        session_id: "session".into(),
+        thread_id: "thread".into(),
+        branch: "main".into(),
+        owner_id: Some(OWNER.into()),
+        heartbeat_at: Some(1),
+        started_at: Some(1),
+    };
+    let identity = claim.try_attempt_identity(&run, &binding).unwrap();
+    assert_eq!(identity.pending_start_id, PENDING);
+    assert_eq!(identity.run_id, claim.run_id());
+    assert_eq!(identity.org_id, LOCAL);
+    assert_eq!(identity.factory_project_id, PROJECT);
+    assert_eq!(identity.work_item_id, WORK);
+    assert_eq!(identity.attempt_ordinal, 1);
+    assert_eq!(identity.lease_owner, OWNER);
+    assert_eq!(identity.claim_generation, 1);
+    assert_eq!(identity.logical_turn_id, format!("factory-kickoff:{PENDING}"));
+
+    let mut replaced_run = run;
+    replaced_run.owner_id = Some("replacement:1:1:550e8400-e29b-41d4-a716-446655440001".into());
+    assert_eq!(
+        claim.try_attempt_identity(&replaced_run, &binding),
+        Err(AttemptIdentityError::RunMismatch),
+    );
+}
 
 const PROJECT: &str = "f3300000-0000-4000-8000-000000000001";
 const WORK: &str = "f3300000-0000-4000-8000-000000000002";

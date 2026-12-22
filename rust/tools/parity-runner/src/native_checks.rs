@@ -183,13 +183,13 @@ pub fn run_outer(args: &[String]) -> Result<()> {
         "RUSTC_WORKSPACE_WRAPPER",
         "",
         "--setenv",
-        "MASTRA_EMBED_MODEL_DIR",
+        "SCARLETT_EMBED_MODEL_DIR",
         &cfg.embed_model_dir.to_string_lossy(),
         "--setenv",
-        "MASTRA_EMBED_ORT_DYLIB",
+        "SCARLETT_EMBED_ORT_DYLIB",
         &cfg.embed_ort_dylib.to_string_lossy(),
         "--setenv",
-        "MASTRACODE_UI_DIST",
+        "SCARLETT_UI_DIST",
         &cfg.ui_dist.to_string_lossy(),
         "--setenv",
         "SCARLETT_PARITY_REPO",
@@ -529,9 +529,9 @@ fn run_inner_with_pg(
                 "SCARLETT_REASONING_RECEIPTS",
                 repo.join("rust/parity/factory-model-reasoning-all.json"),
             )
-            .env("MASTRA_EMBED_ORT_DYLIB", &cfg.embed_ort_dylib)
-            .env("MASTRA_EMBED_MODEL_DIR", &cfg.embed_model_dir)
-            .env("MASTRACODE_UI_DIST", &cfg.ui_dist);
+            .env("SCARLETT_EMBED_ORT_DYLIB", &cfg.embed_ort_dylib)
+            .env("SCARLETT_EMBED_MODEL_DIR", &cfg.embed_model_dir)
+            .env("SCARLETT_UI_DIST", &cfg.ui_dist);
 
         let is_static_ui = relative == "rust/static-ui-smoke/Cargo.toml";
         if is_root_workspace {
@@ -682,13 +682,13 @@ fn resolve_disk_backed_tmp() -> Result<PathBuf> {
 fn validate_config(log_root: &Path) -> Result<NativeChecksConfig> {
     let cargo = PathBuf::from(require_env("SCARLETT_CARGO")?);
     let rustc = PathBuf::from(require_env("SCARLETT_RUSTC")?);
-    let embed_model_dir = PathBuf::from(require_env("MASTRA_EMBED_MODEL_DIR")?);
-    let embed_ort_dylib = PathBuf::from(require_env("MASTRA_EMBED_ORT_DYLIB")?);
-    let ui_dist_raw = PathBuf::from(require_env("MASTRACODE_UI_DIST")?);
+    let embed_model_dir = PathBuf::from(require_env("SCARLETT_EMBED_MODEL_DIR")?);
+    let embed_ort_dylib = PathBuf::from(require_env("SCARLETT_EMBED_ORT_DYLIB")?);
+    let ui_dist_raw = PathBuf::from(require_env("SCARLETT_UI_DIST")?);
 
     if !embed_model_dir.is_dir() {
         return Err(RunnerError::usage(format!(
-            "MASTRA_EMBED_MODEL_DIR is not a directory: {}",
+            "SCARLETT_EMBED_MODEL_DIR is not a directory: {}",
             embed_model_dir.display()
         )));
     }
@@ -706,13 +706,13 @@ fn validate_config(log_root: &Path) -> Result<NativeChecksConfig> {
     }
     if !embed_ort_dylib.is_file() {
         return Err(RunnerError::usage(format!(
-            "MASTRA_EMBED_ORT_DYLIB is not a file: {}",
+            "SCARLETT_EMBED_ORT_DYLIB is not a file: {}",
             embed_ort_dylib.display()
         )));
     }
     if !ui_dist_raw.is_absolute() || !ui_dist_raw.is_dir() {
         return Err(RunnerError::usage(format!(
-            "MASTRACODE_UI_DIST must be an existing absolute release bundle directory: {}",
+            "SCARLETT_UI_DIST must be an existing absolute release bundle directory: {}",
             ui_dist_raw.display()
         )));
     }

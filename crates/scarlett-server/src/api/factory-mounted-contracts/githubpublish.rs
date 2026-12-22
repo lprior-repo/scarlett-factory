@@ -1,13 +1,13 @@
 use super::*;
 use axum::{
     Json,
-    extract::State,
+    extract::{Query, State},
     http::HeaderMap,
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use std::io::Write as _;
 use std::process::Stdio;
+use std::{collections::HashMap, io::Write as _};
 use tokio::io::AsyncWriteExt;
 
 async fn receive(
@@ -101,12 +101,94 @@ async fn create(
     Err(StatusCode::BAD_GATEWAY)
 }
 
-async fn existing_pulls(State(root): State<PathBuf>) -> Result<Json<Value>, StatusCode> {
+async fn existing_pulls(
+    State(root): State<PathBuf>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Result<Json<Value>, StatusCode> {
+    let requested_state = query.get("state").map(String::as_str);
+    if requested_state != Some("open") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     let oid = fs::read_to_string(root.join("accepted-head")).map_err(|_| StatusCode::NOT_FOUND)?;
-    Ok(Json(json!([{"number":43,
-        "html_url":"https://github.com/example/replay-repo/pull/43",
-        "head":{"ref":"work","sha":oid,"repo":{"full_name":"example/replay-repo"}},
-        "base":{"ref":"main"}}])))
+    let pulls = [
+        json!({"number":43, "state":"open",
+            "html_url":"https://github.com/example/replay-repo/pull/43",
+            "head":{"ref":"work","sha":oid,"repo":{"full_name":"example/replay-repo"}},
+            "base":{"ref":"main"}}),
+        json!({"number":44, "state":"open",
+            "html_url":"https://github.com/example/replay-repo/pull/44",
+            "head":{"ref":"work","sha":oid,"repo":{"full_name":"example/replay-repo"}},
+            "base":{"ref":"release"}}),
+        json!({"number":45, "state":"open",
+            "html_url":"https://github.com/example/replay-repo/pull/45",
+            "head":{"ref":"preview","sha":oid,"repo":{"full_name":"example/replay-repo"}},
+            "base":{"ref":"main"}}),
+        json!({"number":46, "state":"closed",
+            "html_url":"https://github.com/example/replay-repo/pull/46",
+            "head":{"ref":"work","sha":oid,"repo":{"full_name":"example/replay-repo"}},
+            "base":{"ref":"main"}}),
+    ];
+    let pulls = pulls
+        .into_iter()
+        .filter(|pull| {
+            let head_matches = query.get("head").is_none_or(|head| {
+                let repository = pull["head"]["repo"]["full_name"]
+                    .as_str()
+                    .unwrap_or_default();
+                let owner = repository.split_once('/').map_or(repository, |(owner, _)| owner);
+                let branch = pull["head"]["ref"].as_str().unwrap_or_default();
+                head == &format!("{owner}:{branch}")
+            });
+            let base_matches = query
+                .get("base")
+                .is_none_or(|base| pull["base"]["ref"].as_str() == Some(base.as_str()));
+            head_matches && base_matches && pull["state"] == "open"
+        })
+        .collect::<Vec<_>>();
+    Ok(Json(json!(pulls)))
+}
+
+#[tokio::test]
+async fn pull_receipt_boot_migration_preserves_existing_receipts() -> TestResult {
+    let native = Native::new().await?;
+    sqlx::query("DROP TABLE scarlett_session_pull_receipts")
+        .execute(&native.storage.pool)
+        .await?;
+    sqlx::query(
+        "CREATE TABLE scarlett_session_pull_receipts (
+            identity_key jsonb PRIMARY KEY,
+            audit_id uuid NOT NULL DEFAULT gen_random_uuid(),
+            result jsonb,
+            completed boolean NOT NULL DEFAULT false
+        )",
+    )
+    .execute(&native.storage.pool)
+    .await?;
+    let key = json!(["org", "user", "link", "session", "owner/repo", "branch", "main", "oid"]);
+    sqlx::query(
+        "INSERT INTO scarlett_session_pull_receipts(identity_key, result, completed)
+         VALUES($1, $2, true)",
+    )
+    .bind(&key)
+    .bind(json!({"url":"https://example.test/pull/43","number":43}))
+    .execute(&native.storage.pool)
+    .await?;
+    crate::units::factory_router::ensure_github_project_schema(&native.storage.pool)
+        .await
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+
+    let (result, completed): (Option<Value>, bool) = sqlx::query_as(
+        "SELECT result, completed FROM scarlett_session_pull_receipts WHERE identity_key=$1",
+    )
+    .bind(&key)
+    .fetch_one(&native.storage.pool)
+    .await?;
+    assert_eq!(
+        result,
+        Some(json!({"url":"https://example.test/pull/43","number":43}))
+    );
+    assert!(completed);
+    Ok(())
 }
 
 #[tokio::test]
@@ -266,9 +348,11 @@ async fn publish_session(lose_response: bool, break_subscription: bool) -> TestR
         .fetch_one(&native.storage.pool)
         .await?;
         assert_eq!(subscribed, 0);
-        sqlx::query("ALTER TABLE integration_subscriptions DROP CONSTRAINT fixture_break_subscription")
-            .execute(&native.storage.pool)
-            .await?;
+        sqlx::query(
+            "ALTER TABLE integration_subscriptions DROP CONSTRAINT fixture_break_subscription",
+        )
+        .execute(&native.storage.pool)
+        .await?;
     }
     assert_eq!(
         post("pr", pr.clone()).await?,

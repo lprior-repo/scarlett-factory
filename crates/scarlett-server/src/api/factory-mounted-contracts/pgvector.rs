@@ -30,6 +30,15 @@ async fn vector_query_route_validates_query_payload_before_store_lookup() -> Tes
     let router = router_for(&fx).await?;
     let path = format!("/api/vector/{VECTOR_NAME}/query");
 
+    let (status, extra) = send(
+        &router,
+        Method::POST,
+        &path,
+        Some(json!({"indexName":INDEX_NAME,"queryVector":[1.0,0.0],"unexpected":true})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{extra}");
+
     let (status, invalid) = send(
         &router,
         Method::POST,
@@ -44,6 +53,19 @@ async fn vector_query_route_validates_query_payload_before_store_lookup() -> Tes
             "error":"Invalid request body",
             "issues":[{"field":"queryVector.0","message":"Invalid input: expected number, received string"}]
         })
+    );
+
+    let (status, empty_index) = send(
+        &router,
+        Method::POST,
+        &path,
+        Some(json!({"indexName":"","queryVector":[1.0,0.0],"topK":2})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{empty_index}");
+    assert_eq!(
+        empty_index,
+        json!({"error":"Invalid request query. indexName and queryVector array are required."})
     );
 
     let (status, absent_store) = send(

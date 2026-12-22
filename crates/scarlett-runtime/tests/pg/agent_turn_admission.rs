@@ -1,7 +1,7 @@
 //! Durable per-thread admission queue integration tests against real
 //! independent PostgreSQL databases. Every test owns a scratch database cut
 //! from the explicitly enabled disposable database URL, then drives the storage contract with
-//! deterministic deadline overrides instead of sleeps. The mastra_threads and mastra_messages shape comes from
+//! deterministic deadline overrides instead of sleeps. The scarlett_threads and scarlett_messages shape comes from
 //! the in-tree memory_threads_ddl fixture; the admission schema itself is
 //! bootstrapped through ensure_admission_schema so the guard trigger and the
 //! partial uniqueness indexes are exactly what production creates.
@@ -22,7 +22,7 @@ use scarlett_runtime::pg::agent_turn_admission::{
     AdmissionReceipt, AdmissionRequest, AdmissionState, QueueAdmissionError, RedactedAdmission,
     admit_turn, ensure_admission_schema, read_admission,
 };
-use scarlett_runtime::pg::mastra_memory;
+use scarlett_runtime::pg::scarlett_memory;
 use serde_json::Value;
 use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions, postgres::PgPoolOptions};
 
@@ -131,7 +131,7 @@ where
         match pool_result {
             Ok(pool) => {
                 let inner = async {
-                    sqlx::raw_sql(include_str!("fixtures/memory_threads_ddl.sql"))
+                    sqlx::raw_sql(crate::support::MEMORY_THREADS_SCHEMA)
                         .execute(&pool)
                         .await?;
                     ensure_admission_schema(&pool).await?;
@@ -189,7 +189,7 @@ async fn expire_reserve_lease(
     admission_id: &str,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let rows = sqlx::query(
-        "UPDATE mastra_agent_turn_admissions SET lease_expires_at = lease_expires_at - 600_000 \
+        "UPDATE scarlett_agent_turn_admissions SET lease_expires_at = lease_expires_at - 600_000 \
          WHERE admission_id = $1 AND lease_expires_at IS NOT NULL",
     )
     .bind(admission_id)
@@ -211,7 +211,7 @@ async fn expire_effect_lease(
     admission_id: &str,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let rows = sqlx::query(
-        "UPDATE mastra_agent_turn_admissions SET effect_lease_expires_at = effect_lease_expires_at - 600_000 \
+        "UPDATE scarlett_agent_turn_admissions SET effect_lease_expires_at = effect_lease_expires_at - 600_000 \
          WHERE admission_id = $1 AND effect_lease_expires_at IS NOT NULL",
     )
     .bind(admission_id)
@@ -269,7 +269,7 @@ async fn assert_settlement_rolled_back(
         "a failed settlement append must not write outcome_detail"
     );
     assert_eq!(
-        mastra_memory::count_messages(pool, thread_id, resource_id).await?,
+        scarlett_memory::count_messages(pool, thread_id, resource_id).await?,
         expected_message_count,
         "a failed settlement append must leave the transcript exactly as it was"
     );

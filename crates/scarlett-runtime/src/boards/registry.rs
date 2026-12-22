@@ -15,7 +15,7 @@ impl BoardRegistry {
         for (index, board) in boards.iter().enumerate() {
             if boards[..index].iter().any(|seen| seen.id() == board.id()) {
                 return Err(format!(
-                    "MastraFactory: duplicate board id '{}' in 'boards'.",
+                    "ScarlettFactory: duplicate board id '{}' in 'boards'.",
                     board.id()
                 ));
             }

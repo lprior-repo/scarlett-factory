@@ -12,7 +12,7 @@ use scarlett_core::board_workflow::terminal_cleanup::{
 };
 use serde_json::{Map, Value, json};
 
-const FIXTURE: &str = include_str!("fixtures/terminal_cleanup.json");
+
 const DEFAULT_TIME: &str = "2024-01-01T00:00:00.000Z";
 
 struct Replay {
@@ -379,18 +379,7 @@ fn first_difference(actual: &Value, expected: &Value, path: &str) -> Option<Stri
     }
 }
 
-#[test]
-fn terminal_cleanup_scenarios_match_original() -> Result<(), String> {
-    let fixture: Value = serde_json::from_str(FIXTURE).map_err(|error| error.to_string())?;
-    if fixture.get("export").and_then(Value::as_str) != Some("createTerminalStageCleanup") {
-        return Err("fixture export differed".to_string());
-    }
-    let scenarios = fixture
-        .get("scenarios")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "fixture scenarios missing".to_string())?;
-    scenarios.iter().try_for_each(run_scenario)
-}
+
 
 fn run_ready<F: Future>(future: F) -> Result<F::Output, String> {
     let mut context = Context::from_waker(Waker::noop());

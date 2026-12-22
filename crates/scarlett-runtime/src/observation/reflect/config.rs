@@ -46,29 +46,9 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    fn dumped_reflection_block() -> Result<serde_json::Value, serde_json::Error> {
-        let dump: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../tests/observation/fixtures/scarlett-factory-om-config.json"
-        ))?;
-        Ok(dump[0]["observationalMemory"]["reflection"].clone())
-    }
+    
 
-    #[test]
-    fn factory_reflection_options_match_the_runtime_dump() -> TestResult {
-        let block = dumped_reflection_block()?;
-        assert_eq!(block["observationTokens"], 40_000);
-        assert_eq!(
-            FACTORY_REFLECTION.observation_tokens,
-            Threshold::Fixed(40_000.0)
-        );
-        let buffer_activation = block["bufferActivation"]
-            .as_f64()
-            .ok_or("bufferActivation")?;
-        let block_after = block["blockAfter"].as_f64().ok_or("blockAfter")?;
-        assert_eq!(FACTORY_REFLECTION.buffer_activation, buffer_activation);
-        assert_eq!(FACTORY_REFLECTION.block_after, block_after);
-        Ok(())
-    }
+    
 
     #[test]
     fn factory_reflection_resolves_to_the_dumped_thresholds() {

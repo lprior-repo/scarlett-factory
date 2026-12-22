@@ -27,7 +27,7 @@ mod transitions;
 
 pub use schema::ensure_admission_schema;
 
-use crate::pg::mastra_memory::{MemoryError, NewMessage};
+use crate::pg::scarlett_memory::{MemoryError, NewMessage};
 use transitions::{FullRow, decode_full, redact};
 
 pub const MAX_ACTIVE_DEPTH: i64 = 64;
@@ -800,7 +800,7 @@ async fn settle_effect_started(
         .map_err(sql_err("settle_admission"))?;
     let state: String = row.try_get("state").map_err(sql_err("settle_admission"))?;
     if let Some(transcript) = pair {
-        crate::pg::mastra_memory::append_turn_in(
+        crate::pg::scarlett_memory::append_turn_in(
             tx,
             &[transcript.user, transcript.assistant],
             None,

@@ -30,7 +30,14 @@ const UPDATE_SQL: &str = "UPDATE scarlett_observability_events
        AND id = $1
        AND COALESCE(payload->>'organizationId', 'local') = 'local'
        AND COALESCE(payload->>'userId', 'local') = 'local'
+       AND payload->>'reviewStatus' IS DISTINCT FROM $2
      RETURNING payload";
+const LOCKED_SQL: &str = "SELECT payload FROM scarlett_observability_events
+     WHERE kind = 'feedback'
+       AND id = $1
+       AND COALESCE(payload->>'organizationId', 'local') = 'local'
+       AND COALESCE(payload->>'userId', 'local') = 'local'
+     FOR UPDATE";
 const STATEMENT_TIMEOUT_SQL: &str = "SET LOCAL statement_timeout = '4s'";
 
 /// Handle `PATCH /observability/feedback/:feedbackId/review-status` for one
@@ -130,6 +137,17 @@ async fn fetch_updated_payload(
     feedback_id: &str,
     review_status: &str,
 ) -> Result<Option<Value>, String> {
+    let Some(existing) = sqlx::query_scalar::<_, Value>(LOCKED_SQL)
+        .bind(feedback_id)
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(db_error)?
+    else {
+        return Ok(None);
+    };
+    if existing.get("reviewStatus").and_then(Value::as_str) == Some(review_status) {
+        return Ok(Some(existing));
+    }
     sqlx::query_scalar::<_, Value>(UPDATE_SQL)
         .bind(feedback_id)
         .bind(review_status)

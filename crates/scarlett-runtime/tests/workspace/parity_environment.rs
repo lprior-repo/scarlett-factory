@@ -78,7 +78,7 @@ fn repo_json(repo: &EnvironmentRepo) -> Value {
 
 #[test]
 fn project_environment_matches_original() -> TestResult {
-    let oracle = fixture("environment.json")?;
+    let oracle = fixture("environment.yaml")?;
     let cases = array(&oracle)?;
     let built: Vec<(&str, ProjectRow, Vec<Link>, Vec<Repository>)> = vec![
         (

@@ -19,14 +19,14 @@ pub enum JavaScriptDetail {
 
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
-pub struct MastraConnectError {
+pub struct ScarlettConnectError {
     pub status: JavaScriptOptionalNumber,
     pub detail: JavaScriptDetail,
     pub message: String,
     pub retry_after_ms: JavaScriptOptionalNumber,
 }
 
-impl MastraConnectError {
+impl ScarlettConnectError {
     #[must_use]
     pub fn new(
         status: JavaScriptOptionalNumber,
@@ -60,7 +60,7 @@ pub enum NonErrorThrownValue {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlatformError {
-    Connect(MastraConnectError),
+    Connect(ScarlettConnectError),
     Error { message: String },
     Thrown(NonErrorThrownValue),
 }

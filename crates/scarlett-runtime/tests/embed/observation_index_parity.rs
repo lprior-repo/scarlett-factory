@@ -2,6 +2,8 @@ use scarlett_runtime::embed::observation_index::{
     create_statements, ivfflat_lists, metadata_index_statement,
 };
 use serde_json::Value;
+#[path = "../fixture_yaml.rs"]
+mod fixture_yaml;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -11,11 +13,10 @@ const DIMENSION: u32 = 384;
 const RECORDED_FIELDS: [&str; 2] = ["resource_id", "thread_id"];
 
 fn oracle() -> Result<Value, Box<dyn std::error::Error>> {
-    let path = concat!(
+    fixture_yaml::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/embed/parity/observation-index.json"
-    );
-    Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
+        "/tests/embed/parity/observation-index.yaml"
+    ))
 }
 
 fn recorded_create(record: &Value) -> Result<Vec<String>, Box<dyn std::error::Error>> {

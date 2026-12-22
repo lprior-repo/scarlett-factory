@@ -128,8 +128,8 @@ pub fn build_native_env(spec: &OracleSpec, lab_dir: &Path) -> BTreeMap<String, S
         env_map.insert("PORT".to_string(), app_port.to_string());
     }
     for (k, v) in &spec.env_vars {
-        if k == "MASTRA_TELEMETRY_DISABLED"
-            || k == "MASTRA_AUTO_REFRESH_PROVIDERS"
+        if k == "SCARLETT_TELEMETRY_DISABLED"
+            || k == "SCARLETT_AUTO_REFRESH_PROVIDERS"
             || k == "FACTORY_STATE_SECRET"
         {
             continue;
@@ -160,8 +160,8 @@ pub fn build_bwrap_args(
     ];
     if spec.mode != OracleMode::TestBinary {
         args.push("--bind".to_string());
-        args.push(lab_dir.join("mastra").to_string_lossy().into_owned());
-        args.push(opts.app_dir.join(".mastra").to_string_lossy().into_owned());
+        args.push(lab_dir.join("scarlett").to_string_lossy().into_owned());
+        args.push(opts.app_dir.join(".scarlett").to_string_lossy().into_owned());
     }
     args.extend([
         "--proc".to_string(),
@@ -301,7 +301,7 @@ fn create_temp_lab_dir(oracle_id: &str) -> Result<PathBuf, String> {
 }
 
 fn prepare_lab_directories(spec: &OracleSpec, lab_dir: &Path) -> Result<(), String> {
-    for sub in ["home", "pgsock", "mastra", "tmp"] {
+    for sub in ["home", "pgsock", "scarlett", "tmp"] {
         fs::create_dir_all(lab_dir.join(sub))
             .map_err(|err| format!("failed to create lab/{sub}: {err}"))?;
     }

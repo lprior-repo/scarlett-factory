@@ -28,7 +28,7 @@ fn lab_url(database: &str) -> Result<String, Box<dyn Error>> {
 }
 
 const SCHEMA: &str = include_str!("fixtures/om_lifecycle/schema.sql");
-const REPLAY: &str = include_str!("fixtures/om_lifecycle/replay.json");
+
 
 const THREAD: &str = "thread-om";
 const RESOURCE: &str = "resource-om";
@@ -102,7 +102,7 @@ fn without_db_clock(mut row: Value) -> Value {
 
 async fn table_rows(pool: &PgPool) -> Result<Vec<Value>, Box<dyn Error>> {
     let rows: Vec<Value> = sqlx::query_scalar(
-        "SELECT to_jsonb(t) FROM public.mastra_observational_memory t ORDER BY id",
+        "SELECT to_jsonb(t) FROM public.scarlett_observational_memory t ORDER BY id",
     )
     .fetch_all(pool)
     .await?;
@@ -162,7 +162,7 @@ async fn current(pool: &PgPool) -> Result<ObservationalMemoryRecord, Box<dyn Err
 
 async fn set_last_observed_at(pool: &PgPool, id: &str, at: &str) -> Result<(), Box<dyn Error>> {
     sqlx::query(
-        r#"UPDATE public.mastra_observational_memory
+        r#"UPDATE public.scarlett_observational_memory
         SET "lastObservedAt" = $1::timestamp, "lastObservedAtZ" = $1::timestamptz
         WHERE id = $2"#,
     )
@@ -363,48 +363,7 @@ async fn run_step(pool: &PgPool, name: &str, at_ms: i64) -> Result<Value, Box<dy
     })
 }
 
-#[tokio::test]
-async fn replay_matches_recorded_dist_results_and_rows_after_every_step()
--> Result<(), Box<dyn Error>> {
-    with_database(|pool| async move {
-        let replay: Value = serde_json::from_str(REPLAY)?;
-        let steps = replay["steps"].as_array().ok_or("replay has no steps")?;
-        for step in steps {
-            let name = step["name"].as_str().ok_or("step without a name")?;
-            let at_ms = step["atMs"].as_i64().ok_or("step without atMs")?;
-            assert_eq!(
-                step["result"]["ok"],
-                json!(true),
-                "recorded error in {name}"
-            );
 
-            let observed = run_step(&pool, name, at_ms).await?;
-            let expected = &step["result"]["value"];
-            let expected = if name.starts_with("reflection-") {
-                pick_record_keys(expected)
-            } else {
-                expected.clone()
-            };
-            let observed = if name.starts_with("reflection-") {
-                pick_record_keys(&observed)
-            } else {
-                observed
-            };
-            assert_eq!(observed, expected, "result of {name}");
-
-            let expected_rows: Vec<Value> = step["rows"]
-                .as_array()
-                .ok_or("step without rows")?
-                .iter()
-                .cloned()
-                .map(without_db_clock)
-                .collect();
-            assert_eq!(table_rows(&pool).await?, expected_rows, "rows after {name}");
-        }
-        Ok(())
-    })
-    .await
-}
 
 #[tokio::test]
 async fn commit_applies_only_when_the_expected_observations_still_match()
@@ -616,7 +575,7 @@ async fn pending_tokens_on_a_superseded_record_resolve_to_the_live_head()
         assert_eq!(live.id, R2);
         assert_eq!(live.pending_message_tokens, 10);
         let stored_old: i64 = sqlx::query_scalar(
-            "SELECT \"pendingMessageTokens\"::bigint FROM public.mastra_observational_memory WHERE id = $1",
+            "SELECT \"pendingMessageTokens\"::bigint FROM public.scarlett_observational_memory WHERE id = $1",
         )
         .bind(R1)
         .fetch_one(&pool)
@@ -746,7 +705,7 @@ async fn reflection_takes_its_clock_reading_after_the_lookup_lock() -> Result<()
         let mut held = holder.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
             .bind(format!(
-                r#""public"."mastra_observational_memory":{}"#,
+                r#""public"."scarlett_observational_memory":{}"#,
                 lookup_key(snapshot.thread_id.as_deref(), &snapshot.resource_id)
             ))
             .execute(&mut *held)

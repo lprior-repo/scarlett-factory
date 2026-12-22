@@ -17,14 +17,13 @@ async fn mounted_agent_card_selects_the_requested_agent_without_a_model() -> Tes
     assert_eq!(card["url"], "http://localhost/api/a2a/code-agent");
     assert_eq!(card["protocolVersion"], "0.3.0");
     assert_eq!(card["version"], "1.0");
-    assert_eq!(card["provider"]["organization"], "Mastra");
-    assert_eq!(card["provider"]["url"], "https://mastra.ai");
+    assert!(card.get("provider").is_none());
     assert_eq!(card["capabilities"]["streaming"], true);
     assert_eq!(card["defaultInputModes"], json!(["text/plain"]));
     assert!(
         card["description"]
             .as_str()
-            .is_some_and(|text| text.contains("Mastra Code"))
+            .is_some_and(|text| text.contains("interactive CLI coding agent"))
     );
 
     let request = axum::http::Request::builder()
@@ -41,6 +40,7 @@ async fn mounted_agent_card_selects_the_requested_agent_without_a_model() -> Tes
     assert_eq!(selected_card["name"], "workflow-builder");
     assert_eq!(selected_card["version"], "1.0");
     assert!(selected_card.get("url").is_none());
+    assert!(selected_card.get("provider").is_none());
     assert_eq!(
         selected_card["supportedInterfaces"],
         json!([
@@ -142,7 +142,7 @@ async fn mounted_a2a_task_lookup_returns_jsonrpc_error_for_selected_agent() -> T
 
 #[tokio::test]
 async fn a2a_persists_generated_artifacts_and_streams_task_transitions() -> TestResult {
-    use crate::units::factory_mastra_api_agent_generate::ProviderEndpointOverride;
+    use crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride;
     use axum::{Json, response::IntoResponse, routing::post};
     let fx = fixture().await?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;

@@ -33,7 +33,6 @@ pub enum Resolution<'a> {
     RefreshError,
     CurrentModelUsable,
     ProviderDefault(&'a str),
-    GatewayDefault(&'a str),
     NoConnectedProviderDefault,
 }
 
@@ -73,13 +72,6 @@ pub fn resolve_tenant_provider_default_model(
         return Resolution::ProviderDefault(model_id);
     }
 
-    if credentials
-        .available_provider_ids
-        .contains(&"mastra-gateway")
-    {
-        return Resolution::GatewayDefault("mastra/anthropic/claude-opus-5.5");
-    }
-
     Resolution::NoConnectedProviderDefault
 }
 
@@ -89,9 +81,7 @@ pub fn default_candidate<'a>(
     mode_model_id: Option<&'a str>,
 ) -> Option<&'a str> {
     match resolve_tenant_provider_default_model(credential_state, mode_model_id) {
-        Resolution::ProviderDefault(model_id) | Resolution::GatewayDefault(model_id) => {
-            Some(model_id)
-        }
+        Resolution::ProviderDefault(model_id) => Some(model_id),
         _ => mode_model_id,
     }
 }

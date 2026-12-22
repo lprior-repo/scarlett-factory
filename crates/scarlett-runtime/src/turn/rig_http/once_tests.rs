@@ -66,12 +66,19 @@ fn oversize_chunked_body_is_rejected_mid_read() -> TestResult {
     let once = ResponsesOnce::new(&base_url)?;
     let result =
         current_thread_runtime()?.block_on(once.send(HeaderMap::new(), Bytes::from_static(b"{}")));
+    let rejected_oversize = matches!(
+        &result,
+        Err(OnceError::Oversize { limit_bytes }) if *limit_bytes == MAX_ONCE_BODY_BYTES
+    );
+    let peer_aborted = peer.join().map_err(|_| "peer thread panicked")??;
+    if peer_aborted && !rejected_oversize {
+        return Err("chunked response peer observed a client abort without an oversize rejection".into());
+    }
     match result {
         Err(OnceError::Oversize { limit_bytes }) => assert_eq!(limit_bytes, MAX_ONCE_BODY_BYTES),
         Err(error) => return Err(format!("{error:?}").into()),
         Ok(_) => return Err("oversize chunked terminal payload was accepted".into()),
     }
-    peer.join().map_err(|_| "peer thread panicked")??;
     Ok(())
 }
 
@@ -339,26 +346,43 @@ fn status_reply_peer(
     }
 }
 
-fn chunked_oversize_peer(listener: TcpListener) -> std::io::Result<()> {
+fn chunked_oversize_peer(listener: TcpListener) -> std::io::Result<bool> {
     let (stream, _) = listener.accept()?;
     let mut reader = BufReader::new(stream);
     read_request(&mut reader)?;
     let mut stream = reader.into_inner();
-    stream
-        .write_all(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n")?;
+    if write_or_client_abort(
+        &mut stream,
+        b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n",
+    )? {
+        return Ok(true);
+    }
     let chunk = vec![b'x'; CHUNK_BYTES];
     let header = format!("{:X}\r\n", chunk.len());
     for _ in 0..5 {
-        stream.write_all(header.as_bytes())?;
-        match stream.write_all(&chunk) {
-            Ok(()) => {}
-            Err(error) if is_client_abort(&error) => return Ok(()),
-            Err(error) => return Err(error),
+        if write_or_client_abort(&mut stream, header.as_bytes())?
+            || write_or_client_abort(&mut stream, &chunk)?
+            || write_or_client_abort(&mut stream, b"\r\n")?
+        {
+            return Ok(true);
         }
-        stream.write_all(b"\r\n")?;
     }
-    stream.write_all(b"0\r\n\r\n")?;
-    stream.flush()
+    if write_or_client_abort(&mut stream, b"0\r\n\r\n")? {
+        return Ok(true);
+    }
+    match stream.flush() {
+        Ok(()) => Ok(false),
+        Err(error) if is_client_abort(&error) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+fn write_or_client_abort(stream: &mut TcpStream, bytes: &[u8]) -> std::io::Result<bool> {
+    match stream.write_all(bytes) {
+        Ok(()) => Ok(false),
+        Err(error) if is_client_abort(&error) => Ok(true),
+        Err(error) => Err(error),
+    }
 }
 
 fn truncated_peer(listener: TcpListener) -> std::io::Result<()> {

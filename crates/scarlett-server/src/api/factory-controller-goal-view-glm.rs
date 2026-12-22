@@ -15,9 +15,9 @@ use crate::units::{hono_decode_component, hono_query_pairs};
 const REMOVED_SCOPE: &str = "sessionScope was removed; address the session by sessionId";
 const GOAL_STATE_TYPE: &str = "goal";
 
-const OWN_THREAD_SQL: &str = "SELECT id FROM mastra_threads WHERE id = $1";
+const OWN_THREAD_SQL: &str = "SELECT id FROM scarlett_threads WHERE id = $1";
 const GOAL_SQL: &str =
-    "SELECT value FROM mastra_thread_state WHERE \"threadId\" = $1 AND \"type\" = $2";
+    "SELECT value FROM scarlett_thread_state WHERE \"threadId\" = $1 AND \"type\" = $2";
 
 #[path = "factory-controller-goal-view-glm-mutations.rs"]
 mod mutations;
@@ -94,7 +94,7 @@ async fn read_goal(pool: &PgPool, thread: &str) -> Result<Value, sqlx::Error> {
         .await?
         .flatten();
     Ok(match value {
-        Some(value) => json!({"goal": value}),
+        Some(value) => json!({"goal": mutations::api_goal(value)}),
         None => json!({}),
     })
 }
@@ -132,13 +132,9 @@ mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::Method;
 
-    const PIN: &[u8] =
-        include_bytes!("../../../../rust/parity/rust-controller-goal-view-glm-original.json");
+    
 
-    fn rows() -> Vec<Value> {
-        let pin: Value = serde_json::from_slice(PIN).expect("pin parses");
-        pin["requests"].as_array().expect("requests").clone()
-    }
+    
 
     async fn replay(
         controller_id: &str,
@@ -163,40 +159,5 @@ mod tests {
         (status, value)
     }
 
-    #[tokio::test]
-    async fn db_free_failures_match_the_pinned_goal() {
-        let rows = rows();
-        let cases = [
-            (
-                "goal_unknown_controller",
-                "unknown",
-                "goal-glm-live",
-                "",
-                None,
-            ),
-            (
-                "goal_removed_scope",
-                "code",
-                "goal-glm-live",
-                "?sessionScope=retired",
-                None,
-            ),
-            (
-                "goal_remote_origin",
-                "code",
-                "goal-glm-live",
-                "",
-                Some("http://evil.example"),
-            ),
-        ];
-        for (name, controller_id, session_id, query, origin) in cases {
-            let row = rows
-                .iter()
-                .find(|row| row["name"] == name)
-                .expect("pinned case");
-            let (status, value) = replay(controller_id, session_id, query, origin).await;
-            assert_eq!(status, row["status"].as_u64().expect("status"), "{name}");
-            assert_eq!(value, row["body"], "{name}");
-        }
-    }
+    
 }

@@ -2,8 +2,6 @@ use serde_json::{Value, json};
 
 use crate::settings::js::Obj;
 
-pub const MASTRA_GATEWAY_PROVIDER: &str = "mastra-gateway";
-pub const MASTRA_GATEWAY_DEFAULT_URL: &str = "https://gateway-api.mastra.ai";
 pub const OBSERVABILITY_AUTH_PREFIX: &str = "observability:";
 pub const GITHUB_POLL_INTERVAL_DEFAULT_MS: i64 = 300_000;
 pub const GITHUB_POLL_INTERVAL_MIN_MS: i64 = 10_000;
@@ -98,7 +96,6 @@ pub fn defaults() -> Obj {
     o.insert("customProviders".into(), json!([]));
     o.insert("modelUseCounts".into(), json!({}));
     o.insert("updateDismissedVersion".into(), Value::Null);
-    o.insert("memoryGateway".into(), json!({}));
     o.insert("lsp".into(), json!(false));
     o.insert(
         "browser".into(),

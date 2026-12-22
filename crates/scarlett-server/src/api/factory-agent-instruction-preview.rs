@@ -1,7 +1,4 @@
-use crate::units::{
-    factory_mastra_api_responses::compose::SCOPE_KEY,
-    factory_mastra_api_stored_resources::{Readiness, ensure_tables},
-};
+use crate::units::factory_scarlett_api_responses::compose::SCOPE_KEY;
 use regex::Regex;
 use serde_json::{Map, Value};
 use sqlx::PgPool;
@@ -22,7 +19,6 @@ static VARIABLE: LazyLock<Option<Regex>> = LazyLock::new(|| {
 
 pub(super) async fn resolve(
     pool: &PgPool,
-    readiness: &Readiness,
     scope: &str,
     blocks: &[Value],
     context: &Map<String, Value>,
@@ -47,15 +43,14 @@ pub(super) async fn resolve(
     }
     let mut drafts = HashMap::new();
     if !ids.is_empty() {
-        ensure_tables(pool, readiness).await.map_err(|_| ())?;
         let ids = ids.into_iter().collect::<Vec<_>>();
         let rows = sqlx::query_as::<_, (String, Option<String>, Option<Value>, bool)>(
             r#"
             SELECT p.id, CASE WHEN octet_length(v.content)<=65536 THEN v.content END,
                    CASE WHEN octet_length(v.rules::text)<=65536 THEN v.rules END,
                    COALESCE(octet_length(v.rules::text)>65536,false)
-            FROM mastra_prompt_blocks p JOIN LATERAL (
-                SELECT content,rules FROM mastra_prompt_block_versions WHERE "blockId"=p.id
+            FROM scarlett_prompt_blocks p JOIN LATERAL (
+                SELECT content,rules FROM scarlett_prompt_block_versions WHERE "blockId"=p.id
                 ORDER BY "versionNumber" DESC LIMIT 1
             ) v ON TRUE WHERE p.id=ANY($1) AND p.metadata -> $2::text = to_jsonb($3::text)"#,
         )

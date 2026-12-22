@@ -10,37 +10,10 @@ use crate::turn::rig_boundary::ChatProvider;
 use crate::turn::rig_http::{RawReply, RigHttp};
 use crate::turn::turn_wire::WireKind;
 
-const MASTRA_USER_AGENT: &str = "mastra/1.87.0-alpha.12";
+pub(crate) const SCARLETT_USER_AGENT: &str = concat!("Scarlett/", env!("CARGO_PKG_VERSION"));
 
-static NODE_MAJOR: LazyLock<u16> = LazyLock::new(|| {
-    std::env::var("SCARLETT_MASTRA_NODE_MAJOR")
-        .ok()
-        .and_then(|major| major.parse().ok())
-        .unwrap_or(24)
-});
-
-pub(crate) fn anthropic_title_user_agent() -> String {
-    format!(
-        "ai-sdk-anthropic/4.0.112 ai-sdk-provider-utils/5.0.86 node.js/{}",
-        *NODE_MAJOR
-    )
-}
-
-pub(crate) fn structured_user_agent(provider: &str) -> String {
-    let node = *NODE_MAJOR;
-    match provider {
-        "anthropic" => WireKind::Anthropic.user_agent(),
-        "mistral" => format!(
-            "{MASTRA_USER_AGENT} ai-sdk/mistral/3.0.78 ai-sdk/provider-utils/4.0.67 runtime/node.js/{node}"
-        ),
-        "google" => format!(
-            "{MASTRA_USER_AGENT} ai-sdk/google/3.0.140 ai-sdk/provider-utils/4.0.67 runtime/node.js/{node}"
-        ),
-        "deepseek" => format!(
-            "{MASTRA_USER_AGENT} ai-sdk-deepseek/3.0.77 ai-sdk-provider-utils/5.0.81 node.js/{node}"
-        ),
-        _ => format!("{MASTRA_USER_AGENT} ai-sdk/provider-utils/4.0.23 runtime/node.js/{node}"),
-    }
+pub(crate) fn structured_user_agent(_provider: &str) -> String {
+    SCARLETT_USER_AGENT.to_owned()
 }
 
 pub trait WireEndpoint {
@@ -68,15 +41,7 @@ impl WireEndpoint for WireKind {
     }
 
     fn user_agent(self) -> String {
-        let node = *NODE_MAJOR;
-        match self {
-            Self::OpenAi => format!(
-                "{MASTRA_USER_AGENT} ai-sdk-openai/4.0.106 ai-sdk-provider-utils/5.0.81 node.js/{node}"
-            ),
-            Self::Anthropic => format!(
-                "{MASTRA_USER_AGENT} ai-sdk/anthropic/3.0.137 ai-sdk/provider-utils/4.0.67 runtime/node.js/{node}"
-            ),
-        }
+        SCARLETT_USER_AGENT.to_owned()
     }
 
     fn api_key(self) -> String {
@@ -106,21 +71,6 @@ impl WireEndpoint for WireKind {
         }
         Some(base)
     }
-}
-
-pub fn mastra_gateway_base() -> Result<String, FactoryError> {
-    let base = match std::env::var("MASTRA_GATEWAY_URL") {
-        Ok(value) if !value.is_empty() => value,
-        Err(std::env::VarError::NotUnicode(_)) => {
-            return Err(FactoryError::new("Invalid MASTRA_GATEWAY_URL"));
-        }
-        _ => "https://gateway-api.mastra.ai".to_owned(),
-    };
-    if !is_safe_root(&base) {
-        return Err(FactoryError::new("Invalid or unsafe MASTRA_GATEWAY_URL"));
-    }
-    let base = base.trim_end_matches('/');
-    Ok(format!("{}/v1", base.strip_suffix("/v1").unwrap_or(base)))
 }
 
 fn is_safe_root(base: &str) -> bool {
@@ -176,6 +126,23 @@ pub fn provider_http(
     provider: WireKind,
     wire: &mut WireRequest,
 ) -> Option<Result<RigHttp, FactoryError>> {
+    provider_http_with_scope(provider, wire, None)
+}
+
+pub fn provider_http_scoped(
+    provider: WireKind,
+    wire: &mut WireRequest,
+    tenant: &str,
+    policy: &str,
+) -> Option<Result<RigHttp, FactoryError>> {
+    provider_http_with_scope(provider, wire, Some((tenant, policy)))
+}
+
+fn provider_http_with_scope(
+    provider: WireKind,
+    wire: &mut WireRequest,
+    scope: Option<(&str, &str)>,
+) -> Option<Result<RigHttp, FactoryError>> {
     let base = match provider.configured_base() {
         Ok(base) => base,
         Err(error) => return Some(Err(error)),
@@ -191,10 +158,7 @@ pub fn provider_http(
             .get("x-api-key")
             .is_some_and(|key| !key.is_empty()),
     };
-    if !has_key {
-        return None;
-    }
-    Some(configure_http(wire, base, provider.user_agent()))
+    has_key.then(|| configure_http(wire, base, scope))
 }
 
 pub fn loopback_http(base: &str, wire: &mut WireRequest) -> Result<RigHttp, FactoryError> {
@@ -205,14 +169,27 @@ pub fn loopback_http(base: &str, wire: &mut WireRequest) -> Result<RigHttp, Fact
         })
         .filter(|_| is_safe_root(base))
         .ok_or_else(|| FactoryError::new("Invalid loopback provider base"))?;
-    configure_http(
-        wire,
-        url.as_str().trim_end_matches('/').to_owned(),
-        MASTRA_USER_AGENT.to_owned(),
-    )
+    configure_http(wire, url.as_str().trim_end_matches('/').to_owned(), None)
 }
 
 pub fn chat_http(provider: ChatProvider, wire: &mut WireRequest) -> Result<RigHttp, FactoryError> {
+    chat_http_with_scope(provider, wire, None)
+}
+
+pub fn chat_http_scoped(
+    provider: ChatProvider,
+    wire: &mut WireRequest,
+    tenant: &str,
+    policy: &str,
+) -> Result<RigHttp, FactoryError> {
+    chat_http_with_scope(provider, wire, Some((tenant, policy)))
+}
+
+fn chat_http_with_scope(
+    provider: ChatProvider,
+    wire: &mut WireRequest,
+    scope: Option<(&str, &str)>,
+) -> Result<RigHttp, FactoryError> {
     let name = provider.name();
     let base = models_dev::base_url(name)
         .or_else(|| match provider {
@@ -228,33 +205,35 @@ pub fn chat_http(provider: ChatProvider, wire: &mut WireRequest) -> Result<RigHt
                 name.to_ascii_uppercase()
             ))
         })?;
-    let base = base.trim_end_matches('/').to_owned();
-    let version = match provider {
-        ChatProvider::Groq => "4.0.74",
-        ChatProvider::Cerebras | ChatProvider::DeepInfra => "3.0.82",
-        ChatProvider::Together => "3.0.83",
-        _ => return configure_http(wire, base, structured_user_agent(name)),
-    };
-    configure_http(
-        wire,
-        base,
-        format!(
-            "{MASTRA_USER_AGENT} ai-sdk-{name}/{version} ai-sdk-provider-utils/5.0.81 node.js/{}",
-            *NODE_MAJOR
-        ),
-    )
+    configure_http(wire, base.trim_end_matches('/').to_owned(), scope)
 }
 
 fn configure_http(
     wire: &mut WireRequest,
     base: String,
-    user_agent: String,
+    scope: Option<(&str, &str)>,
 ) -> Result<RigHttp, FactoryError> {
-    wire.headers.insert("user-agent".to_owned(), user_agent);
+    configure_wire(wire);
+    let Some((tenant, policy)) = scope else {
+        return RigHttp::new(base);
+    };
+    let mut credential_hasher = blake3::Hasher::new();
+    for (name, value) in &wire.headers {
+        credential_hasher.update(&(name.len() as u64).to_be_bytes());
+        credential_hasher.update(name.as_bytes());
+        credential_hasher.update(&(value.len() as u64).to_be_bytes());
+        credential_hasher.update(value.as_bytes());
+    }
+    let credential = credential_hasher.finalize();
+    RigHttp::with_pool_scope(base, tenant, credential.to_hex().as_str(), policy)
+}
+
+fn configure_wire(wire: &mut WireRequest) {
+    wire.headers
+        .insert("user-agent".to_owned(), SCARLETT_USER_AGENT.to_owned());
     if wire.path.starts_with("/v1/") {
         wire.path.drain(..3);
     }
-    RigHttp::new(base)
 }
 
 #[cfg(test)]
@@ -321,5 +300,41 @@ mod tests {
                 Some(base)
             );
         }
+    }
+
+    #[test]
+    fn loopback_uses_native_identity_without_dropping_provider_headers() {
+        let mut wire = WireRequest {
+            path: "/v1/messages".to_owned(),
+            headers: BTreeMap::from([
+                ("x-api-key".to_owned(), "anthropic-secret".to_owned()),
+                ("content-type".to_owned(), "application/json".to_owned()),
+                ("anthropic-version".to_owned(), "2023-06-01".to_owned()),
+            ]),
+            body: Value::Null,
+        };
+
+        let _http = loopback_http("http://127.0.0.1:4131/v1", &mut wire).unwrap();
+
+        assert_eq!(wire.path, "/messages");
+        assert_eq!(
+            wire.headers.get("user-agent").map(String::as_str),
+            Some(SCARLETT_USER_AGENT)
+        );
+        assert_eq!(
+            wire.headers.get("x-api-key").map(String::as_str),
+            Some("anthropic-secret")
+        );
+        assert_eq!(
+            wire.headers.get("content-type").map(String::as_str),
+            Some("application/json")
+        );
+        assert_eq!(
+            wire.headers.get("anthropic-version").map(String::as_str),
+            Some("2023-06-01")
+        );
+        assert_eq!(WireKind::OpenAi.user_agent(), SCARLETT_USER_AGENT);
+        assert_eq!(WireKind::Anthropic.user_agent(), SCARLETT_USER_AGENT);
+        assert_eq!(structured_user_agent("google"), SCARLETT_USER_AGENT);
     }
 }

@@ -15,6 +15,9 @@ fn lock<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
 struct VirtualClock {
     now: Mutex<f64>,
     sweep_starts: Mutex<Vec<f64>>,
+    sweep_finishes: Mutex<usize>,
+    hold_positive_sleeps: bool,
+    sleep_started: tokio::sync::Notify,
 }
 
 #[async_trait]
@@ -24,6 +27,10 @@ impl Clock for &VirtualClock {
     }
 
     async fn sleep(&self, ms: f64) {
+        if ms > 0.0 && self.hold_positive_sleeps {
+            self.sleep_started.notify_one();
+            std::future::pending::<()>().await;
+        }
         tokio::task::yield_now().await;
         *lock(&self.now) += ms;
     }
@@ -33,6 +40,7 @@ impl Clock for &VirtualClock {
 struct FakeLeases {
     acquire: Option<Result<bool, String>>,
     renew_fails: bool,
+    renew_rejects: bool,
     calls: Mutex<Vec<String>>,
 }
 
@@ -47,6 +55,8 @@ impl LeaseProvider for &FakeLeases {
         lock(&self.calls).push(format!("renew {key} {owner} {ttl_ms}"));
         if self.renew_fails {
             Err("renew down".to_owned())
+        } else if self.renew_rejects {
+            Ok(false)
         } else {
             Ok(true)
         }
@@ -71,6 +81,7 @@ impl Reconcile for FakeReconcile<'_> {
         for _ in 0..self.yields {
             tokio::task::yield_now().await;
         }
+        *lock(&self.clock.sweep_finishes) += 1;
         self.outcome.clone()
     }
 }
@@ -141,6 +152,26 @@ fn request_run_while_waiting_reschedules_to_now() {
 }
 
 #[test]
+fn request_run_near_maximum_time_saturates_scheduling() {
+    let mut state = LoopState::new(300_000.0);
+    state.start(f64::MAX);
+    assert_eq!(state.next_due(), Some(f64::MAX));
+    assert!(state.begin_tick(f64::MAX));
+    state.finish_tick(f64::MAX);
+    assert_eq!(state.next_due(), Some(f64::MAX));
+}
+
+#[test]
+fn request_run_saturates_non_finite_time() {
+    let mut state = LoopState::new(300_000.0);
+    state.start(0.0);
+    assert!(state.begin_tick(0.0));
+    state.finish_tick(0.0);
+    state.request_run(f64::INFINITY);
+    assert_eq!(state.next_due(), Some(f64::MAX));
+}
+
+#[test]
 fn request_run_while_stopped_does_nothing() {
     let mut state = LoopState::new(300_000.0);
     state.request_run(0.0);
@@ -181,7 +212,7 @@ fn second_start_while_running_keeps_the_schedule() {
 fn interval_must_be_finite_and_positive() {
     let clock = VirtualClock::default();
     let leases = FakeLeases::default();
-    for interval in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+    for interval in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MAX] {
         let built = IssueReconcileWorker::new(
             "jira",
             Some(interval),
@@ -318,41 +349,31 @@ async fn failed_sweep_is_reported_and_the_lease_is_still_released() -> Result<()
 }
 
 #[tokio::test]
-async fn renewal_failures_are_counted_without_failing_the_sweep() -> Result<(), String> {
-    let clock = VirtualClock::default();
-    let leases = FakeLeases {
-        renew_fails: true,
-        ..FakeLeases::default()
-    };
-    let worker = build(&clock, &leases, reconcile(&clock, Ok(summary(1)), 6))?;
-    let outcome = worker.tick().await;
-    let TickOutcome::Swept {
-        summary: swept,
-        renewal_failures,
-    } = outcome
-    else {
-        return Err(format!("expected a sweep, got {outcome:?}"));
-    };
-    assert_eq!(swept, summary(1));
-    assert!(
-        renewal_failures > 0,
-        "renewal must run while the sweep is in flight"
-    );
-    let calls = lock(&leases.calls).clone();
-    let renewals: Vec<&String> = calls
-        .iter()
-        .filter(|call| call.starts_with("renew "))
-        .collect();
-    assert_eq!(renewals.len(), renewal_failures);
-    assert!(
-        renewals
-            .iter()
-            .all(|call| *call == "renew jira:issue-reconcile owner 900000")
-    );
-    assert_eq!(
-        calls.last().cloned(),
-        Some("release jira:issue-reconcile owner".to_owned())
-    );
+async fn renewal_failures_cancel_in_flight_sweep() -> Result<(), String> {
+    for (renew_fails, renew_rejects, expected_error) in [
+        (true, false, "lease renewal failed; sweep cancelled: renew down"),
+        (false, true, "lease renewal was rejected; sweep cancelled"),
+    ] {
+        let clock = VirtualClock::default();
+        let leases = FakeLeases {
+            renew_fails,
+            renew_rejects,
+            ..FakeLeases::default()
+        };
+        let worker = build(&clock, &leases, reconcile(&clock, Ok(summary(1)), 100))?;
+        let outcome = worker.tick().await;
+        assert_eq!(
+            outcome,
+            TickOutcome::Failed {
+                error: expected_error.to_owned(),
+                renewal_failures: 1,
+            }
+        );
+        assert_eq!(*lock(&clock.sweep_finishes), 0);
+        let calls = lock(&leases.calls).clone();
+        assert_eq!(calls.iter().filter(|call| call.starts_with("renew ")).count(), 1);
+        assert_eq!(calls.last().map(String::as_str), Some("release jira:issue-reconcile owner"));
+    }
     Ok(())
 }
 
@@ -374,6 +395,35 @@ async fn request_run_during_sweep_runs_again_at_the_same_instant() -> Result<(),
         })
         .await;
     assert_eq!(lock(&clock.sweep_starts).clone(), vec![0.0, 0.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn request_run_interrupts_long_wait_without_losing_wakeup() -> Result<(), String> {
+    let clock = VirtualClock {
+        hold_positive_sleeps: true,
+        ..VirtualClock::default()
+    };
+    let leases = FakeLeases::default();
+    let worker = build(&clock, &leases, reconcile(&clock, Ok(summary(1)), 0))?;
+    let mut outcomes = Vec::new();
+    let mut run = Box::pin(worker.run(pending::<()>(), |outcome| {
+        outcomes.push(outcome);
+        if outcomes.len() == 2 {
+            worker.stop();
+        }
+    }));
+    let notified = clock.sleep_started.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    tokio::select! {
+        _ = &mut run => return Err("run stopped before entering the scheduled wait".to_owned()),
+        _ = &mut notified => {}
+    }
+    worker.request_run();
+    run.await;
+    assert_eq!(outcome_kinds(&outcomes), vec!["swept", "swept"]);
+    assert_eq!(lock(&clock.sweep_starts).as_slice(), &[0.0, 0.0]);
     Ok(())
 }
 

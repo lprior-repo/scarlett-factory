@@ -17,7 +17,7 @@ use super::{install, signal_changes, trace_changes};
 type TestResult<T> = Result<T, Box<dyn Error>>;
 
 /// Minimal spans fixture: only the columns the v1/v2 trace migration touches.
-const SPANS_SCHEMA: &str = r#"CREATE TABLE IF NOT EXISTS public.mastra_ai_spans (
+const SPANS_SCHEMA: &str = r#"CREATE TABLE IF NOT EXISTS public.scarlett_ai_spans (
     "traceId" text NOT NULL,
     "spanId" text NOT NULL,
     name text NOT NULL,
@@ -40,7 +40,7 @@ const EVENTS_SCHEMA: &str = r#"CREATE TABLE IF NOT EXISTS public.scarlett_observ
 
 /// Roots plus one child. The trace backfill seeds only the roots, ordered by
 /// (startedAt, traceId, spanId): t-a/root-a first, t-b/root-b second.
-const ROOTS_SEED: &str = r#"INSERT INTO public.mastra_ai_spans
+const ROOTS_SEED: &str = r#"INSERT INTO public.scarlett_ai_spans
     ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "createdAt", "parentSpanId")
     VALUES
     ('t-a', 'root-a', 'root-a', 'agent_run', false, '2026-01-01 00:00:00', '2026-01-01 00:00:00', NULL),
@@ -281,7 +281,7 @@ async fn trace_missing_outbox_with_live_ledger_fails_closed_without_reseed() -> 
     assert_eq!(
         live_trigger_count(
             &pool,
-            "public.mastra_ai_spans",
+            "public.scarlett_ai_spans",
             "scarlett_span_changes_root_audit"
         )
         .await?,
@@ -402,7 +402,7 @@ async fn trace_both_tables_gone_with_surviving_trigger_fails_closed() -> TestRes
     assert!(
         trigger_def(
             &pool,
-            "public.mastra_ai_spans",
+            "public.scarlett_ai_spans",
             "scarlett_span_changes_root_audit"
         )
         .await?
@@ -423,12 +423,12 @@ async fn trace_insert_only_trigger_with_genuine_binding_is_refused() -> TestResu
     trace_changes::install(&pool).await?;
     let seeded = trace_tuples(&pool).await?;
 
-    sqlx::query("DROP TRIGGER scarlett_span_changes_root_audit ON public.mastra_ai_spans")
+    sqlx::query("DROP TRIGGER scarlett_span_changes_root_audit ON public.scarlett_ai_spans")
         .execute(&pool)
         .await?;
     sqlx::query(
         r#"CREATE TRIGGER scarlett_span_changes_root_audit
-           AFTER INSERT ON public.mastra_ai_spans
+           AFTER INSERT ON public.scarlett_ai_spans
            FOR EACH ROW EXECUTE FUNCTION public.scarlett_span_changes_audit()"#,
     )
     .execute(&pool)
@@ -439,11 +439,11 @@ async fn trace_insert_only_trigger_with_genuine_binding_is_refused() -> TestResu
     assert!(message.contains("trigger"), "{message}");
     let def = trigger_def(
         &pool,
-        "public.mastra_ai_spans",
+        "public.scarlett_ai_spans",
         "scarlett_span_changes_root_audit",
     )
     .await?;
-    assert!(def.contains("AFTER INSERT ON public.mastra_ai_spans"));
+    assert!(def.contains("AFTER INSERT ON public.scarlett_ai_spans"));
     assert_eq!(trace_tuples(&pool).await?, seeded);
     pool.close().await;
     Ok(())
@@ -564,7 +564,7 @@ async fn store_install_wrapper_seeds_both_feeds_on_empty_database() -> TestResul
     assert!(trace_tuples(&pool).await?.is_empty());
 
     sqlx::query(
-        r#"INSERT INTO public.mastra_ai_spans
+        r#"INSERT INTO public.scarlett_ai_spans
            ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "createdAt")
            VALUES ('t-w', 'root-w', 'root-w', 'agent_run', false, '2026-01-01 00:00:00', '2026-01-01 00:00:00')"#,
     )
@@ -637,7 +637,7 @@ async fn trace_v1_to_v2_upgrade_preserves_history_and_classifies_root_deletion()
 
     // Manual v1 install under the same ACCESS EXCLUSIVE contract install() uses.
     let mut tx = pool.begin().await?;
-    sqlx::query("LOCK TABLE public.mastra_ai_spans IN ACCESS EXCLUSIVE MODE")
+    sqlx::query("LOCK TABLE public.scarlett_ai_spans IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
     sqlx::raw_sql(V1_TRACE_SQL).execute(&mut *tx).await?;
@@ -677,7 +677,7 @@ async fn trace_v1_to_v2_upgrade_preserves_history_and_classifies_root_deletion()
     assert!(
         trigger_def(
             &pool,
-            "public.mastra_ai_spans",
+            "public.scarlett_ai_spans",
             "scarlett_span_changes_root_audit"
         )
         .await?
@@ -686,7 +686,7 @@ async fn trace_v1_to_v2_upgrade_preserves_history_and_classifies_root_deletion()
 
     // Same-key root update: exactly one removed=false tuple.
     sqlx::query(
-        "UPDATE public.mastra_ai_spans SET name = 'root-b2'
+        "UPDATE public.scarlett_ai_spans SET name = 'root-b2'
          WHERE \"traceId\" = 't-b' AND \"spanId\" = 'root-b'",
     )
     .execute(&pool)
@@ -702,7 +702,7 @@ async fn trace_v1_to_v2_upgrade_preserves_history_and_classifies_root_deletion()
 
     // Root deletion: exactly one removed=true tuple with the exact keys.
     sqlx::query(
-        "DELETE FROM public.mastra_ai_spans WHERE \"traceId\" = 't-b' AND \"spanId\" = 'root-b'",
+        "DELETE FROM public.scarlett_ai_spans WHERE \"traceId\" = 't-b' AND \"spanId\" = 'root-b'",
     )
     .execute(&pool)
     .await?;
@@ -718,7 +718,7 @@ async fn trace_v1_to_v2_upgrade_preserves_history_and_classifies_root_deletion()
 
     // Child-only deletion: emits nothing.
     sqlx::query(
-        "DELETE FROM public.mastra_ai_spans WHERE \"traceId\" = 't-a' AND \"spanId\" = 'child-a'",
+        "DELETE FROM public.scarlett_ai_spans WHERE \"traceId\" = 't-a' AND \"spanId\" = 'child-a'",
     )
     .execute(&pool)
     .await?;
@@ -726,7 +726,7 @@ async fn trace_v1_to_v2_upgrade_preserves_history_and_classifies_root_deletion()
 
     // Fresh root insert: exactly one removed=false tuple.
     sqlx::query(
-        r#"INSERT INTO public.mastra_ai_spans
+        r#"INSERT INTO public.scarlett_ai_spans
            ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "createdAt")
            VALUES ('t-c', 'root-c', 'root-c', 'agent_run', false, '2026-01-03 00:00:00', '2026-01-03 00:00:00')"#,
     )
@@ -739,7 +739,7 @@ async fn trace_v1_to_v2_upgrade_preserves_history_and_classifies_root_deletion()
 
     // Root promotion (parentSpanId NULL -> set): exactly one removed=true tuple.
     sqlx::query(
-        "UPDATE public.mastra_ai_spans SET \"parentSpanId\" = 'root-a'
+        "UPDATE public.scarlett_ai_spans SET \"parentSpanId\" = 'root-a'
          WHERE \"traceId\" = 't-c' AND \"spanId\" = 'root-c'",
     )
     .execute(&pool)

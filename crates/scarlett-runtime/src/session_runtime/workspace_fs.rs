@@ -7,6 +7,7 @@ pub mod publishing;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Component, Path};
+use std::sync::Mutex;
 
 use rustix::fd::{AsRawFd, OwnedFd};
 use rustix::fs::{self, Dir, FileType, Mode, OFlags, ResolveFlags, Stat};
@@ -98,6 +99,31 @@ pub struct FileStat {
     pub modified_seconds: i64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FileFingerprint {
+    device: u64,
+    inode: u64,
+    size: i64,
+    modified_seconds: i64,
+    modified_nanoseconds: u64,
+    changed_seconds: i64,
+    changed_nanoseconds: u64,
+}
+
+impl From<&Stat> for FileFingerprint {
+    fn from(stat: &Stat) -> Self {
+        Self {
+            device: stat.st_dev as u64,
+            inode: stat.st_ino as u64,
+            size: stat.st_size,
+            modified_seconds: stat.st_mtime,
+            modified_nanoseconds: stat.st_mtime_nsec,
+            changed_seconds: stat.st_ctime,
+            changed_nanoseconds: stat.st_ctime_nsec,
+        }
+    }
+}
+
 pub struct WorkspaceWriter<'a>(pub(super) &'a Checkout);
 
 #[derive(Debug)]
@@ -107,7 +133,7 @@ pub struct Checkout {
     system_root: OwnedFd,
     configured_parent: String,
     relative: String,
-    pub(super) keyword_index: super::workspace_lexical::Index,
+    keyword_index: Mutex<Option<super::workspace_lexical::WorkspaceIndex>>,
 }
 
 impl Checkout {
@@ -131,7 +157,7 @@ impl Checkout {
             system_root,
             configured_parent,
             relative,
-            keyword_index: Default::default(),
+            keyword_index: Mutex::new(None),
         })
     }
 
@@ -204,17 +230,44 @@ impl Checkout {
     }
 
     pub fn stat(&self, path: &WorkspacePath) -> Result<FileStat, FsError> {
+        self.stat_with_fingerprint(path).map(|(stat, _)| stat)
+    }
+
+    pub(super) fn stat_with_fingerprint(
+        &self,
+        path: &WorkspacePath,
+    ) -> Result<(FileStat, FileFingerprint), FsError> {
         let stat = self.metadata(path.name())?;
-        let kind = kind(&stat)?;
-        Ok(FileStat {
-            kind,
-            size: if kind == EntryKind::File {
-                stat.st_size
-            } else {
-                0
+        let entry_kind = kind(&stat)?;
+        let fingerprint = FileFingerprint::from(&stat);
+        Ok((
+            FileStat {
+                kind: entry_kind,
+                size: if entry_kind == EntryKind::File {
+                    stat.st_size
+                } else {
+                    0
+                },
+                modified_seconds: stat.st_mtime,
             },
-            modified_seconds: stat.st_mtime,
-        })
+            fingerprint,
+        ))
+    }
+
+    pub(super) fn invalidate_keyword_index(&self) {
+        let mut index = self
+            .keyword_index
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *index = None;
+    }
+
+    pub(super) fn keyword_index(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<super::workspace_lexical::WorkspaceIndex>> {
+        self.keyword_index
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn list(&self, path: &WorkspacePath, recursive: bool) -> Result<Vec<Entry>, FsError> {
@@ -231,7 +284,10 @@ impl Checkout {
                     continue;
                 }
                 budget = budget.checked_sub(1).ok_or(FsError::Limit)?;
-                if name == b".git" || name.starts_with(b".scarlett-write-") {
+                if name == b".git"
+                    || name.starts_with(b".scarlett-write-")
+                    || name.starts_with(b".skill-stage-")
+                {
                     continue;
                 }
                 let Some(node) = self.entry(path, &parent, entry.file_name().to_str().ok())? else {

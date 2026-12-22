@@ -72,7 +72,7 @@ async fn claims_fences_force_expiry_renewal_release_and_reads_match_contract()
     assert!(renewed.renewed);
     assert!(renewed.record.as_ref().is_some_and(|record| record.live));
 
-    sqlx::query("UPDATE public.mastra_workflow_run_owners SET \"leaseExpiresAt\" = 4000000000000 WHERE \"runId\" = $1")
+    sqlx::query("UPDATE public.scarlett_workflow_run_owners SET \"leaseExpiresAt\" = 4000000000000 WHERE \"runId\" = $1")
         .bind(&id)
         .execute(&pool)
         .await?;
@@ -92,7 +92,7 @@ async fn claims_fences_force_expiry_renewal_release_and_reads_match_contract()
     assert!(!future_blocked.acquired);
 
     sqlx::query(
-        "UPDATE public.mastra_workflow_run_owners SET \"leaseExpiresAt\" = 0 WHERE \"runId\" = $1",
+        "UPDATE public.scarlett_workflow_run_owners SET \"leaseExpiresAt\" = 0 WHERE \"runId\" = $1",
     )
     .bind(&id)
     .execute(&pool)
@@ -132,7 +132,67 @@ async fn claims_fences_force_expiry_renewal_release_and_reads_match_contract()
     assert_eq!(batch.len(), 1);
     assert_eq!(batch.get(&id), Some(&released));
     assert!(get_run_ownerships(&pool, &[]).await?.is_empty());
-    sqlx::query("DELETE FROM public.mastra_workflow_run_owners WHERE \"runId\" = $1")
+    sqlx::query("DELETE FROM public.scarlett_workflow_run_owners WHERE \"runId\" = $1")
+        .bind(&id)
+        .execute(&pool)
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
+async fn renewal_rejects_expired_current_and_stale_generations()
+-> Result<(), Box<dyn std::error::Error>> {
+    let pool = support::pool().await?;
+    let id = run_id();
+    let initial = claim_run_ownership(&pool, &id, "owner-a", 60_000, false, Some(0)).await?;
+    assert!(initial.acquired);
+    let first = initial
+        .record
+        .ok_or("successful initial claim has a record")?;
+
+    let stale_while_live =
+        renew_run_ownership(&pool, &id, first.generation - 1, "owner-a", 60_000).await?;
+    assert!(!stale_while_live.renewed);
+    assert_eq!(stale_while_live.record, Some(first.clone()));
+
+    let current = renew_run_ownership(&pool, &id, first.generation, "owner-a", 60_000).await?;
+    assert!(current.renewed);
+    let renewed = current.record.ok_or("successful renewal has a record")?;
+    assert_eq!(renewed.generation, first.generation);
+    assert!(renewed.live);
+
+    sqlx::query(
+        "UPDATE public.scarlett_workflow_run_owners SET \"leaseExpiresAt\" = 0 WHERE \"runId\" = $1",
+    )
+    .bind(&id)
+    .execute(&pool)
+    .await?;
+    let expired = get_run_ownership(&pool, &id)
+        .await?
+        .ok_or("seeded row exists")?;
+    assert_eq!(expired.generation, first.generation);
+    assert_eq!(expired.lease_expires_at, Some(0));
+    assert!(!expired.live);
+
+    let expired_current =
+        renew_run_ownership(&pool, &id, first.generation, "owner-a", 60_000).await?;
+    assert!(!expired_current.renewed);
+    assert_eq!(expired_current.record, Some(expired));
+
+    let takeover =
+        claim_run_ownership(&pool, &id, "owner-b", 60_000, false, Some(first.generation)).await?;
+    assert!(takeover.acquired);
+    let second = takeover.record.ok_or("successful takeover has a record")?;
+    assert_eq!(second.generation, first.generation + 1);
+    assert_eq!(second.owner_id, "owner-b");
+
+    let stale_after_takeover =
+        renew_run_ownership(&pool, &id, first.generation, "owner-a", 60_000).await?;
+    assert!(!stale_after_takeover.renewed);
+    assert_eq!(stale_after_takeover.record, Some(second));
+
+    sqlx::query("DELETE FROM public.scarlett_workflow_run_owners WHERE \"runId\" = $1")
         .bind(&id)
         .execute(&pool)
         .await?;
@@ -173,7 +233,7 @@ async fn simultaneous_initial_claims_have_one_generation_zero_winner()
     assert!(winner.generation > 0 && winner.live);
     assert_eq!(loser.as_ref(), Some(&winner));
     assert_eq!(get_run_ownership(&pool, &id).await?, Some(winner));
-    sqlx::query("DELETE FROM public.mastra_workflow_run_owners WHERE \"runId\" = $1")
+    sqlx::query("DELETE FROM public.scarlett_workflow_run_owners WHERE \"runId\" = $1")
         .bind(&id)
         .execute(&pool)
         .await?;

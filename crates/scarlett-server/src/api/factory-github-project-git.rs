@@ -3,17 +3,34 @@ use axum::extract::{Extension, Path, Request};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use scarlett_runtime::session_runtime::workspace_fs::publishing::SessionGit;
+use sqlx::PgPool;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
 use super::{ProjectRepository, project_repository};
 use crate::units::{
     ProjectReads, factory_audit_write, factory_js_text,
-    factory_mastra_api_workspaces::registrations,
+    factory_scarlett_api_workspaces::registrations,
     factory_request_auth::{RequestAuth, resolve_request_auth},
     factory_source_control_session_create::is_valid_git_ref,
     native_json,
 };
+
+pub(crate) async fn ensure_schema(
+    pool: &PgPool,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS scarlett_session_pull_receipts (
+            identity_key jsonb PRIMARY KEY,
+            audit_id uuid NOT NULL DEFAULT gen_random_uuid(),
+            result jsonb,
+            completed boolean NOT NULL DEFAULT false
+        )",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
 
 #[derive(Debug)]
 enum Action {
@@ -322,14 +339,6 @@ impl Context {
             base,
             oid
         ]);
-        sqlx::query(
-            "CREATE TABLE IF NOT EXISTS scarlett_session_pull_receipts (
-            identity_key jsonb PRIMARY KEY, audit_id uuid NOT NULL DEFAULT gen_random_uuid(),
-            result jsonb, completed boolean NOT NULL DEFAULT false)",
-        )
-        .execute(pool)
-        .await
-        .ok()?;
         let claimed = sqlx::query(
             "INSERT INTO scarlett_session_pull_receipts(identity_key) VALUES($1)
             ON CONFLICT DO NOTHING",

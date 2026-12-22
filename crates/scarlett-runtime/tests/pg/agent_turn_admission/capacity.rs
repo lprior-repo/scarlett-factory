@@ -3,7 +3,7 @@ use scarlett_runtime::pg::agent_turn_admission::{
     ClaimOutcome, MAX_ACTIVE_DEPTH, Settlement, begin_effect, claim_next_turn,
     settle_admission_turn, thread_admission_depth,
 };
-use scarlett_runtime::pg::mastra_memory::NewMessage;
+use scarlett_runtime::pg::scarlett_memory::NewMessage;
 use serde_json::json;
 
 #[tokio::test]
@@ -13,7 +13,7 @@ async fn capacity_boundary_admits_through_max_depth_then_blocks_overflow()
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "capacity";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
 
         for turn in 1..=MAX_ACTIVE_DEPTH {
             let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": turn})).await?;

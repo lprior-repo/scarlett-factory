@@ -342,14 +342,14 @@ fn truthy(value: &Value) -> bool {
     !value.is_null() && value != &Value::Bool(false) && value != &Value::from(0) && value != ""
 }
 fn encode_key(field: &str) -> String {
-    if ["id", "vector", "_additional", "mastraId"].contains(&field)
-        || field.starts_with("mastraMeta_")
+    if ["id", "vector", "_additional", "scarlettId"].contains(&field)
+        || field.starts_with("scarlettMeta_")
     {
-        format!("mastraMeta_{field}")
+        format!("scarlettMeta_{field}")
     } else {
         field.to_owned()
     }
 }
 fn unsupported(op: &str, field: &str) -> String {
-    format!(r#"MastraError: Unsupported filter operator "{op}" on field "{field}""#)
+    format!(r#"ScarlettError: Unsupported filter operator "{op}" on field "{field}""#)
 }

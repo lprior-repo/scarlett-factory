@@ -27,9 +27,9 @@ const REVIEW_ONLY_FACTORY_SKILLS: [&str; 5] = [
 
 fn candidate_paths(base: &Path) -> Vec<PathBuf> {
     let mut candidates = vec![
-        base.join("src").join("mastra").join("factory-skills"),
+        base.join("src").join("scarlett").join("factory-skills"),
         base.join("src")
-            .join("mastra")
+            .join("scarlett")
             .join("public")
             .join("factory-skills"),
     ];
@@ -104,7 +104,7 @@ pub fn find_board_skill_problems(
             || local_root.is_some_and(|root| local_skill_exists(root, skill));
         if !found {
             problems.push(format!(
-                "{place} runs skill '{skill}', but no such skill exists. Pass it in MastraFactory({{ skills }}), add factory-skills/{skill}/SKILL.md, or create it in Settings › Skills."
+                "{place} runs skill '{skill}', but no such skill exists. Pass it in ScarlettFactory({{ skills }}), add factory-skills/{skill}/SKILL.md, or create it in Settings › Skills."
             ));
         } else if REVIEW_ONLY_FACTORY_SKILLS.contains(&skill) && runner.context != "review" {
             problems.push(format!(

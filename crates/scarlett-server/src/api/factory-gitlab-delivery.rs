@@ -2,12 +2,12 @@ use super::{
     ParsedGitLabWebhook, ProjectReads, classify_gitlab_webhook, js_number_string,
     merge_request_target_key,
 };
-use crate::units::factory_mastra_api_agent_generate::notification;
+use crate::units::factory_scarlett_api_agent_generate::notification;
 use scarlett_runtime::gitlab::subscriptions::{Subscription, SubscriptionFields};
 use scarlett_runtime::gitlab::webhook_classify::{GitLabNotification, Priority};
 use scarlett_runtime::gitlab::webhook_dispatch::{requires_member, status_after_delivery};
 use scarlett_runtime::gitlab::webhook_signal::build_signal;
-use scarlett_runtime::pg::mastra_memory::{self, NewMessage};
+use scarlett_runtime::pg::scarlett_memory::{self, NewMessage};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{Postgres, Transaction, types::Json};
@@ -16,6 +16,10 @@ use uuid::Uuid;
 #[path = "factory-gitlab-summary.rs"]
 mod summary;
 pub(crate) use summary::run;
+
+#[cfg(test)]
+#[path = "factory-gitlab-delivery-tests.rs"]
+mod tests;
 
 pub(super) async fn dispatch(
     storage: &ProjectReads,
@@ -94,7 +98,7 @@ async fn receive(
     let mut tx = storage.pool.begin().await?;
     let active = sqlx::query_scalar::<_, bool>(
         r#"SELECT EXISTS (SELECT 1 FROM factory_run_bindings WHERE thread_id=t.id AND status='active')
-           FROM integration_subscriptions i JOIN mastra_threads t
+           FROM integration_subscriptions i JOIN scarlett_threads t
              ON t.id=i.thread_id AND t."resourceId"=i.resource_id
            WHERE i.id::text=$1 AND i.xmin::text=$2 FOR UPDATE OF i,t"#,
     )
@@ -103,7 +107,22 @@ async fn receive(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(active) = active else { return Ok(()) };
+    let claimed = sqlx::query(
+        "INSERT INTO public.gitlab_notification_deliveries (subscription_id, delivery_id)
+         VALUES ($1::uuid, $2) ON CONFLICT (subscription_id, delivery_id) DO NOTHING",
+    )
+    .bind(&sub.id)
+    .bind(delivery_id)
+    .execute(&mut *tx)
+    .await?;
+    if claimed.rows_affected() == 0 {
+        return Ok(());
+    }
     let mut signal = build_signal(note, delivery_id, sub);
+    if existing_delivery(&mut tx, scope, &signal).await? {
+        tx.commit().await?;
+        return Ok(());
+    }
     let reason = match (note.priority, active) {
         (Priority::Urgent, _) => "urgent",
         (Priority::High, false) => "idle-high",
@@ -163,6 +182,29 @@ async fn receive(
     Ok(())
 }
 
+async fn existing_delivery(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: &SubscriptionFields,
+    signal: &Value,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (
+            SELECT 1 FROM scarlett_notifications
+            WHERE "threadId"=$1 AND "resourceId"=$2 AND "agentId"='code-agent' AND source='gitlab'
+              AND "coalesceKey"=$3
+              AND "dedupeKey"="sourceId" || ':' || $4 || ':' || "threadId"
+              AND ("sourceId"=$5 OR metadata->>'deliveryId'=$5)
+        )"#,
+    )
+    .bind(&scope.thread_id)
+    .bind(&scope.resource_id)
+    .bind(signal["coalesceKey"].as_str())
+    .bind(scope.session_id.as_deref().unwrap_or("null"))
+    .bind(signal["sourceId"].as_str())
+    .fetch_one(&mut **tx)
+    .await
+}
+
 async fn deliver(
     tx: &mut Transaction<'_, Postgres>,
     thread: &str,
@@ -175,7 +217,7 @@ async fn deliver(
     let content = notification::content(signal, receipt, &id);
     append_message(tx, thread, resource, &id, "signal", &content).await?;
     sqlx::query(
-        r#"UPDATE mastra_notifications SET status='delivered', "deliveredSignalId"=$3,
+        r#"UPDATE scarlett_notifications SET status='delivered', "deliveredSignalId"=$3,
              "deliveredAt"=now(), "deliveredAtZ"=now(), "deliveryReason"=COALESCE($4,"deliveryReason"),
              "lastDeliveryAttemptAt"=CASE WHEN $4 IS NULL THEN now() ELSE "lastDeliveryAttemptAt" END,
              "lastDeliveryAttemptAtZ"=CASE WHEN $4 IS NULL THEN now() ELSE "lastDeliveryAttemptAtZ" END,
@@ -211,8 +253,8 @@ pub(super) async fn append_state(
     state: &scarlett_runtime::processors::signal::StateSnapshot,
 ) -> sqlx::Result<()> {
     let previous: Option<Value> = sqlx::query_scalar(
-        r#"SELECT metadata::jsonb->'mastra'->'stateSignals'->$3::text
-           FROM mastra_threads WHERE id=$1 AND "resourceId"=$2 FOR UPDATE"#,
+        r#"SELECT metadata::jsonb->'scarlett'->'stateSignals'->$3::text
+           FROM scarlett_threads WHERE id=$1 AND "resourceId"=$2 FOR UPDATE"#,
     )
     .bind(thread)
     .bind(resource)
@@ -225,7 +267,7 @@ pub(super) async fn append_state(
     if unchanged
         && let Some(id) = tracking["lastSnapshotSignalId"].as_str()
         && sqlx::query_scalar::<_, bool>(
-            r#"SELECT EXISTS(SELECT FROM mastra_messages WHERE thread_id=$1 AND "resourceId"=$2
+            r#"SELECT EXISTS(SELECT FROM scarlett_messages WHERE thread_id=$1 AND "resourceId"=$2
                AND id=$3 AND role='signal' AND type=$4)"#,
         )
         .bind(thread)
@@ -254,9 +296,9 @@ pub(super) async fn append_state(
         "lastSignalId":id,"lastSnapshotSignalId":id,"updatedAt":content["metadata"]["signal"]["createdAt"],
         "activeCopies":copies});
     sqlx::query(
-        r#"UPDATE mastra_threads SET metadata=metadata::jsonb || jsonb_build_object('mastra',
-           COALESCE(metadata::jsonb->'mastra','{}') || jsonb_build_object('stateSignals',
-              COALESCE(metadata::jsonb->'mastra'->'stateSignals','{}') || jsonb_build_object($3::text,$4::jsonb)))
+        r#"UPDATE scarlett_threads SET metadata=metadata::jsonb || jsonb_build_object('scarlett',
+           COALESCE(metadata::jsonb->'scarlett','{}') || jsonb_build_object('stateSignals',
+              COALESCE(metadata::jsonb->'scarlett'->'stateSignals','{}') || jsonb_build_object($3::text,$4::jsonb)))
            WHERE id=$1 AND "resourceId"=$2"#
     ).bind(thread).bind(resource).bind(state.id).bind(next).execute(&mut **tx).await?;
     Ok(())
@@ -272,7 +314,7 @@ async fn failed(
         thread
     );
     sqlx::query(
-        r#"UPDATE mastra_notifications SET "lastDeliveryError"=$3, "updatedAt"=now(),"updatedAtZ"=now(),
+        r#"UPDATE scarlett_notifications SET "lastDeliveryError"=$3, "updatedAt"=now(),"updatedAtZ"=now(),
        "lastDeliveryAttemptAt"=now(), "lastDeliveryAttemptAtZ"=now(),
        status=CASE WHEN "deliveryAttempts">=4 THEN 'failed' ELSE 'pending' END,
        "deliveryAttempts"="deliveryAttempts"+1, "deliverAt"=now(), "deliverAtZ"=now()
@@ -328,7 +370,7 @@ pub(super) async fn respond_rule(
     let mut tx = storage.pool.begin().await?;
     let current = sqlx::query_scalar::<_, bool>(
         r#"SELECT true FROM source_control_sessions s
-           JOIN mastra_threads t ON t.id=$4 AND t."resourceId"=$5
+           JOIN scarlett_threads t ON t.id=$4 AND t."resourceId"=$5
            JOIN factory_run_bindings b ON b.org_id=s.org_id
              AND b.factory_project_id=s.factory_project_id AND b.session_id=s.session_id
              AND b.thread_id=t.id AND b.status='active' AND b.stop_requested_at IS NULL
@@ -373,14 +415,14 @@ async fn append_answer(
     .await?;
     if let Some(usage) = usage.filter(|usage| usage["totalTokens"].is_number()) {
         let prior: Option<Value> = sqlx::query_scalar(
-            r#"SELECT metadata->'tokenUsage' FROM mastra_threads WHERE id=$1 AND "resourceId"=$2 FOR UPDATE"#,
+            r#"SELECT metadata->'tokenUsage' FROM scarlett_threads WHERE id=$1 AND "resourceId"=$2 FOR UPDATE"#,
         )
         .bind(thread)
         .bind(resource)
         .fetch_one(&mut **tx)
         .await?;
         let usage = notification::sum_usage(&prior.unwrap_or_default(), usage);
-        sqlx::query(r#"UPDATE mastra_threads SET metadata=COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('tokenUsage',$3::jsonb)
+        sqlx::query(r#"UPDATE scarlett_threads SET metadata=COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('tokenUsage',$3::jsonb)
             WHERE id=$1 AND "resourceId"=$2"#)
             .bind(thread)
             .bind(resource)
@@ -397,7 +439,7 @@ async fn owner(
 ) -> sqlx::Result<bool> {
     sqlx::query_scalar::<_, bool>(
         r#"SELECT true FROM source_control_sessions s
-           JOIN mastra_threads t ON t.id=$4 AND t."resourceId"=$5
+           JOIN scarlett_threads t ON t.id=$4 AND t."resourceId"=$5
            WHERE s.session_id=$1 AND s.org_id=$2 AND s.user_id=$3 AND s.project_repository_id=$6
              AND (s.session_id=t.id OR t.metadata->>'factorySessionId'=s.session_id)
              AND (t."resourceId" IN (s.session_id,s.user_id)
@@ -425,7 +467,7 @@ async fn append_message(
     role: &str,
     content: &Value,
 ) -> sqlx::Result<()> {
-    mastra_memory::append_turn_in(
+    scarlett_memory::append_turn_in(
         tx,
         &[NewMessage {
             id,
@@ -441,10 +483,10 @@ async fn append_message(
     .map_err(|error| sqlx::Error::Protocol(error.to_string()))
 }
 
-async fn schedule(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<()> {
+pub(super) async fn schedule(tx: &mut Transaction<'_, Postgres>) -> sqlx::Result<()> {
     sqlx::query(
-        r#"INSERT INTO mastra_schedules (id, target, cron, status, next_fire_at, created_at, updated_at, metadata)
-       VALUES ('__mastra_notification_dispatch','{"type":"workflow","inputData":{"limit":100},"workflowId":"__mastra_notification_dispatcher"}',
+        r#"INSERT INTO scarlett_schedules (id, target, cron, status, next_fire_at, created_at, updated_at, metadata)
+       VALUES ('__scarlett_notification_dispatch','{"type":"workflow","inputData":{"limit":100},"workflowId":"__scarlett_notification_dispatcher"}',
           '*/1 * * * *','active',($1::bigint/60000+1)*60000,$1,$1,'{"feature":"notifications","internal":true}')
        ON CONFLICT (id) DO UPDATE SET updated_at=EXCLUDED.updated_at"#,
     )

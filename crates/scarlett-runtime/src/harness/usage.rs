@@ -1,5 +1,42 @@
 use serde_json::{Value, json};
 
+pub fn anthropic_usage_update(usage: &Value) -> Value {
+    let mut normalized = Value::Object(Default::default());
+    let copy = |target: &mut Value, field: &str, source: &Value, key: &str| {
+        if let Some(value) = source.get(key).filter(|value| value.is_number()) {
+            target[field] = value.clone();
+        }
+    };
+    copy(&mut normalized, "promptTokens", usage, "input_tokens");
+    copy(&mut normalized, "completionTokens", usage, "output_tokens");
+    copy(&mut normalized, "totalTokens", usage, "total_tokens");
+    copy(
+        &mut normalized,
+        "cachedInputTokens",
+        usage,
+        "cache_read_input_tokens",
+    );
+    copy(
+        &mut normalized,
+        "cacheCreationInputTokens",
+        usage,
+        "cache_creation_input_tokens",
+    );
+    copy(
+        &mut normalized,
+        "reasoningTokens",
+        usage,
+        "reasoning_tokens",
+    );
+    let raw = json!({"anthropic": usage});
+    normalized["raw"] = raw.clone();
+    let mut total = normalized.clone();
+    if total.get("cacheCreationInputTokens").is_none() && total.get("promptTokens").is_some() {
+        total["cacheCreationInputTokens"] = 0.into();
+    }
+    json!({"type": "usage_update", "usage": normalized, "total": total})
+}
+
 pub fn usage_update(usage: &Value) -> Value {
     let input = usage
         .get("input_tokens")

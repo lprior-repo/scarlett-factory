@@ -7,14 +7,12 @@ use axum::extract::{Path, Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next, from_fn};
 use axum::response::Response;
-use axum::{
-    Router,
-    routing::{any, get, post, put},
-};
+use axum::Router;
 use scarlett_runtime::dispatcher::slots::RunSlots;
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::Notify;
+use url::{Host, Url};
 
 use super::*;
 #[path = "factory-agent-objective.rs"]
@@ -24,6 +22,9 @@ mod agent_reads;
 #[cfg(test)]
 #[path = "factory-channel-accounts-tests.rs"]
 mod channel_accounts_tests;
+#[cfg(test)]
+#[path = "factory-web-method-tests.rs"]
+mod web_method_tests;
 #[path = "factory-github-repos.rs"]
 mod factory_github_repos;
 #[path = "factory-telemetry-activity.rs"]
@@ -34,13 +35,63 @@ mod github_project_reads;
 mod github_subscriptions;
 #[path = "factory-verification.rs"]
 mod verification;
+#[path = "factory-agent-api-routes.rs"]
+mod agent_api_routes;
+#[path = "factory-api-root-routes.rs"]
+mod api_root_routes;
+#[path = "factory-api-discovery-routes.rs"]
+mod api_discovery_routes;
+#[path = "factory-api-background-task-routes.rs"]
+mod api_background_task_routes;
+#[path = "factory-web-telemetry-routes.rs"]
+mod factory_web_telemetry_routes;
+#[path = "factory-web-channel-account-routes.rs"]
+mod factory_web_channel_account_routes;
+#[path = "factory-api-schedule-routes.rs"]
+mod api_schedule_routes;
+#[path = "factory-web-health-routes.rs"]
+mod factory_web_health_routes;
+#[path = "factory-api-auth-routes.rs"]
+mod api_auth_routes;
+#[path = "factory-api-mcp-routes.rs"]
+mod api_mcp_routes;
+#[path = "factory-api-builder-routes.rs"]
+mod api_builder_routes;
+#[path = "factory-model-config-routes.rs"]
+mod factory_model_config_routes;
+#[path = "factory-webhook-routes.rs"]
+mod factory_webhook_routes;
+#[path = "factory-api-data-routes.rs"]
+mod api_data_routes;
+#[path = "factory-api-stored-routes.rs"]
+mod api_stored_routes;
+#[path = "factory-web-status-routes.rs"]
+mod factory_web_status_routes;
+#[path = "factory-web-project-routes.rs"]
+mod factory_web_project_routes;
+#[path = "factory-api-vector-routes.rs"]
+mod factory_vector_routes;
+#[path = "factory-api-agent-builder-routes.rs"]
+mod factory_api_agent_builder_routes;
+#[path = "factory-api-provider-routes.rs"]
+mod factory_api_provider_routes;
+#[path = "factory-api-score-routes.rs"]
+mod api_score_routes;
+#[path = "factory-api-agent-controller-routes.rs"]
+mod api_agent_controller_routes;
+#[path = "factory-api-memory-routes.rs"]
+mod api_memory_routes;
+#[path = "factory-web-source-control-routes.rs"]
+mod factory_web_source_control_routes;
+#[path = "factory-web-session-intake-routes.rs"]
+mod factory_web_session_intake_routes;
 
 async fn native_route_registry_guard(
     State(original): State<Original>,
     request: Request,
     next: Next,
 ) -> Response {
-    let routed = super::factory_mastra_api_stored_agents::hono_routed_path(request.uri().path());
+    let routed = super::factory_scarlett_api_stored_agents::hono_routed_path(request.uri().path());
     if matches!(&original, Original::Disabled)
         && !factory_route_registry::registered_request(&request, &routed)
     {
@@ -58,7 +109,7 @@ pub(super) fn head_body() -> Body {
 async fn request_gate(mut request: Request, next: Next) -> Response {
     let is_head = request.method() == Method::HEAD;
     if request.uri().path() == "/api" || request.uri().path().starts_with("/api/") {
-        return super::factory_mastra_api_gate::handle(request, next).await;
+        return super::factory_scarlett_api_gate::handle(request, next).await;
     }
     if let Some(mut response) = native_request_gate(&request) {
         if is_head {
@@ -149,13 +200,6 @@ fn unauthorized(headers: &HeaderMap) -> Response {
     )
 }
 
-fn native_route_unavailable(headers: &HeaderMap) -> Response {
-    native_json(
-        StatusCode::NOT_IMPLEMENTED,
-        json!({ "error": "native_route_unavailable" }),
-        headers,
-    )
-}
 
 async fn readiness(
     Extension(storage): Extension<ProjectReads>,
@@ -169,7 +213,7 @@ async fn readiness(
         );
     }
     let check = sqlx::query(
-        "SELECT 1 FROM factory_projects, factory_run_bindings, factory_pending_starts, mastra_threads LIMIT 0",
+        "SELECT 1 FROM factory_projects, factory_run_bindings, factory_pending_starts, scarlett_threads LIMIT 0",
     ).execute(&storage.pool);
     match tokio::time::timeout(std::time::Duration::from_secs(2), check).await {
         Ok(Ok(_)) => (StatusCode::OK, axum::Json(json!({"status":"ready"}))),
@@ -609,7 +653,7 @@ async fn work_item_starters_or_original(
 
 async fn session_rows_or_original(
     Extension(storage): Extension<ProjectReads>,
-    Extension(registry): Extension<Arc<factory_mastra_api_agent_controller::Registry>>,
+    Extension(registry): Extension<Arc<factory_scarlett_api_agent_controller::Registry>>,
     Extension(live_runs): Extension<
         Arc<scarlett_runtime::live_sessions::live_runs::LiveRunRegistry>,
     >,
@@ -774,7 +818,14 @@ async fn run_queue_or_original(
             format!("Board item {board_id} has no work item {work_item_id}."),
             request.headers(),
         ),
-        Ok(factory_run_queue::Read::NeedsMigration) => native_route_unavailable(request.headers()),
+        Ok(factory_run_queue::Read::NeedsMigration) => native_json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "error": "run_queue_migration_required",
+                "message": "The run queue needs a database migration before it can be read. Apply the current Factory database migrations and retry."
+            }),
+            request.headers(),
+        ),
         Err(error) => {
             eprintln!("Native run queue storage error: {error}");
             internal_error_message(error.to_string(), request.headers())
@@ -883,22 +934,12 @@ async fn features_or_original(
     factory_features::get(request.headers(), mcp_enabled)
 }
 
-async fn integration_status_or_original(request: Request) -> Response {
-    if request.method() != Method::GET {
-        return factory_request_gate::not_found(&request);
-    }
-    // Platform credentials alone do not register a channel-account integration.
-    let channels_unregistered = request.uri().path() == "/web/channel-accounts";
-    let platform_unconfigured = || {
-        !factory_platform_connect::is_set("MASTRA_PLATFORM_ACCESS_TOKEN")
-            && !factory_platform_connect::is_set("MASTRA_PLATFORM_SECRET_KEY")
-    };
-    if (channels_unregistered || platform_unconfigured())
-        && let Some(body) = factory_disabled_integrations::body(request.uri().path())
-    {
-        return native_raw_json(StatusCode::OK, body, request.headers());
-    }
-    native_route_unavailable(request.headers())
+
+#[cfg(target_os = "linux")]
+pub(crate) async fn ensure_github_project_schema(
+    pool: &PgPool,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    github_project_reads::git::ensure_schema(pool).await
 }
 
 pub fn router(
@@ -914,7 +955,7 @@ pub fn router(
         stage_wake,
         original,
         runtime,
-        factory_mastra_api_providers::ProviderRegistryConfig::from_launch_environment(),
+        factory_scarlett_api_providers::ProviderRegistryConfig::from_launch_environment(),
     )
 }
 
@@ -924,1202 +965,55 @@ pub(super) fn router_with_provider_registry(
     stage_wake: Arc<Notify>,
     original: Original,
     runtime: super::DispatchRuntime,
-    provider_registry: factory_mastra_api_providers::ProviderRegistryConfig,
+    provider_registry: factory_scarlett_api_providers::ProviderRegistryConfig,
 ) -> Router {
+    let skills_enabled = matches!(
+        crate::launch_environment::var("SCARLETT_SKILLS_SH_ENABLED").as_deref(),
+        Some("true" | "1")
+    );
+    let skills_base = skills_enabled
+        .then(|| configured_loopback_upstream("SCARLETT_SKILLS_SH_API_BASE"))
+        .flatten();
+    let github_api = configured_loopback_upstream("SCARLETT_SKILLS_SH_GITHUB_API_BASE");
+    let github_raw = configured_loopback_upstream("SCARLETT_SKILLS_SH_GITHUB_RAW_BASE");
     let boards = factory_board_routes::router(original.clone());
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
-    let routes = Router::new();
-    #[cfg(target_os = "linux")]
-    let routes = routes
-        .route(
-            "/web/github/projects/{id}/commit",
-            integration_readiness.guard("github", post(github_project_reads::git::handle)),
-        )
-        .route(
-            "/web/github/projects/{id}/push",
-            integration_readiness.guard("github", post(github_project_reads::git::handle)),
-        )
-        .route(
-            "/web/github/projects/{id}/pr",
-            integration_readiness.guard("github", post(github_project_reads::git::handle)),
-        );
-    routes
+    let routes = Router::new()
         .merge(verification::routes())
-        .route("/api", any(factory_api_root::handle))
-        .route(
-            "/api/.well-known/{agent_id}/agent-card.json",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route("/api/a2a/{agent_id}", any(factory_mastra_api_a2a::handle))
-        .route("/api/agents", any(factory_mastra_api_agents::list_agents))
-        .route(
-            "/api/agents/{agent_id}/model",
-            post(factory_mastra_api_stored_agents::models::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/model/reset",
-            post(factory_mastra_api_stored_agents::models::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/models/reorder",
-            post(factory_mastra_api_stored_agents::models::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/models/{model_config_id}",
-            post(factory_mastra_api_stored_agents::models::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/clone",
-            post(factory_mastra_api_stored_agents::clone_agent),
-        )
-        .route(
-            "/api/agents/{agent_id}/threads/{thread_id}/objective",
-            any(factory_route_registry::fallback)
-                .get(agent_reads::objective)
-                .put(agent_objective::handle)
-                .patch(agent_objective::handle)
-                .delete(agent_objective::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/suspended-runs",
-            get(agent_reads::suspended_runs),
-        )
-        .route("/browser/{agent_id}/stream", get(browser::stream))
-        .route(
-            "/api/agents/{agent_id}/browser/session",
-            get(browser::session),
-        )
-        .route("/api/agents/{agent_id}/browser/close", post(browser::close))
-        .route(
-            "/api/agents/{agent_id}/browser/stream-ticket",
-            post(browser::ticket),
-        )
-        .route(
-            "/api/agents/providers",
-            any(factory_mastra_api_agents::list_agent_providers),
-        )
-        .route(
-            "/api/agents/{agent_id}/instructions/enhance",
-            any(factory_mastra_api_agents::enhance_instructions),
-        )
-        .route(
-            "/api/agents/{agent_id}",
-            any(factory_mastra_api_agents::get_agent),
-        )
-        .route(
-            "/api/agents/{agent_id}/plans/file",
-            any(factory_mastra_api_agents::get_agent_plan),
-        )
-        .route(
-            "/api/agents/{agent_id}/speakers",
-            any(factory_mastra_api_agent_voice::get_speakers),
-        )
-        .route(
-            "/api/agents/{agent_id}/skills/{skill_name}",
-            any(factory_mastra_api_agents::get_agent_skill),
-        )
-        .route(
-            "/api/agents/{agent_id}/tools/{tool_id}",
-            any(factory_mastra_api_agents::get_agent_tool),
-        )
-        .route(
-            "/api/agents/{agent_id}/tools/{tool_id}/execute",
-            any(factory_mastra_api_agents::execute_agent_tool),
-        )
-        .route(
-            "/api/agents/{agent_id}/voice/listener",
-            any(factory_mastra_api_agent_voice::get_listener),
-        )
-        .route(
-            "/api/agents/{agent_id}/voice/speakers",
-            any(factory_mastra_api_agent_voice::get_speakers),
-        )
-        .route(
-            "/api/agents/{agent_id}/voice/speak",
-            any(factory_mastra_api_agent_voice::speak),
-        )
-        .route(
-            "/api/agents/{agent_id}/speak",
-            any(factory_mastra_api_agent_voice::speak),
-        )
-        .route(
-            "/api/agents/{agent_id}/voice/listen",
-            any(factory_mastra_api_agent_voice::listen),
-        )
-        .route(
-            "/api/agents/{agent_id}/listen",
-            any(factory_mastra_api_agent_voice::listen),
-        )
-        .route(
-            "/api/agents/{agent_id}/generate",
-            any(factory_mastra_api_agent_generate::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/generate-legacy",
-            post(factory_mastra_api_agent_generate::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/stream-legacy",
-            post(factory_mastra_api_agent_generate::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/send-message",
-            post(factory_mastra_api_agent_generate::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/signals",
-            post(factory_mastra_api_agent_generate::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/queue-message",
-            post(factory_mastra_api_agent_generate::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/queue-signal",
-            post(factory_mastra_api_agent_generate::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/threads/signals/cancel",
-            post(factory_mastra_api_agent_generate::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/threads/abort",
-            post(factory_agent_abort::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/observe",
-            post(factory_agent_lifecycle_routes::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/recover",
-            post(factory_agent_lifecycle_routes::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/runs/{run_id}/abort",
-            post(factory_agent_abort::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/threads/subscribe",
-            any(factory_mastra_api_agent_subscribe::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/stream",
-            any(factory_mastra_api_agent_generate::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/stream-until-idle",
-            any(factory_mastra_api_agent_generate::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/generate/vnext",
-            any(factory_mastra_api_agent_generate::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/stream/vnext",
-            any(factory_mastra_api_agent_generate::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/streamVNext",
-            any(factory_mastra_api_agent_generate::gone_stream_vnext),
-        )
-        .route(
-            "/api/agents/{agent_id}/stream/ui",
-            any(factory_mastra_api_agent_generate::refused_stream_ui),
-        )
-        .route(
-            "/api/agents/{agent_id}/stream/vnext/ui",
-            any(factory_mastra_api_agent_generate::refused_stream_ui),
-        )
-        .route(
-            "/api/agents/{agent_id}/resume-stream",
-            any(factory_mastra_api_tool_approval::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/resume-stream-until-idle",
-            any(factory_mastra_api_tool_approval::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/approve-tool-call",
-            any(factory_mastra_api_tool_approval::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/decline-tool-call",
-            any(factory_mastra_api_tool_approval::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/approve-tool-call-generate",
-            any(factory_mastra_api_tool_approval::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/decline-tool-call-generate",
-            any(factory_mastra_api_tool_approval::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/network",
-            any(factory_mastra_api_agent_generate::network::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/approve-network-tool-call",
-            any(factory_mastra_api_tool_approval::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/decline-network-tool-call",
-            any(factory_mastra_api_tool_approval::handle),
-        )
-        .route(
-            "/api/agents/{agent_id}/send-tool-approval",
-            any(factory_mastra_api_tool_approval::handle),
-        )
-        .route(
-            "/api/auth/capabilities",
-            any(factory_mastra_api_auth::capabilities),
-        )
-        .route("/api/auth/me", any(factory_mastra_api_auth::current_user))
-        .route(
-            "/auth/me",
-            any(factory_mastra_api_auth::deployer_current_user),
-        )
-        .route(
-            "/auth/github/connect",
-            any(factory_mastra_api_auth::github_connect),
-        )
-        .route(
-            "/auth/github/callback",
-            any(factory_mastra_api_auth::github_callback),
-        )
-        .route(
-            "/api/background-tasks/stream",
-            any(factory_mastra_api_background_tasks::handle),
-        )
-        .route(
-            "/api/channels/platforms",
-            any(factory_mastra_api_auth::platforms),
-        )
-        .route(
-            "/api/channels/{platform}/installations",
-            any(factory_mastra_api_auth::installations),
-        )
-        .route("/api/mcp", any(super::builtin_mcp::handle))
-        .route(
-            "/.well-known/oauth-protected-resource",
-            get(super::builtin_mcp::handle),
-        )
-        .route(
-            "/.well-known/oauth-protected-resource/api/mcp",
-            get(super::builtin_mcp::handle),
-        )
-        .route("/api/mcp/builtin", get(factory_mastra_api_mcp::handle))
-        .route("/api/mcp/v0/servers", any(factory_mastra_api_mcp::handle))
-        .route(
-            "/api/mcp/v0/servers/{id}",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/mcp/{server_id}/tools",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/mcp/{server_id}/mcp",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/mcp/{server_id}/resources",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/mcp/{server_id}/events",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/mcp/{server_id}/tasks",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/mcp/{server_id}/sse",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/mcp/{server_id}/tools/{tool_id}",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/mcp/{server_id}/tools/{tool_id}/execute",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/mcp/{server_id}/messages",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/mcp/{server_id}/resources/read",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/mcp/{server_id}/events/{event_name}/poll",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/mcp/{server_id}/events/{event_name}/emit",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/mcp/{server_id}/events/{event_name}/stream",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/mcp/{server_id}/tasks/find",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/mcp/{server_id}/tasks/{task_key}/cancel",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/mcp/{server_id}/tasks/{task_key}/input",
-            any(factory_mastra_api_mcp::handle),
-        )
-        .route(
-            "/api/system/api-schema",
-            any(factory_mastra_api_schedules::handle),
-        )
-        .route(
-            "/api/system/packages",
-            any(factory_mastra_api_schedules::handle),
-        )
-        .route("/api/tools", any(factory_mastra_api_agents::list_tools))
-        .route(
-            "/api/tools/{tool_id}/execute",
-            any(factory_mastra_api_agents::execute_tool),
-        )
-        .route(
-            "/api/tools/{tool_id}",
-            any(factory_mastra_api_agents::get_tool),
-        )
-        .route(
-            "/__restart-active-workflow-runs",
-            post(factory_mastra_api_workflows::handle),
-        )
-        .route("/api/workflows", any(factory_mastra_api_workflows::handle))
-        .route(
-            "/api/workflows/{*path}",
-            any(factory_mastra_api_workflows::handle),
-        )
-        .route(
-            "/api/workspaces",
-            any(factory_mastra_api_workspaces::handle),
-        )
-        .route(
-            "/api/workspaces/{workspace_id}",
-            any(factory_mastra_api_workspaces::handle),
-        )
-        .route(
-            "/api/workspaces/{workspace_id}/{*rest}",
-            any(factory_mastra_api_workspaces::handle),
-        )
-        .route(
-            "/api/auth/{*path}",
-            any(factory_mastra_api_auth::unconfigured_auth),
-        )
-        .route(
-            "/api/channels/{platform}/connect",
-            any(factory_mastra_api_auth::channel_action),
-        )
-        .route(
-            "/api/channels/{platform}/{agent_id}/reconcile",
-            any(factory_mastra_api_auth::channel_action),
-        )
-        .route(
-            "/api/channels/{platform}/{agent_id}/disconnect",
-            any(factory_mastra_api_auth::channel_action),
-        )
-        .route("/api/v1/{*path}", any(factory_mastra_api_auth::v1_routes))
-        .route(
-            "/api/background-tasks",
-            any(factory_mastra_api_schedules::handle),
-        )
-        .route(
-            "/api/background-tasks/{*background_task_path}",
-            any(factory_mastra_api_schedules::handle),
-        )
-        .route("/api/schedules", any(factory_mastra_api_schedules::handle))
-        .route(
-            "/api/schedules/{*schedule_path}",
-            any(factory_mastra_api_schedules::handle),
-        )
-        .route("/health", any(health_or_original))
-        .route("/ready", get(readiness))
-        .route("/web/config/features", any(features_or_original))
-        .route(
-            "/web/telemetry/activity",
-            any(factory_telemetry_activity::handle),
-        )
-        .route(
-            "/web/config/custom-providers",
-            any(factory_catalog_routes::custom_providers).post(factory_custom_providers::save),
-        )
-        .route(
-            "/web/config/custom-providers/{id}",
-            any(factory_route_registry::fallback)
-                .delete(factory_custom_providers::remove)
-                .post(factory_custom_providers::check),
-        )
-        .route(
-            "/web/config/providers/{provider}/oauth/start",
-            any(factory_route_registry::fallback).post(factory_oauth_routes::start),
-        )
-        .route(
-            "/web/config/providers/{provider}/oauth/session/{session_id}",
-            any(factory_route_registry::fallback).delete(factory_oauth_routes::cancel_session),
-        )
-        .route(
-            "/web/config/providers/{provider}/oauth/complete",
-            any(factory_route_registry::fallback).post(factory_oauth_routes::complete),
-        )
-        .route(
-            "/web/config/providers/{provider}/oauth/poll",
-            any(factory_route_registry::fallback).post(factory_oauth_routes::poll),
-        )
-        .route(
-            "/web/config/providers/{provider}/oauth",
-            any(factory_route_registry::fallback).delete(factory_oauth_routes::delete_oauth),
-        )
-        .route(
-            "/web/config/default-model",
-            any(factory_model_preferences::handle),
-        )
-        .route("/web/config/om", get(factory_om_observe_attachments::get))
-        .route(
-            "/web/config/om/observe-attachments",
-            put(factory_om_observe_attachments::put_observe_attachments),
-        )
-        .route(
-            "/web/config/om/thresholds",
-            put(factory_om_observe_attachments::put_thresholds),
-        )
-        .route(
-            "/web/config/om/{role}/model",
-            put(factory_om_observe_attachments::put_model),
-        )
-        .route("/web/config/models", any(factory_models_route::models))
-        .route(
-            "/web/config/model-packs",
-            any(factory_model_preferences::handle),
-        )
-        .route(
-            "/web/config/providers",
-            any(factory_provider_listing::providers),
-        )
-        .route(
-            "/web/config/providers/mastra/connect",
-            any(factory_web_mastra_gateway::connect),
-        )
-        .route(
-            "/web/config/providers/mastra/credits",
-            any(factory_web_mastra_gateway::credits),
-        )
-        .route(
-            "/web/config/providers/{provider}/key",
-            any(factory_web_provider_key::handle),
-        )
-        .route(
-            "/web/github/webhook",
-            any(factory_route_registry::fallback).post(factory_webhooks::github),
-        )
-        .route(
-            "/web/gitlab/webhook",
-            any(factory_route_registry::fallback).post(factory_webhooks::gitlab),
-        )
-        .route(
-            "/web/gitlab/status",
-            integration_readiness.guard("gitlab", any(gitlab::handle)),
-        )
-        .route(
-            "/web/gitlab/projects",
-            integration_readiness.guard("gitlab", any(gitlab::handle_projects)),
-        )
-        .route(
-            "/web/integrations/platform/connect-tools",
-            any(factory_platform_connect::handle),
-        )
-        .route(
-            "/web/integrations/platform/connect-tools/tools",
-            any(factory_platform_connect::handle),
-        )
-        .route(
-            "/web/gitlab/projects/registration",
-            integration_readiness.guard("gitlab", any(gitlab::handle_registration)),
-        )
-        .route(
-            "/web/gitlab/subscriptions",
-            integration_readiness.guard("gitlab", any(gitlab::handle_subscriptions)),
-        )
-        .route(
-            "/web/gitlab/issues/{issue_id}",
-            integration_readiness.guard("gitlab", any(gitlab::handle_issue)),
-        )
-        .route(
-            "/web/gitlab/projects/{id}/prs/{number}",
-            integration_readiness.guard("gitlab", any(gitlab::handle_merge_request)),
-        )
-        .route(
-            "/api/observability/{*path}",
-            any(factory_mastra_api_observability::handle),
-        )
-        .route("/api/knowledge", any(factory_mastra_api_knowledge::handle))
-        .route(
-            "/api/knowledge/{*path}",
-            any(factory_mastra_api_knowledge::handle),
-        )
-        .route("/api/logs", any(factory_mastra_api_logs::handle))
-        .route("/api/logs/transports", any(factory_mastra_api_logs::handle))
-        .route("/api/logs/{run_id}", any(factory_mastra_api_logs::handle))
-        .route("/api/datasets", any(factory_mastra_api_datasets::handle))
-        .route(
-            "/api/datasets/{dataset_id}",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/datasets/{dataset_id}/items",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/datasets/{dataset_id}/items/{item_id}",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/datasets/{dataset_id}/items/batch",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/datasets/{dataset_id}/versions",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/datasets/{dataset_id}/items/{item_id}/history",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/datasets/{dataset_id}/items/{item_id}/versions/{version}",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/datasets/{dataset_id}/experiments",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/datasets/{dataset_id}/experiments/{experiment_id}",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/datasets/{dataset_id}/experiments/{experiment_id}/results",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/datasets/{dataset_id}/items/{item_id}/purge",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/datasets/{dataset_id}/experiments/{experiment_id}/finalize",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/datasets/{dataset_id}/experiments/{experiment_id}/results/{result_id}",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/datasets/{dataset_id}/experiments/{experiment_id}/items/{item_id}/run",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/datasets/{dataset_id}/generate-items",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/datasets/{dataset_id}/compare",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/datasets/cluster-failures",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route("/api/experiments", any(factory_mastra_api_datasets::handle))
-        .route(
-            "/api/experiments/review-summary",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/experiments/{experiment_id}",
-            any(factory_mastra_api_datasets::handle),
-        )
-        .route(
-            "/api/stored/agents",
-            any(factory_mastra_api_stored_agents::handle),
-        )
-        .route(
-            "/api/stored/agents/{*path}",
-            any(factory_mastra_api_stored_agents::handle),
-        )
-        .route(
-            "/api/stored/mcp-clients",
-            any(factory_mastra_api_stored_extra::handle),
-        )
-        .route(
-            "/api/stored/mcp-clients/{*path}",
-            any(factory_mastra_api_stored_extra::handle),
-        )
-        .route(
-            "/api/stored/prompt-blocks",
-            any(factory_mastra_api_stored_resources::handle),
-        )
-        .route(
-            "/api/stored/prompt-blocks/{*path}",
-            any(factory_mastra_api_stored_resources::handle),
-        )
-        .route(
-            "/api/stored/scorers",
-            any(factory_mastra_api_stored_resources::handle),
-        )
-        .route(
-            "/api/stored/scorers/{*path}",
-            any(factory_mastra_api_stored_resources::handle),
-        )
-        .route(
-            "/api/stored/skills",
-            any(factory_mastra_api_stored_extra::handle),
-        )
-        .route(
-            "/api/stored/skills/{*path}",
-            any(factory_mastra_api_stored_extra::handle),
-        )
-        .route(
-            "/api/stored/workflows",
-            any(factory_mastra_api_stored_extra::handle),
-        )
-        .route(
-            "/api/stored/workflows/{*path}",
-            any(factory_mastra_api_stored_extra::handle),
-        )
-        .route(
-            "/api/stored/workspaces",
-            any(factory_mastra_api_stored_extra::handle),
-        )
-        .route(
-            "/api/stored/workspaces/{*path}",
-            any(factory_mastra_api_stored_extra::handle),
-        )
-        .route("/web/fs/list", any(factory_workspace_fs::handle))
-        .route("/web/artifacts/list", any(factory_workspace_fs::handle))
-        .route(
-            "/web/workspace/rendered/list",
-            any(factory_workspace_fs::handle),
-        )
-        .route("/web/workspace/changes", any(factory_workspace_fs::handle))
-        .route(
-            "/web/workspace/changes/patches",
-            any(factory_workspace_fs::handle),
-        )
-        .route("/web/workspace/tree", any(factory_workspace_fs::handle))
-        .route("/web/workspace/files", any(factory_workspace_fs::handle))
-        .route("/web/workspace/file", any(factory_workspace_fs::handle))
-        .route("/web/codebase/resolve", any(factory_workspace_fs::handle))
-        .route("/web/config/versions", any(factory_status_voice::handle))
-        .route(
-            "/web/config/session-model",
-            any(factory_model_preferences::handle),
-        )
-        .route("/web/linear/status", any(integration_status_or_original))
-        .route(
-            "/web/github/status",
-            integration_readiness.guard("github", any(factory_status_voice::handle)),
-        )
-        .route(
-            "/web/github/repos",
-            integration_readiness.guard(
-                "github",
-                any(factory_route_registry::fallback).get(factory_github_repos::handle),
-            ),
-        )
-        .route(
-            "/web/github/pat",
-            integration_readiness.guard("github", any(factory_github_pat::handle)),
-        )
-        .route(
-            "/web/github/subscriptions",
-            integration_readiness.guard("github", get(github_subscriptions::handle)),
-        )
-        .route(
-            "/web/github/projects/{id}/issues/{number}",
-            integration_readiness.guard("github", get(github_project_reads::handle)),
-        )
-        .route(
-            "/web/github/projects/{id}/prs/{number}",
-            integration_readiness.guard("github", get(github_project_reads::handle)),
-        )
-        .route(
-            "/web/github/projects/{id}/sessions",
-            integration_readiness.guard(
-                "github",
-                get(factory_source_control_sessions::source_control_sessions)
-                    .post(factory_source_control_sessions::create_source_control_session),
-            ),
-        )
-        .route("/web/status", any(factory_status_voice::handle))
-        .route("/web/voice/settings", any(factory_status_voice::handle))
+        .merge(api_root_routes::router())
+        .merge(api_discovery_routes::router())
+        .merge(agent_api_routes::router())
+        .merge(api_auth_routes::router())
+        .merge(api_background_task_routes::stream_router())
+        .merge(api_auth_routes::channel_routes())
+        .merge(api_auth_routes::fallback_routes())
+        .merge(api_mcp_routes::router())
+        .merge(api_schedule_routes::system_router())
+        .merge(api_builder_routes::router())
+        .merge(api_schedule_routes::router())
+        .merge(factory_web_health_routes::router())
+        .merge(factory_web_telemetry_routes::router())
+        .merge(factory_model_config_routes::router())
+        .merge(factory_webhook_routes::router(Arc::clone(&integration_readiness)))
+        .merge(api_data_routes::router())
+        .merge(api_stored_routes::router())
+        .merge(factory_web_status_routes::router(Arc::clone(&integration_readiness)))
         .merge(factory_web_voice::routes())
-        .route("/web/channel-accounts", any(integration_status_or_original))
-        .route("/web/intake/bindings", any(factory_intake_catalog::handle))
-        .route("/web/intake/config", any(factory_intake_catalog::handle))
-        .route(
-            "/web/intake/label-routes",
-            any(factory_intake_catalog::handle),
-        )
-        .route("/web/intake/sources", any(factory_intake_catalog::handle))
-        .route("/web/intake/items", any(factory_intake_catalog::handle))
-        .route(
-            "/web/agent-controller/{controllerId}/skills/prepare",
-            any(factory_agent_skills::prepare),
-        )
-        .route(
-            "/web/agent-controller/{controllerId}/skills/invoke",
-            any(factory_agent_skills::invoke),
-        )
-        .route("/web/factory/skills", any(factory_skill_catalog::handle))
-        .route(
-            "/web/factory/projects",
-            any(projects_or_original).post(factory_project_create::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}",
-            any(project_or_original).delete(factory_project_delete::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/source-control-catalog",
-            any(factory_route_registry::fallback).get(source_control_catalog),
-        )
-        .route(
-            "/web/factory/projects/{id}/source-control-connections",
-            any(factory_route_registry::fallback)
-                .get(source_control_connections_or_original)
-                .post(source_control_connection_create),
-        )
-        .route(
-            "/web/factory/projects/{id}/feed-events",
-            any(factory_feed_events::handle),
-        )
-        .route("/web/factory/projects/{id}/audit", any(audit_route))
-        .route(
-            "/web/factory/projects/{id}/skills",
-            any(factory_skill_write_routes::collection),
-        )
-        .route(
-            "/web/factory/projects/{id}/skills/{name}",
-            any(factory_skill_write_routes::named),
-        )
-        .route(
-            "/web/factory/projects/{id}/sandbox-envs",
-            any(factory_sandbox_env_routes::collection),
-        )
-        .route(
-            "/web/factory/projects/{id}/sandbox-envs/{name}",
-            any(factory_sandbox_env_routes::named),
-        )
-        .merge(boards)
-        .merge(factory_project_source_control_routes::router())
-        .route(
-            "/web/factory/projects/{id}/work-items",
-            any(work_items_or_original).post(factory_work_item_create_route::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/work-items/activity",
-            any(work_items_or_original),
-        )
-        .route(
-            "/web/factory/projects/{id}/work-items/filter-options",
-            any(work_items_or_original),
-        )
-        .route(
-            "/web/factory/projects/{id}/work-items/starters",
-            any(work_item_starters_or_original),
-        )
-        .route(
-            "/web/factory/projects/{id}/work-items/{work_item_id}/session-repository",
-            any(factory_session_repository::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/work-items/{work_item_id}/working-pull-request",
-            any(factory_work_item_working_pr::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/work-items/{work_item_id}/automation-runs",
-            any(factory_automation_runs::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/work-items/{work_item_id}/transition",
-            any(factory_route_registry::fallback).post(factory_work_item_transition::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/runs/start",
-            any(factory_route_registry::fallback).post(factory_manual_run_preflight::handle),
-        )
-        .route(
-            "/web/factory/work-items/{id}",
-            any(factory_work_item_patch_route::handle).delete(factory_work_item_delete::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/session-rows",
-            any(session_rows_or_original),
-        )
-        .route(
-            "/web/factory/projects/{id}/session-activity",
-            any(session_rows_or_original),
-        )
-        .route("/web/factory/projects/{id}/decisions", any(decisions_route))
-        .route(
-            "/web/factory/projects/{id}/decisions/{decision_id}/approve",
-            any(factory_decision_actions::handle)
-                .layer(Extension(factory_decision_actions::Action::Approve)),
-        )
-        .route(
-            "/web/factory/projects/{id}/decisions/{decision_id}/dismiss",
-            any(factory_decision_actions::handle)
-                .layer(Extension(factory_decision_actions::Action::Dismiss)),
-        )
-        .route(
-            "/web/factory/projects/{id}/decisions/{decision_id}/retry",
-            any(factory_decision_actions::handle)
-                .layer(Extension(factory_decision_actions::Action::Retry)),
-        )
-        .route(
-            "/web/factory/projects/{id}/attention",
-            any(factory_attention_list::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/attention/read-all",
-            any(factory_attention_bulk::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/attention/{kind}/{source_id}/{occurrence}/{action}",
-            any(factory_attention_receipts::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/run-queue",
-            any(run_queue_or_original),
-        )
-        .route("/api/scores", any(factory_mastra_api_scores::handle))
-        .route(
-            "/api/scores/scorers",
-            any(factory_mastra_api_scores::handle),
-        )
-        .route(
-            "/api/scores/scorers/{scorer_id}",
-            any(factory_mastra_api_scores::handle),
-        )
-        .route(
-            "/api/scores/run/{run_id}",
-            any(factory_mastra_api_scores::handle),
-        )
-        .route(
-            "/api/scores/scorer/{scorer_id}",
-            any(factory_mastra_api_scores::handle),
-        )
-        .route(
-            "/api/scores/entity/{entity_type}/{entity_id}",
-            any(factory_mastra_api_scores::handle),
-        )
-        .route(
-            "/api/agent-controller",
-            any(factory_mastra_api_agent_controller::handle),
-        )
-        .route(
-            "/api/memory/threads",
-            any(factory_mastra_api_memory::handle),
-        )
-        .route(
-            "/api/memory/threads/{thread_id}",
-            any(factory_mastra_api_memory::handle),
-        )
-        .route(
-            "/api/memory/{*path}",
-            any(factory_mastra_api_memory::handle),
-        )
-        .route(
-            "/api/agent-controller/{*path}",
-            any(factory_mastra_api_agent_controller::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/sessions",
-            any(factory_session_reads_project::handle),
-        )
-        .route(
-            "/web/user-sessions/{session_id}",
-            any(user_session_or_original),
-        )
-        .route(
-            "/web/user-sessions/{session_id}/title",
-            any(factory_session_title::handle),
-        )
-        .route(
-            "/web/user-sessions/{session_id}/parked-approval",
-            any(factory_parked_approval::handle),
-        )
-        .route(
-            "/web/user-sessions/{session_id}/owner",
-            any(factory_session_mutations::owner),
-        )
-        .route(
-            "/web/user-sessions/{session_id}/sandbox/recreate",
-            any(factory_session_mutations::sandbox_recreate),
-        )
-        .route(
-            "/web/user-sessions/{session_id}/sandbox/start",
-            any(factory_session_mutations::sandbox_start),
-        )
-        .route(
-            "/web/user-sessions/{session_id}/visibility",
-            any(factory_session_mutations::visibility),
-        )
-        .route(
-            "/web/factory/projects/{id}/intake-routes",
-            any(intake_rules_or_original),
-        )
-        .route(
-            "/web/factory/projects/{id}/intake-routes/reorder",
-            any(factory_intake_route_reorder::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/intake-routes/reroute",
-            any(factory_intake_order_routes::reroute),
-        )
-        .route(
-            "/web/factory/projects/{id}/intake-routes/{route_id}",
-            any(factory_intake_route_edit::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/intake-order",
-            any(factory_intake_order_routes::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/intake/dry-run",
-            any(factory_intake_dry_run::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/intake/test",
-            any(factory_intake_test::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/intake/not-routed",
-            any(factory_intake_history_routes::read),
-        )
-        .route(
-            "/web/factory/projects/{id}/intake/not-routed/{decision_id}/route-again",
-            any(factory_intake_route_again::handle),
-        )
-        .route(
-            "/web/factory/projects/{id}/intake/skipped",
-            any(factory_intake_history_routes::read),
-        )
-        .route(
-            "/web/factory/projects/{id}/environment",
-            any(environment_or_original),
-        )
-        .route(
-            "/web/factory/projects/{id}/environment/build",
-            any(factory_route_registry::fallback).post(local_build_unavailable_or_original),
-        )
-        .route(
-            "/web/factory/projects/{id}/environment/builds",
-            any(factory_route_registry::fallback).get(local_build_unavailable_or_original),
-        )
-        .route(
-            "/web/factory/projects/{id}/environment/builds/{build_id}",
-            any(factory_route_registry::fallback).get(local_build_unavailable_or_original),
-        )
-        .route(
-            "/web/factory/projects/{id}/health/thresholds",
-            any(thresholds_or_original),
-        )
-        .route("/web/factory/projects/{id}/metrics", any(metrics_route))
-        .route("/api/vectors", get(factory_mastra_api_vector::vectors))
-        .route(
-            "/api/vector/{vector_name}/create-index",
-            post(factory_mastra_api_vector::vector_post),
-        )
-        .route(
-            "/api/vector/{vector_name}/upsert",
-            post(factory_mastra_api_vector::vector_post),
-        )
-        .route(
-            "/api/vector/{vector_name}/query",
-            post(factory_mastra_api_vector::vector_post),
-        )
-        .route(
-            "/api/vector/{vector_name}/indexes",
-            get(factory_mastra_api_vector::indexes),
-        )
-        .route(
-            "/api/vector/{vector_name}/indexes/{index_name}",
-            get(factory_mastra_api_vector::describe)
-                .delete(factory_mastra_api_vector::delete_index),
-        )
-        .route(
-            "/api/agent-builder",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/agent-builder/{action_id}",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/agent-builder/{action_id}/runs",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/agent-builder/{action_id}/runs/{run_id}",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/agent-builder/{action_id}/create-run",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/agent-builder/{action_id}/stream",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/agent-builder/{action_id}/stream-legacy",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/agent-builder/{action_id}/start-async",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/agent-builder/{action_id}/start",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/agent-builder/{action_id}/observe",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/agent-builder/{action_id}/observe-stream-legacy",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/agent-builder/{action_id}/resume-async",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/agent-builder/{action_id}/resume-no-wait",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/agent-builder/{action_id}/resume",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/agent-builder/{action_id}/resume-stream",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/agent-builder/{action_id}/runs/{run_id}/cancel",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/editor/builder/settings",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/editor/workflow-builder/settings",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/editor/workflow-builder/stream",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/editor/builder/models/available",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/editor/builder/infrastructure",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/editor/builder/registries",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/editor/builder/registries/{registry_id}/search",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/editor/builder/registries/{registry_id}/popular",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/editor/builder/registries/{registry_id}/preview",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route(
-            "/api/editor/builder/registries/{registry_id}/install",
-            any(factory_mastra_api_builder::handle),
-        )
-        .route("/api/embedders", any(factory_mastra_api_providers::handle))
-        .route("/api/processors", any(factory_mastra_api_providers::handle))
-        .route(
-            "/api/processors/{processor_id}/execute",
-            any(factory_mastra_api_providers::handle),
-        )
-        .route(
-            "/api/processors/{processor_id}",
-            any(factory_mastra_api_providers::handle),
-        )
-        .route(
-            "/api/processor-providers",
-            any(factory_mastra_api_providers::handle),
-        )
-        .route(
-            "/api/processor-providers/{*rest}",
-            any(factory_mastra_api_providers::handle),
-        )
-        .route(
-            "/api/tool-providers",
-            any(factory_mastra_api_providers::handle),
-        )
-        .route(
-            "/api/tool-providers/{*rest}",
-            any(factory_mastra_api_providers::handle),
-        )
-        .route(
-            "/web/source-control/projects/{id}/settings",
-            any(factory_route_registry::fallback)
-                .get(source_control_settings_or_original)
-                .post(source_control_settings_write_or_original),
-        )
-        .route(
-            "/web/source-control/projects/{id}/sessions",
-            any(factory_route_registry::fallback)
-                .get(factory_source_control_sessions::source_control_sessions)
-                .post(factory_source_control_sessions::create_source_control_session),
-        )
+        .merge(factory_web_channel_account_routes::router())
+        .merge(factory_web_jira_routes::router())
+        .merge(factory_web_project_routes::router(boards))
+        .merge(api_score_routes::router())
+        .merge(api_agent_controller_routes::router())
+        .merge(api_memory_routes::router())
+        .merge(factory_web_session_intake_routes::router())
+        .merge(factory_vector_routes::router())
+        .merge(factory_api_agent_builder_routes::router())
+        .merge(factory_api_provider_routes::router(provider_registry))
+        .merge(factory_web_source_control_routes::router())
         .layer(Extension(Arc::new(
-            factory_model_preferences::Readiness::default(),
-        )))
-        .layer(Extension(Arc::new(
-            factory_mastra_api_stored_agents::Readiness::default(),
-        )))
-        .layer(Extension(Arc::new(
-            factory_mastra_api_stored_agents::models::Selections::default(),
-        )))
-        .layer(Extension(Arc::new(
-            factory_mastra_api_stored_resources::Readiness::default(),
-        )))
-        .layer(Extension(Arc::new(
-            factory_mastra_api_stored_extra::Readiness::default(),
+            factory_scarlett_api_stored_agents::models::Selections::default(),
         )))
         .layer(Extension(Arc::new(factory_board_cursors::Cache::default())))
-        .layer(Extension(provider_registry))
         .layer(Extension(runtime.registry))
         .layer(Extension(runtime.turns))
         .layer(Extension(runtime.live_runs))
@@ -2132,5 +1026,51 @@ pub(super) fn router_with_provider_registry(
         .fallback(factory_route_registry::fallback)
         .layer(Extension(projects))
         .layer(from_fn(request_gate))
-        .with_state(original)
+        .with_state::<()>(original);
+    let routes = if let Some(base) = skills_base {
+        routes.layer(Extension(
+            super::factory_scarlett_api_workspaces::SkillsRegistry(base),
+        ))
+    } else {
+        routes
+    };
+    if github_api.is_some() || github_raw.is_some() {
+        routes.layer(Extension(
+            super::factory_scarlett_api_workspaces::SkillsRegistryGitHub {
+                api: github_api.unwrap_or_else(|| "https://api.github.com".to_owned()),
+                raw: github_raw
+                    .unwrap_or_else(|| "https://raw.githubusercontent.com".to_owned()),
+            },
+        ))
+    } else {
+        routes
+    }
+}
+
+fn configured_loopback_upstream(name: &str) -> Option<String> {
+    crate::launch_environment::var(name).map(|value| {
+        loopback_upstream(&value).unwrap_or_else(|| "http://127.0.0.1:0".to_owned())
+    })
+}
+
+fn loopback_upstream(value: &str) -> Option<String> {
+    let parsed = Url::parse(value).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || !parsed.host().is_some_and(|host| match host {
+            Host::Ipv4(address) => address.is_loopback(),
+            Host::Ipv6(address) => address.is_loopback(),
+            Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
+        })
+    {
+        return None;
+    }
+    let mut base = parsed.to_string();
+    while base.ends_with('/') {
+        base.pop();
+    }
+    Some(base)
 }

@@ -3,12 +3,13 @@ use std::time::Duration;
 
 use scarlett_runtime::pg::workflow_history_import::{
     WorkflowHistoryImportError, WorkflowHistoryImportPage, import_workflow_history_v1_page,
+    workflow_history_v1_source_is_empty as source_is_empty,
 };
 use sqlx::PgPool;
 use thiserror::Error;
 use tokio::time::Instant;
 
-const PAGE_SIZE: NonZeroU32 = NonZeroU32::MIN.saturating_add(7);
+const PAGE_SIZE: NonZeroU32 = NonZeroU32::MIN.saturating_add(31);
 const MAX_PAGES: u32 = 64;
 const WALL_BUDGET: Duration = Duration::from_secs(45);
 const RETRY_DELAYS: [Duration; 2] = [Duration::from_millis(50), Duration::from_millis(150)];
@@ -34,25 +35,32 @@ pub(super) enum BootImportError {
 }
 
 pub(super) async fn complete(pool: &PgPool) -> Result<u64, BootImportError> {
-    drain(
+    drain_with_completion_check(
         |limit| import_workflow_history_v1_page(pool, limit),
+        || source_is_empty(pool),
         WALL_BUDGET,
     )
     .await
 }
 
-async fn drain(
+async fn drain_with_completion_check(
     mut import_page: impl AsyncFnMut(
         NonZeroU32,
     )
         -> Result<WorkflowHistoryImportPage, WorkflowHistoryImportError>,
+    mut completion_check: impl AsyncFnMut() -> Result<bool, WorkflowHistoryImportError>,
     wall_budget: Duration,
 ) -> Result<u64, BootImportError> {
     let deadline = Instant::now() + wall_budget;
     let mut retired = 0;
     let outcome = tokio::select! {
         biased;
-        result = drain_pages(&mut import_page, &mut retired, deadline) => result,
+        result = drain_pages(
+            &mut import_page,
+            &mut completion_check,
+            &mut retired,
+            deadline,
+        ) => result,
         () = tokio::time::sleep_until(deadline) => Err(BootImportError::Deadline { retired }),
     };
     outcome?;
@@ -64,6 +72,7 @@ async fn drain_pages(
         NonZeroU32,
     )
         -> Result<WorkflowHistoryImportPage, WorkflowHistoryImportError>,
+    completion_check: &mut impl AsyncFnMut() -> Result<bool, WorkflowHistoryImportError>,
     retired: &mut u64,
     deadline: Instant,
 ) -> Result<(), BootImportError> {
@@ -75,6 +84,15 @@ async fn drain_pages(
                 *retired += u64::from(count.get());
             }
         }
+    }
+    if completion_check()
+        .await
+        .map_err(|source| BootImportError::Page {
+            retired: *retired,
+            source,
+        })?
+    {
+        return Ok(());
     }
     Err(BootImportError::PageBudget { retired: *retired })
 }

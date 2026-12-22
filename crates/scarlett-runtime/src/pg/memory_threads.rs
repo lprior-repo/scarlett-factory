@@ -4,9 +4,9 @@ use thiserror::Error;
 
 use crate::pg::workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_claim_fence};
 
-pub(crate) const THREADS: &str = "public.mastra_threads";
-pub(crate) const MESSAGES: &str = "public.mastra_messages";
-pub(crate) const FENCES: &str = "public.mastra_memory_run_fences";
+pub(crate) const THREADS: &str = "public.scarlett_threads";
+pub(crate) const MESSAGES: &str = "public.scarlett_messages";
+pub(crate) const FENCES: &str = "public.scarlett_memory_run_fences";
 pub(crate) const THREAD_COLUMNS: &str = r#"id, "resourceId", title, metadata,
     to_char(COALESCE("createdAtZ" AT TIME ZONE 'UTC', "createdAt"), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
     to_char(COALESCE("updatedAtZ" AT TIME ZONE 'UTC', "updatedAt"), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS updated_at"#;

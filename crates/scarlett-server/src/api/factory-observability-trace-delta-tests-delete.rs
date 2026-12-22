@@ -41,7 +41,7 @@ async fn seed_cascade(pool: &PgPool) -> TestResult<()> {
         ("peer-org", "peer", "local"),
         ("peer-user", "local", "peer"),
     ] {
-        sqlx::query(r#"INSERT INTO public.mastra_ai_spans
+        sqlx::query(r#"INSERT INTO public.scarlett_ai_spans
             ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId","organizationId","userId")
             VALUES ('expire',$1,'Peer span','agent_run',false,now(),now(),'root',$2,$3)"#)
             .bind(span).bind(organization).bind(user).execute(pool).await?;
@@ -70,7 +70,7 @@ async fn seed_cascade(pool: &PgPool) -> TestResult<()> {
 
 async fn span_keys(pool: &PgPool) -> TestResult<Vec<(String, String)>> {
     Ok(
-        sqlx::query_as(r#"SELECT "traceId","spanId" FROM public.mastra_ai_spans ORDER BY 1,2"#)
+        sqlx::query_as(r#"SELECT "traceId","spanId" FROM public.scarlett_ai_spans ORDER BY 1,2"#)
             .fetch_all(pool)
             .await?,
     )
@@ -279,7 +279,7 @@ async fn delete_rejects_untrusted_oversized_and_invalid_input_without_mutating_s
 async fn delete_removes_local_owner_and_preserves_unrelated_owner() -> TestResult<()> {
     let fx = fixture().await?;
     sqlx::query(
-        r#"INSERT INTO public.mastra_ai_spans
+        r#"INSERT INTO public.scarlett_ai_spans
             ("traceId","spanId",name,"spanType","isEvent","startedAt","createdAt","parentSpanId","organizationId","userId")
             VALUES
                 ('shared-trace','local-root','Owned root','agent_run',false,now(),now(),NULL,'local','local'),

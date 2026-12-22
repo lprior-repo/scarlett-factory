@@ -1,25 +1,79 @@
-use std::cell::Cell;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::SystemTime;
 
 use rig_core::completion::Usage;
 use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
 use scarlett_runtime::providers::CompletedUsage;
 use scarlett_runtime::run_start::session::RunBinding;
-use scarlett_runtime::turn::FactoryError;
 use scarlett_runtime::turn::approval_park::ApprovalHub;
-use scarlett_runtime::turn::controller_turn::RowSink;
+use scarlett_runtime::turn::controller_chat::{AsyncChatProvider, AsyncChatReply, CancelFlag};
+use futures_util::StreamExt;
+use scarlett_runtime::turn::controller_turn::AsyncRowSink;
+use scarlett_runtime::turn_pg::{PgTurnRowSink, TurnStoreScope};
 use serde_json::{Map, Value, json};
+
+const TEST_TURN_THREAD: &str = "controller-sink-thread";
+const TEST_TURN_RESOURCE: &str = "controller-sink-resource";
+
+async fn turn_sink_storage() -> Result<(replay_db_rs::ReplayDb, ProjectReads), Box<dyn std::error::Error>> {
+    let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&database.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
+    ensure_thread(&storage.pool, TEST_TURN_THREAD, TEST_TURN_RESOURCE, "").await?;
+    Ok((database, storage))
+}
+
+fn stored_row(id: &str, role: &str, kind: &str, parts: Value) -> Value {
+    json!({
+        "id": id,
+        "role": role,
+        "type": kind,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "threadId": TEST_TURN_THREAD,
+        "resourceId": TEST_TURN_RESOURCE,
+        "content": {"parts": parts}
+    })
+}
+
+fn error_row(id: &str) -> Value {
+    stored_row(id, "assistant", "text", json!([{"type":"error"}]))
+}
+
+fn text_row(id: &str) -> Value {
+    stored_row(id, "assistant", "text", json!([{"type":"text"}]))
+}
+
+fn turn_sink<N: FnMut() + Send>(storage: &ProjectReads, notify: N, saved_error: Arc<SavedError>) -> super::AsyncTurnRowSink<N> {
+    super::AsyncTurnRowSink {
+        inner: PgTurnRowSink::new(
+            storage.pool.clone(),
+            TurnStoreScope::new(TEST_TURN_THREAD, TEST_TURN_RESOURCE),
+        ),
+        notify,
+        saved_error,
+    }
+}
 
 use super::super::ProjectReads;
 use super::super::lifecycle::{Session, ensure_thread};
 use super::super::test_support::{registry, storage_at};
 use super::{
-    SavedError, TurnMeter, TurnReadinessError, TurnRowSink, TurnRuntime, TurnStartError,
-    TurnTerminal, attach_persisted_error, readiness_error,
+    ReauthorizingProvider, RouteAuthorization, SavedError, TurnMeter,
+    TurnReadinessError, TurnRuntime, TurnStartError, TurnTerminal,
+    attach_persisted_error, readiness_error, require_same_authorization,
 };
 
 const PROTECTED_ID_PREFIX: &str = "scarlett-queue:";
+
+#[path = "factory-fleet-turn-tests.rs"]
+mod fleet;
+
+#[path = "factory-controller-model-discovery-refusal-tests.rs"]
+mod model_discovery_refusal;
+#[path = "factory-controller-credential-scope-tests.rs"]
+mod credential_scope;
 
 fn fixture_runtime(storage: &ProjectReads, model_configured: bool) -> TurnRuntime {
     let (provider_url, model) = if model_configured {
@@ -29,35 +83,128 @@ fn fixture_runtime(storage: &ProjectReads, model_configured: bool) -> TurnRuntim
     };
     TurnRuntime {
         pool: storage.pool.clone(),
+        fleet_config: None,
+        pressure_monitors: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         provider_url: provider_url.to_owned(),
         api_key: "synthetic-turn-key".to_owned(),
         model: model.to_owned(),
         instructions: String::new(),
         sandbox: None,
         live_runs: Arc::new(LiveRunRegistry::default()),
+        cancellations: Arc::new(super::TurnCancellationRegistry::default()),
+        funding_policy: None,
     }
 }
 
-struct FakeSink {
-    fail: bool,
+
+
+#[test]
+fn cancelling_a_session_thread_cancels_its_registered_turns_but_not_siblings() {
+    let registry = Arc::new(super::TurnCancellationRegistry::default());
+    let first_cancel = Arc::new(AtomicBool::new(false));
+    let second_cancel = Arc::new(AtomicBool::new(false));
+    let unrelated_cancel = Arc::new(AtomicBool::new(false));
+    let make = |cancel: Arc<AtomicBool>| super::TurnCancellation {
+        cancel,
+        hub: Arc::new(ApprovalHub::default()),
+        thread: "thread".to_owned(),
+        run: "run".to_owned(),
+    };
+    let _first = registry.register("session-a".to_owned(), make(Arc::clone(&first_cancel)));
+    let _second = registry.register("session-a".to_owned(), make(Arc::clone(&second_cancel)));
+    let _unrelated = registry.register(
+        "session-b".to_owned(),
+        make(Arc::clone(&unrelated_cancel)),
+    );
+
+    assert!(registry.cancel_session_thread("session-a", "thread"));
+    assert!(!registry.cancel_session_thread("session-a", "other-thread"));
+    assert!(first_cancel.load(Ordering::Relaxed));
+    assert!(second_cancel.load(Ordering::Relaxed));
+    assert!(!unrelated_cancel.load(Ordering::Relaxed));
 }
 
-impl RowSink for FakeSink {
-    fn save(&mut self, _rows: &[Value]) -> Result<(), FactoryError> {
-        if self.fail {
-            Err(FactoryError::new("disk full"))
-        } else {
-            Ok(())
-        }
-    }
+#[test]
+fn cancellation_registry_cancels_only_the_requested_session_thread() {
+    let registry = Arc::new(super::TurnCancellationRegistry::default());
+    let target_cancel = Arc::new(AtomicBool::new(false));
+    let sibling_cancel = Arc::new(AtomicBool::new(false));
+    let other_session_cancel = Arc::new(AtomicBool::new(false));
+    let make = |cancel: Arc<AtomicBool>, thread: &str| super::TurnCancellation {
+        cancel,
+        hub: Arc::new(ApprovalHub::default()),
+        thread: thread.to_owned(),
+        run: "run".to_owned(),
+    };
+    let _target = registry.register(
+        "session-a".to_owned(),
+        make(Arc::clone(&target_cancel), "thread-a"),
+    );
+    let _sibling = registry.register(
+        "session-a".to_owned(),
+        make(Arc::clone(&sibling_cancel), "thread-b"),
+    );
+    let _other_session = registry.register(
+        "session-b".to_owned(),
+        make(Arc::clone(&other_session_cancel), "thread-a"),
+    );
+
+    assert!(registry.cancel_session_thread("session-a", "thread-a"));
+    assert!(target_cancel.load(Ordering::Relaxed));
+    assert!(!sibling_cancel.load(Ordering::Relaxed));
+    assert!(!other_session_cancel.load(Ordering::Relaxed));
+    assert!(!registry.cancel_session_thread("session-a", "missing-thread"));
 }
 
-fn error_row(id: &str) -> Value {
-    json!({"id": id, "role": "assistant", "content": {"parts": [{"type": "error"}]}})
+#[test]
+fn cancellation_registry_is_session_scoped_and_removes_only_its_own_registration() {
+    let registry = Arc::new(super::TurnCancellationRegistry::default());
+    let first_cancel = Arc::new(AtomicBool::new(false));
+    let other_cancel = Arc::new(AtomicBool::new(false));
+    let make_cancellation = |cancel: Arc<AtomicBool>| super::TurnCancellation {
+        cancel,
+        hub: Arc::new(ApprovalHub::default()),
+        thread: "thread-a".to_owned(),
+        run: "run-a".to_owned(),
+    };
+
+    let first = registry.register("session-a".to_owned(), make_cancellation(Arc::clone(&first_cancel)));
+    let other = registry.register("session-b".to_owned(), make_cancellation(Arc::clone(&other_cancel)));
+    assert!(!registry.cancel_session_thread("session-c", "thread-a"));
+    assert!(registry.cancel_session_thread("session-a", "thread-a"));
+    assert!(first_cancel.load(Ordering::Relaxed));
+    assert!(!other_cancel.load(Ordering::Relaxed));
+    drop(first);
+    assert!(!registry.cancel_session_thread("session-a", "thread-a"));
+    assert!(registry.cancel_session_thread("session-b", "thread-a"));
+    assert!(other_cancel.load(Ordering::Relaxed));
+    drop(other);
+    assert!(!registry.cancel_session_thread("session-b", "thread-a"));
 }
 
-fn text_row(id: &str) -> Value {
-    json!({"id": id, "role": "assistant", "content": {"parts": [{"type": "text"}]}})
+#[test]
+fn stale_cancellation_registration_does_not_remove_replacement_turn() {
+    let registry = Arc::new(super::TurnCancellationRegistry::default());
+    let stale_cancel = Arc::new(AtomicBool::new(false));
+    let replacement_cancel = Arc::new(AtomicBool::new(false));
+    let make_cancellation = |cancel: Arc<AtomicBool>| super::TurnCancellation {
+        cancel,
+        hub: Arc::new(ApprovalHub::default()),
+        thread: "thread-a".to_owned(),
+        run: "run-a".to_owned(),
+    };
+
+    let stale = registry.register("session-a".to_owned(), make_cancellation(Arc::clone(&stale_cancel)));
+    let replacement = registry.register(
+        "session-a".to_owned(),
+        make_cancellation(Arc::clone(&replacement_cancel)),
+    );
+    drop(stale);
+    assert!(registry.cancel_session_thread("session-a", "thread-a"));
+    assert!(!stale_cancel.load(Ordering::Relaxed));
+    assert!(replacement_cancel.load(Ordering::Relaxed));
+    drop(replacement);
+    assert!(!registry.cancel_session_thread("session-a", "thread-a"));
 }
 
 #[test]
@@ -71,11 +218,243 @@ fn timeout_drops_late_frames_and_never_publishes_a_second_terminal() {
     assert_eq!(frames, ["user message", "timeout"]);
 }
 
+#[tokio::test]
+async fn later_provider_calls_fail_closed_when_route_authority_changes() -> Result<(), Box<dyn std::error::Error>> {
+    use axum::{Router, routing::post};
+    use scarlett_runtime::providers::RigChatProvider;
+    use tokio::net::TcpListener;
+
+    let expected = RouteAuthorization {
+        provider: "openai".to_owned(),
+        model: "fixture-model".to_owned(),
+        endpoint: "https://provider.example/v1".to_owned(),
+        scope: Some(scarlett_core::contracts::model_selection::CredentialScope::Factory),
+        owner: Some("fixture-owner".to_owned()),
+    };
+    let changed = Arc::new(AtomicBool::new(false));
+    let effects = Arc::new(AtomicUsize::new(0));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/v1", listener.local_addr()?);
+    let route_effects = Arc::clone(&effects);
+    let server = tokio::spawn(async move {
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(move || {
+                route_effects.fetch_add(1, Ordering::SeqCst);
+                async {
+                    (
+                        [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"authorized\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+                    )
+                }
+            }),
+        );
+        axum::serve(listener, app).await
+    });
+    let resolve_changed = Arc::clone(&changed);
+    let resolve_endpoint = endpoint.clone();
+    let provider = ReauthorizingProvider::new(
+        expected.clone(),
+        Box::new(move |expected| {
+            let expected = expected.clone();
+            let endpoint = resolve_endpoint.clone();
+            let changed = Arc::clone(&resolve_changed);
+            Box::pin(async move {
+                let mut current = expected.clone();
+                if changed.load(Ordering::SeqCst) {
+                    current.owner = Some("different-owner".to_owned());
+                }
+                require_same_authorization(&expected, &current)?;
+                RigChatProvider::new(&endpoint, "synthetic-key")
+            })
+        }),
+        None,
+        sqlx::PgPool::connect_lazy("postgres://localhost/controller_test")?,
+    );
+    let cancel: CancelFlag = Arc::new(AtomicBool::new(false));
+    let body = json!({
+        "model": "fixture-model",
+        "messages": [{"role":"user","content":"continue"}],
+        "tools": [],
+        "stream": true
+    });
+    let mut stream = match provider.stream(&body, &cancel).await? {
+        AsyncChatReply::Stream(stream) => stream,
+        AsyncChatReply::Status { status, .. } => panic!("unexpected provider HTTP status {status}"),
+    };
+    while let Some(chunk) = stream.next().await {
+        chunk?;
+    }
+    assert_eq!(effects.load(Ordering::SeqCst), 1);
+
+    changed.store(true, Ordering::SeqCst);
+    let error = match provider.stream(&json!({}), &cancel).await {
+        Ok(_) => panic!("changed authority must deny a later provider request"),
+        Err(error) => error,
+    };
+    assert_eq!(error.to_string(), "session model authorization changed");
+    assert_eq!(effects.load(Ordering::SeqCst), 1);
+    server.abort();
+    let _ = server.await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn unsupported_inherited_and_direct_custom_models_are_refused_before_provider_effects()
+-> Result<(), Box<dyn std::error::Error>> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
+    crate::units::factory_custom_provider_readiness::ensure_schema(&storage.pool).await?;
+
+    let provider_id = "unsupported-turn-provider";
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/v1", listener.local_addr()?);
+    let provider_effects = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&provider_effects);
+    let provider_router = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move || {
+            let observed = Arc::clone(&observed);
+            async move {
+                observed.fetch_add(1, Ordering::SeqCst);
+                axum::http::StatusCode::OK
+            }
+        }),
+    );
+    let provider_task = tokio::spawn(async move { axum::serve(listener, provider_router).await });
+    let encrypted_key = storage.sandbox_env_key.encrypt(&"unsupported-turn-private-key")?;
+    sqlx::query(
+        "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, auth_scheme, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', $2, $2, $3, $4, NULL, 'bearer', $5::jsonb, now(), now())",
+    )
+    .bind("00000000-0000-4000-8000-000000000093")
+    .bind(provider_id)
+    .bind(&endpoint)
+    .bind(encrypted_key)
+    .bind(json!(["supported-model"]))
+    .execute(&storage.pool)
+    .await?;
+
+    const PROJECT: &str = "00000000-0000-4000-8000-000000000094";
+    let session = PROJECT;
+    ensure_thread(&storage.pool, session, PROJECT, "").await?;
+    let inherited_packs = json!([{"id":"unsupported-inherited-pack","name":"Unsupported inherited","models":[{"modelId":"opencode/o4-mini","thinkingLevel":"low"}]}]);
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, default_model_id, model_packs, default_model_pack_id, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Unsupported turn fixture', 'factory', $2, $3::jsonb, 'unsupported-inherited-pack', now(), now())",
+    )
+    .bind(PROJECT)
+    .bind("opencode/o4-mini")
+    .bind(inherited_packs)
+    .execute(&storage.pool)
+    .await?;
+
+    let registry = registry();
+    let runtime = fixture_runtime(&storage, false);
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata - 'factoryModelSelection' - 'factoryModelPacks' - 'currentModelId' WHERE id=$1"#)
+        .bind(session)
+        .execute(&storage.pool)
+        .await?;
+    let inherited = runtime
+        .start(&registry, &storage, session, None, None, "unsupported-inherited", "hello")
+        .await;
+    assert!(matches!(
+        inherited,
+        Err(TurnStartError::ChatRouteUnavailable(reason))
+            if reason == crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON
+    ));
+    assert!(runtime.live_runs.active_thread_ids().is_empty());
+    let inherited_current: Option<String> = sqlx::query_scalar(
+        r#"SELECT metadata->>'currentModelId' FROM scarlett_threads WHERE id=$1"#,
+    )
+    .bind(session)
+    .fetch_one(&storage.pool)
+    .await?;
+    assert_eq!(inherited_current, None);
+    assert_eq!(provider_effects.load(Ordering::SeqCst), 0);
+
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata || $2::jsonb WHERE id=$1"#)
+        .bind(session)
+        .bind(json!({
+            "currentModelId":"missing-turn-provider/not-configured",
+            "factoryModelSelection":{"kind":"model"}
+        }))
+        .execute(&storage.pool)
+        .await?;
+    assert!(matches!(
+        runtime
+            .start(&registry, &storage, session, None, None, "unsupported-direct", "hello")
+            .await,
+        Err(TurnStartError::CustomProviderUnavailable)
+    ));
+    assert!(runtime.live_runs.active_thread_ids().is_empty());
+    let direct_current: String = sqlx::query_scalar(
+        r#"SELECT metadata->>'currentModelId' FROM scarlett_threads WHERE id=$1"#,
+    )
+    .bind(session)
+    .fetch_one(&storage.pool)
+    .await?;
+    assert_eq!(direct_current, "missing-turn-provider/not-configured");
+    assert_eq!(provider_effects.load(Ordering::SeqCst), 0);
+    provider_task.abort();
+    let _ = provider_task.await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicitly_retired_gateway_selection_is_unavailable_before_provider_effects()
+-> Result<(), Box<dyn std::error::Error>> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    let session = "retired-explicit-model-session";
+    ensure_thread(&storage.pool, session, "local", "").await?;
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata || $2::jsonb WHERE id=$1"#)
+        .bind(session)
+        .bind(json!({
+            "currentModelId": "scarlett/retired-model",
+            "factoryModelSelection": {"kind":"model"}
+        }))
+        .execute(&storage.pool)
+        .await?;
+
+    let registry = registry();
+    let runtime = fixture_runtime(&storage, false);
+    assert!(matches!(
+        runtime
+            .start(
+                &registry,
+                &storage,
+                session,
+                None,
+                None,
+                "retired-run",
+                "hello"
+            )
+            .await,
+        Err(TurnStartError::ModelUnavailable)
+    ));
+    assert!(runtime.live_runs.active_thread_ids().is_empty());
+    Ok(())
+}
+
 #[test]
 fn unavailable_scoped_model_is_denied_without_becoming_a_storage_failure() {
     assert_eq!(
         readiness_error(TurnStartError::ModelUnavailable),
         TurnReadinessError::ModelUnavailable
+    );
+}
+
+#[test]
+fn unavailable_chat_route_keeps_its_user_actionable_reason() {
+    assert_eq!(
+        readiness_error(TurnStartError::ChatRouteUnavailable(
+            crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON,
+        )),
+        TurnReadinessError::ChatRouteUnavailable(
+            crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON,
+        )
     );
 }
 
@@ -295,7 +674,7 @@ async fn reserved_bindings_are_refused_before_resume_and_after_resolution()
     };
     assert_eq!(
         runtime
-            .ready_for_binding(&registry, &storage, &binding)
+            .ready_for_binding(&registry, &storage, &binding, None)
             .await
             .unwrap_err(),
         TurnReadinessError::ThreadReserved
@@ -309,7 +688,7 @@ async fn reserved_bindings_are_refused_before_resume_and_after_resolution()
     };
     assert_eq!(
         runtime
-            .ready_for_binding(&registry, &storage, &binding)
+            .ready_for_binding(&registry, &storage, &binding, None)
             .await
             .unwrap_err(),
         TurnReadinessError::ThreadReserved
@@ -375,7 +754,7 @@ async fn mounted_controller_refuses_reserved_resolved_thread()
     );
     assert!(runs.blocking_run_on(thread).is_none());
     let messages: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM mastra_messages WHERE thread_id=$1")
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_messages WHERE thread_id=$1")
             .bind(thread)
             .fetch_one(&pool)
             .await?;
@@ -383,23 +762,163 @@ async fn mounted_controller_refuses_reserved_resolved_thread()
     Ok(())
 }
 
-#[test]
-fn commit_after_timeout_still_notifies_the_feed_without_publishing_late_frames() {
+#[tokio::test]
+async fn commit_after_timeout_still_notifies_the_feed_without_publishing_late_frames() -> Result<(), Box<dyn std::error::Error>> {
+    let (_database, storage) = turn_sink_storage().await?;
+    let frames = std::sync::Mutex::new(Vec::new());
     let terminal = TurnTerminal::default();
-    let mut frames = Vec::new();
-    terminal.publish(true, || frames.push("timeout"));
-    let notifies = Cell::new(0);
-    let saved_error = std::sync::Arc::new(SavedError::default());
-    let mut sink = TurnRowSink {
-        inner: FakeSink { fail: false },
-        notify: || terminal.publish_after_terminal(|| notifies.set(notifies.get() + 1)),
+    terminal.publish(true, || frames.lock().expect("frames").push("timeout"));
+    let notifies = Arc::new(AtomicUsize::new(0));
+    let saved_error = Arc::new(SavedError::default());
+    let notify_count = Arc::clone(&notifies);
+    let mut sink = turn_sink(
+        &storage,
+        move || terminal.publish_after_terminal(|| { notify_count.fetch_add(1, Ordering::SeqCst); }),
         saved_error,
-    };
-    sink.save(&[text_row("a1")]).expect("commit succeeds");
-    assert_eq!(notifies.get(), 1);
-    assert_eq!(frames, ["timeout"]);
+    );
+    sink.save(&[text_row("a1")]).await.expect("commit succeeds");
+    assert_eq!(notifies.load(Ordering::SeqCst), 1);
+    assert_eq!(*frames.lock().expect("frames"), ["timeout"]);
+    Ok(())
 }
 
+#[test]
+fn observed_provider_usage_sums_once_and_preserves_prior_session_usage() {
+    let mut meter = TurnMeter::default();
+    let sample = CompletedUsage {
+        provider: Some(Arc::from("auto")),
+        model: Some("reported-model".to_owned()),
+        provider_reported_cost: None,
+        started_at: SystemTime::UNIX_EPOCH,
+        ended_at: SystemTime::UNIX_EPOCH,
+        usage: Usage::new()
+            .input_tokens(11)
+            .output_tokens(3)
+            .total_tokens(14)
+            .cached_input_tokens(5)
+            .cache_creation_input_tokens(2),
+    };
+    meter.record_completion(sample.clone());
+    meter.record_completion(sample);
+    assert_eq!(
+        meter.token_usage(),
+        Some(json!({
+            "promptTokens":22,
+            "completionTokens":6,
+            "totalTokens":28,
+            "cachedInputTokens":10,
+            "cacheCreationInputTokens":4
+        }))
+    );
+    assert_eq!(
+        TurnMeter::add_persisted_usage(
+            &json!({"promptTokens":22,"completionTokens":6,"totalTokens":28,"cachedInputTokens":10,"cacheCreationInputTokens":4}),
+            &json!({"promptTokens":7,"totalTokens":8,"legacy":true}),
+        ),
+        Some(json!({
+            "promptTokens":29,
+            "completionTokens":6,
+            "totalTokens":36,
+            "cachedInputTokens":10,
+            "cacheCreationInputTokens":4,
+            "legacy":true
+        }))
+    );
+    assert_eq!(
+        TurnMeter::add_persisted_usage(
+            &json!({"promptTokens":22,"completionTokens":6,"totalTokens":28,"cachedInputTokens":10,"cacheCreationInputTokens":4}),
+            &json!({"promptTokens":7}),
+        ),
+        Some(json!({
+            "promptTokens":29,
+            "completionTokens":6,
+            "totalTokens":28,
+            "cachedInputTokens":10,
+            "cacheCreationInputTokens":4
+        }))
+    );
+}
+
+#[tokio::test]
+async fn observed_controller_usage_persists_and_reloads_without_fabrication()
+-> Result<(), Box<dyn std::error::Error>> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    let thread = "reported-usage-thread";
+    ensure_thread(&storage.pool, thread, "local", "").await?;
+    let mut meter = TurnMeter::default();
+    meter.record_completion(CompletedUsage {
+        provider: Some(Arc::from("auto")),
+        model: Some("reported-model".to_owned()),
+        provider_reported_cost: None,
+        started_at: SystemTime::UNIX_EPOCH,
+        ended_at: SystemTime::UNIX_EPOCH,
+        usage: Usage::new()
+            .input_tokens(11)
+            .output_tokens(3)
+            .total_tokens(14),
+    });
+    super::persist_token_usage(
+        &storage.pool,
+        "local",
+        thread,
+        &meter.token_usage().ok_or("missing provider usage")?,
+    )
+        .await
+        .map_err(std::io::Error::other)?;
+    let metadata = sqlx::query_scalar::<_, Option<Value>>(
+        r#"SELECT metadata FROM scarlett_threads WHERE id=$1 AND "resourceId"=$2"#,
+    )
+    .bind(thread)
+    .bind("local")
+    .fetch_one(&storage.pool)
+    .await?;
+    let saved_metadata = metadata.as_ref().ok_or("thread metadata was null")?;
+    let snapshot = super::super::stream::Snapshot::new(Some(saved_metadata));
+    let usage = &saved_metadata["tokenUsage"];
+    assert_eq!(usage, &json!({"promptTokens":11,"completionTokens":3,"totalTokens":14}));
+    let frame = match snapshot.full() {
+        scarlett_runtime::stream::session_sse::SseMessage::Raw(frame) => frame,
+        _ => return Err(std::io::Error::other("snapshot was not a raw SSE frame").into()),
+    };
+    let replay: Value = serde_json::from_str(
+        frame.as_str().strip_prefix("data: ")
+            .ok_or("snapshot missing SSE data prefix")?.trim(),
+    )?;
+    assert_eq!(
+        replay["displayState"]["tokenUsage"],
+        json!({
+            "promptTokens":11,
+            "completionTokens":3,
+            "totalTokens":14,
+            "cachedInputTokens":0,
+            "cacheCreationInputTokens":0
+        })
+    );
+    assert!(TurnMeter::default().token_usage().is_none());
+    Ok(())
+}
+
+#[test]
+fn unreported_provider_usage_is_not_fabricated_or_counted_twice() {
+    let mut meter = TurnMeter::default();
+    meter.add(&json!({"total_tokens":14}));
+    assert_eq!(meter.token_usage(), None);
+    let sample = CompletedUsage {
+        provider: Some(Arc::from("auto")),
+        model: Some("reported-model".to_owned()),
+        provider_reported_cost: None,
+        started_at: SystemTime::UNIX_EPOCH,
+        ended_at: SystemTime::UNIX_EPOCH,
+        usage: Usage::new().input_tokens(11).output_tokens(3),
+    };
+    meter.record_completion(sample);
+    assert_eq!(
+        meter.token_usage(),
+        Some(json!({"promptTokens":11,"completionTokens":3}))
+    );
+}
 #[test]
 fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
     let mut meter = TurnMeter::default();
@@ -409,6 +928,7 @@ fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
         started_at: SystemTime::UNIX_EPOCH,
         ended_at: SystemTime::UNIX_EPOCH,
         usage: Usage::new().input_tokens(0),
+        provider_reported_cost: None,
     };
     meter.record_completion(first.clone());
     meter.add(&json!({"total_tokens": null, "cost_usd": null}));
@@ -434,30 +954,26 @@ fn completion_limit_preserves_retained_samples_and_does_not_cap_audit_totals() {
     assert_eq!(meter.cost_usd(), None);
 }
 
-#[test]
-fn rejected_commit_neither_notifies_nor_records_an_error_id() {
-    let notifies = Cell::new(0);
-    let saved_error = std::sync::Arc::new(SavedError::default());
-    let mut sink = TurnRowSink {
-        inner: FakeSink { fail: true },
-        notify: || notifies.set(notifies.get() + 1),
-        saved_error: std::sync::Arc::clone(&saved_error),
-    };
-    assert!(sink.save(&[error_row("e1")]).is_err());
-    assert_eq!(notifies.get(), 0);
+#[tokio::test]
+async fn rejected_commit_neither_notifies_nor_records_an_error_id() -> Result<(), Box<dyn std::error::Error>> {
+    let (_database, storage) = turn_sink_storage().await?;
+    storage.pool.close().await;
+    let notifies = Arc::new(AtomicUsize::new(0));
+    let saved_error = Arc::new(SavedError::default());
+    let notify_count = Arc::clone(&notifies);
+    let mut sink = turn_sink(&storage, move || { notify_count.fetch_add(1, Ordering::SeqCst); }, Arc::clone(&saved_error));
+    assert!(sink.save(&[error_row("e1")]).await.is_err());
+    assert_eq!(notifies.load(Ordering::SeqCst), 0);
     assert_eq!(saved_error.take(), None);
+    Ok(())
 }
 
-#[test]
-fn persisted_error_id_attaches_only_to_error_agent_end_and_only_once() {
-    let saved_error = std::sync::Arc::new(SavedError::default());
-    let mut sink = TurnRowSink {
-        inner: FakeSink { fail: false },
-        notify: || {},
-        saved_error: std::sync::Arc::clone(&saved_error),
-    };
-    sink.save(&[text_row("a1"), error_row("e1")])
-        .expect("commit succeeds");
+#[tokio::test]
+async fn persisted_error_id_attaches_only_to_error_agent_end_and_only_once() -> Result<(), Box<dyn std::error::Error>> {
+    let (_database, storage) = turn_sink_storage().await?;
+    let saved_error = Arc::new(SavedError::default());
+    let mut sink = turn_sink(&storage, || {}, Arc::clone(&saved_error));
+    sink.save(&[text_row("a1"), error_row("e1")]).await.expect("commit succeeds");
 
     let mut suspend = json!({"type": "agent_end", "reason": "suspend"});
     attach_persisted_error(&mut suspend, &saved_error);
@@ -470,19 +986,18 @@ fn persisted_error_id_attaches_only_to_error_agent_end_and_only_once() {
     let mut second = json!({"type": "agent_end", "reason": "error"});
     attach_persisted_error(&mut second, &saved_error);
     assert!(second.get("persistedErrorMessageId").is_none());
+    Ok(())
 }
 
-#[test]
-fn user_row_with_error_part_is_not_recorded_as_a_persisted_error() {
-    let saved_error = std::sync::Arc::new(SavedError::default());
-    let mut sink = TurnRowSink {
-        inner: FakeSink { fail: false },
-        notify: || {},
-        saved_error: std::sync::Arc::clone(&saved_error),
-    };
-    let user = json!({"id": "u1", "role": "user", "content": {"parts": [{"type": "error"}]}});
-    sink.save(&[user]).expect("commit succeeds");
+#[tokio::test]
+async fn user_row_with_error_part_is_not_recorded_as_a_persisted_error() -> Result<(), Box<dyn std::error::Error>> {
+    let (_database, storage) = turn_sink_storage().await?;
+    let saved_error = Arc::new(SavedError::default());
+    let mut sink = turn_sink(&storage, || {}, Arc::clone(&saved_error));
+    let user = stored_row("u1", "signal", "text", json!([{"type":"error"}]));
+    sink.save(&[user]).await.expect("commit succeeds");
     assert_eq!(saved_error.take(), None);
+    Ok(())
 }
 
 const RESUMED_ROLE_CHILD: &str = "SCARLETT_CONTROLLER_RESUMED_ROLE_CHILD";
@@ -594,6 +1109,34 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
     );
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let provider_url = format!("http://{}/v1", listener.local_addr()?);
+    let funding_policy = fixture_root.join("funding-policy.json");
+    std::fs::write(
+        &funding_policy,
+        serde_json::to_vec(&json!({
+            "entries": [{
+                "logicalTurnId": format!("factory-kickoff:{ROLE_PENDING}"),
+                "providerFundingScope": "resumed-role-fixture",
+                "provider": ROLE_PROVIDER_ID,
+                "model": "alpha",
+                "credentialScope": "system",
+                "owner": "local",
+                "endpoint": provider_url,
+                "orgId": "local",
+                "projectId": ROLE_PROJECT,
+                "workItemId": ROLE_CARD,
+                "limitMicrousd": 5_000_000,
+                "perCallMaxMicrousd": 1_000_000,
+                "retryPolicy": {
+                    "generationCap": 3,
+                    "reservationMicrousd": 2_000_000,
+                    "retryDelayMs": 1_500
+                }
+            }]
+        }))?,
+    )?;
+    let funding_policy_path = funding_policy
+        .to_str()
+        .ok_or("funding policy path is not UTF-8")?;
     let server = tokio::spawn(async move { axum::serve(listener, provider).await });
     let test_name = std::thread::current()
         .name()
@@ -612,6 +1155,7 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
         .env(RESUMED_ROLE_CHILD, "yes")
         .env(RESUMED_ROLE_DB, database.url())
         .env(RESUMED_ROLE_PROVIDER, provider_url)
+        .env("SCARLETT_FUNDING_POLICY", funding_policy_path)
         .env("SCARLETT_TURN_PROVIDER_URL", "http://127.0.0.1:9/v1")
         .env("SCARLETT_TURN_PROVIDER_KEY", "controller-role-key")
         .env("SCARLETT_TURN_MODEL", "openai/controller-role-default")
@@ -681,7 +1225,7 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
 
     let storage = storage_at(&database.url());
     let persisted: Vec<Value> = sqlx::query_scalar(
-        "SELECT content::jsonb FROM mastra_messages WHERE thread_id=$1 AND \"resourceId\"=$2",
+        "SELECT content::jsonb FROM scarlett_messages WHERE thread_id=$1 AND \"resourceId\"=$2",
     )
     .bind(ROLE_THREAD)
     .bind(ROLE_PROJECT)
@@ -710,6 +1254,19 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
     .fetch_one(&storage.pool)
     .await?;
     assert_eq!(phase_outcome, None, "a denied tool must not execute");
+    // The two provider requests above were charged to the kickoff's durable
+    // budget, which a retried attempt of the same pending start resumes.
+    let rounds = i64::try_from(super::MAX_STEPS)?;
+    let budget: (i64, i64) = sqlx::query_as(
+        "SELECT initial_rounds, remaining_rounds FROM public.scarlett_controller_turn_budgets \
+         WHERE thread_id=$1 AND resource_id=$2 AND logical_turn_id=$3",
+    )
+    .bind(ROLE_THREAD)
+    .bind(ROLE_PROJECT)
+    .bind(format!("factory-kickoff:{ROLE_PENDING}"))
+    .fetch_one(&storage.pool)
+    .await?;
+    assert_eq!(budget, (rounds, rounds - 2));
     Ok(())
 }
 
@@ -724,11 +1281,8 @@ async fn resumed_role_child() -> RoleTestResult {
     let mut storage = storage_at(&database);
     storage.integrations = &["github"];
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-    crate::fresh_schema::reconcile_mastra_tables(&storage.pool).await?;
-    crate::units::factory_custom_provider_readiness::ensure_schemas(
-        &mut *storage.pool.acquire().await?,
-    )
-    .await?;
+    crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
+    crate::units::factory_custom_provider_readiness::ensure_schema(&storage.pool).await?;
     sqlx::query(
         "INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, default_model_id, created_at, updated_at) \
          VALUES ($1::uuid, 'local', 'local', 'resumed role fixture', 'factory', $2, now(), now())",
@@ -783,7 +1337,7 @@ async fn resumed_role_child() -> RoleTestResult {
     // Cold lookup resolves the resource through the session's original thread.
     ensure_thread(&storage.pool, ROLE_SESSION, ROLE_PROJECT, ROLE_REPOSITORY).await?;
     ensure_thread(&storage.pool, ROLE_THREAD, ROLE_PROJECT, ROLE_REPOSITORY).await?;
-    sqlx::query(r#"UPDATE mastra_threads SET metadata=metadata || $2::jsonb, "updatedAt"=now() WHERE id=$1"#)
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata || $2::jsonb, "updatedAt"=now() WHERE id=$1"#)
         .bind(ROLE_THREAD)
         .bind(json!({
             "factorySessionId": ROLE_SESSION,
@@ -793,7 +1347,7 @@ async fn resumed_role_child() -> RoleTestResult {
         .execute(&storage.pool)
         .await?;
     sqlx::query(
-        "INSERT INTO mastra_messages \
+        "INSERT INTO scarlett_messages \
          (id, thread_id, content, role, type, \"createdAt\", \"createdAtZ\", \"resourceId\") \
          VALUES ('controller-role-persisted-plan', $1, $2, 'user', 'text', now() AT TIME ZONE 'UTC', now(), $3)",
     )
@@ -835,8 +1389,8 @@ async fn resumed_role_child() -> RoleTestResult {
     .await?;
     sqlx::query(
         "INSERT INTO factory_pending_starts \
-         (id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at) \
-         VALUES ($1::uuid, 'local', $2::uuid, $3::uuid, 'role-fixture', 'Continue the plan', 'leased', 1, 1, now(), $4, 'infinity', now(), now())",
+         (id, org_id, factory_project_id, binding_id, kickoff_key, message, status, attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at, work_item_generation) \
+         VALUES ($1::uuid, 'local', $2::uuid, $3::uuid, 'role-fixture', 'Continue the plan', 'leased', 1, 1, now(), $4, 'infinity', now(), now(), 1)",
     )
     .bind(ROLE_PENDING)
     .bind(ROLE_PROJECT)
@@ -889,13 +1443,18 @@ async fn resumed_role_child() -> RoleTestResult {
             &binding,
             claim,
             "Resume using the saved plan.",
+            super::FleetAdmission::Unconfigured,
+            None,
         )
-        .await;
+        .await
+        .map_err(|_| std::io::Error::other("controller dispatch failed"))?;
     if !matches!(disposition, super::TurnDisposition::Complete) {
         let detail = match &disposition {
             super::TurnDisposition::Complete => "complete".to_owned(),
             super::TurnDisposition::Failed(reason) => format!("failed: {reason}"),
+            super::TurnDisposition::Cancelled => "cancelled".to_owned(),
             super::TurnDisposition::Unknown(reason) => format!("unknown: {reason}"),
+            super::TurnDisposition::Deferred { available_at_ms } => format!("deferred until {available_at_ms}"),
         };
         return Err(format!(
             "resumed controller dispatch did not complete after the denied tool ({detail})"

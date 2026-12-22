@@ -24,7 +24,7 @@ mod support;
 
 const LEGACY_SCHEMA: &str = r#"
 CREATE SCHEMA legacy;
-CREATE TABLE legacy.mastra_workflow_snapshot (
+CREATE TABLE legacy.scarlett_workflow_snapshot (
     workflow_name text NOT NULL,
     run_id text NOT NULL,
     "resourceId" text,
@@ -49,7 +49,7 @@ async fn insert_legacy(
     created_at: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO legacy.mastra_workflow_snapshot
+        r#"INSERT INTO legacy.scarlett_workflow_snapshot
            (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
            VALUES ($1, $2, 'resource-v1', $3, $4::timestamp, $4::timestamp)"#,
     )
@@ -70,7 +70,7 @@ async fn insert_public_legacy(
     created_at: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO public.mastra_workflow_snapshot
+        r#"INSERT INTO public.scarlett_workflow_snapshot
            (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
            VALUES ($1, $2, 'resource-v1', $3, $4::timestamp, $4::timestamp)"#,
     )
@@ -142,7 +142,7 @@ async fn run_expired_owner_lock_order_case(
     };
     let mut owner_row_holder = pool.begin().await?;
     sqlx::query(
-        "SELECT \"runId\" FROM public.mastra_workflow_run_owners WHERE \"runId\" = $1 FOR SHARE",
+        "SELECT \"runId\" FROM public.scarlett_workflow_run_owners WHERE \"runId\" = $1 FOR SHARE",
     )
     .bind(run_id)
     .fetch_one(&mut *owner_row_holder)
@@ -154,7 +154,7 @@ async fn run_expired_owner_lock_order_case(
     });
     wait_for_locking_queries(
         pool,
-        "%FROM public.mastra_workflow_run_owners%FOR UPDATE%",
+        "%FROM public.scarlett_workflow_run_owners%FOR UPDATE%",
         1,
     )
     .await?;
@@ -196,15 +196,15 @@ async fn run_expired_owner_lock_order_case(
             )
         }
     });
-    wait_for_locking_queries(pool, "%mastra:workflow-owner%", 1).await?;
+    wait_for_locking_queries(pool, "%scarlett:workflow-owner%", 1).await?;
     let writer_holds_owner_relation_lock: bool = sqlx::query_scalar(
         "SELECT EXISTS (
              SELECT 1 FROM pg_stat_activity a
              JOIN pg_locks l ON l.pid = a.pid
              WHERE a.datname = current_database()
                AND a.wait_event_type = 'Lock'
-               AND a.query LIKE '%mastra:workflow-owner%'
-               AND l.relation = 'public.mastra_workflow_run_owners'::regclass
+               AND a.query LIKE '%scarlett:workflow-owner%'
+               AND l.relation = 'public.scarlett_workflow_run_owners'::regclass
                AND l.mode = 'RowShareLock'
                AND l.granted
          )",
@@ -261,7 +261,7 @@ async fn imports_v1_history_once_without_changing_source_or_run_identity()
         );
 
         let source: Value = sqlx::query_scalar(
-            "SELECT snapshot FROM legacy.mastra_workflow_snapshot \
+            "SELECT snapshot FROM legacy.scarlett_workflow_snapshot \
              WHERE workflow_name = 'legacy-flow' AND run_id = 'legacy-run'",
         )
         .fetch_one(&pool)
@@ -270,7 +270,7 @@ async fn imports_v1_history_once_without_changing_source_or_run_identity()
 
         let native: (String, String, Option<String>, Value, i32, i32, String) = sqlx::query_as(
             "SELECT status, \"runToken\", \"resourceId\", header, \"lastSeq\", \"stateSeq\", \
-             \"createdAt\"::text FROM public.mastra_workflow_runs \
+             \"createdAt\"::text FROM public.scarlett_workflow_runs \
              WHERE workflow_name = 'legacy-flow' AND run_id = 'legacy-run'",
         )
         .fetch_one(&pool)
@@ -279,14 +279,14 @@ async fn imports_v1_history_once_without_changing_source_or_run_identity()
         assert!(!native.1.is_empty());
         assert_eq!(native.2.as_deref(), Some("resource-v1"));
         let imported_thread: Option<String> = sqlx::query_scalar(
-            "SELECT \"threadId\" FROM public.mastra_workflow_runs \
+            "SELECT \"threadId\" FROM public.scarlett_workflow_runs \
              WHERE workflow_name = 'legacy-flow' AND run_id = 'legacy-run'",
         )
         .fetch_one(&pool)
         .await?;
         assert_eq!(imported_thread.as_deref(), Some("thread-imported"));
         let unrelated: Vec<i32> = sqlx::query_scalar(
-            r#"INSERT INTO public.mastra_workflow_runs
+            r#"INSERT INTO public.scarlett_workflow_runs
                 (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq",
                  "startStateSeq", "stateShared", "stateSeq", "statePatchCount", "statePatchBytes",
                  "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
@@ -337,7 +337,7 @@ async fn imports_v1_history_once_without_changing_source_or_run_identity()
         assert_eq!(suspended.len(), 1);
         assert_eq!(suspended[0].run_id, "legacy-run");
         sqlx::query(
-            "DELETE FROM public.mastra_workflow_runs \
+            "DELETE FROM public.scarlett_workflow_runs \
              WHERE workflow_name = 'legacy-flow' AND run_id LIKE 'unrelated-%'",
         )
         .execute(&pool)
@@ -348,7 +348,7 @@ async fn imports_v1_history_once_without_changing_source_or_run_identity()
         assert!(native.6.starts_with("2024-01-02 03:04:05.123456"));
 
         let entries: Vec<(i32, String, Option<String>, Option<Value>)> = sqlx::query_as(
-            "SELECT seq, kind, step_id, payload FROM public.mastra_workflow_run_entries \
+            "SELECT seq, kind, step_id, payload FROM public.scarlett_workflow_run_entries \
              WHERE workflow_name = 'legacy-flow' AND run_id = 'legacy-run' ORDER BY seq",
         )
         .fetch_all(&pool)
@@ -386,7 +386,7 @@ async fn native_winner_and_tie_policy_do_not_overwrite_the_wrong_owner()
             ("legacy-wins", "2024-01-01 00:00:00"),
         ] {
             sqlx::query(
-                "INSERT INTO public.mastra_workflow_runs \
+                "INSERT INTO public.scarlett_workflow_runs \
                  (workflow_name, run_id, status, header, \"lastSeq\", \"startStateSeq\", \
                   \"stateShared\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \
                   \"runToken\", \"createdAt\", \"updatedAt\") \
@@ -398,7 +398,7 @@ async fn native_winner_and_tie_policy_do_not_overwrite_the_wrong_owner()
             .execute(&pool)
             .await?;
             sqlx::query(
-                "INSERT INTO public.mastra_workflow_run_entries \
+                "INSERT INTO public.scarlett_workflow_run_entries \
                  (workflow_name, run_id, seq, kind, step_id, payload) \
                  VALUES ($1, 'run', 1, 'step', 'native-step', '{\"keep\":true}')",
             )
@@ -412,7 +412,7 @@ async fn native_winner_and_tie_policy_do_not_overwrite_the_wrong_owner()
             WorkflowHistoryImportOutcome::NativeWon,
         );
         let native: (String, Value, String) = sqlx::query_as(
-            "SELECT status, header, \"runToken\" FROM public.mastra_workflow_runs \
+            "SELECT status, header, \"runToken\" FROM public.scarlett_workflow_runs \
              WHERE workflow_name = 'native-wins' AND run_id = 'run'",
         )
         .fetch_one(&pool)
@@ -431,14 +431,14 @@ async fn native_winner_and_tie_policy_do_not_overwrite_the_wrong_owner()
             WorkflowHistoryImportOutcome::Imported { entries: 1 },
         );
         let migrated: (String, Value, i32, String) = sqlx::query_as(
-            "SELECT status, header, \"lastSeq\", \"runToken\" FROM public.mastra_workflow_runs \
+            "SELECT status, header, \"lastSeq\", \"runToken\" FROM public.scarlett_workflow_runs \
              WHERE workflow_name = 'legacy-wins' AND run_id = 'run'",
         )
         .fetch_one(&pool)
         .await?;
         assert_eq!(migrated.0, "legacy");
         let archived_native: Value = sqlx::query_scalar(
-            "SELECT displaced_native FROM public.mastra_workflow_v1_retired \
+            "SELECT displaced_native FROM public.scarlett_workflow_v1_retired \
              WHERE source_schema = 'legacy' AND workflow_name = 'legacy-wins' AND run_id = 'run'",
         )
         .fetch_one(&pool)
@@ -448,7 +448,7 @@ async fn native_winner_and_tie_policy_do_not_overwrite_the_wrong_owner()
         assert_ne!(migrated.3, "stable-native-token");
         assert_eq!(migrated.2, 1);
         let native_entries: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM public.mastra_workflow_run_entries \
+            "SELECT count(*) FROM public.scarlett_workflow_run_entries \
              WHERE workflow_name = 'legacy-wins' AND run_id = 'run' \
                AND step_id = 'native-step'",
         )
@@ -483,7 +483,7 @@ async fn pages_atomically_retire_native_and_imported_histories_without_resurrect
         )
         .await?;
         sqlx::query(
-            "INSERT INTO public.mastra_workflow_runs \
+            "INSERT INTO public.scarlett_workflow_runs \
              (workflow_name, run_id, status, header, \"lastSeq\", \"startStateSeq\", \
               \"stateShared\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \
               \"runToken\", \"createdAt\", \"updatedAt\") \
@@ -495,7 +495,7 @@ async fn pages_atomically_retire_native_and_imported_histories_without_resurrect
         .execute(&pool)
         .await?;
         sqlx::query(
-            "INSERT INTO public.mastra_workflow_run_entries \
+            "INSERT INTO public.scarlett_workflow_run_entries \
              (workflow_name, run_id, seq, kind, step_id, payload) \
              VALUES ('legacy-winner', 'run', 1, 'step', 'native-step', '{\"durable\":true}')",
         )
@@ -513,12 +513,12 @@ async fn pages_atomically_retire_native_and_imported_histories_without_resurrect
             import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await?,
             WorkflowHistoryImportPage::Complete,
         );
-        let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM public.mastra_workflow_snapshot")
+        let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_snapshot")
             .fetch_one(&pool)
             .await?;
         assert_eq!(remaining, 0);
         let legacy_archive: Value = sqlx::query_scalar(
-            "SELECT displaced_native FROM public.mastra_workflow_v1_retired \
+            "SELECT displaced_native FROM public.scarlett_workflow_v1_retired \
              WHERE source_schema = 'public' AND workflow_name = 'legacy-winner' AND run_id = 'run'",
         )
         .fetch_one(&pool)
@@ -526,13 +526,13 @@ async fn pages_atomically_retire_native_and_imported_histories_without_resurrect
         assert_eq!(legacy_archive["run"]["runToken"], "native-old-token");
         assert_eq!(legacy_archive["entries"][0]["step_id"], "native-step");
         let native_loser: String = sqlx::query_scalar(
-            "SELECT snapshot_text FROM public.mastra_workflow_v1_retired \
+            "SELECT snapshot_text FROM public.scarlett_workflow_v1_retired \
              WHERE source_schema = 'public' AND workflow_name = 'native-winner' AND run_id = 'run'",
         )
         .fetch_one(&pool)
         .await?;
         assert!(native_loser.contains("\"legacy\": {\"kept\": true}"));
-        sqlx::query("DELETE FROM public.mastra_workflow_runs WHERE workflow_name = 'native-winner' AND run_id = 'run'")
+        sqlx::query("DELETE FROM public.scarlett_workflow_runs WHERE workflow_name = 'native-winner' AND run_id = 'run'")
             .execute(&pool)
             .await?;
         assert_eq!(
@@ -540,7 +540,7 @@ async fn pages_atomically_retire_native_and_imported_histories_without_resurrect
             WorkflowHistoryImportPage::Complete,
         );
         let resurrected: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM public.mastra_workflow_runs WHERE workflow_name = 'native-winner' AND run_id = 'run'",
+            "SELECT count(*) FROM public.scarlett_workflow_runs WHERE workflow_name = 'native-winner' AND run_id = 'run'",
         )
         .fetch_one(&pool)
         .await?;
@@ -562,14 +562,14 @@ async fn page_cutover_stops_and_retains_ambiguous_active_and_nonterminal_source(
             import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await,
             Err(WorkflowHistoryImportError::ActiveOwner { .. })
         ));
-        let retained: i64 = sqlx::query_scalar("SELECT count(*) FROM public.mastra_workflow_snapshot WHERE workflow_name = 'active'")
+        let retained: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_snapshot WHERE workflow_name = 'active'")
             .fetch_one(&pool)
             .await?;
         assert_eq!(retained, 1);
-        sqlx::query("DELETE FROM public.mastra_workflow_snapshot WHERE workflow_name = 'active'")
+        sqlx::query("DELETE FROM public.scarlett_workflow_snapshot WHERE workflow_name = 'active'")
             .execute(&pool)
             .await?;
-        sqlx::query("DELETE FROM public.mastra_workflow_run_owners WHERE \"runId\" = 'run'")
+        sqlx::query("DELETE FROM public.scarlett_workflow_run_owners WHERE \"runId\" = 'run'")
             .execute(&pool)
             .await?;
 
@@ -578,15 +578,15 @@ async fn page_cutover_stops_and_retains_ambiguous_active_and_nonterminal_source(
             import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await,
             Err(WorkflowHistoryImportError::NonTerminalStatus { .. })
         ));
-        let retained: i64 = sqlx::query_scalar("SELECT count(*) FROM public.mastra_workflow_snapshot WHERE workflow_name = 'nonterminal-v1'")
+        let retained: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_snapshot WHERE workflow_name = 'nonterminal-v1'")
             .fetch_one(&pool)
             .await?;
         assert_eq!(retained, 1);
-        sqlx::query("DELETE FROM public.mastra_workflow_snapshot WHERE workflow_name = 'nonterminal-v1'")
+        sqlx::query("DELETE FROM public.scarlett_workflow_snapshot WHERE workflow_name = 'nonterminal-v1'")
             .execute(&pool)
             .await?;
 
-        sqlx::query("ALTER TABLE public.mastra_workflow_snapshot DROP CONSTRAINT public_mastra_workflow_snapshot_workflow_name_run_id_key")
+        sqlx::query("ALTER TABLE public.scarlett_workflow_snapshot DROP CONSTRAINT public_scarlett_workflow_snapshot_workflow_name_run_id_key")
             .execute(&pool)
             .await?;
         insert_public_legacy(&pool, "ambiguous", "run", json!({"status":"success"}), "2024-01-01 00:00:00").await?;
@@ -595,7 +595,7 @@ async fn page_cutover_stops_and_retains_ambiguous_active_and_nonterminal_source(
             import_workflow_history_v1_page(&pool, NonZeroU32::new(1).ok_or("nonzero")?).await,
             Err(WorkflowHistoryImportError::AmbiguousRunKey { .. })
         ));
-        let retained: i64 = sqlx::query_scalar("SELECT count(*) FROM public.mastra_workflow_snapshot WHERE workflow_name = 'ambiguous'")
+        let retained: i64 = sqlx::query_scalar("SELECT count(*) FROM public.scarlett_workflow_snapshot WHERE workflow_name = 'ambiguous'")
             .fetch_one(&pool)
             .await?;
         assert_eq!(retained, 2);
@@ -653,7 +653,7 @@ async fn active_owner_and_shared_state_history_are_left_untouched() -> Result<()
         )
         .await?;
         sqlx::query(
-            r#"INSERT INTO public.mastra_workflow_runs
+            r#"INSERT INTO public.scarlett_workflow_runs
                (workflow_name, run_id, status, header, "lastSeq", "startStateSeq",
                 "stateShared", "stateSeq", "statePatchCount", "statePatchBytes",
                 "runToken", "createdAt", "updatedAt")
@@ -663,14 +663,14 @@ async fn active_owner_and_shared_state_history_are_left_untouched() -> Result<()
         .execute(&pool)
         .await?;
         sqlx::query(
-            r#"INSERT INTO public.mastra_workflow_run_entries
+            r#"INSERT INTO public.scarlett_workflow_run_entries
                (workflow_name, run_id, seq, kind, payload)
                VALUES ('shared-base', 'shared-base-run', 1, 'state', '{"ok":true}')"#,
         )
         .execute(&pool)
         .await?;
         sqlx::query(
-            r#"INSERT INTO public.mastra_workflow_run_entries
+            r#"INSERT INTO public.scarlett_workflow_run_entries
                (workflow_name, run_id, seq, kind, payload)
                VALUES ('shared-child', 'shared-child-run', 1, 'state-base',
                        '{"workflowName":"shared-base","runId":"shared-base-run","seq":1}')"#,
@@ -704,7 +704,7 @@ async fn active_owner_and_shared_state_history_are_left_untouched() -> Result<()
             WorkflowHistoryImportOutcome::ActiveOwner,
         );
         sqlx::query(
-            "INSERT INTO public.mastra_workflow_runs \
+            "INSERT INTO public.scarlett_workflow_runs \
              (workflow_name, run_id, status, header, \"lastSeq\", \"startStateSeq\", \
               \"stateShared\", \"stateSeq\", \"statePatchCount\", \"statePatchBytes\", \
               \"runToken\", \"createdAt\", \"updatedAt\") \
@@ -714,7 +714,7 @@ async fn active_owner_and_shared_state_history_are_left_untouched() -> Result<()
         .execute(&pool)
         .await?;
         sqlx::query(
-            "INSERT INTO public.mastra_workflow_run_entries \
+            "INSERT INTO public.scarlett_workflow_run_entries \
              (workflow_name, run_id, seq, kind, payload) \
              VALUES ('shared-child', 'child', 1, 'state-base', \
                      '{\"workflowName\":\"shared\",\"runId\":\"shared-run\",\"seq\":0}')",
@@ -730,14 +730,14 @@ async fn active_owner_and_shared_state_history_are_left_untouched() -> Result<()
             WorkflowHistoryImportOutcome::LegacyWinnerBlockedBySharedState,
         );
         let unchanged: (Value, String) = sqlx::query_as(
-            "SELECT header, \"runToken\" FROM public.mastra_workflow_runs \
+            "SELECT header, \"runToken\" FROM public.scarlett_workflow_runs \
              WHERE workflow_name = 'shared' AND run_id = 'shared-run'",
         )
         .fetch_one(&pool)
         .await?;
         assert_eq!(unchanged, (json!({}), "shared-native".to_owned()));
         let legacy_run_count: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM public.mastra_workflow_runs WHERE workflow_name = 'active'",
+            "SELECT count(*) FROM public.scarlett_workflow_runs WHERE workflow_name = 'active'",
         )
         .fetch_one(&pool)
         .await?;
@@ -782,7 +782,7 @@ async fn suspended_listing_excludes_threadless_rows_before_budget_and_keeps_scop
             }
         });
         sqlx::query(
-            r#"INSERT INTO legacy.mastra_workflow_snapshot
+            r#"INSERT INTO legacy.scarlett_workflow_snapshot
                (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
                VALUES ('threadless-budget', 'budget-valid', 'resource-budget', $1,
                        '2024-01-02 00:00:00', '2024-01-02 00:00:00')"#,
@@ -804,7 +804,7 @@ async fn suspended_listing_excludes_threadless_rows_before_budget_and_keeps_scop
             }
         });
         sqlx::query(
-            r#"INSERT INTO legacy.mastra_workflow_snapshot
+            r#"INSERT INTO legacy.scarlett_workflow_snapshot
                (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
                VALUES ('threadless-budget', 'budget-threadless-imported', 'resource-budget', $1,
                        '2024-01-02 00:00:00', '2024-01-02 00:00:00')"#,
@@ -824,7 +824,7 @@ async fn suspended_listing_excludes_threadless_rows_before_budget_and_keeps_scop
         ));
 
         let bulk = sqlx::query(
-            r#"INSERT INTO public.mastra_workflow_runs
+            r#"INSERT INTO public.scarlett_workflow_runs
                (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq",
                 "startStateSeq", "stateShared", "stateSeq", "statePatchCount", "statePatchBytes",
                 "runToken", "createdAt", "updatedAt")
@@ -852,7 +852,7 @@ async fn suspended_listing_excludes_threadless_rows_before_budget_and_keeps_scop
             }
         });
         sqlx::query(
-            r#"INSERT INTO legacy.mastra_workflow_snapshot
+            r#"INSERT INTO legacy.scarlett_workflow_snapshot
                (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
                VALUES ('threadless-scoped', 'scoped-valid', 'resource-scoped', $1,
                        '2024-01-02 00:00:00', '2024-01-02 00:00:00')"#,
@@ -873,7 +873,7 @@ async fn suspended_listing_excludes_threadless_rows_before_budget_and_keeps_scop
             }
         });
         sqlx::query(
-            r#"INSERT INTO legacy.mastra_workflow_snapshot
+            r#"INSERT INTO legacy.scarlett_workflow_snapshot
                (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
                VALUES ('threadless-scoped', 'scoped-threadless', 'resource-scoped', $1,
                        '2024-01-02 00:00:00', '2024-01-02 00:00:00')"#,

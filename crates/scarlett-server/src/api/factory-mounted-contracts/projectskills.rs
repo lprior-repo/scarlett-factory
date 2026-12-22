@@ -117,6 +117,86 @@ async fn mounted_skill_catalog_and_project_writes_round_trip_isolated_content() 
 }
 
 #[tokio::test]
+async fn mounted_named_project_skill_rejects_unsupported_methods_without_deleting() -> TestResult {
+    let fx = fixture().await?;
+    insert_project(&fx.pool, PROJECT_ID, "Unsupported skill method fixture").await?;
+    let router = router_for(&fx).await?;
+    let collection_path = format!("/web/factory/projects/{PROJECT_ID}/skills");
+    let named_path = format!("{collection_path}/{PROJECT_SKILL}");
+    let content = project_skill_content(
+        "Protected skill",
+        "Keep this content after rejected methods.",
+    );
+    let (status, created) = send(
+        &router,
+        Method::POST,
+        &collection_path,
+        Some(json!({"name":PROJECT_SKILL,"content":content})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+
+    // The request gate fronts the router: outside the contract's PUT and DELETE it answers
+    // with its plain-text 404, so none of these reach the handler.
+    for method in [Method::POST, Method::PATCH] {
+        let (status, _, body) = raw(&router, method.clone(), &named_path, None).await?;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "{method}: {}",
+            String::from_utf8_lossy(&body)
+        );
+    }
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(named_path.as_str())
+        .header(header::HOST, "localhost")
+        .header(header::ACCEPT, "application/json")
+        .body(Body::empty())?;
+    let response = tower::ServiceExt::oneshot(router.clone(), request).await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    // The handler refuses them as well: it once treated every method but PUT as DELETE.
+    let mut storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
+    storage.pool = fx.pool.clone();
+    let handler = Router::new()
+        .route(
+            "/web/factory/projects/{id}/skills/{name}",
+            axum::routing::any(crate::units::factory_skill_write_routes::named),
+        )
+        .layer(axum::Extension(storage));
+    for method in [Method::GET, Method::POST, Method::PATCH] {
+        let (status, response) = send(&handler, method.clone(), &named_path, None).await?;
+        assert_eq!(
+            status,
+            StatusCode::METHOD_NOT_ALLOWED,
+            "{method}: {response}"
+        );
+        assert_eq!(response, json!({"error":"method not allowed"}), "{method}");
+    }
+
+    let (status, catalog) = send(
+        &router,
+        Method::GET,
+        &format!("/web/factory/skills?projectId={PROJECT_ID}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    let persisted = catalog["skills"]
+        .as_array()
+        .and_then(|skills| skills.iter().find(|skill| skill["name"] == PROJECT_SKILL))
+        .ok_or("rejected method deleted the project skill")?;
+    assert_eq!(persisted["description"], "Protected skill");
+    assert_eq!(
+        persisted["content"],
+        "Keep this content after rejected methods."
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_controller_skill_prepare_and_invoke_reject_unavailable_sessions() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;

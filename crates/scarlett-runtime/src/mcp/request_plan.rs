@@ -4,11 +4,11 @@ use crate::mcp::{
 };
 
 pub const FACTORY_MCP_DESCRIPTION: &str =
-    "Manage work items, sessions and decisions in a Mastra Factory.";
+    "Manage work items, sessions and decisions in a Scarlett Factory.";
 pub const FACTORY_MCP_LEGACY_MODE: &str = "stateless";
 pub const FACTORY_ACTIVITY_EVENT: &str = "factory.activity";
 pub const FACTORY_MCP_INSTRUCTIONS: &str = concat!(
-    "A Mastra Factory tracks software work as work items on a board; agent sessions plan and build them. ",
+    "A Scarlett Factory tracks software work as work items on a board; agent sessions plan and build them. ",
     "Start with `factory_list_attention` for what needs a person, or `search` and `fetch` to find a work item. ",
     "Work item tools file, update, move and follow items; session tools start, message and follow the agent sessions working on them. ",
     "Every call runs as the signed-in user. When the Factory has a repository, session tools act from a private connector session of theirs."
@@ -185,7 +185,7 @@ pub async fn plan_mcp_request<P: RequestPlanPorts>(
         interactive: true,
         actor_profile,
     };
-    let display_name = project.name.as_deref().unwrap_or("Mastra");
+    let display_name = project.name.as_deref().unwrap_or("Scarlett");
     let server = McpServerPlan {
         id: format!("factory-{factory_project_id}"),
         name: format!("{display_name} Factory"),

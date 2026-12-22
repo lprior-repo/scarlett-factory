@@ -3,7 +3,7 @@ use serde_json::Value;
 use sqlx::{PgExecutor, PgPool, Row, postgres::PgRow};
 use thiserror::Error;
 
-pub(crate) const OM_TABLE: &str = "\"public\".\"mastra_observational_memory\"";
+pub(crate) const OM_TABLE: &str = "\"public\".\"scarlett_observational_memory\"";
 pub(crate) const GENERATION_ORDER: &str = "\"generationCount\" DESC, \"createdAt\" ASC, id ASC";
 
 pub(crate) const SELECT_RECORD: &str = r#"SELECT id, scope, "threadId", "resourceId",
@@ -20,7 +20,7 @@ pub(crate) const SELECT_RECORD: &str = r#"SELECT id, scope, "threadId", "resourc
     FLOOR(EXTRACT(EPOCH FROM ("lastBufferedAtTime" AT TIME ZONE 'UTC')) * 1000)::bigint
         AS last_buffered_at_time_ms,
     config, metadata, "observedMessageIds", "observedTimezone", "supersededBy"
-    FROM "public"."mastra_observational_memory""#;
+    FROM "public"."scarlett_observational_memory""#;
 
 #[derive(Debug, Error)]
 pub enum OmRecordError {
@@ -139,7 +139,7 @@ pub async fn insert_observational_memory_record<'e, E: PgExecutor<'e>>(
     let sql = format!(
         "INSERT INTO {OM_TABLE} (
           id, \"lookupKey\", scope, \"resourceId\", \"threadId\",
-          \"activeObservations\", \"activeObservationsPendingUpdate\",
+          \"activeObservations\", \"activeObservationsPendingUpdate\", \"bufferedObservationTokens\",
           \"originType\", config, \"generationCount\", \"lastObservedAt\", \"lastObservedAtZ\",
           \"lastReflectionAt\", \"lastReflectionAtZ\",
           \"pendingMessageTokens\", \"totalTokensObserved\", \"observationTokenCount\",
@@ -151,17 +151,17 @@ pub async fn insert_observational_memory_record<'e, E: PgExecutor<'e>>(
           \"observedTimezone\", metadata, \"createdAt\", \"createdAtZ\", \"updatedAt\", \"updatedAtZ\",
           \"supersededBy\"
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, NULL, $7, $8, $9,
-          (to_timestamp($10::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($11::float8 / 1000.0),
+          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+          (to_timestamp($12::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($13::float8 / 1000.0),
           NULL, NULL,
-          $12, $13, $14, $15, $16,
-          $17, $18, $19, $20,
-          $21, $22, $23, $24,
-          $25, (to_timestamp($26::float8 / 1000.0) AT TIME ZONE 'UTC'),
-          $27, $28,
-          (to_timestamp($29::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($30::float8 / 1000.0),
+          $14, $15, $16, $17, $18,
+          $19, $20, $21, $22,
+          $23, $24, $25, $26,
+          $27, (to_timestamp($28::float8 / 1000.0) AT TIME ZONE 'UTC'),
+          $29, $30,
           (to_timestamp($31::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($32::float8 / 1000.0),
-          $33
+          (to_timestamp($33::float8 / 1000.0) AT TIME ZONE 'UTC'), to_timestamp($34::float8 / 1000.0),
+          $35
         )"
     );
     sqlx::query(&sql)
@@ -176,6 +176,8 @@ pub async fn insert_observational_memory_record<'e, E: PgExecutor<'e>>(
                 .filter(|thread| !thread.is_empty()),
         )
         .bind(&record.active_observations)
+        .bind(&record.buffered_observations)
+        .bind(&record.buffered_observation_tokens)
         .bind(&record.origin_type)
         .bind(config)
         .bind(record.generation_count)

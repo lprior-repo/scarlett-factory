@@ -36,7 +36,7 @@ async fn sandbox_environment_routes_redact_persist_and_refuse_without_mutation()
     .fetch_one(&fx.pool)
     .await?;
     assert_ne!(stored_value, SECRET);
-    assert!(stored_value.starts_with("mastra:factory-secret:v1:"));
+    assert!(stored_value.starts_with("scarlett:factory-secret:v1:"));
     assert_eq!(stored_applies, "both");
 
     let (status, listed) = send(

@@ -16,14 +16,11 @@ const PROVIDER_DEFAULT_MODELS: [(&str, &str); 5] = [
     ("kimi-for-coding", "kimi-code-plan-cn/kimi-for-coding"),
     ("xai", "xai/grok-4.5"),
 ];
-const MASTRA_GATEWAY_PROVIDER: &str = "mastra-gateway";
-const MASTRA_GATEWAY_DEFAULT_MODEL: &str = "mastra/anthropic/claude-opus-5.5";
 const STORAGE_UNAVAILABLE: &str =
     "[factory] model credential storage is unavailable; providers will show as not set:";
 
 fn auth_provider_id(provider: &str) -> &str {
     match provider {
-        "mastra" => MASTRA_GATEWAY_PROVIDER,
         "openai" => "openai-codex",
         "kimi-code-plan-cn" => "kimi-for-coding",
         other => other,
@@ -259,13 +256,9 @@ impl<'a> TenantStore<'a> {
                 return Ok(None);
             }
         }
-        let default = PROVIDER_DEFAULT_MODELS
+        Ok(PROVIDER_DEFAULT_MODELS
             .iter()
             .find(|(provider, _)| self.has(provider))
-            .map(|(_, model)| (*model).to_string());
-        Ok(default.or_else(|| {
-            self.has(MASTRA_GATEWAY_PROVIDER)
-                .then(|| MASTRA_GATEWAY_DEFAULT_MODEL.to_string())
-        }))
+            .map(|(_, model)| (*model).to_string()))
     }
 }

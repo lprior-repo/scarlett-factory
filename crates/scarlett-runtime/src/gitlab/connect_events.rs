@@ -35,7 +35,7 @@ pub trait PlatformLog {
 
 pub fn write_platform_log(level: &str, message: &str, fields: &Value) -> String {
     format!(
-        "[Mastra Factory] {} {} {}\n",
+        "[Scarlett Factory] {} {} {}\n",
         level.to_uppercase(),
         message,
         fields

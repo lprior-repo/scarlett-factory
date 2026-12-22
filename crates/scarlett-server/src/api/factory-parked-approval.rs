@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use sqlx::{FromRow, PgPool};
 
 use super::{
-    ProjectReads, factory_audit_write, factory_mastra_api_agent_controller::Registry,
+    ProjectReads, factory_audit_write, factory_scarlett_api_agent_controller::Registry,
     factory_route_registry, local_mutation_request, native_json,
 };
 use std::sync::Arc;

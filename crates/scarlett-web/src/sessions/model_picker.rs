@@ -10,6 +10,7 @@ const THINKING_LEVELS: [&str; 6] = ["off", "low", "medium", "high", "xhigh", "ma
 const DEFAULT_THINKING_LEVEL: &str = "medium";
 const MAX_MODEL_ID_CHARS: usize = 256;
 const UNAVAILABLE_SUFFIX: &str = " (unavailable)";
+const UNSUPPORTED_CHAT_REASON: &str = "This model does not have a verified controller chat route yet.";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +64,10 @@ struct CatalogModel {
     id: String,
     model_name: String,
     provider: String,
+    #[serde(default)]
+    chat_supported: Option<bool>,
+    #[serde(default)]
+    chat_support_reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -78,6 +83,7 @@ struct Choice {
     label: String,
     selection: Value,
     disabled: bool,
+    reason: Option<String>,
 }
 
 pub(super) struct SessionModels {
@@ -129,26 +135,52 @@ fn usable_thinking<'a>(pack_level: Option<&'a str>, settings_level: Option<&'a s
 }
 
 /// The server requires the pack's first entry to exist and parse before it saves and
-/// routes a pack selection; the catalog projection lists Gateway models, not scoped
+/// routes a pack selection; the catalog projection lists server models, not scoped
 /// direct-provider keys, so membership must not gate availability.
-fn pack_head_usable(pack: &ModelPack) -> bool {
-    pack.models
-        .first()
-        .is_some_and(|entry| model_id_is_usable(&entry.model_id))
+fn model_id_is_supported(catalog: &ModelCatalog, model_id: &str) -> bool {
+    catalog
+        .models
+        .iter()
+        .find(|model| model.id == model_id)
+        .is_none_or(|model| model.chat_supported != Some(false))
 }
 
-/// The server saves "Factory default" as the factory's default model pack and refuses
-/// it when no such pack is set or its head fails the turn-resolution gate, so the
-/// choice is only enabled when the default pack exists with a usable head.
+fn pack_head_usable(catalog: &ModelCatalog, pack: &ModelPack) -> bool {
+    pack.models.first().is_some_and(|entry| {
+        model_id_is_usable(&entry.model_id)
+            && model_id_is_supported(catalog, &entry.model_id)
+    })
+}
+
 fn default_choice(catalog: &ModelCatalog) -> Choice {
     let default_pack = catalog
         .default_model_pack_id
         .as_deref()
         .and_then(|id| catalog.model_packs.iter().find(|pack| pack.id == id));
-    let usable = default_pack.is_some_and(pack_head_usable);
+    let usable = default_pack.is_some_and(|pack| pack_head_usable(catalog, pack));
+    let reason = default_pack
+        .and_then(|pack| pack.models.first())
+        .and_then(|entry| catalog.models.iter().find(|model| model.id == entry.model_id))
+        .filter(|model| model.chat_supported == Some(false))
+        .map(|model| {
+            model
+                .chat_support_reason
+                .clone()
+                .unwrap_or_else(|| UNSUPPORTED_CHAT_REASON.to_owned())
+        })
+        .or_else(|| {
+            default_pack
+                .and_then(|pack| pack.models.first())
+                .and_then(|entry| catalog.models.iter().find(|model| model.id == entry.model_id))
+                .filter(|model| model.chat_supported == Some(false))
+                .map(|_| UNSUPPORTED_CHAT_REASON.to_owned())
+        });
     let label = match default_pack {
         Some(_) if usable => "Factory default".to_owned(),
-        Some(_) => format!("Factory default{UNAVAILABLE_SUFFIX}"),
+        Some(_) => format!(
+            "Factory default{UNAVAILABLE_SUFFIX}{}",
+            reason.as_deref().map_or_else(String::new, |reason| format!(": {reason}"))
+        ),
         None => "Factory default (no default pack set)".to_owned(),
     };
     Choice {
@@ -156,21 +188,50 @@ fn default_choice(catalog: &ModelCatalog) -> Choice {
         label,
         selection: json!({"kind":"default"}),
         disabled: !usable,
+        reason,
     }
 }
 
 fn choices(data: &SessionModels) -> Vec<Choice> {
     let mut options = vec![default_choice(&data.catalog)];
     options.extend(data.catalog.model_packs.iter().map(|pack| {
-        let usable = pack_head_usable(pack);
+        let usable = pack_head_usable(&data.catalog, pack);
         Choice {
             key: format!("pack:{}", pack.id),
             label: match usable {
                 true => format!("Pack: {}", pack.name),
-                false => format!("Pack: {}{UNAVAILABLE_SUFFIX}", pack.name),
+                false => format!(
+                    "Pack: {}{UNAVAILABLE_SUFFIX}{}",
+                    pack.name,
+                    pack.models
+                        .first()
+                        .and_then(|entry| data.catalog.models.iter().find(|model| model.id == entry.model_id))
+                        .filter(|model| model.chat_supported == Some(false))
+                        .map(|model| {
+                            format!(
+                                ": {}",
+                                model
+                                    .chat_support_reason
+                                    .as_deref()
+                                    .unwrap_or(UNSUPPORTED_CHAT_REASON)
+                            )
+                        })
+                        .unwrap_or_default()
+                ),
             },
             selection: json!({"kind":"pack","packId":pack.id}),
             disabled: !usable,
+            reason: pack
+                .models
+                .first()
+                .and_then(|entry| {
+                    data.catalog
+                        .models
+                        .iter()
+                        .find(|model| model.id == entry.model_id)
+                })
+                .filter(|model| model.chat_supported == Some(false))
+                .and_then(|model| model.chat_support_reason.clone()),
         }
     }));
     let mut seen = HashSet::new();
@@ -187,14 +248,29 @@ fn choices(data: &SessionModels) -> Vec<Choice> {
                 .and_then(|entry| entry.thinking_level.as_deref()),
             data.address.settings.thinking_level.as_deref(),
         );
-        let usable = model_id_is_usable(&model.id);
+        let usable = model_id_is_usable(&model.id) && model.chat_supported != Some(false);
         options.push(Choice {
             key: format!("model:{}", model.id),
             label: match usable {
                 true => format!("Model: {} · {}", model.model_name, model.provider),
                 false => format!(
-                    "Model: {} · {}{UNAVAILABLE_SUFFIX}",
-                    model.model_name, model.provider
+                    "Model: {} · {}{UNAVAILABLE_SUFFIX}{}",
+                    model.model_name,
+                    model.provider,
+                    model
+                        .chat_support_reason
+                        .as_deref()
+                        .filter(|_| model.chat_supported == Some(false))
+                        .map_or_else(
+                            || {
+                                if model.chat_supported == Some(false) {
+                                    format!(": {UNSUPPORTED_CHAT_REASON}")
+                                } else {
+                                    String::new()
+                                }
+                            },
+                            |reason| format!(": {reason}"),
+                        )
                 ),
             },
             selection: json!({
@@ -203,6 +279,9 @@ fn choices(data: &SessionModels) -> Vec<Choice> {
                 "thinkingLevel":thinking
             }),
             disabled: !usable,
+            reason: (model.chat_supported == Some(false))
+                .then(|| model.chat_support_reason.clone())
+                .flatten(),
         });
     }
     let selection = &data.catalog.model_selection;
@@ -217,6 +296,7 @@ fn choices(data: &SessionModels) -> Vec<Choice> {
             label: format!("Unavailable pack: {id}"),
             selection: json!({"kind":"pack","packId":id}),
             disabled: true,
+            reason: None,
         });
     }
     if selection["kind"] == "model"
@@ -229,6 +309,7 @@ fn choices(data: &SessionModels) -> Vec<Choice> {
             label: format!("Unavailable model: {}", data.address.model_id),
             selection: Value::Null,
             disabled: true,
+            reason: None,
         });
     }
     options
@@ -382,6 +463,9 @@ pub(super) fn SessionModelPicker(mut data: SessionData) -> Element {
             rsx! {
                 section { class: "session-model-picker", "data-testid": "session-model-picker", aria_busy: saving(),
                     label { r#for: "session-model-choice", "Session model" }
+                    if let Some(reason) = selected_choice.as_ref().and_then(|item| item.reason.as_deref()) {
+                        p { class: "error", role: "status", "data-testid": "session-model-support-reason", "{reason}" }
+                    }
                     select {
                         id: "session-model-choice",
                         "data-testid": "session-model-choice",
@@ -676,6 +760,52 @@ mod tests {
         let keeper = choice(&absent, OPUS_KEY);
         assert!(keeper.disabled);
         assert_eq!(keeper.label, format!("Unavailable model: {OPUS}"));
+    }
+
+    #[test]
+    fn server_unsupported_model_disables_direct_and_pack_head_choices() {
+        let mut payload = catalog_json(json!([
+            {"id": "unsupported-pack", "name": "Unsupported", "models": [{"modelId": "opencode/o4-mini"}]},
+            {"id": "supported-pack", "name": "Supported", "models": [{"modelId": OPUS}]},
+        ]));
+        payload["defaultModelPackId"] = json!("unsupported-pack");
+        payload["modelSelection"] = json!({"kind": "default"});
+        payload["models"] = json!([
+            {"id": "opencode/o4-mini", "modelName": "O4 Mini", "provider": "OpenCode", "chatSupported": false, "chatSupportReason": "This model does not have a verified controller chat route yet."},
+            {"id": OPUS, "modelName": "Opus", "provider": "Anthropic", "chatSupported": true},
+        ]);
+        let data = parse(session_json(payload));
+        let model = choice(&data, "model:opencode/o4-mini");
+        assert!(model.disabled);
+        assert_eq!(
+            model.label,
+            format!("Model: O4 Mini · OpenCode{UNAVAILABLE_SUFFIX}: {UNSUPPORTED_CHAT_REASON}")
+        );
+        assert_eq!(model.reason.as_deref(), Some(UNSUPPORTED_CHAT_REASON));
+        let pack = choice(&data, "pack:unsupported-pack");
+        assert!(pack.disabled);
+        assert_eq!(
+            pack.label,
+            format!("Pack: Unsupported{UNAVAILABLE_SUFFIX}: {UNSUPPORTED_CHAT_REASON}")
+        );
+        assert_eq!(pack.reason.as_deref(), Some(UNSUPPORTED_CHAT_REASON));
+        assert!(!choice(&data, "pack:supported-pack").disabled);
+        assert!(choice(&data, "default").disabled);
+        assert_eq!(choice(&data, "default").reason.as_deref(), Some(UNSUPPORTED_CHAT_REASON));
+        assert!(!choice(&data, OPUS_KEY).disabled);
+    }
+
+    #[test]
+    fn absent_chat_support_keeps_legacy_catalog_choices_selectable() {
+        let mut payload = catalog_json(json!([
+            {"id": "fast", "name": "Fast", "models": [{"modelId": OPUS}]},
+        ]));
+        payload["models"] = json!([
+            {"id": OPUS, "modelName": "Opus", "provider": "Anthropic"},
+        ]);
+        let data = parse(session_json(payload));
+        assert!(!choice(&data, OPUS_KEY).disabled);
+        assert!(!choice(&data, "pack:fast").disabled);
     }
 
     #[test]

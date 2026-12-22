@@ -4,11 +4,10 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, header},
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
 
 use super::{
-    ProjectReads, factory_mastra_api_agent_generate, factory_mastra_api_agents,
-    factory_mastra_api_stored_extra, factory_mastra_api_workflows::dynamic::Services,
+    ProjectReads, factory_scarlett_api_agent_generate, factory_scarlett_api_agents,
+    factory_scarlett_api_workflows::dynamic::Services,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -50,7 +49,7 @@ pub(super) fn invoke_agent<'a>(
         body["requestContext"] = request_context.clone();
         if agent_id == "code-agent" {
             let resource = request_context
-                .get("mastra__resourceId")
+                .get("scarlett__resourceId")
                 .and_then(Value::as_str)
                 .filter(|v| !v.is_empty())
                 .unwrap_or(crate::units::factory_request_auth::LOCAL_USER_ID);
@@ -76,7 +75,7 @@ pub(super) fn invoke_agent<'a>(
         )?;
         let mut request = request;
         *request.extensions_mut() = services.extensions.clone();
-        let response = factory_mastra_api_agent_generate::handle(
+        let response = factory_scarlett_api_agent_generate::handle(
             Extension(services.storage.clone()),
             services.extensions.get().cloned().map(Extension),
             #[cfg(test)]
@@ -113,7 +112,6 @@ pub(super) fn invoke_agent<'a>(
 
 pub(super) fn invoke_tool<'a>(
     storage: &'a ProjectReads,
-    readiness: Arc<factory_mastra_api_stored_extra::Readiness>,
     tool_id: &'a str,
     input: &'a Value,
     headers: &'a HeaderMap,
@@ -125,9 +123,8 @@ pub(super) fn invoke_tool<'a>(
             json!({"data": input}),
             headers,
         )?;
-        let response = factory_mastra_api_agents::execute_tool(
+        let response = factory_scarlett_api_agents::execute_tool(
             Extension(storage.clone()),
-            Extension(readiness),
             Path(tool_id.to_owned()),
             request,
         )

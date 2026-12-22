@@ -1,4 +1,4 @@
-//! Read-side preview trim/fill pinned to Mastra preview-compat semantics.
+//! Read-side preview trim/fill pinned to Scarlett preview-compat semantics.
 //!
 //! Mirrors the production pipeline: a stored preview column is trimmed (empty to
 //! null, no length cap); a missing preview is built from the payload column via
@@ -15,11 +15,11 @@ use super::super::factory_js_text::{json_stringify, json_value};
 use super::js_trim;
 use serde_json::{Map, Value};
 
-/// Preview cap pinned to Mastra `PREVIEW_MAX_LENGTH` (observability-D7RNOAPx.js:1035).
+/// Preview cap pinned to Scarlett `PREVIEW_MAX_LENGTH` (observability-D7RNOAPx.js:1035).
 const PREVIEW_MAX_LENGTH: usize = 100;
 const PREVIEW_ELLIPSIS: char = '\u{2026}';
 
-/// Pins Mastra `truncatePreview` (observability-D7RNOAPx.js:1036-1042): trim, empty to null,
+/// Pins Scarlett `truncatePreview` (observability-D7RNOAPx.js:1036-1042): trim, empty to null,
 /// cap at `max` UTF-16 code units with a high-surrogate-safe cut plus `…`.
 pub(super) fn truncate_preview(text: &str, max: usize) -> Option<String> {
     let trimmed = js_trim(text);
@@ -40,7 +40,7 @@ fn is_message(value: &Value) -> bool {
     value.is_object() && value.get("role").and_then(Value::as_str).is_some()
 }
 
-/// Pins Mastra `textFromContent` (constants-CFWgIaqA.js:815-827).
+/// Pins Scarlett `textFromContent` (constants-CFWgIaqA.js:815-827).
 fn text_from_content(content: &Value) -> String {
     match content {
         Value::String(s) => s.clone(),
@@ -67,7 +67,7 @@ fn text_from_content(content: &Value) -> String {
     }
 }
 
-/// Pins Mastra `extractMessages` (constants-CFWgIaqA.js:809-813).
+/// Pins Scarlett `extractMessages` (constants-CFWgIaqA.js:809-813).
 fn extract_messages(value: &Value) -> Option<&Vec<Value>> {
     let list = match value {
         Value::Object(map) if map.contains_key("messages") => &map["messages"],
@@ -79,7 +79,7 @@ fn extract_messages(value: &Value) -> Option<&Vec<Value>> {
     }
 }
 
-/// Pins Mastra `lastMessageText` (constants-CFWgIaqA.js:840-848).
+/// Pins Scarlett `lastMessageText` (constants-CFWgIaqA.js:840-848).
 fn last_message_text(messages: &[Value], accept: impl Fn(&str) -> bool) -> Option<String> {
     for message in messages.iter().rev() {
         if !is_message(message) {
@@ -98,7 +98,7 @@ fn last_message_text(messages: &[Value], accept: impl Fn(&str) -> bool) -> Optio
     None
 }
 
-/// Pins Mastra `signalText` (constants-CFWgIaqA.js:829-838).
+/// Pins Scarlett `signalText` (constants-CFWgIaqA.js:829-838).
 fn signal_text(value: &Value) -> Option<String> {
     let map = value.as_object()?;
     if map.get("__isCreatedSignal").and_then(Value::as_bool) != Some(true) {
@@ -134,7 +134,7 @@ fn signal_text(value: &Value) -> Option<String> {
     }
 }
 
-/// Pins Mastra `textField` (constants-CFWgIaqA.js:849-855).
+/// Pins Scarlett `textField` (constants-CFWgIaqA.js:849-855).
 fn text_field(value: &Value) -> Option<String> {
     for key in ["text", "message"] {
         if let Some(field) = value.get(key).and_then(Value::as_str) {
@@ -146,7 +146,7 @@ fn text_field(value: &Value) -> Option<String> {
     None
 }
 
-/// Pins Mastra `previewOf`/`buildPreview` (constants-CFWgIaqA.js:873-889).
+/// Pins Scarlett `previewOf`/`buildPreview` (constants-CFWgIaqA.js:873-889).
 pub(super) fn build_preview(payload: &Value) -> Option<String> {
     if payload.is_null() {
         return None;
@@ -169,7 +169,7 @@ pub(super) fn build_preview(payload: &Value) -> Option<String> {
     truncate_preview(&json_stringify(&value), PREVIEW_MAX_LENGTH)
 }
 
-/// Pins Mastra `readPreview` supplied-then-fill semantics for trace rows
+/// Pins Scarlett `readPreview` supplied-then-fill semantics for trace rows
 /// (pg/dist/index.js:18857-18868): a stored preview is trimmed (empty to null, no cap);
 /// a missing preview is built from the payload column.
 pub(in crate::units) fn read_preview(raw: Option<&Value>, payload: &Value) -> Value {

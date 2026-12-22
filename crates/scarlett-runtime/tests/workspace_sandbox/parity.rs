@@ -2,6 +2,9 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::PathBuf;
 
+#[path = "../fixture_yaml.rs"]
+mod fixture_yaml;
+
 use scarlett_runtime::workspace_sandbox::local_sandbox::{
     LocalFactorySandbox, SandboxEnv, host_env, resolve_root, scarlett_session_env,
 };
@@ -16,8 +19,7 @@ fn fixture(name: &str) -> Result<Value, Box<dyn Error>> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/workspace/parity")
         .join(name);
-    let text = std::fs::read_to_string(&path)?;
-    Ok(serde_json::from_str(&text)?)
+    fixture_yaml::read(path)
 }
 
 fn str_of<'a>(value: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {
@@ -58,14 +60,14 @@ fn scenario_env(label: &str) -> Result<ScenarioEnv, Box<dyn Error>> {
             ("EMPTY_VAR", ""),
         ]),
         "root-from-env" => BTreeMap::from([
-            ("MASTRACODE_LOCAL_SANDBOX_ROOT", "  /srv/sandboxes  "),
+            ("SCARLETTCODE_LOCAL_SANDBOX_ROOT", "  /srv/sandboxes  "),
             ("HOME", "/home/op"),
         ]),
         "explicit-root" => BTreeMap::new(),
         other => return Err(format!("unknown scenario {other}").into()),
     };
     let env_root = process
-        .get("MASTRACODE_LOCAL_SANDBOX_ROOT")
+        .get("SCARLETTCODE_LOCAL_SANDBOX_ROOT")
         .map(|v| (*v).to_owned());
     let host = host_env(|key| process.get(key).map(|v| (*v).to_owned()));
     let explicit = (label == "explicit-root").then(|| "/data/roots".to_owned());
@@ -74,7 +76,7 @@ fn scenario_env(label: &str) -> Result<ScenarioEnv, Box<dyn Error>> {
 
 #[test]
 fn local_sandbox_matches_original_specs() -> TestResult {
-    for case in items(&fixture("local_sandbox.json")?)? {
+    for case in items(&fixture("local_sandbox.yaml")?)? {
         let label = str_of(case, "label")?;
         let session = str_of(case, "sessionId")?;
         let (explicit, env_root, host) = scenario_env(label)?;
@@ -104,7 +106,7 @@ fn explicit_empty_root_is_kept_while_blank_env_root_falls_back() {
     assert_eq!(resolve_root(Some(""), Some("/srv"), "/home/op"), "");
     assert_eq!(
         resolve_root(None, Some("   "), "/home/op"),
-        "/home/op/.mastracode/web/sandboxes"
+        "/home/op/.scarlettcode/web/sandboxes"
     );
 }
 
@@ -141,7 +143,7 @@ fn gone_input(input: &Value) -> ProviderError<'_> {
 
 #[test]
 fn sandbox_gone_matches_original_classification() -> TestResult {
-    let retirement = fixture("retirement.json")?;
+    let retirement = fixture("retirement.yaml")?;
     for case in items(&retirement["gone"])? {
         let expected = case["expected"].as_bool().ok_or("expected bool")?;
         assert_eq!(
@@ -156,7 +158,7 @@ fn sandbox_gone_matches_original_classification() -> TestResult {
 
 #[test]
 fn bounded_error_matches_original_units() -> TestResult {
-    let retirement = fixture("retirement.json")?;
+    let retirement = fixture("retirement.yaml")?;
     for case in items(&retirement["bounded"])? {
         let input = str_of(case, "input")?;
         let expected: Vec<u16> = items(&case["expectedUtf16"])?
@@ -175,7 +177,7 @@ fn bounded_error_matches_original_units() -> TestResult {
 
 #[test]
 fn bounded_error_string_form_matches_original_units() -> TestResult {
-    let retirement = fixture("retirement.json")?;
+    let retirement = fixture("retirement.yaml")?;
     for case in items(&retirement["bounded"])? {
         let input = str_of(case, "input")?;
         let expected: Vec<u16> = items(&case["expectedUtf16"])?
@@ -216,7 +218,7 @@ fn local_command_matches_original_vectors() -> TestResult {
     use scarlett_runtime::workspace_sandbox::local_sandbox::LocalSandboxSpec;
 
     let host_path = std::env::var("PATH").ok();
-    for case in items(&fixture("local_command.json")?)? {
+    for case in items(&fixture("local_command.yaml")?)? {
         let name = str_of(case, "name")?;
         let command = str_of(case, "command")?;
         let owned_args: Vec<String> = items(&case["args"])?

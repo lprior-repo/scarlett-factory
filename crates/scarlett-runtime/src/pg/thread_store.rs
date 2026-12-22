@@ -1,10 +1,9 @@
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 use sqlx::{PgExecutor, PgPool, Row, postgres::PgRow, types::Json};
 use thiserror::Error;
 
-const THREAD_TABLE: &str = "\"public\".\"mastra_threads\"";
+const THREAD_TABLE: &str = "\"public\".\"scarlett_threads\"";
 
 const THREAD_COLUMNS: &str = r#"id, "resourceId", title, metadata,
     FLOOR(EXTRACT(EPOCH FROM COALESCE("createdAtZ", "createdAt" AT TIME ZONE 'UTC')) * 1000)::bigint AS created_at_ms,
@@ -180,9 +179,5 @@ fn thread_from_row(row: &PgRow) -> Result<Thread, ThreadStoreError> {
 }
 
 fn now_epoch_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-        })
+    crate::runtime_time::unix_epoch_millis()
 }

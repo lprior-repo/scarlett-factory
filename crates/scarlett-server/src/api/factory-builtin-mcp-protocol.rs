@@ -134,7 +134,7 @@ fn initialize(params: Option<&serde_json::Map<String, Value>>) -> Result<Value, 
     Ok(json!({
         "protocolVersion":version,
         "capabilities":{"tools":{"listChanged":false}},
-        "serverInfo":{"name":"Mastra","version":env!("CARGO_PKG_VERSION")}
+        "serverInfo":{"name":"Scarlett","version":env!("CARGO_PKG_VERSION")}
     }))
 }
 fn accepts_json(headers: &HeaderMap) -> bool {

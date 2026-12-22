@@ -3,7 +3,7 @@ use sha2::{Digest, Sha256};
 use crate::contracts::js_whitespace;
 
 pub fn repo_setup_marker_path(repo_dir: &str) -> String {
-    format!(".mastra-sandbox/repos/{repo_dir}")
+    format!(".scarlett-sandbox/repos/{repo_dir}")
 }
 
 pub fn normalize_setup_commands<'a>(

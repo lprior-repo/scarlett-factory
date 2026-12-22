@@ -3,10 +3,10 @@ use indexmap::IndexMap;
 use crate::metrics::metrics::{Collector, FactoryMetrics, Sink, labels};
 
 const GROUP: &str = "intake";
-const EVENTS: &str = "mastra_factory_intake_events_total";
-const REPLAYED: &str = "mastra_factory_intake_replayed_total";
-const SWEEP_FAILURES: &str = "mastra_factory_intake_sweep_failures_total";
-const SWEEP_AGE: &str = "mastra_factory_intake_last_sweep_age_ms";
+const EVENTS: &str = "scarlett_factory_intake_events_total";
+const REPLAYED: &str = "scarlett_factory_intake_replayed_total";
+const SWEEP_FAILURES: &str = "scarlett_factory_intake_sweep_failures_total";
+const SWEEP_AGE: &str = "scarlett_factory_intake_last_sweep_age_ms";
 
 pub fn record_intake_event(metrics: &mut FactoryMetrics, source: &str, outcome: &str) {
     metrics.count(

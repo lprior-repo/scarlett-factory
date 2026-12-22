@@ -1,3 +1,4 @@
+use super::semantics_vectors::load;
 use std::collections::HashMap;
 
 use scarlett_core::board_engine::factory_contract::{has_pull_request, source_external_id};
@@ -16,13 +17,7 @@ use scarlett_runtime::boards::semantics::{
 use serde_json::{Map, Value, json};
 
 fn load_fixtures() -> Vec<Value> {
-    let path = "tests/boards/fixtures/semantics_original.json";
-    if let Ok(content) = std::fs::read_to_string(path)
-        && let Ok(fixtures) = serde_json::from_str(&content)
-    {
-        return fixtures;
-    }
-    vec![]
+    load()
 }
 
 fn make_phase(name: &str, kind: &str, next_phases: Vec<&str>) -> PhaseDecl {

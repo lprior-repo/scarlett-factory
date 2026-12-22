@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::original::Original;
 
-use super::factory_mastra_api_agent_controller::{Registry, TurnRuntime, submit_message};
+use super::factory_scarlett_api_agent_controller::{Registry, TurnRuntime, submit_message};
 use super::factory_request_auth::{LOCAL_USER_ID, RequestAuth, resolve_request_auth};
 use super::{ProjectReads, native_json};
 
@@ -253,7 +253,7 @@ async fn activation(
 ) -> Result<Activation, Response> {
     #[cfg(target_os = "linux")]
     if let Some(entry) = storage.sessions.session_workspace(session) {
-        use super::factory_mastra_api_workspaces::{registrations, workspace_skills};
+        use super::factory_scarlett_api_workspaces::{registrations, workspace_skills};
         let identifier = name.to_owned();
         let result = registrations::read_entry(storage, auth, entry, move |checkout| {
             workspace_skills::activation(checkout, &identifier)

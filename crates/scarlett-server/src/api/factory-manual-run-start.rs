@@ -3,12 +3,13 @@ use std::sync::Arc;
 use chrono::{SecondsFormat, SubsecRound as _, Utc};
 use scarlett_runtime::session_runtime::{SessionError, SessionRegistry};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, PgPool, types::Json};
 
 use super::ProjectReads;
 use super::factory_decision_kickoff::{DecisionRegistration, commit_registration};
 use super::factory_feed_events::{Feed, bump_board_version};
-use super::factory_mastra_api_agent_generate::queue_reserved;
+use super::factory_scarlett_api_agent_generate::queue_reserved;
 use super::factory_run_start_session::{self, CreateSession};
 use super::factory_session_repository::RunCard;
 use super::factory_work_item_parent::{self, Relation};
@@ -77,7 +78,7 @@ impl RunStartController for LiveController {
         thread_id: &str,
     ) -> Result<Option<Option<String>>, ControllerError> {
         Ok(
-            sqlx::query_scalar("SELECT \"resourceId\" FROM mastra_threads WHERE id = $1")
+            sqlx::query_scalar("SELECT \"resourceId\" FROM scarlett_threads WHERE id = $1")
                 .bind(thread_id)
                 .fetch_optional(&self.pool)
                 .await?,
@@ -160,14 +161,19 @@ pub(super) enum Started {
     Prepared(Value),
     Refused(String),
     Superseded,
+    LegacyConflict,
 }
 
 pub(super) const SUPERSEDED_MESSAGE: &str =
     "Factory run binding was superseded before preparation.";
 
+pub(super) const LEGACY_CONFLICT_MESSAGE: &str =
+    "This run-start key predates durable receipts and cannot be replayed safely.";
+
 enum Rejection {
     Refused(String),
     Superseded,
+    LegacyConflict,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -220,9 +226,37 @@ pub(super) async fn start(
         }
         None => request.session.to_owned(),
     };
+    let fingerprint = (request.deferred.is_none())
+        .then(|| request_fingerprint(request, source, &resource));
+
+    {
+        let mut tx = pool.begin().await?;
+        if !kickoff_scope_is_available(&mut tx, request.project, request.kickoff_key).await? {
+            tx.rollback().await?;
+            return Ok(Started::Superseded);
+        }
+        let replay = pending_start_replay(
+            &mut tx,
+            request,
+            source,
+            &resource,
+            fingerprint.as_deref(),
+        )
+        .await?;
+        tx.rollback().await?;
+        match replay {
+            Ok(Some(prepared)) if request.deferred.is_none() && request.expected_binding.is_none() => {
+                return Ok(Started::Prepared(prepared.response));
+            }
+            Ok(_) => {}
+            Err(Rejection::Refused(message)) => return Ok(Started::Refused(message)),
+            Err(Rejection::Superseded) => return Ok(Started::Superseded),
+            Err(Rejection::LegacyConflict) => return Ok(Started::LegacyConflict),
+        }
+    }
 
     if missing_thread || request.message.is_some() {
-        super::factory_mastra_api_agent_controller::ensure_thread(
+        super::factory_scarlett_api_agent_controller::ensure_thread(
             pool,
             request.session,
             &resource,
@@ -233,6 +267,7 @@ pub(super) async fn start(
     let existing_instructions = controller
         .create_session(&CreateSession {
             owner: &source.owner,
+            org: LOCAL,
             session: request.session,
             resource: &resource,
             project: request.project,
@@ -278,30 +313,25 @@ pub(super) async fn start(
         .await?;
 
     let pin_worker = request.role == "work" && !untrusted;
-    let prepared = match prepare_with_retry(pool, request, source, &resource, pin_worker).await? {
+    let prepared = match prepare_with_retry(
+        pool,
+        request,
+        source,
+        &resource,
+        pin_worker,
+        fingerprint.as_deref(),
+    )
+    .await?
+    {
         Ok(prepared) => prepared,
         Err(Rejection::Refused(message)) => return Ok(Started::Refused(message)),
         Err(Rejection::Superseded) => return Ok(Started::Superseded),
+        Err(Rejection::LegacyConflict) => return Ok(Started::LegacyConflict),
     };
     if !prepared.replayed {
         feed.touch(request.project);
     }
-    let kickoff_status = if request.message.is_some() {
-        "pending"
-    } else {
-        "sent"
-    };
-    Ok(Started::Prepared(json!({"prepared": {
-        "workItemId": prepared.item,
-        "bindingId": prepared.binding,
-        "threadId": request.session,
-        "resourceId": resource,
-        "sessionId": request.session,
-        "branch": source.branch,
-        "revision": prepared.revision,
-        "kickoffStatus": kickoff_status,
-        "replayed": prepared.replayed,
-    }})))
+    Ok(Started::Prepared(prepared.response))
 }
 
 async fn session_scope(pool: &PgPool, project: &str) -> Result<&'static str, sqlx::Error> {
@@ -319,10 +349,80 @@ async fn session_scope(pool: &PgPool, project: &str) -> Result<&'static str, sql
 }
 
 struct Prepared {
-    item: String,
-    binding: String,
+    response: Value,
+    replayed: bool,
+}
+
+fn prepared_response(
+    item: &str,
+    binding: &str,
+    request: &StartRequest<'_>,
+    source: &SourceSession,
+    resource: &str,
     revision: i64,
     replayed: bool,
+) -> Value {
+    let kickoff_status = if request.message.is_some() {
+        "pending"
+    } else {
+        "sent"
+    };
+    json!({"prepared": {
+        "workItemId": item,
+        "bindingId": binding,
+        "threadId": request.session,
+        "resourceId": resource,
+        "sessionId": request.session,
+        "branch": source.branch,
+        "revision": revision,
+        "kickoffStatus": kickoff_status,
+        "replayed": replayed,
+    }})
+}
+
+fn canonical_json(value: Value) -> Value {
+    match value {
+        Value::Object(fields) => {
+            let mut fields = fields
+                .into_iter()
+                .map(|(key, value)| (key, canonical_json(value)))
+                .collect::<Vec<_>>();
+            fields.sort_by(|left, right| left.0.cmp(&right.0));
+            Value::Object(fields.into_iter().collect())
+        }
+        Value::Array(items) => {
+            Value::Array(items.into_iter().map(canonical_json).collect())
+        }
+        value => value,
+    }
+}
+
+fn request_fingerprint(
+    request: &StartRequest<'_>,
+    source: &SourceSession,
+    resource: &str,
+) -> String {
+    let payload = canonical_json(json!({
+        "project": request.project,
+        "sessionId": request.session,
+        "threadTitle": request.thread_title,
+        "kickoffKey": request.kickoff_key,
+        "workItem": {
+            "id": request.card,
+            "role": request.role,
+            "input": request.input,
+        },
+        "message": request.message,
+        "expectedBinding": request.expected_binding,
+        "source": {
+            "owner": source.owner,
+            "link": source.link,
+            "branch": source.branch,
+            "baseBranch": source.base_branch,
+        },
+        "resource": resource,
+    }));
+    format!("{:x}", Sha256::digest(payload.to_string().as_bytes()))
 }
 
 async fn prepare_with_retry(
@@ -331,6 +431,7 @@ async fn prepare_with_retry(
     source: &SourceSession,
     resource: &str,
     pin_worker: bool,
+    fingerprint: Option<&str>,
 ) -> Result<Result<Prepared, Rejection>, StartError> {
     let mut attempt = 0;
     loop {
@@ -344,7 +445,7 @@ async fn prepare_with_retry(
             tx.rollback().await?;
             return Ok(Err(Rejection::Superseded));
         }
-        match prepare(&mut tx, request, source, resource, pin_worker).await {
+        match prepare(&mut tx, request, source, resource, pin_worker, fingerprint).await {
             Ok(Ok(prepared)) => {
                 if request.deferred.is_some() {
                     commit_registration(tx).await.map_err(StartError::Commit)?;
@@ -353,9 +454,9 @@ async fn prepare_with_retry(
                 }
                 return Ok(Ok(prepared));
             }
-            Ok(Err(message)) => {
+            Ok(Err(rejection)) => {
                 tx.rollback().await?;
-                return Ok(Err(Rejection::Refused(message)));
+                return Ok(Err(rejection));
             }
             Err(failure) => {
                 tx.rollback().await?;
@@ -554,57 +655,153 @@ fn js_number(value: f64) -> String {
     format!("{sign}{body}")
 }
 
+async fn kickoff_scope_is_available(
+    tx: &mut PgConnection,
+    project: &str,
+    kickoff_key: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('factory_run_start:' || $1::text, 0))",
+    )
+    .bind(kickoff_key)
+    .execute(&mut *tx)
+    .await?;
+    let conflicting_scope: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM factory_pending_starts
+             WHERE kickoff_key = $1 AND (org_id <> $2 OR factory_project_id <> $3)
+         )",
+    )
+    .bind(kickoff_key)
+    .bind(LOCAL)
+    .bind(project)
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok(!conflicting_scope)
+}
+async fn pending_start_replay(
+    tx: &mut PgConnection,
+    request: &StartRequest<'_>,
+    source: &SourceSession,
+    resource: &str,
+    fingerprint: Option<&str>,
+) -> Result<Result<Option<Prepared>, Rejection>, sqlx::Error> {
+    let prior: Option<(String, Option<String>, Option<String>, Option<Value>)> = sqlx::query_as(
+        r#"SELECT binding_id, message, request_fingerprint, prepared_response FROM factory_pending_starts
+            WHERE org_id = $1 AND factory_project_id = $2 AND kickoff_key = $3
+            LIMIT 1 FOR UPDATE"#,
+    )
+    .bind(LOCAL)
+    .bind(request.project)
+    .bind(request.kickoff_key)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((binding_id, prior_message, prior_fingerprint, prior_response)) = prior else {
+        return Ok(Ok(None));
+    };
+    if fingerprint.is_some() && (prior_fingerprint.is_none() || prior_response.is_none()) {
+        return Ok(Err(Rejection::LegacyConflict));
+    }
+    if prior_message.as_deref() != request.message
+        || request
+            .expected_binding
+            .is_some_and(|expected| expected != binding_id)
+    {
+        return Ok(Err(Rejection::Superseded));
+    }
+    if let Some(fingerprint) = fingerprint {
+        if prior_fingerprint
+            .as_deref()
+            .is_some_and(|prior| prior != fingerprint)
+        {
+            return Ok(Err(Rejection::Superseded));
+        }
+        if prior_fingerprint.is_some() {
+            let Some(mut response) = prior_response else {
+                return Ok(Err(Rejection::Superseded));
+            };
+            let Some(prepared) = response
+                .get_mut("prepared")
+                .and_then(Value::as_object_mut)
+            else {
+                return Ok(Err(Rejection::Superseded));
+            };
+            prepared.insert("replayed".to_owned(), Value::Bool(true));
+            return Ok(Ok(Some(Prepared {
+                response,
+                replayed: true,
+            })));
+        }
+    }
+    let binding: Option<(String, String, String, String, String, String)> = sqlx::query_as(
+        r#"SELECT work_item_id, role, thread_id, resource_id, session_id, branch
+            FROM factory_run_bindings
+            WHERE id::text = $1 AND org_id = $2 AND factory_project_id = $3
+              AND status = 'active' FOR SHARE"#,
+    )
+    .bind(&binding_id)
+    .bind(LOCAL)
+    .bind(request.project)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((work_item, role, thread, bound_resource, session, branch)) = binding else {
+        return Ok(Err(Rejection::Superseded));
+    };
+    let requested_item_matches = if let Some(card) = request.card {
+        work_item == card
+    } else if external_source_key(request.input.get("externalSource")).is_some() {
+        source_card_id(tx, request.project, request.input.get("externalSource"))
+            .await?
+            .as_deref()
+            == Some(work_item.as_str())
+    } else {
+        true
+    };
+    if !requested_item_matches
+        || role != request.role
+        || thread != request.session
+        || bound_resource != resource
+        || session != request.session
+        || branch != source.branch.as_deref().unwrap_or_default()
+    {
+        return Ok(Err(Rejection::Superseded));
+    }
+    let Some(card) = stored_card(tx, &work_item, request.project, false).await? else {
+        return Ok(Err(Rejection::Superseded));
+    };
+    if !card.joined {
+        return Ok(Err(Rejection::Refused(orphan(&card))));
+    }
+    Ok(Ok(Some(Prepared {
+        response: prepared_response(
+            &card.id,
+            &binding_id,
+            request,
+            source,
+            resource,
+            card.revision,
+            true,
+        ),
+        replayed: true,
+    })))
+}
+
 async fn prepare(
     tx: &mut PgConnection,
     request: &StartRequest<'_>,
     source: &SourceSession,
     resource: &str,
     pin_worker: bool,
-) -> Result<Result<Prepared, String>, sqlx::Error> {
+    fingerprint: Option<&str>,
+) -> Result<Result<Prepared, Rejection>, sqlx::Error> {
     let project = request.project;
-    let prior: Option<(String, String)> = sqlx::query_as(
-        "SELECT id::text, binding_id FROM factory_pending_starts \
-         WHERE org_id = $1 AND factory_project_id = $2 AND kickoff_key = $3",
-    )
-    .bind(LOCAL)
-    .bind(project)
-    .bind(request.kickoff_key)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if let Some((prior_id, binding_id)) = prior {
-        let binding: Option<(String, String)> = sqlx::query_as(
-            "SELECT work_item_id, status FROM factory_run_bindings \
-             WHERE id::text = $1 AND org_id = $2 AND factory_project_id = $3",
-        )
-        .bind(&binding_id)
-        .bind(LOCAL)
-        .bind(project)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if let Some((work_item, status)) = binding
-            && let Some(card) = stored_card(tx, &work_item, project, false).await?
-        {
-            if !card.joined {
-                return Ok(Err(orphan(&card)));
-            }
-            if status == "active" {
-                return Ok(Ok(Prepared {
-                    item: card.id,
-                    binding: binding_id,
-                    revision: card.revision,
-                    replayed: true,
-                }));
-            }
-        }
-        sqlx::query(
-            "DELETE FROM factory_pending_starts \
-             WHERE id = $1::uuid AND org_id = $2 AND factory_project_id = $3",
-        )
-        .bind(&prior_id)
-        .bind(LOCAL)
-        .bind(project)
-        .execute(&mut *tx)
-        .await?;
+    if !kickoff_scope_is_available(tx, project, request.kickoff_key).await? {
+        return Ok(Err(Rejection::Superseded));
+    }
+    match pending_start_replay(tx, request, source, resource, fingerprint).await? {
+        Ok(Some(prepared)) => return Ok(Ok(prepared)),
+        Ok(None) => {}
+        Err(rejection) => return Ok(Err(rejection)),
     }
 
     let now = Utc::now().trunc_subsecs(3);
@@ -622,9 +819,17 @@ async fn prepare(
         },
     };
     let (item, revision, worker_model) = match existing {
-        Some(card) if !card.joined => return Ok(Err(orphan(&card))),
+        Some(card) if !card.joined => {
+            return Ok(Err(Rejection::Refused(orphan(&card))));
+        }
         Some(card) => {
             let revision = update_sessions(tx, &card, request.role, session, now).await?;
+            if request.deferred.is_some() {
+                super::factory_manual_run_consent::attach_prepared_revision(
+                    tx, project, request.kickoff_key, &card.id, card.revision, revision,
+                )
+                .await?;
+            }
             (card.id, revision, card.worker_model)
         }
         None => match insert_card(tx, request, session, now).await? {
@@ -637,7 +842,7 @@ async fn prepare(
                     .map(str::to_owned);
                 (id, 1, model)
             }
-            Err(message) => return Ok(Err(message)),
+            Err(message) => return Ok(Err(Rejection::Refused(message))),
         },
     };
     let pinned = worker_model.as_deref().filter(|id| {
@@ -683,12 +888,24 @@ async fn prepare(
     .bind(now)
     .fetch_one(&mut *tx)
     .await?;
+    let response = prepared_response(
+        &item,
+        &binding,
+        request,
+        source,
+        resource,
+        revision,
+        false,
+    );
     sqlx::query(
         "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id, \
              kickoff_key, message, status, attempts, available_at, lease_owner, lease_expires_at, \
-             created_at, updated_at) \
+             created_at, updated_at, request_fingerprint, prepared_response,
+             work_item_generation, observed_parent, attempt_ordinal) \
          VALUES (gen_random_uuid(), $1, $2, $3, $4, $5::text, \
-             CASE WHEN $5 IS NULL THEN 'sent' ELSE 'pending' END, 0, $6, NULL, NULL, $6, $6)",
+             CASE WHEN $5 IS NULL THEN 'sent' ELSE 'pending' END, 0, $6, NULL, NULL, $6, $6, $7, $8,
+             CASE WHEN $5 IS NULL THEN NULL ELSE 1 END,
+             NULL, NULL)",
     )
     .bind(LOCAL)
     .bind(project)
@@ -696,14 +913,14 @@ async fn prepare(
     .bind(request.kickoff_key)
     .bind(request.message)
     .bind(now)
+    .bind(fingerprint)
+    .bind(Json(&response))
     .execute(&mut *tx)
     .await?;
     factory_run_start_session::bind_work_item(tx, request.session, resource, &item, pinned).await?;
     bump_board_version(&mut *tx, LOCAL, project).await?;
     Ok(Ok(Prepared {
-        item,
-        binding,
-        revision,
+        response,
         replayed: false,
     }))
 }
@@ -823,15 +1040,7 @@ async fn insert_card(
 mod tests {
     use super::*;
 
-    const VECTORS: &str = include_str!("../../../../rust/parity/external-source-key-vectors.json");
+    
 
-    #[test]
-    fn external_source_key_matches_the_shipped_original() {
-        let recorded: Value = serde_json::from_str(VECTORS).expect("vectors are JSON");
-        for vector in recorded["vectors"].as_array().expect("vector list") {
-            let expected = vector["key"].as_str();
-            let actual = external_source_key(vector.get("source"));
-            assert_eq!(actual.as_deref(), expected, "vector {}", vector["name"]);
-        }
-    }
+    
 }

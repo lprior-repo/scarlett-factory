@@ -12,7 +12,7 @@ use scarlett_runtime::pg::workflow_step_reads::{
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::{ProjectReads, factory_mastra_api_agents, native_json};
+use super::{ProjectReads, factory_scarlett_api_agents, native_json};
 
 /// GET /api/agents/:agentId/threads/:threadId/objective
 pub(super) async fn objective(
@@ -21,10 +21,10 @@ pub(super) async fn objective(
     request: Request,
 ) -> Response {
     let headers = request.headers();
-    if let Some(response) = factory_mastra_api_agents::route_gate_failure(&request) {
+    if let Some(response) = factory_scarlett_api_agents::route_gate_failure(&request) {
         return response;
     }
-    if !factory_mastra_api_agents::agent_is_registered(&agent_id) {
+    if !factory_scarlett_api_agents::agent_is_registered(&agent_id) {
         return native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Agent not found"}),
@@ -34,7 +34,7 @@ pub(super) async fn objective(
     let resource_id = query_value(&request, "resourceId");
     let row = sqlx::query_as::<_, (String, Option<Value>)>(
         r#"SELECT t."resourceId", s.value
-           FROM mastra_threads t LEFT JOIN mastra_thread_state s
+           FROM scarlett_threads t LEFT JOIN scarlett_thread_state s
              ON s."threadId" = t.id AND s.type = 'goal'
            WHERE t.id = $1"#,
     )
@@ -61,6 +61,13 @@ pub(super) fn goal_response(goal: Option<Value>) -> Value {
     let Some(Value::Object(mut fields)) = goal else {
         return json!({});
     };
+    fields.retain(|field, _| {
+        matches!(
+            field.as_str(),
+            "id" | "objective" | "status" | "runsUsed" | "maxRuns" | "judgeModelId"
+                | "startedAt" | "updatedAt" | "pausedReason"
+        )
+    });
     // The native registry has no per-agent override for the run budget.
     if fields.get("maxRuns").is_none_or(Value::is_null) {
         fields.insert(
@@ -78,7 +85,7 @@ pub(super) async fn suspended_runs(
     Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
-    if let Some(response) = factory_mastra_api_agents::route_gate_failure(&request) {
+    if let Some(response) = factory_scarlett_api_agents::route_gate_failure(&request) {
         return response;
     }
     let Ok(auth) = super::factory_request_auth::resolve_request_auth(&request) else {
@@ -88,8 +95,8 @@ pub(super) async fn suspended_runs(
             request.headers(),
         );
     };
-    if !factory_mastra_api_agents::agent_is_registered(&agent_id) {
-        match super::factory_mastra_api_stored_agents::get_resolved(
+    if !factory_scarlett_api_agents::agent_is_registered(&agent_id) {
+        match super::factory_scarlett_api_stored_agents::get_resolved(
             &storage.pool,
             &agent_id,
             "published",
@@ -98,7 +105,7 @@ pub(super) async fn suspended_runs(
         {
             Ok(Some(config))
                 if config["status"] == "published"
-                    && super::factory_mastra_api_agent_generate::visible(
+                    && super::factory_scarlett_api_agent_generate::visible(
                         config["authorId"].as_str(),
                         config["visibility"].as_str(),
                         &auth.user_id,
@@ -175,7 +182,7 @@ pub(super) async fn suspended_runs(
     let resource_id = query.get("resourceId").map(String::as_str);
     if let Some(thread_id) = thread_id {
         match sqlx::query_scalar::<_, String>(
-            "SELECT \"resourceId\" FROM mastra_threads WHERE id=$1",
+            "SELECT \"resourceId\" FROM scarlett_threads WHERE id=$1",
         )
         .bind(thread_id)
         .fetch_optional(&storage.pool)
@@ -258,7 +265,7 @@ async fn read_suspended(
       SELECT run_id,"resourceId",COALESCE(snapshot#>>'{input,memory,thread,id}',snapshot#>>'{input,memory,thread}') AS thread,
         COALESCE("updatedAtZ","updatedAt" AT TIME ZONE 'UTC') AS updated,
         jsonb_path_query_array(snapshot,'$.calls[*] ? (@.requiresApproval == true && !exists(@.approved))') AS calls
-      FROM public.mastra_workflow_snapshot
+      FROM public.scarlett_workflow_snapshot
       WHERE workflow_name=$1 AND snapshot->>'status'='suspended' AND snapshot->>'owner'=$2 AND snapshot->>'agentId'=$3
         AND ($4::text IS NULL OR "resourceId"=$4)
         AND ($5::text IS NULL OR COALESCE(snapshot#>>'{input,memory,thread,id}',snapshot#>>'{input,memory,thread}')=$5)
@@ -267,7 +274,7 @@ async fn read_suspended(
       ORDER BY "createdAt" DESC,run_id LIMIT 501)
       SELECT run_id,"resourceId",thread,updated,CASE WHEN sum(octet_length(calls::text)) OVER()<=8388608 THEN calls END
       FROM candidates ORDER BY updated DESC,run_id"#)
-      .bind(super::factory_mastra_api_agent_generate::approval::WORKFLOW).bind(owner).bind(agent_id).bind(resource_id).bind(thread_id).bind(from_date).bind(to_date).fetch_all(pool).await?;
+      .bind(super::factory_scarlett_api_agent_generate::approval::WORKFLOW).bind(owner).bind(agent_id).bind(resource_id).bind(thread_id).bind(from_date).bind(to_date).fetch_all(pool).await?;
     if approvals.len() + rows.len() > 500 {
         return Err(SuspendedWorkflowReadError::Budget);
     }
@@ -520,8 +527,8 @@ mod tests {
 
     #[test]
     fn agent_lookup_uses_registered_registry() {
-        assert!(factory_mastra_api_agents::agent_is_registered("code-agent"));
-        assert!(!factory_mastra_api_agents::agent_is_registered(
+        assert!(factory_scarlett_api_agents::agent_is_registered("code-agent"));
+        assert!(!factory_scarlett_api_agents::agent_is_registered(
             "missing-route-check-agent"
         ));
     }
@@ -557,7 +564,7 @@ mod tests {
 
     async fn reads_fixture(db: &ReplayDb) -> Result<(Router, PgPool), Box<dyn Error>> {
         let storage =
-            crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
         let pool = storage.pool.clone();
         let router = crate::units::test_app(storage);
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
@@ -581,7 +588,7 @@ mod tests {
 
     async fn seed_thread(pool: &PgPool, id: &str, resource_id: &str) -> Result<(), sqlx::Error> {
         sqlx::query(
-            r#"INSERT INTO mastra_threads (id, "resourceId", title, "createdAt", "updatedAt")
+            r#"INSERT INTO scarlett_threads (id, "resourceId", title, "createdAt", "updatedAt")
 VALUES ($1, $2, 'seed thread', now(), now())"#,
         )
         .bind(id)
@@ -593,7 +600,7 @@ VALUES ($1, $2, 'seed thread', now(), now())"#,
 
     async fn seed_goal(pool: &PgPool, thread_id: &str, goal: Value) -> Result<(), sqlx::Error> {
         sqlx::query(
-            r#"INSERT INTO mastra_thread_state ("threadId", type, value, "createdAt", "updatedAt")
+            r#"INSERT INTO scarlett_thread_state ("threadId", type, value, "createdAt", "updatedAt")
 VALUES ($1, 'goal', $2, now(), now())"#,
         )
         .bind(thread_id)
@@ -617,7 +624,7 @@ VALUES ($1, 'goal', $2, now(), now())"#,
             .and_then(Value::as_str);
         sqlx::query(
             r#"WITH inserted AS (
-                INSERT INTO public.mastra_workflow_runs
+                INSERT INTO public.scarlett_workflow_runs
                     (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq", "startStateSeq",
                      "stateShared", "stateSeq", "statePatchCount", "statePatchBytes", "runToken",
                      "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
@@ -625,7 +632,7 @@ VALUES ($1, 'goal', $2, now(), now())"#,
                         $5, $6, $7, $8)
                 RETURNING workflow_name, run_id
             )
-            INSERT INTO public.mastra_workflow_run_entries
+            INSERT INTO public.scarlett_workflow_run_entries
                 (workflow_name, run_id, seq, kind, step_id, payload)
             SELECT workflow_name, run_id, step.ord::integer, 'step', step.key, step.value
             FROM inserted CROSS JOIN LATERAL jsonb_each($4->'context') WITH ORDINALITY step(key, value, ord)"#,
@@ -696,14 +703,14 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         seed_goal(
             &pool,
             "thread-exact",
-            json!({"goal": "Ship parity", "maxRuns": 7}),
+            json!({"objective": "Ship parity", "maxRuns": 7}),
         )
         .await?;
         seed_thread(&pool, "thread-default-budget", "local").await?;
         seed_goal(
             &pool,
             "thread-default-budget",
-            json!({"goal": "No explicit budget"}),
+            json!({"objective": "No explicit budget"}),
         )
         .await?;
         seed_thread(&pool, "thread-no-goal", "local").await?;
@@ -714,14 +721,14 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         )
         .await?;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, json!({"goal": {"goal": "Ship parity", "maxRuns": 7}}));
+        assert_eq!(body, json!({"goal": {"objective": "Ship parity", "maxRuns": 7}}));
 
         let (_, body) = get_json(
             &router,
             "/api/agents/code-agent/threads/thread-default-budget/objective",
         )
         .await?;
-        assert_eq!(body["goal"]["goal"], json!("No explicit budget"));
+        assert_eq!(body["goal"]["objective"], json!("No explicit budget"));
         assert_eq!(
             body["goal"]["maxRuns"],
             scarlett_core::contracts::goal::DEFAULT_GOAL_MAX_RUNS
@@ -882,7 +889,7 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         .await?;
 
         sqlx::query(
-            r#"INSERT INTO public.mastra_workflow_snapshot
+            r#"INSERT INTO public.scarlett_workflow_snapshot
                 (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
             VALUES ('agentic-loop', 'legacy-only', 'local', $1, now(), now())"#,
         )
@@ -898,7 +905,7 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         .execute(&pool)
         .await?;
         sqlx::query(
-            r#"INSERT INTO public.mastra_workflow_run_entries
+            r#"INSERT INTO public.scarlett_workflow_run_entries
                 (workflow_name, run_id, seq, kind, step_id, payload)
             VALUES ('agentic-loop', 'run-a', 2, 'step-patch', 'step-1',
                 '[{"op":"set","path":["suspendPayload","__workflow_meta","foreachOutput",1,"suspendPayload","toolCallSuspended","question"],"value":"updated question?"}]')"#,
@@ -906,7 +913,7 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         .execute(&pool)
         .await?;
         sqlx::query(
-            r#"UPDATE public.mastra_workflow_runs SET "lastSeq" = 2
+            r#"UPDATE public.scarlett_workflow_runs SET "lastSeq" = 2
                WHERE workflow_name = 'agentic-loop' AND run_id = 'run-a'"#,
         )
         .execute(&pool)
@@ -973,7 +980,7 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         let ids: Vec<_> = stored.iter().map(|run| run.run_id.as_str()).collect();
         assert_eq!(ids, ["run-a", "run-b"]);
         let canonical_thread: Option<String> = sqlx::query_scalar(
-            "SELECT \"threadId\" FROM public.mastra_workflow_runs \
+            "SELECT \"threadId\" FROM public.scarlett_workflow_runs \
              WHERE workflow_name = 'agentic-loop' AND run_id = 'run-a'",
         )
         .fetch_one(&pool)
@@ -1024,7 +1031,7 @@ VALUES ($1, 'goal', $2, now(), now())"#,
         );
 
         sqlx::query(
-            r#"INSERT INTO public.mastra_workflow_runs
+            r#"INSERT INTO public.scarlett_workflow_runs
                (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq", "startStateSeq",
                 "stateShared", "stateSeq", "statePatchCount", "statePatchBytes", "runToken",
                 "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")

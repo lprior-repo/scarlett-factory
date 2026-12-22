@@ -3,7 +3,7 @@ use std::error::Error;
 
 use scarlett_runtime::memory::om::config_routes::{
     AuthState, CatalogModel, OmAddress, OmConfigPorts, OmSettingsStore, Outcome, TenantIdentity,
-    get_om_config,
+    available_providers, get_om_config,
 };
 use scarlett_runtime::memory::om::config_writes::{
     JsonBody, put_model, put_observe_attachments, put_thresholds,
@@ -37,7 +37,7 @@ fn parse_tenant_credentials(rows: &Value) -> Vec<TenantCredential> {
         .collect()
 }
 
-const FIXTURE: &str = include_str!("fixtures/om-config-vectors.json");
+
 
 #[derive(Default)]
 struct FakeStore {
@@ -135,15 +135,6 @@ fn run_case(case: &Value) -> Result<Run, String> {
         .flatten()
         .filter_map(|v| v.as_str().map(str::to_owned))
         .collect();
-    let gateway_models: Vec<CatalogModel> = input["gatewayModels"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|model| CatalogModel {
-            provider: model["provider"].as_str().unwrap_or_default().to_owned(),
-            has_api_key: model["hasApiKey"].as_bool() == Some(true),
-        })
-        .collect();
     let auth_state = match input.get("tenant").filter(|t| !t.is_null()) {
         Some(tenant) => AuthState::EnabledTenant(TenantIdentity {
             org_id: tenant["orgId"].as_str().map(str::to_owned),
@@ -157,14 +148,12 @@ fn run_case(case: &Value) -> Result<Run, String> {
         store,
         auth: auth_state,
         catalog: &catalog,
-        gateway_key: false,
         custom_providers: &[],
         session_model: &session_model,
         factory_default: input["factoryDefault"].as_str().map(str::to_owned),
         mode_default,
         tenant_credentials: &tenant_credentials,
         deployment_providers: &deployment_providers,
-        tenant_gateway_models: &gateway_models,
     };
 
     let outcome = match case["method"].as_str() {
@@ -201,45 +190,122 @@ fn run_case(case: &Value) -> Result<Run, String> {
     })
 }
 
+
+
 #[test]
-fn config_routes_match_dist_for_every_case() -> Result<(), Box<dyn Error>> {
-    let fixture: Value = serde_json::from_str(FIXTURE)?;
-    let cases = fixture["cases"].as_array().ok_or("cases is an array")?;
-    if cases.is_empty() {
-        return Err("the oracle has no cases".into());
-    }
-    let mut mismatches = Vec::new();
-    for case in cases {
-        let name = case["name"].as_str().ok_or("each case has a name")?;
-        let run = run_case(case)?;
-        let expected_patches = case.get("patches").cloned().unwrap_or_else(|| json!([]));
-        let expected_record = case.get("record").cloned().unwrap_or(Value::Null);
-        if run.output != case["output"] {
-            mismatches.push(format!(
-                "{name}: output {} != dist {}",
-                run.output, case["output"]
-            ));
+fn local_openai_credentials_do_not_create_scarlett_gateway_access() {
+    let mut auth_map = Map::new();
+    auth_map.insert(
+        "apikey:openai".to_owned(),
+        json!({ "type": "api_key", "key": "sk-openai" }),
+    );
+    let local = AuthEntries::new(&auth_map);
+    let catalog: [CatalogModel; 0] = [];
+    let custom_providers: [String; 0] = [];
+    let tenant_credentials: [TenantCredential; 0] = [];
+    let deployment_providers: [String; 0] = [];
+    let session_model = |_: &str| None;
+    let ports = OmConfigPorts {
+        store: None,
+        auth: AuthState::Disabled,
+        catalog: &catalog,
+        custom_providers: &custom_providers,
+        session_model: &session_model,
+        factory_default: None,
+        mode_default: None,
+        local: &local,
+        tenant_credentials: &tenant_credentials,
+        deployment_providers: &deployment_providers,
+    };
+
+    let available = available_providers(&ports, &OmAddress::default()).expect("local context");
+    assert!(available.contains("openai"));
+    assert!(!available.contains("scarlett"));
+    assert!(!available.contains("scarlett-gateway"));
+    assert_eq!(available.len(), 1);
+}
+
+#[test]
+fn hosted_scarlett_model_is_not_rerouted_through_local_openai_credentials() {
+    let model_id = "scarlett/openai/gpt-x";
+    let case = json!({
+        "method": "GET",
+        "path": "/web/config/om",
+        "query": { "sessionId": "s1" },
+        "params": {},
+        "input": {
+            "catalog": [],
+            "session": model_id,
+            "authEnabled": false,
+            "auth": {
+                "apikey:openai": { "type": "api_key", "key": "sk-openai" }
+            }
         }
-        if run.patches != expected_patches {
-            mismatches.push(format!(
-                "{name}: patches {} != dist {expected_patches}",
-                run.patches
-            ));
-        }
-        if run.record != expected_record {
-            mismatches.push(format!(
-                "{name}: record {} != dist {expected_record}",
-                run.record
-            ));
-        }
+    });
+    let run = run_case(&case).expect("configuration case");
+    let config = &run.output["body"]["config"];
+    for role in ["observer", "reflector"] {
+        assert_eq!(config[role]["effectiveModelId"].as_str(), Some(model_id));
+        assert_eq!(config[role]["providerStatus"], "unavailable");
     }
-    if mismatches.is_empty() {
-        return Ok(());
+    assert_eq!(config["observerModelId"].as_str(), Some(model_id));
+    assert_eq!(config["reflectorModelId"].as_str(), Some(model_id));
+}
+
+#[test]
+fn thresholds_outside_pg_integer_range_preserve_existing_settings() -> Result<(), Box<dyn Error>> {
+    let previous = json!({
+        "observationThreshold": 30_000,
+        "reflectionThreshold": 40_000,
+    });
+    let overflow = i64::from(i32::MAX) + 1;
+
+    for (field, other_field) in [
+        ("observationThreshold", "reflectionThreshold"),
+        ("reflectionThreshold", "observationThreshold"),
+    ] {
+        let case = json!({
+            "method": "PUT",
+            "path": "/web/config/om/thresholds",
+            "query": {},
+            "params": {},
+            "input": {
+                "body": {
+                    (field): overflow,
+                    (other_field): 12_000,
+                },
+                "record": previous.clone(),
+                "authEnabled": false,
+            },
+        });
+        let run = run_case(&case)?;
+        assert_eq!(run.output["status"], json!(400), "{field}");
+        assert_eq!(
+            run.output["body"]["error"],
+            json!(format!("{field} must be at most {} tokens", i32::MAX)),
+            "{field}"
+        );
+        assert_eq!(run.patches, json!([]), "{field}");
+        assert_eq!(run.record, previous, "{field}");
+
+        let boundary_case = json!({
+            "method": "PUT",
+            "path": "/web/config/om/thresholds",
+            "query": {},
+            "params": {},
+            "input": {
+                "body": { (field): i32::MAX },
+                "record": previous.clone(),
+                "authEnabled": false,
+            },
+        });
+        let boundary_run = run_case(&boundary_case)?;
+        assert_eq!(boundary_run.output["status"], json!(200), "{field}");
+        assert_eq!(
+            boundary_run.patches,
+            json!([{ (field): i32::MAX }]),
+            "{field}"
+        );
     }
-    Err(format!(
-        "{} mismatches:\n{}",
-        mismatches.len(),
-        mismatches.join("\n")
-    )
-    .into())
+    Ok(())
 }

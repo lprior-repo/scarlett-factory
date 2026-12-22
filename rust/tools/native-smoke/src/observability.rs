@@ -176,7 +176,7 @@ impl SmokeRun {
                 "INSERT INTO scarlett_observability_events(kind,id,payload,\"timestamp\") VALUES\n",
                 "{events}\n",
                 "ON CONFLICT(kind,id) DO UPDATE SET payload=EXCLUDED.payload, \"timestamp\"=EXCLUDED.\"timestamp\";\n",
-                "INSERT INTO mastra_ai_spans(\"traceId\",\"spanId\",name,\"spanType\",\"isEvent\",\"startedAt\",\"organizationId\",\"userId\",\"entityType\",\"entityId\",\"entityName\",\"serviceName\",environment,tags,\"createdAt\",attributes,input,output)\n",
+                "INSERT INTO scarlett_ai_spans(\"traceId\",\"spanId\",name,\"spanType\",\"isEvent\",\"startedAt\",\"organizationId\",\"userId\",\"entityType\",\"entityId\",\"entityName\",\"serviceName\",environment,tags,\"createdAt\",attributes,input,output)\n",
                 "VALUES ('{trace}','{span}','{span_name}','agent_run',false,'2026-01-01T00:00:00','local','local','agent','{entity}','{entity_name}','{service}','{environment}','[\"{tag}\"]'::jsonb,'2026-01-01T00:00:00','{{\"smoke\":\"{prefix}\"}}','{{\"input\":\"{prefix}\"}}','{{\"output\":\"{prefix}\"}}'),\n",
                 "('{trace}-foreign','{span}-foreign','{foreign_span}','agent_run',false,'2026-01-01T00:00:00','other-org','other-user','agent','{foreign_entity}','{foreign_entity_name}','{foreign_service}','{foreign_environment}','[\"{foreign_tag}\"]'::jsonb,'2026-01-01T00:00:00','{{\"smoke\":\"{prefix}-foreign\"}}','{{}}','{{}}')\n",
                 "ON CONFLICT(\"traceId\",\"spanId\") DO UPDATE SET name=EXCLUDED.name;",
@@ -210,8 +210,8 @@ impl SmokeRun {
         format!(
             concat!(
                 "DELETE FROM scarlett_observability_events WHERE id IN ({ids});\n",
-                "DELETE FROM mastra_ai_spans WHERE \"traceId\" = '{trace}' AND \"spanId\" = '{span}' AND \"organizationId\" = 'local' AND \"userId\" = 'local';\n",
-                "DELETE FROM mastra_ai_spans WHERE \"traceId\" = '{trace}-foreign' AND \"spanId\" = '{span}-foreign' AND \"organizationId\" = 'other-org' AND \"userId\" = 'other-user';\n",
+                "DELETE FROM scarlett_ai_spans WHERE \"traceId\" = '{trace}' AND \"spanId\" = '{span}' AND \"organizationId\" = 'local' AND \"userId\" = 'local';\n",
+                "DELETE FROM scarlett_ai_spans WHERE \"traceId\" = '{trace}-foreign' AND \"spanId\" = '{span}-foreign' AND \"organizationId\" = 'other-org' AND \"userId\" = 'other-user';\n",
             ),
             ids = ids.join(","),
             trace = self.trace,
@@ -562,6 +562,7 @@ fn seed_and_verify(client: &Client, smoke: &SmokeRun) -> Result<(), String> {
             }
         })
     })?;
+    verify_trace_shapes(client, smoke)?;
     verify_trajectory(client, &smoke.trace)?;
     verify_trace_ranges(client, smoke)?;
     verify_event_ranges(client, smoke)?;
@@ -571,6 +572,52 @@ fn seed_and_verify(client: &Client, smoke: &SmokeRun) -> Result<(), String> {
         "PASS {} seeded observability reads + non-local isolation",
         reads.len()
     );
+    Ok(())
+}
+
+fn verify_trace_shapes(client: &Client, smoke: &SmokeRun) -> Result<(), String> {
+    let light = request(
+        client,
+        &format!("/api/observability/traces/{}/light", smoke.trace),
+    )?;
+    let light_fields = [
+        "traceId", "spanId", "name", "spanType", "isEvent", "startedAt",
+        "parentSpanId", "endedAt", "error", "status", "entityType", "entityId",
+        "entityName", "threadId", "resourceId", "inputPreview", "outputPreview",
+        "errorPreview", "createdAt", "updatedAt",
+    ];
+    let spans = light.get("spans").and_then(Value::as_array)
+        .ok_or("light trace response is missing spans")?;
+    if spans.iter().any(|span| span.as_object().is_none_or(|fields|
+        fields.keys().any(|key| !light_fields.contains(&key.as_str()))
+            || !fields.contains_key("status")
+            || fields.get("error") != Some(&Value::Null)
+    )) {
+        return Err("light trace does not match the declared span schema".to_owned());
+    }
+
+    let branch = request(client, &format!(
+        "/api/observability/traces/{}/branches/{}", smoke.trace, smoke.span
+    ))?;
+    let branch_spans = branch.get("spans").and_then(Value::as_array)
+        .ok_or("branch response is missing spans")?;
+    if branch_spans.iter().any(|span| span.get("status").is_some()) {
+        return Err("branch spans contain undeclared status fields".to_owned());
+    }
+    if !branch_spans.iter().any(|span| span["spanId"] == smoke.span) {
+        return Err("branch response is missing the seeded span".to_owned());
+    }
+
+    let span = request(client, &format!(
+        "/api/observability/traces/{}/spans/{}", smoke.trace, smoke.span
+    ))?;
+    if span.get("span").and_then(Value::as_object).is_none()
+        || span["span"].get("status").is_some()
+        || span["span"]["input"]["input"] != smoke.prefix
+        || span["span"]["output"]["output"] != smoke.prefix
+    {
+        return Err("span detail response does not match the declared record".to_owned());
+    }
     Ok(())
 }
 

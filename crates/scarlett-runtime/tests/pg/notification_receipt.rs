@@ -3,13 +3,13 @@ mod support;
 
 use std::{error::Error, sync::Arc};
 
-use scarlett_runtime::pg::mastra_memory::{MemoryError, NewMessage, append_turn_in, ensure_thread};
+use scarlett_runtime::pg::scarlett_memory::{MemoryError, NewMessage, append_turn_in, ensure_thread};
 use scarlett_runtime::pg::notifications::{Receipt, receive};
 use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 use tokio::sync::Barrier;
 
-const SCHEMA: &str = include_str!("../../../../migrations/whole-schema-mastra.sql");
+const SCHEMA: &str = include_str!("../../../../migrations/whole-schema-scarlett.sql");
 const THREAD: &str = "notification-thread";
 const RESOURCE: &str = "notification-resource";
 const AGENT: &str = "notification-agent";
@@ -44,7 +44,7 @@ async fn receive_once(
 }
 
 async fn notification_count(pool: &PgPool) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT count(*) FROM public.mastra_notifications")
+    sqlx::query_scalar("SELECT count(*) FROM public.scarlett_notifications")
         .fetch_one(pool)
         .await
 }
@@ -58,7 +58,7 @@ async fn row_for(
         r#"SELECT id, "threadId", source, kind, priority, status, summary, payload,
                   "resourceId", "agentId", "sourceId", "dedupeKey", "coalesceKey",
                   "coalescedCount", attributes, metadata
-           FROM public.mastra_notifications WHERE "threadId" = $1 AND id = $2"#,
+           FROM public.scarlett_notifications WHERE "threadId" = $1 AND id = $2"#,
     )
     .bind(thread)
     .bind(id)
@@ -222,7 +222,7 @@ async fn receive_starts_fresh_records_after_pending_rows_become_delivered_or_fai
             let input = signal(&format!("terminal-{index}"), KIND, Some(&key), None);
             let previous = receive_once(&pool, THREAD, RESOURCE, AGENT, &input).await?;
             sqlx::query(
-                "UPDATE public.mastra_notifications SET status = $3 WHERE \"threadId\" = $1 AND id = $2",
+                "UPDATE public.scarlett_notifications SET status = $3 WHERE \"threadId\" = $1 AND id = $2",
             )
             .bind(THREAD)
             .bind(&previous.id)
@@ -290,7 +290,7 @@ async fn transaction_rollback_discards_notification_when_signal_append_scope_mis
     support::with_scratch_database(SCHEMA, |pool| async move {
         ensure_thread(&pool, THREAD, RESOURCE).await?;
         sqlx::query(
-            r#"UPDATE mastra_threads SET "updatedAt" = '2000-01-01 00:00:00',
+            r#"UPDATE scarlett_threads SET "updatedAt" = '2000-01-01 00:00:00',
                      "updatedAtZ" = '2000-01-01 00:00:00+00'
                WHERE id = $1 AND "resourceId" = $2"#,
         )
@@ -300,7 +300,7 @@ async fn transaction_rollback_discards_notification_when_signal_append_scope_mis
         .await?;
         let before: String = sqlx::query_scalar(
             r#"SELECT to_char("updatedAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US')
-               FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#,
+               FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2"#,
         )
         .bind(THREAD)
         .bind(RESOURCE)
@@ -331,13 +331,13 @@ async fn transaction_rollback_discards_notification_when_signal_append_scope_mis
 
         assert_eq!(notification_count(&pool).await?, 0);
         let message_count: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM mastra_messages WHERE id = 'signal-1'")
+            sqlx::query_scalar("SELECT count(*) FROM scarlett_messages WHERE id = 'signal-1'")
                 .fetch_one(&pool)
                 .await?;
         assert_eq!(message_count, 0);
         let after: String = sqlx::query_scalar(
             r#"SELECT to_char("updatedAtZ" AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US')
-               FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#,
+               FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2"#,
         )
         .bind(THREAD)
         .bind(RESOURCE)

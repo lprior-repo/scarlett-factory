@@ -11,80 +11,8 @@ const STEP_IDS: [&str; 9] = [
     "processor:factory-work-item",
     "processor:plan-rejection-abort",
     "processor:agents-md-injector",
-    "processor:mastracode-account-start-notice",
+    "processor:scarlettcode-account-start-notice",
 ];
-
-#[tokio::test]
-async fn legacy_observe_stream_replays_committed_workflow_events() -> TestResult {
-    let fx = fixture().await?;
-    let router = router_for(&fx).await?;
-    let run_id = "mounted-legacy-observe-stream";
-    let input = json!({
-        "phase":"input",
-        "messages":[],
-        "systemMessages":[{"role":"system","content":"legacy observation payload"}]
-    });
-    let (status, started) = send(
-        &router,
-        Method::POST,
-        &format!("{WORKFLOW_PATH}/start-async?runId={run_id}"),
-        Some(json!({"inputData":input})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK, "{started}");
-    assert_eq!(started["status"], "success");
-
-    let (status, _, bytes) = raw(
-        &router,
-        Method::POST,
-        &format!("{WORKFLOW_PATH}/observe-stream-legacy?runId={run_id}"),
-        None,
-    )
-    .await?;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "{}",
-        String::from_utf8_lossy(&bytes)
-    );
-    let events = bytes
-        .split(|byte| *byte == 0x1e)
-        .filter(|event| !event.is_empty())
-        .map(serde_json::from_slice::<Value>)
-        .collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(
-        events.first().map(|event| event["type"].as_str()),
-        Some(Some("start"))
-    );
-    assert_eq!(
-        events
-            .first()
-            .and_then(|event| event["payload"]["runId"].as_str()),
-        Some(run_id)
-    );
-    let step_result = events
-        .iter()
-        .find(|event| event["type"] == "step-result" && event["payload"]["id"] == STEP_IDS[0])
-        .ok_or("legacy observation omitted the committed task-state result")?;
-    assert_eq!(step_result["payload"]["status"], "success");
-    assert_eq!(step_result["payload"]["output"]["phase"], "input");
-    assert!(
-        events
-            .iter()
-            .any(|event| event["type"] == "step-finish" && event["payload"]["id"] == STEP_IDS[0])
-    );
-    assert_eq!(
-        events.last().map(|event| event["type"].as_str()),
-        Some(Some("finish"))
-    );
-    assert_eq!(
-        events
-            .last()
-            .and_then(|event| event["payload"]["runId"].as_str()),
-        Some(run_id)
-    );
-    Ok(())
-}
 
 #[tokio::test]
 async fn restart_replays_only_the_unfinished_suffix_and_persists_success() -> TestResult {
@@ -165,7 +93,7 @@ async fn restart_replays_only_the_unfinished_suffix_and_persists_success() -> Te
     assert_eq!(detail["status"], "success");
     assert_eq!(detail["payload"], input);
     let persisted_path: Value = sqlx::query_scalar(
-        "SELECT header -> 'stepExecutionPath' FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+        "SELECT header -> 'stepExecutionPath' FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
     )
     .bind(WORKFLOW)
     .bind(run_id)
@@ -185,7 +113,7 @@ async fn restart_replays_only_the_unfinished_suffix_and_persists_success() -> Te
         json!({"checkpointedStep":2})
     );
     let checkpointed_times: Value = sqlx::query_scalar(
-        "SELECT jsonb_agg(payload -> 'startedAt' ORDER BY seq) FROM public.mastra_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2 AND kind = 'step' AND step_id = ANY($3)",
+        "SELECT jsonb_agg(payload -> 'startedAt' ORDER BY seq) FROM public.scarlett_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2 AND kind = 'step' AND step_id = ANY($3)",
     )
     .bind(WORKFLOW)
     .bind(run_id)

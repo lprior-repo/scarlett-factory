@@ -1,5 +1,5 @@
-use super::super::{factory_mastra_api_agents as agents, factory_request_gate, native_json};
-use super::{ProjectReads, Readiness, invalid_issues, mutations, read_body, received, response};
+use super::super::{factory_scarlett_api_agents as agents, factory_request_gate, native_json};
+use super::{ProjectReads, invalid_issues, mutations, read_body, received, response};
 use axum::{
     extract::{Extension, Path, Request},
     http::{HeaderMap, StatusCode},
@@ -142,7 +142,6 @@ pub(in crate::units) struct Params {
 
 pub(in crate::units) async fn handle(
     Extension(storage): Extension<ProjectReads>,
-    Extension(readiness): Extension<Arc<Readiness>>,
     Extension(selections): Extension<Arc<Selections>>,
     Path(params): Path<Params>,
     request: Request,
@@ -156,7 +155,7 @@ pub(in crate::units) async fn handle(
     let version = if registered {
         None
     } else {
-        match super::editor_agent(&storage.pool, &readiness, &id, "published", None).await {
+        match super::editor_agent(&storage.pool, &id, "published", None).await {
             Ok(Some(agent)) => version(&agent).map(str::to_owned),
             Ok(None) => {
                 return response(
@@ -345,7 +344,10 @@ impl<'a> ListEdit<'a> {
 }
 fn string_issue(body: &Map<String, Value>, field: &str) -> Option<Value> {
     match body.get(field) {
-        Some(Value::String(_)) => None,
+        Some(Value::String(value)) if !value.trim().is_empty() => None,
+        Some(Value::String(_)) => {
+            Some(json!({"field":field,"message":"Invalid input: expected non-empty string"}))
+        }
         Some(value) => Some(
             json!({"field":field,"message":format!("Invalid input: expected string, received {}", received(value))}),
         ),
@@ -392,11 +394,11 @@ fn apply_model_update(config: &mut Value, body: &Map<String, Value>) {
         && !provider.is_empty()
         && !model_id.is_empty()
     {
-        let target = if config["model"].is_object() {
-            &mut config["model"]
-        } else {
-            &mut *config
-        };
+        if let Some(config) = config.as_object_mut() {
+            config.remove("provider");
+            config.remove("modelId");
+        }
+        let target = &mut config["model"];
         target["provider"] = json!(provider);
         target["modelId"] = json!(model_id);
         if let Some(version) = model.get("modelVersion").filter(|v| v.is_string()) {

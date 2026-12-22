@@ -11,10 +11,15 @@ const REPOSITORY_ID: &str = "9901";
 const INSTALLATION_ID: &str = "7101";
 const SOURCE_KEY: &str = "github:9901:issue:731";
 const DELIVERY_ID: &str = "native-ghdelivery-issue-opened-731";
+const MERGED_DELIVERY_ID: &str = "native-ghdelivery-pr-merged-731";
+const MERGED_SESSION: &str = "native-ghdelivery-pr-merged-session";
 
 async fn github_router(fx: &Fixture) -> TestResult<Router> {
+    crate::units::factory_intake_init::ensure_schema(&fx.pool)
+        .await
+        .map_err(|error| format!("failed to initialize intake schema: {error}"))?;
     let mut storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.integrations = &["github"];
     storage.native_features = true;
@@ -29,7 +34,6 @@ async fn github_router(fx: &Fixture) -> TestResult<Router> {
     .execute(&pool)
     .await?;
     crate::units::factory_intake_registry::seed_new_project(&pool, "local", PROJECT).await?;
-    crate::units::factory_intake_init::ensure_intake_ready(&pool).await?;
     crate::units::factory_intake_bootstrap::ensure(&pool, "local", PROJECT).await?;
     sqlx::query(
         "INSERT INTO source_control_installations \
@@ -278,6 +282,106 @@ async fn configured_signed_github_issue_delivery_is_filed_once_and_bad_json_is_r
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(decision_count, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn merged_pull_request_delivery_tolerates_legacy_plaintext_and_deduplicates_replay()
+-> TestResult {
+    let fx = fixture().await?;
+    let router = github_router(&fx).await?;
+    let target_key = scarlett_core::contracts::github_subscription_keys::change_request_target_key(
+        INSTALLATION_ID,
+        REPOSITORY_ID,
+        "731",
+    );
+    sqlx::query(
+        "INSERT INTO source_control_sessions \
+         (id, session_id, project_repository_id, factory_project_id, org_id, user_id, branch, base_branch, title, visibility, created_at, updated_at) \
+         VALUES ('7b500000-0000-4000-8000-000000000001', $1, $2, $3, 'local', 'local', 'feature/731', 'main', 'PR 731 session', 'private', now(), now())",
+    )
+    .bind(MERGED_SESSION)
+    .bind(PROJECT_REPOSITORY)
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+           VALUES ($1, 'local', 'PR 731 thread', '{}'::jsonb, now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', now(), now())"#,
+    )
+    .bind(MERGED_SESSION)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO integration_subscriptions \
+         (id, integration_id, org_id, target_key, session_id, resource_id, thread_id, status, data, created_at, updated_at) \
+         VALUES ('7b600000-0000-4000-8000-000000000001', 'github', 'local', $1, $2, 'local', $2, 'open', $3::jsonb, now(), now())",
+    )
+    .bind(target_key)
+    .bind(MERGED_SESSION)
+    .bind(json!({
+        "installationExternalId": INSTALLATION_ID,
+        "projectRepositoryId": PROJECT_REPOSITORY,
+        "repositoryExternalId": REPOSITORY_ID,
+        "repositorySlug": "octo/repo",
+        "changeRequestId": "731",
+        "ownerId": "local",
+        "source": "factory-pr-create"
+    }).to_string())
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+           VALUES ('7b700000-0000-4000-8000-000000000001', $1, 'legacy assistant plaintext', 'assistant', 'text', now() AT TIME ZONE 'UTC', now(), 'local')"#,
+    )
+    .bind(MERGED_SESSION)
+    .execute(&fx.pool)
+    .await?;
+
+    let body = serde_json::to_vec(&json!({
+        "action":"closed",
+        "installation":{"id":7101},
+        "repository":{"id":9901,"full_name":"octo/repo"},
+        "sender":{"login":"alice","type":"User"},
+        "pull_request":{"number":731,"merged":true,"draft":false}
+    }))?;
+    for attempt in 1..=2 {
+        let (status, reply) = deliver_event(
+            &router,
+            "pull_request",
+            MERGED_DELIVERY_ID,
+            &body,
+            signature(&body),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{reply}");
+        assert_eq!(reply["ok"], true);
+        let subscription_status: String = sqlx::query_scalar(
+            "SELECT status FROM integration_subscriptions WHERE id='7b600000-0000-4000-8000-000000000001'",
+        )
+        .fetch_one(&fx.pool)
+        .await?;
+        assert_eq!(subscription_status, "merged", "attempt {attempt}: {reply}");
+        assert_eq!(reply["ignored"], true, "attempt {attempt}: {reply}");
+    }
+    let legacy: String = sqlx::query_scalar(
+        "SELECT content FROM scarlett_messages WHERE id='7b700000-0000-4000-8000-000000000001'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(legacy, "legacy assistant plaintext");
+    let announcements: Vec<String> = sqlx::query_scalar(
+        r#"SELECT content FROM scarlett_messages WHERE thread_id=$1 AND "resourceId"='local' AND role='assistant' AND public.scarlett_message_metadata(content::text) ->> 'deliveryId'=$2"#,
+    )
+    .bind(MERGED_SESSION)
+    .bind(MERGED_DELIVERY_ID)
+    .fetch_all(&fx.pool)
+    .await?;
+    assert_eq!(announcements.len(), 1);
+    let announcement: Value = serde_json::from_str(&announcements[0])?;
+    assert_eq!(announcement["content"], "Pull request #731 was merged.");
+    assert_eq!(announcement["metadata"]["deliveryId"], MERGED_DELIVERY_ID);
+    assert_eq!(announcement["metadata"]["kind"], "pull-request-merged");
     Ok(())
 }
 

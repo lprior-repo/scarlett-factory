@@ -1,11 +1,12 @@
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::sync::{oneshot, watch};
 
-use super::{ActiveRun, ThreadChannel, ThreadEvent, ThreadKey, ThreadRunGuard, hub, prune_if_idle};
+use super::{ActiveRun, ThreadChannel, ThreadKey, ThreadRunGuard, hub, prune_if_idle};
 
 const DEFERRED_WORK_CAPACITY: usize = 64;
 static NEXT_RUN_EPOCH: AtomicU64 = AtomicU64::new(1);
@@ -46,6 +47,7 @@ pub(super) struct DeferredThreadWork {
     ticket: u64,
     new_run_id: String,
     model: String,
+    #[cfg(test)]
     signal_id: String,
     sender: oneshot::Sender<Result<RunPermit, ThreadRunError>>,
 }
@@ -53,17 +55,12 @@ pub(super) struct DeferredThreadWork {
 pub(crate) struct ThreadRunReservation {
     key: ThreadKey,
     ticket: u64,
-    new_run_id: String,
     model: String,
     receiver: Option<oneshot::Receiver<Result<RunPermit, ThreadRunError>>>,
     finished: bool,
 }
 
 impl ThreadRunReservation {
-    pub(crate) fn new_run_id(&self) -> &str {
-        &self.new_run_id
-    }
-
     pub(crate) fn model(&self) -> &str {
         &self.model
     }
@@ -163,6 +160,7 @@ fn activate_run(
     let epoch = next_epoch()?;
     let (cancel, cancellation) = watch::channel(false);
     let (acknowledged, ack_receiver) = watch::channel(false);
+    let pending = channel.idle_pending.drain(..).collect::<Vec<_>>();
     channel.active_run = Some(ActiveRun {
         run_id: run_id.to_owned(),
         model: model.to_owned(),
@@ -170,7 +168,11 @@ fn activate_run(
         ticket,
         cancel,
         acknowledged: ack_receiver,
-        inbox: Default::default(),
+        inbox: super::inbox::Inbox {
+            admitted: pending.len(),
+            pending,
+            closed: false,
+        },
     });
     Ok(RunPermit {
         key,
@@ -241,13 +243,13 @@ pub(super) fn reserve_thread_work(
             ticket,
             new_run_id: new_run_id.to_owned(),
             model: selected_model.clone(),
+            #[cfg(test)]
             signal_id: signal_id.to_owned(),
             sender,
         });
         return Ok(ThreadWorkAdmission::Deferred(ThreadRunReservation {
             key,
             ticket,
-            new_run_id: new_run_id.to_owned(),
             model: selected_model,
             receiver: Some(receiver),
             finished: false,
@@ -313,13 +315,14 @@ pub(super) fn resolve_active_thread_run(
     Ok(found)
 }
 
-pub(super) fn complete(key: &ThreadKey, run_id: &str, epoch: u64, status: &'static str) {
+pub(super) fn complete(key: &ThreadKey, run_id: &str, epoch: u64) {
     let mut channels = hub()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some(channel) = channels.get_mut(key) else {
+    let Some(channel) = channels.get_mut(&key) else {
         return;
     };
+    channel.idle_pending.clear();
     let matches_active = channel
         .active_run
         .as_ref()
@@ -327,10 +330,13 @@ pub(super) fn complete(key: &ThreadKey, run_id: &str, epoch: u64, status: &'stat
     if !matches_active {
         return;
     }
-    let _ = channel.tx.send(super::ThreadEvent::RunStatus {
-        run_id: run_id.to_owned(),
-        status,
-    });
+    if let Some(active) = channel.active_run.as_mut() {
+        if !active.inbox.closed && !*active.cancel.borrow() {
+            channel.idle_pending.extend(active.inbox.pending.drain(..));
+        } else {
+            active.inbox.pending.clear();
+        }
+    }
     channel.active_run = None;
     grant_next(channel, key);
     prune_if_idle(&mut channels, key);
@@ -361,10 +367,6 @@ fn grant_next(channel: &mut ThreadChannel, key: &ThreadKey) {
         };
         if work.sender.send(Ok(permit)).is_err() {
             channel.active_run = None;
-            let _ = channel.tx.send(super::ThreadEvent::RunStatus {
-                run_id: work.new_run_id,
-                status: "aborted",
-            });
             continue;
         }
         return;
@@ -397,10 +399,6 @@ fn cancel_reservation(key: &ThreadKey, ticket: u64) {
                 .as_ref()
                 .is_some_and(|active| active.run_id == run_id && active.epoch == epoch)
         {
-            let _ = channel.tx.send(ThreadEvent::RunStatus {
-                run_id,
-                status: "aborted",
-            });
             channel.active_run = None;
             grant_next(channel, key);
         }
@@ -458,20 +456,29 @@ pub(super) async fn abort_thread(
         let Some(channel) = channels.get_mut(&key) else {
             return Ok(false);
         };
-        let Some(active) = channel.active_run.as_ref() else {
-            return Ok(false);
-        };
-        if let Some(expected) = expected_run_id.filter(|expected| *expected != active.run_id) {
+        if let Some(active) = channel.active_run.as_ref()
+            && let Some(expected) = expected_run_id.filter(|expected| *expected != active.run_id)
+        {
             return Err(ThreadRunError::TargetRunMismatch {
                 active_run_id: active.run_id.clone(),
                 requested_run_id: expected.to_owned(),
             });
         }
-        let active = Some((active.cancel.clone(), active.acknowledged.clone()));
         if clear_pending {
+            channel.idle_pending.clear();
+            if let Some(active) = channel.active_run.as_mut() {
+                active.inbox.pending.clear();
+                active.inbox.closed = true;
+            }
             while let Some(work) = channel.deferred.pop_front() {
                 let _ = work.sender.send(Err(ThreadRunError::ReservationCanceled));
             }
+        }
+        let active = channel.active_run.as_ref().map(|active| {
+            (active.cancel.clone(), active.acknowledged.clone())
+        });
+        if active.is_none() {
+            prune_if_idle(&mut channels, &key);
         }
         active
     };
@@ -495,6 +502,7 @@ async fn abort_active(
         })
 }
 
+#[cfg(test)]
 pub(super) fn cancel_queued(
     storage_instance: usize,
     agent_id: &str,

@@ -1,7 +1,7 @@
 use scarlett_core::reconcile::config::{js_trim, optional_positive_integer};
 
-pub const RECONCILE_INTERVAL_VAR: &str = "MASTRACODE_GITLAB_RECONCILE_INTERVAL_MS";
-pub const LEGACY_RECONCILE_INTERVAL_VAR: &str = "MASTRACODE_GITLAB_ISSUE_RECONCILE_INTERVAL_MS";
+pub const RECONCILE_INTERVAL_VAR: &str = "SCARLETTCODE_GITLAB_RECONCILE_INTERVAL_MS";
+pub const LEGACY_RECONCILE_INTERVAL_VAR: &str = "SCARLETTCODE_GITLAB_ISSUE_RECONCILE_INTERVAL_MS";
 
 fn configured_value<'a>(primary: Option<&'a str>, legacy: Option<&'a str>) -> Option<&'a str> {
     match primary {

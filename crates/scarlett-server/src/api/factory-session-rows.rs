@@ -13,7 +13,7 @@ use sqlx::{PgConnection, PgPool};
 
 use super::factory_board_phase_related::{RelationIndex, is_pull_request};
 use super::factory_card_decisions::{CardDecision, waiting_cards};
-use super::factory_mastra_api_agent_controller::Registry;
+use super::factory_scarlett_api_agent_controller::Registry;
 use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::{WorkItemReadError, project_cards};
 

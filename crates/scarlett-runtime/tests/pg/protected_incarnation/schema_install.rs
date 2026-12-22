@@ -10,7 +10,7 @@ async fn concurrent_installs_serialize_and_preserve_ordinary_receipts() -> TestR
             .execute(&pool)
             .await?;
         sqlx::query(
-            "INSERT INTO public.mastra_agent_turn_admissions \
+            "INSERT INTO public.scarlett_agent_turn_admissions \
             (admission_id, thread_id, resource_id, seq, state, payload, created_at, updated_at) \
             VALUES ('previous', 'ordinary', 'resource', 1, 'completed', '{}', 1, 2)",
         )
@@ -27,7 +27,7 @@ async fn concurrent_installs_serialize_and_preserve_ordinary_receipts() -> TestR
         check_protected_incarnation_schema(&pool).await?;
         let row: (String, bool) = sqlx::query_as(
             "SELECT state, settlement_fingerprint IS NULL \
-            FROM public.mastra_agent_turn_admissions WHERE admission_id = 'previous'",
+            FROM public.scarlett_agent_turn_admissions WHERE admission_id = 'previous'",
         )
         .fetch_one(&pool)
         .await?;
@@ -58,7 +58,7 @@ async fn dirty_reserved_parent_and_orphan_child_prevent_atomic_install() -> Test
             ensure_protected_incarnation_schema(&pool).await,
             Err(ProtectedIncarnationError::DirtyReservedData("parent rows"))
         ));
-        sqlx::query("DELETE FROM public.mastra_threads WHERE id = 'scarlett-queue:dirty'")
+        sqlx::query("DELETE FROM public.scarlett_threads WHERE id = 'scarlett-queue:dirty'")
             .execute(&pool)
             .await?;
         sqlx::query(
@@ -72,7 +72,7 @@ async fn dirty_reserved_parent_and_orphan_child_prevent_atomic_install() -> Test
             Err(ProtectedIncarnationError::DirtyReservedData("child rows"))
         ));
         let installed: bool = sqlx::query_scalar(
-            "SELECT to_regclass('public.mastra_protected_incarnations') IS NOT NULL",
+            "SELECT to_regclass('public.scarlett_protected_incarnations') IS NOT NULL",
         )
         .fetch_one(&pool)
         .await?;
@@ -96,13 +96,13 @@ async fn dirty_reserved_parent_and_orphan_child_prevent_atomic_install() -> Test
 async fn existing_incompatible_schema_is_refused_not_replaced() -> TestResult {
     with_scratch(|pool, _| async move {
         let mut tx = pool.begin().await?;
-        sqlx::query("ALTER TABLE public.mastra_protected_incarnations DROP CONSTRAINT mastra_protected_incarnations_parent_fkey")
+        sqlx::query("ALTER TABLE public.scarlett_protected_incarnations DROP CONSTRAINT scarlett_protected_incarnations_parent_fkey")
             .execute(&mut *tx).await?;
         tx.commit().await?;
         assert!(matches!(ensure_protected_incarnation_schema(&pool).await,
             Err(ProtectedIncarnationError::IncompatibleSchema("grant constraints"))));
         let foreign_key_exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_constraint \
-            WHERE conrelid = 'public.mastra_protected_incarnations'::regclass AND contype = 'f')")
+            WHERE conrelid = 'public.scarlett_protected_incarnations'::regclass AND contype = 'f')")
             .fetch_one(&pool).await?;
         assert!(!foreign_key_exists, "installer must not mutate an unknown schema");
         Ok(())
@@ -118,11 +118,11 @@ async fn readiness_rejects_disabled_guard_and_new_unguarded_vectors() -> TestRes
             Err(ProtectedIncarnationError::IncompatibleSchema("guard trigger"))));
         sqlx::query(ENABLE_MINT_REFUSAL).execute(&pool).await?;
         check_protected_incarnation_schema(&pool).await?;
-        sqlx::query("ALTER TABLE public.mastra_threads DISABLE TRIGGER mastra_agent_turn_admissions_thread_guard")
+        sqlx::query("ALTER TABLE public.scarlett_threads DISABLE TRIGGER scarlett_agent_turn_admissions_thread_guard")
             .execute(&pool).await?;
         assert!(matches!(check_protected_incarnation_schema(&pool).await,
             Err(ProtectedIncarnationError::IncompatibleSchema("admission lifecycle trigger"))));
-        sqlx::query("ALTER TABLE public.mastra_threads ENABLE TRIGGER mastra_agent_turn_admissions_thread_guard")
+        sqlx::query("ALTER TABLE public.scarlett_threads ENABLE TRIGGER scarlett_agent_turn_admissions_thread_guard")
             .execute(&pool).await?;
         sqlx::query("CREATE TABLE public.memory_messages_768 (metadata jsonb)").execute(&pool).await?;
         assert!(matches!(check_protected_incarnation_schema(&pool).await,
@@ -159,7 +159,7 @@ async fn maintenance_leaves_child_first_writers_unblocked() -> TestResult {
     with_scratch_bare(|pool, _| async move {
         for installed in [false, true] {
             let mut writer = pool.begin().await?;
-            sqlx::query("LOCK TABLE public.mastra_messages IN ROW EXCLUSIVE MODE")
+            sqlx::query("LOCK TABLE public.scarlett_messages IN ROW EXCLUSIVE MODE")
                 .execute(&mut *writer)
                 .await?;
             let maintenance = async {
@@ -191,7 +191,7 @@ async fn maintenance_leaves_child_first_writers_unblocked() -> TestResult {
             writer.commit().await?;
             if !installed {
                 let present: bool = sqlx::query_scalar(
-                    "SELECT to_regclass('public.mastra_protected_incarnations') IS NOT NULL",
+                    "SELECT to_regclass('public.scarlett_protected_incarnations') IS NOT NULL",
                 )
                 .fetch_one(&pool)
                 .await?;
@@ -219,7 +219,7 @@ async fn maintenance_leaves_child_first_writers_unblocked() -> TestResult {
 async fn install_bounds_parent_relation_lock_wait() -> TestResult {
     with_scratch_bare(|pool, _| async move {
         let mut blocker = pool.begin().await?;
-        sqlx::query("LOCK TABLE public.mastra_threads IN ROW EXCLUSIVE MODE")
+        sqlx::query("LOCK TABLE public.scarlett_threads IN ROW EXCLUSIVE MODE")
             .execute(&mut *blocker)
             .await?;
         assert!(matches!(

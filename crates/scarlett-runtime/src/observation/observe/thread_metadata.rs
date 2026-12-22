@@ -90,7 +90,7 @@ pub fn build_thread_metadata_from_extracted_values(
 pub fn get_thread_om_metadata(thread_metadata: Option<&Value>) -> Option<&Map<String, Value>> {
     thread_metadata?
         .as_object()?
-        .get("mastra")?
+        .get("scarlett")?
         .as_object()?
         .get("om")?
         .as_object()
@@ -116,12 +116,12 @@ pub fn set_thread_om_metadata(thread_metadata: Option<&Value>, update: &ThreadOm
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let mut mastra = metadata
-        .get("mastra")
+    let mut scarlett = metadata
+        .get("scarlett")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let mut om = mastra
+    let mut om = scarlett
         .get("om")
         .and_then(Value::as_object)
         .cloned()
@@ -151,8 +151,8 @@ pub fn set_thread_om_metadata(thread_metadata: Option<&Value>, update: &ThreadOm
             .map(cursor_value),
     );
 
-    mastra.insert("om".to_owned(), Value::Object(om));
-    metadata.insert("mastra".to_owned(), Value::Object(mastra));
+    scarlett.insert("om".to_owned(), Value::Object(om));
+    metadata.insert("scarlett".to_owned(), Value::Object(scarlett));
     Value::Object(metadata)
 }
 

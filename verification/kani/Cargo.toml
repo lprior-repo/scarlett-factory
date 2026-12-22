@@ -1,5 +1,5 @@
 [package]
-name = "scarlett-guards-kani"
+name = "scarlett-fleet-kani"
 version = "0.1.0"
 edition = "2021"
 publish = false
@@ -9,5 +9,7 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+[dependencies]
+
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(flux)'] }

@@ -294,7 +294,7 @@ fn internal(error: sqlx::Error, headers: &HeaderMap) -> Response {
 mod tests {
     use super::*;
     use crate::fresh_schema::ensure_public_schema;
-    use crate::units::factory_mastra_api_agent_controller::test_support::storage_at;
+    use crate::units::factory_scarlett_api_agent_controller::test_support::storage_at;
     use axum::body::{Body, to_bytes};
     use axum::http::Method;
     use replay_db_rs::{ReplayDb, ToolPaths};

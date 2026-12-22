@@ -13,7 +13,7 @@ use tokio::{
 };
 use uuid::{Builder, Uuid};
 
-use super::factory_mastra_api_agent_generate::scoring::ScoringInput;
+use super::factory_scarlett_api_agent_generate::{scoring::ScoringInput, valid_model_id};
 use super::factory_request_auth::RequestAuth;
 
 #[path = "factory-stored-judge-experiment.rs"]
@@ -45,16 +45,24 @@ struct Gateway {
 
 impl StoredJudgeConfig {
     pub fn from_process_env() -> Self {
+        Self::from_launch(|name| crate::launch_environment::var(name))
+    }
+
+    fn from_launch(get: impl Fn(&str) -> Option<String>) -> Self {
         if !matches!(
-            std::env::var("MASTRA_STORED_JUDGE_RUNTIME").ok().as_deref(),
+            get("SCARLETT_STORED_JUDGE_RUNTIME").as_deref(),
             Some("on" | "1")
         ) {
             return Self::default();
         }
         let result = (|| {
-            let base = scarlett_runtime::turn::provider_endpoint::mastra_gateway_base()
-                .map_err(|_| "invalid gateway base")?;
-            let key = std::env::var("MASTRA_GATEWAY_API_KEY").map_err(|_| "missing gateway key")?;
+            let base = get("SCARLETT_STORED_JUDGE_URL")
+                .map(|base| base.trim().to_owned())
+                .filter(|base| !base.is_empty())
+                .ok_or("missing stored judge endpoint base")?;
+            let key = get("SCARLETT_STORED_JUDGE_KEY")
+                .filter(|key| !key.is_empty())
+                .ok_or("missing stored judge key")?;
             Self::gateway(&base, &key)
         })();
         match result {
@@ -163,16 +171,11 @@ struct TraceScoreWrite<'a> {
 
 impl Definition {
     fn model(&self) -> Option<&str> {
-        if self.model["provider"].as_str() != Some("mastra") {
+        if self.model["provider"].as_str() != Some("openai") {
             return None;
         }
         let model = self.model["name"].as_str()?;
-        let (provider, name) = model.split_once('/')?;
-        (!provider.is_empty()
-            && !name.is_empty()
-            && provider != "mastra"
-            && model.bytes().all(|byte| byte.is_ascii_graphic()))
-        .then_some(model)
+        valid_model_id(model).then_some(model)
     }
 
     fn range(&self) -> Option<(f64, f64)> {
@@ -264,13 +267,13 @@ async fn resolve(
     let mut matches = sqlx::query_as::<_, Definition>(
         r#"SELECT d.id, v.id AS version_id, v.name, v.description, v.type AS scorer_type, v.model, v.instructions, v."scoreRange" AS score_range,
                   v."defaultSampling" AS default_sampling
-           FROM public.mastra_scorer_definitions d
-           JOIN public.mastra_scorer_definition_versions v
+           FROM public.scarlett_scorer_definitions d
+           JOIN public.scarlett_scorer_definition_versions v
              ON v.id = COALESCE($4::text, $3::jsonb->>d.id, $3::jsonb->>$2::text, d."activeVersionId")
              AND v."scorerDefinitionId" = d.id
            WHERE d."organizationId" = $1 AND d."projectId" IS NULL AND d.status = 'published'
              AND v.type = 'llm-judge' AND (d.id = $2 OR ($4::text IS NULL AND v.name = $2))
-             AND v.model->>'provider' = 'mastra' AND octet_length(v.model::text) <= 2048
+             AND v.model->>'provider' = 'openai' AND octet_length(v.model::text) <= 2048
              AND octet_length(d.id) <= 256 AND octet_length(v.name) <= 256
              AND coalesce(octet_length(v.description), 0) <= 4096
              AND octet_length(v.instructions) <= 8192 AND btrim(v.instructions) <> ''
@@ -305,8 +308,8 @@ pub(super) async fn resolve_trace_scorer(
                 r#"SELECT d.id, v.id AS version_id, v.name, v.description, v.type AS scorer_type,
                       v.model, v.instructions, v."scoreRange" AS score_range,
                       v."defaultSampling" AS default_sampling
-               FROM public.mastra_scorer_definitions d
-               JOIN public.mastra_scorer_definition_versions v
+               FROM public.scarlett_scorer_definitions d
+               JOIN public.scarlett_scorer_definition_versions v
                  ON v.id = d."activeVersionId" AND v."scorerDefinitionId" = d.id
                WHERE d."organizationId" = $1 AND d."projectId" IS NULL AND d.status = 'published'
                  AND d.id = $2
@@ -411,7 +414,7 @@ async fn score_one_trace(
                       s."resourceId" AS resource_id,
                       COALESCE(s.input, 'null'::jsonb) AS input,
                       COALESCE(s.output, 'null'::jsonb) AS output
-               FROM public.mastra_ai_spans s
+               FROM public.scarlett_ai_spans s
                WHERE s."traceId" = $1
                  AND (s."organizationId" IS NULL OR s."organizationId" = $3)
                  AND (s."userId" IS NULL OR s."userId" = $4)
@@ -496,7 +499,7 @@ async fn persist_trace_score(
     }
     let evidence = json!({"score":write.judged.score,"reason":write.judged.reason.trim()});
     sqlx::query(
-        r#"INSERT INTO public.mastra_scorers
+        r#"INSERT INTO public.scarlett_scorers
            (id,"userId","organizationId","scorerId","entityId","entityType","runId","traceId","spanId",
             scorer,score,reason,input,output,entity,source,"projectId", "analyzeStepResult",metadata,
             "createdAt","updatedAt","createdAtZ","updatedAtZ")
@@ -525,7 +528,7 @@ async fn persist_trace_score(
     .execute(&mut *connection)
     .await?;
     let attached = sqlx::query(
-        r#"UPDATE public.mastra_ai_spans
+        r#"UPDATE public.scarlett_ai_spans
            SET links = COALESCE(links, '[]'::jsonb) || jsonb_build_array(
                jsonb_build_object('type','score','scoreId',$3,'scorerId',$4,'score',$5,'createdAt',$6::timestamptz))
            WHERE "traceId"=$1 AND "spanId"=$2
@@ -805,7 +808,7 @@ async fn score_one(
     let exists = database
         .run(async |connection| {
             sqlx::query_scalar::<_, bool>(
-                r#"SELECT EXISTS(SELECT 1 FROM public.mastra_scorers WHERE id = $1 AND "userId" = $2 AND "organizationId" = $3)"#,
+                r#"SELECT EXISTS(SELECT 1 FROM public.scarlett_scorers WHERE id = $1 AND "userId" = $2 AND "organizationId" = $3)"#,
             )
             .bind(&id)
             .bind(&run.auth.user_id)
@@ -901,7 +904,7 @@ async fn persist(
     }
     let metadata = (!metadata.is_empty()).then_some(Value::Object(metadata));
     sqlx::query(
-        r#"INSERT INTO public.mastra_scorers (id, "userId", "organizationId", "scorerId", "entityId", "entityType", "runId", scorer, score, reason, input, output, entity, source, "traceId", "resourceId", "threadId", "analyzeStepResult", metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+        r#"INSERT INTO public.scarlett_scorers (id, "userId", "organizationId", "scorerId", "entityId", "entityType", "runId", scorer, score, reason, input, output, entity, source, "traceId", "resourceId", "threadId", "analyzeStepResult", metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
            VALUES ($1,$2,$3,$4,$5,'AGENT',$6,$7,$8,$9,$10,$11,$12,'LIVE',$13,$14,$15,$16,$17,$18,$18,$19,$19)
            ON CONFLICT (id) DO NOTHING"#,
     )
@@ -931,6 +934,105 @@ async fn persist(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn configured_judge(pairs: &[(&str, &str)]) -> StoredJudgeConfig {
+        StoredJudgeConfig::from_launch(|name| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+        })
+    }
+
+    #[test]
+    fn stored_judge_model_requires_supported_native_provider_identity() {
+        let definition = |model| Definition {
+            id: "judge".to_owned(),
+            version_id: "judge-v1".to_owned(),
+            name: "Judge".to_owned(),
+            description: None,
+            scorer_type: "llm-judge".to_owned(),
+            model,
+            instructions: "Judge the result".to_owned(),
+            score_range: None,
+            default_sampling: None,
+        };
+        assert_eq!(
+            definition(json!({"provider":"openai","name":"fixture-judge"})).model(),
+            Some("fixture-judge")
+        );
+        assert!(
+            definition(json!({
+                "provider":"scarlett",
+                "name":"openai/fixture-judge"
+            }))
+            .model()
+            .is_none()
+        );
+        assert!(
+            definition(json!({
+                "provider":"anthropic",
+                "name":"fixture-judge"
+            }))
+            .model()
+            .is_none()
+        );
+        assert!(
+            definition(json!({
+                "provider":"openai",
+                "name":"anthropic/fixture-judge"
+            }))
+            .model()
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn native_runtime_requires_explicit_opt_in_and_complete_judge_settings() {
+        let runtime = "SCARLETT_STORED_JUDGE_RUNTIME";
+        let url = "SCARLETT_STORED_JUDGE_URL";
+        let key = "SCARLETT_STORED_JUDGE_KEY";
+        assert!(!configured_judge(&[]).enabled());
+        assert!(
+            !configured_judge(&[
+                ("SCARLETT_STORED_JUDGE_RUNTIME", "on"),
+                ("SCARLETT_GATEWAY_URL", "https://gateway.example"),
+                ("SCARLETT_GATEWAY_API_KEY", "fixture")
+            ])
+            .enabled(),
+            "Scarlett settings cannot enable native judge calls"
+        );
+        assert!(!configured_judge(&[(url, "http://127.0.0.1:1/v1"), (key, "fixture")]).enabled());
+        let without_url = configured_judge(&[(runtime, "on"), (key, "fixture")]);
+        let without_key = configured_judge(&[(runtime, "on"), (url, "http://127.0.0.1:1/v1")]);
+        assert!(!without_url.enabled() && !without_key.enabled());
+        assert!(
+            configured_judge(&[
+                (runtime, "on"),
+                (url, "http://127.0.0.1:1/v1"),
+                (key, "fixture")
+            ])
+            .enabled()
+        );
+        assert!(
+            configured_judge(&[
+                (runtime, "on"),
+                (url, "http://127.0.0.1:1/v1  "),
+                (key, "fixture")
+            ])
+            .enabled(),
+            "surrounding endpoint whitespace is trimmed"
+        );
+        assert!(
+            !configured_judge(&[
+                (runtime, "on"),
+                (url, "http://127.0.0.1:1/v1"),
+                (key, " fixture ")
+            ])
+            .enabled(),
+            "invalid key whitespace must disable native judging"
+        );
+    }
 
     #[test]
     fn gateway_endpoint_has_one_version_segment_and_rejects_unsafe_bases() {

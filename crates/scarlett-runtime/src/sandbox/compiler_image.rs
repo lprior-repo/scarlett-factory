@@ -1,12 +1,35 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use rustix::fs::{FileType, Mode, OFlags, fstat, open, openat};
+use rustix::io::Errno;
+
 use crate::sandbox::{JobRequest, SandboxError, Toolchain};
 
 const CP: &str = "/usr/bin/cp";
+
+/// An open handle on a cached toolchain directory whose integrity stamp
+/// matched when it was opened.
+///
+/// A job that mounts the handle keeps the directory it verified even if the
+/// cache path is renamed or replaced afterwards. The handle does not freeze
+/// the files: in-place edits stay possible, and only the stamp check of the
+/// next preparation catches them.
+#[derive(Debug)]
+pub(crate) struct PinnedToolchain {
+    pub(crate) image_key: String,
+    directory: File,
+}
+
+impl PinnedToolchain {
+    pub(crate) fn try_clone_file(&self) -> io::Result<File> {
+        self.directory.try_clone()
+    }
+}
 const HASH_DEPTH_LIMIT: usize = 128;
 const HASH_ENTRY_LIMIT: usize = 100_000;
 const CACHE_COPY_LIMIT: u64 = 2_147_483_648;
@@ -62,11 +85,36 @@ impl CompilerImageStore {
         Ok(base.join(".cache/scarlett/compiler-images"))
     }
 
+    #[cfg(test)]
     pub(crate) fn prepare_toolchain<F>(
         &self,
         toolchain: &Toolchain,
         stage: F,
     ) -> Result<(PathBuf, String), SandboxError>
+    where
+        F: FnOnce(&Path) -> Result<(), SandboxError>,
+    {
+        let (pinned, path) = self.prepare_toolchain_inner(toolchain, stage)?;
+        Ok((path, pinned.image_key))
+    }
+
+    pub(crate) fn prepare_toolchain_pinned<F>(
+        &self,
+        toolchain: &Toolchain,
+        stage: F,
+    ) -> Result<PinnedToolchain, SandboxError>
+    where
+        F: FnOnce(&Path) -> Result<(), SandboxError>,
+    {
+        self.prepare_toolchain_inner(toolchain, stage)
+            .map(|(pinned, _)| pinned)
+    }
+
+    fn prepare_toolchain_inner<F>(
+        &self,
+        toolchain: &Toolchain,
+        stage: F,
+    ) -> Result<(PinnedToolchain, PathBuf), SandboxError>
     where
         F: FnOnce(&Path) -> Result<(), SandboxError>,
     {
@@ -96,33 +144,28 @@ impl CompilerImageStore {
         match fs::symlink_metadata(&image) {
             Ok(metadata) => {
                 if metadata.file_type().is_symlink() || !metadata.is_dir() {
-                    quarantine_corrupt_image(&images, &image)?;
-                    return Err(SandboxError::Staging {
-                        message: "compiler image cache entry is not a directory".into(),
-                    });
+                    return Err(reject_pin_failure(
+                        &images,
+                        &image,
+                        corrupt("compiler image cache entry is not a directory"),
+                    ));
                 } else if toolchain_metadata_digest(&root).as_deref() != Some(metadata_key.as_str())
                 {
                     return Err(SandboxError::Staging {
                         message: "Rust toolchain changed while its compiler image was selected"
                             .into(),
                     });
-                } else if let Err(error) =
-                    verify_toolchain_image(&image, &staged_toolchain, &image_key)
-                {
-                    // Fail the current grant. Only a later preparation may rebuild.
-                    quarantine_corrupt_image(&images, &image)?;
-                    return Err(error);
                 } else {
-                    return Ok((staged_toolchain, image_key));
+                    return match pin_verified_toolchain(&images, &image, &image_key) {
+                        Ok(pinned) => Ok((pinned, staged_toolchain)),
+                        Err(failure) => Err(reject_pin_failure(&images, &image, failure)),
+                    };
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(staging_error(&image, error)),
         }
-        let staging = tempfile::Builder::new()
-            .prefix("compiler-image-")
-            .tempdir_in(&images)
-            .map_err(|error| staging_error(&images, error))?;
+        let staging = StagingDir::new(&images)?;
         let staged = staging.path().join("toolchain");
         let staged_result = stage(&staged)
             .and_then(|()| make_read_only(&staged))
@@ -148,20 +191,13 @@ impl CompilerImageStore {
                 fs::write(&receipt_path, format!("{image_key}\n{stamp}\n"))
                     .map_err(|error| staging_error(&receipt_path, error))
             });
-        if let Err(error) = staged_result {
-            return Err(error);
-        }
+        staged_result?;
         match fs::rename(staging.path(), &image) {
-            Ok(()) => {
-                if let Err(error) = verify_toolchain_image(&image, &staged_toolchain, &image_key) {
-                    // The staged bytes were replaced between the integrity
-                    // stamp and the pin: never leave them where a reader
-                    // would bind them.
-                    quarantine_corrupt_image(&images, &image)?;
-                    return Err(error);
-                }
-                Ok((staged_toolchain, image_key))
-            }
+            Ok(()) => match pin_verified_toolchain(&images, &image, &image_key) {
+                Ok(pinned) => Ok((pinned, staged_toolchain)),
+                // The staged bytes may have been replaced before the handoff.
+                Err(failure) => Err(reject_pin_failure(&images, &image, failure)),
+            },
             Err(error) => Err(staging_error(&image, error)),
         }
     }
@@ -517,34 +553,119 @@ fn make_read_only(path: &Path) -> Result<(), SandboxError> {
         .map_err(|error| staging_error(path, error))
 }
 
+/// A staging directory under the image store that is deleted when dropped,
+/// even after `make_read_only` stripped write access from its tree.
+struct StagingDir(tempfile::TempDir);
+
+impl StagingDir {
+    fn new(images: &Path) -> Result<Self, SandboxError> {
+        tempfile::Builder::new()
+            .prefix("compiler-image-")
+            .tempdir_in(images)
+            .map(Self)
+            .map_err(|error| staging_error(images, error))
+    }
+
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+impl Drop for StagingDir {
+    fn drop(&mut self) {
+        // Runs before the inner `TempDir` deletes the tree: entries of a
+        // read-only directory cannot be unlinked, so every rejected staging
+        // attempt would otherwise leak a full toolchain copy.
+        make_removable(self.0.path());
+    }
+}
+
+/// Restores owner access on every directory of a tree so it can be deleted.
+/// Best effort: the tree is being discarded and the caller already reports why.
+fn make_removable(path: &Path) {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if !metadata.is_dir() {
+        return;
+    }
+    let mode = metadata.permissions().mode() | 0o700;
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    let Ok(entries) = fs::read_dir(path) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        make_removable(&entry.path());
+    }
+}
+
 pub(crate) fn snapshot_workspace(
     source: &Path,
     destination: &Path,
     limit: u64,
 ) -> Result<Option<String>, SandboxError> {
+    snapshot_workspace_with_digest(source, destination, limit, tree_digest)
+}
+
+fn snapshot_workspace_with_digest(
+    source: &Path,
+    destination: &Path,
+    limit: u64,
+    digest: impl Fn(&Path) -> Option<String>,
+) -> Result<Option<String>, SandboxError> {
     let root = source
         .canonicalize()
         .map_err(|error| staging_error(source, error))?;
-    let workspace_digest = tree_digest(&root);
-    let before = workspace_digest.as_deref();
-    let mut budget = CopyBudget {
-        used: 0,
-        entries: 0,
-        limit,
-    };
+    let before = digest(&root).ok_or_else(|| SandboxError::Staging {
+        message: "workspace could not be hashed before its isolated snapshot was created".into(),
+    })?;
     let root_metadata = fs::symlink_metadata(&root).map_err(|error| staging_error(&root, error))?;
     if !root_metadata.is_dir() {
         return Err(SandboxError::Staging {
             message: format!("workspace root is not a directory: {}", root.display()),
         });
     }
-    budget.entries = 1;
     fs::create_dir(destination).map_err(|error| staging_error(destination, error))?;
-    let mut children: Vec<PathBuf> = fs::read_dir(&root)
-        .map_err(|error| staging_error(&root, error))?
+    let snapshot = (|| {
+        let mut budget = CopyBudget {
+            used: 0,
+            entries: 1,
+            limit,
+        };
+        copy_workspace_entries(&root, destination, &mut budget)?;
+        fs::set_permissions(destination, root_metadata.permissions())
+            .map_err(|error| staging_error(destination, error))?;
+        let copied = digest(destination).ok_or_else(|| SandboxError::Staging {
+            message: "workspace snapshot could not be hashed after copying".into(),
+        })?;
+        let source_after = digest(&root).ok_or_else(|| SandboxError::Staging {
+            message: "workspace could not be re-hashed after its isolated snapshot was created"
+                .into(),
+        })?;
+        if copied != before || source_after != before {
+            return Err(SandboxError::Staging {
+                message: "workspace changed while its isolated snapshot was created".into(),
+            });
+        }
+        Ok(Some(copied))
+    })();
+    if snapshot.is_err() {
+        make_removable(destination);
+        let _ = fs::remove_dir_all(destination);
+    }
+    snapshot
+}
+
+fn copy_workspace_entries(
+    root: &Path,
+    destination: &Path,
+    budget: &mut CopyBudget,
+) -> Result<(), SandboxError> {
+    let mut children: Vec<PathBuf> = fs::read_dir(root)
+        .map_err(|error| staging_error(root, error))?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<Result<_, _>>()
-        .map_err(|error| staging_error(&root, error))?;
+        .map_err(|error| staging_error(root, error))?;
     children.sort_by(|left, right| left.file_name().cmp(&right.file_name()));
     for child in children {
         if matches!(
@@ -553,23 +674,11 @@ pub(crate) fn snapshot_workspace(
         ) {
             continue;
         }
-        let Some(name) = child.file_name() else {
-            continue;
-        };
-        copy_workspace_entry(&root, &child, &destination.join(name), &mut budget, 1)?;
+        if let Some(name) = child.file_name() {
+            copy_workspace_entry(root, &child, &destination.join(name), budget, 1)?;
+        }
     }
-    fs::set_permissions(destination, root_metadata.permissions())
-        .map_err(|error| staging_error(destination, error))?;
-    let copied = tree_digest(destination);
-    if let Some(before) = before.as_deref()
-        && (copied.as_deref() != Some(before) || tree_digest(&root).as_deref() != Some(before))
-    {
-        let _ = fs::remove_dir_all(destination);
-        return Err(SandboxError::Staging {
-            message: "workspace changed while its isolated snapshot was created".into(),
-        });
-    }
-    Ok(copied)
+    Ok(())
 }
 
 struct CopyBudget {
@@ -842,61 +951,159 @@ fn quarantine_corrupt_image(images: &Path, image: &Path) -> Result<(), SandboxEr
     Ok(())
 }
 
-fn verify_toolchain_image(
-    image: &Path,
-    toolchain: &Path,
-    expected_key: &str,
-) -> Result<(), SandboxError> {
-    let receipt = image.join("integrity");
-    let receipt_metadata =
-        fs::symlink_metadata(&receipt).map_err(|error| staging_error(&receipt, error))?;
-    if !receipt_metadata.is_file()
-        || receipt_metadata.file_type().is_symlink()
-        || receipt_metadata.len() > 256
-    {
-        return Err(SandboxError::Staging {
-            message: "compiler image integrity receipt is corrupt".into(),
-        });
+/// Why a cached image could not be pinned.
+#[derive(Debug)]
+enum PinError {
+    /// The cached bytes are provably damaged: a member is missing or
+    /// replaced, or the receipt or tree stamp no longer matches.
+    Corrupt(SandboxError),
+    /// The check could not finish (descriptor exhaustion, device error, no
+    /// procfs), so the image may still be intact.
+    Unverified(SandboxError),
+}
+
+fn corrupt(message: &str) -> PinError {
+    PinError::Corrupt(SandboxError::Staging {
+        message: message.into(),
+    })
+}
+
+/// Whether an I/O failure on a cached image member shows damage. Errors the
+/// tree walker raises itself carry no errno (unsupported file type, size
+/// limits, bytes changed while hashing) and are damage too; resource
+/// exhaustion and device errors say nothing about the bytes.
+fn proves_damage(error: &io::Error) -> bool {
+    error.raw_os_error().is_none_or(|raw| {
+        [
+            Errno::NOENT,
+            Errno::NOTDIR,
+            Errno::LOOP,
+            Errno::ACCESS,
+            Errno::PERM,
+            Errno::ISDIR,
+        ]
+        .contains(&Errno::from_raw_os_error(raw))
+    })
+}
+
+fn pin_failure(path: &Path, error: io::Error) -> PinError {
+    let damaged = proves_damage(&error);
+    let error = staging_error(path, error);
+    if damaged {
+        PinError::Corrupt(error)
+    } else {
+        PinError::Unverified(error)
     }
-    let value = fs::read_to_string(&receipt).map_err(|error| staging_error(&receipt, error))?;
+}
+
+/// Turns a failed pin into the grant's error. Only provable damage
+/// quarantines the image as evidence; a check that could not finish leaves a
+/// possibly good image in place instead of forcing a full re-copy. A failed
+/// quarantine never hides why the image was rejected.
+fn reject_pin_failure(images: &Path, image: &Path, failure: PinError) -> SandboxError {
+    match failure {
+        PinError::Unverified(error) => error,
+        PinError::Corrupt(error) => match quarantine_corrupt_image(images, image) {
+            Ok(()) => error,
+            Err(quarantine) => SandboxError::Staging {
+                message: format!("{error}; quarantine failed: {quarantine}"),
+            },
+        },
+    }
+}
+
+fn pin_verified_toolchain(
+    images: &Path,
+    image: &Path,
+    expected_key: &str,
+) -> Result<PinnedToolchain, PinError> {
+    const RECEIPT_CORRUPT: &str = "compiler image integrity receipt is corrupt";
+    let directory_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    // A failure on the image store itself says nothing about this image.
+    let images_fd = open(images, directory_flags, Mode::empty())
+        .map_err(|error| PinError::Unverified(staging_error(images, error.into())))?;
+    let image_name = image.file_name().ok_or_else(|| {
+        PinError::Unverified(SandboxError::Staging {
+            message: "compiler image cache entry is unnamed".into(),
+        })
+    })?;
+    let image_fd = openat(&images_fd, image_name, directory_flags, Mode::empty())
+        .map_err(|error| pin_failure(image, error.into()))?;
+    let toolchain_fd = openat(&image_fd, "toolchain", directory_flags, Mode::empty())
+        .map_err(|error| pin_failure(image, error.into()))?;
+    let receipt_path = image.join("integrity");
+    let receipt_fd = openat(
+        &image_fd,
+        "integrity",
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|error| pin_failure(&receipt_path, error.into()))?;
+    let receipt_metadata =
+        fstat(&receipt_fd).map_err(|error| pin_failure(&receipt_path, error.into()))?;
+    if FileType::from_raw_mode(receipt_metadata.st_mode) != FileType::RegularFile
+        || receipt_metadata.st_size < 0
+        || receipt_metadata.st_size > 256
+    {
+        return Err(corrupt(RECEIPT_CORRUPT));
+    }
+    let receipt_file = File::from(receipt_fd);
+    let mut value = String::new();
+    receipt_file
+        .take(257)
+        .read_to_string(&mut value)
+        .map_err(|error| pin_failure(&receipt_path, error))?;
+    if value.len() > 256 {
+        return Err(corrupt(RECEIPT_CORRUPT));
+    }
     let mut lines = value.lines();
-    let key = lines.next();
+    let receipt_key = lines.next();
     let expected_stamp = lines.next();
-    if key != Some(expected_key)
+    if receipt_key != Some(expected_key)
         || expected_stamp.is_none_or(|stamp| !valid_digest(stamp))
         || lines.next().is_some()
-        || !usable_toolchain(toolchain)
     {
-        return Err(SandboxError::Staging {
-            message: "compiler image integrity receipt is corrupt".into(),
-        });
+        return Err(corrupt(RECEIPT_CORRUPT));
     }
-    let actual_stamp = tree_metadata_digest(toolchain).ok_or_else(|| SandboxError::Staging {
-        message: "unable to validate cached Rust toolchain".into(),
-    })?;
+    let toolchain = File::from(toolchain_fd);
+    let toolchain_directory = image.join("toolchain");
+    let toolchain_metadata =
+        fstat(&toolchain).map_err(|error| pin_failure(&toolchain_directory, error.into()))?;
+    if FileType::from_raw_mode(toolchain_metadata.st_mode) != FileType::Directory {
+        return Err(corrupt("compiler image toolchain is not a directory"));
+    }
+    // The pinned directory is inspected through procfs; without it nothing
+    // can be said about its bytes.
+    let proc_fd = Path::new("/proc/self/fd");
+    fs::metadata(proc_fd).map_err(|error| PinError::Unverified(staging_error(proc_fd, error)))?;
+    let toolchain_path = PathBuf::from(format!("/proc/self/fd/{}/.", toolchain.as_raw_fd()));
+    if !usable_toolchain(&toolchain_path) {
+        return Err(corrupt("cached Rust toolchain is incomplete"));
+    }
+    let actual_stamp = tree_metadata_digest_from(&toolchain_path)
+        .map_err(|error| pin_failure(&toolchain_directory, error))?;
     if Some(actual_stamp.as_str()) != expected_stamp {
-        return Err(SandboxError::Staging {
-            message: "cached Rust toolchain contents changed after staging".into(),
-        });
+        return Err(corrupt(
+            "cached Rust toolchain contents changed after staging",
+        ));
     }
-    Ok(())
+    Ok(PinnedToolchain {
+        image_key: expected_key.to_owned(),
+        directory: toolchain,
+    })
 }
 
 fn tree_metadata_digest(root: &Path) -> Option<String> {
     let canonical = root.canonicalize().ok()?;
-    digest_with(|writer| {
+    tree_metadata_digest_from(&canonical).ok()
+}
+
+/// Metadata stamp of a tree; the error says why it could not be computed.
+fn tree_metadata_digest_from(root: &Path) -> io::Result<String> {
+    digest_try(|writer| {
         writer.write_all(b"scarlett-toolchain-cache-v1")?;
         let mut budget = HashBudget::default();
-        write_tree(
-            writer,
-            &canonical,
-            &canonical,
-            0,
-            &mut budget,
-            false,
-            None,
-            false,
-        )
+        write_tree(writer, root, root, 0, &mut budget, false, None, false)
     })
 }
 
@@ -997,10 +1204,11 @@ fn write_tree(
     write_bytes(writer, relative.as_os_str().as_encoded_bytes())?;
     writer.write_all(&metadata.mode().to_le_bytes())?;
     if metadata.file_type().is_symlink() {
+        let canonical_root = root.canonicalize()?;
         if !skip_root_generated
             && !path
                 .canonicalize()
-                .is_ok_and(|resolved| resolved.starts_with(root))
+                .is_ok_and(|resolved| resolved.starts_with(&canonical_root))
         {
             return Err(io::Error::other("toolchain symlink escapes its root"));
         }
@@ -1074,9 +1282,13 @@ fn digest_bytes(bytes: &[u8]) -> Option<String> {
 }
 
 fn digest_with(write_input: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> Option<String> {
+    digest_try(write_input).ok()
+}
+
+fn digest_try(write_input: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<String> {
     let mut writer = Blake3Writer(blake3::Hasher::new());
-    write_input(&mut writer).ok()?;
-    Some(writer.0.finalize().to_hex().to_string())
+    write_input(&mut writer)?;
+    Ok(writer.0.finalize().to_hex().to_string())
 }
 
 struct Blake3Writer(blake3::Hasher);
@@ -1146,7 +1358,7 @@ fn staging_error(path: &Path, error: io::Error) -> SandboxError {
 mod tests {
     use std::error::Error;
     use std::fs;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use super::{CompilerImageStore, copy_on_write, tree_digest};
 
@@ -1525,6 +1737,255 @@ mod tests {
         })?;
         assert_eq!(again_key, key);
         assert_eq!(fs::read(again.join("bin/rustc"))?, b"original");
+
+        // The active job must keep using this verified directory after its
+        // cache pathname is replaced by a different tree.
+        use std::os::fd::AsRawFd;
+        let pinned = store.prepare_toolchain_pinned(&toolchain, |_| {
+            Err(crate::sandbox::SandboxError::Staging {
+                message: "restaged image unexpectedly missed".into(),
+            })
+        })?;
+        let image = again.parent().ok_or("toolchain image path has no parent")?;
+        let displaced = cache.path().join("images/displaced-image");
+        fs::rename(image, &displaced)?;
+        let replacement = image.join("toolchain/bin");
+        fs::create_dir_all(&replacement)?;
+        fs::write(replacement.join("rustc"), b"replacement compiler")?;
+        let active_job_fd = pinned.try_clone_file()?;
+        let pinned_path = PathBuf::from(format!("/proc/self/fd/{}/.", active_job_fd.as_raw_fd()));
+        assert_eq!(fs::read(pinned_path.join("bin/rustc"))?, b"original");
+        assert_eq!(
+            fs::read(image.join("toolchain/bin/rustc"))?,
+            b"replacement compiler"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn corrupt_configured_compiler_image_is_rejected_before_execution() -> Result<(), Box<dyn Error>> {
+        use crate::sandbox::Toolchain;
+        use std::os::unix::fs::PermissionsExt;
+
+        let source = tempfile::tempdir()?;
+        let cache = tempfile::tempdir()?;
+        let bindir = source.path().join("bin");
+        fs::create_dir_all(&bindir)?;
+        fs::create_dir_all(source.path().join("lib/rustlib"))?;
+        for name in ["cargo", "rustc", "rustdoc"] {
+            let executable = bindir.join(name);
+            fs::write(&executable, b"source tool")?;
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
+        }
+        let toolchain = Toolchain {
+            cargo: bindir.join("cargo"),
+            rustc: bindir.join("rustc"),
+        };
+        let store = super::CompilerImageStore::new(cache.path())?;
+        let (image_toolchain, image_key) = store.prepare_toolchain(&toolchain, |destination| {
+            fs::create_dir_all(destination.join("bin")).map_err(|error| {
+                crate::sandbox::SandboxError::Staging { message: error.to_string() }
+            })?;
+            fs::create_dir_all(destination.join("lib/rustlib")).map_err(|error| {
+                crate::sandbox::SandboxError::Staging { message: error.to_string() }
+            })?;
+            for name in ["cargo", "rustc", "rustdoc"] {
+                let executable = destination.join("bin").join(name);
+                fs::write(&executable, b"verified tool").map_err(|error| {
+                    crate::sandbox::SandboxError::Staging { message: error.to_string() }
+                })?;
+                fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).map_err(|error| {
+                    crate::sandbox::SandboxError::Staging { message: error.to_string() }
+                })?;
+            }
+            fs::write(destination.join("lib/rustlib/marker"), b"verified").map_err(|error| {
+                crate::sandbox::SandboxError::Staging { message: error.to_string() }
+            })?;
+            Ok(())
+        })?;
+        let image = image_toolchain.parent().ok_or("image path has no parent")?;
+        fs::set_permissions(image_toolchain.join("bin/rustc"), fs::Permissions::from_mode(0o644))?;
+        fs::write(image_toolchain.join("bin/rustc"), b"corrupt tool")?;
+
+        let starts = std::sync::atomic::AtomicUsize::new(0);
+        let rejected = store.prepare_toolchain_pinned(&toolchain, |_| {
+            starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        });
+        assert!(matches!(rejected, Err(crate::sandbox::SandboxError::Staging { .. })));
+        assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(!image.exists());
+        assert!(cache.path().join("images").join(format!("{image_key}.lock")).is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_staging_is_deleted_although_its_tree_is_read_only() -> Result<(), Box<dyn Error>> {
+        use crate::sandbox::{SandboxError, Toolchain};
+        use std::os::unix::fs::PermissionsExt;
+
+        fn staging(error: std::io::Error) -> SandboxError {
+            SandboxError::Staging {
+                message: error.to_string(),
+            }
+        }
+
+        let source = tempfile::tempdir()?;
+        let cache = tempfile::tempdir()?;
+        let bindir = source.path().join("bin");
+        fs::create_dir_all(&bindir)?;
+        fs::create_dir_all(source.path().join("lib/rustlib"))?;
+        for name in ["cargo", "rustc", "rustdoc"] {
+            let executable = bindir.join(name);
+            fs::write(&executable, b"fake tool")?;
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))?;
+        }
+        let toolchain = Toolchain {
+            cargo: bindir.join("cargo"),
+            rustc: bindir.join("rustc"),
+        };
+        let store = CompilerImageStore::new(cache.path())?;
+
+        // The staged tree is made read-only before it is judged incomplete
+        // (no rustdoc), so deleting it needs write access restored first.
+        let rejected = store.prepare_toolchain(&toolchain, |destination| {
+            fs::create_dir_all(destination.join("bin")).map_err(staging)?;
+            fs::create_dir_all(destination.join("lib/rustlib/nested")).map_err(staging)?;
+            for name in ["cargo", "rustc"] {
+                let executable = destination.join("bin").join(name);
+                fs::write(&executable, b"staged").map_err(staging)?;
+                fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
+                    .map_err(staging)?;
+            }
+            fs::write(destination.join("lib/rustlib/nested/marker"), b"staged").map_err(staging)?;
+            Ok(())
+        });
+        assert_eq!(
+            rejected.err(),
+            Some(SandboxError::Staging {
+                message: "staged Rust toolchain is incomplete".into(),
+            })
+        );
+        let leaked = fs::read_dir(cache.path().join("images"))?
+            .flatten()
+            .map(|entry| entry.file_name())
+            .filter(|name| name.as_encoded_bytes().starts_with(b"compiler-image-"))
+            .collect::<Vec<_>>();
+        assert!(leaked.is_empty(), "rejected staging leaked {leaked:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn pin_failure_is_corrupt_only_with_evidence_of_damage() {
+        use super::{PinError, pin_failure};
+        use rustix::io::Errno;
+
+        let path = Path::new("/cache/images/key");
+        for errno in [
+            Errno::NOENT,
+            Errno::NOTDIR,
+            Errno::LOOP,
+            Errno::ACCESS,
+            Errno::PERM,
+            Errno::ISDIR,
+        ] {
+            let failure = pin_failure(path, errno.into());
+            assert!(
+                matches!(failure, PinError::Corrupt(_)),
+                "{errno:?}: {failure:?}"
+            );
+        }
+        for errno in [
+            Errno::MFILE,
+            Errno::NFILE,
+            Errno::NOMEM,
+            Errno::IO,
+            Errno::INTR,
+        ] {
+            let failure = pin_failure(path, errno.into());
+            assert!(
+                matches!(failure, PinError::Unverified(_)),
+                "{errno:?}: {failure:?}"
+            );
+        }
+        // The tree walker's own structural rejections carry no errno.
+        let walker = std::io::Error::other("unsupported file type in compiler input");
+        assert!(matches!(pin_failure(path, walker), PinError::Corrupt(_)));
+    }
+
+    #[test]
+    fn only_corrupt_pin_failures_quarantine_and_the_cause_survives() -> Result<(), Box<dyn Error>> {
+        use super::{PinError, reject_pin_failure};
+        use crate::sandbox::SandboxError;
+
+        let images = tempfile::tempdir()?;
+        let image = images.path().join("key");
+        fs::create_dir(&image)?;
+        fs::write(image.join("marker"), b"good bytes")?;
+        let cause = || SandboxError::Staging {
+            message: "descriptor limit reached".into(),
+        };
+        let quarantined = || {
+            fs::read_dir(images.path()).map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| {
+                        entry
+                            .file_name()
+                            .as_encoded_bytes()
+                            .starts_with(b"quarantine-")
+                    })
+                    .count()
+            })
+        };
+
+        // A check that could not finish leaves the image where it is.
+        assert_eq!(
+            reject_pin_failure(images.path(), &image, PinError::Unverified(cause())),
+            cause()
+        );
+        assert_eq!(fs::read(image.join("marker"))?, b"good bytes");
+        assert_eq!(quarantined()?, 0);
+
+        // Provable damage moves it aside as evidence and reports the cause.
+        assert_eq!(
+            reject_pin_failure(images.path(), &image, PinError::Corrupt(cause())),
+            cause()
+        );
+        assert!(!image.exists());
+        assert_eq!(quarantined()?, 1);
+
+        // A quarantine that cannot run must not replace the cause.
+        let SandboxError::Staging { message } =
+            reject_pin_failure(images.path(), &image, PinError::Corrupt(cause()))
+        else {
+            return Err("quarantine failure changed the error kind".into());
+        };
+        assert!(message.contains("descriptor limit reached"), "{message}");
+        Ok(())
+    }
+
+    #[test]
+    fn unopenable_image_store_is_unverified_and_a_missing_receipt_is_corrupt()
+    -> Result<(), Box<dyn Error>> {
+        use super::{PinError, pin_verified_toolchain};
+
+        let root = tempfile::tempdir()?;
+        let images = root.path().join("images");
+        let key = "0".repeat(64);
+        let image = images.join(&key);
+
+        // Nothing is known about an image whose store cannot be opened.
+        let failure = pin_verified_toolchain(&images, &image, &key);
+        assert!(
+            matches!(failure, Err(PinError::Unverified(_))),
+            "{failure:?}"
+        );
+
+        // An image that lost its receipt is damaged.
+        fs::create_dir_all(image.join("toolchain"))?;
+        let failure = pin_verified_toolchain(&images, &image, &key);
+        assert!(matches!(failure, Err(PinError::Corrupt(_))), "{failure:?}");
         Ok(())
     }
 
@@ -1537,10 +1998,171 @@ mod tests {
         fs::create_dir(source.path().join("target"))?;
         fs::write(source.path().join("target/stale"), b"must not copy")?;
         let snapshot = snapshot_parent.path().join("workspace");
-        super::snapshot_workspace(source.path(), &snapshot, 1024)?;
+        let source_digest = super::snapshot_workspace(source.path(), &snapshot, 1024)?;
+        assert_eq!(source_digest, super::tree_digest(&snapshot));
         assert!(!snapshot.join("target").exists());
         fs::write(snapshot.join("src/lib.rs"), b"sandbox mutation")?;
         assert_eq!(fs::read(source.path().join("src/lib.rs"))?, b"source");
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_snapshot_hash_failures_fail_closed_and_clean_incomplete_copy() -> Result<(), Box<dyn Error>> {
+        use std::cell::Cell;
+
+        let source = tempfile::tempdir()?;
+        fs::write(source.path().join("input"), b"source")?;
+
+        let before_failure = tempfile::tempdir()?;
+        let before_destination = before_failure.path().join("workspace");
+        let result = super::snapshot_workspace_with_digest(
+            source.path(),
+            &before_destination,
+            1024,
+            |_| None,
+        );
+        assert!(result.is_err());
+        assert!(!before_destination.exists());
+
+        let after_copy_failure = tempfile::tempdir()?;
+        let after_copy_destination = after_copy_failure.path().join("workspace");
+        let calls = Cell::new(0);
+        let result = super::snapshot_workspace_with_digest(
+            source.path(),
+            &after_copy_destination,
+            1024,
+            |path| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 2 {
+                    None
+                } else {
+                    super::tree_digest(path)
+                }
+            },
+        );
+        assert!(result.is_err());
+        assert!(!after_copy_destination.exists());
+
+        let after_source_failure = tempfile::tempdir()?;
+        let after_source_destination = after_source_failure.path().join("workspace");
+        let calls = Cell::new(0);
+        let result = super::snapshot_workspace_with_digest(
+            source.path(),
+            &after_source_destination,
+            1024,
+            |path| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 3 {
+                    None
+                } else {
+                    super::tree_digest(path)
+                }
+            },
+        );
+        assert!(result.is_err());
+        assert!(!after_source_destination.exists());
+
+        let existing_parent = tempfile::tempdir()?;
+        let existing_destination = existing_parent.path().join("workspace");
+        fs::create_dir(&existing_destination)?;
+        fs::write(existing_destination.join("owned"), b"keep")?;
+        let result = super::snapshot_workspace_with_digest(
+            source.path(),
+            &existing_destination,
+            1024,
+            super::tree_digest,
+        );
+        assert!(result.is_err());
+        assert_eq!(fs::read(existing_destination.join("owned"))?, b"keep");
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_snapshot_rejects_source_changes_during_copy() -> Result<(), Box<dyn Error>> {
+        use std::cell::Cell;
+
+        let source = tempfile::tempdir()?;
+        fs::write(source.path().join("input"), b"source")?;
+        let parent = tempfile::tempdir()?;
+        let destination = parent.path().join("workspace");
+        let calls = Cell::new(0);
+        let result = super::snapshot_workspace_with_digest(
+            source.path(),
+            &destination,
+            1024,
+            |path| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 2 {
+                    let digest = super::tree_digest(path);
+                    fs::write(source.path().join("input"), b"changed").ok()?;
+                    digest
+                } else {
+                    super::tree_digest(path)
+                }
+            },
+        );
+        assert!(result.is_err());
+        assert!(!destination.exists());
+        assert_eq!(fs::read(source.path().join("input"))?, b"changed");
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_snapshot_rejects_a_mismatched_destination_digest() -> Result<(), Box<dyn Error>> {
+        use std::cell::Cell;
+
+        let source = tempfile::tempdir()?;
+        fs::write(source.path().join("input"), b"source")?;
+        let parent = tempfile::tempdir()?;
+        let destination = parent.path().join("workspace");
+        let calls = Cell::new(0);
+        let result = super::snapshot_workspace_with_digest(
+            source.path(),
+            &destination,
+            1024,
+            |path| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 2 {
+                    Some("different digest".into())
+                } else {
+                    super::tree_digest(path)
+                }
+            },
+        );
+        assert!(result.is_err());
+        assert!(!destination.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_snapshot_hash_failure_cleans_read_only_copy_without_changing_source() -> Result<(), Box<dyn Error>> {
+        use std::cell::Cell;
+        use std::os::unix::fs::PermissionsExt;
+
+        let source = tempfile::tempdir()?;
+        let source_file = source.path().join("input");
+        fs::write(&source_file, b"source")?;
+        fs::set_permissions(source.path(), fs::Permissions::from_mode(0o555))?;
+        let parent = tempfile::tempdir()?;
+        let destination = parent.path().join("workspace");
+        let calls = Cell::new(0);
+        let result = super::snapshot_workspace_with_digest(
+            source.path(),
+            &destination,
+            1024,
+            |path| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 3 {
+                    None
+                } else {
+                    super::tree_digest(path)
+                }
+            },
+        );
+        assert!(result.is_err());
+        assert!(!destination.exists());
+        assert_eq!(fs::read(source_file)?, b"source");
+        fs::set_permissions(source.path(), fs::Permissions::from_mode(0o700))?;
         Ok(())
     }
 

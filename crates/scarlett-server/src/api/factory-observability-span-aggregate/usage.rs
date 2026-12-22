@@ -1,9 +1,9 @@
-const INPUT_METRIC: &str = "mastra_model_total_input_tokens";
-const OUTPUT_METRIC: &str = "mastra_model_total_output_tokens";
-const REASONING_METRIC: &str = "mastra_model_output_reasoning_tokens";
-const CACHED_METRIC: &str = "mastra_model_input_cache_read_tokens";
-const COST_METRICS: &str = "'mastra_model_total_input_tokens', 'mastra_model_total_output_tokens'";
-const USAGE_METRICS: &str = "'mastra_model_total_input_tokens', 'mastra_model_total_output_tokens', 'mastra_model_output_reasoning_tokens', 'mastra_model_input_cache_read_tokens'";
+const INPUT_METRIC: &str = "scarlett_model_total_input_tokens";
+const OUTPUT_METRIC: &str = "scarlett_model_total_output_tokens";
+const REASONING_METRIC: &str = "scarlett_model_output_reasoning_tokens";
+const CACHED_METRIC: &str = "scarlett_model_input_cache_read_tokens";
+const COST_METRICS: &str = "'scarlett_model_total_input_tokens', 'scarlett_model_total_output_tokens'";
+const USAGE_METRICS: &str = "'scarlett_model_total_input_tokens', 'scarlett_model_total_output_tokens', 'scarlett_model_output_reasoning_tokens', 'scarlett_model_input_cache_read_tokens'";
 
 pub(super) fn append(sql: &mut String) {
     sql.push_str(r#"), metric_rows AS MATERIALIZED (

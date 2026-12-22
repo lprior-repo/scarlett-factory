@@ -106,7 +106,6 @@ pub(crate) struct Runtime {
     shared: bool,
     sessions: Mutex<HashMap<BrowserScope, Arc<BrowserSession>>>,
     launch_gate: Mutex<()>,
-    changes: watch::Sender<()>,
     tickets: Mutex<tickets::Tickets>,
     viewers: Arc<tokio::sync::Semaphore>,
 }
@@ -146,7 +145,6 @@ impl Runtime {
             shared: config["scope"] == "shared",
             sessions: Mutex::default(),
             launch_gate: Mutex::default(),
-            changes: watch::channel(()).0,
             tickets: Mutex::default(),
             viewers: Arc::new(tokio::sync::Semaphore::new(64)),
         }))
@@ -187,7 +185,6 @@ impl Runtime {
             .lock()
             .await
             .insert(scope.clone(), session.clone());
-        self.changes.send_replace(());
         Ok(session)
     }
     async fn close(&self, scope: &BrowserScope) -> Result<bool, String> {

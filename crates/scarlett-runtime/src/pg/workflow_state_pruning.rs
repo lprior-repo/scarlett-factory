@@ -24,7 +24,7 @@ pub async fn drop_unused_state_entries(
     let mut tx = pool.begin().await?;
     let run = sqlx::query_as::<_, (i32, Option<String>, Option<i32>)>(
         r#"SELECT "lastSeq", "runToken", "startStateSeq"
-           FROM public.mastra_workflow_runs
+           FROM public.scarlett_workflow_runs
            WHERE workflow_name = $1 AND run_id = $2
            FOR UPDATE"#,
     )
@@ -65,7 +65,7 @@ pub async fn drop_unused_state_entries(
         .collect::<Result<Vec<_>, _>>()?;
     if !unused.is_empty() {
         sqlx::query(
-            r#"DELETE FROM public.mastra_workflow_run_entries
+            r#"DELETE FROM public.scarlett_workflow_run_entries
                WHERE workflow_name = $1 AND run_id = $2 AND seq = ANY($3::int[])"#,
         )
         .bind(workflow_name)
@@ -85,7 +85,7 @@ async fn fetch_entries(
 ) -> Result<Vec<WorkflowEntryMetadata>, WorkflowStatePruningError> {
     let rows = sqlx::query_as::<_, (i32, String, Option<Json<StateVersion>>)>(
         r#"SELECT seq, kind, payload -> 'on'
-           FROM public.mastra_workflow_run_entries
+           FROM public.scarlett_workflow_run_entries
            WHERE workflow_name = $1 AND run_id = $2
              AND kind NOT IN ('step', 'step-patch')"#,
     )
@@ -115,7 +115,7 @@ async fn fetch_state_base_refs(
 ) -> Result<Vec<StateVersion>, WorkflowStatePruningError> {
     let rows = sqlx::query_scalar::<_, Json<StateRef>>(
         r#"SELECT payload
-           FROM public.mastra_workflow_run_entries
+           FROM public.scarlett_workflow_run_entries
            WHERE kind = 'state-base'
              AND (payload ->> 'workflowName', payload ->> 'runId') = ($1, $2)"#,
     )

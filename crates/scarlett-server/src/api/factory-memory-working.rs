@@ -83,7 +83,7 @@ pub(super) async fn working_memory(
     pool: &PgPool,
     thread_id: Option<&str>,
     agent_id: Option<&str>,
-    query: &[(Cow<'_, str>, Cow<'_, str>)],
+    query: &[QueryPair],
     headers: &axum::http::HeaderMap,
 ) -> Response {
     let Some(agent_id) = agent_id else {
@@ -133,10 +133,10 @@ pub(super) async fn working_memory(
     if !matches!(scope, "thread" | "resource") {
         return invalid_query_field(headers, "memoryConfig");
     }
-    let resource_scope = scope == "resource" && resource_id.is_some();
+    let resource_scope = scope == "resource";
     let state = sqlx::query_as::<_, (Option<String>, Option<String>)>(
         r#"SELECT t."resourceId", CASE WHEN NOT $3 THEN NULL WHEN $4 THEN r."workingMemory" ELSE t.metadata->>'workingMemory' END
-        FROM (SELECT 1) AS seed LEFT JOIN mastra_threads t ON t.id=$1 LEFT JOIN mastra_resources r ON $4 AND r.id=$2"#)
+        FROM (SELECT 1) AS seed LEFT JOIN scarlett_threads t ON t.id=$1 LEFT JOIN scarlett_resources r ON $4 AND r.id=COALESCE($2,t."resourceId")"#)
         .bind(thread_id).bind(resource_id).bind(enabled).bind(resource_scope).fetch_one(pool).await;
     let Ok((owner, content)) = state else {
         return storage_failure(headers);
@@ -154,22 +154,52 @@ pub(super) async fn working_memory(
         headers,
     )
 }
+fn working_memory_body_issues(body: &Value) -> Vec<Value> {
+    if !body.is_object() {
+        let message = format!(
+            "Invalid input: expected object, received {}",
+            received(body)
+        );
+        return vec![issue("root", &message)];
+    }
+    let working_memory_issue = (!body.get("workingMemory").is_some_and(Value::is_string)).then(|| {
+        let message = format!(
+            "Invalid input: expected string, received {}",
+            received_or_undefined(body.get("workingMemory"))
+        );
+        issue("workingMemory", &message)
+    });
+    working_memory_issue
+        .into_iter()
+        .chain(optional_string_issue(body, "resourceId"))
+        .chain(optional_record_issue(body, "memoryConfig"))
+        .chain(optional_string_issue(body, "mode"))
+        .chain(unexpected_keys(
+            body,
+            &["workingMemory", "resourceId", "memoryConfig", "mode"],
+        ))
+        .collect()
+}
+
 pub(super) async fn update_working_memory(
     pool: &PgPool,
     thread_id: &str,
     agent_id: &str,
-    query: &[(Cow<'_, str>, Cow<'_, str>)],
+    query: &[QueryPair],
     body: &Value,
     headers: &axum::http::HeaderMap,
 ) -> Response {
     if let Some(response) = agent_gate(pool, agent_id, headers).await {
         return response;
     }
+    let issues = working_memory_body_issues(body);
+    if !issues.is_empty() {
+        return invalid_request_body(headers, issues);
+    }
     let Some(working_memory) = json_string(body, "workingMemory") else {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"workingMemory is required"}),
+        return invalid_request_body(
             headers,
+            vec![issue("workingMemory", "Invalid input: expected string, received undefined")],
         );
     };
     let mut transaction = match pool.begin().await {
@@ -177,7 +207,7 @@ pub(super) async fn update_working_memory(
         Err(_) => return storage_failure(headers),
     };
     let resource_id = match sqlx::query_scalar::<_, String>(
-        r#"SELECT "resourceId" FROM mastra_threads WHERE id=$1 FOR UPDATE"#,
+        r#"SELECT "resourceId" FROM scarlett_threads WHERE id=$1 FOR UPDATE"#,
     )
     .bind(thread_id)
     .fetch_optional(&mut *transaction)
@@ -193,7 +223,10 @@ pub(super) async fn update_working_memory(
         }
         Err(_) => return storage_failure(headers),
     };
-    if json_string(body, "resourceId").is_some_and(|scope| scope != resource_id)
+    if body
+        .get("resourceId")
+        .and_then(Value::as_str)
+        .is_some_and(|scope| scope != resource_id)
         || value(query, "resourceId").is_some_and(|scope| scope != resource_id)
     {
         return resource_forbidden(headers);
@@ -219,17 +252,6 @@ pub(super) async fn update_working_memory(
         .get("mode")
         .and_then(Value::as_str)
         .unwrap_or("replace");
-    if body.get("mode").is_some_and(|mode| !mode.is_string())
-        || body
-            .get("memoryConfig")
-            .is_some_and(|config| !config.is_object())
-    {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Invalid request body"}),
-            headers,
-        );
-    }
     if !matches!(mode, "replace" | "merge") {
         return native_json(
             StatusCode::BAD_REQUEST,
@@ -273,7 +295,7 @@ pub(super) async fn update_working_memory(
     };
     let result = if scope == "thread" {
         sqlx::query(
-            "UPDATE mastra_threads SET metadata=jsonb_set(COALESCE(NULLIF(metadata,'null'::jsonb), '{}'::jsonb), '{workingMemory}', to_jsonb($2::text), true), \"updatedAt\"=NOW(), \"updatedAtZ\"=NOW() WHERE id=$1",
+            "UPDATE scarlett_threads SET metadata=jsonb_set(COALESCE(NULLIF(metadata,'null'::jsonb), '{}'::jsonb), '{workingMemory}', to_jsonb($2::text), true), \"updatedAt\"=NOW(), \"updatedAtZ\"=NOW() WHERE id=$1",
         )
         .bind(thread_id)
         .bind(working_memory)
@@ -282,16 +304,16 @@ pub(super) async fn update_working_memory(
     } else {
         let result = async {
             sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-                .bind(format!("mastra-working-memory:{resource_id}"))
+                .bind(format!("scarlett-working-memory:{resource_id}"))
                 .execute(&mut *transaction)
                 .await?;
             let updated = if let Some(patch) = patch {
-                let existing = sqlx::query_scalar::<_,Option<String>>(r#"SELECT "workingMemory" FROM mastra_resources WHERE id=$1 FOR UPDATE"#).bind(&resource_id).fetch_optional(&mut *transaction).await?.flatten();
+                let existing = sqlx::query_scalar::<_,Option<String>>(r#"SELECT "workingMemory" FROM scarlett_resources WHERE id=$1 FOR UPDATE"#).bind(&resource_id).fetch_optional(&mut *transaction).await?.flatten();
                 let current = existing.as_deref().and_then(|s|serde_json::from_str::<Value>(s).ok());
                 Cow::Owned(merge_working_memory(current.as_ref(), &patch).to_string())
             } else {Cow::Borrowed(working_memory)};
             sqlx::query(
-                r#"INSERT INTO mastra_resources (id, "workingMemory", metadata, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
+                r#"INSERT INTO scarlett_resources (id, "workingMemory", metadata, "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
                    VALUES ($1,$2,'{}'::jsonb,NOW(),NOW(),NOW(),NOW())
                    ON CONFLICT (id) DO UPDATE SET "workingMemory"=EXCLUDED."workingMemory","updatedAt"=NOW(),"updatedAtZ"=NOW()"#,
             )

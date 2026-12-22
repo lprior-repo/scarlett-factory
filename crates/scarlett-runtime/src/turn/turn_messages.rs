@@ -81,7 +81,7 @@ fn outcome_part(part: &Part) -> Value {
         Part::Text(text) => json!({
             "type": "text",
             "text": text,
-            "providerOptions": {"mastra": {}},
+            "providerOptions": {"scarlett": {}},
         }),
         Part::ToolCall { id, name, input } => json!({
             "type": "tool-call",

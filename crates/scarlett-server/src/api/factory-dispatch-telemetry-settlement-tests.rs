@@ -23,7 +23,7 @@ use tokio::{
 use tower::ServiceExt;
 
 use super::{CACHE_READ, Call, INPUT, OUTPUT, Price, REASONING};
-use crate::units::{self, factory_mastra_api_agent_controller::test_support::storage_at};
+use crate::units::{self, factory_scarlett_api_agent_controller::test_support::storage_at};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -105,6 +105,41 @@ async fn child_with_provider(mode: &str) -> TestResult {
         .name()
         .ok_or("test harness thread has no name")?
         .to_owned();
+    let root = tempfile::tempdir()?;
+    let git = |args: &[&str]| -> TestResult<String> {
+        let output = std::process::Command::new("git")
+            .current_dir(root.path())
+            .args(args)
+            .output()?;
+        if !output.status.success() {
+            return Err(String::from_utf8(output.stderr)?.into());
+        }
+        Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+    };
+    git(&["init", "-q", "-b", "main", "source"])?;
+    git(&["-C", "source", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+        "commit", "-q", "--allow-empty", "-m", "fixture"])?;
+    let revision = git(&["-C", "source", "rev-parse", "HEAD"])?;
+    git(&["clone", "-q", "--bare", "source", "mirror.git"])?;
+    for name in ["worktrees", "sandbox"] {
+        std::fs::create_dir(root.path().join(name))?;
+    }
+    let map = root.path().join("repositories.json");
+    std::fs::write(&map, serde_json::to_vec(&json!([{
+        "org_id":"local", "factory_project_id":PROJECT,
+        "project_repository_id":"a1000000-0000-4000-8000-000000000003",
+        "mirror_path":root.path().join("mirror.git"), "revision":revision,
+        "remote_url":null, "publish_branch":null, "token_env":null
+    }]))?)?;
+    let policy = root.path().join("funding.json");
+    std::fs::write(&policy, serde_json::to_vec(&json!({"entries":[{
+        "logicalTurnId":"factory-kickoff:a1000000-0000-4000-8000-000000000009",
+        "providerFundingScope":"telemetry", "provider":"openai", "model":"fixture-chat",
+        "credentialScope":"environment", "endpoint":format!("http://{addr}/v1"),
+        "orgId":"local", "projectId":PROJECT, "workItemId":"a1000000-0000-4000-8000-000000000006",
+        "limitMicrousd":5000000, "perCallMaxMicrousd":1000000,
+        "retryPolicy":{"generationCap":3,"reservationMicrousd":2000000,"retryDelayMs":100}
+    }]}))?)?;
     let output = timeout(
         LIMIT + LIMIT,
         Command::new(std::env::current_exe()?)
@@ -114,6 +149,12 @@ async fn child_with_provider(mode: &str) -> TestResult {
             .env_clear()
             .env("PATH", std::env::var_os("PATH").ok_or("missing PATH")?)
             .env(CHILD, mode)
+            .env("SCARLETT_FUNDING_POLICY", policy)
+            .env("SCARLETT_LOCAL_REPOSITORY_MAP", map)
+            .env("SCARLETT_SANDBOX_WORKTREE", root.path().join("worktrees"))
+            .env("SCARLETT_SANDBOX_TEMP", root.path().join("sandbox"))
+            .env("SCARLETT_CARGO", std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .env("SCARLETT_RUSTC", std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
             .env(
                 "SCARLETT_LOCAL_OBSERVABILITY",
                 if mode == "disabled" { "0" } else { "1" },
@@ -175,7 +216,7 @@ async fn mounted(mode: &str) -> TestResult {
     storage.integrations = &["github"];
     let pool = &storage.pool;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
-    crate::fresh_schema::reconcile_mastra_tables(pool).await?;
+    crate::fresh_schema::reconcile_scarlett_tables(pool).await?;
     units::observability_store::ensure_schema(pool).await?;
     scarlett_runtime::events::ensure_schema(pool).await?;
     sqlx::raw_sql(include_str!(
@@ -183,11 +224,25 @@ async fn mounted(mode: &str) -> TestResult {
     ))
     .execute(pool)
     .await?;
+    // Pin the generated ID in this disposable database so the preloaded
+    // policy authorizes only this kickoff, including settlement retries.
+    sqlx::raw_sql(r#"
+        UPDATE scarlett_threads SET metadata = metadata::jsonb ||
+            '{"factoryProjectRepositoryId":"a1000000-0000-4000-8000-000000000003"}'::jsonb
+            WHERE id='fixture-session';
+        CREATE FUNCTION pin_fixture_kickoff() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            NEW.id := 'a1000000-0000-4000-8000-000000000009';
+            RETURN NEW;
+        END $$;
+        CREATE TRIGGER pin_fixture_kickoff BEFORE INSERT ON factory_pending_starts
+            FOR EACH ROW EXECUTE FUNCTION pin_fixture_kickoff();
+    "#).execute(pool).await?;
     units::factory_intake_registry::seed_new_project(pool, "local", PROJECT).await?;
     if retry {
         sqlx::query(
             "ALTER TABLE scarlett_observability_events ADD CONSTRAINT reject_reasoning
-            CHECK (payload->>'name' <> 'mastra_model_output_reasoning_tokens')",
+            CHECK (payload->>'name' <> 'scarlett_model_output_reasoning_tokens')",
         )
         .execute(pool)
         .await?;
@@ -212,7 +267,9 @@ async fn mounted(mode: &str) -> TestResult {
     assert_eq!(approved["decision"]["status"], "pending");
     let mut worker = JoinSet::new();
     worker.spawn(runtime.clone().run(storage.clone(), feed.clone(), shutdown));
-    provider_control("GET", "/test/wait").await?;
+    if let Err(error) = provider_control("GET", "/test/wait").await {
+        return Err(format!("{error}: {}", settlement_facts(pool).await?).into());
+    }
     for _ in 0..32 {
         runtime.wake.notify_one();
     }
@@ -252,7 +309,7 @@ async fn mounted(mode: &str) -> TestResult {
     assert_eq!(receipt_counts(pool).await?, (0, 0, 0));
     if mode == "disabled" {
         assert_eq!(
-            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.mastra_ai_spans")
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM public.scarlett_ai_spans")
                 .fetch_one(pool)
                 .await?,
             0
@@ -401,7 +458,7 @@ async fn receipt_counts(pool: &PgPool) -> TestResult<(i64, i64, i64)> {
 
 async fn counts(pool: &PgPool) -> TestResult<(i64, i64)> {
     Ok(sqlx::query_as(
-        "SELECT (SELECT count(*) FROM public.mastra_ai_spans),
+        "SELECT (SELECT count(*) FROM public.scarlett_ai_spans),
         (SELECT count(*) FROM public.scarlett_observability_events)",
     )
     .fetch_one(pool)
@@ -466,7 +523,7 @@ async fn assert_spans(
     expected_stamp: DateTime<Utc>,
 ) -> TestResult<(String, String)> {
     let spans: Vec<Value> = sqlx::query_scalar(
-        r#"SELECT to_jsonb(s) FROM public.mastra_ai_spans s ORDER BY "parentSpanId" NULLS FIRST"#,
+        r#"SELECT to_jsonb(s) FROM public.scarlett_ai_spans s ORDER BY "parentSpanId" NULLS FIRST"#,
     )
     .fetch_all(pool)
     .await?;

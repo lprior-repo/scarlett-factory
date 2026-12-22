@@ -1,4 +1,4 @@
-{"provenance":{"sdk":"@mastra/factory patched installed dist","source":"integrations/github/subscriptions.js:2-4; integrations/github/webhook.js:244,249-261","pinned_public_commit":"f342fd8c07f68339b254d15efa4ce91028efb116","capture":"direct exported helper calls in Node within bwrap --unshare-net --unshare-pid; no network, synthetic-only inputs"}}
+{"provenance":{"sdk":"@scarlett/factory patched installed dist","source":"integrations/github/subscriptions.js:2-4; integrations/github/webhook.js:244,249-261","pinned_public_commit":"f342fd8c07f68339b254d15efa4ce91028efb116","capture":"direct exported helper calls in Node within bwrap --unshare-net --unshare-pid; no network, synthetic-only inputs"}}
 {"defaults":["coderabbitai[bot]","devin-ai-integration[bot]"]}
 {"name":"target-casing","contract":"target_key","input":{"installationExternalId":"Install-X","repositoryExternalId":"Repo/Case","changeRequestId":"PR-007"},"expected":"change-request:Install-X:Repo/Case:PR-007"}
 {"name":"target-empty-components","contract":"target_key","input":{"installationExternalId":"","repositoryExternalId":"","changeRequestId":""},"expected":"change-request:::"}

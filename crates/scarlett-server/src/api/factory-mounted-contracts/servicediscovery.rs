@@ -18,7 +18,7 @@ async fn health_and_readiness_return_json_contracts() -> TestResult {
     assert_dispatcher_inactive(&router).await?;
 
     let mut storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.dispatch_enabled = true;
     let (stop, shutdown) = tokio::sync::watch::channel(false);

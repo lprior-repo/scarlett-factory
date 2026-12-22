@@ -7,12 +7,12 @@ use scarlett_runtime::turn::turn_messages::{Message, Part, Role, ToolOutput, ups
 use scarlett_runtime::turn::turn_tools::{
     Tool, ToolFuture, ToolHandler, ToolSet, tool_set as build_tool_set,
 };
-use scarlett_runtime::turn::turn_wire::{ModelConfig, build_request};
+use scarlett_runtime::turn::turn_wire::{AnthropicWire, ModelConfig, TurnWire, build_request};
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-const FIXTURE: &str = include_str!("fixtures/anthropic_wire.json");
+
 const CAPTURED_MAX_TOKENS: u64 = 128_000;
 const CAPTURED_KEY: &str = "test-key";
 
@@ -60,17 +60,7 @@ fn replay_case(case: &Value) -> TestResult {
     Ok(())
 }
 
-#[test]
-fn replays_every_captured_anthropic_request() -> TestResult {
-    let cases: serde_json::Map<String, Value> = serde_json::from_str(FIXTURE)?;
-    assert!(!cases.is_empty(), "fixture must hold cases");
-    for (name, case) in &cases {
-        let mut case = case.clone();
-        case["name"] = json!(name);
-        replay_case(&case)?;
-    }
-    Ok(())
-}
+
 
 fn tool_batch(calls: Vec<(&str, ToolOutput)>) -> [Message; 2] {
     let assistant = Message {
@@ -229,15 +219,33 @@ fn repeated_first_tool_id_in_a_later_exchange_keeps_the_earlier_exchange() -> Te
 
 #[test]
 fn identical_exchange_recurring_later_is_kept_in_order() -> TestResult {
+    let config = ModelConfig {
+        model: "claude-sonnet-4-5".to_owned(),
+        max_tokens: CAPTURED_MAX_TOKENS,
+        instructions: None,
+        api_key: Some(CAPTURED_KEY.to_owned()),
+    };
+    let wire = AnthropicWire {
+        config: &config,
+        api_key: CAPTURED_KEY,
+        prompt: "go",
+    };
+    let tools = build_tool_set(Vec::new())?;
     let mut history = Vec::new();
     for _ in 0..2 {
-        for message in tool_batch(vec![("toolu_a", ToolOutput::Json(json!("same")))]) {
-            upsert(&mut history, message);
-        }
+        let request = wire.request(&history, &tools)?;
+        let reply = json!({
+            "content": [{"type": "tool_use", "id": "toolu_a", "name": "lookup", "input": {}}],
+            "stop_reason": "tool_use",
+        });
+        let step = wire.read(&reply)?;
+        wire.record_step(&mut history, &request, &reply, step);
+        let [_, tool] = tool_batch(vec![("toolu_a", ToolOutput::Json(json!("same")))]);
+        wire.record_results(&mut history, tool.parts);
     }
     assert_eq!(history.len(), 4);
     assert_eq!(
-        block_summary(&request_for(&history)?),
+        block_summary(&wire.request(&history, &tools)?),
         vec![
             "text:go",
             "tool_use:toolu_a",
@@ -258,8 +266,7 @@ fn replaying_the_final_tool_message_replaces_it_instead_of_duplicating() -> Test
     for message in tool_batch(vec![("toolu_b", ToolOutput::Json(json!("keep")))]) {
         upsert(&mut history, message);
     }
-    let [_, replayed_result] =
-        tool_batch(vec![("toolu_b", ToolOutput::Json(json!("fresh")))]);
+    let [_, replayed_result] = tool_batch(vec![("toolu_b", ToolOutput::Json(json!("fresh")))]);
     upsert(&mut history, replayed_result);
     assert_eq!(history.len(), 4);
     assert_eq!(

@@ -12,8 +12,8 @@ BEGIN
     RAISE EXCEPTION 'use the disposable Scarlett parity database';
   END IF;
   IF to_regclass('source_control_sessions') IS NULL
-     OR to_regclass('mastra_threads') IS NULL
-     OR to_regclass('mastra_messages') IS NULL
+     OR to_regclass('scarlett_threads') IS NULL
+     OR to_regclass('scarlett_messages') IS NULL
      OR to_regclass('factory_project_repositories') IS NULL
      OR NOT EXISTS (SELECT 1 FROM factory_project_repositories WHERE id = 'e1000000-0000-4000-8000-000000000001')
      OR NOT EXISTS (SELECT 1 FROM factory_project_repositories WHERE id = 'e1000000-0000-4000-8000-000000000005') THEN
@@ -22,13 +22,13 @@ BEGIN
 END $$;
 
 -- Remove only this fixture's rows, children first.
-DELETE FROM mastra_messages WHERE thread_id IN (
+DELETE FROM scarlett_messages WHERE thread_id IN (
   'scarlett-session-linked-owner', 'scarlett-session-github-private-peer',
   'scarlett-session-gitlab-other-org', 'scarlett-session-local-project',
   'scarlett-session-foreign-project', 'scarlett-session-resource-filter',
   'scarlett-session-timestamp', 'scarlett-session-key-order',
   'scarlett-session-wrong-thread', 'scarlett-session-foreign-thread');
-DELETE FROM mastra_threads WHERE id IN (
+DELETE FROM scarlett_threads WHERE id IN (
   'scarlett-session-linked-owner', 'scarlett-session-github-private-peer',
   'scarlett-session-gitlab-other-org', 'scarlett-session-local-project',
   'scarlett-session-foreign-project', 'scarlett-session-resource-filter',
@@ -43,7 +43,7 @@ DELETE FROM source_control_sessions WHERE session_id IN (
 
 -- Threads. A session's thread shares its id, and its resourceId is the session's resource.
 -- wrong-thread: the session's own thread is readable, the requested one is not on its resource.
-INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt") VALUES
+INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt") VALUES
   ('scarlett-session-linked-owner', 'local', 'Linked owner', '{}', '2026-02-01 00:00:00+00', '2026-02-01 00:00:00+00'),
   ('scarlett-session-github-private-peer', 'peer-user', 'GitHub private peer', '{}', '2026-02-01 00:00:00+00', '2026-02-01 00:00:00+00'),
   ('scarlett-session-gitlab-other-org', 'local', 'GitLab other org', '{}', '2026-02-01 00:00:00+00', '2026-02-01 00:00:00+00'),
@@ -100,7 +100,7 @@ INSERT INTO source_control_sessions (
 
 -- Messages. Each row sets both timestamp columns; the Z column is what the page reads.
 -- Content is the stored v2 text shape unless noted.
-INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId") VALUES
+INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId") VALUES
   -- linked-owner: two messages on the owner's resource.
   ('scarlett-session-msg-owner-1', 'scarlett-session-linked-owner',
    '{"format":2,"parts":[{"type":"text","text":"Owner message one"}]}', 'user', 'text',

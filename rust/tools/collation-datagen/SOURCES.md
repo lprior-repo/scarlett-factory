@@ -1,6 +1,6 @@
 # collation-datagen sources
 
-The embedded blob `rust/mastra-pg/src/collation_data/root.postcard` is produced from
+The embedded blob `rust/scarlett-pg/src/collation_data/root.postcard` is produced from
 these immutable inputs. `checksums.sha256` pins them; the generator refuses to run if any
 differs.
 
@@ -18,8 +18,8 @@ Han ordering: `CollationRootHan::Unihan`, matching Node 20 `localeCompare` (ICU 
 ```
 rust/tools/collation-datagen/fetch.sh /tmp/dg/W
 cargo run --release --offline --manifest-path rust/tools/collation-datagen/Cargo.toml -- \
-  rust/tools/collation-datagen/checksums.sha256 /tmp/dg/W rust/mastra-pg/src/collation_data/root.postcard
-sha256sum rust/mastra-pg/src/collation_data/root.postcard
+  rust/tools/collation-datagen/checksums.sha256 /tmp/dg/W rust/scarlett-pg/src/collation_data/root.postcard
+sha256sum rust/scarlett-pg/src/collation_data/root.postcard
 # df139dc26a632e00d7fb30359c4938b8d1b0bb5d0e94ba7f2057ef5efcc61c76
 ```
 
@@ -29,7 +29,7 @@ Verified: a fresh `fetch.sh` run regenerates the blob byte-identically, twice in
 
 ```
 rust/tools/collation-datagen/fuzz/fuzz_corpus.sh /tmp/fuzz.tsv /path/to/node   # Node 20, ICU 78.2
-rust/tools/collation-datagen/fuzz/verify.sh rust/mastra-pg/src/collation_data/root.postcard /tmp/fuzz.tsv
+rust/tools/collation-datagen/fuzz/verify.sh rust/scarlett-pg/src/collation_data/root.postcard /tmp/fuzz.tsv
 ```
 
 300,000 seeded rows, 0 mismatches.

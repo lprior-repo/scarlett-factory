@@ -12,7 +12,7 @@ use sqlx::PgPool;
 mod support;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-const RUNS_TABLE: &str = "\"public\".\"mastra_workflow_runs\"";
+const RUNS_TABLE: &str = "\"public\".\"scarlett_workflow_runs\"";
 
 fn run_id() -> String {
     format!(
@@ -50,11 +50,11 @@ async fn seed_run(
 }
 
 async fn cleanup(pool: &PgPool, run_id: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM public.mastra_workflow_run_owners WHERE \"runId\" = $1")
+    sqlx::query("DELETE FROM public.scarlett_workflow_run_owners WHERE \"runId\" = $1")
         .bind(run_id)
         .execute(pool)
         .await?;
-    sqlx::query("DELETE FROM public.mastra_workflow_runs WHERE run_id = $1")
+    sqlx::query("DELETE FROM public.scarlett_workflow_runs WHERE run_id = $1")
         .bind(run_id)
         .execute(pool)
         .await?;
@@ -112,7 +112,9 @@ async fn header_update_guards_fences_expected_status_and_workflow_key()
     };
     assert!(matches!(
         update_workflow_run_header(&pool, &flow, &id, &patch, None, Some(wrong_run)).await,
-        Err(WorkflowHeaderWriteError::Fence(_))
+        Err(WorkflowHeaderWriteError::Fence(
+            WorkflowWriteFenceError::Conflict { run_id, .. }
+        )) if run_id == id
     ));
 
     release_run_ownership(&pool, &id, claim.generation, "owner-a").await?;
@@ -145,6 +147,22 @@ async fn header_update_guards_fences_expected_status_and_workflow_key()
     .await?;
     assert_eq!(sql_status, "finished");
     assert!(timestamps_match);
+
+    let other_header_after_fenced_update: Value = sqlx::query_scalar(
+        "SELECT header FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+    )
+    .bind(&other_flow)
+    .bind(&id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(
+        other_header_after_fenced_update,
+        json!({
+            "workflowName": other_flow, "runId": id, "status": "other-running",
+            "nested": {"keep": true}
+        }),
+        "updating ({flow}, {id}) must leave ({other_flow}, {id}) untouched"
+    );
 
     let other = update_workflow_run_header(
         &pool,
@@ -228,7 +246,7 @@ async fn valid_claim_for_another_run_never_mutates_the_target_header()
         )) if run_id == sibling
     ));
     let sibling_header: Value = sqlx::query_scalar(
-        "SELECT header FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+        "SELECT header FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
     )
     .bind(&flow)
     .bind(&sibling)

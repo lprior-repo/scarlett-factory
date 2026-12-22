@@ -42,6 +42,50 @@ fn rule_group_matches_shipped_engine_on_every_recorded_case() -> TestResult {
 }
 
 #[test]
+fn contract_and_js_evaluators_keep_their_absent_conditions_contracts() {
+    let facts = Map::new();
+    for operator in ["AND", "OR"] {
+        let group = serde_json::json!({ "operator": operator });
+        let contract = scarlett_core::board_engine::rules::evaluate_rule_group(Some(&group), &facts);
+        let js = evaluate_rule_group(Some(&group), &facts);
+        assert!(!contract, "contract groups require conditions");
+        assert_eq!(js, operator == "AND", "JS groups default conditions to []");
+    }
+
+    let non_object = serde_json::json!(5);
+    assert!(!scarlett_core::board_engine::rules::evaluate_rule_group(
+        Some(&non_object),
+        &facts
+    ));
+    assert!(!evaluate_rule_group(Some(&non_object), &facts));
+
+    let non_array = serde_json::json!({ "operator": "AND", "conditions": null });
+    assert!(!scarlett_core::board_engine::rules::evaluate_rule_group(Some(&non_array), &facts));
+    assert!(evaluate_rule_group(Some(&non_array), &facts));
+}
+
+#[test]
+fn both_value_engines_use_javascript_whitespace_for_equals() {
+    let facts = serde_json::json!({ "item.title": "\u{feff}x" })
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let group = serde_json::json!({
+        "operator": "AND",
+        "conditions": [{ "field": "item.title", "operator": "equals", "value": "x" }]
+    });
+    assert!(scarlett_core::board_engine::rules::evaluate_rule_group(Some(&group), &facts));
+    assert!(evaluate_rule_group(Some(&group), &facts));
+
+    let facts = serde_json::json!({ "item.title": "\u{85}x" })
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    assert!(!scarlett_core::board_engine::rules::evaluate_rule_group(Some(&group), &facts));
+    assert!(!evaluate_rule_group(Some(&group), &facts));
+}
+
+#[test]
 fn tests_field_matches_shipped_engine() -> TestResult {
     let line = FIXTURE
         .lines()

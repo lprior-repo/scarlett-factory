@@ -6,12 +6,17 @@ use serde_json::{Value, json};
 
 use crate::turn::FactoryError;
 use crate::turn::controller_chat::{
-    CancelFlag, ChatProvider, ChatReply, ChunkDelta, build_chat_request, parse_chunk, usage_report,
+    AsyncChatProvider, AsyncChatReply, CancelFlag, build_chat_request, parse_chunk,
+    usage_report,
 };
+pub use crate::turn::controller_chat::TurnFuture;
+use std::future::Future;
+
+use futures::StreamExt;
 use crate::turn::controller_rows::finalize_stored_row;
 use crate::turn::controller_rows::{
-    UserSignal, assistant_metadata, assistant_start, call_part, denied_call_part, denied_tool_part,
-    empty_text_part, error_part, result_part, step_start_part, stored_assistant, stored_tool_part,
+    UserSignal, assistant_metadata, assistant_start, call_part, denied_tool_part, empty_text_part,
+    denied_call_part, error_part, result_part, step_start_part, stored_assistant, stored_tool_part,
     text_part,
 };
 use crate::turn::retry::is_retryable;
@@ -22,22 +27,38 @@ pub use crate::turn::controller_rows::{AuthenticatedTurn, AuthorId};
 
 const CONTROLLER_REQUEST_TOKEN_BUDGET: usize = 131_072;
 const REQUEST_BYTES_PER_ESTIMATED_TOKEN: usize = 3;
+const CONTROLLER_RESPONSE_BYTES_LIMIT: usize = 4 * 1024 * 1024;
 
-fn remaining_request_budget(remaining_tokens: usize, serialized_bytes: usize) -> Option<usize> {
-    let estimated_tokens = serialized_bytes.div_ceil(REQUEST_BYTES_PER_ESTIMATED_TOKEN);
-    remaining_tokens.checked_sub(estimated_tokens)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RequestBudget {
+    pub remaining_tokens: usize,
+    pub remaining_rounds: usize,
 }
 
-pub trait IdSource {
+impl RequestBudget {
+    #[must_use]
+    pub fn after_request(self, request_tokens: usize) -> Option<Self> {
+        Some(Self {
+            remaining_tokens: self.remaining_tokens.checked_sub(request_tokens)?,
+            remaining_rounds: self.remaining_rounds.checked_sub(1)?,
+        })
+    }
+}
+
+fn estimated_request_tokens(serialized_bytes: usize) -> usize {
+    serialized_bytes.div_ceil(REQUEST_BYTES_PER_ESTIMATED_TOKEN)
+}
+
+pub trait IdSource: Send {
     fn next_id(&mut self) -> String;
 }
 
-pub trait Clock {
+pub trait Clock: Sync {
     fn now(&self) -> String;
 }
 
-pub trait ToolRunner {
-    fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError>;
+pub trait AsyncToolRunner: Send {
+    fn run<'a>(&'a mut self, name: &'a str, args: &'a Value) -> TurnFuture<'a, Result<Value, FactoryError>>;
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,22 +68,41 @@ pub enum ApprovalDecision {
     Detached,
 }
 
-pub trait ApprovalGate {
-    fn decide(
-        &mut self,
-        call_id: &str,
-        name: &str,
-        args: &Value,
-    ) -> Result<ApprovalDecision, FactoryError>;
+pub trait AsyncApprovalGate: Send {
+    fn arm<'a>(&'a mut self, call_id: &'a str, name: &'a str, args: &'a Value) -> TurnFuture<'a, Result<(), FactoryError>>;
+
+    fn decide<'a>(&'a mut self, call_id: &'a str, name: &'a str, args: &'a Value) -> TurnFuture<'a, Result<ApprovalDecision, FactoryError>>;
 }
 
-struct CallDone {
-    stored: Value,
-    wire: String,
+pub trait AsyncRowSink: Send {
+    fn save<'a>(&'a mut self, rows: &'a [Value]) -> TurnFuture<'a, Result<(), FactoryError>>;
+
+    fn reserve_request<'a>(
+        &'a mut self,
+        logical_turn_id: &'a str,
+        current: RequestBudget,
+        request_tokens: usize,
+    ) -> TurnFuture<'a, Result<Option<RequestBudget>, FactoryError>>;
 }
 
-pub trait RowSink {
-    fn save(&mut self, rows: &[Value]) -> Result<(), FactoryError>;
+pub trait AsyncEventSink: Send {
+    fn emit<'a>(&'a mut self, event: Value) -> TurnFuture<'a, Result<(), FactoryError>>;
+}
+
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TurnTerminalReason {
+    Complete,
+    BudgetExhausted,
+    Aborted,
+    ProviderError,
+    Detached,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TurnCompletion {
+    pub rows: Vec<Value>,
+    pub terminal: TurnTerminalReason,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +110,7 @@ pub struct TurnConfig {
     pub model: String,
     pub provider: String,
     pub instructions: String,
+    pub logical_turn_id: String,
     pub thread_id: String,
     pub resource_id: String,
     pub tools: Vec<Value>,
@@ -77,103 +118,565 @@ pub struct TurnConfig {
     pub yolo: bool,
 }
 
-pub struct TurnDeps<'a> {
-    pub provider: &'a dyn ChatProvider,
+pub struct AsyncTurnDeps<'a> {
+    pub provider: &'a dyn AsyncChatProvider,
     pub ids: &'a mut dyn IdSource,
     pub clock: &'a dyn Clock,
-    pub tools: &'a mut dyn ToolRunner,
-    pub approval: &'a mut dyn ApprovalGate,
+    pub tools: &'a mut dyn AsyncToolRunner,
+    pub approval: &'a mut dyn AsyncApprovalGate,
     pub cancel: CancelFlag,
-    pub history: &'a dyn ThreadHistory,
-    pub sink: &'a mut dyn RowSink,
+    pub history: &'a (dyn ThreadHistory + Sync),
+    pub sink: &'a mut dyn AsyncRowSink,
 }
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct TurnRecord {
-    pub events: Vec<Value>,
-    pub rows: Vec<Value>,
-}
-
-pub fn send<'a>(
+pub async fn send_async_streaming<'a>(
     config: &'a TurnConfig,
-    text: &str,
-    deps: TurnDeps<'a>,
-) -> Result<TurnRecord, FactoryError> {
-    let mut events = Vec::new();
-    let rows = send_streaming(config, text, deps, &mut |event| events.push(event))?;
-    Ok(TurnRecord { events, rows })
-}
-
-pub fn send_streaming<'a>(
-    config: &'a TurnConfig,
-    text: &str,
-    deps: TurnDeps<'a>,
-    emit: &mut dyn FnMut(Value),
-) -> Result<Vec<Value>, FactoryError> {
-    stream_turn(config, text, None, deps, emit)
-}
-
-pub fn send_role_streaming<'a>(
-    config: &'a TurnConfig,
-    text: &str,
-    allowed_tools: &'a BTreeSet<String>,
-    deps: TurnDeps<'a>,
-    emit: &mut dyn FnMut(Value),
-) -> Result<Vec<Value>, FactoryError> {
-    stream_turn_with_permissions(config, text, None, deps, emit, Some(allowed_tools))
-}
-
-pub fn send_authenticated_streaming<'a>(
-    config: &'a TurnConfig,
-    text: &str,
-    authenticated: AuthenticatedTurn<'_>,
-    deps: TurnDeps<'a>,
-    emit: &mut dyn FnMut(Value),
-) -> Result<Vec<Value>, FactoryError> {
-    stream_turn(config, text, Some(authenticated), deps, emit)
-}
-
-fn stream_turn<'a>(
-    config: &'a TurnConfig,
-    text: &str,
-    authenticated: Option<AuthenticatedTurn<'_>>,
-    deps: TurnDeps<'a>,
-    emit: &mut dyn FnMut(Value),
-) -> Result<Vec<Value>, FactoryError> {
-    stream_turn_with_permissions(config, text, authenticated, deps, emit, None)
-}
-
-fn stream_turn_with_permissions<'a>(
-    config: &'a TurnConfig,
-    text: &str,
-    authenticated: Option<AuthenticatedTurn<'_>>,
-    deps: TurnDeps<'a>,
-    emit: &mut dyn FnMut(Value),
-    permitted_tools: Option<&'a BTreeSet<String>>,
-) -> Result<Vec<Value>, FactoryError> {
-    Turn {
+    text: &'a str,
+    deps: AsyncTurnDeps<'a>,
+    emit: &'a mut dyn AsyncEventSink,
+) -> Result<TurnCompletion, FactoryError> {
+    AsyncTurn {
         config,
         deps,
         emit,
         rows: Vec::new(),
-        open: None,
+        output_bytes: 0,
         live: None,
-        permitted_tools,
+        open: None,
+        permitted_tools: None,
     }
-    .run(text, authenticated)
+    .run(text, None)
+    .await
+}
+
+pub async fn send_role_async_streaming<'a>(
+    config: &'a TurnConfig,
+    text: &str,
+    allowed_tools: &'a BTreeSet<String>,
+    deps: AsyncTurnDeps<'a>,
+    emit: &'a mut dyn AsyncEventSink,
+) -> Result<TurnCompletion, FactoryError> {
+    AsyncTurn {
+        config,
+        deps,
+        emit,
+        rows: Vec::new(),
+        output_bytes: 0,
+        live: None,
+        open: None,
+        permitted_tools: Some(allowed_tools),
+    }
+    .run(text, None)
+    .await
+}
+
+pub async fn send_authenticated_async_streaming<'a>(
+    config: &'a TurnConfig,
+    text: &str,
+    authenticated: AuthenticatedTurn<'_>,
+    deps: AsyncTurnDeps<'a>,
+    emit: &'a mut dyn AsyncEventSink,
+) -> Result<TurnCompletion, FactoryError> {
+    AsyncTurn {
+        config,
+        deps,
+        emit,
+        rows: Vec::new(),
+        output_bytes: 0,
+        live: None,
+        open: None,
+        permitted_tools: None,
+    }
+    .run(text, Some(authenticated))
+    .await
+}
+
+
+struct AsyncTurn<'a, 'sink> {
+    config: &'a TurnConfig,
+    deps: AsyncTurnDeps<'a>,
+    emit: &'sink mut dyn AsyncEventSink,
+    rows: Vec<Value>,
+    output_bytes: usize,
+    live: Option<String>,
+    open: Option<Open>,
+    permitted_tools: Option<&'a BTreeSet<String>>,
+}
+
+impl AsyncTurn<'_, '_> {
+    async fn emit(&mut self, event: Value) -> Result<(), FactoryError> {
+        self.emit.emit(event).await
+    }
+
+    async fn run(
+        mut self,
+        text: &str,
+        authenticated: Option<AuthenticatedTurn<'_>>,
+    ) -> Result<TurnCompletion, FactoryError> {
+        if self.config.logical_turn_id.is_empty()
+            || self.config.logical_turn_id.len() > 256
+            || self.config.logical_turn_id.contains('\0')
+        {
+            return Err(FactoryError::new("controller logical turn id is invalid"));
+        }
+        let user_id = self.deps.ids.next_id();
+        let now = self.deps.clock.now();
+        let user = UserSignal::new(&user_id, text, &now, authenticated);
+        self.emit(json!({"type":"agent_start"})).await?;
+        self.emit(json!({"type":"message_start","message":user.start()})).await?;
+        self.emit(json!({"type":"message_end","id":user_id})).await?;
+        self.rows.push(user.row(&self.config.thread_id, &self.config.resource_id));
+        let mut chat = vec![json!({"role":"system","content":self.config.instructions})];
+        chat.extend(self.deps.history.prompt_messages()?);
+        chat.push(json!({"role":"user","content":text}));
+        let max_steps = self.config.max_steps;
+        let request = build_chat_request(&self.config.model, &[], &self.config.tools);
+        let mut rounds = AsyncControllerRounds {
+            turn: &mut self,
+            chat,
+            remaining: RequestBudget {
+                remaining_tokens: CONTROLLER_REQUEST_TOKEN_BUDGET,
+                remaining_rounds: max_steps,
+            },
+            request,
+        };
+        let result = round_driver::drive(&mut rounds, max_steps).await;
+        let terminal = match result {
+            Err(ControllerRoundError::Persist(failure)) => {
+                let turn = &mut rounds.turn;
+                if turn.cancelled() {
+                    return Err(failure.error);
+                }
+                let now = turn.deps.clock.now();
+                if let Some(open) = turn.open.take() {
+                    turn.emit(json!({"type":"message_end","id":open.mid})).await?;
+                    turn.rows.push(stored_assistant(&open.mid,&turn.config.thread_id,&turn.config.resource_id,&now,open.parts,None,Some(assistant_metadata(&turn.config.model,&turn.config.provider))));
+                }
+                if let Some(id) = turn.live.take() {
+                    turn.emit(json!({"type":"message_end","id":id})).await?;
+                }
+                let id = turn.deps.ids.next_id();
+                turn.rows.push(stored_assistant(
+                    &id,
+                    &turn.config.thread_id,
+                    &turn.config.resource_id,
+                    &now,
+                    vec![error_part(json!({"name":failure.name}), &now)],
+                    None,
+                    Some(assistant_metadata(&turn.config.model, &turn.config.provider)),
+                ));
+                turn.persist_rows(authenticated.is_some()).await?;
+                return Err(failure.error);
+            }
+            Err(ControllerRoundError::Direct(error)) => return Err(error),
+            Ok(round_driver::DriveOutcome::Stopped(ControllerEnd::Finish("complete"))) => TurnTerminalReason::Complete,
+            Ok(round_driver::DriveOutcome::Stopped(ControllerEnd::Finish("aborted"))) => TurnTerminalReason::Aborted,
+            Ok(round_driver::DriveOutcome::Stopped(ControllerEnd::Finish("error"))) => TurnTerminalReason::ProviderError,
+            Ok(round_driver::DriveOutcome::Stopped(ControllerEnd::Finish(_))) => TurnTerminalReason::Complete,
+            Ok(round_driver::DriveOutcome::Stopped(ControllerEnd::BudgetExhausted))
+            | Ok(round_driver::DriveOutcome::LimitReached) => TurnTerminalReason::BudgetExhausted,
+            Ok(round_driver::DriveOutcome::Stopped(ControllerEnd::Detached)) => TurnTerminalReason::Detached,
+        };
+        rounds.turn.close_open().await?;
+        rounds.turn.persist_rows(authenticated.is_some()).await?;
+        rounds.turn.emit(json!({"type":"agent_end","reason":match terminal {
+            TurnTerminalReason::Complete => "complete",
+            TurnTerminalReason::BudgetExhausted => "budget_exhausted",
+            TurnTerminalReason::Aborted => "aborted",
+            TurnTerminalReason::ProviderError => "error",
+            TurnTerminalReason::Detached => "detached",
+        }})).await?;
+        Ok(TurnCompletion {
+            rows: std::mem::take(&mut rounds.turn.rows),
+            terminal,
+        })
+    }
+
+    async fn round(
+        &mut self,
+        chat: &mut Vec<Value>,
+        remaining: &mut RequestBudget,
+        request: &mut Value,
+    ) -> Result<RoundControl<ControllerEnd>, ControllerRoundError> {
+        if self.cancelled() {
+            return Err(ControllerRoundError::Persist(StepFailure::cancelled(FactoryError::new("controller turn cancelled"))));
+        }
+        request["messages"] = Value::Array(std::mem::take(chat));
+        let bytes = crate::turn::thread_history::serialized_size(request).map_err(ControllerRoundError::Direct)?;
+        let budget = self.deps.sink.reserve_request(
+            &self.config.logical_turn_id,
+            *remaining,
+            estimated_request_tokens(bytes),
+        ).await.map_err(|error| ControllerRoundError::Persist(StepFailure::request_budget(error)))?;
+        let Some(budget) = budget else { return Ok(RoundControl::Break(ControllerEnd::BudgetExhausted)); };
+        *remaining = budget;
+        let reply = self.deps.provider.stream(request, &self.deps.cancel).await;
+        if let Ok(AsyncChatReply::Stream(_)) = &reply {
+            let Value::Array(messages) = request["messages"].take() else {
+                return Err(ControllerRoundError::Direct(FactoryError::new("missing controller messages")));
+            };
+            *chat = messages;
+        }
+        match reply {
+            Err(error) => Err(ControllerRoundError::Persist(StepFailure::provider(error))),
+            Ok(AsyncChatReply::Status { status, url, headers, body }) => {
+                self.provider_error(status, &url, request, &headers, &body).await.map_err(ControllerRoundError::Direct)?;
+                Ok(RoundControl::Break(ControllerEnd::Finish("error")))
+            }
+            Ok(AsyncChatReply::Stream(mut chunks)) => {
+                let mut response = String::new();
+                let mut calls: BTreeMap<u64, CallAcc> = BTreeMap::new();
+                let mut message: Option<String> = self.open.as_ref().map(|open| open.mid.clone());
+                let mut text_part_started = false;
+                if let Some(open) = self.open.as_mut() {
+                    open.parts.push(json!({"type":"step-start","createdAt":self.deps.clock.now(),"model":format!("{}/{}",self.config.provider,self.config.model)}));
+                }
+                while let Some(item) = chunks.next().await {
+                    let chunk = match item.and_then(reject_refused_completion) {
+                        Ok(chunk) => chunk,
+                        Err(error) => {
+                            return Err(ControllerRoundError::Persist(StepFailure::provider(error)));
+                        }
+                    };
+                    if let Some(usage) = usage_report(&chunk) {
+                        self.emit(json!({"type":"usage","usage":usage})).await.map_err(ControllerRoundError::Direct)?;
+                        if self.cancelled() { break; }
+                        continue;
+                    }
+                    let delta = parse_chunk(&chunk).map_err(StepFailure::provider).map_err(ControllerRoundError::Persist)?;
+                    if let Some(piece) = delta.text.as_deref().filter(|piece| !piece.is_empty()) {
+                        if self.open.is_some() && !text_part_started {
+                            if let Some(open) = &self.open {
+                                self.emit(json!({"type":"message_update","id":open.mid,"event":{"type":"part","index":open.live,"part":empty_text_part()}})).await.map_err(ControllerRoundError::Direct)?;
+                            }
+                            text_part_started = true;
+                        }
+                        if self.open.is_none() && self.live.is_none() {
+                            let id = message.clone().unwrap_or_else(|| self.deps.ids.next_id());
+                            let now = self.deps.clock.now();
+                            self.emit(json!({"type":"message_start","message":assistant_start(&id,&self.config.thread_id,&now,vec![empty_text_part()],assistant_metadata(&self.config.model,&self.config.provider))})).await.map_err(ControllerRoundError::Direct)?;
+                            self.live = Some(id.clone());
+                            message = Some(id);
+                        }
+                        self.output_bytes = streamed_output_bytes(self.output_bytes, piece.len())
+                            .map_err(StepFailure::provider)
+                            .map_err(ControllerRoundError::Persist)?;
+                        let id = match &message {
+                            Some(id) => id.clone(),
+                            None => {
+                                let id = self.deps.ids.next_id();
+                                let now = self.deps.clock.now();
+                                self.emit(json!({"type":"message_start","message":assistant_start(&id,&self.config.thread_id,&now,vec![empty_text_part()],assistant_metadata(&self.config.model,&self.config.provider))})).await.map_err(ControllerRoundError::Direct)?;
+                                self.live = Some(id.clone());
+                                message = Some(id.clone());
+                                id
+                            }
+                        };
+                        response.push_str(piece);
+                        self.emit(json!({"type":"message_update","id":id,"event":{"type":"text-delta","delta":piece}})).await.map_err(ControllerRoundError::Direct)?;
+                    }
+                    for call in delta.tool_calls {
+                        let mid = match &message {
+                            Some(mid) => mid.clone(),
+                            None => {
+                                let mid = self.deps.ids.next_id();
+                                message = Some(mid.clone());
+                                mid
+                            }
+                        };
+                        let acc = match calls.entry(call.index) {
+                            Entry::Occupied(entry) => entry.into_mut(),
+                            Entry::Vacant(entry) => {
+                                let (Some(id), Some(name)) = (call.id, call.name) else { return Err(ControllerRoundError::Persist(StepFailure::arguments(FactoryError::new("tool call delta has no id or name")))); };
+                                self.emit(json!({"type":"tool_input_start","threadId":self.config.thread_id,"toolCallId":id,"toolName":name,"messageId":mid})).await.map_err(ControllerRoundError::Direct)?;
+                                entry.insert(CallAcc { id, name, args: String::new() })
+                            }
+                        };
+                        if let Some(fragment) = call.arguments.filter(|fragment| !fragment.is_empty()) {
+                            self.output_bytes = streamed_output_bytes(self.output_bytes, fragment.len())
+                                .map_err(StepFailure::provider)
+                                .map_err(ControllerRoundError::Persist)?;
+                            acc.args.push_str(&fragment);
+                            self.emit(json!({"type":"tool_input_delta","threadId":self.config.thread_id,"toolCallId":acc.id,"argsTextDelta":fragment,"toolName":acc.name,"messageId":mid})).await.map_err(ControllerRoundError::Direct)?;
+                        }
+                    }
+                    if self.cancelled() { break; }
+                }
+                if self.cancelled() {
+                    let now = self.deps.clock.now();
+                    if message.is_some() {
+                        if let Some(id) = self.live.take() {
+                            self.emit(json!({"type":"message_end","id":id})).await.map_err(ControllerRoundError::Direct)?;
+                        }
+                        let mut parts = self.open.take().map(|open| open.parts).unwrap_or_default();
+                        if !response.is_empty() { parts.push(text_part(&response, &now)); }
+                        if !parts.is_empty() {
+                            let partial = self.deps.ids.next_id();
+                            let row = stored_assistant(&partial,&self.config.thread_id,&self.config.resource_id,&now,parts,(!response.is_empty()).then_some(response.as_str()),None);
+                            self.rows.push(row);
+                        }
+                    }
+                    return Ok(RoundControl::Break(ControllerEnd::Finish("aborted")));
+                }
+                if calls.is_empty() {
+                    let pending = self
+                        .deps
+                        .history
+                        .finish_with_pending_user_messages()
+                        .map_err(ControllerRoundError::Direct)?;
+                    if let Some(pending) = pending {
+                        if !response.is_empty() {
+                            if let Some(id) = message {
+                                let now = self.deps.clock.now();
+                                self.emit(json!({"type":"message_end","id":id})).await.map_err(ControllerRoundError::Direct)?;
+                                self.live = None;
+                                let mut parts = self.open.take().map(|open| open.parts).unwrap_or_default();
+                                parts.push(text_part(&response, &now));
+                                self.rows.push(stored_assistant(
+                                    &id,
+                                    &self.config.thread_id,
+                                    &self.config.resource_id,
+                                    &now,
+                                    parts,
+                                    Some(&response),
+                                    Some(assistant_metadata(&self.config.model, &self.config.provider)),
+                                ));
+                            }
+                            chat.push(json!({"role":"assistant","content":response}));
+                        } else {
+                            self.close_open().await.map_err(ControllerRoundError::Direct)?;
+                        }
+                        for (text, metadata) in pending {
+                            let id = self.deps.ids.next_id();
+                            let now = self.deps.clock.now();
+                            let signal = UserSignal::with_signal(&id, &text, &now, &metadata);
+                            self.emit(json!({"type":"message_start","message":signal.start()})).await.map_err(ControllerRoundError::Direct)?;
+                            self.emit(json!({"type":"message_end","id":id})).await.map_err(ControllerRoundError::Direct)?;
+                            self.rows.push(signal.row(&self.config.thread_id, &self.config.resource_id));
+                            chat.push(json!({"role":"user","content":text}));
+                        }
+                        return Ok(RoundControl::Continue);
+                    }
+                    if response.is_empty() {
+                        return Err(ControllerRoundError::Persist(StepFailure::provider(
+                            FactoryError::new("provider ended without assistant text or tool calls"),
+                        )));
+                    }
+                    if let Some(id) = message {
+                        let now = self.deps.clock.now();
+                        self.emit(json!({"type":"message_end","id":id})).await.map_err(ControllerRoundError::Direct)?;
+                        self.live = None;
+                        let mut parts = self.open.take().map(|open| open.parts).unwrap_or_default();
+                        parts.push(text_part(&response,&now));
+                        self.rows.push(stored_assistant(&id,&self.config.thread_id,&self.config.resource_id,&now,parts,Some(&response),Some(assistant_metadata(&self.config.model,&self.config.provider))));
+                    }
+                    return Ok(RoundControl::Break(ControllerEnd::Finish("complete")));
+                }
+                let mid = message.unwrap_or_else(|| self.deps.ids.next_id());
+                let now = self.deps.clock.now();
+                let calls: Vec<_> = calls.into_values().collect();
+                let call_count = calls.len();
+                let mut parsed_calls = Vec::with_capacity(calls.len());
+                for call in calls {
+                    self.emit(json!({"type":"tool_input_end","threadId":self.config.thread_id,"toolCallId":call.id,"messageId":mid})).await.map_err(ControllerRoundError::Direct)?;
+                    let args = serde_json::from_str(&call.args).map_err(|error| {
+                        ControllerRoundError::Persist(StepFailure::arguments(FactoryError::new(format!("tool call arguments are not JSON: {error}"))))
+                    })?;
+                    parsed_calls.push((call, args));
+                }
+                let base = self.open.as_ref().map_or(0, |open| open.live) + usize::from(!response.is_empty());
+                if response.is_empty() && self.open.is_none() && self.live.is_none() {
+                    let parts = parsed_calls.iter().map(|(call, args)| call_part(&call.id, &call.name, args)).collect();
+                    self.emit(json!({"type":"message_start","message":assistant_start(&mid,&self.config.thread_id,&now,parts,assistant_metadata(&self.config.model,&self.config.provider))})).await.map_err(ControllerRoundError::Direct)?;
+                    self.live = Some(mid.clone());
+                } else {
+                    if self.open.is_none() && self.live.is_none() {
+                        self.emit(json!({"type":"message_start","message":assistant_start(&mid,&self.config.thread_id,&now,vec![empty_text_part()],assistant_metadata(&self.config.model,&self.config.provider))})).await.map_err(ControllerRoundError::Direct)?;
+                        self.live = Some(mid.clone());
+                    }
+                    for (index, (call, args)) in parsed_calls.iter().enumerate() {
+                        self.emit(json!({"type":"message_update","id":mid,"event":{"type":"part","index":base+index,"part":call_part(&call.id,&call.name,args)}})).await.map_err(ControllerRoundError::Direct)?;
+                    }
+                }
+                let mut stored = Vec::new();
+                if !response.is_empty() { stored.push(text_part(&response,&now)); }
+                let mut wire = Vec::new();
+                let mut tool_rows = Vec::new();
+                for (call_index, (call, args)) in parsed_calls.into_iter().enumerate() {
+                    let denied = self.permitted_tools.as_ref().is_some_and(|allowed| !allowed.contains(&call.name));
+                    self.emit(json!({"type":"tool_start","threadId":self.config.thread_id,"toolCallId":call.id,"toolName":call.name,"args":args})).await.map_err(ControllerRoundError::Direct)?;
+                    let decision = if denied {
+                        Some(ApprovalDecision::Denied { reason: "tool is not permitted for this role".to_owned() })
+                    } else if self.config.yolo {
+                        Some(ApprovalDecision::Approved)
+                    } else {
+                        self.deps.approval.arm(&call.id,&call.name,&args).await.map_err(|error| ControllerRoundError::Persist(StepFailure::approval(error)))?;
+                        self.emit(json!({"type":"tool_approval_required","threadId":self.config.thread_id,"toolCallId":call.id,"toolName":call.name,"args":args})).await.map_err(ControllerRoundError::Direct)?;
+                        let decision = self.deps.approval.decide(&call.id,&call.name,&args).await.map_err(|error| ControllerRoundError::Persist(StepFailure::approval(error)))?;
+                        if self.cancelled() { return Err(ControllerRoundError::Persist(StepFailure::cancelled(FactoryError::new("controller turn cancelled")))); }
+                        Some(decision)
+                    };
+                    let (result, is_denied) = match decision {
+                        Some(ApprovalDecision::Denied { reason }) => (Value::String(reason), true),
+                        Some(ApprovalDecision::Detached) => {
+                            if self.cancelled() {
+                                return Err(ControllerRoundError::Persist(StepFailure::cancelled(FactoryError::new("controller turn cancelled"))));
+                            }
+                            return Ok(RoundControl::Break(ControllerEnd::Detached));
+                        }
+                        Some(ApprovalDecision::Approved) => {
+                            if self.cancelled() { return Err(ControllerRoundError::Persist(StepFailure::cancelled(FactoryError::new("controller turn cancelled")))); }
+                            let result = match self.deps.tools.run(&call.name,&args).await {
+                                Ok(result) => result,
+                                Err(error) => {
+                                    let mut prefix = self.open.take().map(|open| open.parts).unwrap_or_default();
+                                    prefix.extend(std::mem::take(&mut stored));
+                                    if !prefix.is_empty() {
+                                        self.rows.push(stored_assistant(&mid,&self.config.thread_id,&self.config.resource_id,&now,prefix,(!response.is_empty()).then_some(response.as_str()),Some(assistant_metadata(&self.config.model,&self.config.provider))));
+                                    }
+                                    return Err(ControllerRoundError::Persist(StepFailure::tool(error)));
+                                }
+                            };
+                            (result, false)
+                        }
+                        None => return Err(ControllerRoundError::Direct(FactoryError::new("missing tool decision"))),
+                    };
+                    let part = if is_denied {
+                        denied_call_part(&call.id,&call.name,&args,result.as_str().unwrap_or("tool denied"))
+                    } else {
+                        result_part(&call.id,&call.name,&args,&result)
+                    };
+                    self.emit(json!({"type":"message_update","id":mid,"event":{"type":"part","index":base+call_index,"part":part}})).await.map_err(ControllerRoundError::Direct)?;
+                    let mut tool_end = json!({"type":"tool_end","threadId":self.config.thread_id,"toolCallId":call.id,"result":result,"isError":false});
+                    if is_denied { tool_end["denied"] = json!(true); }
+                    self.emit(tool_end).await.map_err(ControllerRoundError::Direct)?;
+                    if is_denied {
+                        stored.push(denied_tool_part(&call.id,&call.name,&args,result.as_str().unwrap_or("tool denied"),&now));
+                    } else {
+                        stored.push(stored_tool_part(&call.id,&call.name,&args,&result,&now,!self.config.yolo));
+                    }
+                    let wire_result = if is_denied {
+                        result.as_str().unwrap_or("tool denied").to_owned()
+                    } else {
+                        result.to_string()
+                    };
+                    tool_rows.push(json!({"role":"tool","tool_call_id":call.id,"content":wire_result}));
+                    wire.push(json!({"id":call.id,"type":"function","function":{"name":call.name,"arguments":call.args}}));
+                    if self.cancelled() {
+                        let mut parts = self.open.take().map(|open| open.parts).unwrap_or_default();
+                        parts.extend(stored);
+                        let row = stored_assistant(
+                            &mid,
+                            &self.config.thread_id,
+                            &self.config.resource_id,
+                            &now,
+                            parts,
+                            (!response.is_empty()).then_some(response.as_str()),
+                            Some(assistant_metadata(&self.config.model, &self.config.provider)),
+                        );
+                        self.rows.push(row);
+                        self.emit(json!({"type":"message_end","id":mid})).await.map_err(ControllerRoundError::Direct)?;
+                        self.live = None;
+                        return Ok(RoundControl::Break(ControllerEnd::Finish("aborted")));
+                    }
+                }
+                if self.config.yolo {
+                    let mut parts = self.open.take().map(|open| open.parts).unwrap_or_default();
+                    parts.extend(stored);
+                    self.open = Some(Open { mid: mid.clone(), parts, live: base + call_count });
+                } else {
+                    self.emit(json!({"type":"message_end","id":mid})).await.map_err(ControllerRoundError::Direct)?;
+                    self.live = None;
+                    stored.push(step_start_part(&now));
+                    self.rows.push(stored_assistant(&mid,&self.config.thread_id,&self.config.resource_id,&now,stored,(!response.is_empty()).then_some(response.as_str()),Some(json!({"modelId":self.config.model,"provider":self.config.provider,"scarlett":{"responseBoundary":true}}))));
+                }
+                chat.push(json!({"role":"assistant","content":(!response.is_empty()).then_some(response),"tool_calls":wire}));
+                chat.extend(tool_rows);
+                Ok(RoundControl::Continue)
+            }
+        }
+    }
+    fn cancelled(&self) -> bool {
+        self.deps.cancel.load(Ordering::Relaxed)
+    }
+
+    async fn close_open(&mut self) -> Result<(), FactoryError> {
+        let Some(open) = self.open.take() else {
+            return Ok(());
+        };
+        self.emit(json!({"type":"message_end","id":open.mid})).await?;
+        if self.live.as_deref() == Some(open.mid.as_str()) {
+            self.live = None;
+        }
+        let now = self.deps.clock.now();
+        self.rows.push(stored_assistant(
+            &open.mid,
+            &self.config.thread_id,
+            &self.config.resource_id,
+            &now,
+            open.parts,
+            None,
+            Some(assistant_metadata(&self.config.model, &self.config.provider)),
+        ));
+        Ok(())
+    }
+
+    async fn persist_rows(&mut self, authenticated: bool) -> Result<(), FactoryError> {
+        if authenticated {
+            for row in &mut self.rows {
+                finalize_stored_row(row)?;
+            }
+        }
+        self.deps.sink.save(&self.rows).await
+    }
+
+    async fn provider_error(
+        &mut self,
+        status: u16,
+        url: &str,
+        request: &Value,
+        headers: &BTreeMap<String, String>,
+        raw: &str,
+    ) -> Result<(), FactoryError> {
+        let id = self.deps.ids.next_id();
+        let now = self.deps.clock.now();
+        let data: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
+        let envelope = data.get("error");
+        let message = envelope.and_then(|e| e.get("message")).and_then(Value::as_str).unwrap_or(raw).to_owned();
+        let mut codes = Vec::new();
+        for key in ["code", "type"] {
+            if let Some(code) = envelope.and_then(|e| e.get(key)).and_then(Value::as_str)
+                && !codes.iter().any(|known| known == code)
+            { codes.push(code.to_owned()); }
+        }
+        let retryable = is_retryable(status);
+        let response_headers: serde_json::Map<String, Value> = headers.iter().map(|(k,v)|(k.clone(),json!(v))).collect();
+        self.emit(json!({"type":"error","error":{"message":message,"name":"AI_APICallError","stack":null,"url":url,"requestBodyValues":request,"statusCode":status,"responseHeaders":response_headers,"responseBody":raw,"isRetryable":retryable,"data":data}})).await?;
+        let stored = json!({"name":"AI_APICallError","message":message,"statusCode":status,"responseBody":raw,"modelId":self.config.model,"codes":codes});
+        self.rows.push(stored_assistant(&id,&self.config.thread_id,&self.config.resource_id,&now,vec![error_part(stored,&now)],None,None));
+        Ok(())
+    }
+}
+fn streamed_output_bytes(current: usize, added: usize) -> Result<usize, FactoryError> {
+    current
+        .checked_add(added)
+        .filter(|total| *total <= CONTROLLER_RESPONSE_BYTES_LIMIT)
+        .ok_or_else(|| {
+            FactoryError::new(format!(
+                "controller response exceeds {CONTROLLER_RESPONSE_BYTES_LIMIT} bytes"
+            ))
+        })
+}
+
+struct Open {
+    mid: String,
+    parts: Vec<Value>,
+    live: usize,
 }
 
 struct CallAcc {
     id: String,
     name: String,
     args: String,
-}
-
-struct ReadyCall {
-    id: String,
-    name: String,
-    raw_args: String,
-    args: Value,
 }
 
 fn reject_refused_completion(chunk: Value) -> Result<Value, FactoryError> {
@@ -188,13 +691,6 @@ fn reject_refused_completion(chunk: Value) -> Result<Value, FactoryError> {
     Ok(chunk)
 }
 
-enum Next {
-    Tools,
-    Finish(&'static str),
-    Detached,
-    ProviderFailure(FactoryError),
-}
-
 struct StepFailure {
     name: &'static str,
     error: FactoryError,
@@ -204,6 +700,13 @@ impl StepFailure {
     fn provider(error: FactoryError) -> Self {
         Self {
             name: "ProviderStreamError",
+            error,
+        }
+    }
+
+    fn request_budget(error: FactoryError) -> Self {
+        Self {
+            name: "RequestBudgetError",
             error,
         }
     }
@@ -237,26 +740,38 @@ impl StepFailure {
     }
 }
 
-struct Turn<'a, 'sink> {
-    config: &'a TurnConfig,
-    deps: TurnDeps<'a>,
-    emit: &'sink mut dyn FnMut(Value),
-    rows: Vec<Value>,
-    open: Option<Open>,
-    live: Option<String>,
-    permitted_tools: Option<&'a BTreeSet<String>>,
-}
-
 enum ControllerEnd {
     Finish(&'static str),
+    BudgetExhausted,
     Detached,
 }
 
-struct ControllerRounds<'turn, 'a, 'sink> {
-    turn: &'turn mut Turn<'a, 'sink>,
+struct AsyncControllerRounds<'turn, 'a, 'sink> {
+    turn: &'turn mut AsyncTurn<'a, 'sink>,
     chat: Vec<Value>,
-    remaining: usize,
+    remaining: RequestBudget,
     request: Value,
+}
+
+impl AsyncControllerRounds<'_, '_, '_> {
+    async fn transition(&mut self) -> Result<RoundControl<ControllerEnd>, ControllerRoundError> {
+        self.turn.round(&mut self.chat, &mut self.remaining, &mut self.request).await
+    }
+}
+
+impl round_driver::RoundDriver for AsyncControllerRounds<'_, '_, '_> {
+    type Output = ControllerEnd;
+    type Error = ControllerRoundError;
+
+    fn before_round(&mut self, _index: usize) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        std::future::ready(if self.turn.cancelled() {
+            Err(ControllerRoundError::Persist(StepFailure::cancelled(FactoryError::new("controller turn cancelled"))))
+        } else { Ok(()) })
+    }
+
+    fn round(&mut self, _index: usize) -> impl Future<Output = Result<RoundControl<Self::Output>, Self::Error>> + Send {
+        self.transition()
+    }
 }
 
 enum ControllerRoundError {
@@ -267,738 +782,6 @@ enum ControllerRoundError {
 impl From<FactoryError> for ControllerRoundError {
     fn from(error: FactoryError) -> Self {
         Self::Direct(error)
-    }
-}
-
-struct Open {
-    mid: String,
-    parts: Vec<Value>,
-    live: usize,
-}
-
-fn controller_round(
-    state: &mut ControllerRounds<'_, '_, '_>,
-    _: usize,
-) -> Result<RoundControl<ControllerEnd>, ControllerRoundError> {
-    state.request["messages"] = Value::Array(std::mem::take(&mut state.chat));
-    let serialized_bytes = crate::turn::thread_history::serialized_size(&state.request)
-        .map_err(ControllerRoundError::Direct)?;
-    let Some(remaining) = remaining_request_budget(state.remaining, serialized_bytes) else {
-        return Ok(RoundControl::Break(ControllerEnd::Finish(
-            "budget_exhausted",
-        )));
-    };
-    state.remaining = remaining;
-    let reply = state
-        .turn
-        .deps
-        .provider
-        .stream(&state.request, &state.turn.deps.cancel);
-    if let Ok(ChatReply::Stream(_)) = &reply {
-        let Value::Array(messages) = state.request["messages"].take() else {
-            return Err(ControllerRoundError::Direct(FactoryError::new(
-                "missing controller messages",
-            )));
-        };
-        state.chat = messages;
-    }
-    match reply {
-        Err(error) => Err(ControllerRoundError::Persist(StepFailure::provider(error))),
-        Ok(ChatReply::Status {
-            status,
-            url,
-            headers,
-            body,
-        }) => {
-            state
-                .turn
-                .provider_error(status, &url, &state.request, &headers, &body);
-            Ok(RoundControl::Break(ControllerEnd::Finish("error")))
-        }
-        Ok(ChatReply::Stream(chunks)) => match state.turn.step(chunks, &mut state.chat) {
-            Err(failure) => Err(ControllerRoundError::Persist(failure)),
-            Ok(Next::ProviderFailure(error)) => {
-                Err(ControllerRoundError::Persist(StepFailure::provider(error)))
-            }
-            Ok(Next::Tools) => Ok(RoundControl::Continue),
-            Ok(Next::Finish(reason)) => Ok(RoundControl::Break(ControllerEnd::Finish(reason))),
-            Ok(Next::Detached) => Ok(RoundControl::Break(ControllerEnd::Detached)),
-        },
-    }
-}
-
-impl round_driver::RoundDriver for ControllerRounds<'_, '_, '_> {
-    type Output = ControllerEnd;
-    type Error = ControllerRoundError;
-
-    fn round(
-        &mut self,
-        index: usize,
-    ) -> impl Future<Output = Result<RoundControl<Self::Output>, Self::Error>> {
-        std::future::ready(controller_round(self, index))
-    }
-}
-
-impl Turn<'_, '_> {
-    fn start_user(&mut self, text: &str, authenticated: Option<AuthenticatedTurn<'_>>) {
-        let user_id = self.deps.ids.next_id();
-        let now = self.now();
-        let signal = UserSignal::new(&user_id, text, &now, authenticated);
-        (self.emit)(json!({"type": "agent_start"}));
-        (self.emit)(json!({"type": "message_start", "message": signal.start()}));
-        (self.emit)(json!({"type": "message_end", "id": user_id}));
-        self.rows
-            .push(signal.row(&self.config.thread_id, &self.config.resource_id));
-    }
-
-    fn run(
-        mut self,
-        text: &str,
-        authenticated: Option<AuthenticatedTurn<'_>>,
-    ) -> Result<Vec<Value>, FactoryError> {
-        self.start_user(text, authenticated);
-        let mut chat = vec![json!({"role": "system", "content": self.config.instructions})];
-        chat.extend(self.deps.history.prompt_messages()?);
-        chat.push(json!({"role": "user", "content": text}));
-        let max_steps = self.config.max_steps;
-        let mut rounds = ControllerRounds {
-            request: build_chat_request(&self.config.model, &[], &self.config.tools),
-            turn: &mut self,
-            chat,
-            remaining: CONTROLLER_REQUEST_TOKEN_BUDGET,
-        };
-        let authenticated = authenticated.is_some();
-        let result = futures_executor::block_on(round_driver::drive(&mut rounds, max_steps));
-        let reason = match result {
-            Err(ControllerRoundError::Persist(failure)) => {
-                return rounds.turn.persist_turn_failure(failure, authenticated);
-            }
-            Err(ControllerRoundError::Direct(error)) => return Err(error),
-            Ok(exit) => match exit {
-                Some(ControllerEnd::Finish(reason)) => reason,
-                Some(ControllerEnd::Detached) => {
-                    rounds.turn.persist_rows(authenticated)?;
-                    return Ok(std::mem::take(&mut rounds.turn.rows));
-                }
-                None => "budget_exhausted",
-            },
-        };
-        rounds.turn.close_open();
-        rounds.turn.persist_rows(authenticated)?;
-        (rounds.turn.emit)(json!({"type": "agent_end", "reason": reason}));
-        Ok(std::mem::take(&mut rounds.turn.rows))
-    }
-
-    fn now(&self) -> String {
-        self.deps.clock.now()
-    }
-
-    fn assistant_meta(&self) -> Value {
-        assistant_metadata(&self.config.model, &self.config.provider)
-    }
-
-    fn step(
-        &mut self,
-        chunks: Box<dyn Iterator<Item = Result<Value, FactoryError>>>,
-        chat: &mut Vec<Value>,
-    ) -> Result<Next, StepFailure> {
-        let mut message: Option<String> = None;
-        let mut text = String::new();
-        let mut calls: BTreeMap<u64, CallAcc> = BTreeMap::new();
-        let mut first = true;
-        for chunk in chunks {
-            let chunk = match chunk.and_then(reject_refused_completion) {
-                Ok(chunk) => chunk,
-                Err(_) if self.cancelled() => {
-                    return self
-                        .finish_aborted(message, &text)
-                        .map_err(StepFailure::provider);
-                }
-                Err(error) => {
-                    if let Some(id) = message.filter(|_| !text.is_empty() && self.open.is_none()) {
-                        (self.emit)(json!({"type":"message_end", "id":id}));
-                        self.close_live(&id);
-                    }
-                    return Ok(Next::ProviderFailure(error));
-                }
-            };
-            if let Some(usage) = usage_report(&chunk) {
-                (self.emit)(json!({"type": "usage", "usage": usage}));
-                continue;
-            }
-            if std::mem::take(&mut first) {
-                self.begin_step();
-            }
-            let delta = parse_chunk(&chunk).map_err(StepFailure::provider)?;
-            self.apply_text(&delta, &mut message, &mut text)
-                .map_err(StepFailure::provider)?;
-            self.apply_tool_calls(&delta, &mut message, &mut calls)
-                .map_err(StepFailure::provider)?;
-            if self.cancelled() {
-                break;
-            }
-        }
-        if self.cancelled() {
-            return self
-                .finish_aborted(message, &text)
-                .map_err(StepFailure::cancelled);
-        }
-        if !calls.is_empty() {
-            let mid = self.message_for(&mut message);
-            return self.finish_tools(&mid, &text, calls, chat);
-        }
-        if let Some(mid) = message {
-            let now = self.now();
-            (self.emit)(json!({"type": "message_end", "id": mid}));
-            self.close_live(&mid);
-            let mut parts = self.take_open_parts();
-            parts.push(text_part(&text, &now));
-            let row = stored_assistant(
-                &mid,
-                &self.config.thread_id,
-                &self.config.resource_id,
-                &now,
-                parts,
-                Some(&text),
-                Some(self.assistant_meta()),
-            );
-            self.rows.push(row);
-        }
-        Ok(Next::Finish("complete"))
-    }
-
-    fn apply_text(
-        &mut self,
-        delta: &ChunkDelta,
-        message: &mut Option<String>,
-        text: &mut String,
-    ) -> Result<(), FactoryError> {
-        let Some(piece) = delta.text.as_deref().filter(|piece| !piece.is_empty()) else {
-            return Ok(());
-        };
-        if text.is_empty() && self.open.is_none() {
-            let id = message.take().unwrap_or_else(|| self.deps.ids.next_id());
-            self.start_message(&id);
-            *message = Some(id);
-        } else if message.is_none() {
-            *message = self.open.as_ref().map(|open| open.mid.clone());
-        }
-        if let Some(open) = self.open.as_ref().filter(|_| text.is_empty()) {
-            let event = json!({
-                "type": "message_update",
-                "id": open.mid,
-                "event": {"type": "part", "index": open.live, "part": {"type": "text", "text": ""}},
-            });
-            (self.emit)(event);
-        }
-        text.push_str(piece);
-        let id = message.as_deref().unwrap_or_default();
-        (self.emit)(json!({
-            "type": "message_update",
-            "id": id,
-            "event": {"type": "text-delta", "delta": piece},
-        }));
-        Ok(())
-    }
-
-    fn apply_tool_calls(
-        &mut self,
-        delta: &ChunkDelta,
-        message: &mut Option<String>,
-        calls: &mut BTreeMap<u64, CallAcc>,
-    ) -> Result<(), FactoryError> {
-        for call in &delta.tool_calls {
-            let mid = self.message_for(message);
-            let acc = match calls.entry(call.index) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => {
-                    let (Some(id), Some(name)) = (call.id.clone(), call.name.clone()) else {
-                        return Err(FactoryError::new("tool call delta has no id or name"));
-                    };
-                    (self.emit)(json!({
-                        "type": "tool_input_start",
-                        "threadId": self.config.thread_id,
-                        "toolCallId": id,
-                        "toolName": name,
-                        "messageId": mid,
-                    }));
-                    entry.insert(CallAcc {
-                        id,
-                        name,
-                        args: String::new(),
-                    })
-                }
-            };
-            if let Some(fragment) = call.arguments.as_deref().filter(|f| !f.is_empty()) {
-                acc.args.push_str(fragment);
-                (self.emit)(json!({
-                    "type": "tool_input_delta",
-                    "threadId": self.config.thread_id,
-                    "toolCallId": acc.id,
-                    "argsTextDelta": fragment,
-                    "toolName": acc.name,
-                    "messageId": mid,
-                }));
-            }
-        }
-        Ok(())
-    }
-
-    fn cancelled(&self) -> bool {
-        self.deps.cancel.load(Ordering::Relaxed)
-    }
-
-    fn close_live(&mut self, id: &str) {
-        if self.live.as_deref() == Some(id) {
-            self.live = None;
-        }
-    }
-
-    fn finish_aborted(
-        &mut self,
-        message: Option<String>,
-        text: &str,
-    ) -> Result<Next, FactoryError> {
-        if text.is_empty() {
-            return Ok(Next::Finish("aborted"));
-        }
-        if let Some(mid) = message {
-            let now = self.now();
-            (self.emit)(json!({"type": "message_end", "id": mid}));
-            self.close_live(&mid);
-            let partial = self.deps.ids.next_id();
-            let mut parts = self.take_open_parts();
-            parts.push(text_part(text, &now));
-            self.rows.push(stored_assistant(
-                &partial,
-                &self.config.thread_id,
-                &self.config.resource_id,
-                &now,
-                parts,
-                Some(text),
-                None,
-            ));
-        }
-        Ok(Next::Finish("aborted"))
-    }
-
-    fn finish_tools(
-        &mut self,
-        mid: &str,
-        text: &str,
-        calls: BTreeMap<u64, CallAcc>,
-        chat: &mut Vec<Value>,
-    ) -> Result<Next, StepFailure> {
-        let now = self.now();
-        let thread = self.config.thread_id.clone();
-        let ready = self
-            .ready_calls(&thread, mid, calls)
-            .map_err(StepFailure::arguments)?;
-        let (mut stored_parts, live) = match self.open.take() {
-            Some(open) => (open.parts, open.live),
-            None => (Vec::with_capacity(ready.len() + 2), 0),
-        };
-        let base = live + usize::from(!text.is_empty());
-        if base == 0 {
-            self.start_call_message(mid, &thread, &now, &ready);
-        } else {
-            self.announce_calls(mid, base, &ready);
-        }
-        if !text.is_empty() {
-            stored_parts.push(text_part(text, &now));
-        }
-        let mut wire_calls = Vec::with_capacity(ready.len());
-        let mut tool_rows = Vec::with_capacity(ready.len());
-        for (index, call) in ready.iter().enumerate() {
-            let Some(done) = self.run_call(&thread, mid, base + index, call, &now)? else {
-                return Ok(Next::Detached);
-            };
-            stored_parts.push(done.stored);
-            wire_calls.push(json!({
-                "id": call.id,
-                "type": "function",
-                "function": {"name": call.name, "arguments": call.raw_args},
-            }));
-            tool_rows.push(json!({
-                "role": "tool",
-                "tool_call_id": call.id,
-                "content": done.wire,
-            }));
-        }
-        let content = (!text.is_empty()).then_some(text);
-        chat.push(json!({"role": "assistant", "content": content, "tool_calls": wire_calls}));
-        chat.extend(tool_rows);
-        self.store_step(mid, &now, stored_parts, content, base + ready.len());
-        Ok(Next::Tools)
-    }
-
-    fn persist_turn_failure(
-        &mut self,
-        failure: StepFailure,
-        authenticated: bool,
-    ) -> Result<Vec<Value>, FactoryError> {
-        if !self.cancelled() {
-            self.close_open();
-            if let Some(live) = self.live.take() {
-                (self.emit)(json!({"type": "message_end", "id": live}));
-            }
-            let id = self.deps.ids.next_id();
-            let now = self.now();
-            self.rows.push(stored_assistant(
-                &id,
-                &self.config.thread_id,
-                &self.config.resource_id,
-                &now,
-                vec![error_part(json!({"name": failure.name}), &now)],
-                None,
-                Some(self.assistant_meta()),
-            ));
-            self.persist_rows(authenticated)?;
-        }
-        Err(failure.error)
-    }
-
-    fn persist_rows(&mut self, authenticated: bool) -> Result<(), FactoryError> {
-        if authenticated {
-            for row in &mut self.rows {
-                finalize_stored_row(row)?;
-            }
-        }
-        self.deps.sink.save(&self.rows)
-    }
-
-    fn store_step(
-        &mut self,
-        mid: &str,
-        now: &str,
-        mut parts: Vec<Value>,
-        content: Option<&str>,
-        live: usize,
-    ) {
-        if self.config.yolo {
-            self.open = Some(Open {
-                mid: mid.to_owned(),
-                parts,
-                live,
-            });
-            return;
-        }
-        (self.emit)(json!({"type": "message_end", "id": mid}));
-        self.close_live(mid);
-        parts.push(step_start_part(now));
-        let metadata = json!({
-            "modelId": self.config.model,
-            "provider": self.config.provider,
-            "mastra": {"responseBoundary": true},
-        });
-        self.rows.push(stored_assistant(
-            mid,
-            &self.config.thread_id,
-            &self.config.resource_id,
-            now,
-            parts,
-            content,
-            Some(metadata),
-        ));
-    }
-
-    fn start_message(&mut self, id: &str) {
-        let now = self.now();
-        let start = assistant_start(
-            id,
-            &self.config.thread_id,
-            &now,
-            vec![empty_text_part()],
-            self.assistant_meta(),
-        );
-        (self.emit)(json!({"type": "message_start", "message": start}));
-        self.live = Some(id.to_owned());
-    }
-
-    fn message_for(&mut self, slot: &mut Option<String>) -> String {
-        if let Some(mid) = slot {
-            return mid.clone();
-        }
-        let mid = match self.open.as_ref().map(|open| open.mid.clone()) {
-            Some(mid) => mid,
-            None => self.deps.ids.next_id(),
-        };
-        *slot = Some(mid.clone());
-        mid
-    }
-
-    fn begin_step(&mut self) {
-        if self.open.is_none() {
-            return;
-        }
-        let part = json!({
-            "type": "step-start",
-            "createdAt": self.now(),
-            "model": format!("{}/{}", self.config.provider, self.config.model),
-        });
-        if let Some(open) = self.open.as_mut() {
-            open.parts.push(part);
-        }
-    }
-
-    fn close_open(&mut self) {
-        let Some(open) = self.open.take() else {
-            return;
-        };
-        let now = self.now();
-        (self.emit)(json!({"type": "message_end", "id": open.mid}));
-        self.close_live(&open.mid);
-        self.rows.push(stored_assistant(
-            &open.mid,
-            &self.config.thread_id,
-            &self.config.resource_id,
-            &now,
-            open.parts,
-            None,
-            Some(self.assistant_meta()),
-        ));
-    }
-
-    fn take_open_parts(&mut self) -> Vec<Value> {
-        self.open.take().map(|open| open.parts).unwrap_or_default()
-    }
-
-    fn start_call_message(&mut self, mid: &str, thread: &str, now: &str, ready: &[ReadyCall]) {
-        let parts: Vec<Value> = ready
-            .iter()
-            .map(|call| call_part(&call.id, &call.name, &call.args))
-            .collect();
-        let start = assistant_start(mid, thread, now, parts, self.assistant_meta());
-        (self.emit)(json!({"type": "message_start", "message": start}));
-        self.live = Some(mid.to_owned());
-    }
-
-    fn announce_calls(&mut self, mid: &str, base: usize, ready: &[ReadyCall]) {
-        for (index, call) in ready.iter().enumerate() {
-            (self.emit)(json!({
-                "type": "message_update",
-                "id": mid,
-                "event": {
-                    "type": "part",
-                    "index": base + index,
-                    "part": call_part(&call.id, &call.name, &call.args),
-                },
-            }));
-        }
-    }
-
-    fn ready_calls(
-        &mut self,
-        thread: &str,
-        mid: &str,
-        calls: BTreeMap<u64, CallAcc>,
-    ) -> Result<Vec<ReadyCall>, FactoryError> {
-        let mut ready = Vec::with_capacity(calls.len());
-        for acc in calls.into_values() {
-            (self.emit)(json!({
-                "type": "tool_input_end",
-                "threadId": thread,
-                "toolCallId": acc.id,
-                "messageId": mid,
-            }));
-            let args: Value = serde_json::from_str(&acc.args)
-                .map_err(|e| FactoryError::new(format!("tool call arguments are not JSON: {e}")))?;
-            ready.push(ReadyCall {
-                id: acc.id,
-                name: acc.name,
-                raw_args: acc.args,
-                args,
-            });
-        }
-        Ok(ready)
-    }
-
-    fn run_call(
-        &mut self,
-        thread: &str,
-        mid: &str,
-        index: usize,
-        call: &ReadyCall,
-        now: &str,
-    ) -> Result<Option<CallDone>, StepFailure> {
-        if self.cancelled() {
-            return Err(StepFailure::cancelled(FactoryError::new(
-                "controller turn cancelled",
-            )));
-        }
-        (self.emit)(json!({
-            "type": "tool_start",
-            "threadId": thread,
-            "toolCallId": call.id,
-            "toolName": call.name,
-            "args": call.args,
-        }));
-        if self
-            .permitted_tools
-            .as_ref()
-            .is_some_and(|permitted| !permitted.contains(&call.name))
-        {
-            let reason = "tool is not permitted for this role";
-            return Ok(Some(self.deny_call(thread, mid, index, call, reason, now)));
-        }
-        if self.config.yolo {
-            return self
-                .run_approved(thread, mid, index, call, now, false)
-                .map(Some);
-        }
-        (self.emit)(json!({
-            "type": "tool_approval_required",
-            "threadId": thread,
-            "toolCallId": call.id,
-            "toolName": call.name,
-            "args": call.args,
-        }));
-        match self
-            .deps
-            .approval
-            .decide(&call.id, &call.name, &call.args)
-            .map_err(StepFailure::approval)?
-        {
-            // Cancelling a parked turn can release the gate with a synthetic denial.
-            _ if self.cancelled() => Err(StepFailure::cancelled(FactoryError::new(
-                "controller turn cancelled",
-            ))),
-            ApprovalDecision::Approved => self
-                .run_approved(thread, mid, index, call, now, true)
-                .map(Some),
-            ApprovalDecision::Denied { reason } => {
-                Ok(Some(self.deny_call(thread, mid, index, call, &reason, now)))
-            }
-            ApprovalDecision::Detached => Ok(None),
-        }
-    }
-
-    fn run_approved(
-        &mut self,
-        thread: &str,
-        mid: &str,
-        index: usize,
-        call: &ReadyCall,
-        now: &str,
-        asked: bool,
-    ) -> Result<CallDone, StepFailure> {
-        let result = self
-            .deps
-            .tools
-            .run(&call.name, &call.args)
-            .map_err(StepFailure::tool)?;
-        (self.emit)(json!({
-            "type": "message_update",
-            "id": mid,
-            "event": {
-                "type": "part",
-                "index": index,
-                "part": result_part(&call.id, &call.name, &call.args, &result),
-            },
-        }));
-        (self.emit)(json!({
-            "type": "tool_end",
-            "threadId": thread,
-            "toolCallId": call.id,
-            "result": result,
-            "isError": false,
-        }));
-        Ok(CallDone {
-            stored: stored_tool_part(&call.id, &call.name, &call.args, &result, now, asked),
-            wire: result.to_string(),
-        })
-    }
-
-    fn deny_call(
-        &mut self,
-        thread: &str,
-        mid: &str,
-        index: usize,
-        call: &ReadyCall,
-        reason: &str,
-        now: &str,
-    ) -> CallDone {
-        (self.emit)(json!({
-            "type": "message_update",
-            "id": mid,
-            "event": {
-                "type": "part",
-                "index": index,
-                "part": denied_call_part(&call.id, &call.name, &call.args, reason),
-            },
-        }));
-        (self.emit)(json!({
-            "type": "tool_end",
-            "threadId": thread,
-            "toolCallId": call.id,
-            "result": reason,
-            "isError": false,
-            "denied": true,
-        }));
-        CallDone {
-            stored: denied_tool_part(&call.id, &call.name, &call.args, reason, now),
-            wire: reason.to_owned(),
-        }
-    }
-
-    fn provider_error(
-        &mut self,
-        status: u16,
-        url: &str,
-        request: &Value,
-        headers: &BTreeMap<String, String>,
-        raw: &str,
-    ) {
-        let id = self.deps.ids.next_id();
-        let now = self.now();
-        let data: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
-        let envelope = data.get("error");
-        let message = envelope
-            .and_then(|e| e.get("message"))
-            .and_then(Value::as_str)
-            .unwrap_or(raw)
-            .to_owned();
-        let mut codes: Vec<String> = Vec::new();
-        for key in ["code", "type"] {
-            if let Some(code) = envelope.and_then(|e| e.get(key)).and_then(Value::as_str)
-                && !codes.iter().any(|known| known == code)
-            {
-                codes.push(code.to_owned());
-            }
-        }
-        let retryable = is_retryable(status);
-        let response_headers: serde_json::Map<String, Value> =
-            headers.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-        let name = "AI_APICallError";
-        (self.emit)(json!({"type": "error", "error": {
-            "message": message,
-            "name": name,
-            "stack": null,
-            "url": url,
-            "requestBodyValues": request,
-            "statusCode": status,
-            "responseHeaders": response_headers,
-            "responseBody": raw,
-            "isRetryable": retryable,
-            "data": data,
-        }}));
-        let stored = json!({
-            "name": name,
-            "message": message,
-            "statusCode": status,
-            "responseBody": raw,
-            "modelId": self.config.model,
-            "codes": codes,
-        });
-        self.rows.push(stored_assistant(
-            &id,
-            &self.config.thread_id,
-            &self.config.resource_id,
-            &now,
-            vec![error_part(stored, &now)],
-            None,
-            None,
-        ));
     }
 }
 

@@ -1,12 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use scarlett_runtime::sandbox::AllowedRoots;
-use scarlett_runtime::turn::controller_turn::ToolRunner;
+use scarlett_runtime::turn::controller_turn::AsyncToolRunner;
 use scarlett_runtime::turn::sandbox_tool_runner::SandboxToolRunner;
 use serde_json::json;
 
@@ -34,8 +35,8 @@ fn fixture(worktree: &Path, marker_name: Option<&str>) -> TestResult {
     Ok(())
 }
 
-#[test]
-fn cargo_check_runs_without_executing_the_slow_test() -> TestResult {
+#[tokio::test]
+async fn cargo_check_runs_without_executing_the_slow_test() -> TestResult {
     let base = std::env::temp_dir().join(format!("factory-turn-check-{}", std::process::id()));
     let worktree = base.join("worktree");
     let temp = base.join("temp");
@@ -44,16 +45,20 @@ fn cargo_check_runs_without_executing_the_slow_test() -> TestResult {
     let nested = worktree.join("rust/slow");
     std::fs::create_dir_all(&nested)?;
     fixture(&nested, None)?;
-    let mut runner = SandboxToolRunner::new(AllowedRoots { worktree, temp })?;
+    let mut runner = SandboxToolRunner::new_with_cancel(
+        AllowedRoots { worktree, temp },
+        Arc::new(AtomicBool::new(false)),
+    )?;
     assert!(
         runner
             .run("run_cargo_check", &json!({"package":"slow","filter":"x"}))
+            .await
             .is_err()
     );
     let outcome = runner.run(
         "run_cargo_check",
         &json!({"package":"slow","directory":"rust/slow"}),
-    )?;
+    ).await?;
     assert_eq!(outcome["status"], "succeeded", "{outcome}");
     assert_eq!(outcome["exit_code"], 0);
     assert!(
@@ -79,31 +84,28 @@ fn cancel_stops_a_running_tool_call() -> TestResult {
         worktree: worktree.clone(),
         temp: temp.clone(),
     };
-    let runner = Arc::new(Mutex::new(SandboxToolRunner::new(roots)?));
-    let cancel = match runner.lock() {
-        Ok(guard) => guard.cancel_handle(),
-        Err(_) => return Err("runner lock poisoned".into()),
-    };
-    let worker = {
-        let runner = Arc::clone(&runner);
-        std::thread::spawn(move || match runner.lock() {
-            Ok(mut guard) => guard.run("run_cargo_test", &json!({"package": "slow"})),
-            Err(_) => Err(scarlett_runtime::turn::FactoryError::new(
-                "runner lock poisoned".to_owned(),
-            )),
-        })
-    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut runner = SandboxToolRunner::new_with_cancel(roots, Arc::clone(&cancel))?;
+    let worker = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| scarlett_runtime::turn::FactoryError::new(error.to_string()))?;
+        runtime.block_on(runner.run("run_cargo_test", &json!({"package": "slow"})))
+    });
     let running = match wait_for_running_test(&temp, &worker, &marker_name) {
         Ok(running) => running,
         Err(error) => {
-            let _ = cancel.cancel();
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             let _ = worker.join();
             return Err(error);
         }
     };
     let cancel_started = Instant::now();
-    cancel.cancel()?;
-    let outcome = worker.join().map_err(|_| "worker panicked")??;
+    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    let outcome = worker
+        .join()
+        .map_err(|_| std::io::Error::other("worker panicked"))??;
     let cancellation_elapsed = cancel_started.elapsed();
     assert_eq!(outcome["status"], "cancelled", "{outcome}");
     let pgid = u32::try_from(

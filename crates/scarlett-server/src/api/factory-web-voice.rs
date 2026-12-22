@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -22,7 +23,7 @@ pub(super) mod agent;
 mod provider;
 
 const MAX_TRANSCRIBE_AUDIO_BYTES: usize = 8_388_608;
-const VOICE_REQUESTS_PER_MINUTE: usize = 20;
+pub(super) const VOICE_REQUESTS_PER_MINUTE: usize = 20;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const LOCAL: &str = "local";
 const NO_KEY_PREFIX: &str = "Voice input needs a ";
@@ -213,15 +214,16 @@ pub(super) fn routes() -> Router<super::Original> {
         )
 }
 
-struct Scope {
-    name: &'static str,
-    user_keys: bool,
-    org_id: String,
-    user_id: String,
+#[derive(Clone)]
+pub(super) struct Scope {
+    pub(super) name: &'static str,
+    pub(super) user_keys: bool,
+    pub(super) org_id: String,
+    pub(super) user_id: String,
 }
 
 impl Scope {
-    fn user() -> Self {
+    pub(super) fn user() -> Self {
         Self {
             name: "user",
             user_keys: true,
@@ -340,11 +342,32 @@ async fn resolve_scope(
     }
 }
 
-async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
+pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
+    static SCHEMA_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _schema_guard = SCHEMA_LOCK.lock().await;
     sqlx::query("CREATE TABLE IF NOT EXISTS voice_settings (id uuid PRIMARY KEY, org_id text NOT NULL, user_id text NOT NULL, provider text NOT NULL, model text NOT NULL, updated_at timestamptz NOT NULL)")
         .execute(pool)
         .await?;
     sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS voice_settings_org_user_key ON voice_settings (org_id, user_id)")
+        .execute(pool)
+        .await?;
+    sqlx::query("CREATE TABLE IF NOT EXISTS voice_live_mint_quota (org_id text NOT NULL, user_id text NOT NULL, reservation_id uuid PRIMARY KEY DEFAULT gen_random_uuid(), reserved_at timestamptz NOT NULL DEFAULT NOW(), committed_at timestamptz)")
+        .execute(pool)
+        .await?;
+    sqlx::query("CREATE TABLE IF NOT EXISTS voice_live_mint_quota_slots (org_id text NOT NULL, user_id text NOT NULL, slot smallint NOT NULL, committed_at timestamptz, reservation_id uuid, reserved_until timestamptz, PRIMARY KEY (org_id, user_id, slot))")
+        .execute(pool)
+        .await?;
+    sqlx::query(
+        "ALTER TABLE voice_live_mint_quota_slots
+            ADD COLUMN IF NOT EXISTS reservation_id uuid,
+            ADD COLUMN IF NOT EXISTS reserved_until timestamptz",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS voice_live_mint_quota_scope_time ON voice_live_mint_quota (org_id, user_id, committed_at, reserved_at)")
+        .execute(pool)
+        .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS voice_live_mint_quota_reserved_time ON voice_live_mint_quota (reserved_at) WHERE committed_at IS NULL")
         .execute(pool)
         .await?;
     Ok(())
@@ -361,9 +384,23 @@ async fn saved_model(
     .bind(scope.org_id.as_str())
     .bind(scope.user_id.as_str())
     .fetch_optional(pool)
-    .await
-    .map_err(|_| unavailable(headers))?;
-    Ok(saved.and_then(|saved| find_model(&saved.provider, &saved.model)))
+    .await;
+    let saved = match saved {
+        Ok(saved) => saved,
+        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("42P01") => None,
+        Err(_) => return Err(unavailable(headers)),
+    };
+    saved
+        .map(|saved| {
+            find_model(&saved.provider, &saved.model).ok_or_else(|| {
+                native_json(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    json!({"error":"unsupported_voice_provider","message":"The saved voice provider or model is no longer supported. Choose a supported transcription model in Voice settings."}),
+                    headers,
+                )
+            })
+        })
+        .transpose()
 }
 
 fn choice(entry: &SttModel) -> Value {
@@ -478,9 +515,6 @@ pub(super) async fn settings(storage: &ProjectReads, method: Method, request: Re
         Err(response) => return response,
     };
     let pool = &storage.pool;
-    if ensure_schema(pool).await.is_err() {
-        return unavailable(&headers);
-    }
     let stored = match (body.is_some(), update) {
         (true, Some(entry)) => {
             let written = sqlx::query("INSERT INTO voice_settings (id, org_id, user_id, provider, model, updated_at) VALUES (gen_random_uuid(), $1, $2, $3, $4, NOW()) ON CONFLICT (org_id, user_id) DO UPDATE SET provider = EXCLUDED.provider, model = EXCLUDED.model, updated_at = NOW()")
@@ -491,7 +525,7 @@ pub(super) async fn settings(storage: &ProjectReads, method: Method, request: Re
                 .execute(pool)
                 .await;
             if written.is_err() {
-                return internal_error(&headers);
+                return unavailable(&headers);
             }
             Some(entry)
         }
@@ -503,7 +537,7 @@ pub(super) async fn settings(storage: &ProjectReads, method: Method, request: Re
                 .await
                 .is_err()
             {
-                return internal_error(&headers);
+                return unavailable(&headers);
             }
             None
         }
@@ -523,6 +557,7 @@ struct Selection {
     entry: &'static SttModel,
     api_key: String,
     rate_key: String,
+    scope: Scope,
 }
 
 async fn selection(
@@ -531,9 +566,6 @@ async fn selection(
     factory_id: Option<&str>,
 ) -> Result<Selection, Response> {
     let scope = resolve_scope(storage, headers, factory_id).await?;
-    if ensure_schema(&storage.pool).await.is_err() {
-        return Err(unavailable(headers));
-    }
     let saved = saved_model(&storage.pool, &scope, headers).await?;
     let keys = api_keys(&storage.pool, &storage.sandbox_env_key, &scope, headers).await?;
     let missing = |provider: Option<&str>| {
@@ -551,6 +583,7 @@ async fn selection(
                 entry,
                 api_key: api_key.to_owned(),
                 rate_key: rate_key(&scope),
+                scope: scope.clone(),
             })
             .ok_or_else(|| missing(Some(entry.provider))),
         None => PROVIDERS
@@ -561,6 +594,7 @@ async fn selection(
                     entry: default_model(provider)?,
                     api_key: api_key.to_owned(),
                     rate_key: rate_key(&scope),
+                    scope: scope.clone(),
                 })
             })
             .ok_or_else(|| missing(None)),
@@ -575,39 +609,293 @@ fn selection_error(headers: &axum::http::HeaderMap, message: String) -> Response
     user_error(headers, &message)
 }
 
-type Hits = HashMap<String, Vec<Instant>>;
-
-fn rate_limit(key: &str, take: bool) -> Option<u64> {
-    static HITS: LazyLock<Mutex<Hits>> = LazyLock::new(|| Mutex::new(Hits::new()));
-    let mut hits = HITS.lock().unwrap_or_else(PoisonError::into_inner);
-    let now = Instant::now();
-    let mut recent = hits
-        .get(key)
-        .map(|times| {
-            times
-                .iter()
-                .copied()
-                .filter(|time| now.duration_since(*time) < RATE_WINDOW)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    if recent.len() < VOICE_REQUESTS_PER_MINUTE {
-        if take {
-            recent.push(now);
-            hits.insert(key.to_owned(), recent);
-        } else if recent.is_empty() {
-            hits.remove(key);
-        } else {
-            hits.insert(key.to_owned(), recent);
-        }
-        return None;
-    }
-    let remaining = RATE_WINDOW.saturating_sub(now.duration_since(recent[0]));
-    Some((remaining.as_millis() as u64).div_ceil(1000).max(1))
+struct RateHit {
+    at: Instant,
+    reservation: Option<u64>,
 }
 
-fn rate_limited(key: &str, take: bool) -> Option<Response> {
-    let retry_after = rate_limit(key, take)?;
+type Hits = HashMap<String, Vec<RateHit>>;
+
+struct RateReservation {
+    key: String,
+    id: u64,
+    committed: bool,
+}
+
+pub(super) struct PersistentRateReservation {
+    pool: PgPool,
+    pending: Option<PendingVoiceSlot>,
+}
+
+struct PendingVoiceSlot {
+    org_id: String,
+    user_id: String,
+    slot: i16,
+    id: String,
+}
+
+const VOICE_RESERVATION_LEASE: Duration = Duration::from_secs(60);
+
+#[derive(Debug)]
+pub(super) enum PersistentReserveError {
+    Limited(u64),
+    Storage,
+}
+
+impl PendingVoiceSlot {
+    async fn finish(&self, pool: &PgPool, commit: bool) -> Result<(), sqlx::Error> {
+        let updated = sqlx::query(
+            "UPDATE voice_live_mint_quota_slots
+             SET committed_at = CASE WHEN $5 THEN clock_timestamp() ELSE committed_at END,
+                 reservation_id = NULL, reserved_until = NULL
+             WHERE org_id = $1 AND user_id = $2 AND slot = $3 AND reservation_id = $4::text::uuid
+               AND (NOT $5 OR reserved_until > clock_timestamp())",
+        )
+        .bind(&self.org_id)
+        .bind(&self.user_id)
+        .bind(self.slot)
+        .bind(&self.id)
+        .bind(commit)
+        .execute(pool)
+        .await?;
+        if commit && updated.rows_affected() != 1 {
+            return Err(sqlx::Error::RowNotFound);
+        }
+        Ok(())
+    }
+}
+
+impl PersistentRateReservation {
+    async fn finish(&mut self, commit: bool) -> Result<(), sqlx::Error> {
+        let pending = self.pending.as_ref().ok_or(sqlx::Error::RowNotFound)?;
+        pending.finish(&self.pool, commit).await?;
+        self.pending = None;
+        Ok(())
+    }
+
+    pub(super) async fn commit(&mut self) -> Result<(), sqlx::Error> {
+        self.finish(true).await
+    }
+
+    pub(super) async fn release(&mut self) -> Result<(), sqlx::Error> {
+        self.finish(false).await
+    }
+}
+
+impl Drop for PersistentRateReservation {
+    fn drop(&mut self) {
+        if let Some(pending) = self.pending.take() {
+            let pool = self.pool.clone();
+            tokio::spawn(async move {
+                if let Err(error) = pending.finish(&pool, false).await {
+                    tracing::warn!(%error, "voice quota reservation cleanup failed");
+                }
+            });
+        }
+    }
+}
+
+pub(super) async fn reserve_persistent_rate_limit(
+    pool: &PgPool,
+    scope: &Scope,
+) -> Result<PersistentRateReservation, PersistentReserveError> {
+    let lock_key = rate_key(scope);
+    let mut transaction = pool
+        .begin()
+        .await
+        .map_err(|_| PersistentReserveError::Storage)?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(&lock_key)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|_| PersistentReserveError::Storage)?;
+    let slot_count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM voice_live_mint_quota_slots WHERE org_id = $1 AND user_id = $2")
+        .bind(&scope.org_id)
+        .bind(&scope.user_id)
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(|_| PersistentReserveError::Storage)?;
+    if slot_count == 0 {
+        sqlx::query(
+            "WITH recent AS (
+                SELECT (ROW_NUMBER() OVER (ORDER BY committed_at DESC) - 1)::smallint AS slot, committed_at
+                FROM voice_live_mint_quota
+                WHERE org_id = $1 AND user_id = $2 AND committed_at > clock_timestamp() - INTERVAL '60 seconds'
+                ORDER BY committed_at DESC LIMIT $3::integer
+             ), slots AS (SELECT generate_series(0, $3::integer - 1)::smallint AS slot)
+             INSERT INTO voice_live_mint_quota_slots (org_id, user_id, slot, committed_at)
+             SELECT $1, $2, slots.slot, recent.committed_at FROM slots LEFT JOIN recent USING (slot)",
+        )
+        .bind(&scope.org_id)
+        .bind(&scope.user_id)
+        .bind(i32::try_from(VOICE_REQUESTS_PER_MINUTE).map_err(|_| PersistentReserveError::Storage)?)
+        .execute(&mut *transaction)
+        .await
+        .map_err(|_| PersistentReserveError::Storage)?;
+    }
+    let reservation = claim_voice_slot(&mut transaction, pool, scope).await?;
+    transaction
+        .commit()
+        .await
+        .map_err(|_| PersistentReserveError::Storage)?;
+    Ok(reservation)
+}
+
+async fn claim_voice_slot(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    pool: &PgPool,
+    scope: &Scope,
+) -> Result<PersistentRateReservation, PersistentReserveError> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let slot = sqlx::query_scalar::<_, i16>(
+        "WITH available AS (
+            SELECT slot FROM voice_live_mint_quota_slots
+            WHERE org_id = $1 AND user_id = $2
+              AND (committed_at IS NULL OR committed_at <= clock_timestamp() - INTERVAL '60 seconds')
+              AND (reserved_until IS NULL OR reserved_until <= clock_timestamp())
+            ORDER BY slot LIMIT 1 FOR UPDATE
+         )
+         UPDATE voice_live_mint_quota_slots AS quota
+         SET reservation_id = $3::text::uuid, reserved_until = clock_timestamp() + make_interval(secs => $4)
+         FROM available
+         WHERE quota.org_id = $1 AND quota.user_id = $2 AND quota.slot = available.slot
+         RETURNING quota.slot",
+    )
+    .bind(&scope.org_id)
+    .bind(&scope.user_id)
+    .bind(&id)
+    .bind(VOICE_RESERVATION_LEASE.as_secs_f64())
+    .fetch_optional(&mut **transaction)
+    .await
+    .map_err(|_| PersistentReserveError::Storage)?;
+    let Some(slot) = slot else {
+        let retry_after = voice_slot_retry_after(transaction, scope).await?;
+        return Err(PersistentReserveError::Limited(retry_after));
+    };
+    Ok(PersistentRateReservation {
+        pool: pool.clone(),
+        pending: Some(PendingVoiceSlot {
+            org_id: scope.org_id.clone(),
+            user_id: scope.user_id.clone(),
+            slot,
+            id,
+        }),
+    })
+}
+
+async fn voice_slot_retry_after(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    scope: &Scope,
+) -> Result<u64, PersistentReserveError> {
+    let seconds = sqlx::query_scalar::<_, i64>(
+        "SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM
+             MIN(GREATEST(committed_at + INTERVAL '60 seconds', reserved_until)) - clock_timestamp()
+         )))::bigint
+         FROM voice_live_mint_quota_slots WHERE org_id = $1 AND user_id = $2",
+    )
+    .bind(&scope.org_id)
+    .bind(&scope.user_id)
+    .fetch_one(&mut **transaction)
+    .await
+    .map_err(|_| PersistentReserveError::Storage)?;
+    u64::try_from(seconds).map_err(|_| PersistentReserveError::Storage)
+}
+
+impl RateReservation {
+    fn commit(mut self) {
+        let mut hits = rate_hits().lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entries) = hits.get_mut(&self.key) {
+            if let Some(hit) = entries.iter_mut().find(|hit| hit.reservation == Some(self.id)) {
+                hit.at = Instant::now();
+                hit.reservation = None;
+            }
+        }
+        self.committed = true;
+    }
+}
+
+impl Drop for RateReservation {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        let mut hits = rate_hits().lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entries) = hits.get_mut(&self.key) {
+            entries.retain(|hit| hit.reservation != Some(self.id));
+            if entries.is_empty() {
+                hits.remove(&self.key);
+            }
+        }
+    }
+}
+
+fn rate_hits() -> &'static Mutex<Hits> {
+    static HITS: LazyLock<Mutex<Hits>> = LazyLock::new(|| Mutex::new(Hits::new()));
+    &HITS
+}
+
+fn rate_reservation_id() -> u64 {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+fn prune_rate_hits(hits: &mut Hits, key: &str, now: Instant) -> Option<u64> {
+    let (empty, retry_after) = match hits.get_mut(key) {
+        Some(entries) => {
+            entries.retain(|hit| {
+                hit.reservation.is_some() || now.duration_since(hit.at) < RATE_WINDOW
+            });
+            let retry_after = (entries.len() >= VOICE_REQUESTS_PER_MINUTE)
+                .then(|| entries.iter().map(|hit| hit.at).min())
+                .flatten()
+                .map(|at| {
+                    (RATE_WINDOW
+                        .saturating_sub(now.duration_since(at))
+                        .as_millis() as u64)
+                        .div_ceil(1000)
+                        .max(1)
+                });
+            (entries.is_empty(), retry_after)
+        }
+        None => (false, None),
+    };
+    if empty {
+        hits.remove(key);
+    }
+    retry_after
+}
+
+fn rate_available(key: &str) -> Option<u64> {
+    let mut hits = rate_hits().lock().unwrap_or_else(PoisonError::into_inner);
+    prune_rate_hits(&mut hits, key, Instant::now())
+}
+
+fn reserve_rate_limit(key: &str) -> Result<RateReservation, u64> {
+    let mut hits = rate_hits().lock().unwrap_or_else(PoisonError::into_inner);
+    let now = Instant::now();
+    if let Some(retry_after) = prune_rate_hits(&mut hits, key, now) {
+        return Err(retry_after);
+    }
+    let id = rate_reservation_id();
+    hits.entry(key.to_owned()).or_default().push(RateHit {
+        at: now,
+        reservation: Some(id),
+    });
+    Ok(RateReservation {
+        key: key.to_owned(),
+        id,
+        committed: false,
+    })
+}
+
+fn rate_limit(key: &str, take: bool) -> Option<u64> {
+    if take {
+        return reserve_rate_limit(key).map(|reservation| reservation.commit()).err();
+    }
+    rate_available(key)
+}
+
+fn rate_limited_response(retry_after: u64) -> Response {
     let retry_after = retry_after.to_string();
     let mut response = native_json(
         StatusCode::TOO_MANY_REQUESTS,
@@ -617,7 +905,11 @@ fn rate_limited(key: &str, take: bool) -> Option<Response> {
     if let Ok(value) = HeaderValue::from_str(&retry_after) {
         response.headers_mut().insert(header::RETRY_AFTER, value);
     }
-    Some(response)
+    response
+}
+
+fn rate_limited(key: &str, take: bool) -> Option<Response> {
+    rate_limit(key, take).map(rate_limited_response)
 }
 
 async fn transcribe(
@@ -646,13 +938,6 @@ async fn transcribe(
     };
     if let Some(response) = rate_limited(&selection.rate_key, true) {
         return cors(response, &headers);
-    }
-    if !selection.entry.resolver.supports() {
-        return native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"native_route_unavailable"}),
-            &headers,
-        );
     }
     let body = match axum::body::to_bytes(request.into_body(), MAX_TRANSCRIBE_AUDIO_BYTES).await {
         Ok(bytes) => bytes,
@@ -697,11 +982,15 @@ async fn live_session(
         Ok(selection) => selection,
         Err(response) => return response,
     };
-    if let Some(response) = rate_limited(&selection.rate_key, false) {
-        return cors(response, &headers);
-    }
     let Some(realtime_model) = selection.entry.realtime_model else {
         return native_json(StatusCode::OK, json!({"mode":"batch"}), &headers);
+    };
+    let mut reservation = match reserve_persistent_rate_limit(&storage.pool, &selection.scope).await {
+        Ok(reservation) => reservation,
+        Err(PersistentReserveError::Limited(retry_after)) => {
+            return cors(rate_limited_response(retry_after), &headers);
+        }
+        Err(PersistentReserveError::Storage) => return unavailable(&headers),
     };
     let minted = provider::mint(
         &storage.provider_check_client,
@@ -709,13 +998,11 @@ async fn live_session(
         realtime_model,
     )
     .await;
-    if let provider::Mint::Live(..) = minted
-        && let Some(response) = rate_limited(&selection.rate_key, true)
-    {
-        return cors(response, &headers);
-    }
     match minted {
         provider::Mint::Live(token, expires_at) => {
+            if reservation.commit().await.is_err() {
+                return unavailable(&headers);
+            }
             let mut response = native_json(
                 StatusCode::OK,
                 json!({"mode":"live","url":provider::realtime_url(realtime_model),"token":token,"expiresAt":expires_at}),
@@ -726,12 +1013,22 @@ async fn live_session(
                 .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             response
         }
-        provider::Mint::RejectedKey(reason) => native_json(
-            StatusCode::BAD_GATEWAY,
-            json!({"error":format!("Transcription failed: {reason}.")}),
-            &headers,
-        ),
-        provider::Mint::Batch => native_json(StatusCode::OK, json!({"mode":"batch"}), &headers),
+        provider::Mint::RejectedKey(reason) => {
+            if reservation.release().await.is_err() {
+                return unavailable(&headers);
+            }
+            native_json(
+                StatusCode::BAD_GATEWAY,
+                json!({"error":format!("Transcription failed: {reason}.")}),
+                &headers,
+            )
+        }
+        provider::Mint::Batch => {
+            if reservation.release().await.is_err() {
+                return unavailable(&headers);
+            }
+            native_json(StatusCode::OK, json!({"mode":"batch"}), &headers)
+        }
     }
 }
 

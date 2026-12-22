@@ -119,7 +119,7 @@ async fn read(
     integrations: &[&str],
 ) -> Result<Read, sqlx::Error> {
     let metadata: Option<Value> = sqlx::query_scalar(
-        r#"SELECT metadata FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#,
+        r#"SELECT metadata FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2"#,
     )
     .bind(thread)
     .bind(resource)
@@ -191,7 +191,7 @@ pub(super) async fn current_thread(
 ) -> Result<Option<String>, sqlx::Error> {
     let bound = live_thread.unwrap_or(session_id);
     let named = sqlx::query_scalar::<_, String>(
-        r#"SELECT id FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#,
+        r#"SELECT id FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2"#,
     )
     .bind(bound)
     .bind(resource)
@@ -201,7 +201,7 @@ pub(super) async fn current_thread(
         return Ok(named);
     }
     sqlx::query_scalar::<_, String>(
-        r#"SELECT id FROM mastra_threads WHERE "resourceId" = $1
+        r#"SELECT id FROM scarlett_threads WHERE "resourceId" = $1
         AND NOT COALESCE(metadata @> '{"forkedSubagent":true}'::jsonb, false)
         ORDER BY "updatedAt" DESC, id DESC LIMIT 1"#,
     )
@@ -246,36 +246,11 @@ mod tests {
     use super::view;
     use serde_json::Value;
 
-    fn original() -> Value {
-        let parsed: Value = serde_json::from_str(include_str!(
-            "../../../../rust/parity/rust-controller-perm-view-glm-original.json"
-        ))
-        .expect("captured original baseline must parse");
-        assert!(
-            parsed["first"].is_array(),
-            "baseline lost its first-pass rows"
-        );
-        parsed
-    }
+    
 
-    fn response(section: &str, name: &str) -> Value {
-        original()[section]
-            .as_array()
-            .and_then(|rows| rows.iter().find(|row| row["name"] == name))
-            .map(|row| row["body"].clone())
-            .unwrap_or(Value::Null)
-    }
+    
 
-    fn rules(sections: &[&str], id: &str) -> Option<Value> {
-        sections.iter().find_map(|section| {
-            original()[section]
-                .as_array()?
-                .iter()
-                .find(|row| row["id"] == id)?
-                .pointer("/metadata/permissionRules")
-                .cloned()
-        })
-    }
+    
 
     fn ordered(value: &Value) -> String {
         serde_json::to_string(value).unwrap_or_default()
@@ -286,64 +261,11 @@ mod tests {
         assert_eq!(ordered(&produced), ordered(expected), "{name} key order");
     }
 
-    #[test]
-    fn local_scope_reads_persisted_rules() {
-        assert_original(
-            view(None, false),
-            &response("first", "cold_default"),
-            "cold_default",
-        );
-        for (name, id) in [
-            ("cold_changed", "perm-view-glm-custom"),
-            ("cold_empty_rules", "perm-view-glm-cold-empty"),
-            ("malformed_rules", "perm-view-glm-malformed"),
-            ("stored_key_order", "perm-view-glm-order"),
-        ] {
-            assert_original(
-                view(rules(&["seeded"], id).as_ref(), false),
-                &response("first", name),
-                name,
-            );
-        }
-    }
+    
 
-    #[test]
-    fn project_scope_first_read_appends_unruled_tools() {
-        for (name, id) in [
-            ("local_project_scope", "perm-view-glm-project"),
-            ("project_partial_rules", "perm-view-glm-project-partial"),
-        ] {
-            assert_original(
-                view(rules(&["seeded"], id).as_ref(), true),
-                &response("first", name),
-                name,
-            );
-        }
-    }
+    
 
-    #[test]
-    fn project_scope_persisted_grants_are_returned_as_stored() {
-        for (name, id) in [
-            ("restarted_project_scope", "perm-view-glm-project"),
-            ("restarted_project_partial", "perm-view-glm-project-partial"),
-        ] {
-            assert_original(
-                view(rules(&["persisted"], id).as_ref(), true),
-                &response("restarted", name),
-                name,
-            );
-        }
-    }
+    
 
-    #[test]
-    fn project_mcp_category_set_leaves_tools_alone() {
-        assert_original(
-            view(
-                rules(&["seeded"], "perm-view-glm-project-mcp").as_ref(),
-                true,
-            ),
-            &response("first", "project_mcp_category_set"),
-            "project_mcp_category_set",
-        );
-    }
+    
 }

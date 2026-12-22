@@ -1,13 +1,15 @@
-use super::super::{
-    SKILLS_SH_API_URL, SkillsRegistry,
-    skill_bundle::{Bundle, download, valid_name},
-};
+use super::super::skill_bundle::{Bundle, download_github, valid_name};
 use super::*;
 use rustix::io::Errno;
 use scarlett_runtime::session_runtime::{
     workspace_fs::WorkspaceWriter, workspace_registration::WorkspaceRegistration,
 };
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, LazyLock, Mutex as StdMutex, Weak},
+    time::Duration,
+};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 struct Session<'a> {
     entry: Arc<WorkspaceRegistration>,
@@ -17,6 +19,25 @@ struct Session<'a> {
 }
 
 impl Session<'_> {
+    async fn lock_skill(&self, name: &str) -> OwnedMutexGuard<()> {
+        static LOCKS: LazyLock<StdMutex<HashMap<String, Weak<AsyncMutex<()>>>>> =
+            LazyLock::new(|| StdMutex::new(HashMap::new()));
+        let key = format!("{}:{name}", self.entry.binding().key());
+        let lock = {
+            let mut locks = LOCKS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            locks.retain(|_, lock| lock.strong_count() > 0);
+            let entry = locks.entry(key).or_default();
+            entry.upgrade().unwrap_or_else(|| {
+                let lock = Arc::new(AsyncMutex::new(()));
+                *entry = Arc::downgrade(&lock);
+                lock
+            })
+        };
+        lock.lock_owned().await
+    }
+
     async fn write<T: Send + 'static>(
         &self,
         op: impl FnOnce(WorkspaceWriter<'_>) -> Result<T, FsError> + Send + 'static,
@@ -45,7 +66,7 @@ impl Session<'_> {
     }
 }
 
-pub(in crate::units::factory_mastra_api_workspaces) async fn handle(
+pub(in crate::units::factory_scarlett_api_workspaces) async fn handle(
     storage: &ProjectReads,
     auth: &RequestAuth,
     id: &str,
@@ -120,6 +141,7 @@ pub(in crate::units::factory_mastra_api_workspaces) async fn handle(
         let Some(name) = skill.map(str::to_owned) else {
             return error_parts(parts, StatusCode::BAD_REQUEST, "Missing skill name");
         };
+        let _skill_lock = session.lock_skill(&name).await;
         let result = session
             .write(move |writer| {
                 let path = format!("{SKILLS_ROOT}/{name}");
@@ -141,22 +163,50 @@ pub(in crate::units::factory_mastra_api_workspaces) async fn handle(
             Err(response) => response,
         };
     }
-    let base = parts
-        .extensions
-        .get::<SkillsRegistry>()
-        .map_or(SKILLS_SH_API_URL, |registry| registry.0.as_str());
+    let api = super::super::skills_github_api(&parts.extensions);
+    let raw = super::super::skills_github_raw(&parts.extensions);
     if updating {
+        let explicitly_requested = skill.is_some();
         let mut results = Vec::with_capacity(targets.len());
+        let mut successes = 0usize;
+        let mut upstream_failure = None;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
         for (name, meta) in targets {
             let result = match meta {
-                Ok(meta) => update(&session, base, &name, meta, deadline).await,
-                Err(_) => Err("Missing or invalid registry metadata".to_owned()),
+                Ok(meta) => update(&session, api, raw, &name, meta, deadline).await,
+                Err(_) => Err(UpdateFailure::item("Missing or invalid registry metadata")),
             };
+            if explicitly_requested
+                && let Err(failure) = &result
+                && let Some(status) = failure.upstream_status
+            {
+                return error_parts(
+                    parts,
+                    status,
+                    format!("GitHub skill update failed: {}", failure.message),
+                );
+            }
+            if let Err(failure) = &result
+                && upstream_failure.is_none()
+            {
+                upstream_failure = failure.upstream_status.map(|_| failure.message.clone());
+            }
             results.push(match result {
-                Ok(count) => json!({"skillName":name,"success":true,"filesWritten":count}),
-                Err(message) => json!({"skillName":name,"success":false,"error":message}),
+                Ok(count) => {
+                    successes += 1;
+                    json!({"skillName":name,"success":true,"filesWritten":count})
+                }
+                Err(failure) => json!({"skillName":name,"success":false,"error":failure.message}),
             });
+        }
+        if successes == 0
+            && let Some(message) = upstream_failure
+        {
+            return error_parts(
+                parts,
+                StatusCode::BAD_GATEWAY,
+                format!("GitHub skill update failed: {message}"),
+            );
         }
         return ok_parts(json!({"updated":results}), parts);
     }
@@ -165,13 +215,18 @@ pub(in crate::units::factory_mastra_api_workspaces) async fn handle(
     else {
         return error_parts(parts, StatusCode::BAD_REQUEST, "Missing skill coordinates");
     };
-    let bundle = match download(base, owner, repo, name).await {
+    let name = name.to_owned();
+    let _skill_lock = session.lock_skill(&name).await;
+    let bundle = match download_github(api, raw, owner, repo, &name).await {
         Ok(bundle) => bundle,
         Err((status, message)) => return error_parts(parts, status, message),
     };
-    let meta = json!({"skillName":bundle.id,"owner":owner,"repo":repo});
+    if bundle.id != name {
+        return error_parts(parts, StatusCode::BAD_REQUEST, "Registry returned a different skill");
+    }
+    let meta = json!({"skillName":name,"owner":owner,"repo":repo});
     match session.write(move |writer| {
-        let path=format!("{SKILLS_ROOT}/{}",bundle.id);
+        let path=format!("{SKILLS_ROOT}/{name}");
         let count=apply(writer,&path,bundle,meta,false)?;
         Ok(json!({"success":true,"skillName":path.rsplit('/').next(),"installedPath":path,"filesWritten":count}))
     }).await {
@@ -199,27 +254,57 @@ fn metadata(checkout: &Checkout, name: &str) -> Result<Value, FsError> {
     Ok(meta)
 }
 
+#[derive(Debug)]
+struct UpdateFailure {
+    message: String,
+    upstream_status: Option<StatusCode>,
+}
+
+impl UpdateFailure {
+    fn item(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            upstream_status: None,
+        }
+    }
+
+    fn upstream(status: StatusCode, message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            upstream_status: Some(status),
+        }
+    }
+}
+
 async fn update(
     session: &Session<'_>,
-    base: &str,
+    api: &str,
+    raw: &str,
     name: &str,
     meta: Value,
     deadline: tokio::time::Instant,
-) -> Result<usize, String> {
-    let owner = meta["owner"].as_str().ok_or("Missing owner")?;
-    let repo = meta["repo"].as_str().ok_or("Missing repo")?;
-    let bundle = tokio::time::timeout_at(deadline, download(base, owner, repo, name))
+) -> Result<usize, UpdateFailure> {
+    let owner = meta["owner"]
+        .as_str()
+        .ok_or_else(|| UpdateFailure::item("Missing owner"))?;
+    let repo = meta["repo"]
+        .as_str()
+        .ok_or_else(|| UpdateFailure::item("Missing repo"))?;
+    let _skill_lock = tokio::time::timeout_at(deadline, session.lock_skill(name))
         .await
-        .map_err(|_| "Registry update timed out")?
-        .map_err(|(_, message)| message)?;
+        .map_err(|_| UpdateFailure::item("Registry update timed out while waiting for the skill lock"))?;
+    let bundle = tokio::time::timeout_at(deadline, download_github(api, raw, owner, repo, name))
+        .await
+        .map_err(|_| UpdateFailure::upstream(StatusCode::BAD_GATEWAY, "Registry update timed out"))?
+        .map_err(|(status, message)| UpdateFailure::upstream(status, message))?;
     if bundle.id != name {
-        return Err("Registry returned a different skill".into());
+        return Err(UpdateFailure::item("Registry returned a different skill"));
     }
     let path = format!("{SKILLS_ROOT}/{name}");
     session
         .write(move |writer| apply(writer, &path, bundle, meta, true))
         .await
-        .map_err(|response| format!("Cannot update skill: {}", response.status()))
+        .map_err(|response| UpdateFailure::item(format!("Cannot update skill: {}", response.status())))
 }
 
 fn apply(
@@ -229,23 +314,37 @@ fn apply(
     mut meta: Value,
     updating: bool,
 ) -> Result<usize, FsError> {
-    if updating {
-        if metadata(writer.checkout(), &bundle.id)? != meta {
+    let existing_meta = if updating {
+        let existing = metadata(writer.checkout(), &bundle.id)?;
+        if existing["skillName"] != meta["skillName"]
+            || existing["owner"] != meta["owner"]
+            || existing["repo"] != meta["repo"]
+        {
             return Err(FsError::Changed);
         }
+        meta = existing.clone();
+        Some(existing)
     } else {
         match writer.checkout().stat(&WorkspacePath::parse(path)?) {
-            Err(FsError::System(Errno::NOENT)) => (),
-            Ok(_) => return Err(FsError::Changed),
+            Err(FsError::System(Errno::NOENT)) => None,
+            Ok(_) => {
+                let existing = metadata(writer.checkout(), &bundle.id)?;
+                if existing["owner"] != meta["owner"] || existing["repo"] != meta["repo"] {
+                    return Err(FsError::Changed);
+                }
+                Some(existing)
+            }
             Err(error) => return Err(error),
         }
-    }
+    };
     if bundle.files.len() > MAX_SKILL_FILES
         || !bundle.files.iter().any(|(file, _)| file == "SKILL.md")
     {
         return Err(FsError::Unsafe);
     }
-    let mut files = Vec::with_capacity(bundle.files.len() + 1);
+    let bundle_file_count = bundle.files.len();
+    let mut bundle_files = Vec::with_capacity(bundle_file_count);
+    let mut unchanged_files = 0;
     for (file, bytes) in bundle.files {
         if file == ".meta.json" || file.starts_with(".meta.json/") || !safe_relative_path(&file) {
             return Err(FsError::Unsafe);
@@ -253,26 +352,89 @@ fn apply(
         if bytes.len() > 3 * 1024 * 1024 {
             return Err(FsError::Limit);
         }
-        let target = format!("{path}/{file}");
-        let checked = WorkspacePath::parse(&target)?;
-        match writer.checkout().stat(&checked) {
-            Ok(stat) if stat.kind == EntryKind::File => (),
-            Ok(_) => return Err(FsError::Changed),
-            Err(FsError::System(Errno::NOENT)) => (),
-            Err(error) => return Err(error),
+        let checked = WorkspacePath::parse(&format!("{path}/{file}"))?;
+        let unchanged = if existing_meta.is_some() {
+            match writer.checkout().stat(&checked) {
+                Ok(stat) if stat.kind == EntryKind::File => {
+                    usize::try_from(stat.size).ok() == Some(bytes.len())
+                        && writer.checkout().read_bounded(&checked, bytes.len())? == bytes
+                }
+                Ok(_) => return Err(FsError::Changed),
+                Err(FsError::System(Errno::NOENT)) => false,
+                Err(error) => return Err(error),
+            }
+        } else {
+            false
+        };
+        if unchanged {
+            unchanged_files += 1;
         }
-        files.push((target, bytes));
+        bundle_files.push((file, bytes));
     }
+    let existing_files = if !updating && existing_meta.is_some() {
+        writer
+            .checkout()
+            .list(&WorkspacePath::parse(path)?, true)?
+            .into_iter()
+            .filter(|entry| entry.kind == EntryKind::File && entry.name != ".meta.json")
+            .map(|entry| entry.name)
+            .collect::<HashSet<_>>()
+    } else {
+        HashSet::new()
+    };
+    let files_match = unchanged_files == bundle_file_count;
+    let bundle_paths = bundle_files
+        .iter()
+        .map(|(file, _)| file.as_str())
+        .collect::<HashSet<_>>();
     meta["branch"] = json!(bundle.branch);
-    meta["installedAt"] =
-        json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    if existing_meta.is_some() {
+        let metadata_matches = existing_meta.as_ref().is_some_and(|existing| {
+            let mut existing = existing.clone();
+            if let Some(fields) = existing.as_object_mut() {
+                fields.remove("installedAt");
+            }
+            existing == meta
+        });
+        if files_match
+            && (updating
+                || (existing_files.len() == bundle_paths.len()
+                    && existing_files.iter().all(|existing| bundle_paths.contains(existing.as_str()))))
+            && metadata_matches
+        {
+            return Ok(bundle_file_count + 1);
+        }
+        if !updating {
+            return Err(FsError::Changed);
+        }
+    } else {
+        meta["installedAt"] =
+            json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    }
     let metadata = serde_json::to_vec_pretty(&meta).map_err(|_| FsError::Unsafe)?;
     if metadata.len() > 16 * 1024 {
         return Err(FsError::Limit);
     }
-    files.push((format!("{path}/.meta.json"), metadata));
-    for (file, bytes) in &files {
-        writer.write_file(file, bytes, true)?;
+    if existing_meta.is_some() {
+        let included = bundle_files
+            .iter()
+            .map(|(file, _)| file.clone())
+            .collect::<HashSet<_>>();
+        for entry in writer
+            .checkout()
+            .list(&WorkspacePath::parse(path)?, true)?
+        {
+            if entry.kind != EntryKind::File
+                || entry.name == ".meta.json"
+                || included.contains(&entry.name)
+            {
+                continue;
+            }
+            let existing = WorkspacePath::parse(&format!("{path}/{}", entry.name))?;
+            bundle_files.push((entry.name, writer.checkout().read(&existing)?));
+        }
     }
-    Ok(files.len())
+    bundle_files.push((".meta.json".to_owned(), metadata));
+    writer.replace_directory(path, &bundle_files)?;
+    Ok(bundle_file_count + 1)
 }

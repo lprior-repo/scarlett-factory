@@ -1,5 +1,5 @@
 use super::*;
-use crate::units::factory_mastra_api_agent_generate::ProviderEndpointOverride;
+use crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride;
 use axum::{
     Json,
     response::{IntoResponse, Response},
@@ -149,7 +149,7 @@ async fn code_agent_creation_requires_a_real_successful_builder_save() -> TestRe
         let (status, body) = send(&router, Method::POST, path, Some(json!({
             "data":{"request":prompt},
             "requestContext":{"controller":{"session":{"modelId":"openai/gpt-4o-mini"}},
-            "mastra__threadId":"private-parent-thread", "mastra__resourceId":"private-parent-resource"}
+            "scarlett__threadId":"private-parent-thread", "scarlett__resourceId":"private-parent-resource"}
         }))).await?;
         task.abort();
         {

@@ -33,7 +33,7 @@ impl OrgAdminCheck for LocalAdmin {
 async fn own_thread(pool: &PgPool, session_id: &str) -> Result<Option<Thread>, sqlx::Error> {
     let row = sqlx::query_as::<_, (String, Option<String>, f64)>(
         "SELECT id, \"resourceId\", (extract(epoch from COALESCE(\"updatedAtZ\", \"updatedAt\")) * 1000)::float8 \
-         FROM mastra_threads WHERE id = $1",
+         FROM scarlett_threads WHERE id = $1",
     )
     .bind(session_id)
     .fetch_optional(pool)
@@ -65,7 +65,7 @@ async fn start_memory_resource(
         },
     };
     let resource = memory_resource_of(&identity, own.as_ref(), run_bound);
-    super::super::factory_mastra_api_agent_controller::open_sandbox_thread(
+    super::super::factory_scarlett_api_agent_controller::open_sandbox_thread(
         pool,
         session_id,
         &resource,

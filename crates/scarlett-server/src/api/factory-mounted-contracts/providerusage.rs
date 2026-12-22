@@ -1,15 +1,10 @@
 use super::*;
 
 async fn configured_fixture(directory: &tempfile::TempDir) -> ProviderRegistryConfig {
-    let fixture_path = std::path::PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../rust/tools/fixtures/provider-registry.json"
-    ));
-    let mut fixture: Value = serde_json::from_slice(
-        &tokio::fs::read(fixture_path)
-            .await
-            .expect("read provider registry fixture"),
-    )
+    let mut fixture: Value = serde_json::from_str(include_str!(concat!(
+        env!("OUT_DIR"),
+        "/provider-registry-test-fixture.json"
+    )))
     .expect("parse provider registry fixture");
     fixture["processorProviders"]["sample-processor"]["enabled"] = json!(true);
     fixture["toolProviders"]["sample-tools"]["enabled"] = json!(true);
@@ -65,7 +60,7 @@ async fn mounted_tool_provider_usage_lists_only_resolved_agent_pins_in_requested
     .await
     .expect("create native public schema");
     sqlx::query(
-        "INSERT INTO mastra_tool_provider_connections \
+        "INSERT INTO scarlett_tool_provider_connections \
          (\"authorId\", \"providerId\", \"connectionId\", toolkit, scope, \"createdAt\", \"updatedAt\") \
          VALUES ('local', 'sample-tools', 'usage-connection', 'sample', 'per-author', now(), now()),
                 ('peer-user', 'sample-tools', 'usage-private', 'sample', 'per-author', now(), now())",
@@ -74,7 +69,7 @@ async fn mounted_tool_provider_usage_lists_only_resolved_agent_pins_in_requested
     .await
     .expect("seed owned provider connection");
     sqlx::query(
-        r#"INSERT INTO mastra_agents
+        r#"INSERT INTO scarlett_agents
            (id, status, "activeVersionId", "authorId", "createdAt", "updatedAt") VALUES
            ('usage-active-agent', 'published', 'usage-active-version', 'local', now(), now()),
            ('usage-other-toolkit-agent', 'published', 'usage-other-toolkit-version', 'local', now(), now()),
@@ -84,7 +79,7 @@ async fn mounted_tool_provider_usage_lists_only_resolved_agent_pins_in_requested
     .await
     .expect("seed usage agents");
     sqlx::query(
-        r#"INSERT INTO mastra_agent_versions
+        r#"INSERT INTO scarlett_agent_versions
            (id, "agentId", "versionNumber", name, instructions, model, "toolProviders", "createdAt") VALUES
            ('usage-active-version', 'usage-active-agent', 1, 'Active pin', '', '{}'::jsonb, $1::jsonb, now()),
            ('usage-active-latest', 'usage-active-agent', 2, 'Newer draft', '', '{}'::jsonb, $2::jsonb, now()),

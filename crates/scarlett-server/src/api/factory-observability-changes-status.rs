@@ -37,7 +37,7 @@ impl Feed {
                     include_str!("../../../../migrations/factory-observability-trace-changes.sql");
                 Spec {
                     kind: "trace",
-                    base: "public.mastra_ai_spans",
+                    base: "public.scarlett_ai_spans",
                     outbox: "public.scarlett_span_changes",
                     trigger: "scarlett_span_changes_root_audit",
                     routine: "public.scarlett_span_changes_audit()",
@@ -176,9 +176,9 @@ CREATE INDEX IF NOT EXISTS scarlett_span_changes_trace_cursor_idx
 CREATE INDEX IF NOT EXISTS scarlett_span_changes_span_cursor_idx
     ON public.scarlett_span_changes (trace_id, span_id, cursor_id DESC);
 {func}
-DROP TRIGGER IF EXISTS scarlett_span_changes_root_audit ON public.mastra_ai_spans;
+DROP TRIGGER IF EXISTS scarlett_span_changes_root_audit ON public.scarlett_ai_spans;
 CREATE TRIGGER scarlett_span_changes_root_audit
-    AFTER INSERT OR UPDATE OR DELETE ON public.mastra_ai_spans
+    AFTER INSERT OR UPDATE OR DELETE ON public.scarlett_ai_spans
     FOR EACH ROW EXECUTE FUNCTION public.scarlett_span_changes_audit();
 INSERT INTO public.scarlett_span_changes_schema (version) VALUES (2)
 ON CONFLICT (version) DO NOTHING;

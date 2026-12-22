@@ -3,11 +3,11 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-const INPUT: &str = "mastra_model_total_input_tokens";
-const OUTPUT: &str = "mastra_model_total_output_tokens";
-const REASONING: &str = "mastra_model_output_reasoning_tokens";
-const CACHE_READ: &str = "mastra_model_input_cache_read_tokens";
-const CACHE_WRITE: &str = "mastra_model_input_cache_write_tokens";
+const INPUT: &str = "scarlett_model_total_input_tokens";
+const OUTPUT: &str = "scarlett_model_total_output_tokens";
+const REASONING: &str = "scarlett_model_output_reasoning_tokens";
+const CACHE_READ: &str = "scarlett_model_input_cache_read_tokens";
+const CACHE_WRITE: &str = "scarlett_model_input_cache_write_tokens";
 
 fn sample(id: &str, trace: &str, name: &str, value: impl Into<Value>) -> Value {
     json!({"metricId":id,"traceId":trace,"spanId":"missing-span","name":name,"value":value.into(),
@@ -62,7 +62,7 @@ async fn token_samples_follow_the_selected_trace_and_earliest_eligible_logical_i
         ]),
     )
     .await?;
-    sqlx::query(r#"UPDATE public.mastra_ai_spans SET attributes = '{"usage":{"inputTokens":700},"costContext":{"estimatedCost":900,"costUnit":"USD"}}' WHERE "traceId" = 'c'"#)
+    sqlx::query(r#"UPDATE public.scarlett_ai_spans SET attributes = '{"usage":{"inputTokens":700},"costContext":{"estimatedCost":900,"costUnit":"USD"}}' WHERE "traceId" = 'c'"#)
         .execute(&fx.pool).await?;
     let mut foreign_org = sample("retry", "a", INPUT, 600);
     foreign_org["organizationId"] = json!("peer");

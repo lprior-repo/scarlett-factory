@@ -23,7 +23,7 @@ async fn seed_run(
     shared: bool,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO public.mastra_workflow_runs
+        r#"INSERT INTO public.scarlett_workflow_runs
            (workflow_name, run_id, "resourceId", status, header, "lastSeq", "startStateSeq",
             "stateShared", "stateSeq", "statePatchCount", "statePatchBytes", "stateBytes",
             "runToken", "createdAt", "createdAtZ", "updatedAt", "updatedAtZ")
@@ -38,7 +38,7 @@ async fn seed_run(
     .execute(pool)
     .await?;
     sqlx::query(
-        r#"INSERT INTO public.mastra_workflow_run_entries
+        r#"INSERT INTO public.scarlett_workflow_run_entries
            (workflow_name, run_id, seq, kind, payload)
            VALUES ($1, $2, 1, 'state', '{"state":true}'::jsonb)"#,
     )
@@ -53,15 +53,15 @@ async fn cleanup(pool: &PgPool, workflow: &str) -> Result<(), sqlx::Error> {
     let owned_run = format!("{workflow}-owned");
     let fenced_run = format!("{owned_run}-fenced");
     let terminal_owned_run = format!("{workflow}-terminal-owned");
-    sqlx::query("DELETE FROM public.mastra_workflow_run_owners WHERE \"runId\" = ANY($1)")
+    sqlx::query("DELETE FROM public.scarlett_workflow_run_owners WHERE \"runId\" = ANY($1)")
         .bind([owned_run, fenced_run, terminal_owned_run].as_slice())
         .execute(pool)
         .await?;
-    sqlx::query("DELETE FROM public.mastra_workflow_run_entries WHERE workflow_name = $1")
+    sqlx::query("DELETE FROM public.scarlett_workflow_run_entries WHERE workflow_name = $1")
         .bind(workflow)
         .execute(pool)
         .await?;
-    sqlx::query("DELETE FROM public.mastra_workflow_runs WHERE workflow_name = $1")
+    sqlx::query("DELETE FROM public.scarlett_workflow_runs WHERE workflow_name = $1")
         .bind(workflow)
         .execute(pool)
         .await?;
@@ -108,7 +108,7 @@ async fn v2_lifecycle_reads_scopes_cancels_and_retains_shared_lineage() -> Resul
     )
     .await?;
     sqlx::query(
-        r#"UPDATE public.mastra_workflow_run_entries
+        r#"UPDATE public.scarlett_workflow_run_entries
            SET kind = 'state-base', payload = jsonb_build_object(
                'workflowName', $1, 'runId', 'shared', 'seq', 1)
            WHERE workflow_name = $1 AND run_id = 'child' AND seq = 1"#,
@@ -185,7 +185,7 @@ async fn v2_lifecycle_reads_scopes_cancels_and_retains_shared_lineage() -> Resul
         .await?,
         CancelV2WorkflowRunOutcome::Canceled
     );
-    let stale_update = sqlx::query("UPDATE public.mastra_workflow_runs SET status='running' WHERE workflow_name=$1 AND run_id=$2 AND EXISTS (SELECT 1 FROM public.mastra_workflow_run_owners WHERE \"runId\"=$2 AND generation=$3 AND \"ownerId\"=$4)")
+    let stale_update = sqlx::query("UPDATE public.scarlett_workflow_runs SET status='running' WHERE workflow_name=$1 AND run_id=$2 AND EXISTS (SELECT 1 FROM public.scarlett_workflow_run_owners WHERE \"runId\"=$2 AND generation=$3 AND \"ownerId\"=$4)")
         .bind(&workflow)
         .bind(&fenced)
         .bind(fence_claim.generation)
@@ -224,13 +224,13 @@ async fn v2_lifecycle_reads_scopes_cancels_and_retains_shared_lineage() -> Resul
         Err(WorkflowLifecycleError::ActiveOwner { .. })
     ));
     let status: String = sqlx::query_scalar(
-        "SELECT status FROM public.mastra_workflow_runs WHERE workflow_name=$1 AND run_id='active'",
+        "SELECT status FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id='active'",
     )
     .bind(&workflow)
     .fetch_one(&pool)
     .await?;
     let header: serde_json::Value = sqlx::query_scalar(
-        "SELECT header FROM public.mastra_workflow_runs WHERE workflow_name=$1 AND run_id='active'",
+        "SELECT header FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id='active'",
     )
     .bind(&workflow)
     .fetch_one(&pool)
@@ -248,7 +248,7 @@ async fn v2_lifecycle_reads_scopes_cancels_and_retains_shared_lineage() -> Resul
         Err(WorkflowLifecycleError::SharedLineage { .. })
     ));
     let child_base: serde_json::Value = sqlx::query_scalar(
-        "SELECT payload FROM public.mastra_workflow_run_entries WHERE workflow_name=$1 AND run_id='child' AND seq=1",
+        "SELECT payload FROM public.scarlett_workflow_run_entries WHERE workflow_name=$1 AND run_id='child' AND seq=1",
     )
     .bind(&workflow)
     .fetch_one(&pool)

@@ -387,6 +387,10 @@ mod tests {
     fn bytes_of(value: &Value) -> Vec<u8> {
         serde_json::to_vec(value).unwrap()
     }
+    
+
+    
+
 
     #[test]
     fn approved_verdict_requires_full_consistency() {

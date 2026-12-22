@@ -17,7 +17,9 @@ use scarlett_runtime::github::js::js_number_string;
 use scarlett_runtime::github::request::{self, DeliveryHeaders};
 use scarlett_runtime::github::sender::{CollaboratorPermissions, GithubContext};
 use scarlett_runtime::github::verdict::requests_changes_verdict;
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
+use sha2_modern::Sha256;
 
 const FIXTURES: &str = include_str!("fixtures/github_webhook.jsonl");
 
@@ -68,6 +70,52 @@ fn headers(input: &Value) -> DeliveryHeaders<'_> {
         delivery_id: input["headers"]["x-github-delivery"].as_str(),
         signature: input["headers"]["x-hub-signature-256"].as_str(),
     }
+}
+
+fn github_signature(key: &str, body: &[u8]) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).unwrap();
+    mac.update(body);
+    format!(
+        "sha256={}",
+        mac.finalize()
+            .into_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    )
+}
+
+#[test]
+fn github_webhook_authenticates_raw_bytes_before_utf8_json_parsing() {
+    let body = b"{\"text\":\"\xff\"}";
+    let lossy_body = String::from_utf8_lossy(body);
+    let lossy_signature = github_signature("webhook-secret", lossy_body.as_bytes());
+    let rejection = request::parse(
+        Some("webhook-secret"),
+        DeliveryHeaders {
+            event: Some("push"),
+            delivery_id: Some("delivery-1"),
+            signature: Some(&lossy_signature),
+        },
+        body,
+    )
+    .unwrap_err();
+    assert_eq!(rejection.status, 401);
+    assert_eq!(rejection.body["message"], "Invalid GitHub webhook signature");
+
+    let raw_signature = github_signature("webhook-secret", body);
+    let rejection = request::parse(
+        Some("webhook-secret"),
+        DeliveryHeaders {
+            event: Some("push"),
+            delivery_id: Some("delivery-1"),
+            signature: Some(&raw_signature),
+        },
+        body,
+    )
+    .unwrap_err();
+    assert_eq!(rejection.status, 400);
+    assert_eq!(rejection.body["message"], "Malformed JSON payload");
 }
 
 #[test]

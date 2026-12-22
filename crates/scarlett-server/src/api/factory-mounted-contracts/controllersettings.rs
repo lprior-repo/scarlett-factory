@@ -99,7 +99,7 @@ async fn session_mode_switch_reads_back_and_rejected_mode_preserves_state() -> T
     assert_eq!(status, StatusCode::OK, "{after_switch}");
     assert_eq!(after_switch["modeId"], "build");
     let persisted_after_switch: Value = sqlx::query_scalar(
-        "SELECT metadata FROM mastra_threads WHERE id = $1 AND \"resourceId\" = $2",
+        "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2",
     )
     .bind(THREAD_ID)
     .bind("local")
@@ -111,11 +111,11 @@ async fn session_mode_switch_reads_back_and_rejected_mode_preserves_state() -> T
         &router,
         Method::POST,
         &format!("/api/agent-controller/code/sessions/{SESSION_ID}/mode"),
-        Some(json!({"modeId":"plan"})),
+        Some(json!({"modeId":"not-real"})),
     )
     .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{rejected}");
-    assert_eq!(rejected, json!({"error":"Mode not found: plan"}));
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    assert_eq!(rejected, json!({"error":"Mode not found: not-real"}));
 
     let (status, after_rejection) = send(
         &router,
@@ -127,7 +127,7 @@ async fn session_mode_switch_reads_back_and_rejected_mode_preserves_state() -> T
     assert_eq!(status, StatusCode::OK, "{after_rejection}");
     assert_eq!(after_rejection["modeId"], "build");
     let persisted_after_rejection: Value = sqlx::query_scalar(
-        "SELECT metadata FROM mastra_threads WHERE id = $1 AND \"resourceId\" = $2",
+        "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2",
     )
     .bind(THREAD_ID)
     .bind("local")

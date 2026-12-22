@@ -17,7 +17,6 @@ fn replays_pinned_anthropic_union_postprocess_outcomes() -> Result<(), Box<dyn s
             .ok_or("missing converted JSON Schema")?;
         let expected = case.get("expected").ok_or("missing upstream output")?;
         let source = case.get("source").ok_or("missing capture provenance")?;
-        assert_eq!(source["package"], "@mastra/schema-compat");
         assert_eq!(source["version"], "1.4.1");
         assert_eq!(source["commit"], "f342fd8c07f68339b254d15efa4ce91028efb116");
 

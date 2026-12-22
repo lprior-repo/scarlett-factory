@@ -1,5 +1,5 @@
 const SOURCE_FRAGMENTS: &[&str] = &[
-    include_str!("../../../../../migrations/whole-schema-mastra.sql"),
+    include_str!("../../../../../migrations/whole-schema-scarlett.sql"),
     include_str!("../../../../../migrations/whole-schema-boards.sql"),
     include_str!("../../../../../migrations/whole-schema-projects-runs.sql"),
     include_str!("../../../../../migrations/whole-schema-work-items.sql"),

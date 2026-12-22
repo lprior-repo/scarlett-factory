@@ -1,7 +1,7 @@
 mod reviewers;
 mod swarm;
 
-use reviewers::{ValidationCertificate, run_review_board};
+use reviewers::{ValidationCertificate, run_review_board, workspace_evidence_digest};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::env;
@@ -30,6 +30,7 @@ struct GateOutcome {
 struct FullSwarmCycleReport {
     iteration: usize,
     all_passed: bool,
+    verified_evidence_digest: Option<String>,
     gate_outcomes: Vec<GateOutcome>,
     review_certificate: Option<ValidationCertificate>,
 }
@@ -159,6 +160,47 @@ async fn run_parallel_stage(gates: Vec<GateSpec>) -> Vec<GateOutcome> {
     out
 }
 
+fn should_stop_before_repair(
+    iteration: usize,
+    max_iters: usize,
+    outcomes: &[GateOutcome],
+    review_cert: Option<&ValidationCertificate>,
+    tree_evidence_matches: bool,
+) -> bool {
+    iteration >= max_iters
+        || outcomes.iter().any(|gate| gate.skipped)
+        || review_cert.is_some_and(|cert| !cert.evidence_complete)
+        || !tree_evidence_matches
+}
+
+fn tree_evidence_matches(
+    expected: &str,
+    observed: Result<&str, &[String]>,
+    review_cert: Option<&ValidationCertificate>,
+) -> bool {
+    observed.is_ok_and(|observed| {
+        observed == expected
+            && review_cert.is_none_or(|cert| cert.workspace_fnv1a_digest == expected)
+    })
+}
+
+fn parse_max_iters(args: &[String]) -> Result<usize, String> {
+    let Some(value) = args
+        .windows(2)
+        .find(|window| window[0] == "--max-iters")
+        .map(|window| window[1].as_str())
+    else {
+        return Ok(5);
+    };
+    let max_iters = value.parse::<usize>().map_err(|_| {
+        format!("invalid --max-iters value `{value}`; provide a positive integer")
+    })?;
+    if max_iters == 0 {
+        return Err("--max-iters must be greater than zero; provide a positive integer".into());
+    }
+    Ok(max_iters)
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
@@ -167,11 +209,13 @@ async fn main() -> ExitCode {
     let review_only = args.iter().any(|a| a == "--review-only");
     let require_reviewer = strict || args.iter().any(|a| a == "--require-reviewer");
     let unanimous = args.iter().any(|a| a == "--unanimous");
-    let max_iters: usize = args
-        .windows(2)
-        .find(|w| w[0] == "--max-iters")
-        .and_then(|w| w[1].parse().ok())
-        .unwrap_or(5);
+    let max_iters = match parse_max_iters(&args) {
+        Ok(max_iters) => max_iters,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::FAILURE;
+        }
+    };
 
     let builder_llm = LlmClient::from_env().map(Arc::new);
     let reviewer_llm = LlmClient::reviewer_from_env().map(|(c, iso)| (Arc::new(c), iso));
@@ -226,6 +270,7 @@ async fn main() -> ExitCode {
                     let report = FullSwarmCycleReport {
                         iteration,
                         all_passed: false,
+                        verified_evidence_digest: None,
                         gate_outcomes: outcomes,
                         review_certificate: None,
                     };
@@ -234,6 +279,29 @@ async fn main() -> ExitCode {
                 }
             }
         }
+
+        let checked_evidence_digest = match workspace_evidence_digest().await {
+            Ok(digest) => digest,
+            Err(errors) => {
+                outcomes.push(GateOutcome {
+                    tier: "0_workspace_evidence".into(),
+                    owner_agent: SubagentRole::GatekeeperAuditor,
+                    passed: false,
+                    skipped: false,
+                    duration_ms: 0,
+                    counterexample: format!("Cannot capture verification evidence: {errors:?}"),
+                });
+                let report = FullSwarmCycleReport {
+                    iteration,
+                    all_passed: false,
+                    verified_evidence_digest: None,
+                    gate_outcomes: outcomes,
+                    review_certificate: None,
+                };
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+                return ExitCode::FAILURE;
+            }
+        };
 
         // Stage A: Fast verification gates (run concurrently)
         let mut stage_a = vec![
@@ -401,10 +469,37 @@ async fn main() -> ExitCode {
             None
         };
 
-        let all_passed = gates_passed && review_cert.as_ref().is_some_and(|c| c.approved);
+        let observed_digest = workspace_evidence_digest().await;
+        let evidence_matches = tree_evidence_matches(
+            &checked_evidence_digest,
+            observed_digest.as_deref().map_err(Vec::as_slice),
+            review_cert.as_ref(),
+        );
+        if !evidence_matches {
+            outcomes.push(GateOutcome {
+                tier: "9_workspace_evidence_unchanged".into(),
+                owner_agent: SubagentRole::GatekeeperAuditor,
+                passed: false,
+                skipped: false,
+                duration_ms: 0,
+                counterexample: match &observed_digest {
+                    Ok(digest) => format!(
+                        "Verification evidence changed: checked={}, observed={}, review={:?}",
+                        checked_evidence_digest,
+                        digest,
+                        review_cert.as_ref().map(|cert| &cert.workspace_fnv1a_digest)
+                    ),
+                    Err(errors) => format!("Cannot re-read verification evidence: {errors:?}"),
+                },
+            });
+        }
+        let all_passed = gates_passed
+            && evidence_matches
+            && review_cert.as_ref().is_some_and(|c| c.approved);
         let report = FullSwarmCycleReport {
             iteration,
             all_passed,
+            verified_evidence_digest: evidence_matches.then_some(checked_evidence_digest.clone()),
             gate_outcomes: outcomes.clone(),
             review_certificate: review_cert.clone(),
         };
@@ -416,12 +511,13 @@ async fn main() -> ExitCode {
 
         // A repair is allowed only when there is another verification pass.
         // A missing tool or reviewer is an infrastructure error, not a coding task.
-        if iteration >= max_iters
-            || outcomes.iter().any(|g| g.skipped)
-            || review_cert
-                .as_ref()
-                .is_some_and(|cert| !cert.evidence_complete)
-        {
+        if should_stop_before_repair(
+            iteration,
+            max_iters,
+            &outcomes,
+            review_cert.as_ref(),
+            evidence_matches,
+        ) {
             return ExitCode::FAILURE;
         }
         let Some(client) = builder_llm.clone() else {
@@ -526,6 +622,14 @@ async fn main() -> ExitCode {
 #[cfg(test)]
 mod gate_tests {
     use super::*;
+    #[test]
+    fn zero_iteration_limit_is_rejected_with_actionable_message() {
+        let args = vec!["factory-cli".into(), "--max-iters".into(), "0".into()];
+        let error = parse_max_iters(&args).unwrap_err();
+        assert!(error.contains("--max-iters must be greater than zero"));
+        assert!(error.contains("positive integer"));
+    }
+
 
     #[tokio::test]
     async fn stalled_gate_is_killed_and_large_output_is_bounded() {
@@ -543,5 +647,52 @@ mod gate_tests {
         gate.args = vec!["-c".into(), "head -c 65536 /dev/zero; printf done".into()];
         let (ok, output) = bounded_gate(&gate, "5s").await.unwrap();
         assert!(ok && output.len() <= 4100 && output.contains("done"));
+    }
+
+    fn certificate(digest: &str) -> ValidationCertificate {
+        ValidationCertificate {
+            issued_by: reviewers::ReviewerRole::ReleaseQuorumJudge,
+            approved: true,
+            unanimous_required: false,
+            reviewer_required: false,
+            reviewer_model: None,
+            evidence_complete: true,
+            llm_reviews: 0,
+            reviewers_approved: 9,
+            reviewers_total: 9,
+            critical_count: 0,
+            high_count: 0,
+            workspace_fnv1a_digest: digest.to_owned(),
+            verdicts: Vec::new(),
+            remediation_tickets: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn final_iteration_never_schedules_an_unverifiable_repair() {
+        let outcomes = Vec::new();
+        assert!(should_stop_before_repair(3, 3, &outcomes, None, true));
+        assert!(!should_stop_before_repair(2, 3, &outcomes, None, true));
+    }
+
+    #[test]
+    fn report_requires_last_observed_tree_and_certificate_to_match_checked_tree() {
+        let cert = certificate("checked");
+        assert!(tree_evidence_matches("checked", Ok("checked"), Some(&cert)));
+        assert!(!tree_evidence_matches("checked", Ok("changed"), Some(&cert)));
+        let changed_cert = certificate("reviewed-another-tree");
+        assert!(!tree_evidence_matches(
+            "checked",
+            Ok("checked"),
+            Some(&changed_cert)
+        ));
+        assert!(!tree_evidence_matches("checked", Err(&[]), None));
+        assert!(should_stop_before_repair(
+            1,
+            3,
+            &[],
+            Some(&cert),
+            false
+        ));
     }
 }

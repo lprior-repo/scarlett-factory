@@ -7,7 +7,7 @@ use scarlett_runtime::pg::factory_dispatch_settle::Outcome;
 use serde_json::json;
 
 use super::super::factory_decision_kickoff::LOSE_REGISTRATION_REPLY;
-use super::super::factory_mastra_api_agent_controller::test_support::storage_at;
+use super::super::factory_scarlett_api_agent_controller::test_support::storage_at;
 use super::*;
 
 const PROJECT: &str = "a1000000-0000-4000-8000-000000000001";
@@ -210,6 +210,68 @@ async fn send_registration_recovers_lost_commit_reply() -> Result<(), DispatchEr
 }
 
 #[tokio::test]
+async fn failed_registered_child_fails_decision_without_restarting_it() -> Result<(), DispatchError>
+{
+    let fixture = Fixture::new(invoke()).await?;
+    sqlx::query(
+        "INSERT INTO factory_pending_starts
+         (id, org_id, factory_project_id, binding_id, kickoff_key, message, status,
+          attempts, available_at, created_at, updated_at)
+         VALUES (gen_random_uuid(), 'local', $1, $2, $3, 'Test instructions.', 'failed',
+                 1, now(), now(), now())",
+    )
+    .bind(PROJECT)
+    .bind(BINDING)
+    .bind(KEY)
+    .execute(fixture.pool())
+    .await?;
+    let child_before = fixture.children().await?;
+    assert_eq!(child_before.len(), 1);
+    assert_eq!(child_before[0].1, KEY);
+
+    let now = SystemClock::now_ms();
+    let row = fixture.claim(now).await?;
+    let Outcome::Settled(Settled::Failed(failure)) = fixture.dispatch(&row, now).await? else {
+        return Err("an exhausted registered child should fail its decision".into());
+    };
+    assert!(failure.terminal);
+    assert_eq!(failure.code.as_str(), "run_failed");
+    assert_eq!(
+        failure.last_error,
+        "Factory provider run exhausted its retries"
+    );
+
+    let state: (String, i32, i32, i32, Option<String>, Option<String>, bool) = sqlx::query_as(
+        "SELECT status, delivery_generation, attempts, failure_occurrence,
+                failure_code, last_error, completed_at IS NOT NULL
+         FROM factory_deferred_decisions WHERE id = $1::uuid",
+    )
+    .bind(ID)
+    .fetch_one(fixture.pool())
+    .await?;
+    assert_eq!(
+        state,
+        (
+            "failed".into(),
+            0,
+            1,
+            1,
+            Some("run_failed".into()),
+            Some("Factory provider run exhausted its retries".into()),
+            true,
+        )
+    );
+    assert_eq!(fixture.children().await?, child_before);
+    let child_status: String =
+        sqlx::query_scalar("SELECT status FROM factory_pending_starts WHERE kickoff_key = $1")
+            .bind(KEY)
+            .fetch_one(fixture.pool())
+            .await?;
+    assert_eq!(child_status, "failed");
+    Ok(())
+}
+
+#[tokio::test]
 async fn invoke_registration_recovers_lost_commit_reply() -> Result<(), DispatchError> {
     let fixture = Fixture::new(invoke()).await?;
     commit_reply_lost(&fixture).await?;
@@ -218,7 +280,7 @@ async fn invoke_registration_recovers_lost_commit_reply() -> Result<(), Dispatch
          FROM factory_board_items b
          JOIN factory_board_versions v USING (org_id, factory_project_id)
          JOIN factory_run_bindings r ON r.work_item_id = b.id::text AND r.status = 'active'
-         JOIN mastra_threads t ON t.id = r.thread_id
+         JOIN scarlett_threads t ON t.id = r.thread_id
          JOIN factory_pending_starts s ON s.binding_id = r.id::text
          WHERE b.id = $1::uuid",
     )
@@ -278,10 +340,23 @@ async fn rejected_generation_still_advances_after_a_reclaim_by_the_same_worker()
     fixture.seed_binding().await?;
     let now = SystemClock::now_ms();
     let expired = fixture.claim(now).await?;
-    let reclaim_at = now + LEASE_MS + 1;
+    // Eligibility uses PostgreSQL's clock, not the claimant's timestamp.
+    sqlx::query(
+        "UPDATE factory_deferred_decisions SET lease_expires_at = clock_timestamp()
+         WHERE id = $1::uuid AND status = 'leased' AND lease_owner = $2",
+    )
+    .bind(ID)
+    .bind(&expired.lease_owner)
+    .execute(fixture.pool())
+    .await?;
+    let reclaim_at = SystemClock::now_ms();
     let reclaimed = fixture.claim(reclaim_at).await?;
     assert_ne!(expired.lease_owner, reclaimed.lease_owner);
-    next(fixture.dispatch(&expired, reclaim_at).await?);
+    let stale = fixture.dispatch(&expired, reclaim_at).await.unwrap_err();
+    assert!(
+        stale.to_string().contains(&format!("missed the live lease for decision {ID}")),
+        "unexpected stale dispatch failure: {stale}"
+    );
     assert_eq!(fixture.state().await?, ("leased".into(), 0, 2));
     assert!(fixture.children().await?.is_empty());
 

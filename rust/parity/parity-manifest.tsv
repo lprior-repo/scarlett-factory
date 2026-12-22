@@ -5,6 +5,6 @@ factory-attention-list	recorder-http	template	attention-get-local-inputs.jsonl,a
 raw-socket-http1	raw-socket	template	-	-	0	44315	none	bin=raw-socket-check
 factory-attention-gate-http-oracle	http-oracle	isolated	factory-attention-gate-inputs.jsonl	-	0	4127	none	ui_template=factory-welcome-template.html;modes=original,native,native-ui;spa_strip_charset=1
 factory-request-gate-http-oracle	http-oracle	isolated	factory-request-gate-inputs.jsonl	-	0	4127	none	ui_template=factory-welcome-template.html;modes=original,native,native-ui;spa_strip_charset=1;preflight=route-generator
-factory-mastra-api-agents-http-oracle	http-oracle	isolated	factory-mastra-api-agents-inputs.jsonl	sql/factory-mastra-api-memory-seed.sh	0	4127	uuid-timestamp	modes=original,native;check_provider_registry=1;check_mastra_listing=1;resolve_agent_versions=1
+factory-scarlett-api-agents-http-oracle	http-oracle	isolated	factory-scarlett-api-agents-inputs.jsonl	sql/factory-scarlett-api-memory-seed.sh	0	4127	uuid-timestamp	modes=original,native;check_provider_registry=1;check_scarlett_listing=1;resolve_agent_versions=1
 factory-unknown-route-http-oracle	http-oracle	isolated	-	-	0	4127	headers-sha256	modes=original,native;require_ui_dist=1;builtin=unknown-route
 factory-models-http-oracle	http-oracle	isolated	factory-models-cold-inputs.jsonl,factory-models-seeded-inputs.jsonl	factory-models-http-seed.sql,factory-custom-provider-http-seed.sql	0	4127	none	modes=models-http,custom-provider-http,authenticated,custom-provider-readiness

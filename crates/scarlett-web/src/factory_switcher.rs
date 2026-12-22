@@ -5,9 +5,9 @@ use crate::{Route, api};
 #[component]
 pub(crate) fn FactorySwitcher(project_id: String, project_name: String) -> Element {
     let mut open = use_signal(|| false);
-    let mut requested = use_signal(|| false);
+    let mut requested = use_signal(|| 0_u64);
     let mut projects = use_resource(move || async move {
-        if requested() {
+        if requested() > 0 {
             Some(api::projects().await)
         } else {
             None
@@ -27,7 +27,9 @@ pub(crate) fn FactorySwitcher(project_id: String, project_name: String) -> Eleme
                 aria_controls: "{panel_id}",
                 aria_label: "Switch factory: {project_name}",
                 onclick: move |_| {
-                    requested.set(true);
+                    if !open() {
+                        requested += 1;
+                    }
                     open.toggle();
                 },
                 "Switch factory"
@@ -77,8 +79,14 @@ pub(crate) fn FactorySwitcher(project_id: String, project_name: String) -> Eleme
                             }
                         },
                         None => rsx! {
-                            p { role: "status", "Loading factories…" }
+                            p { role: "status", "Loading factories..." }
                         },
+                    }
+                    Link {
+                        to: Route::NewFactory { project_id: project_id.clone() },
+                        class: "factory-option factory-new-option",
+                        "data-testid": "new-factory-option",
+                        "New factory"
                     }
                 }
             }

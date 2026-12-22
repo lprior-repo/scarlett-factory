@@ -111,9 +111,17 @@ pub fn parse_responses_step(body: &Value) -> Result<ModelStep, FactoryError> {
                 let input = serde_json::from_str(arguments).map_err(|error| {
                     FactoryError::new(format!("function_call arguments are not JSON: {error}"))
                 })?;
+                let id = item["call_id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .ok_or_else(|| FactoryError::new("function_call has no call_id"))?;
+                let name = item["name"]
+                    .as_str()
+                    .filter(|name| !name.is_empty())
+                    .ok_or_else(|| FactoryError::new("function_call has no name"))?;
                 parts.push(Part::ToolCall {
-                    id: item["call_id"].as_str().unwrap_or_default().to_owned(),
-                    name: item["name"].as_str().unwrap_or_default().to_owned(),
+                    id: id.to_owned(),
+                    name: name.to_owned(),
                     input,
                 });
             }
@@ -208,6 +216,18 @@ mod tests {
         });
         assert!(parse_responses_step(&body).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn function_call_requires_call_id_and_name() {
+        for call in [
+            json!({"type":"function_call","name":"t","arguments":"{}"}),
+            json!({"type":"function_call","call_id":"c","arguments":"{}"}),
+            json!({"type":"function_call","name":"","call_id":"c","arguments":"{}"}),
+            json!({"type":"function_call","name":"t","call_id":"","arguments":"{}"}),
+        ] {
+            assert!(parse_responses_step(&json!({"output":[call]})).is_err());
+        }
     }
 
     #[test]

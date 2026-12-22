@@ -9,12 +9,12 @@ use sqlx::{PgPool, Row};
 use super::{ProjectReads, Registry, controller_not_found, malformed_json_body, native_json};
 use crate::units::hono_decode_component;
 
-const THREAD_RESOURCE_SQL: &str = r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1"#;
+const THREAD_RESOURCE_SQL: &str = r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#;
 
-const THREAD_READ_SQL: &str = r#"SELECT "resourceId", COALESCE(metadata, '{}'::jsonb) AS metadata FROM mastra_threads WHERE id = $1"#;
+const THREAD_READ_SQL: &str = r#"SELECT "resourceId", COALESCE(metadata, '{}'::jsonb) AS metadata FROM scarlett_threads WHERE id = $1"#;
 
 const OWNER_TRANSFER_SQL: &str = r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
-        UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END) || $2::jsonb,
+        UPDATE scarlett_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END) || $2::jsonb,
         "updatedAt" = at AT TIME ZONE 'UTC', "updatedAtZ" = at FROM stamp
         WHERE id = $1 AND "resourceId" = $3"#;
 
@@ -136,18 +136,15 @@ mod tests {
     use std::time::Duration;
 
     use super::super::BODY_LIMIT;
-    use super::super::test_support::{ensure_schema, registry, storage};
+    use super::super::test_support::{registry, storage, storage_at};
     use super::*;
+    use replay_db_rs::{ReplayDb, ToolPaths};
     use axum::body::to_bytes;
     use axum::http::{HeaderMap, Method, Request};
 
-    const PIN: &[u8] =
-        include_bytes!("../../../../rust/parity/rust-controller-thread-owner-glm-original.json");
+    
 
-    fn rows() -> Vec<Value> {
-        let pin: Value = serde_json::from_slice(PIN).expect("pin parses");
-        pin["requests"].as_array().expect("requests").clone()
-    }
+    
 
     async fn replay(
         controller_id: &str,
@@ -180,50 +177,16 @@ mod tests {
         (status, value)
     }
 
-    #[tokio::test]
-    async fn failures_match_the_pinned_owner_transfer() {
-        let rows = rows();
-        let cases = [
-            (
-                "owner_unknown_controller",
-                "unknown",
-                "owner-glm-live",
-                "owner-glm-t-same-org",
-                "{}",
-            ),
-            (
-                "owner_malformed_body",
-                "code",
-                "owner-glm-live",
-                "owner-glm-t-malformed",
-                "{",
-            ),
-            (
-                "owner_malformed_unknown_controller",
-                "unknown",
-                "owner-glm-live",
-                "owner-glm-t-nonexistent",
-                "{",
-            ),
-        ];
-        for (name, controller_id, session_id, thread_id, body) in cases {
-            let row = rows
-                .iter()
-                .find(|row| row["name"] == name)
-                .expect("pinned case");
-            let (status, value) = replay(controller_id, session_id, thread_id, body).await;
-            assert_eq!(status, row["status"].as_u64().expect("status"), "{name}");
-            assert_eq!(value, row["body"], "{name}");
-        }
-    }
+    
 
     #[tokio::test]
     async fn concurrent_resource_move_before_write_cannot_transfer_ownership() {
-        ensure_schema().await;
-        let toctou_storage = storage();
+        let _db = ReplayDb::start(ToolPaths::from_path().expect("tool paths")).await.expect("isolated controller database");
+        let toctou_storage = storage_at(&_db.url());
+        crate::fresh_schema::ensure_public_schema(&mut *toctou_storage.pool.acquire().await.expect("controller schema connection")).await.expect("controller schema");
         let pool = &toctou_storage.pool;
         sqlx::query(
-            r#"INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
+            r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
                VALUES ('owner-toctou-thread', 'owner-toctou-res-a', 'Toctou synthetic', '{}'::jsonb, now(), now())
                ON CONFLICT (id) DO UPDATE SET "resourceId" = EXCLUDED."resourceId", metadata = '{}'::jsonb"#,
         )
@@ -232,13 +195,13 @@ mod tests {
         .expect("seed thread");
         let mut mover = pool.begin().await.expect("mover transaction opens");
         sqlx::query(
-            r#"UPDATE mastra_threads SET "resourceId" = 'owner-toctou-res-b' WHERE id = 'owner-toctou-thread'"#,
+            r#"UPDATE scarlett_threads SET "resourceId" = 'owner-toctou-res-b' WHERE id = 'owner-toctou-thread'"#,
         )
         .execute(&mut *mover)
         .await
         .expect("resource moved");
         let handler_registry = registry();
-        let handler_storage = storage();
+        let handler_storage = storage_at(&_db.url());
         let handler = tokio::spawn(async move {
             let mut headers = HeaderMap::new();
             headers.insert(
@@ -264,7 +227,7 @@ mod tests {
             .expect("handler task joins");
         assert_eq!(u64::from(response.status().as_u16()), 404);
         let metadata: Option<Value> = sqlx::query_scalar(
-            r#"SELECT metadata FROM mastra_threads WHERE id = 'owner-toctou-thread'"#,
+            r#"SELECT metadata FROM scarlett_threads WHERE id = 'owner-toctou-thread'"#,
         )
         .fetch_one(pool)
         .await

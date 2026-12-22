@@ -32,10 +32,6 @@ pub(super) struct CatalogModel {
     pub(super) model_name: Option<String>,
     #[serde(rename = "releaseDate")]
     pub(super) release_date: Option<String>,
-    #[serde(skip)]
-    pub(super) has_api_key: bool,
-    #[serde(skip)]
-    pub(super) api_key_env_var: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -96,6 +92,7 @@ pub(super) struct CustomProviderModels {
     #[serde(rename = "userId")]
     pub(super) user_id: Option<String>,
     pub(super) models: Vec<String>,
+    pub(super) callable: bool,
 }
 
 const CODEX_FAST_MODELS: [&str; 11] = [
@@ -157,6 +154,12 @@ fn append_builtin_models(
     insert_optional_string(&mut out, "modelName", model.model_name.as_deref());
     insert_optional_string(&mut out, "releaseDate", model.release_date.as_deref());
     out.insert("hasApiKey".into(), Value::Bool(true));
+    add_chat_support(
+        &mut out,
+        &model.provider,
+        id,
+        super::factory_model_chat_route::ChatRouteEvidence::BuiltinModel,
+    );
     if let Some(options) = reasoning.get_model_reasoning_options(id) {
         out.insert("reasoningOptions".into(), serde_json::json!(options));
     }
@@ -188,6 +191,14 @@ fn append_custom_models(catalog: &mut Vec<Value>, input: &ProjectionInput) {
             out.insert("provider".into(), Value::String(record.provider_id.clone()));
             out.insert("modelName".into(), Value::String(model.clone()));
             out.insert("hasApiKey".into(), Value::Bool(true));
+            add_chat_support(
+                &mut out,
+                &record.provider_id,
+                model,
+                super::factory_model_chat_route::ChatRouteEvidence::ScopedCustom {
+                    callable: record.callable,
+                },
+            );
             if input.tenant_credentials.is_some() {
                 out.insert(
                     "credentialHolder".into(),
@@ -204,6 +215,23 @@ fn append_custom_models(catalog: &mut Vec<Value>, input: &ProjectionInput) {
             catalog.push(Value::Object(out));
         });
     });
+}
+
+fn add_chat_support(
+    out: &mut Map<String, Value>,
+    provider: &str,
+    model: &str,
+    evidence: super::factory_model_chat_route::ChatRouteEvidence,
+) {
+    match super::factory_model_chat_route::resolve_chat_route(provider, model, evidence) {
+        Ok(_) => {
+            out.insert("chatSupported".into(), Value::Bool(true));
+        }
+        Err(reason) => {
+            out.insert("chatSupported".into(), Value::Bool(false));
+            out.insert("chatSupportReason".into(), Value::String(reason.to_owned()));
+        }
+    }
 }
 
 fn access_for(access: &[ProviderAccess], provider: &str) -> Option<AccessLevel> {
@@ -258,7 +286,6 @@ fn granting_tenant_record<'a>(
 
 pub(super) fn get_auth_provider_id(provider: &str) -> &str {
     match provider {
-        "mastra" => "mastra-gateway",
         "openai" => "openai-codex",
         "kimi-code-plan-cn" => "kimi-for-coding",
         _ => provider,
@@ -287,7 +314,6 @@ fn provider_display_name(provider: &str) -> String {
         "anthropic" => "Anthropic".into(),
         "github-copilot" => "GitHub Copilot".into(),
         "kimi-code-plan-cn" => "Kimi".into(),
-        "mastra" => "Mastra Gateway".into(),
         "openai" | "openai-codex" => "OpenAI".into(),
         "xai" => "xAI".into(),
         _ => provider
@@ -307,12 +333,7 @@ fn capitalize_first(part: &str) -> String {
 }
 
 fn is_codex_fast_selection(id: &str) -> bool {
-    let selection = match id.strip_prefix("mastra/") {
-        Some(stripped) => stripped,
-        None => id,
-    };
-    selection
-        .strip_prefix("openai/")
+    id.strip_prefix("openai/")
         .and_then(|model| model.strip_suffix(":fast"))
         .is_some_and(|model| !model.is_empty() && !model.contains(['/', ':']))
 }
@@ -344,19 +365,60 @@ pub(super) fn collation() -> Result<&'static CollatorBorrowed<'static>, Projecti
 mod tests {
     use super::*;
 
+    
+
     #[test]
-    fn shipped_catalog_projection_matches_exact_credential_and_custom_examples() {
-        let input: ProjectionInput = serde_json::from_str(include_str!(
-            "../../../../rust/parity/factory-model-projection.json"
-        ))
-        .expect("synthetic projection input is valid");
-        let expected: Vec<Value> = serde_json::from_str(include_str!(
-            "../../../../rust/parity/factory-model-projection.expected.json"
-        ))
-        .expect("source projection receipt is valid");
+    fn unsupported_builtin_models_project_an_explicit_chat_denial() {
+        let input = ProjectionInput {
+            models: vec![
+                CatalogModel {
+                    id: Some("google/gemini-test".into()),
+                    provider: "google".into(),
+                    model_name: Some("Gemini".into()),
+                    release_date: None,
+                },
+                CatalogModel {
+                    id: Some("opencode/o4-mini".into()),
+                    provider: "opencode".into(),
+                    model_name: Some("O4 Mini".into()),
+                    release_date: None,
+                },
+            ],
+            provider_access: vec![
+                ProviderAccess {
+                    provider: "google".into(),
+                    access: AccessLevel::Level(AccessName::Apikey),
+                },
+                ProviderAccess {
+                    provider: "opencode".into(),
+                    access: AccessLevel::Level(AccessName::Oauth),
+                },
+            ],
+            tenant_credentials: None,
+            custom_providers: Vec::new(),
+        };
         let registry = ReasoningRegistry::pinned().expect("extracted registry is valid");
-        let projected = project_catalog(input, &registry).expect("projection succeeds");
-        assert_eq!(projected, expected);
+        assert_eq!(
+            project_catalog(input, &registry).expect("projection succeeds"),
+            vec![
+                serde_json::json!({
+                    "id": "google/gemini-test",
+                    "provider": "google",
+                    "modelName": "Gemini",
+                    "hasApiKey": true,
+                    "chatSupported": false,
+                    "chatSupportReason": super::super::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON
+                }),
+                serde_json::json!({
+                    "id": "opencode/o4-mini",
+                    "provider": "opencode",
+                    "modelName": "O4 Mini",
+                    "hasApiKey": true,
+                    "chatSupported": false,
+                    "chatSupportReason": super::super::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON
+                })
+            ]
+        );
     }
 
     #[test]
@@ -367,8 +429,6 @@ mod tests {
                 provider: "anthropic".into(),
                 model_name: None,
                 release_date: None,
-                has_api_key: false,
-                api_key_env_var: None,
             }],
             provider_access: vec![ProviderAccess {
                 provider: "anthropic".into(),
@@ -383,7 +443,8 @@ mod tests {
             vec![serde_json::json!({
                 "id": "anthropic/claude-test",
                 "provider": "anthropic",
-                "hasApiKey": true
+                "hasApiKey": true,
+                "chatSupported": true
             })]
         );
     }

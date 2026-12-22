@@ -9,7 +9,8 @@ use sqlx::PgPool;
 use super::factory_web_voice;
 use super::{ProjectReads, factory_request_gate::local_request, native_json, native_raw_json};
 
-const VERSIONS: &str = include_str!("../../assets/factory-status-voice-versions.json");
+const VERSIONS: &str = r#"{"packages":[{"name":"@scarlett/code-sdk","version":"1.22.0-alpha.12"},{"name":"@scarlett/core","version":"1.87.0-alpha.12"},{"name":"@scarlett/factory","version":"0.32.0-alpha.12"},{"name":"@scarlett/pg","version":"1.39.0-alpha.4"},{"name":"scarlett","version":"1.40.3-alpha.12"}],"nodeVersion":"v24.14.0"}
+"#;
 
 #[derive(sqlx::FromRow)]
 struct GithubInstallation {
@@ -81,9 +82,6 @@ fn github_missing_config() -> Value {
 }
 
 async fn github_configured_status(pool: &PgPool, headers: &axum::http::HeaderMap) -> Response {
-    if ensure_installation_schema(pool).await.is_err() {
-        return internal_error(headers);
-    }
     let rows = sqlx::query_as::<_, GithubInstallation>(
         "SELECT external_id, account_name, account_type FROM source_control_installations WHERE integration_id = 'github' AND org_id = 'local'",
     )
@@ -129,7 +127,7 @@ async fn github_configured_status(pool: &PgPool, headers: &axum::http::HeaderMap
     )
 }
 
-async fn ensure_installation_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
+pub(crate) async fn ensure_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query("CREATE TABLE IF NOT EXISTS source_control_installations (id uuid PRIMARY KEY, integration_id text NOT NULL, org_id text NOT NULL, connected_by_user_id text NOT NULL, external_id text NOT NULL, account_name text NULL, account_type text NULL, provider_metadata jsonb NOT NULL, created_at timestamptz NOT NULL)")
         .execute(pool)
         .await?;

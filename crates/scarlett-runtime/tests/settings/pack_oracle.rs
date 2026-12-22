@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::Path;
 
 use scarlett_runtime::settings::model::SettingsError;
@@ -12,6 +11,9 @@ use scarlett_runtime::settings::packs::{
     prune_unknown_pack_account_preferences, resolve_mode_pack_fallback_chain,
 };
 use serde_json::{Map, Value};
+
+#[path = "../fixture_yaml.rs"]
+mod fixture_yaml;
 
 fn str_arg(args: &[Value], i: usize) -> Option<&str> {
     args.get(i).and_then(Value::as_str)
@@ -106,10 +108,12 @@ fn eval(fn_name: &str, args: &[Value]) -> Result<Value, SettingsError> {
 #[test]
 fn replays_pack_vectors() -> Result<(), String> {
     let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/settings/fixtures/packs/vectors.json");
-    let text = fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    let cases: Vec<Value> =
-        serde_json::from_str(&text).map_err(|e| format!("parse vectors: {e}"))?;
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/settings/fixtures/packs/vectors.yaml");
+    let cases: Vec<Value> = fixture_yaml::read(&path)
+        .map_err(|e| format!("read {}: {e}", path.display()))?;
+    if cases.is_empty() {
+        return Err("no pack vectors".to_owned());
+    }
     let mut failures = Vec::new();
     for (index, case) in cases.iter().enumerate() {
         let fn_name = case["fn"].as_str().unwrap_or_default();

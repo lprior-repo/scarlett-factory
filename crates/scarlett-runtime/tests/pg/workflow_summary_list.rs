@@ -17,7 +17,7 @@ mod support;
 type TestResult = Result<(), Box<dyn Error>>;
 
 const PUBLIC_FIXTURE: &str = r#"
-    INSERT INTO public.mastra_workflow_runs
+    INSERT INTO public.scarlett_workflow_runs
         (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq", "startStateSeq",
          "stateShared", "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt",
          "updatedAt", "createdAtZ", "updatedAtZ")
@@ -33,7 +33,7 @@ const PUBLIC_FIXTURE: &str = r#"
         ('foreign', 'a', 'res-a', 'thread-a', 'running', '{"status":"running"}', 0, '2024-01-02T00:00:00', NULL)
     ) AS fixtures(workflow, run_id, resource, thread, status, header, seq, stamp, display);
 
-    INSERT INTO public.mastra_workflow_run_entries (workflow_name, run_id, seq, kind, step_id, payload)
+    INSERT INTO public.scarlett_workflow_run_entries (workflow_name, run_id, seq, kind, step_id, payload)
     VALUES ('flow', 'a', 1, 'step', 'input', '{"status":"success","output":{"answer":42}}'),
            ('flow', 'a', 2, 'state', NULL, '{"persisted":true}');
 "#;
@@ -78,17 +78,31 @@ fn background_ids(page: &WorkflowRunSummaryPage) -> Vec<&str> {
     page.runs.iter().map(|run| run.run_id.as_str()).collect()
 }
 
+async fn set_session_timezone(pool: &PgPool, timezone: &str) -> TestResult {
+    let mut connections = Vec::with_capacity(4);
+    for _ in 0..4 {
+        connections.push(pool.acquire().await?);
+    }
+    for connection in &mut connections {
+        sqlx::query("SELECT set_config('TimeZone', $1, false)")
+            .bind(timezone)
+            .execute(&mut **connection)
+            .await?;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL"]
 async fn lists_only_native_runs_with_shared_scope_and_order() -> TestResult {
     support::with_scratch_database("SELECT 1", |pool| async move {
         public_fixture(&pool).await?;
         sqlx::raw_sql(r#"
-            CREATE TABLE IF NOT EXISTS public.mastra_workflow_snapshot (
+            CREATE TABLE IF NOT EXISTS public.scarlett_workflow_snapshot (
                 workflow_name text, run_id text, "resourceId" text, snapshot jsonb,
                 "createdAt" timestamp, "updatedAt" timestamp
             );
-            INSERT INTO public.mastra_workflow_snapshot
+            INSERT INTO public.scarlett_workflow_snapshot
                 (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
             VALUES ('flow', 'legacy-only', 'res-a', '{"status":"running"}', '2024-01-02', '2024-01-02'),
                    ('flow', 'a', 'res-a', '{"status":"running","timestamp":-1}', '2024-01-02', '2024-01-02');
@@ -131,7 +145,7 @@ async fn lists_only_native_runs_with_shared_scope_and_order() -> TestResult {
         assert_eq!(background_ids(&background), ["b"]);
         assert_eq!(background.total, 1);
 
-        sqlx::query("DROP TABLE public.mastra_workflow_runs").execute(&pool).await?;
+        sqlx::query("DROP TABLE public.scarlett_workflow_runs").execute(&pool).await?;
         let public = list_public_v2_workflow_runs(&pool, public_filter()).await;
         let background = list_v2_workflow_run_summaries(&pool, background_filter("public")).await;
         assert!(matches!(public, Err(WorkflowRunListError::Database(_))));
@@ -142,15 +156,32 @@ async fn lists_only_native_runs_with_shared_scope_and_order() -> TestResult {
 
 #[tokio::test]
 #[ignore = "requires disposable local PostgreSQL"]
+async fn date_filters_match_public_wall_clock_in_non_utc_session() -> TestResult {
+    support::with_scratch_database("SELECT 1", |pool| async move {
+        public_fixture(&pool).await?;
+        set_session_timezone(&pool, "America/Los_Angeles").await?;
+
+        let public = list_public_v2_workflow_runs(&pool, public_filter()).await?;
+        let background = list_v2_workflow_run_summaries(&pool, background_filter("public")).await?;
+        assert_eq!(public_ids(&public), ["a", "b"]);
+        assert_eq!(background_ids(&background), ["a", "b"]);
+        assert_eq!((public.total, background.total), (2, 2));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
 async fn pages_filtered_runs_and_preserves_totals_without_legacy_table() -> TestResult {
     support::with_scratch_database("SELECT 1", |pool| async move {
         public_fixture(&pool).await?;
         sqlx::raw_sql(r#"
-            DROP TABLE IF EXISTS public.mastra_workflow_snapshot;
+            DROP TABLE IF EXISTS public.scarlett_workflow_snapshot;
             CREATE SCHEMA "run""scope";
-            CREATE TABLE "run""scope".mastra_workflow_runs (LIKE public.mastra_workflow_runs INCLUDING ALL);
-            INSERT INTO "run""scope".mastra_workflow_runs
-                SELECT * FROM public.mastra_workflow_runs WHERE run_id <> 'a' OR workflow_name <> 'flow';
+            CREATE TABLE "run""scope".scarlett_workflow_runs (LIKE public.scarlett_workflow_runs INCLUDING ALL);
+            INSERT INTO "run""scope".scarlett_workflow_runs
+                SELECT * FROM public.scarlett_workflow_runs WHERE run_id <> 'a' OR workflow_name <> 'flow';
         "#).execute(&pool).await?;
         for (limit, number, expected) in [
             (1, 0, &["a"][..]),
@@ -197,12 +228,12 @@ async fn public_detail_reads_only_the_admitted_page_with_a_shared_budget() -> Te
             "value":{"persisted":true}
         }));
         sqlx::raw_sql(r#"
-            UPDATE public.mastra_workflow_run_entries SET payload =
+            UPDATE public.scarlett_workflow_run_entries SET payload =
                 jsonb_build_object('status','success','output',repeat('a', 4194304))
                 WHERE workflow_name = 'flow' AND run_id = 'a' AND seq = 1;
-            INSERT INTO public.mastra_workflow_run_entries (workflow_name, run_id, seq, kind, payload)
+            INSERT INTO public.scarlett_workflow_run_entries (workflow_name, run_id, seq, kind, payload)
             VALUES ('flow', 'b', 1, 'state', jsonb_build_object('large',repeat('b', 4194304)));
-            UPDATE public.mastra_workflow_runs SET "lastSeq" = 1, "stateSeq" = 1
+            UPDATE public.scarlett_workflow_runs SET "lastSeq" = 1, "stateSeq" = 1
                 WHERE workflow_name = 'flow' AND run_id = 'b';
         "#).execute(&pool).await?;
         let one = list_public_v2_workflow_runs(&pool, PublicWorkflowRunFilter {
@@ -215,7 +246,7 @@ async fn public_detail_reads_only_the_admitted_page_with_a_shared_budget() -> Te
         }).await;
         assert!(matches!(both, Err(WorkflowRunListError::Budget)));
         sqlx::query(r#"
-            UPDATE public.mastra_workflow_runs
+            UPDATE public.scarlett_workflow_runs
             SET header = header || jsonb_build_object('unused', repeat('x', 8388608))
             WHERE workflow_name = 'flow' AND run_id = 'b'
         "#).execute(&pool).await?;
@@ -223,7 +254,7 @@ async fn public_detail_reads_only_the_admitted_page_with_a_shared_budget() -> Te
             summary: false, pagination: Some((1, 1)), ..public_filter()
         }).await;
         assert!(matches!(header_overflow, Err(WorkflowRunListError::Budget)));
-        sqlx::query("DROP TABLE public.mastra_workflow_run_entries").execute(&pool).await?;
+        sqlx::query("DROP TABLE public.scarlett_workflow_run_entries").execute(&pool).await?;
         let detail = list_public_v2_workflow_runs(&pool, PublicWorkflowRunFilter {
             summary: false, pagination: Some((1, 0)), ..public_filter()
         }).await;
@@ -233,7 +264,7 @@ async fn public_detail_reads_only_the_admitted_page_with_a_shared_budget() -> Te
         let background = list_v2_workflow_run_summaries(&pool, background_filter("public")).await?;
         assert_eq!(background_ids(&background), ["a", "b"]);
         sqlx::query(r#"
-            UPDATE public.mastra_workflow_runs
+            UPDATE public.scarlett_workflow_runs
             SET header = header || jsonb_build_object('timestamp', repeat('x', 8388608))
             WHERE workflow_name = 'flow' AND run_id = 'b'
         "#).execute(&pool).await?;
@@ -249,7 +280,7 @@ async fn row_budget_rejects_overflow_without_truncation() -> TestResult {
     support::with_scratch_database("SELECT 1", |pool| async move {
         public_fixture(&pool).await?;
         sqlx::query(r#"
-            INSERT INTO public.mastra_workflow_runs
+            INSERT INTO public.scarlett_workflow_runs
                 (workflow_name, run_id, "resourceId", status, header, "lastSeq", "startStateSeq",
                  "stateShared", "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt", "updatedAt")
             SELECT 'flow', 'extra-' || lpad(id::text, 3, '0'), 'res-a', 'running', '{"status":"running"}', 0, 0,

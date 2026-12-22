@@ -240,8 +240,7 @@ fn ordered_entries(value: &Value) -> Vec<(&str, &Value)> {
 }
 
 fn array_index(key: &str) -> Option<u32> {
-    let index = key.parse::<u32>().ok()?;
-    (index != u32::MAX && index.to_string() == key).then_some(index)
+    crate::contracts::js_json::array_index(key)
 }
 
 fn translate_operator(field: &str, operator: &str, value: &Value) -> ResultValue {

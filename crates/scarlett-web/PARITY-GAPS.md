@@ -1,7 +1,7 @@
 # Dioxus Client Parity Gaps
 
 Audit of the Dioxus browser client (`rust/web`) against the original Factory SPA bundle
-(`node_modules/mastra/dist/factory/assets`, route table in `index-BBQOjWxj.js`).
+(`node_modules/scarlett/dist/factory/assets`, route table in `index-BBQOjWxj.js`).
 
 ## Implemented (no gap)
 
@@ -52,7 +52,7 @@ Settings sections: account, preferences, repositories, models, connections, skil
 
 Session creation POSTs `/api/agent-controller/code/sessions` with `{resourceId, sessionId, tags, threadId}`,
 the original client's `create()` shape (`useFactoryAuth`). This shape is proven against the native front
-door by the controller-lifecycle replay (`factory-mastra-api-agent-controller-lifecycle.rs`): 23 captured
+door by the controller-lifecycle replay (`factory-scarlett-api-agent-controller-lifecycle.rs`): 23 captured
 requests — cold_state, create_explicit, idempotent_host, explicit_state, explicit_resource,
 switch_exact_thread, resume_by_thread, reuse_resource, mismatched_resource, unauthorized_explicit_resource,
 malformed_fields, body/query scope removal, missing_ids, collision_foreign_thread, session_only_new_resource,

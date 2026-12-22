@@ -2,14 +2,11 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value, json};
 
-use super::config::{
-    MASTRA_GATEWAY_PROVIDER, StoredOmRecord, auth_provider_id, read_stored_om_config,
-};
+use super::config::{StoredOmRecord, auth_provider_id, read_stored_om_config};
 use super::local_credentials::LocalCredentials;
 use super::tenant_access::{CredentialScope, TenantAccess, TenantCredential};
 
 pub const MEMORY_SETTINGS_UNAVAILABLE_MESSAGE: &str = "Memory settings storage is unavailable — the app database is not configured or failed to start.";
-pub(super) const MASTRA_PROVIDER: &str = "mastra";
 pub(super) const FIXED_ACCESS_PROVIDERS: [&str; 6] = [
     "anthropic",
     "openai",
@@ -58,7 +55,6 @@ pub struct OmConfigPorts<'a> {
     pub store: Option<&'a dyn OmSettingsStore>,
     pub auth: AuthState,
     pub catalog: &'a [CatalogModel],
-    pub gateway_key: bool,
     pub custom_providers: &'a [String],
     pub session_model: &'a dyn Fn(&str) -> Option<String>,
     pub factory_default: Option<String>,
@@ -66,7 +62,6 @@ pub struct OmConfigPorts<'a> {
     pub local: &'a dyn LocalCredentials,
     pub tenant_credentials: &'a [TenantCredential],
     pub deployment_providers: &'a [String],
-    pub tenant_gateway_models: &'a [CatalogModel],
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -185,9 +180,6 @@ pub fn available_providers(
         }
         AuthState::Disabled | AuthState::EnabledNoTenant => local_providers(ports),
     };
-    if available.contains(MASTRA_PROVIDER) || ports.gateway_key {
-        available.insert(MASTRA_GATEWAY_PROVIDER.to_owned());
-    }
     available.extend(ports.custom_providers.iter().cloned());
     Ok(available)
 }
@@ -216,8 +208,6 @@ fn tenant_providers(ports: &OmConfigPorts<'_>) -> HashSet<String> {
             .collect(),
         deployment_providers: ports.deployment_providers,
         catalog: ports.catalog,
-        gateway_models: ports.tenant_gateway_models,
-        gateway_key: ports.gateway_key,
     }
     .reachable_providers()
 }

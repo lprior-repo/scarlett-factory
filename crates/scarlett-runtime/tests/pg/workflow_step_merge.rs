@@ -16,23 +16,23 @@ static MERGE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new((
 
 async fn reset_run(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "DELETE FROM public.mastra_workflow_run_entries WHERE workflow_name=$1 AND run_id=$2",
+        "DELETE FROM public.scarlett_workflow_run_entries WHERE workflow_name=$1 AND run_id=$2",
     )
     .bind(MERGE_WORKFLOW)
     .bind(MERGE_RUN)
     .execute(pool)
     .await?;
-    sqlx::query("DELETE FROM public.mastra_workflow_runs WHERE workflow_name=$1 AND run_id=$2")
+    sqlx::query("DELETE FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2")
         .bind(MERGE_WORKFLOW)
         .bind(MERGE_RUN)
         .execute(pool)
         .await?;
-    sqlx::query("DELETE FROM public.mastra_workflow_run_owners WHERE \"runId\"=$1")
+    sqlx::query("DELETE FROM public.scarlett_workflow_run_owners WHERE \"runId\"=$1")
         .bind(MERGE_RUN)
         .execute(pool)
         .await?;
     sqlx::query(
-        r#"INSERT INTO public.mastra_workflow_runs
+        r#"INSERT INTO public.scarlett_workflow_runs
            (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
             "stateSeq", "statePatchCount", "statePatchBytes", "stateBytes", "runToken",
             "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
@@ -44,14 +44,14 @@ async fn reset_run(pool: &PgPool) -> Result<(), sqlx::Error> {
     .execute(pool)
     .await?;
     sqlx::query(
-        r#"INSERT INTO public.mastra_workflow_run_entries
+        r#"INSERT INTO public.scarlett_workflow_run_entries
            (workflow_name,run_id,seq,kind,step_id,payload)
            VALUES ($1,$2,1,'step','foreach',$3::jsonb),
                   ($1,$2,2,'step-patch','foreach',$4::jsonb)"#,
     )
     .bind(MERGE_WORKFLOW)
     .bind(MERGE_RUN)
-    .bind(Json(json!({"output":["first",{"__mastra_pending__":true}],"status":"success","metadata":{"kept":true}})))
+    .bind(Json(json!({"output":["first",{"__scarlett_pending__":true}],"status":"success","metadata":{"kept":true}})))
     .bind(Json(json!([{"op":"set","path":["output"],"value":[null,"replayed"]},{"op":"set","path":["metadata"],"value":{"replayed":true}}])))
     .execute(pool)
     .await?;
@@ -84,7 +84,7 @@ async fn merge_uses_reconstructed_foreach_and_replay_result() -> Result<(), Box<
     assert_eq!(merged.result["output"], json!(["first", "second"]));
     assert_eq!(merged.result["metadata"], json!({"replayed":true}));
     let row = sqlx::query(
-        "SELECT kind,payload FROM public.mastra_workflow_run_entries WHERE workflow_name=$1 AND run_id=$2 AND seq=$3",
+        "SELECT kind,payload FROM public.scarlett_workflow_run_entries WHERE workflow_name=$1 AND run_id=$2 AND seq=$3",
     )
     .bind(MERGE_WORKFLOW)
     .bind(MERGE_RUN)
@@ -103,7 +103,7 @@ async fn merge_returns_none_for_missing_run_and_stale_fence_writes_nothing()
     let pool = support::pool().await?;
     let _guard = MERGE_TEST_LOCK.lock().await;
     reset_run(&pool).await?;
-    sqlx::query("DELETE FROM public.mastra_workflow_runs WHERE workflow_name=$1 AND run_id=$2")
+    sqlx::query("DELETE FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2")
         .bind(MERGE_WORKFLOW)
         .bind(MERGE_RUN)
         .execute(&pool)
@@ -125,7 +125,7 @@ async fn merge_returns_none_for_missing_run_and_stale_fence_writes_nothing()
     )
     .await?;
     let before: i32 = sqlx::query_scalar(
-        "SELECT \"lastSeq\" FROM public.mastra_workflow_runs WHERE workflow_name=$1 AND run_id=$2",
+        "SELECT \"lastSeq\" FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2",
     )
     .bind(MERGE_WORKFLOW)
     .bind(MERGE_RUN)
@@ -145,7 +145,7 @@ async fn merge_returns_none_for_missing_run_and_stale_fence_writes_nothing()
     });
     assert!(merge_workflow_run_step_result(&pool, fenced).await.is_err());
     let after: i32 = sqlx::query_scalar(
-        "SELECT \"lastSeq\" FROM public.mastra_workflow_runs WHERE workflow_name=$1 AND run_id=$2",
+        "SELECT \"lastSeq\" FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2",
     )
     .bind(MERGE_WORKFLOW)
     .bind(MERGE_RUN)
@@ -153,7 +153,7 @@ async fn merge_returns_none_for_missing_run_and_stale_fence_writes_nothing()
     .await?;
     assert_eq!(after, before);
     let entries: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM public.mastra_workflow_run_entries WHERE workflow_name=$1 AND run_id=$2",
+        "SELECT count(*) FROM public.scarlett_workflow_run_entries WHERE workflow_name=$1 AND run_id=$2",
     )
     .bind(MERGE_WORKFLOW)
     .bind(MERGE_RUN)
@@ -178,12 +178,25 @@ async fn concurrent_merges_on_distinct_steps_both_persist() -> Result<(), Box<dy
     assert!(left?.is_some());
     assert!(right?.is_some());
     let rows = sqlx::query_scalar::<_, String>(
-        "SELECT step_id FROM public.mastra_workflow_run_entries WHERE workflow_name=$1 AND run_id=$2 AND kind='step' ORDER BY step_id",
+        "SELECT step_id FROM public.scarlett_workflow_run_entries WHERE workflow_name=$1 AND run_id=$2 AND kind='step' ORDER BY step_id",
     )
     .bind(MERGE_WORKFLOW)
     .bind(MERGE_RUN)
     .fetch_all(&pool)
     .await?;
     assert_eq!(rows, ["foreach", "left", "right"]);
+    for (step_id, expected) in [("left", &left_input), ("right", &right_input)] {
+        let stored = sqlx::query_scalar::<_, Json<Value>>(
+            "SELECT payload FROM public.scarlett_workflow_run_entries \
+             WHERE workflow_name=$1 AND run_id=$2 AND kind='step' AND step_id=$3 \
+             ORDER BY seq DESC LIMIT 1",
+        )
+        .bind(MERGE_WORKFLOW)
+        .bind(MERGE_RUN)
+        .bind(step_id)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(stored.0, *expected, "wrong stored payload for {step_id}");
+    }
     Ok(())
 }

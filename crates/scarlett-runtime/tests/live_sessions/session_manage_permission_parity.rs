@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::error::Error;
-use std::path::PathBuf;
 
 use scarlett_runtime::live_sessions::session_manage_permission::{
     GatedSession, ManagePermission, OrgAdminCheck, Tenant, session_manage_permission,
@@ -28,9 +27,9 @@ impl OrgAdminCheck for FakeAdmin {
     }
 }
 
-fn fixture_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/live_sessions/parity/session_manage_permission.json")
+fn fixture_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/live_sessions/parity/session_manage_permission.yaml")
 }
 
 fn str_field<'a>(value: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {
@@ -107,8 +106,8 @@ fn replay(scenario: &Value) -> TestResult {
 
 #[test]
 fn session_manage_permission_matches_capture() -> TestResult {
-    let text = std::fs::read_to_string(fixture_path())?;
-    let document: Value = serde_json::from_str(&text)?;
+    let document: Value = crate::fixture_yaml::read(fixture_path())?;
+
     let scenarios = document
         .get("scenarios")
         .and_then(Value::as_array)

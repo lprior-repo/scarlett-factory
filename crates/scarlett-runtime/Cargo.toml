@@ -64,6 +64,7 @@ futures-executor = "0.3"
 proptest = "1"
 scarlett-types = { path = "../../rust/outcome/types" }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+saphyr = "=0.0.6"
 sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["chrono", "json", "macros", "migrate", "postgres", "runtime-tokio"] }
 strum = "0.28"
@@ -72,6 +73,10 @@ tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt", "rt-
 tokio-postgres = "0.7"
 tower = { version = "0.5", features = ["util"] }
 url = "2"
+
+[build-dependencies]
+saphyr = "=0.0.6"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 
 [lints]
 workspace = true

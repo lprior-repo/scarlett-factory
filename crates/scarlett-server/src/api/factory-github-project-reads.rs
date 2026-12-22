@@ -391,7 +391,14 @@ mod tests {
         host: &str,
     ) -> Result<(StatusCode, Value), Box<dyn Error>> {
         let request = Request::builder()
-            .uri(format!("/web/github/projects/{link}/{suffix}"))
+            .uri(format!(
+                "/web/{}/projects/{link}/{suffix}",
+                if suffix == "sessions" {
+                    "source-control"
+                } else {
+                    "github"
+                }
+            ))
             .header("host", host)
             .body(body::Body::empty())?;
         let response = router.clone().oneshot(request).await?;
@@ -456,7 +463,7 @@ mod tests {
         Ok(())
     }
 
-    async fn assert_session_alias(router: &Router) -> Result<(), Box<dyn Error>> {
+    async fn assert_source_control_sessions(router: &Router) -> Result<(), Box<dyn Error>> {
         let existing = route_request(router, LINK, "sessions", "localhost").await?;
         assert_eq!(existing.0, StatusCode::OK);
         assert_eq!(
@@ -470,7 +477,7 @@ mod tests {
         for _ in 0..2 {
             let post = Request::builder()
                 .method(Method::POST)
-                .uri(format!("/web/github/projects/{LINK}/sessions"))
+                .uri(format!("/web/source-control/projects/{LINK}/sessions"))
                 .header("host", "localhost")
                 .header("content-type", "application/json")
                 .body(body::Body::from(
@@ -503,7 +510,7 @@ mod tests {
     -> Result<(), Box<dyn Error>> {
         let db = ReplayDb::start(ToolPaths::from_path()?).await?;
         let mut storage =
-            crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
         crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
         db.apply(include_str!(
             "../../../../rust/parity/sql/web-project-source-control-fixtures.sql"
@@ -537,7 +544,7 @@ mod tests {
         let (server, scenario) = tokio::join!(upstream, async {
             let result = async {
                 assert_token_routes(&router).await?;
-                assert_session_alias(&router).await
+                assert_source_control_sessions(&router).await
             }
             .await;
             shutdown

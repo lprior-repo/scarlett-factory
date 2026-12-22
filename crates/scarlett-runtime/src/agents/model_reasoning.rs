@@ -255,7 +255,7 @@ mod tests {
                 "openai": {"gateway": "models.dev", "models": ["gpt-5", "gpt-4o"]},
                 "openrouter": {"gateway": "netlify", "models": ["openai/gpt-5.6", "anthropic/claude-x"]},
                 "openrouter/openai": {"gateway": "models.dev", "models": ["gpt-5.6"]},
-                "hidden": {"gateway": "mastra", "models": ["listed-only"]},
+                "hidden": {"gateway": "scarlett", "models": ["listed-only"]},
                 "aws-bedrock": {"gateway": "models.dev", "models": ["anthropic.claude-sonnet-5"]}
             }
         }"#

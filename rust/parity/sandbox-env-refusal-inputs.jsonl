@@ -1,6 +1,6 @@
 {"name":"env-refuse-other-project-first","method":"PUT","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/sandbox-envs/GH_TOKEN"}
 {"name":"env-refuse-invalid-project-first","method":"DELETE","path":"/web/factory/projects/not-a-project/sandbox-envs/1INVALID"}
-{"name":"env-refuse-reserved-short-deployment-token","method":"PUT","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/MASTRA_REPOSITORY_ACCESS_TOKEN"}
+{"name":"env-refuse-reserved-short-deployment-token","method":"PUT","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/SCARLETT_REPOSITORY_ACCESS_TOKEN"}
 {"name":"env-refuse-reserved-token-suffix","method":"PATCH","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/GH_TOKEN_2"}
 {"name":"env-refuse-prototype-name","method":"DELETE","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/__proto__"}
 {"name":"env-refuse-invalid-percent-decoded-name","method":"DELETE","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/sandbox-envs/%31broken"}

@@ -5,7 +5,7 @@ async fn mounted_discovery_scopes_sorts_and_filters_distinct_span_dimensions()
 -> Result<(), Box<dyn Error>> {
     let fx = fixture().await?;
     sqlx::query(
-        r#"INSERT INTO mastra_ai_spans
+        r#"INSERT INTO scarlett_ai_spans
             ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "createdAt",
              "entityType", "entityName", "serviceName", environment, tags, "organizationId", "userId")
            SELECT id, 'root', 'Discovery fixture', 'agent_run', false, now(), now(),

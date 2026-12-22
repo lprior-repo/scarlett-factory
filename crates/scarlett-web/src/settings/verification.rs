@@ -39,6 +39,10 @@ impl Outcome {
 }
 
 impl Certificate {
+    fn ai_review_count(&self) -> usize {
+        self.verdicts.iter().filter(|verdict| verdict.llm_audited).count()
+    }
+
     fn outcome(&self) -> Outcome {
         if !self.evidence_complete {
             Outcome::IncompleteEvidence
@@ -66,6 +70,7 @@ impl Certificate {
 struct Verdict {
     reviewer: String,
     approved: bool,
+    llm_audited: bool,
     findings: Vec<Finding>,
 }
 
@@ -166,9 +171,15 @@ pub(super) fn Verification() -> Element {
                     else { p { role: "status", if value.certificate.is_some() { "Latest verification result" } else { "No verification certificate yet." } } }
                     if let Some(error) = &value.error { p { class: "error", role: "alert", "{error}" } }
                     if let Some(cert) = &value.certificate {
+                        { let ai_reviews = cert.ai_review_count(); rsx! {
                         h2 { "{cert.outcome().heading()}" }
                         if !cert.evidence_complete { p { class: "error", role: "alert", "Reviewer evidence is incomplete: the panel could not be fully assessed, so this certificate cannot approve the workspace." } }
                         p { "{cert.reviewers_approved} of {cert.reviewers_total} reviewers approved; {cert.critical_count} critical and {cert.high_count} high findings." }
+                        if ai_reviews == 0 {
+                            p { "Automated source checks only; no completed AI review was recorded." }
+                        } else {
+                            p { "AI source reviews: {ai_reviews} of {cert.reviewers_total} reviewers." }
+                        }
                         p { "Issued by {cert.issued_by}. Workspace digest: {cert.workspace_fnv1a_digest}" }
                         h3 { "Reviewer findings" }
                         ul { for verdict in &cert.verdicts { li {
@@ -176,6 +187,7 @@ pub(super) fn Verification() -> Element {
                             for finding in &verdict.findings { p { strong { "{finding.severity} · {finding.file}: " } "{finding.message} Remediation: {finding.remediation}" } }
                         } } }
                         if !cert.remediation_tickets.is_empty() { h3 { "Remediation items" } ul { for ticket in &cert.remediation_tickets { li { strong { "{ticket.severity} · {ticket.file}: " } "{ticket.summary}" } } } }
+                        } }
                     }
                     if let Some(message) = failure() { p { class: "error", role: "alert", "Review failed: {message}" } }
                     button { r#type: "button", disabled: !value.enabled || value.running || busy(), onclick: action,
@@ -200,6 +212,10 @@ mod tests {
             r#"{"issued_by":"ReleaseQuorumJudge","approved":false,"unanimous_required":true,"evidence_complete":false,"reviewers_approved":1,"reviewers_total":1,"critical_count":1,"high_count":0,"workspace_fnv1a_digest":"abc123","verdicts":[{"reviewer":"SpecFidelityReviewer","approved":false,"llm_audited":false,"cross_model_isolated":false,"findings":[{"severity":"Critical","message":"missing guard","file":"src/lib.rs","remediation":"add the guard","route_to":"BuilderCore"}]}],"remediation_tickets":[{"owner":"BuilderCore","raised_by":"SpecFidelityReviewer","severity":"Critical","file":"src/lib.rs","summary":"missing guard -> add the guard"}]}"#,
         ).unwrap();
         assert!(!certificate.approved);
+        assert_eq!(certificate.ai_review_count(), 0);
+        let mut audited = certificate.clone();
+        audited.verdicts[0].llm_audited = true;
+        assert_eq!(audited.ai_review_count(), 1);
         assert!(!certificate.is_approved());
         assert_eq!(certificate.verdicts[0].findings[0].message, "missing guard");
         assert_eq!(certificate.remediation_tickets[0].severity, "Critical");
@@ -245,4 +261,6 @@ mod tests {
             assert!(!certificate.is_approved());
         }
     }
+
+    
 }

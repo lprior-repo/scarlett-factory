@@ -184,6 +184,15 @@ async fn ordered_appends_keep_the_first_step_slot_and_apply_guards() -> Result<(
         .ok_or("expected header")?;
     assert_eq!(updated["resourceId"], json!("owner-resource"));
     assert_eq!(updated["header"], Value::Object(header));
+
+    let thread_id: Option<String> = sqlx::query_scalar(
+        r#"SELECT "threadId" FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2"#,
+    )
+    .bind(WORKFLOW)
+    .bind(run_id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(thread_id.as_deref(), Some("original-thread"));
     Ok(())
 }
 

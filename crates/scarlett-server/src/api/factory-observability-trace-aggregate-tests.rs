@@ -37,7 +37,7 @@ fn window() -> Value {
 
 async fn seed(pool: &PgPool, entries: Value) -> Result<()> {
     sqlx::query(r#"
-       INSERT INTO public.mastra_ai_spans
+       INSERT INTO public.scarlett_ai_spans
           ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt",
            "parentSpanId", environment,"serviceName","threadId","organizationId","errorCount",
            "timeToFirstTokenMs","timeToFirstChunkMs","error",metadata,tags)
@@ -191,7 +191,7 @@ async fn not_includes_matches_absent_or_nonmatching_tags() -> Result<()> {
 
 async fn large_labels(pool: &PgPool, label_size: i32) -> Result<()> {
     sqlx::query(
-        r#"UPDATE public.mastra_ai_spans
+        r#"UPDATE public.scarlett_ai_spans
            SET environment = CASE WHEN "traceId" = 'last' THEN repeat('z', $1 + 1)
                                   ELSE repeat('a', $2) END"#,
     )
@@ -356,7 +356,7 @@ async fn related_span_where_respects_resource_budget() -> Result<()> {
     let plan = json!({"timeRange":window(),"groupBy":["environment"],"measures":["count"],
         "where":{"spans":{"some":{"op":"eq","left":{"path":"status"},"right":{"literal":"error"}}}}});
     async fn relabel(pool: &PgPool, trace: &str, letter: &str, size: i32) -> Result<()> {
-        sqlx::query(r#"UPDATE public.mastra_ai_spans SET environment = repeat($2, $1) WHERE "traceId" = $3"#)
+        sqlx::query(r#"UPDATE public.scarlett_ai_spans SET environment = repeat($2, $1) WHERE "traceId" = $3"#)
             .bind(size)
             .bind(letter)
             .bind(trace)

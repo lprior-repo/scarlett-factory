@@ -1,1 +1,1 @@
-mod mastra_auth_replay;
+mod scarlett_auth_replay;

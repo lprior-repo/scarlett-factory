@@ -47,12 +47,38 @@ async fn delta_full_and_light_projections_differ_by_payload_privacy() -> Result<
         "boom-2",
     )
     .await?;
+    sqlx::query(
+        r#"UPDATE scarlett_ai_spans
+           SET "input"=$1, "output"=$2, "error"=$3,
+               "inputPreview"=NULL, "outputPreview"=NULL, "errorPreview"=NULL
+           WHERE "traceId"='TP' AND "spanId"='p1'"#,
+    )
+    .bind(json!("legacy input"))
+    .bind(json!("legacy output"))
+    .bind(json!({"message":"legacy error"}))
+    .execute(&fx.pool)
+    .await?;
+
+    sqlx::query(
+        r#"UPDATE scarlett_ai_spans
+           SET "inputPreview"=$1, "outputPreview"=$2, "errorPreview"=$3
+           WHERE "traceId"='TP2' AND "spanId"='p2'"#,
+    )
+    .bind("  retained input  ")
+    .bind("retained output")
+    .bind("retained error")
+    .execute(&fx.pool)
+    .await?;
     let query = format!("mode=delta&after={baseline}");
 
     let full_response = request(&router, Method::GET, &format!("{TRACES}?{query}")).await?;
     let full = response_json(full_response, StatusCode::OK).await?;
-    let full_span = &full["spans"][0];
-    assert_eq!(full_span["traceId"], json!("TP2"));
+    let full_spans = full["spans"].as_array().ok_or("full spans missing")?;
+    assert_eq!(full_spans.len(), 2);
+    let full_span = full_spans
+        .iter()
+        .find(|span| span["traceId"] == json!("TP2"))
+        .ok_or("TP2 full delta span missing")?;
     assert_eq!(full_span["output"]["secret"], json!("full-output-2"));
     assert_eq!(full_span["metadata"]["k"], json!(2));
     assert_eq!(full_span["tags"], json!(["verification-2"]));
@@ -61,21 +87,81 @@ async fn delta_full_and_light_projections_differ_by_payload_privacy() -> Result<
 
     let light_response = request(&router, Method::GET, &format!("{TRACES_LIGHT}?{query}")).await?;
     let light = response_json(light_response, StatusCode::OK).await?;
-    let light_span = &light["spans"][0];
-    assert_eq!(light_span["traceId"], json!("TP2"));
+    let light_spans = light["spans"].as_array().ok_or("light spans missing")?;
+    assert_eq!(light_spans.len(), 2);
+    let light_span = light_spans
+        .iter()
+        .find(|span| span["traceId"] == json!("TP2"))
+        .ok_or("TP2 light delta span missing")?;
+    assert_eq!(light_span["metadata"]["k"], json!(2));
+    assert_eq!(light_span["error"]["message"], json!("boom-2"));
+    assert_eq!(light_span["status"], json!("error"));
+    assert_eq!(light_span["inputPreview"], json!("retained input"));
+    assert_eq!(light_span["outputPreview"], json!("retained output"));
+    let legacy_light_span = light_spans
+        .iter()
+        .find(|span| span["traceId"] == json!("TP"))
+        .ok_or("TP legacy light delta span missing")?;
+    assert_eq!(legacy_light_span["inputPreview"], json!("legacy input"));
+    assert_eq!(legacy_light_span["outputPreview"], json!("legacy output"));
+    assert_eq!(legacy_light_span["errorPreview"], json!("legacy error"));
+    for key in ["input", "output", "attributes", "tags", "links", "requestContext"] {
+        assert!(
+            legacy_light_span.get(key).is_none(),
+            "light projection must drop {key}"
+        );
+    }
+    assert_eq!(light_span["errorPreview"], json!("retained error"));
     for key in [
         "input",
         "output",
         "attributes",
-        "metadata",
         "tags",
         "links",
-        "error",
         "requestContext",
     ] {
         assert!(
             light_span.get(key).is_none(),
             "light projection must drop {key}"
+        );
+    }
+
+    let (full_page_status, full_page) =
+        get_json(&router, &format!("{TRACES}?perPage=10")).await?;
+    assert_eq!(full_page_status, StatusCode::OK);
+    let full_page_span = full_page["spans"]
+        .as_array()
+        .and_then(|spans| spans.iter().find(|span| span["traceId"] == json!("TP2")))
+        .ok_or("TP2 full page span missing")?;
+    assert_eq!(full_page_span["metadata"]["k"], json!(2));
+    assert_eq!(full_page_span["error"]["message"], json!("boom-2"));
+    assert_eq!(full_page_span["status"], json!("error"));
+
+    let (light_page_status, light_page) =
+        get_json(&router, &format!("{TRACES_LIGHT}?perPage=10")).await?;
+    assert_eq!(light_page_status, StatusCode::OK);
+    let light_page_span = light_page["spans"]
+        .as_array()
+        .and_then(|spans| spans.iter().find(|span| span["traceId"] == json!("TP2")))
+        .ok_or("TP2 light page span missing")?;
+    assert_eq!(light_page_span["metadata"]["k"], json!(2));
+    assert_eq!(light_page_span["error"]["message"], json!("boom-2"));
+    assert_eq!(light_page_span["status"], json!("error"));
+    assert_eq!(light_page_span["inputPreview"], json!("retained input"));
+    assert_eq!(light_page_span["outputPreview"], json!("retained output"));
+    assert_eq!(light_page_span["errorPreview"], json!("retained error"));
+
+    let legacy_light_span = light_page["spans"]
+        .as_array()
+        .and_then(|spans| spans.iter().find(|span| span["traceId"] == json!("TP")))
+        .ok_or("TP legacy light page span missing")?;
+    assert_eq!(legacy_light_span["inputPreview"], json!("legacy input"));
+    assert_eq!(legacy_light_span["outputPreview"], json!("legacy output"));
+    assert_eq!(legacy_light_span["errorPreview"], json!("legacy error"));
+    for key in ["input", "output", "attributes", "tags", "links", "requestContext"] {
+        assert!(
+            light_page_span.get(key).is_none(),
+            "light page projection must drop {key}"
         );
     }
     Ok(())
@@ -141,7 +227,7 @@ async fn delta_hides_a_trace_when_its_latest_root_is_outside_either_owner_scope(
     for trace_id in ["wrong-org", "wrong-user", "local"] {
         insert_root(&fx.pool, trace_id, "old", "2026-01-01 10:00:10", None).await?;
     }
-    sqlx::query(r#"INSERT INTO public.mastra_ai_spans
+    sqlx::query(r#"INSERT INTO public.scarlett_ai_spans
         ("traceId", "spanId", name, "spanType", "isEvent", "startedAt", "createdAt", "organizationId", "userId")
         VALUES ('wrong-org','new','Other org','agent_run',false,now(),now(),'peer','local'),
                ('wrong-user','new','Other user','agent_run',false,now(),now(),'local','peer')"#)
@@ -158,7 +244,7 @@ async fn delta_hides_a_trace_when_its_latest_root_is_outside_either_owner_scope(
 async fn backfill_is_ordered_and_idempotent_on_an_existing_schema() -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&db.url());
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     let pool = &storage.pool;
     crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
     insert_root(pool, "later", "root", "2026-01-02 00:00:00", None).await?;
@@ -326,7 +412,7 @@ async fn low_xact_horizon_delivers_pair_with_payload_while_intermediate_tx_held(
     let conn_m = PgPool::connect_lazy(&fx.url)?;
     let mut tx_m = conn_m.begin().await?;
     sqlx::query(
-        r#"INSERT INTO mastra_ai_spans
+        r#"INSERT INTO scarlett_ai_spans
              ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId")
            VALUES ('TX-M','m-held','Delta fixture','agent_run',false,'2026-01-01 10:00:00'::timestamp,'2026-01-01 10:00:05'::timestamp,'2026-01-01 10:00:00'::timestamp,NULL)"#,
     )
@@ -445,7 +531,7 @@ async fn root_deletion_exposes_survivor_and_last_root_yields_no_item() -> Result
         .ok_or("cursor missing")?
         .to_owned();
 
-    sqlx::query(r#"DELETE FROM mastra_ai_spans WHERE "traceId"='TDEL' AND "spanId"='del-new'"#)
+    sqlx::query(r#"DELETE FROM scarlett_ai_spans WHERE "traceId"='TDEL' AND "spanId"='del-new'"#)
         .execute(&fx.pool)
         .await?;
     let survivor = get_delta(&router, &format!("mode=delta&after={replaced_cursor}")).await?;
@@ -464,7 +550,7 @@ async fn root_deletion_exposes_survivor_and_last_root_yields_no_item() -> Result
         .ok_or("cursor missing")?
         .to_owned();
 
-    sqlx::query(r#"DELETE FROM mastra_ai_spans WHERE "traceId"='TDEL'"#)
+    sqlx::query(r#"DELETE FROM scarlett_ai_spans WHERE "traceId"='TDEL'"#)
         .execute(&fx.pool)
         .await?;
     let gone = get_delta(&router, &format!("mode=delta&after={survivor_cursor}")).await?;
@@ -502,7 +588,7 @@ async fn stale_cross_scope_root_never_consumes_a_delta_slot() -> Result<(), Box<
 
     insert_root(&fx.pool, "TSC-1", "s1", "2026-01-01 10:00:00", None).await?;
     sqlx::query(
-        r#"INSERT INTO public.mastra_ai_spans
+        r#"INSERT INTO public.scarlett_ai_spans
              ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt","parentSpanId","organizationId")
            VALUES ('XSCOPE','x1','Foreign org','agent_run',false,'2026-01-01 10:30:00'::timestamp,'2026-01-01 10:30:05'::timestamp,'2026-01-01 10:30:00'::timestamp,NULL,'peer')"#,
     )
@@ -583,12 +669,12 @@ async fn stale_irrelevant_removal_never_replays_or_suppresses_the_newer_root()
     // B updates the winning root above the held horizon; A then deletes the
     // older root below the horizon with the greatest cursor_id.
     sqlx::query(
-        r#"UPDATE mastra_ai_spans SET "endedAt" = '2026-01-01 11:00:00'::timestamp
+        r#"UPDATE scarlett_ai_spans SET "endedAt" = '2026-01-01 11:00:00'::timestamp
             WHERE "traceId" = 'TSOL' AND "spanId" = 'sol-new'"#,
     )
     .execute(&fx.pool)
     .await?;
-    sqlx::query(r#"DELETE FROM mastra_ai_spans WHERE "traceId" = 'TSOL' AND "spanId" = 'sol-old'"#)
+    sqlx::query(r#"DELETE FROM scarlett_ai_spans WHERE "traceId" = 'TSOL' AND "spanId" = 'sol-old'"#)
         .execute(&mut *tx_a)
         .await?;
     tx_a.commit().await?;
@@ -670,12 +756,12 @@ async fn relevant_removal_exposes_survivor_only_after_both_markers_clear_the_hor
     // The older root becomes the winner by taking the newest marker, then is
     // deleted; both markers sit above the held horizon.
     sqlx::query(
-        r#"UPDATE mastra_ai_spans SET "endedAt" = '2026-01-01 11:00:00'::timestamp
+        r#"UPDATE scarlett_ai_spans SET "endedAt" = '2026-01-01 11:00:00'::timestamp
             WHERE "traceId" = 'TREL' AND "spanId" = 'rel-old'"#,
     )
     .execute(&fx.pool)
     .await?;
-    sqlx::query(r#"DELETE FROM mastra_ai_spans WHERE "traceId" = 'TREL' AND "spanId" = 'rel-old'"#)
+    sqlx::query(r#"DELETE FROM scarlett_ai_spans WHERE "traceId" = 'TREL' AND "spanId" = 'rel-old'"#)
         .execute(&fx.pool)
         .await?;
 
@@ -742,7 +828,7 @@ async fn consecutive_irrelevant_removals_never_replay_the_winner() -> Result<(),
         .to_owned();
 
     sqlx::query(
-        r#"DELETE FROM mastra_ai_spans WHERE "traceId" = 'TSEQ' AND "spanId" = 'seq-old-1'"#,
+        r#"DELETE FROM scarlett_ai_spans WHERE "traceId" = 'TSEQ' AND "spanId" = 'seq-old-1'"#,
     )
     .execute(&fx.pool)
     .await?;
@@ -754,7 +840,7 @@ async fn consecutive_irrelevant_removals_never_replay_the_winner() -> Result<(),
     );
 
     sqlx::query(
-        r#"DELETE FROM mastra_ai_spans WHERE "traceId" = 'TSEQ' AND "spanId" = 'seq-old-2'"#,
+        r#"DELETE FROM scarlett_ai_spans WHERE "traceId" = 'TSEQ' AND "spanId" = 'seq-old-2'"#,
     )
     .execute(&fx.pool)
     .await?;

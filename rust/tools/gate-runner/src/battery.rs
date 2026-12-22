@@ -306,7 +306,7 @@ mod replay_isolation_tests {
     #[test]
     fn replay_fixture_passthrough_is_allowlisted() {
         assert!(validate_fixture_name("GITHUB_APP_PRIVATE_KEY"));
-        assert!(validate_fixture_name("MASTRACODE_PUBLIC_URL"));
+        assert!(validate_fixture_name("SCARLETT_PUBLIC_URL"));
         assert!(!validate_fixture_name("AWS_SECRET_ACCESS_KEY"));
         assert!(!validate_fixture_name("PGPASSWORD"));
         assert!(!validate_fixture_name("DATABASE_URL"));
@@ -344,9 +344,9 @@ fn validate_fixture_name(name: &str) -> bool {
             | "GITLAB_BASE_URL"
             | "GITLAB_WEBHOOK_SECRET"
             | "SCARLETT_PARITY_LOCAL_GITLAB_STATUS"
-            | "MASTRACODE_PUBLIC_URL"
-            | "MASTRACODE_UI_DIST"
-            | "MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER"
+            | "SCARLETT_PUBLIC_URL"
+            | "SCARLETT_UI_DIST"
+            | "SCARLETT_FACTORY_MCP_AUTHORIZATION_SERVER"
             | "SCARLETT_PARITY_GITLAB_STATUS_PORT"
     )
 }
@@ -382,20 +382,20 @@ fn configure_replay_environment(cmd: &mut Command, env_cfg: &BatteryEnv) -> Resu
         .env("PGPASSWORD", "")
         .env("SCARLETT_PARITY_DISPOSABLE_DB", "yes")
         .env("SCARLETT_PARITY_NATIVE_ONLY", "yes")
-        .env("MASTRA_TELEMETRY_DISABLED", "1")
+        .env("SCARLETT_TELEMETRY_DISABLED", "1")
         .env(
             "FACTORY_CREDENTIAL_ENCRYPTION_KEY",
             FACTORY_CREDENTIAL_ENCRYPTION_KEY,
         )
         .env("FACTORY_STATE_SECRET", FACTORY_STATE_SECRET)
         .env("SCARLETT_REPLAY_PG_PORT", &port)
-        .env("MASTRA_AUTO_REFRESH_PROVIDERS", "false")
-        .env("MASTRA_SKIP_DOTENV", "true")
+        .env("SCARLETT_AUTO_REFRESH_PROVIDERS", "false")
+        .env("SCARLETT_SKIP_DOTENV", "true")
         .env(
-            "MASTRACODE_UI_DIST",
-            env::var_os("SCARLETT_REPLAY_FIXTURE_MASTRACODE_UI_DIST")
+            "SCARLETT_UI_DIST",
+            env::var_os("SCARLETT_REPLAY_FIXTURE_SCARLETT_UI_DIST")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| env_cfg.repo_root.join("node_modules/mastra/dist/factory")),
+                .unwrap_or_else(|| env_cfg.repo_root.join("node_modules/scarlett/dist/factory")),
         );
     for (name, value) in env::vars_os() {
         let Some(name) = name.to_str() else { continue };

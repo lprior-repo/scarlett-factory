@@ -3,7 +3,7 @@ use scarlett_runtime::pg::agent_turn_admission::{
     ClaimOutcome, Settlement, begin_effect, claim_next_turn, ensure_admission_schema,
     settle_admission_turn,
 };
-use scarlett_runtime::pg::mastra_memory::NewMessage;
+use scarlett_runtime::pg::scarlett_memory::NewMessage;
 use serde_json::json;
 
 #[tokio::test]
@@ -26,7 +26,7 @@ async fn schema_install_runs_alongside_live_queue_traffic_without_deadlock()
             let queue_pool = pool.clone();
             queue_tasks.push(tokio::spawn(async move {
                 let thread = format!("concurrent-{index}");
-                scarlett_runtime::pg::mastra_memory::ensure_thread(&queue_pool, &thread, RESOURCE)
+                scarlett_runtime::pg::scarlett_memory::ensure_thread(&queue_pool, &thread, RESOURCE)
                     .await?;
                 for turn in 1..=3i64 {
                     let admitted =
@@ -76,7 +76,7 @@ async fn schema_install_runs_alongside_live_queue_traffic_without_deadlock()
                     )
                     .await?;
                     assert_eq!(
-                        scarlett_runtime::pg::mastra_memory::count_messages(
+                        scarlett_runtime::pg::scarlett_memory::count_messages(
                             &queue_pool,
                             &thread,
                             RESOURCE

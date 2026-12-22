@@ -1,8 +1,12 @@
+use scarlett_core::board_workflow::RunStore;
 use std::{
     error::Error,
     future::Future,
     path::Path,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -10,7 +14,7 @@ use scarlett_core::contracts::factory_board_run::{
     CardRunState, FACTORY_BOARD_WORKFLOW_ID, RunState, board_run_id,
 };
 use scarlett_runtime::pg::{
-    factory_board_workflow::{FactoryBoardWorkflow, FactoryBoardWorkflowError},
+    factory_board_workflow::{FactoryBoardWorkflow, FactoryBoardWorkflowError, WorkflowRunStore},
     workflow_history_import::{WorkflowHistoryImportOutcome, import_workflow_history_v1},
     workflow_owner_leases::{claim_run_ownership, release_run_ownership},
     workflow_schema::initialize_public_workflow_schema,
@@ -20,6 +24,7 @@ use sqlx::{
     PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
+use tokio::sync::{Notify, Semaphore};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -114,7 +119,7 @@ async fn forbid_legacy_snapshot_writes(pool: &PgPool) -> Result<(), sqlx::Error>
         END;
         $$;
         CREATE TRIGGER reject_factory_board_v1_write
-            BEFORE INSERT OR UPDATE OR DELETE ON public.mastra_workflow_snapshot
+            BEFORE INSERT OR UPDATE OR DELETE ON public.scarlett_workflow_snapshot
             FOR EACH ROW EXECUTE FUNCTION public.reject_factory_board_v1_write();
         "#,
     )
@@ -127,7 +132,7 @@ async fn assert_no_v1_row(pool: &PgPool, run_id: &str) -> TestResult {
     assert_eq!(
         count_rows(
             pool,
-            "mastra_workflow_snapshot",
+            "scarlett_workflow_snapshot",
             FACTORY_BOARD_WORKFLOW_ID,
             run_id
         )
@@ -159,7 +164,7 @@ async fn native_board_start_reload_competing_owner_resume_and_delete_use_v2_only
         assert_eq!(started["runId"], run_id);
         assert_eq!(started["status"], "suspended");
         let header: Value = sqlx::query_scalar(
-            "SELECT header FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+            "SELECT header FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
         )
         .bind(FACTORY_BOARD_WORKFLOW_ID)
         .bind(&run_id)
@@ -171,7 +176,7 @@ async fn native_board_start_reload_competing_owner_resume_and_delete_use_v2_only
         assert_eq!(
             count_rows(
                 &pool,
-                "mastra_workflow_runs",
+                "scarlett_workflow_runs",
                 FACTORY_BOARD_WORKFLOW_ID,
                 &run_id
             )
@@ -190,7 +195,7 @@ async fn native_board_start_reload_competing_owner_resume_and_delete_use_v2_only
             Some(&json!(input))
         );
         let persisted: Value = sqlx::query_scalar(
-            "SELECT header FROM public.mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
+            "SELECT header FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2",
         )
         .bind(FACTORY_BOARD_WORKFLOW_ID)
         .bind(&run_id)
@@ -198,7 +203,7 @@ async fn native_board_start_reload_competing_owner_resume_and_delete_use_v2_only
         .await?;
         assert_eq!(persisted["status"], "suspended");
         assert_eq!(
-            count_rows(&pool, "mastra_workflow_snapshot", FACTORY_BOARD_WORKFLOW_ID, &run_id).await?,
+            count_rows(&pool, "scarlett_workflow_snapshot", FACTORY_BOARD_WORKFLOW_ID, &run_id).await?,
             0
         );
 
@@ -273,7 +278,7 @@ async fn native_board_start_reload_competing_owner_resume_and_delete_use_v2_only
         );
         let entry_count: i64 = count_rows(
             &pool,
-            "mastra_workflow_run_entries",
+            "scarlett_workflow_run_entries",
             FACTORY_BOARD_WORKFLOW_ID,
             &run_id,
         )
@@ -288,7 +293,7 @@ async fn native_board_start_reload_competing_owner_resume_and_delete_use_v2_only
         assert_eq!(
             count_rows(
                 &pool,
-                "mastra_workflow_runs",
+                "scarlett_workflow_runs",
                 FACTORY_BOARD_WORKFLOW_ID,
                 &run_id
             )
@@ -298,7 +303,7 @@ async fn native_board_start_reload_competing_owner_resume_and_delete_use_v2_only
         assert_eq!(
             count_rows(
                 &pool,
-                "mastra_workflow_run_entries",
+                "scarlett_workflow_run_entries",
                 FACTORY_BOARD_WORKFLOW_ID,
                 &run_id
             )
@@ -306,6 +311,102 @@ async fn native_board_start_reload_competing_owner_resume_and_delete_use_v2_only
             0
         );
         assert_no_v1_row(&pool, &run_id).await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires SCARLETT_PG_TEST_DISPOSABLE=yes and SCARLETT_PG_TEST_SOCKET_DIR for a private PostgreSQL Unix socket"]
+async fn workflow_run_store_put_applies_payload_after_a_stale_missing_read() -> TestResult {
+    with_private_database(|pool| async move {
+        initialize_public_workflow_schema(&pool).await?;
+        let item = "native-board-put-race";
+        let run_id = board_run_id(item);
+        let database: String = sqlx::query_scalar("SELECT current_database()")
+            .fetch_one(&pool)
+            .await?;
+        let socket_dir = std::env::var("SCARLETT_PG_TEST_SOCKET_DIR")?;
+        let username = std::env::var("SCARLETT_PG_TEST_USER")?;
+        let password = std::env::var("SCARLETT_PG_TEST_PASSWORD")?;
+        let options = PgConnectOptions::new()
+            .host(&socket_dir)
+            .username(&username)
+            .password(&password)
+            .database(&database);
+
+        let armed = Arc::new(AtomicBool::new(false));
+        let reached = Arc::new(Notify::new());
+        let release = Arc::new(Semaphore::new(0));
+        let gated_pool = PgPoolOptions::new()
+            .max_connections(1)
+            .after_release({
+                let armed = Arc::clone(&armed);
+                let reached = Arc::clone(&reached);
+                let release = Arc::clone(&release);
+                move |_, _| {
+                    let armed = Arc::clone(&armed);
+                    let reached = Arc::clone(&reached);
+                    let release = Arc::clone(&release);
+                    Box::pin(async move {
+                        if armed.swap(false, Ordering::SeqCst) {
+                            reached.notify_one();
+                            let permit = release
+                                .acquire()
+                                .await
+                                .map_err(|_| sqlx::Error::PoolClosed)?;
+                            permit.forget();
+                        }
+                        Ok(true)
+                    })
+                }
+            })
+            .connect_with(options)
+            .await?;
+
+        armed.store(true, Ordering::SeqCst);
+        let attempt_pool = gated_pool.clone();
+        let attempt_run_id = run_id.clone();
+        let attempt = tokio::spawn(async move {
+            let workflow = FactoryBoardWorkflow::new(&attempt_pool);
+            let clock = AtomicU64::new(1_800_000_000_000);
+            let input_counter = AtomicU64::new(0);
+            let store = WorkflowRunStore::new(
+                &workflow,
+                "native-board-put-contender",
+                &clock,
+                &input_counter,
+            );
+            tokio::task::block_in_place(|| {
+                store.put(
+                    &attempt_run_id,
+                    json!(board_state("put", CardRunState::Running)),
+                )
+            })
+        });
+        reached.notified().await;
+
+        let initial = board_state("initial", CardRunState::Running);
+        FactoryBoardWorkflow::new(&pool)
+            .start_if_missing(item, "native-board-put-creator", &initial, || {
+                1_800_000_000_000
+            })
+            .await?;
+        release.add_permits(1);
+        match attempt.await? {
+            Ok(()) => {}
+            Err(error) => return Err(error.into()),
+        }
+
+        let stored = FactoryBoardWorkflow::new(&pool)
+            .load(item)
+            .await?
+            .ok_or("racing board put did not leave a workflow run")?;
+        assert_eq!(
+            stored.pointer("/context/phase/payload"),
+            Some(&json!(board_state("put", CardRunState::Running)))
+        );
+        gated_pool.close().await;
         Ok(())
     })
     .await
@@ -347,7 +448,7 @@ async fn imported_suspended_board_is_resumed_through_typed_board_api_without_v1_
             "timestamp": 1_700_000_000_001u64
         });
         sqlx::query(
-            r#"INSERT INTO public.mastra_workflow_snapshot
+            r#"INSERT INTO public.scarlett_workflow_snapshot
                (workflow_name, run_id, "resourceId", snapshot, "createdAt", "updatedAt")
                VALUES ($1, $2, NULL, $3, '2024-01-01', '2024-01-01')"#,
         )
@@ -361,7 +462,7 @@ async fn imported_suspended_board_is_resumed_through_typed_board_api_without_v1_
             WorkflowHistoryImportOutcome::Imported { entries: 3 },
         );
         assert_eq!(
-            count_rows(&pool, "mastra_workflow_runs", FACTORY_BOARD_WORKFLOW_ID, &run_id).await?,
+            count_rows(&pool, "scarlett_workflow_runs", FACTORY_BOARD_WORKFLOW_ID, &run_id).await?,
             1
         );
         let imported = FactoryBoardWorkflow::new(&pool)
@@ -370,11 +471,11 @@ async fn imported_suspended_board_is_resumed_through_typed_board_api_without_v1_
             .ok_or("suspended imported board did not load from native storage")?;
         assert_eq!(imported.pointer("/context/phase/payload"), Some(&json!(input)));
         assert_eq!(
-            count_rows(&pool, "mastra_workflow_snapshot", FACTORY_BOARD_WORKFLOW_ID, &run_id).await?,
+            count_rows(&pool, "scarlett_workflow_snapshot", FACTORY_BOARD_WORKFLOW_ID, &run_id).await?,
             1
         );
         let legacy_before: Value = sqlx::query_scalar(
-            "SELECT snapshot FROM public.mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
+            "SELECT snapshot FROM public.scarlett_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
         )
         .bind(FACTORY_BOARD_WORKFLOW_ID)
         .bind(&run_id)
@@ -403,7 +504,7 @@ async fn imported_suspended_board_is_resumed_through_typed_board_api_without_v1_
         assert_eq!(reloaded.pointer("/context/phase/payload"), Some(&json!(next)));
         assert_eq!(reloaded.pointer("/context/phase/metadata/iterationCount"), Some(&json!(2)));
         let preserved: Value = sqlx::query_scalar(
-            "SELECT snapshot FROM public.mastra_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
+            "SELECT snapshot FROM public.scarlett_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
         )
         .bind(FACTORY_BOARD_WORKFLOW_ID)
         .bind(&run_id)
@@ -411,7 +512,7 @@ async fn imported_suspended_board_is_resumed_through_typed_board_api_without_v1_
         .await?;
         assert_eq!(preserved, legacy_before);
         assert_eq!(
-            count_rows(&pool, "mastra_workflow_snapshot", FACTORY_BOARD_WORKFLOW_ID, &run_id).await?,
+            count_rows(&pool, "scarlett_workflow_snapshot", FACTORY_BOARD_WORKFLOW_ID, &run_id).await?,
             1
         );
         Ok(())

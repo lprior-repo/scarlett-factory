@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::Request;
@@ -9,6 +11,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::super::factory_catalog_custom_reads::url_problem;
+use super::super::factory_catalog_routes::{CustomProviders, custom_providers_unavailable};
 use super::check_client::{self, Failure};
 use super::draft::{self, CheckRequest, ConnectionDraft, Draft, InputError, Refusal, Resolved};
 use super::hosted_on_platform;
@@ -73,6 +76,7 @@ fn is_check_path(path: &str) -> bool {
 
 pub(in super::super) async fn check(
     Extension(storage): Extension<ProjectReads>,
+    Extension(domain): Extension<Arc<CustomProviders>>,
     request: Request,
 ) -> Response {
     if !is_check_path(request.uri().path()) {
@@ -80,6 +84,9 @@ pub(in super::super) async fn check(
     }
     if !super::super::factory_request_gate::local_request(&request) {
         return super::unauthorized(&request);
+    }
+    if !domain.initialize_model_catalog().await {
+        return custom_providers_unavailable(request.headers());
     }
     let key = &storage.sandbox_env_key;
     let client = &storage.provider_check_client;

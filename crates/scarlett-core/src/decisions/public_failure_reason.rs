@@ -20,7 +20,7 @@ pub const FACTORY_ERROR_NAMES: &[&str] = &[
     "IncidentioApiError",
     "LinearGraphqlError",
     "LinearReauthRequiredError",
-    "MastraGatewayError",
+    "ScarlettGatewayError",
     "MaterializeError",
     "PlatformConnectionNotConnectedError",
     "PullRequestClosedError",

@@ -17,42 +17,42 @@ macro_rules! projection_columns {
 }
 
 pub(crate) const LOCK_THREAD: &str =
-    r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1 FOR UPDATE"#;
+    r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1 FOR UPDATE"#;
 
 pub(crate) const LOCK_THREAD_SHARE: &str =
-    r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1 FOR SHARE"#;
+    r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1 FOR SHARE"#;
 
 pub(crate) const LOCK_ADMISSION: &str = concat!(
     "SELECT ",
     record_columns!(),
-    " FROM mastra_agent_turn_admissions WHERE thread_id = $1 AND admission_id = $2 FOR UPDATE"
+    " FROM scarlett_agent_turn_admissions WHERE thread_id = $1 AND admission_id = $2 FOR UPDATE"
 );
 
 pub(crate) const LOCK_ADMISSION_SHARE: &str = concat!(
     "SELECT ",
     projection_columns!(),
-    " FROM mastra_agent_turn_admissions WHERE thread_id = $1 AND admission_id = $2 FOR SHARE"
+    " FROM scarlett_agent_turn_admissions WHERE thread_id = $1 AND admission_id = $2 FOR SHARE"
 );
 
 pub(crate) const HEAD_ADMISSION: &str = concat!(
     "SELECT ",
     record_columns!(),
-    " FROM mastra_agent_turn_admissions WHERE thread_id = $1 AND state IN ('queued','reserved','effect_started','outcome_unknown') ORDER BY seq ASC LIMIT 1 FOR UPDATE"
+    " FROM scarlett_agent_turn_admissions WHERE thread_id = $1 AND state IN ('queued','reserved','effect_started','outcome_unknown') ORDER BY seq ASC LIMIT 1 FOR UPDATE"
 );
 
 pub(crate) const RETRY_LOOKUP: &str = concat!(
     "SELECT ",
     record_columns!(),
-    ", payload = $3 AS payload_matches FROM mastra_agent_turn_admissions WHERE thread_id = $1 AND retry_key = $2 FOR UPDATE"
+    ", payload = $3 AS payload_matches FROM scarlett_agent_turn_admissions WHERE thread_id = $1 AND retry_key = $2 FOR UPDATE"
 );
 
-pub(crate) const DEPTH_COUNT: &str = "SELECT count(*) FROM mastra_agent_turn_admissions WHERE thread_id = $1 AND state IN ('queued','reserved','effect_started','outcome_unknown')";
+pub(crate) const DEPTH_COUNT: &str = "SELECT count(*) FROM scarlett_agent_turn_admissions WHERE thread_id = $1 AND state IN ('queued','reserved','effect_started','outcome_unknown')";
 
 pub(crate) const MAX_SEQ: &str =
-    "SELECT coalesce(max(seq), 0) FROM mastra_agent_turn_admissions WHERE thread_id = $1";
+    "SELECT coalesce(max(seq), 0) FROM scarlett_agent_turn_admissions WHERE thread_id = $1";
 
 pub(crate) const INSERT_ADMISSION: &str = concat!(
-    "INSERT INTO mastra_agent_turn_admissions (thread_id, resource_id, seq, state, payload, retry_key, created_at, updated_at) VALUES ($1, $2, $3, 'queued', $4, $5, ",
+    "INSERT INTO scarlett_agent_turn_admissions (thread_id, resource_id, seq, state, payload, retry_key, created_at, updated_at) VALUES ($1, $2, $3, 'queued', $4, $5, ",
     now_ms!(),
     ", ",
     now_ms!(),
@@ -61,7 +61,7 @@ pub(crate) const INSERT_ADMISSION: &str = concat!(
 );
 
 pub(crate) const RESERVE_HEAD: &str = concat!(
-    "UPDATE mastra_agent_turn_admissions SET state = 'reserved', generation = generation + 1, attempt_owner = $2, lease_expires_at = ",
+    "UPDATE scarlett_agent_turn_admissions SET state = 'reserved', generation = generation + 1, attempt_owner = $2, lease_expires_at = ",
     now_ms!(),
     " + $3, updated_at = ",
     now_ms!(),
@@ -70,7 +70,7 @@ pub(crate) const RESERVE_HEAD: &str = concat!(
 );
 
 pub(crate) const RECLAIM_RESERVED: &str = concat!(
-    "UPDATE mastra_agent_turn_admissions SET generation = generation + 1, attempt_owner = $2, lease_expires_at = ",
+    "UPDATE scarlett_agent_turn_admissions SET generation = generation + 1, attempt_owner = $2, lease_expires_at = ",
     now_ms!(),
     " + $3, updated_at = ",
     now_ms!(),
@@ -81,7 +81,7 @@ pub(crate) const RECLAIM_RESERVED: &str = concat!(
 );
 
 pub(crate) const MARKER_EFFECT: &str = concat!(
-    "UPDATE mastra_agent_turn_admissions SET state = 'effect_started', effect_token = gen_random_uuid()::text, effect_started_at = ",
+    "UPDATE scarlett_agent_turn_admissions SET state = 'effect_started', effect_token = gen_random_uuid()::text, effect_started_at = ",
     now_ms!(),
     ", effect_lease_expires_at = ",
     now_ms!(),
@@ -94,7 +94,7 @@ pub(crate) const MARKER_EFFECT: &str = concat!(
 );
 
 pub(crate) const CONVERT_EXPIRED_EFFECT: &str = concat!(
-    "UPDATE mastra_agent_turn_admissions SET state = 'outcome_unknown', updated_at = ",
+    "UPDATE scarlett_agent_turn_admissions SET state = 'outcome_unknown', updated_at = ",
     now_ms!(),
     " WHERE thread_id = $1 AND admission_id = $2 AND state = 'effect_started' AND effect_lease_expires_at <= ",
     now_ms!(),
@@ -108,7 +108,7 @@ pub(crate) const CONVERT_EXPIRED_EFFECT: &str = concat!(
 pub(crate) const SETTLE_ADMISSION: &str = concat!(
     "WITH tick AS MATERIALIZED (SELECT ",
     now_ms!(),
-    " AS ms) UPDATE mastra_agent_turn_admissions SET state = $2, outcome_detail = $3::jsonb, settlement_fingerprint = $4, settled_at = tick.ms, updated_at = tick.ms FROM tick ",
+    " AS ms) UPDATE scarlett_agent_turn_admissions SET state = $2, outcome_detail = $3::jsonb, settlement_fingerprint = $4, settled_at = tick.ms, updated_at = tick.ms FROM tick ",
     "WHERE thread_id = $1 AND admission_id = $5 AND state = 'effect_started' AND effect_token = $6 AND generation = $7 AND attempt_owner = $8 AND effect_lease_expires_at > tick.ms ",
     "RETURNING admission_id, state"
 );
@@ -118,13 +118,13 @@ pub(crate) const SETTLE_ADMISSION: &str = concat!(
 /// UPDATE by LOCK_ADMISSION in the same transaction.
 pub(crate) const TERMINAL_REPLAY: &str = concat!(
     "SELECT COALESCE(outcome_detail = $2::jsonb, false) AS detail_matches ",
-    "FROM mastra_agent_turn_admissions WHERE thread_id = $1 AND admission_id = $3"
+    "FROM scarlett_agent_turn_admissions WHERE thread_id = $1 AND admission_id = $3"
 );
 
 pub(crate) const LIST_ADMISSIONS: &str = concat!(
     "SELECT ",
     projection_columns!(),
-    " FROM mastra_agent_turn_admissions WHERE thread_id = $1 AND seq > $2 ORDER BY seq ASC LIMIT $3"
+    " FROM scarlett_agent_turn_admissions WHERE thread_id = $1 AND seq > $2 ORDER BY seq ASC LIMIT $3"
 );
 
 pub(crate) const NOW_SCALAR: &str = concat!("SELECT ", now_ms!());

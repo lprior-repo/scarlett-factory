@@ -21,7 +21,6 @@ const SET_LOCAL_STATEMENT_TIMEOUT: &str = "SELECT set_config('statement_timeout'
 const MAX_RESPONSE_ITEMS: usize = 100_000;
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const BUDGET_EXCEEDED: &str = "Metric discovery response exceeded budget";
-static METRIC_ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 const METRIC_NAMES_SQL: &str = "SELECT DISTINCT payload->>'name' FROM scarlett_observability_events WHERE kind='metric' AND COALESCE(payload->>'name','') <> '' AND timestamp >= now() - INTERVAL '2592000 seconds' AND ($1='' OR left(payload->>'name', length($1)) = $1) AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1";
 const METRIC_LABEL_KEYS_SQL: &str = "SELECT DISTINCT key FROM scarlett_observability_events CROSS JOIN LATERAL jsonb_object_keys(CASE WHEN jsonb_typeof(payload->'labels')='object' THEN payload->'labels' ELSE '{}'::jsonb END) key WHERE kind='metric' AND payload->>'name'=$1 AND timestamp >= now() - INTERVAL '2592000 seconds' AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1";
 const METRIC_LABEL_VALUES_SQL: &str = "SELECT DISTINCT payload->'labels'->>$2 FROM scarlett_observability_events WHERE kind='metric' AND payload->>'name'=$1 AND payload->'labels' ? $2 AND COALESCE(payload->'labels'->>$2,'') <> '' AND timestamp >= now() - INTERVAL '2592000 seconds' AND ($3='' OR left(payload->'labels'->>$2, length($3)) = $3) AND COALESCE(payload->>'organizationId','local')='local' AND COALESCE(payload->>'userId','local')='local' ORDER BY 1";
@@ -76,39 +75,43 @@ pub(super) async fn read_metric(
     client: Option<&PgPool>,
     path: &str,
     query: Option<&str>,
-) -> Result<(StatusCode, Value), String> {
+) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, String> {
     let Some(route) = MetricRoute::from_path(path) else {
-        return Ok((StatusCode::NOT_FOUND, json!({"error": "Not found"})));
+        return Ok(super::observability_analytics::AdmissionReply::Complete((StatusCode::NOT_FOUND, json!({"error": "Not found"}))));
     };
     let params = match validate_metric(route, query) {
         Ok(params) => params,
-        Err(response) => return Ok(response),
+        Err(response) => return Ok(super::observability_analytics::AdmissionReply::Complete(response)),
     };
     let Some(client) = client else {
-        return Ok((
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::NOT_IMPLEMENTED,
             json!({"error": DOMAIN_UNAVAILABLE}),
-        ));
+        )));
     };
-    let Ok(_permit) = METRIC_ADMISSION.try_acquire() else {
-        return Ok((
+    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(
+        &super::observability_analytics::OBSERVABILITY_ADMISSION,
+        QUERY_DEADLINE,
+    )
+    .await else {
+        return Ok(super::observability_analytics::AdmissionReply::Busy((
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"error": "Metric discovery is busy"}),
-        ));
+        )));
     };
     let values =
-        match tokio::time::timeout(QUERY_DEADLINE, query_metric(client, route, &params)).await {
-            Err(_) => return Err("metric discovery deadline elapsed".to_owned()),
+        match tokio::time::timeout_at(deadline, query_metric(client, route, &params)).await {
+            Err(_) => return Ok(super::observability_analytics::AdmissionReply::Complete((StatusCode::GATEWAY_TIMEOUT, json!({"error":"Metric discovery timed out"})))),
             Ok(Err(QueryFailure::BudgetExceeded)) => {
-                return Ok((
+                return Ok(super::observability_analytics::AdmissionReply::Complete((
                     StatusCode::SERVICE_UNAVAILABLE,
                     json!({"error": BUDGET_EXCEEDED}),
-                ));
+                )));
             }
             Ok(Err(QueryFailure::Db(error))) => return Err(error),
             Ok(Ok(values)) => values,
         };
-    Ok((StatusCode::OK, json!({route.response_key(): values})))
+    Ok(super::observability_analytics::AdmissionReply::Complete((StatusCode::OK, json!({route.response_key(): values}))))
 }
 
 fn validate_metric(
@@ -375,23 +378,23 @@ pub(super) async fn read(
 ) -> Result<(StatusCode, Value), String> {
     let (sql, args): (&str, Vec<String>) = match path {
         "/api/observability/discovery/entity-types" => (
-            "SELECT DISTINCT \"entityType\" FROM mastra_ai_spans WHERE COALESCE(\"entityType\",'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') ORDER BY 1 LIMIT 1000",
+            "SELECT DISTINCT \"entityType\" FROM scarlett_ai_spans WHERE COALESCE(\"entityType\",'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') ORDER BY 1 LIMIT 1000",
             vec![],
         ),
         "/api/observability/discovery/entity-names" => (
-            "SELECT DISTINCT \"entityName\" FROM mastra_ai_spans WHERE COALESCE(\"entityName\",'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') AND ($1='' OR \"entityType\"=$1) ORDER BY 1 LIMIT 1000",
+            "SELECT DISTINCT \"entityName\" FROM scarlett_ai_spans WHERE COALESCE(\"entityName\",'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') AND ($1='' OR \"entityType\"=$1) ORDER BY 1 LIMIT 1000",
             vec![param(query, "entityType").unwrap_or_default()],
         ),
         "/api/observability/discovery/service-names" => (
-            "SELECT DISTINCT \"serviceName\" FROM mastra_ai_spans WHERE COALESCE(\"serviceName\",'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') ORDER BY 1 LIMIT 1000",
+            "SELECT DISTINCT \"serviceName\" FROM scarlett_ai_spans WHERE COALESCE(\"serviceName\",'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') ORDER BY 1 LIMIT 1000",
             vec![],
         ),
         "/api/observability/discovery/environments" => (
-            "SELECT DISTINCT environment FROM mastra_ai_spans WHERE COALESCE(environment,'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') ORDER BY 1 LIMIT 1000",
+            "SELECT DISTINCT environment FROM scarlett_ai_spans WHERE COALESCE(environment,'') <> '' AND (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') ORDER BY 1 LIMIT 1000",
             vec![],
         ),
         "/api/observability/discovery/tags" => (
-            "SELECT DISTINCT tag FROM mastra_ai_spans CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(tags)='array' THEN tags ELSE '[]'::jsonb END) tag WHERE (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') AND ($1='' OR \"entityType\"=$1) ORDER BY 1 LIMIT 1000",
+            "SELECT DISTINCT tag FROM scarlett_ai_spans CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(tags)='array' THEN tags ELSE '[]'::jsonb END) tag WHERE (\"organizationId\" IS NULL OR \"organizationId\"='local') AND (\"userId\" IS NULL OR \"userId\"='local') AND ($1='' OR \"entityType\"=$1) ORDER BY 1 LIMIT 1000",
             vec![param(query, "entityType").unwrap_or_default()],
         ),
         _ => return Ok((StatusCode::NOT_FOUND, json!({"error":"Not found"}))),

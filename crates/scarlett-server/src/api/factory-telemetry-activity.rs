@@ -14,7 +14,7 @@ use crate::units::add_cors;
 
 const BODY_LIMIT: usize = 512;
 const ALLOW_HEADERS: HeaderValue = HeaderValue::from_static(
-    "Content-Type,Authorization,A2A-Version,x-mastra-client-type,x-mastra-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
+    "Content-Type,Authorization,A2A-Version,x-scarlett-client-type,x-scarlett-dev-playground,Mcp-Protocol-Version,Mcp-Method,Mcp-Name",
 );
 const ALLOW_METHODS: HeaderValue = HeaderValue::from_static("GET,POST,PUT,PATCH,DELETE,OPTIONS");
 const MAX_AGE: HeaderValue = HeaderValue::from_static("3600");
@@ -140,7 +140,7 @@ fn request_origin(headers: &HeaderMap) -> Option<&str> {
 }
 
 fn allowed_origin(origin: &str) -> bool {
-    let public_origin = crate::launch_environment::var("MASTRACODE_PUBLIC_URL").map_or_else(
+    let public_origin = crate::launch_environment::var("SCARLETT_PUBLIC_URL").map_or_else(
         || LOCAL_PUBLIC_ORIGIN.to_owned(),
         |value| value.trim_end_matches('/').to_owned(),
     );

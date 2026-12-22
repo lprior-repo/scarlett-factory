@@ -407,17 +407,6 @@ impl TurnWire for AnthropicWire<'_> {
     }
 
     fn record_results(&self, messages: &mut Self::Transcript, results: Vec<Part>) {
-        // Only a complete, immediately repeated exchange is a replay. A reused
-        // call ID alone cannot identify an earlier observation.
-        if let [.., previous, observation, current] = messages.as_slice()
-            && previous.role == Role::Assistant
-            && observation.role == Role::Tool
-            && previous == current
-            && observation.parts == results
-        {
-            messages.pop();
-            return;
-        }
         upsert(
             messages,
             Message {

@@ -21,6 +21,7 @@ type TestResult<T> = Result<T, Box<dyn Error>>;
 // The endpoint has two process-wide admission permits; independently seeded
 // fixtures must not consume another test's permit while it holds database locks.
 static SCORE_FIXTURE: Mutex<()> = Mutex::const_new(());
+pub(super) static DELIBERATE_ADMISSION_SATURATION: Mutex<()> = Mutex::const_new(());
 
 struct Fixture {
     db: ReplayDb,
@@ -43,7 +44,7 @@ impl Fixture {
     }
 
     fn router(&self, enable: bool) -> Router {
-        let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
+        let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
             &self.db.url(),
         );
         self.router_with_pool(enable, storage.pool)
@@ -51,7 +52,7 @@ impl Fixture {
 
     fn router_with_pool(&self, enable: bool, pool: PgPool) -> Router {
         let mut storage =
-            crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
                 &self.db.url(),
             );
         storage.pool = pool;
@@ -373,6 +374,22 @@ async fn repeated_score_sources_bind_the_driver_text_without_widening_the_filter
     // Then the bound text matches exactly one source; it is not an IN filter.
     assert_eq!(status, StatusCode::OK, "{result}");
     assert_eq!(result, json!({"value":7}));
+    Ok(())
+}
+
+#[tokio::test]
+async fn queued_admission_runs_after_capacity_is_released() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let _saturation = DELIBERATE_ADMISSION_SATURATION.lock().await;
+    use crate::units::observability_analytics::{OBSERVABILITY_ADMISSION, OBSERVABILITY_ADMISSION_LIMIT};
+    let permits = OBSERVABILITY_ADMISSION.acquire_many(OBSERVABILITY_ADMISSION_LIMIT as u32).await?;
+    let router = f.router(true);
+    let queued = send(&router, Body::from(r#"{"scorerId":"judge","aggregation":"count"}"#), None);
+    tokio::pin!(queued);
+    assert!(futures_util::poll!(&mut queued).is_pending());
+    drop(permits);
+    let (status, result) = queued.await?;
+    assert_eq!(status, StatusCode::OK, "{result}");
     Ok(())
 }
 

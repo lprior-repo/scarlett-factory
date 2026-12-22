@@ -96,7 +96,7 @@ async fn insert_detail(
     row: DetailRow<'_>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO mastra_ai_spans
+        r#"INSERT INTO scarlett_ai_spans
              ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt",
               "parentSpanId","entityId","organizationId","userId","input","output","attributes","error")
            VALUES ($1,$2,$3,$4,false,$5::text::timestamp,$6::text::timestamp,$5::text::timestamp,
@@ -175,30 +175,124 @@ async fn detail_full_keeps_private_payloads_while_light_strips_them() -> TestRes
     assert_eq!(full_spans[1]["output"], json!({"rows":1}));
     assert_eq!(full_spans[1]["status"], json!("success"));
 
+    let (branch_status, branch) =
+        get_json(&router, &format!("{TRACE_DETAIL}/TFL/branches/root")).await?;
+    assert_eq!(branch_status, StatusCode::OK);
+    let branch_spans = branch["spans"].as_array().ok_or("branch spans missing")?;
+    assert_eq!(branch_spans.len(), 2);
+    for (span, full_span) in branch_spans.iter().zip(full_spans) {
+        for (key, value) in full_span.as_object().ok_or("full span must be an object")? {
+            if key != "status" {
+                assert_eq!(span.get(key), Some(value), "branch must retain {key}");
+            }
+        }
+    }
+    assert!(branch_spans.iter().all(|span| span.get("status").is_none()));
+    let branch_fields = [
+        "traceId",
+        "spanId",
+        "name",
+        "spanType",
+        "isEvent",
+        "startedAt",
+        "parentSpanId",
+        "endedAt",
+        "entityType",
+        "entityId",
+        "entityName",
+        "parentEntityType",
+        "parentEntityId",
+        "parentEntityName",
+        "rootEntityType",
+        "rootEntityId",
+        "rootEntityName",
+        "userId",
+        "organizationId",
+        "resourceId",
+        "runId",
+        "sessionId",
+        "threadId",
+        "requestId",
+        "environment",
+        "serviceName",
+        "scope",
+        "entityVersionId",
+        "parentEntityVersionId",
+        "rootEntityVersionId",
+        "experimentId",
+        "source",
+        "metadata",
+        "tags",
+        "attributes",
+        "links",
+        "input",
+        "output",
+        "error",
+        "requestContext",
+        "inputPreview",
+        "outputPreview",
+        "errorPreview",
+        "timeToFirstChunkMs",
+        "externalParentSpanId",
+        "resumedFromSpanId",
+        "model",
+        "provider",
+        "outcome",
+        "stopReason",
+        "stopReasonContext",
+        "timeToFirstTokenMs",
+        "errorCount",
+        "createdAt",
+        "updatedAt",
+    ];
+    assert!(branch_spans.iter().all(|span| span.as_object().is_some_and(|fields| {
+        fields.keys().all(|key| branch_fields.contains(&key.as_str()))
+    })));
+
     let (status, light) = get_json(&router, &format!("{TRACE_DETAIL}/TFL/light")).await?;
     assert_eq!(status, StatusCode::OK);
     let light_spans = light["spans"].as_array().ok_or("light spans missing")?;
     assert_eq!(light_spans.len(), 2);
     for (full_span, light_span) in full_spans.iter().zip(light_spans) {
-        for key in [
-            "input",
-            "output",
-            "attributes",
-            "metadata",
-            "tags",
-            "links",
-            "error",
-            "requestContext",
-        ] {
+        for key in ["input", "output", "attributes", "metadata", "tags", "links", "requestContext"] {
             assert!(
                 light_span.get(key).is_none(),
                 "light detail must strip {key}: {light_span}"
             );
         }
+        let light_fields = [
+            "traceId",
+            "spanId",
+            "name",
+            "spanType",
+            "isEvent",
+            "startedAt",
+            "parentSpanId",
+            "endedAt",
+            "error",
+            "status",
+            "entityType",
+            "entityId",
+            "entityName",
+            "threadId",
+            "resourceId",
+            "inputPreview",
+            "outputPreview",
+            "errorPreview",
+            "createdAt",
+            "updatedAt",
+        ];
+        assert!(light_span.as_object().is_some_and(|fields| {
+            fields.keys().all(|key| light_fields.contains(&key.as_str()))
+        }));
         assert_eq!(light_span["spanId"], full_span["spanId"]);
         assert_eq!(light_span["status"], full_span["status"]);
+        assert_eq!(light_span["error"], full_span["error"]);
         assert_eq!(light_span["name"], full_span["name"]);
         assert_eq!(light_span["parentSpanId"], full_span["parentSpanId"]);
+        assert_eq!(light_span["inputPreview"], json!(null));
+        assert_eq!(light_span["outputPreview"], json!(null));
+        assert_eq!(light_span["errorPreview"], json!(null));
     }
     Ok(())
 }
@@ -339,10 +433,12 @@ async fn span_detail_returns_full_span_and_exact_404_bodies() -> TestResult<()> 
     )
     .await?;
 
-    let (status, span) = get_json(&router, &format!("{TRACE_DETAIL}/TSP/spans/s1")).await?;
+    let (status, body) = get_json(&router, &format!("{TRACE_DETAIL}/TSP/spans/s1")).await?;
     assert_eq!(status, StatusCode::OK);
+    let span = &body["span"];
     assert_eq!(span["spanId"], json!("s1"));
     assert_eq!(span["traceId"], json!("TSP"));
+    assert!(span.get("status").is_none());
     assert_eq!(span["input"], json!({"q":"x"}));
     assert_eq!(span["output"], json!({"rows":1}));
 

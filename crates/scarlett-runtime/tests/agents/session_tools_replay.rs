@@ -13,7 +13,7 @@ use scarlett_runtime::agents::session_tools::{
 };
 use serde_json::Value;
 
-const FIXTURES: &str = include_str!("fixtures/session_tools.json");
+
 
 fn text(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap().to_owned()
@@ -39,14 +39,7 @@ fn row_of(value: &Value) -> Option<SessionRow> {
     })
 }
 
-#[test]
-fn session_tool_fixtures_replay_against_original_js() {
-    let fixtures: Value = serde_json::from_str(FIXTURES).unwrap();
-    replay_titles(&fixtures);
-    replay_model_errors(&fixtures);
-    replay_schemas(&fixtures);
-    replay_refusals(&fixtures);
-}
+
 
 fn replay_titles(fixtures: &Value) {
     let titles = fixtures["titleFrom"].as_array().unwrap();

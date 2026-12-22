@@ -1,4 +1,4 @@
-CREATE TABLE mastra_dataset_items (
+CREATE TABLE scarlett_dataset_items (
     id text NOT NULL,
     "datasetId" text NOT NULL,
     "datasetVersion" integer NOT NULL,
@@ -12,10 +12,10 @@ CREATE TABLE mastra_dataset_items (
     PRIMARY KEY (id, "datasetVersion")
 );
 
-INSERT INTO mastra_dataset_items
+INSERT INTO scarlett_dataset_items
     (id, "datasetId", "datasetVersion", input, "groundTruth", "requestContext", metadata)
 VALUES
     ('alpha', 'ds', 1, '{"prompt":"alpha-v1"}', '{"answer":"alpha"}', '{"actor":"fixture"}', '{"tag":"alpha"}'),
     ('beta', 'ds', 1, '{"prompt":"beta-v1"}', '{"answer":"beta-v1"}', '{"actor":"fixture"}', '{"tag":"beta-v1"}');
 
-UPDATE mastra_dataset_items SET "scorerIds" = '["accuracy"]' WHERE id = 'alpha';
+UPDATE scarlett_dataset_items SET "scorerIds" = '["accuracy"]' WHERE id = 'alpha';

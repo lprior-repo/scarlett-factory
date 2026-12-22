@@ -1,29 +1,29 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::json::{JsonValue, parse_json};
-use crate::util::{TempDir, assert_equal_text, repo_root, sha256_hex};
+use crate::util::{TempDir, repo_root, sha256_hex};
 
 pub fn canonicalize_scores_registry(raw_json: &str) -> Result<String, String> {
     let parsed = parse_json(raw_json)?;
     if parsed.as_object().is_none() {
-        return Err("Mastra scorer registry must be a JSON object".to_string());
+        return Err("Scarlett scorer registry must be a JSON object".to_string());
     }
     Ok(format!("{}\n", parsed.to_canonical_string()))
 }
 
-pub fn cmd_regen_factory_mastra_api_scores(args: &[String]) -> Result<(), String> {
+pub fn cmd_regen_factory_scarlett_api_scores(args: &[String]) -> Result<(), String> {
     let source_arg = args.first().ok_or_else(|| {
-        "usage: parity-ops regen-factory-mastra-api-scores SOURCE_PATH [--check|--write]"
+        "usage: parity-ops regen-factory-scarlett-api-scores SOURCE_PATH [--check|--write]"
             .to_string()
     })?;
     let mode = args.get(1).map(String::as_str).unwrap_or("--check");
     if mode != "--check" && mode != "--write" {
         return Err(
-            "usage: parity-ops regen-factory-mastra-api-scores SOURCE_PATH [--check|--write]"
+            "usage: parity-ops regen-factory-scarlett-api-scores SOURCE_PATH [--check|--write]"
                 .to_string(),
         );
     }
@@ -32,9 +32,9 @@ pub fn cmd_regen_factory_mastra_api_scores(args: &[String]) -> Result<(), String
         fs::read_to_string(&source)
             .map_err(|e| format!("failed to read {}: {e}", source.display()))?
     } else if source.is_dir() {
-        let direct = source
-            .join("crates/scarlett-server/assets/factory-mastra-api-scores-registry.json");
-        let nested = source.join("rust/parity/factory-mastra-api-scores-registry.json");
+        let direct =
+            source.join("crates/scarlett-server/assets/factory-scarlett-api-scores-registry.json");
+        let nested = source.join("rust/parity/factory-scarlett-api-scores-registry.json");
         if direct.is_file() {
             fs::read_to_string(&direct)
                 .map_err(|e| format!("failed to read {}: {e}", direct.display()))?
@@ -52,7 +52,7 @@ pub fn cmd_regen_factory_mastra_api_scores(args: &[String]) -> Result<(), String
     };
     let canonical = canonicalize_scores_registry(&raw_json)?;
     let root = repo_root()?.join("crates/scarlett-server/assets");
-    let dest = root.join("factory-mastra-api-scores-registry.json");
+    let dest = root.join("factory-scarlett-api-scores-registry.json");
     if mode == "--write" {
         fs::write(&dest, &canonical)
             .map_err(|e| format!("failed to write {}: {e}", dest.display()))?;
@@ -61,7 +61,7 @@ pub fn cmd_regen_factory_mastra_api_scores(args: &[String]) -> Result<(), String
             .map_err(|e| format!("failed to read {}: {e}", dest.display()))?;
         if existing != canonical {
             return Err(format!(
-                "Generated Mastra scorer registry is stale. Run parity-ops regen-factory-mastra-api-scores {} --write.",
+                "Generated Scarlett scorer registry is stale. Run parity-ops regen-factory-scarlett-api-scores {} --write.",
                 source.display()
             ));
         }
@@ -99,7 +99,9 @@ pub fn build_status_voice_versions(
     let items = parsed
         .as_array()
         .or_else(|| parsed.get("packages").and_then(JsonValue::as_array))
-        .ok_or_else(|| "Mastra package source must be an array or an object with a packages array".to_string())?;
+        .ok_or_else(|| {
+            "Scarlett package source must be an array or an object with a packages array".to_string()
+        })?;
     let mut pkgs: Vec<(String, JsonValue)> = Vec::new();
     for item in items {
         if let (Some(name), Some(_ver)) = (
@@ -119,20 +121,19 @@ pub fn build_status_voice_versions(
 
 pub fn cmd_regen_factory_status_voice_versions(args: &[String]) -> Result<(), String> {
     let repo = repo_root()?;
-    let manifest = args
-        .first()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| repo.join("crates/scarlett-server/assets/factory-mastra-packages-response.json"));
+    let manifest = args.first().map(PathBuf::from).unwrap_or_else(|| {
+        repo.join("crates/scarlett-server/assets/factory-scarlett-packages-response.json")
+    });
     let mode = args.get(1).map(String::as_str).unwrap_or("--check");
     if mode != "--check" && mode != "--write" {
         return Err(
-            "usage: parity-ops regen-factory-status-voice-versions [mastra-packages.json] [--check|--write]"
+            "usage: parity-ops regen-factory-status-voice-versions [scarlett-packages.json] [--check|--write]"
                 .to_string(),
         );
     }
     if !manifest.is_file() {
         return Err(format!(
-            "Mastra package manifest not found: {}",
+            "Scarlett package manifest not found: {}",
             manifest.display()
         ));
     }
@@ -161,28 +162,19 @@ pub fn cmd_regen_factory_status_voice_versions(args: &[String]) -> Result<(), St
     Ok(())
 }
 
-pub fn extract_openrouter_catalog(registry_json: &str) -> Result<String, String> {
-    let root = parse_json(registry_json)?;
-    let openrouter = root
-        .get("providers")
-        .and_then(|p| p.get("openrouter"))
-        .ok_or_else(|| "providers.openrouter missing from registry".to_string())?;
-    let models = openrouter
-        .get("models")
-        .filter(|v| v.as_array().is_some())
-        .cloned()
-        .ok_or_else(|| {
-            "providers.openrouter catalog shape changed: models not array".to_string()
-        })?;
-    let dates = openrouter
-        .get("modelReleaseDates")
-        .filter(|v| v.as_object().is_some())
-        .cloned()
-        .ok_or_else(|| {
-            "providers.openrouter catalog shape changed: modelReleaseDates not object".to_string()
-        })?;
-    let obj = JsonValue::object(vec![("models", models), ("modelReleaseDates", dates)]);
-    Ok(format!("{}\n", obj.to_canonical_string()))
+fn find_installed_provider_registry(app: &Path, package_key: &str) -> Result<PathBuf, String> {
+    let package = package_key
+        .strip_prefix("node_modules/")
+        .ok_or_else(|| format!("invalid package-lock entry {package_key}"))?;
+    let registry = app
+        .join("node_modules")
+        .join(package)
+        .join("dist/provider-registry.json");
+    if registry.is_file() {
+        Ok(registry)
+    } else {
+        Err(format!("missing installed provider registry {}", registry.display()))
+    }
 }
 
 pub fn cmd_refresh_factory_provider_registries(args: &[String]) -> Result<(), String> {
@@ -195,21 +187,31 @@ pub fn cmd_refresh_factory_provider_registries(args: &[String]) -> Result<(), St
     }
     let repo = repo_root()?;
     let core_assets = repo.join("crates/scarlett-core/assets");
-    let server_assets = repo.join("crates/scarlett-server/assets");
-    let openrouter = server_assets.join("factory-openrouter-provider-registry.json");
-    let checksum = server_assets.join("factory-openrouter-provider-registry.json.sha256");
-    let registry = core_assets.join("factory-mastra-provider-registry.json");
+    let registry = core_assets.join("factory-provider-registry.json");
 
     let lock_raw = fs::read_to_string(repo.join("package-lock.json"))
         .map_err(|e| format!("failed to read package-lock.json: {e}"))?;
     let lock = parse_json(&lock_raw)?;
-    let resolved = lock
+    let packages = lock
         .get("packages")
-        .and_then(|p| p.get("node_modules/@mastra/core"))
-        .and_then(|pkg| pkg.get("resolved"))
+        .and_then(JsonValue::as_object)
+        .ok_or_else(|| "packages missing in package-lock.json".to_string())?;
+    let mut package_entries = packages.iter().filter(|(name, package)| {
+        name.starts_with("node_modules/")
+            && name.ends_with("/core")
+            && package.get("resolved").and_then(JsonValue::as_str).is_some()
+    });
+    let (package_key, package) = package_entries
+        .next()
+        .ok_or_else(|| "core package resolved entry missing in package-lock.json".to_string())?;
+    if package_entries.next().is_some() {
+        return Err("multiple core package resolved entries in package-lock.json".to_string());
+    }
+    let resolved = package
+        .get("resolved")
         .and_then(JsonValue::as_str)
         .ok_or_else(|| {
-            "node_modules/@mastra/core.resolved missing in package-lock.json".to_string()
+            "core package resolved entry missing in package-lock.json".to_string()
         })?;
     let rel = resolved.strip_prefix("file:").unwrap_or(resolved);
     let tarball = repo.join(rel);
@@ -237,8 +239,7 @@ pub fn cmd_refresh_factory_provider_registries(args: &[String]) -> Result<(), St
         let app = args.get(1).ok_or_else(|| {
             "usage: parity-ops refresh-factory-provider-registries --check-lab APP".to_string()
         })?;
-        let installed =
-            PathBuf::from(app).join("node_modules/@mastra/core/dist/provider-registry.json");
+        let installed = find_installed_provider_registry(Path::new(app), package_key)?;
         let installed_bytes = fs::read(&installed)
             .map_err(|e| format!("failed to read {}: {e}", installed.display()))?;
         if installed_bytes != registry_bytes {
@@ -251,53 +252,25 @@ pub fn cmd_refresh_factory_provider_registries(args: &[String]) -> Result<(), St
         return Ok(());
     }
 
-    let registry_text = String::from_utf8(registry_bytes.clone())
-        .map_err(|e| format!("provider-registry.json is not valid UTF-8: {e}"))?;
-    let openrouter_text = extract_openrouter_catalog(&registry_text)?;
-    let digest = sha256_hex(openrouter_text.as_bytes());
-    let expected_checksum_line = format!("{digest}  factory-openrouter-provider-registry.json\n");
-
     if mode == "--write" {
-        fs::write(&openrouter, &openrouter_text)
-            .map_err(|e| format!("write {}: {e}", openrouter.display()))?;
         fs::write(&registry, &registry_bytes)
             .map_err(|e| format!("write {}: {e}", registry.display()))?;
-        fs::write(&checksum, &expected_checksum_line)
-            .map_err(|e| format!("write {}: {e}", checksum.display()))?;
-        println!(
-            "updated factory-openrouter-provider-registry.json and factory-mastra-provider-registry.json from {tarball_name}"
-        );
+        println!("updated factory-provider-registry.json from {tarball_name}");
         return Ok(());
     }
 
-    let existing_or = fs::read_to_string(&openrouter)
-        .map_err(|e| format!("read {}: {e}", openrouter.display()))?;
-    assert_equal_text(
-        "factory-openrouter-provider-registry.json",
-        &openrouter_text,
-        &existing_or,
-    )?;
     let existing_reg =
         fs::read(&registry).map_err(|e| format!("read {}: {e}", registry.display()))?;
     if existing_reg != registry_bytes {
         return Err(format!(
-            "factory-mastra-provider-registry.json differs from {tarball_name}"
+            "factory-provider-registry.json differs from {tarball_name}"
         ));
     }
-    let existing_sum =
-        fs::read_to_string(&checksum).map_err(|e| format!("read {}: {e}", checksum.display()))?;
-    let recorded_hex = existing_sum.split_whitespace().next().unwrap_or("");
-    if recorded_hex != digest {
-        return Err(format!(
-            "checksum mismatch in {}: expected {digest}, found {recorded_hex}",
-            checksum.display()
-        ));
-    }
-    println!("verified bundled provider registries against {tarball_name}");
+    println!("verified bundled provider registry against {tarball_name}");
     Ok(())
 }
 
-pub const MASTRA_UPSTREAM_PIN: &str = "f342fd8c07f68339b254d15efa4ce91028efb116";
+pub const SOURCE_SNAPSHOT_PIN: &str = "f342fd8c07f68339b254d15efa4ce91028efb116";
 
 pub fn parse_pnpm_workspace_patterns(yaml: &str) -> Vec<String> {
     let mut in_packages = false;
@@ -341,20 +314,20 @@ pub fn workspace_membership(file_path: &str, patterns: &[String]) -> &'static st
     "outside-workspace"
 }
 
-pub fn cmd_inventory_mastra_upstream(args: &[String]) -> Result<(), String> {
+pub fn cmd_inventory_source_snapshot(args: &[String]) -> Result<(), String> {
     if args.len() != 1 {
         return Err(
-            "usage: parity-ops inventory-mastra-upstream /path/to/mastra-checkout".to_string(),
+            "usage: parity-ops inventory-source-snapshot /path/to/source-checkout".to_string(),
         );
     }
-    let upstream = &args[0];
+    let source_checkout = &args[0];
     let scarlett = repo_root()?;
-    let pin = MASTRA_UPSTREAM_PIN;
+    let pin = SOURCE_SNAPSHOT_PIN;
 
     let check = Command::new("git")
         .args([
             "-C",
-            upstream,
+            source_checkout,
             "cat-file",
             "-e",
             &format!("{pin}^{{commit}}"),
@@ -362,11 +335,11 @@ pub fn cmd_inventory_mastra_upstream(args: &[String]) -> Result<(), String> {
         .status()
         .map_err(|e| format!("failed to run git: {e}"))?;
     if !check.success() {
-        return Err(format!("Missing pinned upstream commit {pin}"));
+        return Err(format!("Missing pinned source snapshot commit {pin}"));
     }
 
     let ls_out = Command::new("git")
-        .args(["-C", upstream, "ls-tree", "-rz", "--name-only", pin])
+        .args(["-C", source_checkout, "ls-tree", "-rz", "--name-only", pin])
         .output()
         .map_err(|e| format!("git ls-tree failed: {e}"))?;
     if !ls_out.status.success() {
@@ -382,14 +355,14 @@ pub fn cmd_inventory_mastra_upstream(args: &[String]) -> Result<(), String> {
     let ws_out = Command::new("git")
         .args([
             "-C",
-            upstream,
+            source_checkout,
             "show",
             &format!("{pin}:pnpm-workspace.yaml"),
         ])
         .output()
         .map_err(|e| format!("git show pnpm-workspace.yaml failed: {e}"))?;
     if !ws_out.status.success() {
-        return Err("failed to read pnpm-workspace.yaml from upstream".to_string());
+        return Err("failed to read pnpm-workspace.yaml from source snapshot".to_string());
     }
     let patterns = parse_pnpm_workspace_patterns(&String::from_utf8_lossy(&ws_out.stdout));
     if patterns.is_empty() {
@@ -404,7 +377,7 @@ pub fn cmd_inventory_mastra_upstream(args: &[String]) -> Result<(), String> {
     let mut manifest_entries = Vec::new();
     for file in &manifests {
         let blob = Command::new("git")
-            .args(["-C", upstream, "show", &format!("{pin}:{file}")])
+            .args(["-C", source_checkout, "show", &format!("{pin}:{file}")])
             .output()
             .map_err(|e| format!("git show {file}: {e}"))?;
         if !blob.status.success() {
@@ -435,7 +408,7 @@ pub fn cmd_inventory_mastra_upstream(args: &[String]) -> Result<(), String> {
         ]));
     }
 
-    let _scratch = TempDir::new("mastra-inventory")?;
+    let _scratch = TempDir::new("snapshot-inventory")?;
     let mut vendor_entries = BTreeMap::new();
     let vendor_dir = scarlett.join("vendor");
     if vendor_dir.is_dir() {

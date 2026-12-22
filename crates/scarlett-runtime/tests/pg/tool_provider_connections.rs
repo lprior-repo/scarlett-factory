@@ -7,8 +7,8 @@ use std::error::Error;
 #[path = "support/mod.rs"]
 mod support;
 
-const SCHEMA: &str = include_str!("../../../../migrations/whole-schema-mastra.sql");
-const CONNECTION_TABLE: &str = "CREATE TABLE IF NOT EXISTS public.mastra_tool_provider_connections";
+const SCHEMA: &str = include_str!("../../../../migrations/whole-schema-scarlett.sql");
+const CONNECTION_TABLE: &str = "CREATE TABLE IF NOT EXISTS public.scarlett_tool_provider_connections";
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -19,7 +19,7 @@ async fn insert_connection(
     connection_id: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO mastra_tool_provider_connections
+        "INSERT INTO scarlett_tool_provider_connections
              (\"authorId\", \"providerId\", \"connectionId\", toolkit, scope, \"createdAt\", \"updatedAt\")
          VALUES ($1, $2, $3, 'fixture-toolkit', 'per-author', now(), now())",
     )
@@ -40,7 +40,7 @@ async fn persisted(
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS (
-             SELECT 1 FROM mastra_tool_provider_connections
+             SELECT 1 FROM scarlett_tool_provider_connections
              WHERE \"authorId\" = $1 AND \"providerId\" = $2 AND toolkit = $3 AND \"connectionId\" = $4
          )",
     )

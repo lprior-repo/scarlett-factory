@@ -23,7 +23,7 @@ async fn insert_run(
     shared: bool,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO public.mastra_workflow_runs
+        r#"INSERT INTO public.scarlett_workflow_runs
            (workflow_name, run_id, status, header, "lastSeq", "startStateSeq", "stateShared",
             "stateSeq", "statePatchCount", "statePatchBytes", "runToken", "createdAt",
             "updatedAt", "createdAtZ", "updatedAtZ")
@@ -41,7 +41,7 @@ async fn insert_run(
 
 async fn insert_snapshot(pool: &PgPool, workflow: &str, run: &str) -> Result<(), sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO public.mastra_workflow_snapshot
+        r#"INSERT INTO public.scarlett_workflow_snapshot
            (workflow_name, run_id, snapshot, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
            VALUES ($1, $2, '{"version":1}'::jsonb, '2026-01-01', '2026-01-01',
                    '2026-01-01', '2026-01-01')"#,
@@ -54,19 +54,19 @@ async fn insert_snapshot(pool: &PgPool, workflow: &str, run: &str) -> Result<(),
 }
 
 async fn cleanup(pool: &PgPool, workflows: &[&str]) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM public.mastra_workflow_run_entries WHERE workflow_name = ANY($1)")
+    sqlx::query("DELETE FROM public.scarlett_workflow_run_entries WHERE workflow_name = ANY($1)")
         .bind(workflows)
         .execute(pool)
         .await?;
-    sqlx::query("DELETE FROM public.mastra_workflow_runs WHERE workflow_name = ANY($1)")
+    sqlx::query("DELETE FROM public.scarlett_workflow_runs WHERE workflow_name = ANY($1)")
         .bind(workflows)
         .execute(pool)
         .await?;
-    sqlx::query("DELETE FROM public.mastra_workflow_snapshot WHERE workflow_name = ANY($1)")
+    sqlx::query("DELETE FROM public.scarlett_workflow_snapshot WHERE workflow_name = ANY($1)")
         .bind(workflows)
         .execute(pool)
         .await?;
-    sqlx::query("DELETE FROM public.mastra_workflow_run_owners WHERE \"runId\" = ANY($1)")
+    sqlx::query("DELETE FROM public.scarlett_workflow_run_owners WHERE \"runId\" = ANY($1)")
         .bind(["same-id", "fenced-id"].as_slice())
         .execute(pool)
         .await?;
@@ -84,19 +84,23 @@ async fn native_deletion_respects_fences_and_preserves_shared_state() -> Result<
         format!("{prefix}-v2-b"),
         format!("{prefix}-v2-child"),
         format!("{prefix}-v2-draft-child"),
+        format!("{prefix}-v2-unshared-parent"),
+        format!("{prefix}-v2-unshared-child"),
         format!("{prefix}-unspecified"),
         format!("{prefix}-fenced"),
     ];
     let names = workflows.iter().map(String::as_str).collect::<Vec<_>>();
     cleanup(&pool, &names).await?;
 
-    let (v2_a, v2_b, child, draft_child, unspecified, fenced) = (
+    let (v2_a, v2_b, child, draft_child, unshared_parent, unshared_child, unspecified, fenced) = (
         &workflows[0],
         &workflows[1],
         &workflows[2],
         &workflows[3],
         &workflows[4],
         &workflows[5],
+        &workflows[6],
+        &workflows[7],
     );
     insert_run(&pool, v2_a, "same-id", "2026-01-01T00:00:00Z", true).await?;
     insert_run(&pool, v2_b, "same-id", "2026-01-01T00:00:00Z", false).await?;
@@ -109,13 +113,29 @@ async fn native_deletion_respects_fences_and_preserves_shared_state() -> Result<
         false,
     )
     .await?;
+    insert_run(
+        &pool,
+        unshared_parent,
+        "unshared-parent-id",
+        "2026-01-01T00:00:00Z",
+        false,
+    )
+    .await?;
+    insert_run(
+        &pool,
+        unshared_child,
+        "unshared-child-id",
+        "2026-01-01T00:00:00Z",
+        false,
+    )
+    .await?;
     insert_run(&pool, unspecified, "all-id", "2026-01-01T00:00:00Z", false).await?;
     insert_run(&pool, fenced, "fenced-id", "2026-01-01T00:00:00Z", false).await?;
     insert_snapshot(&pool, v2_a, "same-id").await?;
     insert_snapshot(&pool, v2_b, "same-id").await?;
 
     sqlx::query(
-        r#"INSERT INTO public.mastra_workflow_run_entries
+        r#"INSERT INTO public.scarlett_workflow_run_entries
            (workflow_name, run_id, seq, kind, step_id, payload)
            VALUES ($1, 'same-id', 1, 'state', NULL, '{"origin":"committed"}'),
                   ($1, 'same-id', 2, 'state-draft', NULL,
@@ -123,11 +143,16 @@ async fn native_deletion_respects_fences_and_preserves_shared_state() -> Result<
                   ($2, 'child-id', 1, 'state-base', NULL,
                    jsonb_build_object('workflowName',$1,'runId','same-id','seq',1)),
                   ($3, 'draft-child-id', 1, 'state-base', NULL,
-                   jsonb_build_object('workflowName',$1,'runId','same-id','seq',2,'draft',true))"#,
+                   jsonb_build_object('workflowName',$1,'runId','same-id','seq',2,'draft',true)),
+                  ($4, 'unshared-child-id', 1, 'state-base', NULL,
+                   jsonb_build_object('workflowName',$5,'runId','unshared-parent-id','seq',1)),
+                  ($5, 'unshared-parent-id', 1, 'state', NULL, '{"origin":"unshared"}')"#,
     )
     .bind(v2_a)
     .bind(child)
     .bind(draft_child)
+    .bind(unshared_child)
+    .bind(unshared_parent)
     .execute(&pool)
     .await?;
     claim_run_ownership(&pool, "same-id", "retained-owner", 0, false, None).await?;
@@ -136,6 +161,17 @@ async fn native_deletion_respects_fences_and_preserves_shared_state() -> Result<
         delete_v2_workflow_run(&pool, v2_a, "same-id", WorkflowRunResourceScope::Unscoped).await,
         Err(WorkflowLifecycleError::SharedLineage { .. })
     ));
+    assert!(matches!(
+        delete_v2_workflow_run(
+            &pool,
+            unshared_parent,
+            "unshared-parent-id",
+            WorkflowRunResourceScope::Unscoped
+        )
+        .await,
+        Err(WorkflowLifecycleError::SharedLineage { .. })
+    ));
+    assert!(run_exists(&pool, unshared_parent, "unshared-parent-id").await?);
     assert!(
         delete_v2_workflow_run(&pool, v2_b, "same-id", WorkflowRunResourceScope::Unscoped).await?
     );
@@ -184,7 +220,7 @@ async fn native_deletion_respects_fences_and_preserves_shared_state() -> Result<
 }
 
 async fn snapshot_exists(pool: &PgPool, workflow: &str, run: &str) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM public.mastra_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2)")
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_snapshot WHERE workflow_name=$1 AND run_id=$2)")
         .bind(workflow)
         .bind(run)
         .fetch_one(pool)
@@ -192,7 +228,7 @@ async fn snapshot_exists(pool: &PgPool, workflow: &str, run: &str) -> Result<boo
 }
 
 async fn run_exists(pool: &PgPool, workflow: &str, run: &str) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM public.mastra_workflow_runs WHERE workflow_name=$1 AND run_id=$2)")
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_runs WHERE workflow_name=$1 AND run_id=$2)")
         .bind(workflow)
         .bind(run)
         .fetch_one(pool)
@@ -200,7 +236,7 @@ async fn run_exists(pool: &PgPool, workflow: &str, run: &str) -> Result<bool, sq
 }
 
 async fn ownership_exists(pool: &PgPool, run: &str) -> Result<bool, sqlx::Error> {
-    let row = sqlx::query("SELECT 1 FROM public.mastra_workflow_run_owners WHERE \"runId\"=$1")
+    let row = sqlx::query("SELECT 1 FROM public.scarlett_workflow_run_owners WHERE \"runId\"=$1")
         .bind(run)
         .fetch_optional(pool)
         .await?;

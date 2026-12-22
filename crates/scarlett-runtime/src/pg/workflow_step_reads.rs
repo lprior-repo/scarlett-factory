@@ -28,7 +28,7 @@ macro_rules! step_entries_sql {
       MAX(CASE WHEN e.kind = 'step' THEN e.seq END) OVER (PARTITION BY e.step_id) AS step_seq,
       MIN(CASE WHEN e.kind = 'step' THEN COALESCE(e.first_seq, e.seq) END)
         OVER (PARTITION BY e.step_id) AS first_seq
-    FROM public.mastra_workflow_run_entries e
+    FROM public.scarlett_workflow_run_entries e
     WHERE e.workflow_name = r.workflow_name AND e.run_id = r.run_id
       AND e.kind IN ('step', 'step-patch') "#,
             $filter,
@@ -71,7 +71,7 @@ pub async fn load_workflow_run_steps(
     expected_run_token: Option<&str>,
 ) -> Result<Option<Value>, WorkflowStepReadError> {
     let row = sqlx::query(&format!(
-        "SELECT r.\"lastSeq\", r.\"runToken\", {STEP_ENTRIES} AS entries FROM public.mastra_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2"
+        "SELECT r.\"lastSeq\", r.\"runToken\", {STEP_ENTRIES} AS entries FROM public.scarlett_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2"
     ))
     .bind(workflow_name)
     .bind(run_id)
@@ -99,7 +99,7 @@ pub async fn load_workflow_run_step(
     step_id: &str,
 ) -> Result<Option<Value>, WorkflowStepReadError> {
     let row = sqlx::query(&format!(
-        "SELECT jsonb_build_object('header', r.header, 'lastSeq', r.\"lastSeq\", 'startStateSeq', r.\"startStateSeq\", 'runToken', r.\"runToken\", 'stateSeq', r.\"stateSeq\", 'statePatchCount', r.\"statePatchCount\", 'statePatchBytes', r.\"statePatchBytes\", 'stateBytes', r.\"stateBytes\") AS header, r.\"resourceId\", {STEP_ENTRIES} AS entries FROM public.mastra_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2"
+        "SELECT jsonb_build_object('header', r.header, 'lastSeq', r.\"lastSeq\", 'startStateSeq', r.\"startStateSeq\", 'runToken', r.\"runToken\", 'stateSeq', r.\"stateSeq\", 'statePatchCount', r.\"statePatchCount\", 'statePatchBytes', r.\"statePatchBytes\", 'stateBytes', r.\"stateBytes\") AS header, r.\"resourceId\", {STEP_ENTRIES} AS entries FROM public.scarlett_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2"
     ))
     .bind(workflow_name)
     .bind(run_id)
@@ -128,7 +128,7 @@ pub(crate) async fn load_steps_in_transaction(
     step_ids: &[&str],
 ) -> Result<Map<String, Value>, WorkflowStepReadError> {
     let row = sqlx::query(&format!(
-        "SELECT {STEP_ENTRIES} AS entries FROM public.mastra_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2"
+        "SELECT {STEP_ENTRIES} AS entries FROM public.scarlett_workflow_runs r WHERE r.workflow_name = $1 AND r.run_id = $2"
     ))
     .bind(workflow_name)
     .bind(run_id)

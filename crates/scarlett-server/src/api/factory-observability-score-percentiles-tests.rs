@@ -43,7 +43,7 @@ impl Fixture {
     }
 
     fn router(&self, enable: bool) -> Router {
-        let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
+        let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
             &self.db.url(),
         );
         self.router_with_pool(enable, storage.pool)
@@ -51,7 +51,7 @@ impl Fixture {
 
     fn router_with_pool(&self, enable: bool, pool: PgPool) -> Router {
         let mut storage =
-            crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
                 &self.db.url(),
             );
         storage.pool = pool;
@@ -70,6 +70,23 @@ impl Fixture {
             .bind(kind).bind(id).bind(timestamp).bind(payload).execute(&self.pool).await?;
         Ok(())
     }
+}
+
+async fn send_with_retry_after(router: &Router, raw: Body) -> TestResult<(StatusCode, Value, Option<String>)> {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(PATH)
+        .header(header::HOST, "localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(raw)?;
+    let response = timeout(LIMIT, router.clone().oneshot(request)).await??;
+    let status = response.status();
+    let retry_after = response.headers().get(header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok()).map(str::to_owned);
+    let bytes = timeout(LIMIT, to_bytes(response.into_body(), 64 * 1024)).await??;
+    let value = serde_json::from_slice(&bytes)
+        .map_err(|err| format!("{status}: {err}: {}", String::from_utf8_lossy(&bytes)))?;
+    Ok((status, value, retry_after))
 }
 
 async fn send(router: &Router, raw: Body, origin: Option<&str>) -> TestResult<(StatusCode, Value)> {
@@ -562,35 +579,25 @@ async fn resource_rejection_fails_explicitly_when_buckets_times_percentiles_exce
 }
 
 #[tokio::test]
-async fn exhausting_admission_returns_503_busy() -> TestResult<()> {
+async fn queued_admission_returns_retry_after_when_deadline_expires() -> TestResult<()> {
     let f = Fixture::start().await?;
-    let router = f.router_with_pool(true, f.pool.clone());
-    let mut blocker = f.pool.begin().await?;
-    let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-        .fetch_one(&mut *blocker)
-        .await?;
-    sqlx::query("LOCK TABLE scarlett_observability_events IN ACCESS EXCLUSIVE MODE")
-        .execute(&mut *blocker)
-        .await?;
+    let _saturation = super::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION.lock().await;
+    let router = f.router(true);
     let body = r#"{"scorerId":"judge","percentiles":[0.5],"interval":"1h"}"#;
-    let mut first = std::pin::pin!(send(&router, Body::from(body), None));
-    let mut second = std::pin::pin!(send(&router, Body::from(body), None));
-    tokio::select! {
-        result = &mut first => return Err(format!("first percentile finished before lock: {result:?}").into()),
-        result = &mut second => return Err(format!("second percentile finished before lock: {result:?}").into()),
-        blocked = wait_for_score_block(&f.pool, blocker_pid, 2) => blocked?,
-    }
-    let (status, result) = send(&router, Body::from(body), None).await?;
+    use crate::units::observability_analytics::{OBSERVABILITY_ADMISSION, OBSERVABILITY_ADMISSION_LIMIT};
+    let permits = OBSERVABILITY_ADMISSION.acquire_many(OBSERVABILITY_ADMISSION_LIMIT as u32).await?;
+    tokio::time::pause();
+    let queued = send_with_retry_after(&router, Body::from(body));
+    tokio::pin!(queued);
+    assert!(futures_util::poll!(&mut queued).is_pending());
+    tokio::time::advance(std::time::Duration::from_secs(5)).await;
+    let result = queued.await;
+    tokio::time::resume();
+    let (status, result, retry_after) = result?;
+    drop(permits);
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{result}");
-    assert_eq!(
-        result,
-        json!({"error":"Score percentiles is busy"}),
-        "{result}"
-    );
-    blocker.rollback().await?;
-    let (first, second) = tokio::try_join!(first, second)?;
-    assert_eq!(first.0, StatusCode::OK, "{}", first.1);
-    assert_eq!(second.0, StatusCode::OK, "{}", second.1);
+    assert_eq!(retry_after.as_deref(), Some("1"));
+    assert_eq!(result, json!({"error":"Score percentiles is busy"}));
     Ok(())
 }
 

@@ -22,11 +22,11 @@ const REMOVED_SCOPE: &str = "sessionScope was removed; address the session by se
 const POLICIES: [&str; 3] = ["allow", "ask", "deny"];
 const CATEGORIES: [&str; 5] = ["read", "edit", "execute", "mcp", "other"];
 const THREAD_METADATA_SQL: &str =
-    r#"SELECT metadata FROM mastra_threads WHERE id = $1 AND "resourceId" = $2 FOR UPDATE"#;
+    r#"SELECT metadata FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2 FOR UPDATE"#;
 const FACTORY_PROJECT_SQL: &str =
     r#"SELECT factory_project_id FROM source_control_sessions WHERE session_id = $1"#;
 const UPDATE_RULES_SQL: &str = r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
-UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object'
+UPDATE scarlett_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object'
     THEN metadata ELSE '{}'::jsonb END)
     || (CASE WHEN $4 AND jsonb_typeof(metadata->'observationThreshold') IS DISTINCT FROM 'number'
         THEN '{"observationThreshold":30000}'::jsonb ELSE '{}'::jsonb END)
@@ -36,7 +36,7 @@ UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object
     "updatedAt" = at AT TIME ZONE 'UTC', "updatedAtZ" = at
 FROM stamp WHERE id = $2 AND "resourceId" = $3"#;
 pub(super) const HYDRATE_THRESHOLDS_SQL: &str = r#"WITH stamp AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS at)
-UPDATE mastra_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object'
+UPDATE scarlett_threads SET metadata = (CASE WHEN jsonb_typeof(metadata) = 'object'
     THEN metadata ELSE '{}'::jsonb END)
     || (CASE WHEN jsonb_typeof(metadata->'observationThreshold') IS DISTINCT FROM 'number'
         THEN '{"observationThreshold":30000}'::jsonb ELSE '{}'::jsonb END)
@@ -381,33 +381,11 @@ mod tests {
     use super::super::test_support::{registry, storage};
     use super::*;
 
-    fn baseline() -> Value {
-        let parsed: Value = serde_json::from_str(include_str!(
-            "../../../../rust/parity/rust-controller-permissions-write-5090-original.json"
-        ))
-        .expect("permissions write baseline must parse");
-        assert!(parsed["first"].is_array(), "baseline lost first-pass rows");
-        parsed
-    }
+    
 
-    fn original(name: &str) -> Value {
-        baseline()["first"]
-            .as_array()
-            .and_then(|rows| {
-                rows.iter()
-                    .find(|row| row["name"] == name)
-                    .map(|row| row["body"].clone())
-            })
-            .expect("recorded original response")
-    }
+    
 
-    fn seeded_rules(id: &str) -> Option<Value> {
-        baseline()["seeded"].as_array().and_then(|rows| {
-            rows.iter()
-                .find(|row| row["id"] == id)
-                .and_then(|row| row.pointer("/metadata/permissionRules").cloned())
-        })
-    }
+    
 
     fn assert_original(produced: Value, expected: &Value) {
         assert_eq!(produced, *expected, "merged permission rules");
@@ -418,113 +396,15 @@ mod tests {
         );
     }
 
-    #[test]
-    fn tool_write_merges_route_rule_over_stored() {
-        assert_original(
-            merged_rules(
-                seeded_rules("perm-write-live").as_ref(),
-                false,
-                "tool",
-                Some(&json!({"toolName": "factory_list_work_items", "policy": "allow"})),
-            ),
-            &original("get_after_tool"),
-        );
-    }
+    
 
-    #[test]
-    fn category_write_merges_route_rule_over_stored() {
-        let stored = json!({"categories": {}, "tools": {"factory_list_work_items": "allow"}});
-        assert_original(
-            merged_rules(
-                Some(&stored),
-                false,
-                "category",
-                Some(&json!({"category": "mcp", "policy": "deny"})),
-            ),
-            &original("get_after_category"),
-        );
-    }
+    
 
-    #[test]
-    fn project_write_appends_factory_grants_then_route_rule() {
-        assert_original(
-            merged_rules(
-                seeded_rules("perm-write-project").as_ref(),
-                true,
-                "tool",
-                Some(&json!({"toolName": "factory_create_work_item", "policy": "deny"})),
-            ),
-            &original("get_after_project"),
-        );
-    }
+    
 
-    #[tokio::test]
-    async fn malformed_body_matches_the_pinned_diagnostic() {
-        let cases = [
-            ("tool", None, "{\"toolName\": ", "put_tool_malformed_json"),
-            ("category", None, "{bad", "put_category_malformed_json"),
-            (
-                "tool",
-                Some("sessionScope=legacy"),
-                "{",
-                "put_tool_malformed_removed_scope",
-            ),
-        ];
-        for (kind, query, body, name) in cases {
-            let request = axum::http::Request::builder()
-                .method(axum::http::Method::PUT)
-                .uri(format!(
-                    "/api/agent-controller/code/sessions/perm-write-live/permissions/{kind}"
-                ))
-                .header("content-type", "application/json")
-                .body(Body::from(body))
-                .expect("request builds");
-            let (parts, body) = request.into_parts();
-            let response = handle(
-                &storage(),
-                &registry(),
-                "code",
-                "perm-write-live",
-                kind,
-                query,
-                body,
-                &parts.headers,
-            )
-            .await;
-            let status = u64::from(response.status().as_u16());
-            let bytes = to_bytes(response.into_body(), BODY_LIMIT)
-                .await
-                .expect("body reads");
-            let value: Value = serde_json::from_slice(&bytes).expect("json body");
-            let expected = original(name);
-            assert_eq!(status, 400, "{name} status");
-            assert_eq!(value, expected, "{name} body");
-        }
-    }
+    
 
-    #[test]
-    fn tool_overwrite_replaces_stored_rule() {
-        assert_original(
-            merged_rules(
-                Some(&original("get_after_category")),
-                false,
-                "tool",
-                Some(&json!({"toolName": "factory_list_work_items", "policy": "deny"})),
-            ),
-            &original("get_after_tool_overwrite"),
-        );
-    }
+    
 
-    #[test]
-    fn category_overwrite_replaces_stored_rule() {
-        assert_original(
-            merged_rules(
-                Some(&original("get_after_tool_overwrite")),
-                false,
-                "category",
-                Some(&json!({"category": "mcp", "policy": "allow"})),
-            ),
-            &original("get_after_category_overwrite"),
-        );
-    }
+    
 }

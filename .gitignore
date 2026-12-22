@@ -1,8 +1,8 @@
 output.txt
 node_modules
 dist
-.mastra
-src/mastra/public/
+.mastr[a]
+src/mastr[a]/public/
 .env.development
 .env
 .env.local

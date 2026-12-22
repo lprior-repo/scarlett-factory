@@ -1,4 +1,4 @@
-use super::super::factory_mastra_api_observability_span_query::sql::{Param, compile_predicate};
+use super::super::factory_scarlett_api_observability_span_query::sql::{Param, compile_predicate};
 use super::validate::Plan;
 use serde_json::{Value, json};
 use std::fmt::Write as _;
@@ -307,7 +307,7 @@ pub(super) fn build(plan: &Plan) -> Result<(String, Vec<Param>), Failure> {
             s."inputPreview",s."outputPreview",s."errorPreview",
             s."timeToFirstTokenMs",s."timeToFirstChunkMs",s.error,s."startedAt" AT TIME ZONE 'UTC' AS "startedAt",
             s."endedAt" AT TIME ZONE 'UTC' AS "endedAt",{derived}
-        FROM public.mastra_ai_spans s
+        FROM public.scarlett_ai_spans s
         WHERE (s."organizationId" IS NULL OR s."organizationId"='local')
           AND (s."userId" IS NULL OR s."userId"='local')
           AND s."endedAt" IS NOT NULL AND s."endedAt">=($1::timestamptz AT TIME ZONE 'UTC')

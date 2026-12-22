@@ -9,8 +9,7 @@ use axum::{
 use serde_json::{Value, json};
 
 use super::{
-    CustomProviders, ProjectReads, factory_controller_catalog_runtime as runtime, factory_health,
-    factory_model_projection as projection,
+    CustomProviders, ProjectReads, factory_health, factory_model_projection as projection,
     factory_model_projection::CredentialScope,
     factory_model_reasoning, factory_projects, factory_request_gate,
     factory_tenant_model_fallback::{
@@ -18,7 +17,6 @@ use super::{
     },
     native_json,
 };
-use crate::catalog_environment::CatalogState;
 
 const LOCAL: &str = "local";
 
@@ -34,7 +32,7 @@ fn project_scope(project: &Value) -> CredentialScope {
 pub(super) async fn models(
     Extension(domain): Extension<Arc<CustomProviders>>,
     Extension(projects): Extension<ProjectReads>,
-    Extension(registry): Extension<Arc<super::factory_mastra_api_agent_controller::Registry>>,
+    Extension(registry): Extension<Arc<super::factory_scarlett_api_agent_controller::Registry>>,
     request: Request,
 ) -> Response {
     let params: super::QueryPairs<'_> =
@@ -134,13 +132,6 @@ pub(super) async fn models(
         (vec![CredentialScope::User, CredentialScope::Org], false)
     };
 
-    if projects.catalog_state == CatalogState::GatewayV2NoKey {
-        return native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": "Missing MASTRA_GATEWAY_API_KEY environment variable"}),
-            headers,
-        );
-    }
     if projects.native_features
         && !projects.cold_model_catalog
         && !projects.catalog_state.serves_models()
@@ -152,7 +143,7 @@ pub(super) async fn models(
         [scope] => Some(*scope),
         _ => None,
     };
-    let (credentials, custom_providers) = match domain.model_catalog_data(user, scope).await {
+    let (credentials, custom_providers) = match domain.model_catalog_data_read(user, scope).await {
         Ok(data) => data,
         Err(_) => {
             return native_json(
@@ -161,12 +152,6 @@ pub(super) async fn models(
                 headers,
             );
         }
-    };
-    let mut provider_access = runtime::unavailable_default_provider_access();
-    let gateway_access = if projects.catalog_state == CatalogState::GatewayKey {
-        projection::AccessLevel::Level(projection::AccessName::Apikey)
-    } else {
-        credentials.access_for("mastra-gateway", &scopes)
     };
     let fallback = if scoped {
         let providers: Vec<_> = credentials
@@ -185,28 +170,55 @@ pub(super) async fn models(
     } else {
         None
     };
-    provider_access.push(projection::ProviderAccess {
-        provider: "mastra".to_owned(),
-        access: gateway_access,
-    });
 
-    let models = match runtime::build_projection_input(
-        runtime::CatalogProfile::TenantFallbackV1,
-        runtime::ProjectionFacts {
-            provider_access,
-            tenant_credentials: Some(
-                credentials
-                    .grants
-                    .into_iter()
-                    .filter(|grant| scopes.contains(&grant.scope))
-                    .collect(),
-            ),
-            custom_providers: custom_provider_facts(custom_providers, &scopes),
-        },
-    )
-    .ok()
-    .and_then(projected_models)
+    let grants: Vec<_> = credentials
+        .grants
+        .into_iter()
+        .filter(|grant| scopes.contains(&grant.scope))
+        .collect();
+    let mut builtins = Vec::new();
+    let mut provider_access = Vec::new();
+    for provider in scarlett_core::catalog::providers()
+        .into_iter()
+        .flat_map(|all| all.keys())
     {
+        let Some(grant) = grants
+            .iter()
+            .find(|grant| grant.provider == projection::get_auth_provider_id(provider))
+        else {
+            continue;
+        };
+        let Some(entry) = scarlett_core::catalog::provider(provider) else {
+            continue;
+        };
+        let access = match grant.kind {
+            projection::CredentialKind::ApiKey => projection::AccessName::Apikey,
+            projection::CredentialKind::Oauth => projection::AccessName::Oauth,
+        };
+        provider_access.push(projection::ProviderAccess {
+            provider: provider.clone(),
+            access: projection::AccessLevel::Level(access),
+        });
+        for name in entry["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            builtins.push(projection::CatalogModel {
+                id: Some(format!("{provider}/{name}")),
+                provider: provider.clone(),
+                model_name: Some(name.to_owned()),
+                release_date: entry["modelReleaseDates"][name].as_str().map(str::to_owned),
+            });
+        }
+    }
+    let models = match projected_models(projection::ProjectionInput {
+        models: builtins,
+        provider_access,
+        tenant_credentials: Some(grants),
+        custom_providers: custom_provider_facts(custom_providers, &scopes),
+    }) {
         Some(models) => models,
         None => {
             return native_json(
@@ -229,16 +241,12 @@ pub(super) async fn models(
 }
 
 fn cold_models() -> Option<Vec<Value>> {
-    runtime::build_projection_input(
-        runtime::CatalogProfile::ColdOrdinaryOffline,
-        runtime::ProjectionFacts {
-            provider_access: runtime::unavailable_default_provider_access(),
-            tenant_credentials: None,
-            custom_providers: Vec::new(),
-        },
-    )
-    .ok()
-    .and_then(projected_models)
+    projected_models(projection::ProjectionInput {
+        models: Vec::new(),
+        provider_access: Vec::new(),
+        tenant_credentials: None,
+        custom_providers: Vec::new(),
+    })
 }
 
 fn projected_models(input: projection::ProjectionInput) -> Option<Vec<Value>> {
@@ -254,6 +262,7 @@ fn custom_provider_facts(
         .into_iter()
         .filter_map(|provider| {
             let scope = custom_provider_scope(provider.scope, scopes)?;
+            let callable = !super::factory_custom_providers::hosted_on_platform();
             let models = provider
                 .models
                 .into_iter()
@@ -269,6 +278,7 @@ fn custom_provider_facts(
                 provider_id: provider.id,
                 user_id: (scope == CredentialScope::User).then(|| LOCAL.to_owned()),
                 models,
+                callable,
             })
         })
         .collect()

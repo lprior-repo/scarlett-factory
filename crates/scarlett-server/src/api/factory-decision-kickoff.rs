@@ -158,8 +158,8 @@ async fn send_message(
     let inserted = sqlx::query(
         "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id, \
              kickoff_key, message, status, attempts, available_at, lease_owner, lease_expires_at, \
-             created_at, updated_at) \
-         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, 'pending', 0, now(), NULL, NULL, now(), now()) \
+             created_at, updated_at, work_item_generation) \
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, 'pending', 0, now(), NULL, NULL, now(), now(), 1) \
          ON CONFLICT (org_id, factory_project_id, kickoff_key) DO NOTHING",
     )
     .bind(&row.org_id)
@@ -425,6 +425,9 @@ async fn invoke_skill(
         Started::Prepared(_) => Ok(()),
         Started::Refused(reason) => Err(AttemptError::plain(reason)),
         Started::Superseded => Err(AttemptError::Superseded),
+        Started::LegacyConflict => Err(AttemptError::plain(
+            factory_manual_run_start::LEGACY_CONFLICT_MESSAGE,
+        )),
     }
 }
 

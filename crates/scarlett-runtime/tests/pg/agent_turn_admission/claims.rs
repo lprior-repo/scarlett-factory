@@ -94,7 +94,7 @@ async fn simultaneous_claims_yield_one_reservation_and_one_already_reserved()
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "simultaneous-claims";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let first_admission = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
 
         let (first, second) = tokio::join!(
@@ -143,7 +143,7 @@ async fn expired_reservation_cannot_begin_effect_and_reclaims_same_id_next_gener
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "expired-reclaim";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         assert_eq!(admitted.generation, 0);
 
@@ -269,7 +269,7 @@ async fn death_after_durable_claim_lost_ack_fresh_pool_takes_over_at_higher_gene
     with_scratch(|pool, options| async move {
         const THREAD: &str = "death-takeover";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
 
         // Cut the real adapter's connection after PostgreSQL commits the
@@ -366,7 +366,7 @@ async fn death_after_durable_claim_lost_ack_fresh_pool_takes_over_at_higher_gene
             &permission,
             &Settlement::Completed {
                 detail: json!({"status": "ok"}),
-                user: mastra_memory::NewMessage {
+                user: scarlett_memory::NewMessage {
                     id: "msg-dt-u",
                     thread_id: THREAD,
                     resource_id: RESOURCE,
@@ -374,7 +374,7 @@ async fn death_after_durable_claim_lost_ack_fresh_pool_takes_over_at_higher_gene
                     content: v2_text_body("takeover prompt"),
                     created_at: Some("2026-12-16T11:00:00.000Z"),
                 },
-                assistant: mastra_memory::NewMessage {
+                assistant: scarlett_memory::NewMessage {
                     id: "msg-dt-a",
                     thread_id: THREAD,
                     resource_id: RESOURCE,
@@ -389,7 +389,7 @@ async fn death_after_durable_claim_lost_ack_fresh_pool_takes_over_at_higher_gene
         assert_eq!(settled.state, AdmissionState::Completed);
         assert_eq!(settled.admission_id, admitted.admission_id);
         assert_eq!(
-            mastra_memory::count_messages(&fresh, THREAD, RESOURCE).await?,
+            scarlett_memory::count_messages(&fresh, THREAD, RESOURCE).await?,
             2,
             "exactly one user/assistant pair may exist after the takeover settles"
         );
@@ -413,7 +413,7 @@ async fn nothing_to_claim_reuses_a_healthy_connection_without_open_transaction()
         const THREAD: &str = "nothing-to-claim";
         const RESOURCE: &str = "resource-alpha";
         const APP_NAME: &str = "nothing-to-claim-pool";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
 
         // Plain production-shaped pool on a single connection: no after_release
         // rollback crutch. Every claim round must leave the one backend clean.
@@ -455,7 +455,7 @@ async fn nothing_to_claim_reuses_a_healthy_connection_without_open_transaction()
             let mut probe = PgConnection::connect_with(&options.clone()).await?;
             sqlx::query("BEGIN").execute(&mut probe).await?;
             sqlx::query(
-                r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1 FOR UPDATE NOWAIT"#,
+                r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1 FOR UPDATE NOWAIT"#,
             )
             .bind(THREAD)
             .execute(&mut probe)

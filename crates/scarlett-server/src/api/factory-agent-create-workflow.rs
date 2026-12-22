@@ -1,4 +1,4 @@
-use super::super::factory_mastra_api_agent_generate as generate;
+use super::super::factory_scarlett_api_agent_generate as generate;
 use super::{Extension, ProjectReads, Request, Response, StatusCode, Value, json, native_json};
 use axum::body::Body;
 use axum::http::{Uri, header};
@@ -20,8 +20,8 @@ pub(super) async fn execute(
     }
     let mut input = json!({"messages":[{"role":"user", "content":data["request"].take()}]});
     if let Some(Value::Object(mut context)) = context {
-        context.remove("mastra__threadId");
-        context.remove("mastra__resourceId");
+        context.remove("scarlett__threadId");
+        context.remove("scarlett__resourceId");
         if let Some(model) = context
             .get("controller")
             .and_then(|v| v.pointer("/session/modelId"))

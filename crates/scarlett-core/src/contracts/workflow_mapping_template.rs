@@ -2,7 +2,7 @@ use serde_json::{Map, Number, Value};
 use std::collections::BTreeMap;
 use std::fmt::{Display, Formatter, Write as _};
 
-use crate::contracts::{js_whitespace, workflow_projection::array_index};
+use crate::contracts::{js_whitespace, js_json::array_index};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MappingValue<'a> {

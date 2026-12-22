@@ -1,7 +1,5 @@
 use super::factory_js_text::is_whitespace;
-use super::factory_model_projection::{
-    AccessLevel, AccessName, CredentialKind, CredentialScope, TenantCredentialGrant,
-};
+use super::factory_model_projection::{CredentialKind, CredentialScope, TenantCredentialGrant};
 use super::factory_sandbox_env_input::{
     EncryptError, SecretKey,
     factory_secret_read::{ReadError, read_secret},
@@ -53,27 +51,6 @@ struct Record {
 pub(super) struct CredentialCatalog {
     pub(super) grants: Vec<TenantCredentialGrant>,
     pub(super) status: Vec<CredentialStatus>,
-}
-impl CredentialCatalog {
-    pub(super) fn access_for(&self, provider: &str, scopes: &[CredentialScope]) -> AccessLevel {
-        let record = scopes.iter().find_map(|scope| {
-            self.status
-                .iter()
-                .find(|record| record.provider == provider && record.scope == *scope)
-        });
-        match record {
-            Some(record) if record.kind == Some(CredentialKind::Oauth) => {
-                AccessLevel::Level(AccessName::Oauth)
-            }
-            Some(record)
-                if record.kind == Some(CredentialKind::ApiKey)
-                    && record.api_key_nonblank == Some(true) =>
-            {
-                AccessLevel::Level(AccessName::Apikey)
-            }
-            _ => AccessLevel::Denied(false),
-        }
-    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CredentialStatus {

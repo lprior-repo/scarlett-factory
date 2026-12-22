@@ -1,9 +1,9 @@
 use sqlx::{PgPool, Postgres, Transaction};
 
-const SNAPSHOT: &str = "mastra_workflow_snapshot";
-const RUNS: &str = "mastra_workflow_runs";
-const ENTRIES: &str = "mastra_workflow_run_entries";
-const OWNERS: &str = "mastra_workflow_run_owners";
+const SNAPSHOT: &str = "scarlett_workflow_snapshot";
+const RUNS: &str = "scarlett_workflow_runs";
+const ENTRIES: &str = "scarlett_workflow_run_entries";
+const OWNERS: &str = "scarlett_workflow_run_owners";
 
 pub async fn initialize_public_workflow_schema(pool: &PgPool) -> Result<(), sqlx::Error> {
     initialize_workflow_schema_in(pool, "public").await
@@ -22,7 +22,7 @@ pub async fn initialize_workflow_schema_in(pool: &PgPool, schema: &str) -> Resul
     let owners = format!("{prefix}\"{OWNERS}\"");
 
     let mut tx = pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('mastra_workflow_schema'), hashtext($1))")
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('scarlett_workflow_schema'), hashtext($1))")
         .bind(schema)
         .execute(&mut *tx)
         .await?;
@@ -71,7 +71,7 @@ async fn create_snapshot(
     ))
         .execute(&mut **tx)
         .await?;
-    let constraint = "public_mastra_workflow_snapshot_workflow_name_run_id_key";
+    let constraint = "public_scarlett_workflow_snapshot_workflow_name_run_id_key";
     sqlx::query(&format!(
         "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '{constraint}' AND connamespace = (SELECT oid FROM pg_namespace WHERE nspname = '{schema}')) AND NOT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = '{constraint}' AND schemaname = '{schema}') THEN ALTER TABLE {table} ADD CONSTRAINT {constraint} UNIQUE (workflow_name, run_id); END IF; IF EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON i.indexrelid = c.oid JOIN pg_namespace n ON c.relnamespace = n.oid WHERE c.relname = '{constraint}' AND n.nspname = '{schema}' AND NOT i.indisreplident) THEN ALTER TABLE {table} REPLICA IDENTITY USING INDEX {constraint}; END IF; END $$"
     ))
@@ -123,23 +123,23 @@ async fn create_default_indexes(
 ) -> Result<(), sqlx::Error> {
     let defs = [
         (
-            "mastra_workflow_snapshot_name_createdat_idx",
+            "scarlett_workflow_snapshot_name_createdat_idx",
             snapshot,
             "workflow_name, \"createdAt\" DESC",
         ),
         (
-            "mastra_workflow_runs_name_createdat_idx",
+            "scarlett_workflow_runs_name_createdat_idx",
             runs,
             "workflow_name, \"createdAt\" DESC",
         ),
         (
-            "mastra_workflow_runs_name_status_createdat_idx",
+            "scarlett_workflow_runs_name_status_createdat_idx",
             runs,
             "workflow_name, status, \"createdAt\" DESC",
         ),
-        ("mastra_workflow_runs_threadid_idx", runs, "\"threadId\""),
+        ("scarlett_workflow_runs_threadid_idx", runs, "\"threadId\""),
         (
-            "mastra_workflow_run_entries_step_idx",
+            "scarlett_workflow_run_entries_step_idx",
             entries,
             "workflow_name, run_id, kind, step_id, seq",
         ),
@@ -152,7 +152,7 @@ async fn create_default_indexes(
         .await?;
     }
     sqlx::query(&format!(
-        "CREATE INDEX IF NOT EXISTS mastra_workflow_run_entries_state_base_idx ON {entries} ((payload ->> 'workflowName'), (payload ->> 'runId')) WHERE kind = 'state-base'"
+        "CREATE INDEX IF NOT EXISTS scarlett_workflow_run_entries_state_base_idx ON {entries} ((payload ->> 'workflowName'), (payload ->> 'runId')) WHERE kind = 'state-base'"
     ))
     .execute(&mut **tx)
     .await?;
@@ -165,12 +165,12 @@ async fn create_default_indexes(
     .await?;
     if snapshot_jsonb {
         sqlx::query(&format!(
-            "CREATE INDEX IF NOT EXISTS mastra_workflow_snapshot_name_status_createdat_idx ON {snapshot} (workflow_name, (snapshot ->> 'status'), \"createdAt\" DESC)"
+            "CREATE INDEX IF NOT EXISTS scarlett_workflow_snapshot_name_status_createdat_idx ON {snapshot} (workflow_name, (snapshot ->> 'status'), \"createdAt\" DESC)"
         ))
         .execute(&mut **tx)
         .await?;
         sqlx::query(&format!(
-            "CREATE INDEX IF NOT EXISTS mastra_workflow_snapshot_threadid_idx ON {snapshot} ((COALESCE(jsonb_path_query_first(snapshot, '$.context.* ? (@.status == \"suspended\").suspendPayload.__streamState.messageList.memoryInfo.threadId') #>> '{{}}', snapshot #>> '{{context,input,messageListState,memoryInfo,threadId}}')))"
+            "CREATE INDEX IF NOT EXISTS scarlett_workflow_snapshot_threadid_idx ON {snapshot} ((COALESCE(jsonb_path_query_first(snapshot, '$.context.* ? (@.status == \"suspended\").suspendPayload.__streamState.messageList.memoryInfo.threadId') #>> '{{}}', snapshot #>> '{{context,input,messageListState,memoryInfo,threadId}}')))"
         ))
         .execute(&mut **tx)
         .await?;

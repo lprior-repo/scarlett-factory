@@ -2,6 +2,7 @@ use super::*;
 
 const PROJECT: &str = "a7100000-0000-4000-8000-000000000001";
 const OTHER_PROJECT: &str = "a7100000-0000-4000-8000-000000000002";
+const FOREIGN_PROJECT: &str = "a7100000-0000-4000-8000-000000000003";
 const INSTALLATION: &str = "b7100000-0000-4000-8000-000000000001";
 const REPOSITORY: &str = "c7100000-0000-4000-8000-000000000001";
 const CONNECTION: &str = "d7100000-0000-4000-8000-000000000001";
@@ -129,6 +130,45 @@ async fn project_signal_routes_return_scoped_seeded_data() -> TestResult {
             .all(|session| session["sessionId"] != "private-peer-session")
     );
 
+    let (status, uppercase_sessions) = send(
+        &router,
+        Method::GET,
+        "/web/factory/projects/A7100000-0000-4000-8000-000000000001/sessions",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{uppercase_sessions}");
+    let uppercase_sessions = uppercase_sessions["sessions"]
+        .as_array()
+        .expect("uppercase project sessions");
+    assert_eq!(uppercase_sessions.len(), 1);
+    assert_eq!(uppercase_sessions[0]["sessionId"], SESSION_ID);
+    assert_eq!(
+        uppercase_sessions[0]["projectRepositoryId"],
+        PROJECT_REPOSITORY
+    );
+    assert_eq!(uppercase_sessions[0]["title"], "Visible project session");
+    assert!(
+        uppercase_sessions
+            .iter()
+            .all(|session| session["sessionId"] != "other-project-session")
+    );
+    assert!(
+        uppercase_sessions
+            .iter()
+            .all(|session| session["sessionId"] != "private-peer-session")
+    );
+
+    let (status, response) = send(
+        &router,
+        Method::GET,
+        "/web/factory/projects/A7100000-0000-4000-8000-000000000003/sessions",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+    assert_eq!(response, json!({"error": "Factory not found"}));
+
     let (status, activity) = send(
         &router,
         Method::GET,
@@ -149,6 +189,7 @@ async fn seed_project_signals(pool: &sqlx::PgPool) -> TestResult {
     for (id, name, org) in [
         (PROJECT, "Signal project", "local"),
         (OTHER_PROJECT, "Other project", "local"),
+        (FOREIGN_PROJECT, "Foreign project", "other-org"),
     ] {
         sqlx::query("INSERT INTO factory_projects (id, org_id, created_by, name, created_at, updated_at) VALUES ($1::uuid, $2, 'local', $3, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')")
             .bind(id)

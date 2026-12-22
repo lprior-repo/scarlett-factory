@@ -13,7 +13,7 @@ use super::factory_intake_bootstrap::ensure;
 use super::factory_intake_order_store::{
     arrival_kinds, forget_derived_order, lock_order, uses_intake_order,
 };
-use super::factory_intake_registry::registry;
+use super::factory_intake_registry::{read_only_registry, registry};
 use super::factory_intake_route_edit_input::{Create, Patch, events_problem, parse, parse_create};
 use super::factory_intake_route_reorder::Moves;
 use super::factory_intake_rules::{
@@ -220,7 +220,8 @@ async fn read(pool: &PgPool, project: &str, id: &str) -> ResultOrRefusal<Value> 
     let Some(route) = get_route(pool, LOCAL, project, id).await? else {
         return Ok(Err(Refusal::missing()));
     };
-    respond(pool, project, route).await.map(Ok)
+    let boards = read_only_registry(pool, LOCAL, project).await?;
+    Ok(Ok(json!({"intakeRoute":present_route(&boards, route)})))
 }
 
 async fn respond(

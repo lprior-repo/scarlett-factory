@@ -285,6 +285,35 @@ impl GithubAppAuth {
         Some(permission.permission)
     }
 
+    pub(super) async fn authorized_installation(
+        &self, client: &str, secret: &str, code: &str, id: u64,
+    ) -> Option<(String, String, String)> {
+        let form = form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([("client_id",client), ("client_secret",secret), ("code",code)]).finish();
+        let token = self.client.post("https://github.com/login/oauth/access_token")
+            .header("accept","application/json")
+            .header("content-type","application/x-www-form-urlencoded")
+            .body(form).send().await.ok()?.error_for_status().ok()?
+            .json::<serde_json::Value>().await.ok()?;
+        let bearer = token.get("access_token")?.as_str().filter(|s| !s.is_empty())?;
+        let app_id = self.app_id.parse::<u64>().ok()?;
+        for page in 1..=50 {
+            let response = github_get(&self.client, bearer,
+                &format!("/user/installations?per_page=100&page={page}"))
+                .send().await.ok()?.error_for_status().ok()?
+                .json::<serde_json::Value>().await.ok()?;
+            let rows = response.get("installations")?.as_array()?;
+            if let Some(row) = rows.iter().find(|row| row["id"] == id && row["app_id"] == app_id
+                && row["suspended_at"].is_null()) {
+                let account = row.get("account")?;
+                return Some((id.to_string(),account.get("login")?.as_str()?.to_owned(),
+                    account.get("type")?.as_str()?.to_owned()));
+            }
+            if rows.len() < 100 { break; }
+        }
+        None
+    }
+
     pub(crate) async fn installation_get<T: DeserializeOwned>(
         &self,
         installation_id: f64,

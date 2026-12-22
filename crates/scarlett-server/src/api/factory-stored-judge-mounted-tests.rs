@@ -11,7 +11,7 @@ use sqlx::PgPool;
 use tokio::task::JoinHandle;
 
 use super::{fixture, score_body, send};
-use crate::units::factory_mastra_api_agent_generate::ProviderEndpointOverride;
+use crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride;
 use crate::units::factory_stored_judge_runtime::StoredJudgeConfig;
 
 const GENERATE: &str = "/api/agents/workflow-builder/generate";
@@ -21,6 +21,7 @@ const INSTRUCTIONS: &str = "Judge the completed answer for faithfulness.";
 const TOOL: &str = "list-available-workflows";
 const JUDGE: &str = "judge-live";
 const JUDGE_NAME: &str = "Workflow answer judge";
+const JUDGE_MODEL: &str = "fixture-judge";
 const TRACE: &str = "0123456789abcdef0123456789abcdef";
 const PARENT_SPAN: &str = "abcdef0123456789";
 const NO_AGENT_TERMINAL: &str = "Omit the final Responses status.";
@@ -139,7 +140,7 @@ async fn judge(
     Json(body): Json<Value>,
 ) -> Json<Value> {
     assert_eq!(headers["authorization"], "Bearer fixture-judge-key");
-    assert_eq!(body["model"], "openai/fixture-judge");
+    assert_eq!(body["model"], JUDGE_MODEL);
     assert_eq!(
         body["messages"][0]["content"],
         format!("{INSTRUCTIONS}\n\nReturn a score between 0.5 and 0.9, inclusive.")
@@ -161,20 +162,24 @@ async fn judge(
     )
 }
 
-async fn publish_judge(router: &Router) -> Result<String, Box<dyn Error>> {
+async fn publish_judge(router: &Router, pool: &PgPool) -> Result<String, Box<dyn Error>> {
     let body = json!({
         "id": JUDGE, "name": JUDGE_NAME, "type": "llm-judge", "instructions": INSTRUCTIONS,
-        "model": {"provider":"mastra", "name":"openai/fixture-judge"},
+        "model": {"provider":"openai", "name":JUDGE_MODEL},
         "defaultSampling": {"type":"ratio", "rate":0},
-        "scoreRange": {"min": 0.5, "max": 0.9},
-        "organizationId": "other-org", "projectId": "other-project"
+        "scoreRange": {"min": 0.5, "max": 0.9}
     });
     let (status, draft) = send(router, Method::POST, "/api/stored/scorers", Some(body)).await?;
     assert_eq!(status, StatusCode::OK, "{draft}");
     assert_eq!(draft["id"], JUDGE);
     assert_eq!(draft["status"], "draft");
-    assert_eq!(draft["organizationId"], "local");
-    assert!(draft["projectId"].is_null());
+    let scope: (String, Option<String>) = sqlx::query_as(
+        r#"SELECT "organizationId", "projectId" FROM scarlett_scorer_definitions WHERE id=$1"#,
+    )
+    .bind(JUDGE)
+    .fetch_one(pool)
+    .await?;
+    assert_eq!(scope, ("local".to_owned(), None));
     let (status, published) = send(
         router,
         Method::POST,
@@ -191,19 +196,32 @@ async fn publish_judge(router: &Router) -> Result<String, Box<dyn Error>> {
 }
 
 async fn seed(pool: &PgPool, active_version: &str) -> Result<(), sqlx::Error> {
-    sqlx::query(r#"INSERT INTO mastra_scorer_definitions (id, status, "activeVersionId", "authorId", "organizationId", "projectId", "createdAt", "updatedAt") VALUES
+    sqlx::query(r#"INSERT INTO scarlett_scorer_definitions (id, status, "activeVersionId", "authorId", "organizationId", "projectId", "createdAt", "updatedAt") VALUES
         ('judge-mismatched-version', 'published', $1, 'local', 'local', NULL, now(), now()),
         ('judge-draft', 'draft', 'ver-draft', 'local', 'local', NULL, now(), now()),
         ('judge-foreign', 'published', 'ver-foreign', 'local', 'other-org', NULL, now(), now()),
         ('judge-project', 'published', 'ver-project', 'local', 'local', 'other-project', now(), now())"#)
         .bind(active_version).execute(pool).await?;
-    sqlx::query(r#"INSERT INTO mastra_scorer_definition_versions (id, "scorerDefinitionId", "versionNumber", name, type, model, instructions, "createdAt") VALUES
+    sqlx::query(r#"INSERT INTO scarlett_scorer_definition_versions (id, "scorerDefinitionId", "versionNumber", name, type, model, instructions, "createdAt") VALUES
         ('ver-unpublished-edit', 'judge-live', 2, $1, 'llm-judge', $2, 'Do not use this edit.', now()),
         ('ver-draft', 'judge-draft', 1, 'Draft judge', 'llm-judge', $2, $3, now()),
         ('ver-foreign', 'judge-foreign', 1, 'Foreign judge', 'llm-judge', $2, $3, now()),
         ('ver-project', 'judge-project', 1, 'Project judge', 'llm-judge', $2, $3, now())"#)
-        .bind(JUDGE_NAME).bind(json!({"provider":"mastra", "name":"openai/fixture-judge"})).bind(INSTRUCTIONS)
+        .bind(JUDGE_NAME).bind(json!({"provider":"openai", "name":JUDGE_MODEL})).bind(INSTRUCTIONS)
         .execute(pool).await?;
+    sqlx::query(r#"INSERT INTO scarlett_scorer_definitions
+        (id,status,"activeVersionId","authorId","organizationId","projectId","createdAt","updatedAt")
+        VALUES ('judge-retired','published','ver-retired','local','local',NULL,now(),now())"#)
+        .execute(pool).await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_scorer_definition_versions
+        (id,"scorerDefinitionId","versionNumber",name,type,model,instructions,"createdAt")
+        VALUES ('ver-retired','judge-retired',1,'Retired judge','llm-judge',$1,$2,now())"#,
+    )
+    .bind(json!({"provider":"scarlett","name":"openai/fixture-judge"}))
+    .bind(INSTRUCTIONS)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -231,7 +249,7 @@ async fn mounted_generate_scores_only_the_completed_run_and_reads_the_durable_ro
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
-    let active_version = publish_judge(&router).await?;
+    let active_version = publish_judge(&router, &pool).await?;
     seed(&pool, &active_version).await?;
     let model = Loopback::start().await?;
     let off = model.generation_only(router);
@@ -312,7 +330,7 @@ async fn mounted_generate_scores_only_the_completed_run_and_reads_the_durable_ro
         score["metadata"]["judgeUsage"],
         json!({"prompt_tokens":21,"completion_tokens":11,"total_tokens":32})
     );
-    let owner: String = sqlx::query_scalar(r#"SELECT "userId" FROM mastra_scorers WHERE id = $1"#)
+    let owner: String = sqlx::query_scalar(r#"SELECT "userId" FROM scarlett_scorers WHERE id = $1"#)
         .bind(score["id"].as_str().ok_or("missing score ID")?)
         .fetch_one(&pool)
         .await?;
@@ -337,6 +355,7 @@ async fn mounted_generate_scores_only_the_completed_run_and_reads_the_durable_ro
 async fn assert_skips(on: &Router, off: &Router, model: &Loopback) -> Result<(), Box<dyn Error>> {
     let scoped_refs = json!({
         "judge-live":{"scorer":"missing"},
+        "retired-provider":{"scorer":"judge-retired"},
         "default-zero":{"scorer":JUDGE},
         "explicit-zero":{"scorer":JUDGE,"sampling":{"type":"ratio","rate":0}},
         "foreign":{"scorer":"judge-foreign"}, "project":{"scorer":"judge-project"},
@@ -392,7 +411,7 @@ async fn assert_persistence_only_and_failed_write(
     assert_eq!(written[0]["scorer"], json!({"name":"accuracy"}));
     assert_eq!(model.judge_calls(), 1);
 
-    sqlx::query(r#"ALTER TABLE mastra_scorers ADD CONSTRAINT rejected_fixture_score CHECK ("runId" <> 'write-rejected')"#)
+    sqlx::query(r#"ALTER TABLE scarlett_scorers ADD CONSTRAINT rejected_fixture_score CHECK ("runId" <> 'write-rejected')"#)
         .execute(pool).await?;
     let failed_write = request("write-rejected", live_override());
     let (status, body) = send(on, Method::POST, GENERATE, Some(failed_write)).await?;
@@ -433,7 +452,7 @@ async fn assert_terminal_and_run_id(
         assert!(body["scoringData"]["output"].is_array());
         if run.is_empty() {
             let empty_id_rows: i64 = sqlx::query_scalar(
-                r#"SELECT count(*) FROM public.mastra_scorers WHERE "runId" = ''"#,
+                r#"SELECT count(*) FROM public.scarlett_scorers WHERE "runId" = ''"#,
             )
             .fetch_one(pool)
             .await?;
@@ -458,7 +477,7 @@ async fn assert_lock_timeout(
 ) -> Result<(), Box<dyn Error>> {
     let calls = model.judge_calls();
     let mut lock = pool.begin().await?;
-    sqlx::query("LOCK TABLE public.mastra_scorers IN SHARE MODE")
+    sqlx::query("LOCK TABLE public.scarlett_scorers IN SHARE MODE")
         .execute(&mut *lock)
         .await?;
     let run = "write-locked";
@@ -472,7 +491,7 @@ async fn assert_lock_timeout(
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["text"], ANSWER);
     assert_eq!(model.judge_calls(), calls + 1);
-    let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_locks WHERE relation = 'public.mastra_scorers'::regclass AND mode = 'RowExclusiveLock' AND NOT granted")
+    let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_locks WHERE relation = 'public.scarlett_scorers'::regclass AND mode = 'RowExclusiveLock' AND NOT granted")
         .fetch_one(&mut *lock).await?;
     assert_eq!(
         pending, 0,
@@ -488,7 +507,7 @@ async fn mounted_stored_judge_sends_exact_schema_and_requires_owned_published_de
 -> Result<(), Box<dyn Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let (router, pool) = fixture(&db).await?;
-    publish_judge(&router).await?;
+    publish_judge(&router, &pool).await?;
     let model = Loopback::start().await?;
     let off = model.generation_only(router);
     let on = off.clone().layer(Extension(StoredJudgeConfig::gateway(
@@ -531,12 +550,12 @@ async fn mounted_stored_judge_sends_exact_schema_and_requires_owned_published_de
     assert_eq!(baseline[0]["scorerId"], JUDGE);
     assert_eq!(baseline[0]["score"], 0.73);
 
-    sqlx::query(r#"UPDATE mastra_scorer_definitions SET "organizationId"='other-org' WHERE id=$1"#)
+    sqlx::query(r#"UPDATE scarlett_scorer_definitions SET "organizationId"='other-org' WHERE id=$1"#)
         .bind(JUDGE)
         .execute(&pool)
         .await?;
     let (owner, status): (String, String) = sqlx::query_as(
-        r#"SELECT "organizationId", status FROM mastra_scorer_definitions WHERE id=$1"#,
+        r#"SELECT "organizationId", status FROM scarlett_scorer_definitions WHERE id=$1"#,
     )
     .bind(JUDGE)
     .fetch_one(&pool)
@@ -562,13 +581,13 @@ async fn mounted_stored_judge_sends_exact_schema_and_requires_owned_published_de
     );
 
     sqlx::query(
-        r#"UPDATE mastra_scorer_definitions SET "organizationId"='local', status='draft' WHERE id=$1"#,
+        r#"UPDATE scarlett_scorer_definitions SET "organizationId"='local', status='draft' WHERE id=$1"#,
     )
     .bind(JUDGE)
     .execute(&pool)
     .await?;
     let (owner, status): (String, String) = sqlx::query_as(
-        r#"SELECT "organizationId", status FROM mastra_scorer_definitions WHERE id=$1"#,
+        r#"SELECT "organizationId", status FROM scarlett_scorer_definitions WHERE id=$1"#,
     )
     .bind(JUDGE)
     .fetch_one(&pool)

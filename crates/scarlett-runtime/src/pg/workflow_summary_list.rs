@@ -9,6 +9,7 @@ mod run_list;
 pub use run_list::{
     PublicWorkflowRunFilter, WorkflowRunListError, WorkflowRunListPage, WorkflowRunListRow,
     WorkflowRunListTime, list_public_v2_workflow_runs,
+    list_public_v2_workflow_runs_with_header_owner,
 };
 
 const ORDER: &str = r#"p."createdAt" DESC, p.workflow_name, p.run_id"#;
@@ -71,7 +72,10 @@ impl<'a> DateBound<'a> {
     fn push(self, query: &mut QueryBuilder<'a, Postgres>) {
         match self {
             Self::Zoned(text) => {
-                query.push_bind(text).push("::text::timestamptz");
+                query
+                    .push("(")
+                    .push_bind(text)
+                    .push("::text::timestamptz AT TIME ZONE 'UTC')");
             }
             Self::WallMillis(ms) => {
                 query
@@ -92,6 +96,7 @@ struct RunScope<'a> {
     status: Option<&'a str>,
     from: Option<DateBound<'a>>,
     to: Option<DateBound<'a>>,
+    header_owner: Option<(&'a str, &'a str)>,
 }
 
 struct V2ListPlan<'a> {
@@ -102,7 +107,7 @@ struct V2ListPlan<'a> {
 impl<'a> V2ListPlan<'a> {
     fn new(schema: &str, scope: RunScope<'a>) -> Self {
         let table = format!(
-            r#""{}"."mastra_workflow_runs""#,
+            r#""{}"."scarlett_workflow_runs""#,
             schema.replace('"', "\"\"")
         );
         Self { table, scope }
@@ -120,6 +125,15 @@ impl<'a> V2ListPlan<'a> {
                 query.push(join).push(column).push(" = ").push_bind(value);
                 join = " AND ";
             }
+        }
+        if let Some((key, owner)) = self.scope.header_owner {
+            query
+                .push(join)
+                .push("COALESCE(p.header ->> ")
+                .push_bind(key)
+                .push(", 'local') = ")
+                .push_bind(owner);
+            join = " AND ";
         }
         for (comparison, bound) in [
             (r#"p."createdAt" >= "#, self.scope.from),
@@ -246,6 +260,7 @@ pub async fn list_v2_workflow_run_summaries(
             status: filter.status,
             from: DateBound::zoned(filter.from_date),
             to: DateBound::zoned(filter.to_date),
+            header_owner: None,
         },
     );
     let mut tx = begin_read_snapshot(pool).await?;

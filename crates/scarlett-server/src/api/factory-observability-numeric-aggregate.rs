@@ -1,8 +1,8 @@
 //! Native POST aggregate over local metric and feedback rows.
 //!
-//! Validate metric and feedback aggregate requests against the pinned Mastra schemas.
+//! Validate metric and feedback aggregate requests against the pinned Scarlett schemas.
 //! Body validation precedes raw query fallback for optional parameters. Feedback uses
-//! the native numeric JSON `value` rather than Mastra's promoted `valueNumber` column.
+//! the native numeric JSON `value` rather than Scarlett's promoted `valueNumber` column.
 
 use std::time::Duration;
 
@@ -124,8 +124,8 @@ const DISTINCT_COLUMN_REFINE_ISSUE: &str =
     "distinctColumn is required when aggregation is 'count_distinct'";
 const UNION_ISSUE: &str = "Invalid input";
 
-pub(super) static METRIC_ADMISSION: Semaphore = Semaphore::const_new(2);
-pub(super) static FEEDBACK_ADMISSION: Semaphore = Semaphore::const_new(2);
+pub(super) static METRIC_ADMISSION: &Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
+pub(super) static FEEDBACK_ADMISSION: &Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
 
 pub(super) enum Bind {
     Text(String),
@@ -159,6 +159,8 @@ pub(super) enum AggregateError {
     #[error("{0} aggregate deadline elapsed")]
     Deadline(&'static str),
     #[error("{0}")]
+    AdmissionBusy(&'static str),
+    #[error("{0}")]
     Readiness(String),
 }
 
@@ -171,6 +173,7 @@ impl AggregateError {
             | Self::TimestampSyntax(_)
             | Self::LabelKeyCollision(_)
             | Self::PinnedStorage(_)
+            | Self::AdmissionBusy(_)
             | Self::Readiness(_) => self.to_string(),
             Self::MissingDimension | Self::Database { .. } | Self::Deadline(_) => {
                 "Observability aggregate failed".to_owned()

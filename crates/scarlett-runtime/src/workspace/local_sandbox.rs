@@ -21,7 +21,7 @@ pub const HOST_ENV_KEYS: [&str; 13] = [
     "SSL_CERT_DIR",
 ];
 
-pub const ROOT_ENV_KEY: &str = "MASTRACODE_LOCAL_SANDBOX_ROOT";
+pub const ROOT_ENV_KEY: &str = "SCARLETTCODE_LOCAL_SANDBOX_ROOT";
 
 pub fn host_env(lookup: impl Fn(&str) -> Option<String>) -> BTreeMap<String, String> {
     HOST_ENV_KEYS
@@ -40,7 +40,7 @@ pub fn resolve_root(explicit: Option<&str>, env_root: Option<&str>, home: &str) 
     }
     match env_root.map(str::trim).filter(|root| !root.is_empty()) {
         Some(root) => root.to_owned(),
-        None => path::join(&[home, ".mastracode", "web", "sandboxes"]),
+        None => path::join(&[home, ".scarlettcode", "web", "sandboxes"]),
     }
 }
 

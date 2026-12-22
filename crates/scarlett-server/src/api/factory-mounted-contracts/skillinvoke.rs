@@ -84,7 +84,7 @@ async fn mounted_skill_prepare_formats_project_override_and_invoke_dispatches_ov
             .1["error"],
         "session_not_found"
     );
-    crate::units::factory_mastra_api_agent_controller::ensure_thread(
+    crate::units::factory_scarlett_api_agent_controller::ensure_thread(
         &fx.pool, SESSION, PROJECT, LINK,
     )
     .await?;
@@ -136,7 +136,7 @@ async fn mounted_skill_prepare_formats_project_override_and_invoke_dispatches_ov
     let answer = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             let row: Option<String> = sqlx::query_scalar(
-                "SELECT content::text FROM mastra_messages WHERE thread_id=$1 AND role='assistant' ORDER BY \"createdAt\" DESC LIMIT 1",
+                "SELECT content::text FROM scarlett_messages WHERE thread_id=$1 AND role='assistant' ORDER BY \"createdAt\" DESC LIMIT 1",
             ).bind(SESSION).fetch_optional(&fx.pool).await?;
             if let Some(content) = row {
                 return Ok::<String, sqlx::Error>(content);

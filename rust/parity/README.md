@@ -4,7 +4,7 @@ This section describes historical Rust Anything experiments. Treat a recorded re
 
 The historical reroute comparison used committed JSON and schema fixtures, without refreshing them against a live Factory reference.
 
-The receipts `factory-controller-approval-original.json` and `factory-controller-mode-original.json` remain in this directory. Their standalone replay scripts are no longer present. The approval receipt records pending, unknown, suspension, and not-pending decisions; the mode receipt records HTTP responses, mode state, a stream event, and a persisted thread row. Neither receipt demonstrates current runtime parity or full-suite coverage.
+The receipts `factory-controller-approval-original.json` and `factory-controller-mode-original.json` are available in Git history before [the tracked JSON removal](https://github.com/lprior-repo/scarlett-factory/pull/469), not in the current checkout. Their standalone replay scripts are also no longer present. The approval receipt records pending, unknown, suspension, and not-pending decisions; the mode receipt records HTTP responses, mode state, a stream event, and a persisted thread row. Neither receipt demonstrates current runtime parity or full-suite coverage.
 
 The historical thread-rename and thread-delete replay scripts are no longer present. The documented rename scope was 29 requests, seven stream events, and six thread-row snapshots. The documented delete scope was 16 of 17 captured HTTP requests and excluded the active-message POST. Its empty-thread request did not cover the combination with foreign Origin or a removed `sessionScope` query. These are historical coverage limits, not current gate results.
 
@@ -16,7 +16,7 @@ For current native checks, see [Verified Factory reviews in the root README](../
 
 Historical captures used Rust Anything 5.1.1 in a disposable, loopback-only environment with synthetic inputs and isolated PostgreSQL. That records the prior test setup, not a current installation or release result.
 
-`rust-anything go -- npm run build` was tried on the copy. The build's generated dependency installation failed with `ERESOLVE` between `@mastra/mcp` and `@mastra/core`. A smaller `go` run profiled `merge --once` against 1,024 synthetic terminal cards instead. That found no hot approval predicate; the first port was selected as a small parity unit, not as a speed optimization.
+`rust-anything go -- npm run build` was tried on the copy. The build's generated dependency installation failed with `ERESOLVE` between `@scarlett/mcp` and `@scarlett/core`. A smaller `go` run profiled `merge --once` against 1,024 synthetic terminal cards instead. That found no hot approval predicate; the first port was selected as a small parity unit, not as a speed optimization.
 
 ## Approval unit
 
@@ -151,7 +151,7 @@ bash rust/parity/run-slice-02-replay.sh
 bash rust/parity/run-slice-03-approved-tool.sh
 ```
 
-Slice 02 refuses the tool call. Slice 03 approves it, runs a Cargo test inside a temporary sandbox, and checks for both the test result and the follow-up answer. Both scripts compare durable rows and the transcript API after restarting the app. Each prints a path to its JSON report. Use `SCARLETT_NATIVE_BINARY` to test a release binary, or set `KEEP=1` and `MASTRACODE_UI_DIST` for a browser check.
+Slice 02 refuses the tool call. Slice 03 approves it, runs a Cargo test inside a temporary sandbox, and checks for both the test result and the follow-up answer. Both scripts compare durable rows and the transcript API after restarting the app. Each prints a path to its JSON report. Use `SCARLETT_NATIVE_BINARY` to test a release binary, or set `KEEP=1` and `SCARLETTCODE_UI_DIST` for a browser check.
 
 ### Queued Factory turn
 
@@ -174,7 +174,7 @@ Two scripted variants cover other outcomes. `--handoff` reports `advance` and ch
 
 Set `SCARLETT_TURN_PROVIDER_URL` and `SCARLETT_TURN_MODEL` to enable dispatch and direct turns. Set `SCARLETT_TURN_PROVIDER_KEY` for an authenticated provider. Enable this only for a database whose pending local work you intend to execute. The provider receives the prompt and conversation history.
 
-For Cargo tools, set `SCARLETT_CARGO` and `SCARLETT_RUSTC` to absolute toolchain executables and configure a dedicated `SCARLETT_SANDBOX_WORKTREE`. The native systemd service supplies a private `SCARLETT_SANDBOX_TEMP` under the user runtime directory. Systemd removes it when the service stops. For manual launches or an override in `native.env`, supply and clean up your own dedicated scratch directory. The sandbox requires `/usr/bin/bwrap`, `/usr/bin/prlimit`, and a toolchain containing Cargo, rustc and rustdoc in the same bin directory. Repository operations also need `/usr/bin/timeout` and Git.
+For Cargo tools, set `SCARLETT_CARGO` and `SCARLETT_RUSTC` to absolute toolchain executables and configure a dedicated `SCARLETT_SANDBOX_WORKTREE`. The native systemd service supplies a private `SCARLETT_SANDBOX_TEMP` under the user runtime directory. Systemd removes it when the service stops. For manual launches or an override in `native.env`, supply and clean up your own dedicated scratch directory. The sandbox requires `/usr/bin/bwrap` 0.10.0 or newer, which added `--ro-bind-fd`, `/usr/bin/prlimit`, and a toolchain containing Cargo, rustc and rustdoc in the same bin directory. Repository operations also need `/usr/bin/timeout` and Git.
 
 The sandbox runs offline with a private Cargo home. For a checkout with crates.io dependencies, run `cargo vendor --locked --versioned-dirs /absolute/path/to/vendor` in a trusted copy of the pinned revision. Set `SCARLETT_CARGO_VENDOR` in `native.env` to that directory outside the worktree and scratch directory. Keep the tree in sync with the lockfile. This setup covers registry crates. Git dependencies need separate handling.
 
@@ -222,7 +222,7 @@ Run `bash rust/parity/run-dispatch-turn.sh --publish` and `--deny-publish` with 
 
 For a private certificate authority, set `SCARLETT_GIT_CA_FILE` to the absolute path of a readable PEM trust bundle. Git uses this bundle for HTTPS connections and still checks the server certificate. The service rejects HTTP remotes when this setting is present. Run the publication lab with `SCARLETT_REPLAY_GIT_TLS=yes` and OpenSSL installed to test a temporary private CA. The lab checks that the certificate fails verification without the bundle.
 
-To start the proposed run and make the tool decisions in Chromium, set `SCARLETT_BROWSER_PARITY` to the built browser-parity executable, `MASTRACODE_UI_DIST` to the release web directory and `SCARLETT_REPLAY_PG_PORT=54339` before the same command. Use only the disposable lab with that port free. The browser selects the work item in Rule decisions, waits for its workspace to appear without reloading, then opens the waiting session from the sidebar. It checks each tool's arguments and reloads before the publication decision. The lab checks the Git remote, session ownership, card link and persisted transcript after restart.
+To start the proposed run and make the tool decisions in Chromium, set `SCARLETT_BROWSER_PARITY` to the built browser-parity executable, `SCARLETT_UI_DIST` to the release web directory and `SCARLETT_REPLAY_PG_PORT=54339` before the same command. Use only the disposable lab with that port free. The browser selects the work item in Rule decisions, waits for its workspace to appear without reloading, then opens the waiting session from the sidebar. It checks each tool's arguments and reloads before the publication decision. The lab checks the Git remote, session ownership, card link and persisted transcript after restart.
 
 The scripted cases `--unverified-publish` and `--conflict-publish` deliberately approve a publication without a successful build or after another writer creates the branch. Both require a failed run, unchanged refs and zero push requests.
 
@@ -242,7 +242,7 @@ For a linked direct installation, the repository POST accepts a `repository` obj
 
 Run `bash rust/parity/capture-web-intake-read.sh ORIGINAL_CHECKOUT RUST_BINARY` in a disposable copy to regenerate `web-intake-read-original.json` and compare responses, provider requests and database snapshots. The isolated lab uses PostgreSQL, Bubblewrap, OpenSSL, socat, curl and jq. Only the original Factory needs Node and npm. Each row in `web-intake-read-cases.tsv` specifies the fixture stage, case name, request path and optional origin, separated by tabs.
 
-Set `GITLAB_ACCESS_TOKEN` in the local server environment to enable direct GitLab status, project discovery and registration, issue and merge-request detail, and merge-request subscriptions. For a group token set `GITLAB_ACCESS_TOKEN_TYPE=group`. The default is personal. The server uses `https://gitlab.com` unless you set `GITLAB_BASE_URL` to a trusted HTTPS instance or a loopback HTTP fixture. Omit credentials, query parameters and fragments from the URL. Restart after changing these settings. Hosted deployments with `MASTRA_DEPLOYMENT_ID` do not use this direct client.
+Set `GITLAB_ACCESS_TOKEN` in the local server environment to enable direct GitLab status, project discovery and registration, issue and merge-request detail, and merge-request subscriptions. For a group token set `GITLAB_ACCESS_TOKEN_TYPE=group`. The default is personal. The server uses `https://gitlab.com` unless you set `GITLAB_BASE_URL` to a trusted HTTPS instance or a loopback HTTP fixture. Omit credentials, query parameters and fragments from the URL. Restart after changing these settings. Hosted deployments with `SCARLETT_DEPLOYMENT_ID` do not use this direct client.
 
 The client does not follow redirects. Each successful response is limited to 8 MiB and error details to 64 KiB. This integration does not start polling or provide full webhook ingestion. The lab uses synthetic tokens and a loopback fixture. Pass the native Rust Anything executable as the recorder and put its directory first on PATH. Several replays also run the recorder with Node unavailable, so an npm launcher will fail.
 
@@ -260,7 +260,7 @@ The printed recording directories are separate from the canonical HTTP tapes. Ke
 
 ### Factory MCP discovery
 
-With a nonblank `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER` in the launch environment, Rust serves `GET` and `HEAD /.well-known/oauth-protected-resource/mcp`. The launch environment is the process environment plus `.env`, `.env.local`, and `.env.development` read once at startup, as the original's dev command does; the process environment wins. The resource URL uses `MASTRACODE_PUBLIC_URL`, defaulting to `http://localhost:4111`. `GET /web/config/features` reports the same MCP availability on loopback. A dotenv file created after startup is not read, matching the original. A missing or blank issuer leaves discovery disabled. The `/mcp` tool endpoint still delegates; discovery neither validates tokens nor contacts the authorization server. To compare against the isolated original with the candidate built using `RUST_ANYTHING_REPO="$lab"`, run `bash rust/parity/replay-mcp-metadata.sh "$lab" /path/to/native-rust-anything "$candidate"`.
+With a nonblank `SCARLETT_FACTORY_MCP_AUTHORIZATION_SERVER` in the launch environment, Rust serves `GET` and `HEAD /.well-known/oauth-protected-resource/mcp`. The launch environment is the process environment plus `.env`, `.env.local`, and `.env.development` read once at startup, as the original's dev command does; the process environment wins. The resource URL uses `SCARLETTCODE_PUBLIC_URL`, defaulting to `http://localhost:4111`. `GET /web/config/features` reports the same MCP availability on loopback. A dotenv file created after startup is not read, matching the original. A missing or blank issuer leaves discovery disabled. The `/mcp` tool endpoint still delegates; discovery neither validates tokens nor contacts the authorization server. To compare against the…
 
 ### Disconnected local model catalog
 
@@ -268,7 +268,7 @@ On a fresh database in the same isolated lab, `bash rust/parity/record-model-cat
 
 `SCARLETT_PARITY_COLD_MODEL_CATALOG=yes` is for this disconnected profile with an empty `HOME`, no gateway key, no v2 gateway, and no deployment-provided models. Session billing policy and model packs are available with `SCARLETT_PARITY_NATIVE_ONLY=yes`, when no live controller can override model selection. Visible stored built-in credentials and live sessions still require the original. The comparison does not exercise model calls or credentialed gateway discovery.
 
-The local settings catalog (`GET /web/config/models` without a session address) can also use Rust without that switch. The front door reads gateway and deployment settings from the launch environment, including startup dotenv files, and checks the app data directory's `auth.json`. A missing or empty auth file and files containing only valid stored API-key records have native handling. Unsupported launch and auth combinations, including launch arguments, can leave the catalog unavailable in native-only mode. For the unscoped offline catalog, the original comparison found that stored API keys did not add built-in models. The `authstored` and `authmastra` profiles passed that historical comparison, along with empty and whitespace-key profiles; this does not establish live provider discovery or session-scoped parity. The recorded run is `/home/lewis/.cache/tmp/replay-logs/sr.39x2oH/replay-default-model-catalog.run.log`. The existing `replay-default-model-catalog.sh` still requires an original-service lab, so it is not a Node-free cutover check.
+The local settings catalog (`GET /web/config/models` without a session address) can also use Rust without that switch. The front door reads gateway and deployment settings from the launch environment, including startup dotenv files, and checks the app data directory's `auth.json`. A missing or empty auth file and files containing only valid stored API-key records have native handling. Unsupported launch and auth combinations, including launch arguments, can leave the catalog unavailable in native-only mode. For the unscoped offline catalog, the original comparison found that stored API keys did not add built-in models. The `authstored` and `authscarlett` profiles passed that historical comparison, along with empty and whitespace-key profiles; this does not establish live provider discovery or session-scoped parity. The recorded run is `/home/lewis/.cache/tmp/replay-logs/sr.39x2oH/replay-default-model-catalog.run.log`. The existing `replay-default-model-catalog.sh` still requires an original-service lab, so it is not a Node-free cutover check.
 
 The replay also checks that unreadable custom provider credentials hide models from the affected catalog without hiding models from a separate, healthy scope.
 
@@ -355,7 +355,7 @@ continues to send all board writes to the original rather than sharing a native 
 removal against the original. It verifies phases and target routes are removed, explicit intake
 order is pruned and derived order invalidated, a stale deletion still seeds missing defaults,
 and the board and route audits identify what was removed. It also checks simultaneous deletes and
-rollback on a late version write. Rust-only mode owns supported deletions, including orphan-item refusals and the pending split for unseeded defaults. Comparison mode answers refusals natively but sends a successful delete to the original when the stored revision matches (`factory-board-delete.rs`, `Preflight::Delegate`). Review deletes have no Review-specific delegate. Requests that are not local mutations go to the original (`factory-board-routes.rs`). With `MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER` set, the shipped Factory adds its MCP routes and the `mcp` feature flag but leaves board-delete auth unchanged; the Rust server turns off `native_features` (`factory-units.rs`, `factory-board-routes.rs:158`), so every board delete proxies to the original.
+rollback on a late version write. Rust-only mode owns supported deletions, including orphan-item refusals and the pending split for unseeded defaults. Comparison mode answers refusals natively but sends a successful delete to the original when the stored revision matches (`factory-board-delete.rs`, `Preflight::Delegate`). Review deletes have no Review-specific delegate. Requests that are not local mutations go to the original (`factory-board-routes.rs`). With `SCARLETT_FACTORY_MCP_AUTHORIZATION_SERVER` set, the shipped Factory adds its MCP routes and the `mcp` feature flag but leaves board-delete auth unchanged; the Rust server turns off `native_features` (`factory-units.rs`, `factory-board-routes.rs:158`), so every board delete proxies to the original.
 
 `replay-board-replace.sh` compares local custom board edits with the original. It checks
 revision validation, unchanged definitions with equivalent defaults, occupied phases,
@@ -643,7 +643,7 @@ Inside the disposable lab without Linear, Jira, or Slack registered, run:
 bash rust/parity/replay-disabled-integrations.sh "$lab" /path/to/native-rust-anything "$candidate"
 ```
 
-The runner compares six loopback GETs in native-only and comparison modes. When no Mastra Platform credentials are configured, the Rust service reports the missing Linear and Jira configuration and the unregistered channel accounts directly. The Jira Platform replay covers the configured service.
+The runner compares six loopback GETs in native-only and comparison modes. When no Scarlett Platform credentials are configured, the Rust service reports the missing Linear and Jira configuration and the unregistered channel accounts directly. The Jira Platform replay covers the configured service.
 
 ### Sandbox environment variables
 
@@ -823,7 +823,7 @@ Run both modes in the isolated network lab. Each seeds a synthetic personal Code
 ```sh
 for mode in with-key no-key; do
   STORED_SIGN_IN="$mode" ORACLE_ARTIFACT_DIR="$LAB/$mode" \
-    bash rust/parity/run-factory-mastra-api-agent-generate-http-oracle.sh "$APP" "$candidate" || exit 1
+    bash rust/parity/run-factory-scarlett-api-agent-generate-http-oracle.sh "$APP" "$candidate" || exit 1
 done
 ```
 
@@ -835,14 +835,14 @@ Run the keyed Mistral comparison in the isolated loopback lab. The driver sets a
 
 ```sh
 MISTRAL_ORACLE=yes ORACLE_ARTIFACT_DIR="$LAB/mistral" \
-  bash rust/parity/run-factory-mastra-api-agent-generate-http-oracle.sh "$APP" "$candidate"
+  bash rust/parity/run-factory-scarlett-api-agent-generate-http-oracle.sh "$APP" "$candidate"
 ```
 
 Run the same 11 cases for each of DeepSeek, Groq, OpenRouter, Cerebras, Together AI and DeepInfra. The default script requires the synthetic bearer token on every request. The lab compares both HTTP results and provider requests, including paths, message bodies and user agents.
 
 ```sh
 CHAT_ORACLE=yes ORACLE_ARTIFACT_DIR="$LAB/chat" \
-  bash rust/parity/run-factory-mastra-api-agent-generate-http-oracle.sh "$APP" "$candidate"
+  bash rust/parity/run-factory-scarlett-api-agent-generate-http-oracle.sh "$APP" "$candidate"
 ```
 
 Use `CHAT_ORACLE=edges` with a separate artifact directory to replay 60 captured unary responses. These cover missing or incomplete usage, content filtering, text arrays, resource exhaustion, omitted object types and roles, and provider-specific finish reasons. Each upstream HTTP response succeeds. Seven payloads cause the original agent to return an error. The driver checks the saved results and compares the full normalized original and native responses.
@@ -852,7 +852,7 @@ Use `CHAT_ORACLE=edges` with a separate artifact directory to replay 60 captured
 Run these checks separately in the loopback-only lab with the shipped reference app and the Rust release binary. Use a fresh artifact directory for each run.
 
 ```sh
-oracle=rust/parity/run-factory-mastra-api-agent-generate-http-oracle.sh
+oracle=rust/parity/run-factory-scarlett-api-agent-generate-http-oracle.sh
 STREAM_CANCEL_ORACLE=yes ORACLE_ARTIFACT_DIR="$LAB/cancel" bash "$oracle" "$APP" "$candidate"
 STREAM_MEMORY_ORACLE=yes ORACLE_ARTIFACT_DIR="$LAB/memory" bash "$oracle" "$APP" "$candidate"
 ```
@@ -868,7 +868,7 @@ set -euo pipefail
 probe=$(mktemp -d "$TMPDIR/observer.XXXXXX")
 STREAM_OBSERVER_ORACLE=yes \
   ORACLE_FASTEMBED_MODEL="${ORACLE_FASTEMBED_MODEL:?}" ORACLE_ARTIFACT_DIR="$probe" \
-  bash rust/parity/run-factory-mastra-api-agent-stream-memory-http-oracle.sh "$APP" "$candidate"
+  bash rust/parity/run-factory-scarlett-api-agent-stream-memory-http-oracle.sh "$APP" "$candidate"
 ```
 
 The replay submits 85,000 repetitions of a word to each provider, then restarts the app and PostgreSQL. It compares eight HTTP responses and six scripted provider calls across OpenAI and Anthropic. Each run must retain the source ID, cursor and timestamp, report the stored observation token count and reuse the saved OpenAI item on the follow-up. The replay compares generated group IDs against the database before normalizing them. It does not check vector search.
@@ -897,8 +897,8 @@ To check the experimental front door, stop the original, reset again, and start 
 Build the client and the Rust ChromeDriver runner outside the network-isolated namespace. The runner expects Chromium and ChromeDriver at `/usr/bin/chromium` and `/usr/bin/chromedriver`.
 
 ```sh
-MASTRACODE_UI_DIST="$(build-web)"
-export MASTRACODE_UI_DIST
+SCARLETT_UI_DIST="$(build-web)"
+export SCARLETT_UI_DIST
 cargo build --locked --manifest-path rust/browser-parity/Cargo.toml --bin browser-parity
 ```
 
@@ -919,7 +919,7 @@ SCARLETT_PARITY_FEED_RECOVERY=yes "$BROWSER" 4127 card-editor.png |
   done
 ```
 
-Keep build output outside the original source copy. Pass the absolute path returned by `build-web` into the isolated namespace. The script reads the current Dioxus manifest and checks that the HTML, loader and Wasm belong together. Older output directories can still contain a stale bundle. Reset the disposable database and start the native service with `PORT=4127` and `MASTRACODE_UI_DIST` set. Run `browser-parity 4127 card-editor.png` in the same namespace using the Rust binary built above. The native executable disables delegation. A 501 response signals an unported request path.
+Keep build output outside the original source copy. Pass the absolute path returned by `build-web` into the isolated namespace. The script reads the current Dioxus manifest and checks that the HTML, loader and Wasm belong together. Older output directories can still contain a stale bundle. Reset the disposable database and start the native service with `PORT=4127` and `SCARLETTCODE_UI_DIST` set. Run `browser-parity 4127 card-editor.png` in the same namespace using the Rust binary built above. The native executable disables delegation. A 501 response signals an unported request path.
 
 For the native-only settings scenario, use the database after the [disconnected local model catalog replay](#disconnected-local-model-catalog) has finished the personal preference cases. The scenario needs the Oracle endpoints and project fixtures with no personal model packs. Stopping just after seeding the catalog leaves a Personal pack that prevents the empty-state check. Start the Rust front door with `SCARLETT_PARITY_NATIVE_ONLY=yes`, `SCARLETT_PARITY_COLD_MODEL_CATALOG=yes`, the same fixture encryption key, and the release UI distribution. Run `browser-parity 4127 --native-settings-fixture` in the lab. Chromium opens the deep link, checks the Wasm resource, and reloads after setting a theme. Under **Models**, it switches between **Factory defaults** and **Personal defaults**, verifies that model pack edits persist independently, and checks that clearing personal defaults leaves the Factory unchanged. It also verifies that Factory details edits persist and saves `native-settings.png` in the working directory.
 
@@ -927,7 +927,7 @@ To test custom endpoints, start the loopback fixture with `"$fixture" provider-r
 
 The disconnected browser run also checks that neither built-in provider list shows the unconnected gateway or custom endpoints. If the server supplies built-in credentials, the list displays the Factory and Personal credentials separately. Managing built-in keys and OAuth connections is not covered by this scenario.
 
-The browser scenario exercises the real Wasm asset, onboarding, live board updates over SSE, card filtering and editing, stage history after a move and reload, board creation and settings, intake rule editing and rule/board order persistence, overview range filtering, session filtering and transcript pagination. The transcript fixture supplies 102 timestamped messages and a separate empty thread. For linked repository inventory and switching between existing factories, run `browser-parity 4128 --repositories-fixture` on the populated database after the [Factory read comparison](#populated-factory-read-comparison), with synthetic GitHub and GitLab tokens, a loopback GitLab base URL and `MASTRACODE_UI_DIST`. This scenario temporarily replaces one fixture link to check stale membership errors and retry. It excludes and re-includes that repository, verifies both states after reload and checks the narrow layout in Chromium. Neither scenario exercises live provider calls or agent runs.
+The browser scenario exercises the real Wasm asset, onboarding, live board updates over SSE, card filtering and editing, stage history after a move and reload, board creation and settings, intake rule editing and rule/board order persistence, overview range filtering, session filtering and transcript pagination. The transcript fixture supplies 102 timestamped messages and a separate empty thread. For linked repository inventory and switching between existing factories, run `browser-parity 4128 --repositories-fixture` on the populated database after the [Factory read comparison](#populated-factory-read-comparison), with synthetic GitHub and GitLab tokens, a loopback GitLab base URL and `SCARLETTCODE_UI_DIST`. This scenario temporarily replaces one fixture link to check stale membership errors and retry. It excludes and re-includes that repository, verifies both states after reload and checks the narrow layout in Chromium. Neither scenario exercises live provider calls or agent runs.
 
 Chromium also verified revision-checked board deletion, duplicate pack and model validation, model reorder and thinking levels, pack rename and default persistence, removal of the current default, and model-scope changes. Model settings writes use native project settings; board deletion still uses the original backend.
 
@@ -937,7 +937,7 @@ Status of the native filing fallbacks (`factory-work-item-create-source.rs`, `fa
 
 - Route filing, `create-route.rs` (second move, L137): the shipped second move is a `system` actor `factory-intake-route` with `routeFiling: true`, and does not queue a stage message. The blocker is that the Work board's only resting phase is `intake`, so every non-initial route target is a working phase (`planning` or `execute`). Those start a run (`phaseRunDecision` → `invokeSkill`), and native `transition.rs` returns 503 for working targets. `commit()` cannot express a run start, so this needs a run-start port before L137 can be ported.
 - Upsert reuse plan, `create-source.rs` (`plan_reuse` returns `None`): unreachable. `factory_work_item_sources.integration_id`, `source_type`, and `external_id` are `NOT NULL`.
-- Upsert reuse mismatches, `create-source.rs` (integration, type, workspace, external-id mismatch): reachable by seeding a source row whose `source_key` matches but whose columns disagree. The table has no `CHECK` constraints. Porting them requires recording the shipped `reuseMode: "non-stage"` behaviour (`node_modules/@mastra/factory/dist/storage/domains/work-items/base.js`, `#upsert`) first.
+- Upsert reuse mismatches, `create-source.rs` (integration, type, workspace, external-id mismatch): reachable by seeding a source row whose `source_key` matches but whose columns disagree. The table has no `CHECK` constraints. Porting them requires recording the shipped `reuseMode: "non-stage"` behaviour (`node_modules/@scarlett/factory/dist/storage/domains/work-items/base.js`, `#upsert`) first.
 - Transition, `factory-work-item-transition.rs` (`OutsideContract`): snapshot missing, `from` not resting, locked board mismatch, card missing, stale revision. Not yet recorded.
 - Working PR, `factory-work-item-working-pr.rs` (retired Review cards, `present_as_work` and `review_placements_kept`, ported in 07aaf87): `replay-working-pull-request.sh` compares original and native responses and PostgreSQL effects for a kept open Review card and a Done card that presents as Work, with no fallback. It passes at 33291b0.
 

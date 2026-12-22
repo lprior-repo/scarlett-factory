@@ -1,7 +1,7 @@
-use super::super::{factory_mastra_api_agents, factory_request_gate};
+use super::super::{factory_request_gate, factory_scarlett_api_agents};
 use super::{
-    ProjectReads, Readiness, ensure_tables, get_resolved, invalid_issues, mutations, read_body,
-    readable, received, response, snapshot_config_issues,
+    ProjectReads, get_resolved, invalid_issues, mutations, read_body, readable, received, response,
+    snapshot_config_issues,
 };
 use axum::{
     extract::{Extension, Path, Request},
@@ -13,7 +13,6 @@ use serde_json::{Map, Value, json};
 pub(in crate::units) async fn handle(
     Extension(storage): Extension<ProjectReads>,
     Extension(models): Extension<std::sync::Arc<super::models::Selections>>,
-    Extension(readiness): Extension<std::sync::Arc<Readiness>>,
     Path(agent_id): Path<String>,
     request: Request,
 ) -> Response {
@@ -26,13 +25,13 @@ pub(in crate::units) async fn handle(
         Err(error) => return error,
     };
     let Some(fields) = body.as_object() else {
-        return factory_mastra_api_agents::root_not_expected(received(&body), &headers);
+        return factory_scarlett_api_agents::root_not_expected(received(&body), &headers);
     };
     let issues = clone_body_issues(fields);
     if !issues.is_empty() {
         return invalid_issues(issues, &headers);
     }
-    let mut source = match clone_source(&storage.pool, &readiness, &agent_id).await {
+    let mut source = match clone_source(&storage.pool, &agent_id).await {
         Ok(Some(agent)) => agent,
         Ok(None) => {
             return response(
@@ -51,7 +50,8 @@ pub(in crate::units) async fn handle(
         }
     };
     models.project(&agent_id, &mut source, false).await;
-    let clone = match clone_body(&source, fields, &agent_id) {
+    let model_list = supported_model_list(&source);
+    let clone = match clone_body(&source, fields, &agent_id, model_list.as_ref()) {
         Ok(clone) if snapshot_config_issues(&clone).is_empty() => clone,
         Err(CloneError::Invalid(issues)) => return invalid_issues(issues, &headers),
         _ => {
@@ -65,18 +65,48 @@ pub(in crate::units) async fn handle(
     mutations::create_from_body(&storage.pool, &Value::Object(clone), &headers).await
 }
 
-async fn clone_source(
-    pool: &sqlx::PgPool,
-    readiness: &Readiness,
-    id: &str,
-) -> Result<Option<Value>, sqlx::Error> {
-    ensure_tables(pool, readiness).await?;
-    if let Some(agent) = factory_mastra_api_agents::rendered_agent("agentDetails", id) {
+async fn clone_source(pool: &sqlx::PgPool, id: &str) -> Result<Option<Value>, sqlx::Error> {
+    if let Some(agent) = factory_scarlett_api_agents::rendered_agent("agentDetails", id) {
         return Ok(Some(agent));
     }
     Ok(get_resolved(pool, id, "published")
         .await?
         .filter(|agent| agent["status"] == "published" && readable(agent, "published")))
+}
+
+fn supported_model_list(source: &Value) -> Option<Value> {
+    source
+        .get("modelList")
+        .and_then(Value::as_array)
+        .map(|entries| {
+            Value::Array(
+                entries
+                    .iter()
+                    .filter_map(|entry| {
+                        let model = entry.get("model").unwrap_or(entry);
+                        let provider = model.get("provider").and_then(Value::as_str)?;
+                        let model_id = model
+                            .get("modelId")
+                            .or_else(|| model.get("name"))
+                            .and_then(Value::as_str)?;
+                        let mut selected = entry.clone();
+                        let Some(selected) = selected.as_object_mut() else {
+                            return None;
+                        };
+                        selected.remove("model");
+                        if let Some(model_version) = model
+                            .get("modelVersion")
+                            .or_else(|| selected.get("modelVersion"))
+                        {
+                            selected.insert("modelVersion".to_owned(), model_version.clone());
+                        }
+                        selected.insert("provider".to_owned(), json!(provider));
+                        selected.insert("modelId".to_owned(), json!(model_id));
+                        Some(Value::Object(std::mem::take(selected)))
+                    })
+                    .collect(),
+            )
+        })
 }
 
 fn clone_model(source: &Value) -> Result<Value, CloneError> {
@@ -137,6 +167,7 @@ fn clone_body(
     source: &Value,
     request: &Map<String, Value>,
     agent_id: &str,
+    model_list: Option<&Value>,
 ) -> Result<Map<String, Value>, CloneError> {
     let mut clone = Map::new();
     let default_id = format!("{agent_id}-clone");
@@ -166,6 +197,21 @@ fn clone_body(
     clone.insert("name".to_owned(), Value::String(name));
 
     clone.insert("model".to_owned(), clone_model(source)?);
+    for field in ["inputProcessors", "outputProcessors", "skills"] {
+        if let Some(value) = source.get(field) {
+            clone.insert(field.to_owned(), value.clone());
+        }
+    }
+    if let Some(skills_format) = source
+        .get("skills_format")
+        .or_else(|| source.get("skillsFormat"))
+        .and_then(Value::as_str)
+    {
+        clone.insert("skillsFormat".to_owned(), json!(skills_format));
+    }
+    if let Some(model_list) = model_list {
+        clone.insert("modelList".to_owned(), model_list.clone());
+    }
 
     let Some(instructions) = source.get("instructions") else {
         return Err(CloneError::Uncloneable);

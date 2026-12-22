@@ -48,8 +48,8 @@ async fn issuer() -> TestResult {
                 format!("{base}/paste"),
             )
             .env("SCARLETT_PARITY_OPENAI_AUTH_URL", base)
-            .env("MASTRA_SKIP_DOTENV", "true")
-            .env("MASTRA_OFFLINE", "true")
+            .env("SCARLETT_SKIP_DOTENV", "true")
+            .env("SCARLETT_OFFLINE", "true")
             .kill_on_drop(true)
             .output(),
     )

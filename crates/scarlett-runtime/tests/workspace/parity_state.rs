@@ -79,7 +79,7 @@ fn assert_case(cases: &[Value], label: &str, actual: Option<Signal>) -> TestResu
 
 #[test]
 fn snapshot_cases_match_original() -> TestResult {
-    let oracle = fixture("state.json")?;
+    let oracle = fixture("state.yaml")?;
     let cases = array(&oracle["cases"])?;
     let mut registry = SessionEnvironments::new();
 
@@ -159,7 +159,7 @@ fn snapshot_cases_match_original() -> TestResult {
 
 #[test]
 fn cache_keys_match_original_json_bytes() -> TestResult {
-    let oracle = fixture("state.json")?;
+    let oracle = fixture("state.yaml")?;
     let keys = array(&oracle["keys"])?;
     let samples = [
         state("/w", Vec::new()),

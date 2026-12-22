@@ -108,17 +108,33 @@ fn record_drain_join(
     report: &mut ServeReport,
 ) {
     match joined {
-        DrainJoin::Settlement(Some(Ok(true))) => report.settled += 1,
+        DrainJoin::Settlement(Some(Ok(true))) => report.settled = report.settled.saturating_add(1),
         DrainJoin::Settlement(Some(Ok(false))) => {}
         DrainJoin::Settlement(Some(Err(error))) => {
             eprintln!("{SETTLE_WARNING}: {error}");
-            report.unresolved += 1;
+            report.unresolved = report.unresolved.saturating_add(1);
         }
         DrainJoin::Settlement(None) => {}
         DrainJoin::Maintenance(joined) => {
             let outcome = maintenance.reap(joined, SystemClock::now_ms());
-            report.unresolved += outcome.unresolved;
+            report.unresolved = report.unresolved.saturating_add(outcome.unresolved);
         }
+    }
+}
+
+fn instant_deadline(now: Instant, delay: Duration) -> Instant {
+    now.checked_add(delay).unwrap_or(now)
+}
+
+#[cfg(test)]
+mod arithmetic_tests {
+    use super::instant_deadline;
+    use super::{Duration, Instant};
+
+    #[test]
+    fn deadline_overflow_is_bounded_to_now() {
+        let now = Instant::now();
+        assert_eq!(instant_deadline(now, Duration::MAX), now);
     }
 }
 
@@ -128,9 +144,10 @@ async fn drain_all_in_flight(
     budget: Duration,
     report: &mut ServeReport,
 ) {
-    let deadline = Instant::now() + budget;
+    let now = Instant::now();
+    let deadline = now.checked_add(budget).unwrap_or(now);
     let abort_reap_budget = budget.min(Duration::from_millis(100)).min(budget / 4);
-    let drain_deadline = deadline - abort_reap_budget;
+    let drain_deadline = deadline.checked_sub(abort_reap_budget).unwrap_or(now);
     let mut aborting = false;
     while !in_flight.is_empty() || !maintenance.is_empty() {
         let until = if aborting { deadline } else { drain_deadline };
@@ -144,7 +161,10 @@ async fn drain_all_in_flight(
                 aborting = true;
             }
             Err(_) => {
-                report.unresolved += in_flight.len() + maintenance.tasks.len();
+                report.unresolved = report
+                    .unresolved
+                    .saturating_add(in_flight.len())
+                    .saturating_add(maintenance.tasks.len());
                 maintenance.finish_unreaped(SystemClock::now_ms());
                 break;
             }
@@ -207,7 +227,7 @@ fn reap_finished(
     while let Some(joined) = maintenance.tasks.try_join_next_with_id() {
         let outcome = maintenance.reap(Some(joined), now_ms);
         maintenance_progress |= outcome.progress;
-        report.unresolved += outcome.unresolved;
+        report.unresolved = report.unresolved.saturating_add(outcome.unresolved);
     }
     let wake_again = backpressure::finish_cycle(in_flight, report, dispatcher);
     CycleReap {
@@ -338,7 +358,7 @@ fn spawn_settlements<DE, H>(
         let effects = decision_effects.clone();
         let ledger_for_task = ledger.clone();
         let pool = pool.clone();
-        spawn_guarded(in_flight, &ledger_for_task, slot, wake, async move {
+        spawn_guarded(in_flight, &ledger_for_task, slot, wake, Box::pin(async move {
             let Some(owner_id) = claim_token.as_deref() else {
                 return false;
             };
@@ -360,7 +380,7 @@ fn spawn_settlements<DE, H>(
                 }
             };
             worked
-        });
+        }));
     }
     for row in claims.pending_starts {
         let Some(lease_owner) = row.lease_owner.clone() else {
@@ -383,9 +403,18 @@ fn spawn_settlements<DE, H>(
             pool: pool.clone(),
             owner_id: lease_owner.clone(),
         };
-        spawn_guarded(in_flight, &ledger, Slot::Run, &wake, async move {
+        spawn_guarded(in_flight, &ledger, Slot::Run, &wake, Box::pin(async move {
             if record.message.is_none() {
-                let completed = pending_store.complete_claim(&record).await.unwrap_or(false);
+                let completed = match pending_store.complete_claim(&record).await {
+                    Ok(completed) => completed,
+                    Err(error) => {
+                        eprintln!(
+                            "{SETTLE_WARNING}: pending completion {}: {error}",
+                            record.id
+                        );
+                        false
+                    }
+                };
                 if completed {
                     handler.changed(&record.factory_project_id);
                 }
@@ -395,10 +424,10 @@ fn spawn_settlements<DE, H>(
                 return false;
             };
             let outcome = while_pending(
-                handler.run(record.clone(), &lease_owner),
+                Box::pin(handler.run(record.clone(), &lease_owner)),
                 Duration::from_millis((LEASE_MS / 3) as u64),
                 expires,
-                || async {
+                || Box::pin(async {
                     let Some(until_ms) = SystemClock::now_ms().checked_add(LEASE_MS) else {
                         return Renewal::Lost;
                     };
@@ -414,7 +443,7 @@ fn spawn_settlements<DE, H>(
                             Renewal::Transient
                         }
                     }
-                },
+                }),
             )
             .await;
             let worked = match outcome {
@@ -423,23 +452,35 @@ fn spawn_settlements<DE, H>(
                     true
                 }
                 Some(Ok(PendingStartDisposition::Complete)) => {
-                    if pending_store.complete_claim(&record).await.unwrap_or(false) {
-                        handler.changed(&record.factory_project_id);
-                        true
-                    } else {
-                        false
+                    match pending_store.complete_claim(&record).await {
+                        Ok(true) => {
+                            handler.changed(&record.factory_project_id);
+                            true
+                        }
+                        Ok(false) => false,
+                        Err(error) => {
+                            eprintln!(
+                                "{SETTLE_WARNING}: pending completion {}: {error}",
+                                record.id
+                            );
+                            false
+                        }
                     }
                 }
                 Some(Ok(PendingStartDisposition::Defer { available_at_ms })) => {
-                    if pending_store
-                        .defer(&record, available_at_ms)
-                        .await
-                        .unwrap_or(false)
-                    {
-                        handler.changed(&record.factory_project_id);
-                        true
-                    } else {
-                        false
+                    match pending_store.defer(&record, available_at_ms).await {
+                        Ok(true) => {
+                            handler.changed(&record.factory_project_id);
+                            true
+                        }
+                        Ok(false) => false,
+                        Err(error) => {
+                            eprintln!(
+                                "{SETTLE_WARNING}: pending deferral {}: {error}",
+                                record.id
+                            );
+                            false
+                        }
                     }
                 }
                 Some(Err(error)) => match pending_store
@@ -450,12 +491,16 @@ fn spawn_settlements<DE, H>(
                         handler.changed(&record.factory_project_id);
                         true
                     }
-                    _ => false,
+                    Ok(false) => false,
+                    Err(error) => {
+                        eprintln!("{SETTLE_WARNING}: pending failure {}: {error:?}", record.id);
+                        false
+                    }
                 },
                 None => false,
             };
             worked
-        });
+        }));
     }
 }
 
@@ -501,7 +546,7 @@ where
     let mut maintenance = maintenance::MaintenanceTasks::new();
     loop {
         #[cfg(test)]
-        SERVE_CYCLES.with(|cycles| cycles.set(cycles.get() + 1));
+        SERVE_CYCLES.with(|cycles| cycles.set(cycles.get().saturating_add(1)));
         if *shutdown.borrow() {
             break;
         }
@@ -539,6 +584,12 @@ where
             .map_or(0, |subscription| subscription.drain_wakes())
             > 0)
             || wake.notified().now_or_never().is_some();
+        // A busy ready queue may take several bounded claim cycles to fill all
+        // configured credits. Let active handlers run between batches so their
+        // completion and lease-renewal futures are not starved by intake.
+        if cycle_produced && !in_flight.is_empty() {
+            tokio::task::yield_now().await;
+        }
         if external_wake {
             dispatcher.wake();
             maintenance.wake();
@@ -604,7 +655,8 @@ where
         if let Some(error) = delay_error {
             eprintln!("{CYCLE_WARNING}: next dispatcher retry delay failed: {error}");
         }
-        let idle_deadline = Instant::now() + Duration::from_millis(delay_ms as u64);
+        let idle_ms = u64::try_from(delay_ms.max(0)).unwrap_or(0);
+        let idle_deadline = instant_deadline(Instant::now(), Duration::from_millis(idle_ms));
         match wait::wait_for_idle_wake(
             idle_deadline,
             shutdown,
@@ -628,7 +680,7 @@ where
             }
             wait::IdleWake::Maintenance(joined) => {
                 let outcome = maintenance.reap(joined, SystemClock::now_ms());
-                report.unresolved += outcome.unresolved;
+                report.unresolved = report.unresolved.saturating_add(outcome.unresolved);
                 if outcome.progress {
                     dispatcher.wake();
                 }

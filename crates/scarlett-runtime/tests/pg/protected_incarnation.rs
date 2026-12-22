@@ -76,7 +76,7 @@ where
         match pool_result {
             Ok(pool) => {
                 let inner = async {
-                    sqlx::raw_sql(include_str!("fixtures/memory_threads_ddl.sql"))
+                    sqlx::raw_sql(crate::support::MEMORY_THREADS_SCHEMA)
                         .execute(&pool)
                         .await?;
                     sqlx::raw_sql(BASE_CHILDREN_DDL).execute(&pool).await?;
@@ -109,7 +109,7 @@ where
 }
 
 const BASE_CHILDREN_DDL: &str = r#"
-CREATE TABLE public.mastra_thread_state (
+CREATE TABLE public.scarlett_thread_state (
     "threadId" text NOT NULL, type text NOT NULL, value jsonb NOT NULL,
     "createdAt" timestamp NOT NULL DEFAULT now(), "updatedAt" timestamp NOT NULL DEFAULT now(),
     "createdAtZ" timestamptz DEFAULT now(), "updatedAtZ" timestamptz DEFAULT now(),
@@ -119,15 +119,15 @@ CREATE TABLE public.memory_messages_384 (id text PRIMARY KEY, metadata jsonb);
 CREATE TABLE public.memory_observations_384 (id text PRIMARY KEY, metadata jsonb);
 "#;
 
-const INSERT_PARENT: &str = r#"INSERT INTO public.mastra_threads
+const INSERT_PARENT: &str = r#"INSERT INTO public.scarlett_threads
     (id, "resourceId", title, "createdAt", "updatedAt") VALUES ($1, $2, '', now(), now())"#;
-const INSERT_GRANT: &str = "INSERT INTO public.mastra_protected_incarnations
+const INSERT_GRANT: &str = "INSERT INTO public.scarlett_protected_incarnations
     (resource_id, org_id, user_id, profile_revision, created_at)
     VALUES ('resource', 'org', 'user', 42, 0) RETURNING thread_id";
-const DISABLE_MINT_REFUSAL: &str = "ALTER TABLE public.mastra_protected_incarnations
-    DISABLE TRIGGER mastra_protected_incarnation_00_mint_disabled";
-const ENABLE_MINT_REFUSAL: &str = "ALTER TABLE public.mastra_protected_incarnations
-    ENABLE ALWAYS TRIGGER mastra_protected_incarnation_00_mint_disabled";
+const DISABLE_MINT_REFUSAL: &str = "ALTER TABLE public.scarlett_protected_incarnations
+    DISABLE TRIGGER scarlett_protected_incarnation_00_mint_disabled";
+const ENABLE_MINT_REFUSAL: &str = "ALTER TABLE public.scarlett_protected_incarnations
+    ENABLE ALWAYS TRIGGER scarlett_protected_incarnation_00_mint_disabled";
 
 type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 

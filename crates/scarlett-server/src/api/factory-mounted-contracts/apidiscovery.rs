@@ -44,7 +44,7 @@ async fn api_root_uses_public_host_and_openapi_advertises_operations() -> TestRe
     );
     let document: Value = serde_json::from_slice(&body)?;
     assert_eq!(document["openapi"], "3.1.0");
-    assert_eq!(document["info"]["title"], "Mastra API");
+    assert_eq!(document["info"]["title"], "Scarlett Factory API");
     assert_eq!(document["servers"][0]["url"], "/api");
 
     let agent = &document["paths"]["/agents"]["get"];
@@ -98,24 +98,45 @@ async fn api_root_uses_public_host_and_openapi_advertises_operations() -> TestRe
     let packages_operation = &document["paths"]["/system/packages"]["get"];
     assert_eq!(
         packages_operation["summary"],
-        "Get installed Mastra packages and Studio capabilities"
+        "Get native runtime and package metadata"
     );
     let packages_response =
         &packages_operation["responses"]["200"]["content"]["application/json"]["schema"];
-    assert!(
-        packages_response["required"]
-            .as_array()
-            .is_some_and(|required| {
-                [
-                    "packages",
-                    "isDev",
-                    "cmsEnabled",
-                    "liveKitConnectionRouteEnabled",
-                    "observabilityEnabled",
-                ]
-                .iter()
-                .all(|field| required.iter().any(|item| item == field))
-            })
+    assert_eq!(
+        packages_response["required"],
+        json!([
+            "runtime",
+            "packages",
+            "storageType",
+            "isDev",
+            "cmsEnabled",
+            "liveKitConnectionRouteEnabled",
+            "observabilityEnabled"
+        ])
+    );
+    for field in [
+        "isDev",
+        "cmsEnabled",
+        "liveKitConnectionRouteEnabled",
+        "observabilityEnabled",
+    ] {
+        assert_eq!(packages_response["properties"][field]["type"], "boolean");
+    }
+    assert_eq!(
+        packages_response["properties"]["runtime"]["required"],
+        json!(["name", "language", "version"])
+    );
+    assert_eq!(
+        packages_response["properties"]["runtime"]["properties"]["language"]["const"],
+        "Rust"
+    );
+    assert_eq!(
+        packages_response["properties"]["packages"]["items"]["required"],
+        json!(["name", "version"])
+    );
+    assert_eq!(
+        packages_response["properties"]["storageType"]["const"],
+        "PostgreSQL"
     );
     assert_eq!(
         packages_response["properties"]["packages"]["items"]["required"][0],
@@ -130,6 +151,10 @@ async fn api_root_uses_public_host_and_openapi_advertises_operations() -> TestRe
 
 #[tokio::test]
 async fn system_discovery_endpoints_return_their_declared_contracts() -> TestResult {
+    let openapi: Value = serde_json::from_slice(include_bytes!(concat!(env!("OUT_DIR"), "/factory-openapi.json")))?;
+    assert_eq!(openapi["info"]["title"], "Scarlett Factory API");
+    assert_eq!(openapi["servers"][0]["url"], "/api");
+    assert_eq!(openapi["paths"].as_object().map(serde_json::Map::len), Some(314));
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
 
@@ -188,47 +213,57 @@ async fn system_discovery_endpoints_return_their_declared_contracts() -> TestRes
         .ok_or("API schema must advertise GET /system/packages")?;
     assert_eq!(packages_route["responseShape"]["kind"], "single");
     assert_eq!(
-        packages_route["responseSchema"]["properties"]["packages"]["items"]["required"][0],
-        "name"
+        packages_route["responseSchema"]["required"],
+        json!([
+            "runtime",
+            "packages",
+            "storageType",
+            "isDev",
+            "cmsEnabled",
+            "liveKitConnectionRouteEnabled",
+            "observabilityEnabled"
+        ])
     );
-    assert_eq!(
-        packages_route["responseSchema"]["properties"]["packages"]["items"]["required"][1],
-        "version"
-    );
-    assert!(
-        packages_route["responseSchema"]["required"]
-            .as_array()
-            .is_some_and(|required| {
-                [
-                    "packages",
-                    "isDev",
-                    "cmsEnabled",
-                    "liveKitConnectionRouteEnabled",
-                    "observabilityEnabled",
-                ]
-                .iter()
-                .all(|field| required.iter().any(|item| item == field))
-            })
-    );
-
-    let (status, packages) = send(&router, Method::GET, "/api/system/packages", None).await?;
-    assert_eq!(status, StatusCode::OK, "{packages}");
-    assert_eq!(packages["storageType"], "MastraCompositeStore");
-    assert!(packages["packages"].as_array().is_some_and(|entries| {
-        entries.iter().any(|entry| {
-            entry["name"] == "@mastra/core"
-                && entry["version"]
-                    .as_str()
-                    .is_some_and(|version| !version.is_empty())
-        })
-    }));
     for field in [
         "isDev",
         "cmsEnabled",
-        "observabilityEnabled",
         "liveKitConnectionRouteEnabled",
+        "observabilityEnabled",
     ] {
-        assert!(packages[field].is_boolean(), "{field}: {packages}");
+        assert_eq!(packages_route["responseSchema"]["properties"][field]["type"], "boolean");
     }
+    assert_eq!(
+        packages_route["responseSchema"]["properties"]["runtime"]["required"],
+        json!(["name", "language", "version"])
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_packages_endpoint_reports_native_rust_runtime_and_packages() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+
+    let (status, packages) = send(&router, Method::GET, "/api/system/packages", None).await?;
+    assert_eq!(status, StatusCode::OK, "{packages}");
+    assert_eq!(packages["runtime"]["name"], "scarlett-server");
+    assert_eq!(packages["runtime"]["language"], "Rust");
+    assert_eq!(packages["runtime"]["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        packages["packages"],
+        json!([
+            {"name":"scarlett-core","version":env!("CARGO_PKG_VERSION")},
+            {"name":"scarlett-runtime","version":env!("CARGO_PKG_VERSION")},
+            {"name":"scarlett-server","version":env!("CARGO_PKG_VERSION")},
+            {"name":"scarlett-web","version":env!("CARGO_PKG_VERSION")},
+        ])
+    );
+    assert_eq!(packages["storageType"], "PostgreSQL");
+    assert!(packages["isDev"].is_boolean());
+    assert_eq!(packages["cmsEnabled"], false);
+    assert_eq!(packages["liveKitConnectionRouteEnabled"], false);
+    assert!(packages["observabilityEnabled"].is_boolean());
+    assert!(!packages.to_string().contains("@scarlett/"), "{packages}");
     Ok(())
 }

@@ -130,8 +130,8 @@ fn ensure_terminal_frame(terminal: &str) -> Result<()> {
 async fn snapshot(pool: &PgPool) -> Result<Value> {
     let value = sqlx::query_scalar::<_, Value>(
         "SELECT json_build_object(\
-            'messages', (SELECT coalesce(json_agg(m ORDER BY m.id),'[]') FROM mastra_messages m WHERE thread_id=$1),\
-            'pending', (SELECT json_agg(\"pendingMessageTokens\") FROM mastra_observational_memory WHERE \"threadId\"=$1)\
+            'messages', (SELECT coalesce(json_agg(m ORDER BY m.id),'[]') FROM scarlett_messages m WHERE thread_id=$1),\
+            'pending', (SELECT json_agg(\"pendingMessageTokens\") FROM scarlett_observational_memory WHERE \"threadId\"=$1)\
         )",
     )
     .bind(THREAD)

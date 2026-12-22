@@ -8,17 +8,17 @@ use super::guards::{
 use super::{PROTECTED_ID_PREFIX, ProtectedIncarnationError as Error, sql};
 use crate::pg::agent_turn_admission::GuardedCheckout;
 
-const INSTALL_ADVISORY_KEY: &str = "mastra_protected_incarnations_schema";
-const THREADS: &str = "mastra_threads";
+const INSTALL_ADVISORY_KEY: &str = "scarlett_protected_incarnations_schema";
+const THREADS: &str = "scarlett_threads";
 const LOCK_TIMEOUT: &str = "SET LOCAL lock_timeout = '5s'";
 const STATEMENT_TIMEOUT: &str = "SET LOCAL statement_timeout = '20s'";
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_VECTOR_TABLES: usize = 128;
 const VECTOR_DISCOVERY_LIMIT: i64 = MAX_VECTOR_TABLES as i64 + 1;
 const BASE_CHILDREN: [(&str, &str); 3] = [
-    ("mastra_agent_turn_admissions", "thread_id"),
-    ("mastra_messages", "thread_id"),
-    ("mastra_thread_state", "threadId"),
+    ("scarlett_agent_turn_admissions", "thread_id"),
+    ("scarlett_messages", "thread_id"),
+    ("scarlett_thread_state", "threadId"),
 ];
 
 pub async fn ensure_protected_incarnation_schema(pool: &PgPool) -> Result<(), Error> {
@@ -182,8 +182,8 @@ async fn verify_supported_namespace(conn: &mut PgConnection) -> Result<(), Error
     let other_layout: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
          WHERE n.nspname <> 'public' AND c.relpersistence <> 't' AND c.relkind IN ('r','p','f','v','m') \
-           AND (c.relname IN ('mastra_threads', 'mastra_agent_turn_admissions', 'mastra_messages', \
-                              'mastra_thread_state', 'mastra_protected_incarnations') \
+           AND (c.relname IN ('scarlett_threads', 'scarlett_agent_turn_admissions', 'scarlett_messages', \
+                              'scarlett_thread_state', 'scarlett_protected_incarnations') \
                 OR starts_with(c.relname::text, 'memory_messages') \
                 OR starts_with(c.relname::text, 'memory_observations')))",
     )
@@ -294,7 +294,7 @@ async fn verify_parent_table(conn: &mut PgConnection) -> Result<(), Error> {
     let compatible: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid \
          JOIN pg_collation col ON col.oid = a.attcollation \
-         WHERE c.conrelid = 'public.mastra_threads'::regclass AND c.contype = 'p' \
+         WHERE c.conrelid = 'public.scarlett_threads'::regclass AND c.contype = 'p' \
          AND c.conkey = ARRAY[a.attnum] AND NOT c.condeferrable AND a.attname = 'id' \
          AND col.collisdeterministic AND col.oid = 'pg_catalog.\"default\"'::regcollation)",
     )
@@ -320,9 +320,9 @@ async fn verify_child_table(conn: &mut PgConnection, child: &Child<'_>) -> Resul
 async fn verify_admission_trigger(conn: &mut PgConnection) -> Result<(), Error> {
     let attached: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_attribute a ON a.attrelid = t.tgrelid \
-         WHERE t.tgrelid = 'public.mastra_threads'::regclass AND a.attname = 'resourceId' \
-           AND t.tgname = 'mastra_agent_turn_admissions_thread_guard' \
-           AND t.tgfoid = to_regprocedure('public.mastra_admissions_guard_thread_mutation()') \
+         WHERE t.tgrelid = 'public.scarlett_threads'::regclass AND a.attname = 'resourceId' \
+           AND t.tgname = 'scarlett_agent_turn_admissions_thread_guard' \
+           AND t.tgfoid = to_regprocedure('public.scarlett_admissions_guard_thread_mutation()') \
            AND t.tgtype = 27 AND t.tgattr::text = a.attnum::text AND t.tgqual IS NULL \
            AND NOT t.tgisinternal AND t.tgenabled IN ('O', 'A'))",
     )
@@ -385,7 +385,7 @@ async fn verify_guards(conn: &mut PgConnection, children: &[Child<'_>]) -> Resul
     verify_triggers(conn, GRANTS, &GRANT_TRIGGERS).await?;
     reject_dirty(conn, THREADS, "id", "parent rows").await?;
     let any_grant: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM public.mastra_protected_incarnations)")
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM public.scarlett_protected_incarnations)")
             .fetch_one(&mut *conn)
             .await
             .map_err(sql("verify_no_grants"))?;
@@ -485,8 +485,8 @@ async fn verify_triggers(
     let count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM pg_trigger WHERE tgrelid = to_regclass($1) AND NOT tgisinternal \
          AND (starts_with(tgname::text, $2) OR (tgtype::int & 2 <> 0 \
-           AND NOT ($3 AND tgname = 'mastra_agent_turn_admissions_thread_guard' \
-                    AND tgfoid = to_regprocedure('public.mastra_admissions_guard_thread_mutation()'))))",
+           AND NOT ($3 AND tgname = 'scarlett_agent_turn_admissions_thread_guard' \
+                    AND tgfoid = to_regprocedure('public.scarlett_admissions_guard_thread_mutation()'))))",
     )
     .bind(&relation)
     .bind(PREFIX)

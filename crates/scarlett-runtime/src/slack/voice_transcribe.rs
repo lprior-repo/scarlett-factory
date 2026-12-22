@@ -479,7 +479,7 @@ pub fn transcribe_voice_clips_within<S: SpeechToText, F: FactoryLookup>(
     let (Some(sender), Some(adapter)) = (sender, adapter) else {
         detach_all(messages, &clip_indices);
         let failure = ClipFailure {
-            reason: "Voice clips need a linked Mastra account with a speech-to-text API key."
+            reason: "Voice clips need a linked Scarlett account with a speech-to-text API key."
                 .to_owned(),
             fix: Fix::None,
         };

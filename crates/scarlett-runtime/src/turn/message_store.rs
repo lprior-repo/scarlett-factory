@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde_json::{Value, json};
 
 use crate::turn::FactoryError;
@@ -67,16 +69,96 @@ pub fn mark_owner_change(
     if threads.is_empty() {
         return Ok(());
     }
-    let messages: Vec<Value> = threads
-        .iter()
-        .map(|thread| owner_change_message(thread, author, &next_id(), created_at))
-        .collect();
+    let mut messages = Vec::with_capacity(threads.len());
+    let mut message_ids = HashMap::with_capacity(threads.len());
+    for thread in threads {
+        let id = next_id();
+        let message = owner_change_message(thread, author, &id, created_at);
+        if let Some(previous) = message_ids.get(&id) {
+            if messages[*previous] == message {
+                continue;
+            }
+            return Err(FactoryError::new(format!(
+                "duplicate durable owner message id {id} has conflicting content"
+            )));
+        }
+        message_ids.insert(id, messages.len());
+        messages.push(message);
+    }
     store.save_messages(&messages)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_owner_signal_id_rejects_conflicting_durable_message() {
+        #[derive(Default)]
+        struct Recording(std::cell::RefCell<Vec<Value>>);
+        impl MessageStore for Recording {
+            fn save_messages(&self, messages: &[Value]) -> Result<(), FactoryError> {
+                self.0.borrow_mut().extend_from_slice(messages);
+                Ok(())
+            }
+        }
+        let store = Recording::default();
+        let threads = [
+            SignalThread {
+                id: "s1".to_owned(),
+                resource_id: "p1".to_owned(),
+            },
+            SignalThread {
+                id: "s2".to_owned(),
+                resource_id: "p1".to_owned(),
+            },
+        ];
+        let error = mark_owner_change(
+            &store,
+            &threads,
+            &Author {
+                id: "local".to_owned(),
+                name: None,
+            },
+            || "same-id".to_owned(),
+            "2026-12-19T00:00:00.000Z",
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "duplicate durable owner message id same-id has conflicting content"
+        );
+        assert!(store.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn exact_owner_message_replay_is_saved_once() {
+        #[derive(Default)]
+        struct Recording(std::cell::RefCell<Vec<Value>>);
+        impl MessageStore for Recording {
+            fn save_messages(&self, messages: &[Value]) -> Result<(), FactoryError> {
+                self.0.borrow_mut().extend_from_slice(messages);
+                Ok(())
+            }
+        }
+        let store = Recording::default();
+        let thread = SignalThread {
+            id: "s1".to_owned(),
+            resource_id: "p1".to_owned(),
+        };
+        mark_owner_change(
+            &store,
+            &[thread.clone(), thread],
+            &Author {
+                id: "local".to_owned(),
+                name: None,
+            },
+            || "same-id".to_owned(),
+            "2026-12-19T00:00:00.000Z",
+        )
+        .unwrap();
+        assert_eq!(store.0.borrow().len(), 1);
+    }
 
     #[test]
     fn owner_signal_with_nameless_author_matches_production_shape() {

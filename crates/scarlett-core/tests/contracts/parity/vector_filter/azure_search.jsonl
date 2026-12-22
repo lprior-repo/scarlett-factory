@@ -16,9 +16,9 @@
 {"fn":"translate","args":[{"price":{"$gt":10},"rating":{"$lt":5},"year":{"$gte":2020},"pages":{"$lte":300}}],"ok":"price gt 10 and rating lt 5 and year ge 2020 and pages le 300","post":true}
 {"fn":"translate","args":[{"$and":[{"category":"books"},{"$or":[{"price":{"$gt":20}},{"author":"Famous Author"}]}]}],"ok":"(category eq 'books' and (price gt 20 or author eq 'Famous Author'))","post":true}
 {"fn":"translate","args":[{"title":"Book's Title"}],"ok":"title eq 'Book''s Title'","post":true}
-{"fn":"translate","args":[{"$or":[]}],"ok":"(id eq '__mastra_none__' and id ne '__mastra_none__')","post":true}
+{"fn":"translate","args":[{"$or":[]}],"ok":"(id eq '__scarlett_none__' and id ne '__scarlett_none__')","post":true}
 {"fn":"translate","args":[{"$and":[]}],"ok":{"$undefined":true},"post":true}
-{"fn":"translate","args":[{"category":{"$in":[]}}],"ok":"(id eq '__mastra_none__' and id ne '__mastra_none__')","post":true}
+{"fn":"translate","args":[{"category":{"$in":[]}}],"ok":"(id eq '__scarlett_none__' and id ne '__scarlett_none__')","post":true}
 {"fn":"translate","args":[{"category":{"$nin":[]}}],"ok":{"$undefined":true},"post":true}
 {"fn":"translate","args":[{"category":["a","b",3,null,true]}],"ok":"(category eq 'a' or category eq 'b' or category eq 3 or category eq null or category eq true)","post":true}
 {"fn":"translate","args":[{"category":{"$in":["a","b"]},"tag":{"$nin":["x","y"]}}],"ok":"(category eq 'a' or category eq 'b') and not (tag eq 'x' or tag eq 'y')","post":true}

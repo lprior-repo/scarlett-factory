@@ -1,6 +1,7 @@
 pub mod checkout;
 pub mod credential_snapshot;
 pub mod kickoff;
+pub mod lineage;
 pub mod pending_start;
 pub mod run_watch;
 pub mod session;

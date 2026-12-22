@@ -5,7 +5,7 @@ use std::time::Instant;
 
 fn local_probe_router(fx: &Fixture) -> TestResult<Router> {
     let mut storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     storage.native_features = true;
     storage.catalog_state = crate::catalog_environment::CatalogState::Uncredentialed;
     storage.pool = fx.pool.clone();

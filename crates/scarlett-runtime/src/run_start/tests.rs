@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::pin;
@@ -7,6 +8,7 @@ use scarlett_core::contracts::factory_dispatch_errors::{FailureCode, is_terminal
 use serde_json::json;
 
 use crate::run_start::StartError;
+use crate::run_start::kickoff::{KickoffRecord, run_kickoff};
 use crate::run_start::pending_start::{
     ActiveBinding, PendingFailure, PendingStart, PendingStartStore, RunEffects, RunEndFailure,
     RunStart, dispatch_pending_start,
@@ -36,6 +38,8 @@ struct FakeHost {
     events: VecDeque<(i64, WatchEvent)>,
     active: bool,
     sends: VecDeque<Result<Option<SignalAccepted>, SendError>>,
+    accepted_signals: Vec<KickoffSignal>,
+    lose_next_ack_after_acceptance: bool,
     wake_output_error: Option<String>,
     stop: bool,
     log: Vec<String>,
@@ -78,9 +82,24 @@ impl RunHost for FakeHost {
         signal: &KickoffSignal,
     ) -> Result<Option<SignalAccepted>, SendError> {
         self.log.push(format!("send:{}", signal.dedupe_key));
-        self.sends
+        if self.accepted_signals.iter().any(|accepted| {
+            accepted.source_id == signal.source_id && accepted.dedupe_key == signal.dedupe_key
+        }) {
+            return Ok(accepted(SignalAction::Wake, true));
+        }
+        if self.lose_next_ack_after_acceptance {
+            self.lose_next_ack_after_acceptance = false;
+            self.accepted_signals.push(signal.clone());
+            return Err(SendError::Raw("acknowledgement unavailable".into()));
+        }
+        let result = self
+            .sends
             .pop_front()
-            .unwrap_or_else(|| Err(SendError::Raw("no scripted send".into())))
+            .unwrap_or_else(|| Err(SendError::Raw("no scripted send".into())));
+        if matches!(result, Ok(Some(_))) {
+            self.accepted_signals.push(signal.clone());
+        }
+        result
     }
 
     async fn consume_wake_output(&mut self) -> Result<(), String> {
@@ -150,6 +169,71 @@ fn claimed() -> WatchEvent {
         http_status: None,
         provider_auth: false,
     }))
+}
+
+#[test]
+fn lost_kickoff_ack_retries_with_the_same_delivery_identity_before_recording_start() {
+    let record = KickoffRecord {
+        id: "pending-1".into(),
+        message: "Start the work".into(),
+        kickoff_key: "K".into(),
+        attempts: 2,
+    };
+    let mut host = FakeHost {
+        lose_next_ack_after_acceptance: true,
+        events: VecDeque::from([(5, end())]),
+        ..FakeHost::default()
+    };
+    let starts = RefCell::new(Vec::new());
+    let context = serde_json::Value::Null;
+    let mut first_watch = exit_watch(1_000_000);
+
+    assert_eq!(
+        run(run_kickoff(
+            &mut host,
+            &mut first_watch,
+            &record,
+            &context,
+            async |_, _, kickoff_id| {
+                starts.borrow_mut().push(kickoff_id.to_owned());
+                Ok(())
+            },
+        )),
+        Err(StartError::failed(
+            FailureCode::NotificationDeliveryFailed,
+            "Factory notification delivery failed: acknowledgement unavailable",
+        ))
+    );
+    assert!(starts.borrow().is_empty());
+
+    let mut retry_watch = exit_watch(1_000_000);
+    assert_eq!(
+        run(run_kickoff(
+            &mut host,
+            &mut retry_watch,
+            &record,
+            &context,
+            async |_, _, kickoff_id| {
+                starts.borrow_mut().push(kickoff_id.to_owned());
+                Ok(())
+            },
+        )),
+        Ok(Ok(()))
+    );
+    assert_eq!(&*starts.borrow(), &["factory-kickoff:K:2"]);
+    assert_eq!(host.accepted_signals.len(), 1);
+    assert_eq!(host.accepted_signals[0].source_id, "pending-1");
+    assert_eq!(host.accepted_signals[0].dedupe_key, "factory-kickoff:K");
+    assert_eq!(
+        host.log,
+        [
+            "clear",
+            "send:factory-kickoff:K",
+            "clear",
+            "send:factory-kickoff:K",
+            "consume",
+        ]
+    );
 }
 
 #[test]
@@ -223,6 +307,87 @@ fn claimed_resume_backs_off_then_completes() {
             "respond:c0",
             "auto:Remove(\"c0\")",
         ]
+    );
+}
+
+#[test]
+fn unknown_and_cancelled_ends_are_not_terminal() {
+    let mut host = FakeHost {
+        events: VecDeque::from([
+            (1, WatchEvent::AgentEnd(EndReason::Other("unknown".into()))),
+            (
+                2,
+                WatchEvent::AgentEnd(EndReason::Other("cancelled".into())),
+            ),
+            (3, end()),
+        ]),
+        ..FakeHost::default()
+    };
+    let mut watch = exit_watch(1_000);
+
+    assert_eq!(run(run_watch::wait(&mut host, &mut watch)), Ok(true));
+    assert_eq!(watch.end_reason(), Some(&EndReason::Other("stop".into())));
+    assert_eq!(host.now, 3);
+}
+
+#[test]
+fn stale_terminal_events_do_not_overwrite_the_first_real_end() {
+    let mut host = FakeHost {
+        events: VecDeque::from([
+            (1, end()),
+            (2, WatchEvent::AgentEnd(EndReason::Other("unknown".into()))),
+            (
+                3,
+                WatchEvent::AgentEnd(EndReason::Other("cancelled".into())),
+            ),
+        ]),
+        ..FakeHost::default()
+    };
+    let mut watch = exit_watch(1_000);
+
+    assert_eq!(run(run_watch::wait(&mut host, &mut watch)), Ok(true));
+    assert_eq!(watch.end_reason(), Some(&EndReason::Other("stop".into())));
+    assert_eq!(host.now, 1);
+}
+
+#[test]
+fn delayed_old_generation_ends_cannot_turn_a_failed_winner_into_success() {
+    let mut host = FakeHost {
+        events: VecDeque::from([
+            (1, suspended("c0")),
+            (2, end()),
+            (2, WatchEvent::AgentStart),
+            (
+                2,
+                WatchEvent::Error(Some(RunError {
+                    message: "new winner failed".into(),
+                    id: None,
+                    http_status: None,
+                    provider_auth: false,
+                })),
+            ),
+            (2, WatchEvent::AgentEnd(EndReason::Error)),
+            (2, WatchEvent::AgentEnd(EndReason::Other("unknown".into()))),
+            (
+                2,
+                WatchEvent::AgentEnd(EndReason::Other("cancelled".into())),
+            ),
+        ]),
+        ..FakeHost::default()
+    };
+    let mut watch = exit_watch(1_000);
+
+    assert_eq!(
+        run(run_watch::settle(
+            &mut host,
+            &mut watch,
+            &serde_json::Value::Null
+        )),
+        Err(StartError::Failed {
+            code: FailureCode::RunFailed,
+            message: "Factory kickoff run ended in error: new winner failed".into(),
+            ended_in_error: true,
+        })
     );
 }
 

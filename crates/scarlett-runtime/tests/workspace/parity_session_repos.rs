@@ -85,7 +85,7 @@ fn session_repositories_match_original() -> TestResult {
         ("own-unknown", Some("fp"), Some("nope")),
         ("own-wrong-integration", Some("fp"), Some("l2")),
     ];
-    let oracle = fixture("session_repositories.json")?;
+    let oracle = fixture("session_repositories.yaml")?;
     let expected = array(&oracle)?;
     if sessions.len() != expected.len() {
         return Err("case count drifted from the oracle".into());

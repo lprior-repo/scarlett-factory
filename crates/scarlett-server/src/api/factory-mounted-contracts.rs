@@ -13,7 +13,7 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn catalog_router(fx: &Fixture) -> Router {
     let mut storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     storage.native_features = true;
     storage.catalog_state = crate::catalog_environment::CatalogState::Uncredentialed;
     storage.pool = fx.pool.clone();
@@ -27,7 +27,7 @@ fn catalog_router(fx: &Fixture) -> Router {
 
 fn integration_router(fx: &Fixture, integrations: &'static [&'static str]) -> Router {
     let mut storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.integrations = integrations;
     storage.native_features = true;
@@ -88,10 +88,6 @@ async fn send(
     Ok((status, body))
 }
 
-#[path = "factory-mounted-contracts/agentabort.rs"]
-mod agentabort;
-#[path = "factory-mounted-contracts/agentapproval.rs"]
-mod agentapproval;
 #[path = "factory-mounted-contracts/agentbrowser.rs"]
 mod agentbrowser;
 #[path = "factory-mounted-contracts/agentcards.rs"]
@@ -160,8 +156,6 @@ mod mcptools;
 mod memoryclone;
 #[path = "factory-mounted-contracts/memorymessages.rs"]
 mod memorymessages;
-#[path = "factory-mounted-contracts/memorynetwork.rs"]
-mod memorynetwork;
 #[path = "factory-mounted-contracts/memoryobservation.rs"]
 mod memoryobservation;
 #[path = "factory-mounted-contracts/memorythreads.rs"]
@@ -213,12 +207,8 @@ mod workflowpreflight;
 #[path = "factory-mounted-contracts/workflowremote.rs"]
 mod workflowremote;
 
-#[path = "factory-mounted-contracts/agentchannel.rs"]
-mod agentchannel;
 #[path = "factory-mounted-contracts/agentresource.rs"]
 mod agentresource;
-#[path = "factory-mounted-contracts/agentvnext.rs"]
-mod agentvnext;
 #[path = "factory-mounted-contracts/apishapes.rs"]
 mod apishapes;
 #[path = "factory-mounted-contracts/boardlifecycle.rs"]
@@ -308,9 +298,10 @@ mod manualrunstart;
 mod providerprobe;
 #[path = "factory-mounted-contracts/workflowhistory.rs"]
 mod workflowhistory;
-#[path = "factory-mounted-contracts/workflowlegacy.rs"]
-mod workflowlegacy;
 #[path = "factory-mounted-contracts/workpanels.rs"]
 mod workpanels;
 #[path = "factory-mounted-contracts/workspacefiles.rs"]
 mod workspacefiles;
+
+#[path = "factory-mounted-contracts/retired.rs"]
+mod retired;

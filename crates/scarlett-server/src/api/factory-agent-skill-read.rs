@@ -3,15 +3,11 @@ use super::{
     not_found,
 };
 use crate::units::{
-    factory_mastra_api_stored_agents as agents, factory_mastra_api_stored_extra as store,
-    factory_request_auth::LOCAL_USER_ID,
+    factory_scarlett_api_stored_agents as agents, factory_request_auth::LOCAL_USER_ID,
 };
-use std::sync::Arc;
 
 pub(in crate::units) async fn get_agent_skill(
     Extension(storage): Extension<ProjectReads>,
-    Extension(readiness): Extension<Arc<agents::Readiness>>,
-    Extension(skill_readiness): Extension<Arc<store::Readiness>>,
     Path((agent_id, skill_name)): Path<(String, String)>,
     request: Request,
 ) -> Response {
@@ -35,41 +31,43 @@ pub(in crate::units) async fn get_agent_skill(
     };
     let registry = super::registry();
     let stored;
-    let workspace = if registry["agents"].get(&agent_id).is_some() {
-        if let Some(skills) = registry["agentSkills"][&agent_id].as_object()
+    let (workspace, assignments) = if registry["agents"].get(&agent_id).is_some() {
+        let assignments = registry["agentSkills"].get(&agent_id).cloned();
+        if let Some(skills) = assignments.as_ref().and_then(Value::as_object)
             && let Some(skill) = skills
                 .get(&identifier)
                 .or_else(|| skills.values().find(|s| s["path"] == identifier))
         {
             return native_json(StatusCode::OK, skill.clone(), headers);
         }
-        &registry["agentDetails"][&agent_id]["workspace"]
+        (
+            &registry["agentDetails"][&agent_id]["workspace"],
+            assignments,
+        )
     } else {
-        stored = match agents::published_agent(&storage.pool, &readiness, &agent_id).await {
+        stored = match agents::published_agent(&storage.pool, &agent_id).await {
             Ok(Some(agent)) => agent,
             Ok(None) => return not_found(format!("Agent with id {agent_id} not found"), &request),
             Err(_) => return failed(),
         };
-        if stored["skills"].is_object() {
-            if store::ensure_tables(&storage.pool, &skill_readiness)
-                .await
-                .is_err()
-            {
-                return failed();
-            }
-            match versioned(&storage.pool, &stored["skills"], &identifier).await {
+        let assignments = stored.get("skills").cloned();
+        if let Some(assignments) = assignments
+            .as_ref()
+            .filter(|value| value.as_object().is_some_and(|map| !map.is_empty()))
+        {
+            match versioned(&storage.pool, assignments, &identifier).await {
                 Ok(Some(skill)) => return native_json(StatusCode::OK, skill, headers),
                 Ok(None) => {}
                 Err(_) => return failed(),
             }
         }
-        &stored["workspace"]
+        (&stored["workspace"], assignments)
     };
     #[cfg(target_os = "linux")]
     if workspace["type"] == "id"
         && let Some(id) = workspace["workspaceId"].as_str()
     {
-        use crate::units::factory_mastra_api_workspaces::{registrations, workspace_skills};
+        use crate::units::factory_scarlett_api_workspaces::{registrations, workspace_skills};
         let Ok(auth) = super::resolve_request_auth(&request) else {
             return native_json(
                 StatusCode::UNAUTHORIZED,
@@ -79,7 +77,7 @@ pub(in crate::units) async fn get_agent_skill(
         };
         let key = identifier.clone();
         match registrations::read(&storage, &auth, id, move |checkout| {
-            workspace_skills::assigned_detail(checkout, &key)
+            workspace_skills::assigned_detail(checkout, &key, assignments.as_ref())
         })
         .await
         {
@@ -109,11 +107,11 @@ async fn versioned(
             'references', coalesce(v."references",'[]'::jsonb),
             'scripts', coalesce(v.scripts,'[]'::jsonb), 'assets', coalesce(v.assets,'[]'::jsonb)))
         FROM jsonb_each($1::jsonb) AS a(id,config)
-        JOIN mastra_skills s ON s.id=a.id
-        JOIN mastra_skill_versions v ON v."skillId"=s.id AND v.id=coalesce(
+        JOIN scarlett_skills s ON s.id=a.id
+        JOIN scarlett_skill_versions v ON v."skillId"=s.id AND v.id=coalesce(
             nullif(a.config->>'pin',''),
             CASE WHEN a.config->>'strategy'='latest' THEN coalesce(s."activeVersionId",
-                (SELECT newest.id FROM mastra_skill_versions newest WHERE newest."skillId"=s.id
+                (SELECT newest.id FROM scarlett_skill_versions newest WHERE newest."skillId"=s.id
                  ORDER BY newest."versionNumber" DESC LIMIT 1)) END)
         WHERE v.name=$2 AND v.tree->'entries' ? 'SKILL.md'
             AND (s."authorId" IS NULL OR s."authorId"=$3 OR s.visibility='public')

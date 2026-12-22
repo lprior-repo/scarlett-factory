@@ -40,7 +40,7 @@ impl Fixture {
     }
 
     fn router(&self, enable: bool) -> Router {
-        let storage = crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
+        let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
             &self.db.url(),
         );
         self.router_with_pool(enable, storage.pool)
@@ -48,7 +48,7 @@ impl Fixture {
 
     fn router_with_pool(&self, enable: bool, pool: PgPool) -> Router {
         let mut storage =
-            crate::units::factory_mastra_api_agent_controller::test_support::storage_at(
+            crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
                 &self.db.url(),
             );
         storage.pool = pool;
@@ -443,7 +443,7 @@ async fn oversized_label_dimension_trips_dimension_budget() -> TestResult<()> {
 async fn deadline_returns_metric_timeseries_route_error() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true).layer(Extension(
-        super::factory_mastra_api_observability::MetricTimeSeriesDeadlineForTest,
+        super::factory_scarlett_api_observability::MetricTimeSeriesDeadlineForTest,
     ));
     let body = json!({"name":["latency"],"interval":"1h","aggregation":"sum"});
     let (status, result) = send(&router, Body::from(body.to_string()), None).await?;

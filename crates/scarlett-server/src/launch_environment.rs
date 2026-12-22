@@ -31,7 +31,10 @@ pub(crate) fn var(name: &str) -> Option<String> {
 }
 
 fn skip_dotenv() -> bool {
-    matches!(env::var("MASTRA_SKIP_DOTENV").as_deref(), Ok("true" | "1"))
+    matches!(
+        env::var("SCARLETT_SKIP_DOTENV").as_deref(),
+        Ok("true" | "1")
+    )
 }
 
 fn read_files(root: &Path) -> io::Result<HashMap<String, String>> {
@@ -248,7 +251,7 @@ mod tests {
 
     #[test]
     fn dotenv_supplies_named_vector_store_and_limits() {
-        use crate::units::factory_mastra_api_vector_pg::VectorPgConfig;
+        use crate::units::factory_scarlett_api_vector_pg::VectorPgConfig;
 
         let mut values = HashMap::new();
         parse_into(

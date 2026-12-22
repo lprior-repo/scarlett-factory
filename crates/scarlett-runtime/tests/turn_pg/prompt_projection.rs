@@ -199,11 +199,12 @@ fn byte_budget_keeps_only_newest_whole_exchanges() {
     assert_eq!(chat[2]["tool_call_id"], json!("NEW"));
     assert_paired(&chat);
 
-    // A budget too small for the newest user row yields an empty chat, never
-    // a projection that starts on assistant or tool messages.
-    let tight = row_bytes(&rows[3]) - 1;
+    // One byte under the final serialized newest exchange yields an empty chat,
+    // never a projection that starts on assistant or tool messages.
+    let newest = project_prompt_rows(&rows[2..], usize::MAX).expect("newest exchange projects");
+    let tight = chat_bytes(&newest) - 1;
     let chat = project_prompt_rows(&rows, tight).expect("tight budget projects");
-    assert!(chat.is_empty(), "no fitting user row means no chat");
+    assert!(chat.is_empty(), "no fitting whole exchange means no chat");
 }
 
 #[test]
@@ -337,4 +338,112 @@ fn projection_preserves_the_durable_transcript() {
 fn empty_rows_project_an_empty_chat() {
     let chat = project_prompt_rows(&[], usize::MAX).expect("empty projects");
     assert!(chat.is_empty());
+}
+
+fn chat_bytes(chat: &[Value]) -> usize {
+    serde_json::to_string(chat).expect("chat serializes").len()
+}
+
+fn escaping_args(repetitions: usize) -> Value {
+    // Quotes, backslashes, and newlines expand again when the projected chat
+    // serializes the JSON-encoded `arguments` and tool-result content strings.
+    let text = "\"\\\n".repeat(repetitions);
+    json!({"cmd": text})
+}
+
+#[test]
+fn serialized_chat_budget_accounts_for_escaping() {
+    // Both exchanges fit the row-priced budget, but the projected chat
+    // inflates each tool call because `arguments` are escaped JSON strings.
+    // The final serialized chat must fit the budget, so the older exchange is
+    // dropped whole.
+    let mut rows = vec![
+        signal_row("u0", "old question", "2026-12-09T00:00:00.000Z"),
+        assistant_row(
+            "a0",
+            vec![invocation(
+                "result",
+                "OLD",
+                "shell",
+                Some(escaping_args(100)),
+            )],
+            "2026-12-09T00:00:01.000Z",
+        ),
+        signal_row("u1", "new question", "2026-12-09T00:00:02.000Z"),
+        assistant_row(
+            "a1",
+            vec![invocation("result", "NEW", "shell", Some(json!("ok")))],
+            "2026-12-09T00:00:03.000Z",
+        ),
+    ];
+    for assistant_index in [1, 3] {
+        let invocation = &mut rows[assistant_index]["content"]["parts"][0]["toolInvocation"];
+        invocation["args"] = escaping_args(100);
+        invocation["result"] = escaping_args(100);
+    }
+    let row_priced: usize = rows.iter().map(row_bytes).sum();
+    let unbounded = project_prompt_rows(&rows, usize::MAX).expect("both exchanges project");
+    assert_eq!(unbounded.len(), 6, "two full exchanges");
+    assert!(
+        chat_bytes(&unbounded) > row_priced,
+        "the projection must serialize larger than the raw rows for this input"
+    );
+
+    let chat = project_prompt_rows(&rows, row_priced).expect("budget projects");
+    assert!(
+        chat_bytes(&chat) <= row_priced,
+        "final serialized chat {} exceeds budget {}",
+        chat_bytes(&chat),
+        row_priced
+    );
+    assert_eq!(chat[0]["content"], json!("new question"));
+    assert!(chat.iter().all(|m| m["content"] != json!("old question")));
+    assert_eq!(chat[1]["tool_calls"][0]["id"], json!("NEW"));
+    assert_paired(&chat);
+}
+
+#[test]
+fn newest_exchange_over_serialized_budget_projects_empty() {
+    // The raw row fits the budget, but its serialized chat — escaping and the
+    // synthesized tool result included — does not. The projection must emit
+    // nothing rather than start mid-exchange, and never lose stored rows.
+    let mut rows = vec![
+        signal_row("u1", "only question", "2026-12-09T00:00:00.000Z"),
+        assistant_row(
+            "a1",
+            vec![invocation("call", "X", "shell", None)],
+            "2026-12-09T00:00:01.000Z",
+        ),
+    ];
+    // args with escaping: the raw row is small, the projected chat is larger.
+    rows[1]["content"]["parts"][0]["toolInvocation"]["args"] = escaping_args(400);
+    let raw_rows = rows.iter().map(row_bytes).sum::<usize>();
+    let unbounded = project_prompt_rows(&rows, usize::MAX).expect("unbounded projects");
+    let chat_size = chat_bytes(&unbounded);
+    assert!(
+        chat_size > raw_rows,
+        "escaping must inflate the projection for this input"
+    );
+
+    let between = raw_rows + (chat_size - raw_rows) / 2;
+    let history = OwnedThreadHistory::from_rows(rows.clone());
+    let chat = project_prompt_rows(history.rows(), between).expect("between budgets projects");
+    assert!(chat.is_empty(), "no fitting whole exchange means no chat");
+    assert_eq!(
+        history
+            .stored_rows()
+            .expect("stored transcript remains available"),
+        rows,
+        "budgeting the chat must not truncate the durable transcript"
+    );
+    assert_eq!(
+        project_prompt_rows(&rows, chat_size).expect("exact budget projects"),
+        unbounded,
+        "the exact serialized size fits"
+    );
+    assert_eq!(
+        project_prompt_rows(&rows, chat_size - 1).expect("one under projects"),
+        Vec::<Value>::new(),
+        "one byte under drops the whole exchange"
+    );
 }

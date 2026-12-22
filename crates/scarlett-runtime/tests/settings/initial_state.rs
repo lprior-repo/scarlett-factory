@@ -39,7 +39,7 @@ fn only_active_plugins_contribute_paths_and_non_empty_instructions() {
         },
     ];
 
-    let state = build_initial_state(&project(), &plugins, &Obj::new(), None, ".mastracode");
+    let state = build_initial_state(&project(), &plugins, &Obj::new(), None, ".scarlettcode");
 
     assert_eq!(state["pluginSkillPaths"], json!(["/p1/skills"]));
     assert_eq!(state["pluginCommandPaths"], json!(["/p1/cmds"]));
@@ -54,7 +54,7 @@ fn project_fields_missing_in_js_are_omitted() {
         git_branch: None,
     };
 
-    let state = build_initial_state(&project, &[], &Obj::new(), None, ".mastracode");
+    let state = build_initial_state(&project, &[], &Obj::new(), None, ".scarlettcode");
 
     assert!(!state.contains_key("projectName"));
     assert!(!state.contains_key("gitBranch"));
@@ -75,7 +75,7 @@ fn spread_order_lets_config_override_global_and_config_dir_win() {
 
 #[test]
 fn yolo_defaults_true_when_no_seed_overrides_it() {
-    let state = build_initial_state(&project(), &[], &Obj::new(), None, ".mastracode");
+    let state = build_initial_state(&project(), &[], &Obj::new(), None, ".scarlettcode");
     assert_eq!(state["yolo"], json!(true));
 }
 

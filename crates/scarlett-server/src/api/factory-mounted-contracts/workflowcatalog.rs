@@ -119,7 +119,7 @@ async fn saved_workflow_is_discovered_live_and_removed_from_both_catalog_views()
     assert_eq!(detail["steps"]["pause"]["description"], "Wait longer");
     assert_eq!(detail["steps"]["pause"]["isWorkflow"], Value::Null);
     assert_eq!(detail["allSteps"]["pause"]["isWorkflow"], false);
-    sqlx::query("UPDATE mastra_workflow_definitions SET status='archived' WHERE id=$1")
+    sqlx::query("UPDATE scarlett_workflow_definitions SET status='archived' WHERE id=$1")
         .bind("mounted-live-catalog-workflow")
         .execute(&fx.pool)
         .await?;
@@ -152,7 +152,7 @@ async fn saved_workflow_is_discovered_live_and_removed_from_both_catalog_views()
             })
     );
 
-    sqlx::query("UPDATE mastra_workflow_definitions SET status='active' WHERE id=$1")
+    sqlx::query("UPDATE scarlett_workflow_definitions SET status='active' WHERE id=$1")
         .bind("mounted-live-catalog-workflow")
         .execute(&fx.pool)
         .await?;

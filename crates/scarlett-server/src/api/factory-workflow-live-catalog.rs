@@ -1,23 +1,18 @@
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
-use super::{factory_mastra_api_stored_extra as store, factory_mastra_api_workflows::run_detail};
+use super::factory_scarlett_api_workflows::run_detail;
 
 pub(super) async fn resolve_read(
     pool: &PgPool,
-    readiness: &store::Readiness,
     mut registered: Value,
     segments: &[&str],
 ) -> Result<Value, sqlx::Error> {
     match segments {
-        [] | ["run-counts"] => {
-            store::ensure_tables(pool, readiness).await?;
-            workflows_for_get(pool, registered).await
-        }
+        [] | ["run-counts"] => workflows_for_get(pool, registered).await,
         [raw_id] | [raw_id, "runs"] | [raw_id, "runs", _] => {
             let id = run_detail::decode_segment(raw_id);
             if registered.get(id.as_ref()).is_none() {
-                store::ensure_tables(pool, readiness).await?;
                 if let Some(workflow) = workflow_for_get(pool, &registered, &id).await? {
                     registered[id.as_ref()] = workflow;
                 }
@@ -28,8 +23,8 @@ pub(super) async fn resolve_read(
     }
 }
 
-const SELECT_ACTIVE: &str = "SELECT to_jsonb(w) AS record FROM mastra_workflow_definitions w WHERE w.status='active' ORDER BY w.id ASC";
-const SELECT_ACTIVE_BY_ID: &str = "SELECT to_jsonb(w) AS record FROM mastra_workflow_definitions w WHERE w.id=$1 AND w.status='active'";
+const SELECT_ACTIVE: &str = "SELECT to_jsonb(w) AS record FROM scarlett_workflow_definitions w WHERE w.status='active' ORDER BY w.id ASC";
+const SELECT_ACTIVE_BY_ID: &str = "SELECT to_jsonb(w) AS record FROM scarlett_workflow_definitions w WHERE w.id=$1 AND w.status='active'";
 
 pub(super) async fn list_active(pool: &PgPool) -> Result<Vec<Value>, sqlx::Error> {
     sqlx::query(SELECT_ACTIVE)
@@ -182,23 +177,15 @@ fn workflow_steps(graph: &[Value], include_workflows: bool) -> Value {
     Value::Object(steps)
 }
 
-pub(super) async fn builder_listing(
-    pool: &PgPool,
-    registered_listing: &Value,
-) -> Result<Value, sqlx::Error> {
-    let Some(static_workflows) = registered_listing
-        .get("workflows")
-        .and_then(Value::as_array)
-    else {
-        return Err(sqlx::Error::Protocol(
-            "registered workflow listing must contain a workflows array".to_owned(),
-        ));
-    };
-    let mut workflows = static_workflows.clone();
-    let rows = sqlx::query(r#"SELECT id, description, "inputSchema", "outputSchema" FROM mastra_workflow_definitions WHERE status='active' ORDER BY id"#).fetch_all(pool).await?;
+pub(super) async fn builder_listing(pool: &PgPool) -> Result<Value, sqlx::Error> {
+    let mut workflows: Vec<_> = super::factory_scarlett_api_workflows::PROCESSORS
+        .iter()
+        .map(|(id, _)| json!({"id":id}))
+        .collect();
+    let rows = sqlx::query(r#"SELECT id, description, "inputSchema", "outputSchema" FROM scarlett_workflow_definitions WHERE status='active' ORDER BY id"#).fetch_all(pool).await?;
     for row in rows {
         let id: String = row.try_get("id")?;
-        if static_workflows.iter().any(|workflow| workflow["id"] == id) {
+        if super::factory_scarlett_api_workflows::is_processor_workflow(&id) {
             continue;
         }
         let mut item = Map::new();

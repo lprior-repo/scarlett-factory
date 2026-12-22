@@ -104,7 +104,7 @@ pub(crate) fn compile_root(
         } => {
             let child = compile_root(predicate, "s", idx, binds);
             let exists = format!(
-                "EXISTS (SELECT 1 FROM public.mastra_ai_spans s WHERE s.\"traceId\" = {alias}.\"traceId\" AND {RELATED_SCOPE} AND ({child}))"
+                "EXISTS (SELECT 1 FROM public.scarlett_ai_spans s WHERE s.\"traceId\" = {alias}.\"traceId\" AND {RELATED_SCOPE} AND ({child}))"
             );
             if quantifier == "none" {
                 format!("NOT {exists}")
@@ -177,7 +177,7 @@ pub(super) fn build_sql(plan: &Plan) -> (String, Vec<Value>) {
     let sql = format!(
         r#"WITH keys AS MATERIALIZED (
     SELECT c."traceId", c."spanId", c."startedAt"
-    FROM public.mastra_ai_spans c
+    FROM public.scarlett_ai_spans c
     WHERE {COMPLETED_CURRENT_ROOTS_WHERE}
 {where_conj}
 {keyset}
@@ -189,7 +189,7 @@ pub(super) fn build_sql(plan: &Plan) -> (String, Vec<Value>) {
 ), wire AS MATERIALIZED (
 SELECT k.position, CASE WHEN k.position = ${limit_idx}::bigint THEN NULL ELSE {projection} END AS trace
 FROM page k
-LEFT JOIN public.mastra_ai_spans p ON k.position < ${limit_idx}::bigint
+LEFT JOIN public.scarlett_ai_spans p ON k.position < ${limit_idx}::bigint
     AND p."traceId" = k."traceId" AND p."spanId" = k."spanId"
 )
 SELECT position = ${limit_idx}::bigint AS lookahead,
@@ -257,7 +257,7 @@ pub(super) fn build_offset_sql(
         SortDirection::Desc => "DESC",
     };
     let selection = format!(
-        "FROM public.mastra_ai_spans c WHERE {COMPLETED_CURRENT_ROOTS_WHERE}\n{where_conj}"
+        "FROM public.scarlett_ai_spans c WHERE {COMPLETED_CURRENT_ROOTS_WHERE}\n{where_conj}"
     );
     let order = format!(r#"{sort_col} {direction} NULLS LAST, "traceId" ASC"#);
     let projection = wire_projection();
@@ -273,7 +273,7 @@ pub(super) fn build_offset_sql(
 ), wire AS MATERIALIZED (
     SELECT k.position, {projection} AS trace
     FROM page k
-    JOIN public.mastra_ai_spans p ON p."traceId" = k."traceId" AND p."spanId" = k."spanId"
+    JOIN public.scarlett_ai_spans p ON p."traceId" = k."traceId" AND p."spanId" = k."spanId"
 )
 SELECT CASE WHEN octet_length(trace) <= {MAX_TRACE_BYTES} THEN trace END AS trace
 FROM wire ORDER BY position"#

@@ -115,7 +115,7 @@ impl Mounted {
     }
 
     async fn thread_resource(&self, thread: &str) -> sqlx::Result<Option<String>> {
-        sqlx::query_scalar(r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1"#)
+        sqlx::query_scalar(r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#)
             .bind(thread)
             .fetch_optional(&self.pool)
             .await
@@ -162,7 +162,7 @@ impl Mounted {
     }
 
     async fn thread_count(&self) -> sqlx::Result<i64> {
-        sqlx::query_scalar("SELECT count(*) FROM mastra_threads")
+        sqlx::query_scalar("SELECT count(*) FROM scarlett_threads")
             .fetch_one(&self.pool)
             .await
     }
@@ -175,6 +175,33 @@ impl Mounted {
     }
 }
 
+#[tokio::test]
+async fn card_draft_requires_a_work_item_in_the_selected_project() -> TestResult {
+    let mounted = Mounted::start().await?;
+    let card = "5c000000-0000-4000-8000-000000000101";
+    sqlx::query("INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at) VALUES ($1::uuid, 'local', $2, 'Draft card', now(), now())")
+        .bind(card)
+        .bind(FIRST)
+        .execute(&mounted.pool)
+        .await?;
+    for (project, expected) in [
+        (SECOND, StatusCode::NOT_FOUND),
+        (FIRST, StatusCode::OK),
+        (FIRST, StatusCode::OK),
+    ] {
+        let body = json!({"sessionId":"draft-card","threadId":"draft-card","resourceId":"local",
+            "factoryProjectId":project,"factoryWorkItemId":card});
+        let (status, response) = mounted.request(
+            Method::POST, "/api/agent-controller/code/sessions", Body::from(body.to_string()),
+        ).await?;
+        assert_eq!(status, expected, "{response}");
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT metadata->>'factoryWorkItemId' FROM scarlett_threads WHERE id='draft-card'",
+        ).fetch_optional(&mounted.pool).await?;
+        assert_eq!(stored.as_deref(), expected.is_success().then_some(card));
+    }
+    Ok(())
+}
 #[tokio::test]
 async fn project_sidebar_reads_sessions_with_malformed_card_placements() -> TestResult {
     let mounted = Mounted::start().await?;

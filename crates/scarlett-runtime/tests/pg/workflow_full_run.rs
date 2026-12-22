@@ -54,14 +54,14 @@ async fn projects_full_run_with_references_and_summarizes_only_successful_steps(
         load_workflow_run(&pool, "missing", "full-run", SuccessfulSteps::Full).await?,
         None
     );
-    sqlx::query(r#"INSERT INTO public.mastra_workflow_run_entries (workflow_name, run_id, seq, kind, step_id, payload)
+    sqlx::query(r#"INSERT INTO public.scarlett_workflow_run_entries (workflow_name, run_id, seq, kind, step_id, payload)
         VALUES ('full-child','full-run',12,'step-patch','absent','[{"op":"set","path":[],"value":1}]')"#)
         .execute(&pool).await?;
     assert!(
         matches!(load_workflow_run(&pool, "full-child", "full-run", SuccessfulSteps::Full).await,
         Err(WorkflowFullRunError::AbsentStepPatch(id)) if id == "absent")
     );
-    sqlx::raw_sql("DELETE FROM public.mastra_workflow_run_entries WHERE run_id = 'full-run'; DELETE FROM public.mastra_workflow_runs WHERE run_id = 'full-run';")
+    sqlx::raw_sql("DELETE FROM public.scarlett_workflow_run_entries WHERE run_id = 'full-run'; DELETE FROM public.scarlett_workflow_runs WHERE run_id = 'full-run';")
         .execute(&pool).await?;
     Ok(())
 }

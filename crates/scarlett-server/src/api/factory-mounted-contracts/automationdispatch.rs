@@ -70,10 +70,68 @@ async fn autostart_automation_run_with_a_seated_role_persists_one_system_dispatc
         "skillName": "factory-plan",
         "arguments": "--fast"
     });
+    let before_wrong_methods: Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object(\
+            'card', (SELECT to_jsonb(b) FROM factory_board_items b WHERE b.id = $2::uuid), \
+            'ingress', (SELECT COALESCE(jsonb_agg(to_jsonb(i) ORDER BY i.id), '[]'::jsonb) \
+                FROM factory_rule_ingress i WHERE i.factory_project_id = $1), \
+            'decisions', (SELECT COALESCE(jsonb_agg(to_jsonb(d) ORDER BY d.id), '[]'::jsonb) \
+                FROM factory_deferred_decisions d WHERE d.factory_project_id = $1), \
+            'audit', (SELECT COALESCE(jsonb_agg(to_jsonb(a) ORDER BY a.id), '[]'::jsonb) \
+                FROM audit_events a WHERE a.factory_project_id = $1))",
+    )
+    .bind(AUTOMATION_PROJECT)
+    .bind(AUTOMATION_CARD)
+    .fetch_one(&fx.pool)
+    .await?;
+    for method in [Method::GET, Method::PUT, Method::PATCH, Method::DELETE] {
+        let (status, _, _) = raw(&router, method.clone(), &path, Some(request.clone())).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
+    let after_wrong_methods: Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object(\
+            'card', (SELECT to_jsonb(b) FROM factory_board_items b WHERE b.id = $2::uuid), \
+            'ingress', (SELECT COALESCE(jsonb_agg(to_jsonb(i) ORDER BY i.id), '[]'::jsonb) \
+                FROM factory_rule_ingress i WHERE i.factory_project_id = $1), \
+            'decisions', (SELECT COALESCE(jsonb_agg(to_jsonb(d) ORDER BY d.id), '[]'::jsonb) \
+                FROM factory_deferred_decisions d WHERE d.factory_project_id = $1), \
+            'audit', (SELECT COALESCE(jsonb_agg(to_jsonb(a) ORDER BY a.id), '[]'::jsonb) \
+                FROM audit_events a WHERE a.factory_project_id = $1))",
+    )
+    .bind(AUTOMATION_PROJECT)
+    .bind(AUTOMATION_CARD)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(after_wrong_methods, before_wrong_methods);
+
+    let mut unsupported = request.clone();
+    unsupported["role"] = json!("plan");
+    let (status, rejected) = send(&router, Method::POST, &path, Some(unsupported)).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    assert_eq!(rejected["error"], "invalid_automation_run_request");
+
     let (status, accepted) = send(&router, Method::POST, &path, Some(request.clone())).await?;
     assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
     assert_eq!(accepted["status"], "committed");
     assert_eq!(accepted["requestId"], AUTOMATION_REQUEST);
+    let (status, selected) = send(
+        &router,
+        Method::GET,
+        &format!("/web/factory/projects/{AUTOMATION_PROJECT}/decisions?automationRequestId={AUTOMATION_REQUEST}"),
+        None,
+    ).await?;
+    assert_eq!(status, StatusCode::OK, "{selected}");
+    let rows = selected["decisions"].as_array().ok_or("Expected decisions")?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["workItemId"], AUTOMATION_CARD);
+    let (status, missing) = send(
+        &router,
+        Method::GET,
+        &format!("/web/factory/projects/{AUTOMATION_PROJECT}/decisions?automationRequestId={AUTOMATION_CARD}"),
+        None,
+    ).await?;
+    assert_eq!(status, StatusCode::OK, "{missing}");
+    assert_eq!(missing["decisions"], json!([]));
 
     let ingress: Value = sqlx::query_scalar(
         "SELECT result FROM factory_rule_ingress \
@@ -118,10 +176,47 @@ async fn autostart_automation_run_with_a_seated_role_persists_one_system_dispatc
     assert_eq!(queued["decision"]["skillName"], "factory-plan");
     assert_eq!(queued["decision"]["arguments"], "--fast");
 
-    let (status, replayed) = send(&router, Method::POST, &path, Some(request)).await?;
+    sqlx::query(
+        "UPDATE factory_board_items SET revision = revision + 1 \
+         WHERE org_id = 'local' AND factory_project_id = $1 AND id = $2::uuid",
+    )
+    .bind(AUTOMATION_PROJECT)
+    .bind(AUTOMATION_CARD)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "UPDATE factory_board_phases SET runner = jsonb_set(COALESCE(runner, '{}'::jsonb), \
+             '{context}', '\"unseated\"'::jsonb) \
+         WHERE org_id = 'local' AND factory_project_id = $1 AND board_key = 'work' \
+           AND kind = 'working'",
+    )
+    .bind(AUTOMATION_PROJECT)
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, replayed) = send(&router, Method::POST, &path, Some(request.clone())).await?;
     assert_eq!(status, StatusCode::OK, "{replayed}");
     assert_eq!(replayed["status"], "replayed");
     assert_eq!(replayed["requestId"], AUTOMATION_REQUEST);
+    let replay_audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events WHERE org_id = 'local' \
+         AND factory_project_id = $1 AND actor_id = 'factory-external-orchestrator' \
+         AND actor_type = 'system' AND action = 'factory.run.queued' \
+         AND metadata->>'requestId' = $2",
+    )
+    .bind(AUTOMATION_PROJECT)
+    .bind(AUTOMATION_REQUEST)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(replay_audit_count, 1);
+
+    let mut changed_request = request.clone();
+    changed_request["expectedRevision"] = serde_json::json!(8);
+    let (status, conflict) = send(&router, Method::POST, &path, Some(changed_request)).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+    assert_eq!(conflict["status"], "rejected");
+    assert_eq!(conflict["code"], "request_id_conflict");
+    assert_eq!(conflict["requestId"], AUTOMATION_REQUEST);
 
     let decision_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM factory_deferred_decisions WHERE org_id = 'local' \

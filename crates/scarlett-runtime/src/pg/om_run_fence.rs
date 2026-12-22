@@ -2,7 +2,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::pg::workflow_write_fence::{RunWriteFence, WorkflowWriteFenceError, assert_claim_fence};
 
-const RUN_FENCES_TABLE: &str = "public.mastra_memory_run_fences";
+const RUN_FENCES_TABLE: &str = "public.scarlett_memory_run_fences";
 
 pub async fn raise_run_fence(pool: &PgPool, fence: RunWriteFence<'_>) -> Result<bool, sqlx::Error> {
     let claimed: Option<String> = sqlx::query_scalar(&format!(

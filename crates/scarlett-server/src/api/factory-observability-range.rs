@@ -1,4 +1,4 @@
-//! Mastra transports range filters as JSON-encoded query parameters.
+//! Scarlett transports range filters as JSON-encoded query parameters.
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::postgres::types::PgRange;

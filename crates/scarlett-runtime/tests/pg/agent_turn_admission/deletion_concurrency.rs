@@ -2,7 +2,7 @@ use super::*;
 use scarlett_runtime::pg::agent_turn_admission::{
     ClaimOutcome, Settlement, begin_effect, claim_next_turn, settle_admission_turn,
 };
-use scarlett_runtime::pg::mastra_memory::NewMessage;
+use scarlett_runtime::pg::scarlett_memory::NewMessage;
 use scarlett_runtime::pg::memory_threads::delete_thread;
 use serde_json::json;
 
@@ -53,7 +53,7 @@ async fn delete_rejected_while_admission_nonterminal() -> Result<(), Box<dyn Err
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "del-guard";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {
@@ -84,7 +84,7 @@ async fn delete_rejected_while_admission_nonterminal() -> Result<(), Box<dyn Err
             message.contains("nonterminal"),
             "the guard rejection must name the nonterminal admission, got {message}"
         );
-        assert_eq!(count_rows(&pool, "mastra_threads", "id", THREAD).await?, 1);
+        assert_eq!(count_rows(&pool, "scarlett_threads", "id", THREAD).await?, 1);
 
         let settled = settle_admission_turn(
             &pool,
@@ -103,7 +103,7 @@ async fn delete_rejected_while_admission_nonterminal() -> Result<(), Box<dyn Err
         .await?;
         assert_eq!(settled.state, AdmissionState::Completed);
         assert_eq!(
-            count_rows(&pool, "mastra_messages", "thread_id", THREAD).await?,
+            count_rows(&pool, "scarlett_messages", "thread_id", THREAD).await?,
             2
         );
         Ok(())

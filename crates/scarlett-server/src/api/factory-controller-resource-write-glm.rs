@@ -60,6 +60,7 @@ pub(super) async fn set_resource(
     headers: &HeaderMap,
 ) -> Response {
     let session_id = hono_decode_component(session_id);
+    let _transition = registry.transition_guard(&session_id).await;
     let body_resource = body
         .and_then(Value::as_object)
         .and_then(|body| body.get("newResourceId"))

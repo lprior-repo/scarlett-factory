@@ -97,5 +97,49 @@ async fn mounted_disabled_sso_and_credentials_return_error_contracts() -> TestRe
             "{path}"
         );
     }
+
+    for (path, payload, field, message) in [
+        (
+            "/api/auth/credentials/sign-in",
+            json!({"email": "invalid-email", "password": "x"}),
+            "email",
+            "Invalid email address",
+        ),
+        (
+            "/api/auth/credentials/sign-in",
+            json!({"email": "nobody@example.test", "password": ""}),
+            "password",
+            "String must contain at least 1 character(s)",
+        ),
+        (
+            "/api/auth/credentials/sign-in",
+            json!({}),
+            "email",
+            "Invalid input: expected string, received undefined",
+        ),
+        (
+            "/api/auth/credentials/sign-up",
+            json!({"email": "nobody@example.test", "password": "x", "extra": true}),
+            "extra",
+            "Unrecognized key",
+        ),
+        (
+            "/api/auth/credentials/sign-up",
+            json!({"email": "nobody@example.test", "password": "x", "name": 42}),
+            "name",
+            "Invalid input: expected string, received number",
+        ),
+    ] {
+        let (status, response) = send(&router, Method::POST, path, Some(payload)).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {response}");
+        assert_eq!(
+            response,
+            json!({
+                "error": "Invalid request body",
+                "issues": [{"field": field, "message": message}]
+            }),
+            "{path}"
+        );
+    }
     Ok(())
 }

@@ -1,4 +1,3 @@
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::memory::om::record::ObservationalMemoryRecord;
 use serde_json::Value;
@@ -21,11 +20,7 @@ pub struct SystemClock;
 
 impl OmClock for SystemClock {
     fn now_ms(&self) -> i64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| {
-                i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-            })
+        crate::runtime_time::unix_epoch_millis()
     }
 }
 

@@ -9,21 +9,17 @@ use axum::{
 use serde_json::json;
 
 use super::{
-    CustomProviders, ProjectReads, factory_controller_catalog_runtime as runtime,
-    factory_model_catalog,
+    CustomProviders, factory_model_catalog,
     factory_model_credential_reads::CredentialCatalog,
     factory_model_projection::CredentialKind,
     factory_provider_config::{
-        self, CatalogCandidate, CredentialDescriptor, CustomProviderDescriptor,
-        ProviderProjectionInput,
+        self, CredentialDescriptor, CustomProviderDescriptor, ProviderProjectionInput,
     },
     factory_request_gate, factory_route_registry, native_json,
 };
-use crate::catalog_environment::CatalogState;
 
 pub(super) async fn providers(
     Extension(domain): Extension<Arc<CustomProviders>>,
-    Extension(projects): Extension<ProjectReads>,
     request: Request,
 ) -> Response {
     let headers = request.headers();
@@ -32,7 +28,7 @@ pub(super) async fn providers(
     }
     let local = factory_request_gate::local_request(&request);
     let (credentials, custom_providers) = if local {
-        let Ok(data) = domain.model_catalog_data("local", None).await else {
+        let Ok(data) = domain.model_catalog_data_read("local", None).await else {
             return native_json(
                 StatusCode::SERVICE_UNAVAILABLE,
                 json!({"error": "model_catalog_unavailable"}),
@@ -43,7 +39,7 @@ pub(super) async fn providers(
     } else {
         (CredentialCatalog::default(), Vec::new())
     };
-    let providers = match project_rows(&credentials, &custom_providers, &projects, headers) {
+    let providers = match project_rows(&credentials, &custom_providers, headers) {
         Ok(rows) => rows,
         Err(response) => return response,
     };
@@ -54,32 +50,28 @@ pub(super) async fn providers(
     native_json(StatusCode::OK, body, headers)
 }
 
-fn project_rows(
+pub(super) fn project_rows(
     credentials: &CredentialCatalog,
     custom_providers: &[super::factory_catalog_custom_reads::ProviderInfo],
-    projects: &ProjectReads,
     headers: &HeaderMap,
 ) -> Result<Vec<factory_provider_config::ProviderInfo>, Response> {
-    let models = runtime::tenant_fallback_v1_models().map_err(|_| {
-        native_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": "model_catalog_unavailable"}),
-            headers,
-        )
-    })?;
-    let input = ProviderProjectionInput {
-        models: models
-            .into_iter()
-            .map(|model| CatalogCandidate {
-                environment_key_present: env_key_present(model.api_key_env_var.as_deref()),
-                provider: model.provider,
-                api_key_env_var: model.api_key_env_var,
-                has_api_key: model.has_api_key,
+    let models = scarlett_core::catalog::providers()
+        .into_iter()
+        .flat_map(|providers| providers.keys())
+        .filter_map(|provider| {
+            let entry = scarlett_core::catalog::provider(provider)?;
+            Some(factory_provider_config::CatalogCandidate {
+                provider: provider.clone(),
+                api_key_env_var: entry["apiKeyEnvVar"].as_str().map(str::to_owned),
+                has_api_key: false,
+                environment_key_present: false,
             })
-            .collect(),
+        })
+        .collect();
+    let input = ProviderProjectionInput {
+        models,
         tenant_credentials: Some(tenant_descriptors(credentials)),
         custom_providers: custom_provider_descriptors(custom_providers),
-        server_gateway_key: projects.catalog_state == CatalogState::GatewayKey,
         ..Default::default()
     };
     factory_provider_config::project(&input)
@@ -140,7 +132,7 @@ mod tests {
         let input = ProviderProjectionInput {
             models: ["openai", "anthropic", "xai", "github-copilot"]
                 .into_iter()
-                .map(|provider| CatalogCandidate {
+                .map(|provider| factory_provider_config::CatalogCandidate {
                     provider: provider.to_owned(),
                     api_key_env_var: None,
                     has_api_key: false,
@@ -185,11 +177,6 @@ mod tests {
     }
 }
 
-fn env_key_present(name: Option<&str>) -> bool {
-    name.filter(|name| !name.is_empty())
-        .is_some_and(|name| std::env::var(name).is_ok_and(|value| !value.is_empty()))
-}
-
 fn custom_provider_descriptors(
     custom: &[super::factory_catalog_custom_reads::ProviderInfo],
 ) -> Vec<CustomProviderDescriptor> {
@@ -198,6 +185,7 @@ fn custom_provider_descriptors(
         .map(|provider| CustomProviderDescriptor {
             provider_id: provider.id.clone(),
             scope: provider.scope,
+            has_api_key: provider.has_api_key(),
         })
         .collect()
 }

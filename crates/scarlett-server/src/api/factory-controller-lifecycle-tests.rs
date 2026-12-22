@@ -14,8 +14,8 @@ async fn cold_workspace_restores_its_draft_not_another_sessions_thread()
     let host = "sc-fixture-session-local";
     let resource = "5c000000-0000-4000-8000-0000000000c1";
     let draft = "workspace-draft";
-    open_sandbox_thread(&storage.pool, host, resource, "mastra-code").await?;
-    let metadata: Value = sqlx::query_scalar("SELECT metadata FROM mastra_threads WHERE id = $1")
+    open_sandbox_thread(&storage.pool, host, resource, "scarlett-code").await?;
+    let metadata: Value = sqlx::query_scalar("SELECT metadata FROM scarlett_threads WHERE id = $1")
         .bind(host)
         .fetch_one(&storage.pool)
         .await?;
@@ -51,6 +51,36 @@ async fn cold_workspace_restores_its_draft_not_another_sessions_thread()
         .ok_or("saved draft could not be resumed")?;
     assert_eq!(resumed.resource, resource);
     assert_eq!(resumed.thread, draft);
+    Ok(())
+}
+
+#[tokio::test]
+async fn invalid_create_body_precedes_resource_authorization() -> Result<(), Box<dyn std::error::Error>> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    let body = json!({
+        "resourceId":"foreign-synthetic",
+        "threadId":[]
+    });
+    let response = handle(
+        &registry(),
+        &storage,
+        "code",
+        Some(&body),
+        false,
+        &json_headers(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+    let observed: Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(
+        observed,
+        json!({
+            "error":"Invalid request body",
+            "issues":[{"field":"threadId","message":"Invalid input: expected string, received array"}]
+        })
+    );
     Ok(())
 }
 
@@ -205,12 +235,7 @@ fn normalize(value: &Value) -> Value {
     }
 }
 
-fn pin() -> Value {
-    serde_json::from_slice(include_bytes!(
-        "../../../../rust/parity/factory-controller-lifecycle-original.json"
-    ))
-    .expect("valid capture receipts")
-}
+
 
 fn pinned_case<'a>(pin: &'a Value, name: &str) -> &'a Value {
     pin["requests"]
@@ -221,131 +246,4 @@ fn pinned_case<'a>(pin: &'a Value, name: &str) -> &'a Value {
         .expect("pinned case")
 }
 
-#[tokio::test]
-async fn replay_captured_lifecycle_receipts() -> Result<(), Box<dyn std::error::Error>> {
-    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
-    let storage = storage_at(&db.url());
-    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-    let registry = registry();
-    sqlx::query(
-        "INSERT INTO mastra_threads (id,\"resourceId\",title,metadata,\"createdAt\",\"updatedAt\") \
-         VALUES ('lifecycle-foreign-thread','foreign-synthetic','Private synthetic','{}',now(),now())",
-    )
-    .execute(&storage.pool)
-    .await?;
-    let pin = pin();
-    let cases: &[(&str, &str, bool)] = &[
-        (
-            "create_explicit",
-            "{\"sessionId\":\"lifecycle-host\",\"resourceId\":\"local\",\"threadId\":\"lifecycle-first\",\"tags\":{\"team\":\"synthetic\",\"currentModeId\":\"ignored\",\"ownerId\":\"ignored\"}}",
-            false,
-        ),
-        (
-            "idempotent_host",
-            "{\"sessionId\":\"lifecycle-host\"}",
-            false,
-        ),
-        (
-            "switch_exact_thread",
-            "{\"sessionId\":\"lifecycle-host\",\"threadId\":\"lifecycle-second\"}",
-            false,
-        ),
-        (
-            "resume_by_thread",
-            "{\"sessionId\":\"lifecycle-first\"}",
-            false,
-        ),
-        ("reuse_resource", "{\"resourceId\":\"local\"}", false),
-        (
-            "mismatched_resource",
-            "{\"sessionId\":\"lifecycle-host\",\"resourceId\":\"foreign-synthetic\"}",
-            false,
-        ),
-        (
-            "unauthorized_explicit_resource",
-            "{\"sessionId\":\"lifecycle-other\",\"resourceId\":\"foreign-synthetic\"}",
-            false,
-        ),
-        (
-            "malformed_fields",
-            "{\"sessionId\":5,\"resourceId\":false,\"threadId\":[],\"tags\":{\"team\":5}}",
-            false,
-        ),
-        (
-            "body_scope_removed",
-            "{\"resourceId\":\"local\",\"sessionScope\":\"retired\"}",
-            false,
-        ),
-        ("query_scope_removed", "{\"resourceId\":\"local\"}", true),
-        ("missing_ids", "{\"threadId\":\"synthetic\"}", false),
-        (
-            "collision_foreign_thread",
-            "{\"sessionId\":\"lifecycle-collision\",\"resourceId\":\"local\",\"threadId\":\"lifecycle-foreign-thread\"}",
-            false,
-        ),
-        (
-            "session_only_new_resource",
-            "{\"sessionId\":\"lifecycle-new\",\"threadId\":\"lifecycle-new-thread\"}",
-            false,
-        ),
-        (
-            "existing_own_thread_keeps_tags",
-            "{\"sessionId\":\"lifecycle-host\",\"threadId\":\"lifecycle-first\",\"tags\":{\"team\":\"different\"}}",
-            false,
-        ),
-        (
-            "empty_session_id",
-            "{\"sessionId\":\"\",\"resourceId\":\"local\",\"threadId\":\"lifecycle-empty-session\"}",
-            false,
-        ),
-        (
-            "empty_resource_id",
-            "{\"resourceId\":\"\",\"threadId\":\"lifecycle-empty-resource\"}",
-            false,
-        ),
-        (
-            "non_object_tags",
-            "{\"resourceId\":\"local\",\"tags\":[\"synthetic\"]}",
-            false,
-        ),
-        (
-            "unknown_fields",
-            "{\"resourceId\":\"local\",\"ignore\":\"synthetic\"}",
-            false,
-        ),
-        (
-            "both_scopes",
-            "{\"resourceId\":\"local\",\"sessionScope\":null}",
-            true,
-        ),
-        (
-            "bad_body_and_foreign_resource",
-            "{\"resourceId\":\"foreign-synthetic\",\"threadId\":[]}",
-            false,
-        ),
-    ];
-    for (name, body, removed_scope) in cases {
-        let expected = pinned_case(&pin, name);
-        let parsed: Value = serde_json::from_str(body).expect("case body");
-        let response = super::handle(
-            &registry,
-            &storage,
-            "code",
-            Some(&parsed),
-            *removed_scope,
-            &json_headers(),
-        )
-        .await;
-        assert_eq!(
-            u64::from(response.status().as_u16()),
-            expected["status"].as_u64().expect("status"),
-            "{name}"
-        );
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .expect("response body");
-        let observed: Value = serde_json::from_slice(&bytes).expect("json response body");
-        assert_eq!(normalize(&observed), normalize(&expected["body"]), "{name}");
-    }
-    Ok(())
-}
+

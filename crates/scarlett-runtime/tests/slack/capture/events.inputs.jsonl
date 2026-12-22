@@ -18,8 +18,8 @@
 {"fn":"mute_command","input":{"text":"<@U123> mute","raw_text":"<@U9> <@U123> mute"}}
 {"fn":"typed_text","input":{"text":"  <@U1>   UNMUTE  ","raw_text":"<@U9>   <@U1>   UNMUTE  "}}
 {"fn":"mute_command","input":{"text":"  <@U1>   UNMUTE  ","raw_text":"<@U9>   <@U1>   UNMUTE  "}}
-{"fn":"typed_text","input":{"text":"@Mastra Factory(Caleb) mute","raw_text":"<@U9> @Mastra Factory(Caleb) mute"}}
-{"fn":"mute_command","input":{"text":"@Mastra Factory(Caleb) mute","raw_text":"<@U9> @Mastra Factory(Caleb) mute"}}
+{"fn":"typed_text","input":{"text":"@Scarlett Factory(Caleb) mute","raw_text":"<@U9> @Scarlett Factory(Caleb) mute"}}
+{"fn":"mute_command","input":{"text":"@Scarlett Factory(Caleb) mute","raw_text":"<@U9> @Scarlett Factory(Caleb) mute"}}
 {"fn":"typed_text","input":{"text":"hi @bot.name there","raw_text":"<@U9> hi @bot.name there"}}
 {"fn":"mute_command","input":{"text":"hi @bot.name there","raw_text":"<@U9> hi @bot.name there"}}
 {"fn":"typed_text","input":{"text":"email a@b.c mute","raw_text":"<@U9> email a@b.c mute"}}
@@ -82,8 +82,8 @@
 {"fn":"mute_command","input":{"text":"mute","raw_text":null}}
 {"fn":"typed_text","input":{"text":"@Factory mute","raw_text":"<@U123> mute"}}
 {"fn":"mute_command","input":{"text":"@Factory mute","raw_text":"<@U123> mute"}}
-{"fn":"typed_text","input":{"text":"@Mastra Factory(Caleb) mute","raw_text":"<@U1> mute"}}
-{"fn":"mute_command","input":{"text":"@Mastra Factory(Caleb) mute","raw_text":"<@U1> mute"}}
+{"fn":"typed_text","input":{"text":"@Scarlett Factory(Caleb) mute","raw_text":"<@U1> mute"}}
+{"fn":"mute_command","input":{"text":"@Scarlett Factory(Caleb) mute","raw_text":"<@U1> mute"}}
 {"fn":"typed_text","input":{"text":"mute","raw_text":"unmute"}}
 {"fn":"mute_command","input":{"text":"mute","raw_text":"unmute"}}
 {"fn":"typed_text","input":{"text":"mute","raw_text":null}}

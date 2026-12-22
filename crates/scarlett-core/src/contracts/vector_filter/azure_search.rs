@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-const MATCH_NONE: &str = "(id eq '__mastra_none__' and id ne '__mastra_none__')";
+const MATCH_NONE: &str = "(id eq '__scarlett_none__' and id ne '__scarlett_none__')";
 
 pub fn translate(input: Option<&Value>) -> Result<Option<Value>, String> {
     let Some(filter) = input else {
@@ -239,7 +239,7 @@ fn field_frame<'a>(field: &str, value: &'a Value) -> Result<Frame<'a>, String> {
         return Ok(Frame::Done(format!(
             "{} eq {}",
             escape_field(field)?,
-            format_value(value)
+            format_value(value)?
         )));
     }
     Ok(Frame::Field {
@@ -288,7 +288,7 @@ fn field_operator(field: &str, operator: &str, operand: &Value) -> Result<String
     Ok(format!(
         "{} {op} {}",
         escape_field(field)?,
-        format_value(operand)
+        format_value(operand)?
     ))
 }
 
@@ -299,8 +299,8 @@ fn format_in_clause(field: &str, values: &[Value]) -> Result<String, String> {
     }
     let clauses = values
         .iter()
-        .map(|value| format!("{escaped} eq {}", format_value(value)))
-        .collect::<Vec<_>>();
+        .map(|value| Ok(format!("{escaped} eq {}", format_value(value)?)))
+        .collect::<Result<Vec<_>, String>>()?;
     Ok(format!("({})", clauses.join(" or ")))
 }
 
@@ -319,7 +319,7 @@ fn escape_field(field: &str) -> Result<&str, String> {
     }
 }
 
-fn format_value(value: &Value) -> String {
+fn format_value(value: &Value) -> Result<String, String> {
     let mut output = String::new();
     let mut tasks = vec![ValueTask::Value(value, false)];
     while let Some(task) = tasks.pop() {
@@ -336,7 +336,11 @@ fn format_value(value: &Value) -> String {
             ValueTask::Value(Value::Null, true) => {}
             ValueTask::Value(Value::Null, false) => output.push_str("null"),
             ValueTask::Value(Value::Number(number), _) => output.push_str(&number.to_string()),
-            ValueTask::Value(Value::Object(_), _) => output.push_str("[object Object]"),
+            ValueTask::Value(Value::Object(_), _) => {
+                return Err(
+                    "Object literals are not supported in Azure AI Search filters".to_owned(),
+                );
+            }
             ValueTask::Array(items, index) => {
                 if index < items.len() {
                     if index > 0 {
@@ -350,7 +354,7 @@ fn format_value(value: &Value) -> String {
             }
         }
     }
-    output
+    Ok(output)
 }
 
 use crate::domain::js_text::js_truthy;
@@ -377,8 +381,7 @@ fn is_array_index(key: &str) -> bool {
 }
 
 fn array_index(key: &str) -> Option<u32> {
-    let parsed = key.parse::<u32>().ok()?;
-    (parsed != u32::MAX && parsed.to_string() == key).then_some(parsed)
+    crate::contracts::js_json::array_index(key)
 }
 
 fn invalid_state() -> String {

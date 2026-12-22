@@ -28,6 +28,23 @@ async fn observe_rejects_unknown_agent_and_unknown_run() -> TestResult {
 }
 
 #[tokio::test]
+async fn observe_rejects_fractional_offsets_before_run_lookup() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        "/api/agents/code-agent/observe",
+        Some(json!({"runId":"replay","offset":0.25})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["issues"][0]["field"], "offset", "{body}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn lifecycle_endpoints_validate_required_run_fields_before_run_lookup() -> TestResult {
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
@@ -71,7 +88,7 @@ fn events(bytes: &[u8]) -> TestResult<Vec<Value>> {
 
 #[tokio::test]
 async fn disconnected_generation_can_be_observed_live_and_replayed_by_offset() -> TestResult {
-    use crate::units::factory_mastra_api_agent_generate::ProviderEndpointOverride;
+    use crate::units::factory_scarlett_api_agent_generate::ProviderEndpointOverride;
     use futures_util::{StreamExt, stream};
     use std::sync::Arc;
     let fx = fixture().await?;

@@ -6,9 +6,9 @@ use crate::github::js::{is_js_whitespace, js_trim};
 
 pub use scarlett_core::contracts::github_review_duration::format_duration;
 
-pub const REVIEW_STATUS_COMMENT_MARKER: &str = "<!-- mastra-factory-review-status -->";
+pub const REVIEW_STATUS_COMMENT_MARKER: &str = "<!-- scarlett-factory-review-status -->";
 
-const STATE_PREFIX: &str = "<!-- mastra-factory-review-status:state ";
+const STATE_PREFIX: &str = "<!-- scarlett-factory-review-status:state ";
 const STATE_SUFFIX: &str = " -->";
 const ANIMATION_WIDTH: u32 = 360;
 const INLINE_CODE_MAX: usize = 300;
@@ -120,8 +120,14 @@ fn parse_phase(value: &str) -> Option<ReviewStatusPhase> {
 }
 
 fn is_repository_slug(repository: &str) -> bool {
-    let Some((owner, name)) = repository.split_once('/') else {
+    let mut parts = repository.split('/');
+    let Some(owner) = parts.next() else {
         return false;
+    };
+    let name = match (parts.next(), parts.next()) {
+        (None, None) => None,
+        (Some(name), None) => Some(name),
+        _ => return false,
     };
     let segment = |part: &str| {
         !part.is_empty()
@@ -129,7 +135,7 @@ fn is_repository_slug(repository: &str) -> bool {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
     };
-    segment(owner) && segment(name)
+    segment(owner) && name.is_none_or(segment)
 }
 
 fn short_sha(sha: &str) -> String {
@@ -209,12 +215,10 @@ fn html_attribute(value: &str) -> String {
 
 fn commit_link(sha: &str, repository: Option<&str>) -> String {
     let code = format!("`{}`", short_sha(sha));
-    match repository {
-        Some(repository) if is_repository_slug(repository) => {
-            format!("[{code}](https://github.com/{repository}/commit/{sha})")
-        }
-        _ => code,
-    }
+    let Some(repository) = repository.filter(|repository| is_repository_slug(repository)) else {
+        return code;
+    };
+    format!("[{code}](https://github.com/{repository}/commit/{sha})")
 }
 
 fn state_line(state: &ReviewStatusState) -> String {

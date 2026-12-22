@@ -22,7 +22,7 @@ pub async fn update_thread_resource_id(
 ) -> Result<ThreadTransfer, ThreadTransferError> {
     let mut tx = pool.begin().await?;
     let current: Option<String> =
-        sqlx::query(r#"SELECT "resourceId" FROM mastra_threads WHERE id = $1 FOR UPDATE"#)
+        sqlx::query(r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1 FOR UPDATE"#)
             .bind(thread_id)
             .fetch_optional(&mut *tx)
             .await?
@@ -36,13 +36,13 @@ pub async fn update_thread_resource_id(
         return Ok(ThreadTransfer::Unchanged);
     }
     sqlx::query(
-        r#"UPDATE mastra_threads SET "resourceId" = $1, "updatedAt" = NOW(), "updatedAtZ" = NOW() WHERE id = $2"#,
+        r#"UPDATE scarlett_threads SET "resourceId" = $1, "updatedAt" = NOW(), "updatedAtZ" = NOW() WHERE id = $2"#,
     )
     .bind(resource_id)
     .bind(thread_id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query(r#"UPDATE mastra_messages SET "resourceId" = $1 WHERE thread_id = $2"#)
+    sqlx::query(r#"UPDATE scarlett_messages SET "resourceId" = $1 WHERE thread_id = $2"#)
         .bind(resource_id)
         .bind(thread_id)
         .execute(&mut *tx)

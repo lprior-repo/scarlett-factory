@@ -26,7 +26,7 @@ async fn seed_run(
     header: &str,
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query(
-        r#"INSERT INTO public.mastra_workflow_runs
+        r#"INSERT INTO public.scarlett_workflow_runs
            (workflow_name, run_id, "resourceId", status, header, "lastSeq", "startStateSeq",
             "stateShared", "stateSeq", "statePatchCount", "statePatchBytes", "runToken",
             "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
@@ -49,7 +49,7 @@ async fn seed_state(
     payload: &str,
 ) -> Result<(), Box<dyn Error>> {
     sqlx::query(
-        "INSERT INTO public.mastra_workflow_run_entries
+        "INSERT INTO public.scarlett_workflow_run_entries
          (workflow_name, run_id, seq, kind, step_id, payload)
          VALUES ($1, $2, 1, 'state', NULL, $3::jsonb)",
     )
@@ -125,6 +125,25 @@ async fn detail_rejects_journal_over_the_remaining_budget() -> Result<(), Box<dy
         &json!({"blob": "y".repeat(9 * 1024 * 1024)}).to_string(),
     )
     .await?;
+
+    assert!(matches!(
+        read_v2_workflow_run_detail(&pool, &workflow, &run).await,
+        Err(WorkflowRunDetailError::Budget)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local PostgreSQL"]
+async fn detail_rejects_journal_when_resource_id_uses_remaining_budget()
+-> Result<(), Box<dyn Error>> {
+    let pool = support::pool().await?;
+    let (workflow, run) = unique_names("detail-resource-budget")?;
+    let resource_id = "r".repeat(MAX_WORKFLOW_RUN_DETAIL_BYTES as usize - 64);
+    seed_run(&pool, &workflow, &run, Some(&resource_id), r#"{"s":1}"#).await?;
+    let payload = json!({"blob": "x".repeat(245)}).to_string();
+    assert_eq!(payload.len(), 256);
+    seed_state(&pool, &workflow, &run, &payload).await?;
 
     assert!(matches!(
         read_v2_workflow_run_detail(&pool, &workflow, &run).await,

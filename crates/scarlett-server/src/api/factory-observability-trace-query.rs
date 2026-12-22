@@ -49,7 +49,7 @@ const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available"
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 const MAX_TRACE_BYTES: usize = 8 * 1024 * 1024;
 const ROOT_UNDEFINED: &str = "Invalid input: expected object, received undefined";
-static ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+static ADMISSION: &tokio::sync::Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
 const GENERIC: &str = "The value does not match the trace-query request contract";
 const PAGINATION_CONFLICT: &str = "Trace queries cannot combine keyset and page pagination";
 const GROUP_PAGINATION: &str = "Grouped trace queries do not support page pagination";
@@ -298,6 +298,7 @@ impl Planned {
 pub(super) enum Reply {
     Json(StatusCode, Value),
     Encoded(Vec<u8>),
+    AdmissionBusy(StatusCode, Value),
 }
 
 fn resource_limit() -> Reply {
@@ -347,13 +348,13 @@ pub(super) async fn handle(
                     json!({"error": DOMAIN_UNAVAILABLE}),
                 ));
             }
-            let Ok(_permit) = ADMISSION.try_acquire() else {
-                return Ok(Reply::Json(
+            let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
+                return Ok(Reply::AdmissionBusy(
                     StatusCode::SERVICE_UNAVAILABLE,
                     json!({"error":"Trace query is busy"}),
                 ));
             };
-            match tokio::time::timeout(QUERY_DEADLINE, run_query(pool, &plan, delta)).await {
+            match tokio::time::timeout_at(deadline, run_query(pool, &plan, delta)).await {
                 Ok(Ok(outcome)) => {
                     let rendered = match outcome {
                         QueryOutcome::Offset(offset_page) => {

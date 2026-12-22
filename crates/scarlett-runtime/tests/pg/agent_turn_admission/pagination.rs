@@ -1,6 +1,7 @@
 use super::*;
 use scarlett_runtime::pg::agent_turn_admission::{
-    MAX_LIST_LIMIT, list_thread_admissions, thread_admission_depth,
+    ClaimOutcome, MAX_LIST_LIMIT, Settlement, begin_effect, claim_next_turn,
+    list_thread_admissions, settle_admission_turn, thread_admission_depth,
 };
 use serde_json::json;
 
@@ -11,7 +12,7 @@ async fn list_admissions_paginate_by_seq_with_validation_bounds()
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "pagination";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
 
         let mut expected_ids = Vec::new();
         for i in 0..5 {
@@ -19,11 +20,44 @@ async fn list_admissions_paginate_by_seq_with_validation_bounds()
             expected_ids.push(admitted.admission_id);
         }
 
+        // Terminal receipts remain part of sequence-based history even though
+        // they no longer contribute to the active queue depth.
+        let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-pagination", 600_000).await?;
+        let ClaimOutcome::Claimed(head, _) = claimed else {
+            return Err(io::Error::other(format!("expected Claimed, got {claimed:?}")).into());
+        };
+        assert_eq!(head.admission_id, expected_ids[0]);
+        assert_eq!(head.seq, 1);
+        let permission = begin_effect(
+            &pool,
+            RESOURCE,
+            THREAD,
+            &head.admission_id,
+            1,
+            "owner-pagination",
+            600_000,
+        )
+        .await?;
+        let settlement = settle_admission_turn(
+            &pool,
+            RESOURCE,
+            THREAD,
+            &permission,
+            &Settlement::KnownFailed {
+                detail: json!({"reason": "provider_rejected"}),
+            },
+        )
+        .await?;
+        assert_eq!(settlement.admission_id, expected_ids[0]);
+        assert_eq!(settlement.state, AdmissionState::KnownFailed);
+        assert!(!settlement.already_settled);
+
         let page = list_thread_admissions(&pool, RESOURCE, THREAD, 0, 2).await?;
         assert_eq!(page.len(), 2);
         assert_eq!(page[0].seq, 1);
         assert_eq!(page[1].seq, 2);
         assert_eq!(page[0].admission_id, expected_ids[0]);
+        assert_eq!(page[0].state, AdmissionState::KnownFailed);
         assert_eq!(page[1].admission_id, expected_ids[1]);
 
         let tail = list_thread_admissions(&pool, RESOURCE, THREAD, 3, 10).await?;
@@ -59,7 +93,7 @@ async fn list_admissions_paginate_by_seq_with_validation_bounds()
         // Depth agrees with the queue length the listing reports.
         assert_eq!(
             thread_admission_depth(&pool, RESOURCE, THREAD).await?,
-            expected_ids.len() as i64
+            expected_ids.len() as i64 - 1
         );
         Ok(())
     })

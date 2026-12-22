@@ -12,7 +12,6 @@ fn recovery_name(value: RunErrorRecovery) -> &'static str {
         RunErrorRecovery::Credentials => "credentials",
         RunErrorRecovery::Model => "model",
         RunErrorRecovery::MemoryModel => "memory_model",
-        RunErrorRecovery::Credits => "credits",
         RunErrorRecovery::Continue => "continue",
         RunErrorRecovery::NewSession => "new_session",
     }

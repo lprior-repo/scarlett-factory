@@ -5,8 +5,11 @@ const INSTALLATION: &str = "a6200000-0000-4000-8000-000000000001";
 const REPOSITORY: &str = "a6300000-0000-4000-8000-000000000001";
 
 async fn intake_router(fx: &Fixture) -> TestResult<Router> {
+    crate::units::factory_intake_init::ensure_schema(&fx.pool)
+        .await
+        .map_err(|error| format!("failed to initialize intake schema: {error}"))?;
     let mut storage =
-        crate::units::factory_mastra_api_agent_controller::test_support::storage_at(&fx.url);
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
     storage.pool = fx.pool.clone();
     storage.session_repository_registered = true;
     storage.native_features = true;
@@ -270,6 +273,104 @@ async fn intake_bindings_config_and_removed_label_routes_preserve_their_contract
 }
 
 #[tokio::test]
+async fn intake_requests_do_not_create_schema_before_boot_migration() -> TestResult {
+    let fx = fixture().await?;
+    sqlx::query(
+        "DROP TABLE intake_source_subscriptions, intake_org_settings, intake_data_migrations",
+    )
+    .execute(&fx.pool)
+    .await?;
+    let mut storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
+    storage.pool = fx.pool.clone();
+    storage.session_repository_registered = true;
+    storage.native_features = true;
+    storage.integrations = &["github", "gitlab"];
+    let router = crate::units::test_app(storage);
+
+    let intake_tables: Vec<String> = sqlx::query_scalar(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name IN ('intake_data_migrations', 'intake_org_settings', 'intake_source_subscriptions') ORDER BY table_name",
+    )
+    .fetch_all(&fx.pool)
+    .await?;
+    assert!(
+        intake_tables.is_empty(),
+        "fixture schema is not missing intake tables: {intake_tables:?}"
+    );
+
+    let (status, body) = send(&router, Method::GET, "/web/intake/config", None).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(body["error"], "intake_unavailable");
+    let intake_tables: Vec<String> = sqlx::query_scalar(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_name IN ('intake_data_migrations', 'intake_org_settings', 'intake_source_subscriptions') ORDER BY table_name",
+    )
+    .fetch_all(&fx.pool)
+    .await?;
+    assert!(intake_tables.is_empty(), "request created {intake_tables:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn intake_upgrade_migrates_legacy_state_before_request_handling() -> TestResult {
+    let fx = fixture().await?;
+    seed_catalog(&fx.pool).await?;
+    sqlx::query(
+        "CREATE TABLE intake_settings (id uuid PRIMARY KEY, org_id text NOT NULL, user_id text NOT NULL, config jsonb NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)",
+    )
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO intake_settings (id, org_id, user_id, config, created_at, updated_at) VALUES (gen_random_uuid(), 'local', 'local', '{\"github\":{\"enabled\":true,\"sourceIds\":[\"legacy\"]}}'::jsonb, now(), now())",
+    )
+    .execute(&fx.pool)
+    .await?;
+
+    sqlx::query(
+        "CREATE TABLE intake_source_bindings (id uuid PRIMARY KEY, org_id text NOT NULL, integration_id text NOT NULL, source_id text NOT NULL, factory_project_id text NOT NULL, created_by_user_id text, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)",
+    )
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO intake_source_bindings (id, org_id, integration_id, source_id, factory_project_id, created_by_user_id, created_at, updated_at) VALUES (gen_random_uuid(), 'local', 'github', 'legacy-repo', $1, 'legacy-user', now(), now())",
+    )
+    .bind(PROJECT)
+    .execute(&fx.pool)
+    .await?;
+    crate::units::factory_intake_init::ensure_schema(&fx.pool)
+        .await
+        .map_err(|error| format!("failed to initialize intake schema: {error}"))?;
+    let migrated: Value = sqlx::query_scalar(
+        "SELECT config FROM intake_org_settings WHERE org_id = 'local'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(migrated["github"], json!({"enabled":true,"sourceIds":["legacy"]}));
+    let legacy_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM intake_settings")
+        .fetch_one(&fx.pool)
+        .await?;
+    assert_eq!(legacy_rows, 1);
+    let copied: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM intake_source_subscriptions WHERE org_id='local' AND integration_id='github' AND source_id='legacy-repo' AND factory_project_id=$1 AND created_by_user_id='legacy-user'",
+    )
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(copied, 1);
+
+    let router = intake_router(&fx).await?;
+    for path in [
+        "/web/intake/config",
+        "/web/intake/bindings",
+        "/web/intake/items",
+        "/web/intake/sources",
+    ] {
+        let (status, body) = send(&router, Method::GET, path, None).await?;
+        assert!(status.is_success(), "{path}: {body}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn intake_sources_items_and_method_errors_are_bounded_and_round_trip_configuration()
 -> TestResult {
     let fx = fixture().await?;
@@ -320,7 +421,7 @@ async fn intake_sources_items_and_method_errors_are_bounded_and_round_trip_confi
     let (status, repeated_cursor) = send(
         &router,
         Method::GET,
-        "/web/intake/items?cursor=a&cursor=b",
+        "/web/intake/items?cursor=eyJnaXRodWIiOiJjdXJzb3IifQ&cursor=eyJnaXRodWIiOiJvdGhlciJ9",
         None,
     )
     .await?;

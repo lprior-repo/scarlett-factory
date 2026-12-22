@@ -25,7 +25,7 @@ async fn stored_workflow_preflight_rejects_unsupported_schema_before_insert() ->
         "{body}"
     );
     let rows: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM mastra_workflow_definitions WHERE id=$1")
+        sqlx::query_scalar("SELECT COUNT(*) FROM scarlett_workflow_definitions WHERE id=$1")
             .bind(id)
             .fetch_one(&fx.pool)
             .await?;
@@ -76,8 +76,42 @@ async fn nested_workflows_validate_before_changes_are_visible() -> TestResult {
     assert_eq!(ok["dependencyIds"], json!(["child"]));
     let (status, ok) = send(&router, Method::POST, path, Some(nested("other", "child"))).await?;
     assert_eq!(status, StatusCode::OK, "{ok}");
+
+    let b = definition(
+        "cycle-b",
+        json!([{"type":"sleep","id":"pause","duration":2}]),
+    );
+    let (status, saved_b) = send(&router, Method::POST, path, Some(b.clone())).await?;
+    assert_eq!(status, StatusCode::OK, "{saved_b}");
+    let (status, saved_a) = send(
+        &router,
+        Method::POST,
+        path,
+        Some(nested("cycle-a", "cycle-b")),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{saved_a}");
+    let (status, cycle) = send(
+        &router,
+        Method::POST,
+        path,
+        Some(nested("cycle-b", "cycle-a")),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{cycle}");
+    assert!(
+        cycle["error"]
+            .as_str()
+            .is_some_and(|message| message.contains("circular")),
+        "{cycle}"
+    );
+    let (status, unchanged_b) =
+        send(&router, Method::GET, &format!("{path}/cycle-b"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{unchanged_b}");
+    assert_eq!(unchanged_b["graph"], b["graph"]);
+
     let (_, after) = send(&router, Method::GET, path, None).await?;
-    assert_eq!(after["total"], 3);
+    assert_eq!(after["total"], 5);
     Ok(())
 }
 #[tokio::test]
@@ -124,7 +158,7 @@ async fn stored_workflow_preflight_rejects_unregistered_classifier_before_insert
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
     assert!(body["error"].as_str().is_some_and(|error| error.contains("classifierId") && error.contains("not-registered")), "{body}");
     let rows: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM mastra_workflow_definitions WHERE id=$1")
+        sqlx::query_scalar("SELECT COUNT(*) FROM scarlett_workflow_definitions WHERE id=$1")
             .bind(id)
             .fetch_one(&fx.pool)
             .await?;

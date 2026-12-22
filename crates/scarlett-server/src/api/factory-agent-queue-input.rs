@@ -755,7 +755,7 @@ fn signal_markup(
         "attributes": attributes.map(attributes_value).unwrap_or_else(|| json!({})),
         "contents": contents
     });
-    crate::units::factory_mastra_task_state::to_llm_message(&signal)["content"]
+    crate::units::factory_scarlett_task_state::to_llm_message(&signal)["content"]
         .as_str()
         .map(str::to_owned)
         .ok_or_else(|| invalid("signal", "Could not project signal"))
@@ -868,10 +868,10 @@ fn strip_authored_marks(value: &mut Value) {
 }
 
 fn strip_metadata_object(metadata: &mut Map<String, Value>) {
-    if let Some(Value::Object(mastra)) = metadata.get_mut("mastra") {
-        mastra.remove("userTurn");
-        if mastra.is_empty() {
-            metadata.remove("mastra");
+    if let Some(Value::Object(scarlett)) = metadata.get_mut("scarlett") {
+        scarlett.remove("userTurn");
+        if scarlett.is_empty() {
+            metadata.remove("scarlett");
         }
     }
 }

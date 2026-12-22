@@ -1,0 +1,1050 @@
+use sqlx::{PgPool, Postgres, Row, Transaction};
+use thiserror::Error;
+use uuid::Uuid;
+
+const MIGRATION: &str = include_str!("../../../../migrations/factory-work-item-funding.sql");
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttemptIdentity {
+    pub pending_start_id: String,
+    pub org_id: String,
+    pub factory_project_id: String,
+    pub work_item_id: String,
+    pub work_item_generation: i64,
+    pub attempt_ordinal: i64,
+    pub parent: Option<String>,
+    pub lease_owner: String,
+    pub claim_generation: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReservationStatus {
+    Reserved,
+    Released,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetryReservation {
+    pub identity: AttemptIdentity,
+    pub granted_microusd: i64,
+    pub remaining_microusd: i64,
+    pub status: ReservationStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallStatus {
+    Held,
+    Unknown,
+    Settled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallTicket {
+    pub ticket_id: String,
+    pub identity: AttemptIdentity,
+    pub call_number: i64,
+    pub provider: String,
+    pub model: String,
+    pub scope: String,
+    pub reserved_microusd: i64,
+    pub actual_microusd: Option<i64>,
+    pub status: CallStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settlement {
+    pub actual_microusd: i64,
+    pub refunded_microusd: i64,
+}
+
+#[derive(Debug, Error)]
+pub enum FundingError {
+    #[error("Funding amount must be positive and within the supported range")]
+    InvalidAmount,
+    #[error("Attempt identity is malformed")]
+    InvalidIdentity,
+    #[error("Attempt identity does not match the current leased pending start and binding")]
+    LeaseConflict,
+    #[error("Work-item funding policy is not configured")]
+    MissingPolicy,
+    #[error("Configured work-item funding policy cannot be changed after initialization")]
+    PolicyConflict,
+    #[error("Insufficient work-item funds: {available_microusd} available, {requested_microusd} requested")]
+    InsufficientFunds {
+        available_microusd: i64,
+        requested_microusd: i64,
+    },
+    #[error("No matching attempt reservation exists")]
+    MissingReservation,
+    #[error("Reservation identity or amount conflicts with its existing idempotency key")]
+    ReservationConflict,
+    #[error("Call reservation exceeds this attempt's remaining grant")]
+    AttemptAllowanceExceeded,
+    #[error("Call ticket identity or usage conflicts with its existing idempotency key")]
+    TicketConflict,
+    #[error("A provider call ticket already exists for this attempt and call number: {ticket_id}")]
+    CallAlreadyReserved { ticket_id: String },
+    #[error("Call ticket is already settled with a different actual charge")]
+    SettlementConflict,
+    #[error("Attempt has unresolved held or unknown provider calls")]
+    UnresolvedCalls,
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+
+impl AttemptIdentity {
+    pub fn validate(&self) -> Result<(), FundingError> {
+        if !valid_text(&self.pending_start_id, 36)
+            || Uuid::parse_str(&self.pending_start_id).is_err()
+            || !valid_text(&self.org_id, 256)
+            || !valid_text(&self.factory_project_id, 256)
+            || !valid_text(&self.work_item_id, 256)
+            || self.work_item_generation <= 0
+            || self.attempt_ordinal <= 0
+            || self.parent.as_deref().is_some_and(|parent| !valid_text(parent, 512))
+            || !valid_text(&self.lease_owner, 512)
+            || self.claim_generation <= 0
+        {
+            return Err(FundingError::InvalidIdentity);
+        }
+        Ok(())
+    }
+}
+
+fn valid_text(value: &str, max_bytes: usize) -> bool {
+    !value.is_empty() && value.len() <= max_bytes && !value.contains('\0')
+}
+
+pub async fn ensure_schema_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(MIGRATION).execute(&mut **tx).await?;
+    Ok(())
+}
+
+/// Installs an operator-approved work-item ceiling. An existing ceiling is immutable;
+/// repeating the same value is idempotent.
+pub async fn set_work_item_limit(
+    pool: &PgPool,
+    org_id: &str,
+    factory_project_id: &str,
+    work_item_id: &str,
+    limit_microusd: i64,
+) -> Result<(), FundingError> {
+    let mut tx = pool.begin().await?;
+    set_work_item_limit_in(&mut tx, org_id, factory_project_id, work_item_id, limit_microusd)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn set_work_item_limit_in(
+    tx: &mut Transaction<'_, Postgres>,
+    org_id: &str,
+    factory_project_id: &str,
+    work_item_id: &str,
+    limit_microusd: i64,
+) -> Result<(), FundingError> {
+    validate_scope(org_id, factory_project_id, work_item_id)?;
+    if limit_microusd < 0 {
+        return Err(FundingError::InvalidAmount);
+    }
+    let inserted = sqlx::query(
+        "INSERT INTO factory_work_item_funding \
+         (org_id, factory_project_id, work_item_id, limit_microusd) \
+         VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+    )
+    .bind(org_id)
+    .bind(factory_project_id)
+    .bind(work_item_id)
+    .bind(limit_microusd)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if inserted == 1 {
+        return Ok(());
+    }
+    let stored: Option<i64> = sqlx::query_scalar(
+        "SELECT limit_microusd FROM factory_work_item_funding \
+         WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3 FOR UPDATE",
+    )
+    .bind(org_id)
+    .bind(factory_project_id)
+    .bind(work_item_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if stored == Some(limit_microusd) {
+        Ok(())
+    } else {
+        Err(FundingError::PolicyConflict)
+    }
+}
+
+/// Reserves the first attempt's grant. Call this only with an explicit configured policy amount.
+pub async fn reserve_initial_attempt(
+    pool: &PgPool,
+    identity: &AttemptIdentity,
+    amount_microusd: i64,
+) -> Result<RetryReservation, FundingError> {
+    reserve_attempt(pool, identity, amount_microusd).await
+}
+
+/// Reserves a retry attempt's grant. The caller should compose `_in` with successor creation.
+pub async fn reserve_retry(
+    pool: &PgPool,
+    identity: &AttemptIdentity,
+    amount_microusd: i64,
+) -> Result<RetryReservation, FundingError> {
+    reserve_attempt(pool, identity, amount_microusd).await
+}
+
+async fn reserve_attempt(
+    pool: &PgPool,
+    identity: &AttemptIdentity,
+    amount_microusd: i64,
+) -> Result<RetryReservation, FundingError> {
+    let mut tx = pool.begin().await?;
+    let reservation = reserve_retry_in(&mut tx, identity, amount_microusd).await?;
+    tx.commit().await?;
+    Ok(reservation)
+}
+
+pub async fn reserve_initial_attempt_in(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+    amount_microusd: i64,
+) -> Result<RetryReservation, FundingError> {
+    reserve_retry_in(tx, identity, amount_microusd).await
+}
+
+pub async fn reserve_retry_in(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+    amount_microusd: i64,
+) -> Result<RetryReservation, FundingError> {
+    identity.validate()?;
+    if amount_microusd <= 0 {
+        return Err(FundingError::InvalidAmount);
+    }
+    assert_current_attempt(tx, identity).await?;
+    if let Some(existing) = read_reservation(tx, identity, true).await? {
+        if existing.identity == *identity
+            && existing.granted_microusd == amount_microusd
+            && existing.status == ReservationStatus::Reserved
+        {
+            return Ok(existing);
+        }
+        return Err(FundingError::ReservationConflict);
+    }
+    let changed = sqlx::query(
+        "UPDATE factory_work_item_funding SET reserved_microusd = reserved_microusd + $4, \
+         updated_at = clock_timestamp() WHERE org_id = $1 AND factory_project_id = $2 \
+         AND work_item_id = $3 AND limit_microusd - spent_microusd - reserved_microusd >= $4",
+    )
+    .bind(&identity.org_id)
+    .bind(&identity.factory_project_id)
+    .bind(&identity.work_item_id)
+    .bind(amount_microusd)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        let present: Option<i64> = sqlx::query_scalar(
+            "SELECT limit_microusd - spent_microusd - reserved_microusd \
+             FROM factory_work_item_funding WHERE org_id = $1 \
+             AND factory_project_id = $2 AND work_item_id = $3 FOR UPDATE",
+        )
+        .bind(&identity.org_id)
+        .bind(&identity.factory_project_id)
+        .bind(&identity.work_item_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        return match present {
+            Some(available) => Err(FundingError::InsufficientFunds {
+                available_microusd: available,
+                requested_microusd: amount_microusd,
+            }),
+            None => Err(FundingError::MissingPolicy),
+        };
+    }
+    sqlx::query(
+        "INSERT INTO factory_work_item_funding_reservations \
+         (pending_start_id, org_id, factory_project_id, work_item_id, work_item_generation, \
+          attempt_ordinal, parent, lease_owner, claim_generation, granted_microusd, remaining_microusd) \
+         VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)",
+    )
+    .bind(&identity.pending_start_id)
+    .bind(&identity.org_id)
+    .bind(&identity.factory_project_id)
+    .bind(&identity.work_item_id)
+    .bind(identity.work_item_generation)
+    .bind(identity.attempt_ordinal)
+    .bind(&identity.parent)
+    .bind(&identity.lease_owner)
+    .bind(identity.claim_generation)
+    .bind(amount_microusd)
+    .execute(&mut **tx)
+    .await?;
+    read_reservation(tx, identity, true)
+        .await?
+        .ok_or(FundingError::MissingReservation)
+}
+
+pub async fn lock_retry_reservation(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+) -> Result<Option<RetryReservation>, FundingError> {
+    identity.validate()?;
+    assert_current_attempt(tx, identity).await?;
+    let found = read_reservation(tx, identity, true).await?;
+    if let Some(reservation) = &found
+        && reservation.identity != *identity
+    {
+        return Err(FundingError::ReservationConflict);
+    }
+    Ok(found)
+}
+
+pub async fn reserve_call(
+    pool: &PgPool,
+    identity: &AttemptIdentity,
+    call_number: i64,
+    max_microusd: i64,
+    provider: &str,
+    model: &str,
+    scope: &str,
+) -> Result<CallTicket, FundingError> {
+    let mut tx = pool.begin().await?;
+    let ticket = reserve_call_in(
+        &mut tx,
+        identity,
+        call_number,
+        max_microusd,
+        provider,
+        model,
+        scope,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(ticket)
+}
+
+pub async fn reserve_next_call(
+    pool: &PgPool,
+    identity: &AttemptIdentity,
+    max_microusd: i64,
+    provider: &str,
+    model: &str,
+    scope: &str,
+) -> Result<CallTicket, FundingError> {
+    let mut tx = pool.begin().await?;
+    let ticket = reserve_next_call_in(&mut tx, identity, max_microusd, provider, model, scope).await?;
+    tx.commit().await?;
+    Ok(ticket)
+}
+
+pub async fn adopt_current_retry(
+    pool: &PgPool,
+    identity: &AttemptIdentity,
+) -> Result<RetryReservation, FundingError> {
+    let mut tx = pool.begin().await?;
+    let reservation = adopt_current_retry_in(&mut tx, identity).await?;
+    tx.commit().await?;
+    Ok(reservation)
+}
+
+pub async fn adopt_current_retry_in(
+    tx: &mut Transaction<'_, Postgres>,
+    current: &AttemptIdentity,
+) -> Result<RetryReservation, FundingError> {
+    current.validate()?;
+    assert_current_attempt(tx, current).await?;
+    let reservation = sqlx::query(
+        "SELECT lease_owner, claim_generation, parent FROM factory_work_item_funding_reservations \
+         WHERE pending_start_id = $1::uuid AND org_id = $2 AND factory_project_id = $3 \
+         AND work_item_id = $4 AND work_item_generation = $5 AND attempt_ordinal = $6 \
+         AND status = 'reserved' FOR UPDATE",
+    )
+    .bind(&current.pending_start_id)
+    .bind(&current.org_id)
+    .bind(&current.factory_project_id)
+    .bind(&current.work_item_id)
+    .bind(current.work_item_generation)
+    .bind(current.attempt_ordinal)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(row) = reservation else {
+        return Err(FundingError::MissingReservation);
+    };
+    let owner: String = row.try_get("lease_owner")?;
+    let claim: i64 = row.try_get("claim_generation")?;
+    let parent: Option<String> = row.try_get("parent")?;
+    if owner == current.lease_owner && claim == current.claim_generation {
+        return read_reservation(tx, current, true)
+            .await?
+            .ok_or(FundingError::MissingReservation);
+    }
+    if claim >= current.claim_generation || parent != current.parent {
+        return Err(FundingError::ReservationConflict);
+    }
+    let changed = sqlx::query(
+        "UPDATE factory_work_item_funding_reservations SET lease_owner = $7, \
+         claim_generation = $8, updated_at = clock_timestamp() \
+         WHERE pending_start_id = $1::uuid AND org_id = $2 AND factory_project_id = $3 \
+         AND work_item_id = $4 AND work_item_generation = $5 AND attempt_ordinal = $6 \
+         AND lease_owner = $9 AND claim_generation = $10 AND status = 'reserved'",
+    )
+    .bind(&current.pending_start_id)
+    .bind(&current.org_id)
+    .bind(&current.factory_project_id)
+    .bind(&current.work_item_id)
+    .bind(current.work_item_generation)
+    .bind(current.attempt_ordinal)
+    .bind(&current.lease_owner)
+    .bind(current.claim_generation)
+    .bind(owner.clone())
+    .bind(claim)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if changed != 1 {
+        return Err(FundingError::ReservationConflict);
+    }
+    read_reservation(tx, current, true)
+        .await?
+        .ok_or(FundingError::MissingReservation)
+}
+
+pub async fn adopt_retry_in(
+    tx: &mut Transaction<'_, Postgres>,
+    previous: &AttemptIdentity,
+    current: &AttemptIdentity,
+) -> Result<RetryReservation, FundingError> {
+    previous.validate()?;
+    current.validate()?;
+    if previous.pending_start_id != current.pending_start_id
+        || previous.org_id != current.org_id
+        || previous.factory_project_id != current.factory_project_id
+        || previous.work_item_id != current.work_item_id
+        || previous.work_item_generation != current.work_item_generation
+        || previous.attempt_ordinal != current.attempt_ordinal
+        || previous.parent != current.parent
+        || previous.lease_owner == current.lease_owner
+        || previous.claim_generation >= current.claim_generation
+    {
+        return Err(FundingError::ReservationConflict);
+    }
+    assert_current_attempt(tx, current).await?;
+    let reservation = read_reservation(tx, previous, true)
+        .await?
+        .ok_or(FundingError::MissingReservation)?;
+    if reservation.identity != *previous || reservation.status != ReservationStatus::Reserved {
+        return Err(FundingError::ReservationConflict);
+    }
+    let changed = sqlx::query(
+        "UPDATE factory_work_item_funding_reservations SET lease_owner = $4, \
+         claim_generation = $5, updated_at = clock_timestamp() \
+         WHERE pending_start_id = $1::uuid AND work_item_generation = $2 AND attempt_ordinal = $3 \
+         AND lease_owner = $6 AND claim_generation = $7 AND org_id = $8 \
+         AND factory_project_id = $9 AND work_item_id = $10 AND parent IS NOT DISTINCT FROM $11 \
+         AND status = 'reserved'",
+    )
+    .bind(&current.pending_start_id)
+    .bind(current.work_item_generation)
+    .bind(current.attempt_ordinal)
+    .bind(&current.lease_owner)
+    .bind(current.claim_generation)
+    .bind(&previous.lease_owner)
+    .bind(previous.claim_generation)
+    .bind(&current.org_id)
+    .bind(&current.factory_project_id)
+    .bind(&current.work_item_id)
+    .bind(&current.parent)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if changed != 1 {
+        return Err(FundingError::ReservationConflict);
+    }
+    read_reservation(tx, current, true)
+        .await?
+        .ok_or(FundingError::MissingReservation)
+}
+
+pub async fn reserve_call_in(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+    call_number: i64,
+    max_microusd: i64,
+    provider: &str,
+    model: &str,
+    scope: &str,
+) -> Result<CallTicket, FundingError> {
+    reserve_call_number_in(
+        tx,
+        identity,
+        Some(call_number),
+        max_microusd,
+        provider,
+        model,
+        scope,
+    )
+    .await
+}
+
+pub async fn reserve_next_call_in(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+    max_microusd: i64,
+    provider: &str,
+    model: &str,
+    scope: &str,
+) -> Result<CallTicket, FundingError> {
+    reserve_call_number_in(tx, identity, None, max_microusd, provider, model, scope).await
+}
+
+async fn reserve_call_number_in(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+    call_number: Option<i64>,
+    max_microusd: i64,
+    provider: &str,
+    model: &str,
+    scope: &str,
+) -> Result<CallTicket, FundingError> {
+    identity.validate()?;
+    if call_number.is_some_and(|number| number < 1 || number == i64::MAX)
+        || max_microusd <= 0
+        || !valid_text(provider, 128)
+        || !valid_text(model, 256)
+        || !valid_text(scope, 256)
+    {
+        return Err(FundingError::InvalidAmount);
+    }
+    assert_current_attempt(tx, identity).await?;
+    let reservation = read_reservation(tx, identity, true)
+        .await?
+        .ok_or(FundingError::MissingReservation)?;
+    if reservation.identity != *identity || reservation.status != ReservationStatus::Reserved {
+        return Err(FundingError::ReservationConflict);
+    }
+    let call_number = if let Some(call_number) = call_number {
+        if let Some(existing) = read_ticket_by_call(tx, identity, call_number, true).await? {
+            if existing.identity == *identity
+                && existing.reserved_microusd == max_microusd
+                && existing.provider == provider
+                && existing.model == model
+                && existing.scope == scope
+            {
+                return Err(FundingError::CallAlreadyReserved {
+                    ticket_id: existing.ticket_id,
+                });
+            }
+            return Err(FundingError::TicketConflict);
+        }
+        if reservation.remaining_microusd < max_microusd {
+            return Err(FundingError::AttemptAllowanceExceeded);
+        }
+        let changed = sqlx::query(
+            "UPDATE factory_work_item_funding_reservations \
+             SET remaining_microusd = remaining_microusd - $4, \
+                 next_call_number = GREATEST(next_call_number, $5), updated_at = clock_timestamp() \
+             WHERE pending_start_id = $1::uuid AND work_item_generation = $2 \
+               AND attempt_ordinal = $3 AND status = 'reserved' AND remaining_microusd >= $4",
+        )
+        .bind(&identity.pending_start_id)
+        .bind(identity.work_item_generation)
+        .bind(identity.attempt_ordinal)
+        .bind(max_microusd)
+        .bind(call_number.saturating_add(1))
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+        if changed != 1 {
+            return Err(FundingError::AttemptAllowanceExceeded);
+        }
+        call_number
+    } else {
+        sqlx::query_scalar(
+            "UPDATE factory_work_item_funding_reservations r \
+             SET remaining_microusd = r.remaining_microusd - $4, \
+                 next_call_number = GREATEST(r.next_call_number, \
+                     COALESCE((SELECT MAX(t.call_number) + 1 FROM factory_work_item_funding_tickets t \
+                               WHERE t.pending_start_id = r.pending_start_id \
+                                 AND t.work_item_generation = r.work_item_generation \
+                                 AND t.attempt_ordinal = r.attempt_ordinal), 1)) + 1, \
+                 updated_at = clock_timestamp() \
+             WHERE r.pending_start_id = $1::uuid AND r.work_item_generation = $2 \
+               AND r.attempt_ordinal = $3 AND r.status = 'reserved' \
+               AND r.remaining_microusd >= $4 \
+             RETURNING r.next_call_number - 1",
+        )
+        .bind(&identity.pending_start_id)
+        .bind(identity.work_item_generation)
+        .bind(identity.attempt_ordinal)
+        .bind(max_microusd)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(FundingError::AttemptAllowanceExceeded)?
+    };
+    let ticket_id = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO factory_work_item_funding_tickets \
+         (ticket_id, pending_start_id, org_id, factory_project_id, work_item_id, \
+          work_item_generation, attempt_ordinal, parent, lease_owner, claim_generation, \
+          call_number, provider, model, scope, reserved_microusd) \
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+    )
+    .bind(&ticket_id)
+    .bind(&identity.pending_start_id)
+    .bind(&identity.org_id)
+    .bind(&identity.factory_project_id)
+    .bind(&identity.work_item_id)
+    .bind(identity.work_item_generation)
+    .bind(identity.attempt_ordinal)
+    .bind(&identity.parent)
+    .bind(&identity.lease_owner)
+    .bind(identity.claim_generation)
+    .bind(call_number)
+    .bind(provider)
+    .bind(model)
+    .bind(scope)
+    .bind(max_microusd)
+    .execute(&mut **tx)
+    .await?;
+    read_ticket(tx, &ticket_id, true)
+        .await?
+        .ok_or(FundingError::TicketConflict)
+}
+
+pub async fn settle_call(
+    pool: &PgPool,
+    ticket_id: &str,
+    actual_microusd: i64,
+) -> Result<Settlement, FundingError> {
+    let mut tx = pool.begin().await?;
+    let settlement = settle_call_in(&mut tx, ticket_id, actual_microusd).await?;
+    tx.commit().await?;
+    Ok(settlement)
+}
+
+pub async fn settle_call_in(
+    tx: &mut Transaction<'_, Postgres>,
+    ticket_id: &str,
+    actual_microusd: i64,
+) -> Result<Settlement, FundingError> {
+    settle_call_in_inner(tx, ticket_id, actual_microusd, None).await
+}
+
+pub async fn settle_call_in_for_attempt(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+    ticket_id: &str,
+    actual_microusd: i64,
+) -> Result<Settlement, FundingError> {
+    identity.validate()?;
+    settle_call_in_inner(tx, ticket_id, actual_microusd, Some(identity)).await
+}
+
+async fn settle_call_in_inner(
+    tx: &mut Transaction<'_, Postgres>,
+    ticket_id: &str,
+    actual_microusd: i64,
+    expected_identity: Option<&AttemptIdentity>,
+) -> Result<Settlement, FundingError> {
+    if actual_microusd < 0 {
+        return Err(FundingError::InvalidAmount);
+    }
+    let observed = read_ticket(tx, ticket_id, false)
+        .await?
+        .ok_or(FundingError::TicketConflict)?;
+    let reservation = read_reservation(tx, &observed.identity, true)
+        .await?
+        .ok_or(FundingError::MissingReservation)?;
+    let ticket = read_ticket(tx, ticket_id, true)
+        .await?
+        .ok_or(FundingError::TicketConflict)?;
+    if expected_identity.is_some_and(|expected| expected != &ticket.identity) {
+        return Err(FundingError::TicketConflict);
+    }
+    if !same_attempt_lineage(&reservation.identity, &ticket.identity) {
+        return Err(FundingError::ReservationConflict);
+    }
+    if reservation.status != ReservationStatus::Reserved {
+        return Err(FundingError::ReservationConflict);
+    }
+    if let Some(stored) = ticket.actual_microusd {
+        if stored == actual_microusd {
+            if reservation.status == ReservationStatus::Reserved {
+                return Ok(Settlement {
+                    actual_microusd,
+                    refunded_microusd: ticket.reserved_microusd - actual_microusd,
+                });
+            }
+            return Err(FundingError::ReservationConflict);
+        }
+        return Err(FundingError::SettlementConflict);
+    }
+    if !matches!(ticket.status, CallStatus::Held | CallStatus::Unknown)
+        || actual_microusd > ticket.reserved_microusd
+    {
+        return Err(FundingError::SettlementConflict);
+    }
+    let refunded_microusd = ticket.reserved_microusd - actual_microusd;
+    let reservation_updated = sqlx::query(
+        "UPDATE factory_work_item_funding_reservations \
+         SET remaining_microusd = remaining_microusd + $4, updated_at = clock_timestamp() \
+         WHERE pending_start_id = $1::uuid AND work_item_generation = $2 \
+         AND attempt_ordinal = $3 AND status = 'reserved' \
+         AND granted_microusd - remaining_microusd >= $4",
+    )
+    .bind(&ticket.identity.pending_start_id)
+    .bind(ticket.identity.work_item_generation)
+    .bind(ticket.identity.attempt_ordinal)
+    .bind(refunded_microusd)
+    .bind(&reservation.identity.lease_owner)
+    .bind(reservation.identity.claim_generation)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if reservation_updated != 1 {
+        return Err(FundingError::ReservationConflict);
+    }
+    let changed = sqlx::query(
+        "UPDATE factory_work_item_funding SET reserved_microusd = reserved_microusd - $4, \
+         spent_microusd = spent_microusd + $5, updated_at = clock_timestamp() \
+         WHERE org_id = $1 AND factory_project_id = $2 AND work_item_id = $3 \
+         AND reserved_microusd >= $4 AND limit_microusd - spent_microusd >= $5",
+    )
+    .bind(&ticket.identity.org_id)
+    .bind(&ticket.identity.factory_project_id)
+    .bind(&ticket.identity.work_item_id)
+    .bind(actual_microusd)
+    .bind(actual_microusd)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if changed != 1 {
+        return Err(FundingError::MissingPolicy);
+    }
+    let updated = sqlx::query(
+        "UPDATE factory_work_item_funding_tickets SET status = 'settled', \
+         actual_microusd = $2, updated_at = clock_timestamp() \
+         WHERE ticket_id = $1::uuid AND actual_microusd IS NULL",
+    )
+    .bind(ticket_id)
+    .bind(actual_microusd)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if updated != 1 {
+        return Err(FundingError::SettlementConflict);
+    }
+    Ok(Settlement {
+        actual_microusd,
+        refunded_microusd: ticket.reserved_microusd - actual_microusd,
+    })
+}
+
+pub async fn mark_unknown(pool: &PgPool, ticket_id: &str) -> Result<CallTicket, FundingError> {
+    let mut tx = pool.begin().await?;
+    let ticket = mark_unknown_in(&mut tx, ticket_id).await?;
+    tx.commit().await?;
+    Ok(ticket)
+}
+
+pub async fn mark_unknown_in(
+    tx: &mut Transaction<'_, Postgres>,
+    ticket_id: &str,
+) -> Result<CallTicket, FundingError> {
+    let ticket = read_ticket(tx, ticket_id, true)
+        .await?
+        .ok_or(FundingError::TicketConflict)?;
+    if ticket.status == CallStatus::Settled {
+        return Ok(ticket);
+    }
+    sqlx::query(
+        "UPDATE factory_work_item_funding_tickets SET status = 'unknown', \
+         updated_at = clock_timestamp() WHERE ticket_id = $1::uuid AND status = 'held'",
+    )
+    .bind(ticket_id)
+    .execute(&mut **tx)
+    .await?;
+    read_ticket(tx, ticket_id, false)
+        .await?
+        .ok_or(FundingError::TicketConflict)
+}
+
+pub async fn release_retry(
+    pool: &PgPool,
+    identity: &AttemptIdentity,
+) -> Result<RetryReservation, FundingError> {
+    let mut tx = pool.begin().await?;
+    let reservation = release_retry_in(&mut tx, identity).await?;
+    tx.commit().await?;
+    Ok(reservation)
+}
+
+pub async fn release_retry_in(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+) -> Result<RetryReservation, FundingError> {
+    identity.validate()?;
+    assert_current_attempt(tx, identity).await?;
+    let mut reservation = read_reservation(tx, identity, true)
+        .await?
+        .ok_or(FundingError::MissingReservation)?;
+    if !same_attempt_lineage(&reservation.identity, identity) {
+        return Err(FundingError::ReservationConflict);
+    }
+    if reservation.status == ReservationStatus::Released {
+        return Ok(reservation);
+    }
+    let unresolved: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_work_item_funding_tickets \
+         WHERE pending_start_id = $1::uuid AND work_item_generation = $2 AND attempt_ordinal = $3 \
+         AND status IN ('held', 'unknown'))",
+    )
+    .bind(&identity.pending_start_id)
+    .bind(identity.work_item_generation)
+    .bind(identity.attempt_ordinal)
+    .fetch_one(&mut **tx)
+    .await?;
+    if unresolved {
+        return Err(FundingError::UnresolvedCalls);
+    }
+    if reservation.remaining_microusd > 0 {
+        let released = sqlx::query(
+            "UPDATE factory_work_item_funding SET reserved_microusd = reserved_microusd - $4, \
+             updated_at = clock_timestamp() WHERE org_id = $1 AND factory_project_id = $2 \
+             AND work_item_id = $3 AND reserved_microusd >= $4",
+        )
+        .bind(&identity.org_id)
+        .bind(&identity.factory_project_id)
+        .bind(&identity.work_item_id)
+        .bind(reservation.remaining_microusd)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+        if released != 1 {
+            return Err(FundingError::MissingPolicy);
+        }
+    }
+    sqlx::query(
+        "UPDATE factory_work_item_funding_reservations SET status = 'released', \
+         remaining_microusd = 0, updated_at = clock_timestamp() \
+         WHERE pending_start_id = $1::uuid AND work_item_generation = $2 AND attempt_ordinal = $3",
+    )
+    .bind(&identity.pending_start_id)
+    .bind(identity.work_item_generation)
+    .bind(identity.attempt_ordinal)
+    .execute(&mut **tx)
+    .await?;
+    reservation.status = ReservationStatus::Released;
+    reservation.remaining_microusd = 0;
+    Ok(reservation)
+}
+
+async fn assert_current_attempt(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+) -> Result<(), FundingError> {
+    let row = sqlx::query(
+        "SELECT p.org_id, p.factory_project_id, p.binding_id, p.work_item_generation, \
+         p.observed_parent, p.attempt_ordinal, b.org_id AS binding_org_id, \
+         b.factory_project_id AS binding_project_id, b.work_item_id \
+         FROM factory_pending_starts p \
+         JOIN factory_run_bindings b ON b.id::text = p.binding_id \
+         WHERE p.id = $1::uuid AND p.status = 'leased' AND p.lease_owner = $2 \
+         AND p.claim_generation = $3 AND p.lease_expires_at > clock_timestamp() \
+         AND b.status = 'active' FOR UPDATE OF p",
+    )
+    .bind(&identity.pending_start_id)
+    .bind(&identity.lease_owner)
+    .bind(identity.claim_generation)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(row) = row else {
+        return Err(FundingError::LeaseConflict);
+    };
+    let org_id: String = row.try_get("org_id")?;
+    let factory_project_id: String = row.try_get("factory_project_id")?;
+    let binding_org_id: String = row.try_get("binding_org_id")?;
+    let binding_project_id: String = row.try_get("binding_project_id")?;
+    let work_item_id: String = row.try_get("work_item_id")?;
+    let work_item_generation: i64 = row.try_get("work_item_generation")?;
+    let observed_parent: Option<String> = row.try_get("observed_parent")?;
+    let attempt_ordinal: Option<i64> = row.try_get("attempt_ordinal")?;
+    if org_id != identity.org_id
+        || factory_project_id != identity.factory_project_id
+        || binding_org_id != identity.org_id
+        || binding_project_id != identity.factory_project_id
+        || work_item_id != identity.work_item_id
+        || work_item_generation != identity.work_item_generation
+        || observed_parent.as_deref() != identity.parent.as_deref()
+        || attempt_ordinal != Some(identity.attempt_ordinal)
+    {
+        return Err(FundingError::LeaseConflict);
+    }
+    Ok(())
+}
+
+async fn read_reservation(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+    lock: bool,
+) -> Result<Option<RetryReservation>, FundingError> {
+    let sql = if lock {
+        "SELECT pending_start_id::text, org_id, factory_project_id, work_item_id, \
+         work_item_generation, attempt_ordinal, parent, lease_owner, claim_generation, \
+         granted_microusd, remaining_microusd, status FROM factory_work_item_funding_reservations \
+         WHERE pending_start_id = $1::uuid AND work_item_generation = $2 AND attempt_ordinal = $3 FOR UPDATE"
+    } else {
+        "SELECT pending_start_id::text, org_id, factory_project_id, work_item_id, \
+         work_item_generation, attempt_ordinal, parent, lease_owner, claim_generation, \
+         granted_microusd, remaining_microusd, status FROM factory_work_item_funding_reservations \
+         WHERE pending_start_id = $1::uuid AND work_item_generation = $2 AND attempt_ordinal = $3"
+    };
+    let row = sqlx::query(sql)
+        .bind(&identity.pending_start_id)
+        .bind(identity.work_item_generation)
+        .bind(identity.attempt_ordinal)
+        .fetch_optional(&mut **tx)
+        .await?;
+    row.map(reservation_from_row).transpose().map_err(Into::into)
+}
+
+async fn read_ticket_by_call(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+    call_number: i64,
+    lock: bool,
+) -> Result<Option<CallTicket>, FundingError> {
+    let sql = if lock {
+        "SELECT ticket_id::text, pending_start_id::text, org_id, factory_project_id, work_item_id, \
+         work_item_generation, attempt_ordinal, parent, lease_owner, claim_generation, call_number, \
+         provider, model, scope, reserved_microusd, actual_microusd, status \
+         FROM factory_work_item_funding_tickets WHERE pending_start_id = $1::uuid \
+         AND work_item_generation = $2 AND attempt_ordinal = $3 AND call_number = $4 FOR UPDATE"
+    } else {
+        "SELECT ticket_id::text, pending_start_id::text, org_id, factory_project_id, work_item_id, \
+         work_item_generation, attempt_ordinal, parent, lease_owner, claim_generation, call_number, \
+         provider, model, scope, reserved_microusd, actual_microusd, status \
+         FROM factory_work_item_funding_tickets WHERE pending_start_id = $1::uuid \
+         AND work_item_generation = $2 AND attempt_ordinal = $3 AND call_number = $4"
+    };
+    let row = sqlx::query(sql)
+        .bind(&identity.pending_start_id)
+        .bind(identity.work_item_generation)
+        .bind(identity.attempt_ordinal)
+        .bind(call_number)
+        .fetch_optional(&mut **tx)
+        .await?;
+    row.map(ticket_from_row).transpose().map_err(Into::into)
+}
+
+async fn read_ticket(
+    tx: &mut Transaction<'_, Postgres>,
+    ticket_id: &str,
+    lock: bool,
+) -> Result<Option<CallTicket>, FundingError> {
+    let sql = if lock {
+        "SELECT ticket_id::text, pending_start_id::text, org_id, factory_project_id, work_item_id, \
+         work_item_generation, attempt_ordinal, parent, lease_owner, claim_generation, call_number, \
+         provider, model, scope, reserved_microusd, actual_microusd, status \
+         FROM factory_work_item_funding_tickets WHERE ticket_id = $1::uuid FOR UPDATE"
+    } else {
+        "SELECT ticket_id::text, pending_start_id::text, org_id, factory_project_id, work_item_id, \
+         work_item_generation, attempt_ordinal, parent, lease_owner, claim_generation, call_number, \
+         provider, model, scope, reserved_microusd, actual_microusd, status \
+         FROM factory_work_item_funding_tickets WHERE ticket_id = $1::uuid"
+    };
+    let row = sqlx::query(sql)
+        .bind(ticket_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    row.map(ticket_from_row).transpose().map_err(Into::into)
+}
+
+fn reservation_from_row(row: sqlx::postgres::PgRow) -> Result<RetryReservation, sqlx::Error> {
+    let status: String = row.try_get("status")?;
+    Ok(RetryReservation {
+        identity: AttemptIdentity {
+            pending_start_id: row.try_get("pending_start_id")?,
+            org_id: row.try_get("org_id")?,
+            factory_project_id: row.try_get("factory_project_id")?,
+            work_item_id: row.try_get("work_item_id")?,
+            work_item_generation: row.try_get("work_item_generation")?,
+            attempt_ordinal: row.try_get("attempt_ordinal")?,
+            parent: row.try_get("parent")?,
+            lease_owner: row.try_get("lease_owner")?,
+            claim_generation: row.try_get("claim_generation")?,
+        },
+        granted_microusd: row.try_get("granted_microusd")?,
+        remaining_microusd: row.try_get("remaining_microusd")?,
+        status: parse_reservation_status(&status),
+    })
+}
+
+fn ticket_from_row(row: sqlx::postgres::PgRow) -> Result<CallTicket, sqlx::Error> {
+    let status: String = row.try_get("status")?;
+    Ok(CallTicket {
+        ticket_id: row.try_get("ticket_id")?,
+        identity: AttemptIdentity {
+            pending_start_id: row.try_get("pending_start_id")?,
+            org_id: row.try_get("org_id")?,
+            factory_project_id: row.try_get("factory_project_id")?,
+            work_item_id: row.try_get("work_item_id")?,
+            work_item_generation: row.try_get("work_item_generation")?,
+            attempt_ordinal: row.try_get("attempt_ordinal")?,
+            parent: row.try_get("parent")?,
+            lease_owner: row.try_get("lease_owner")?,
+            claim_generation: row.try_get("claim_generation")?,
+        },
+        call_number: row.try_get("call_number")?,
+        provider: row.try_get("provider")?,
+        model: row.try_get("model")?,
+        scope: row.try_get("scope")?,
+        reserved_microusd: row.try_get("reserved_microusd")?,
+        actual_microusd: row.try_get("actual_microusd")?,
+        status: parse_call_status(&status),
+    })
+}
+
+fn same_attempt_lineage(left: &AttemptIdentity, right: &AttemptIdentity) -> bool {
+    left.pending_start_id == right.pending_start_id
+        && left.org_id == right.org_id
+        && left.factory_project_id == right.factory_project_id
+        && left.work_item_id == right.work_item_id
+        && left.work_item_generation == right.work_item_generation
+        && left.attempt_ordinal == right.attempt_ordinal
+        && left.parent == right.parent
+}
+
+fn parse_reservation_status(status: &str) -> ReservationStatus {
+    match status {
+        "released" => ReservationStatus::Released,
+        _ => ReservationStatus::Reserved,
+    }
+}
+
+fn parse_call_status(status: &str) -> CallStatus {
+    match status {
+        "unknown" => CallStatus::Unknown,
+        "settled" => CallStatus::Settled,
+        _ => CallStatus::Held,
+    }
+}
+
+fn validate_scope(
+    org_id: &str,
+    factory_project_id: &str,
+    work_item_id: &str,
+) -> Result<(), FundingError> {
+    if !valid_text(org_id, 256)
+        || !valid_text(factory_project_id, 256)
+        || !valid_text(work_item_id, 256)
+    {
+        return Err(FundingError::InvalidIdentity);
+    }
+    Ok(())
+}

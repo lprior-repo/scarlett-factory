@@ -11,7 +11,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 async fn seed_run(pool: &PgPool, run_id: &str) -> Result<(), sqlx::Error> {
     sqlx::query(
-        r#"INSERT INTO mastra_workflow_runs
+        r#"INSERT INTO scarlett_workflow_runs
           (workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq",
            "startStateSeq", "stateShared", "stateSeq", "statePatchCount", "statePatchBytes",
            "stateBytes", "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
@@ -24,7 +24,7 @@ async fn seed_run(pool: &PgPool, run_id: &str) -> Result<(), sqlx::Error> {
     .execute(pool)
     .await?;
     sqlx::query(
-        r#"INSERT INTO mastra_workflow_run_entries
+        r#"INSERT INTO scarlett_workflow_run_entries
           (workflow_name, run_id, seq, kind, step_id, payload, first_seq)
           VALUES
             ($1, $2, 1, 'step', 'alpha', '{"value":1}'::jsonb, NULL),
@@ -45,12 +45,12 @@ async fn seed_run(pool: &PgPool, run_id: &str) -> Result<(), sqlx::Error> {
 }
 
 async fn delete_run(pool: &PgPool, run_id: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM mastra_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2")
+    sqlx::query("DELETE FROM scarlett_workflow_run_entries WHERE workflow_name = $1 AND run_id = $2")
         .bind("step-read-flow")
         .bind(run_id)
         .execute(pool)
         .await?;
-    sqlx::query("DELETE FROM mastra_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
+    sqlx::query("DELETE FROM scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2")
         .bind("step-read-flow")
         .bind(run_id)
         .execute(pool)
@@ -192,7 +192,7 @@ async fn verify_reads(pool: &PgPool, run_id: &str) -> Result<(), Box<dyn std::er
         None
     );
     sqlx::query(
-        r#"INSERT INTO public.mastra_workflow_run_entries (workflow_name, run_id, seq, kind, step_id, payload)
+        r#"INSERT INTO public.scarlett_workflow_run_entries (workflow_name, run_id, seq, kind, step_id, payload)
            VALUES ('step-read-flow', $1, 8, 'step-patch', 'sql-null', '[{"op":"set","path":[],"value":1}]')"#,
     ).bind(run_id).execute(pool).await?;
     assert!(matches!(

@@ -141,17 +141,18 @@ impl WriteAccess<'_> {
             .json()
             .await
             .ok()?;
-        let [pr] = rows.as_slice() else {
-            return None;
-        };
-        let number = pr["number"].as_u64().filter(|n| *n > 0)?;
-        let url = format!("https://github.com/{slug}/pull/{number}");
-        (pr["html_url"] == url
-            && pr["head"]["ref"] == branch
-            && pr["base"]["ref"] == base
-            && pr["head"]["sha"] == oid
-            && pr["head"]["repo"]["full_name"] == slug)
-            .then_some((url, number))
+        let mut matching = rows.into_iter().filter_map(|pr| {
+            let number = pr["number"].as_u64().filter(|n| *n > 0)?;
+            let url = format!("https://github.com/{slug}/pull/{number}");
+            (pr["html_url"] == url
+                && pr["head"]["ref"] == branch
+                && pr["base"]["ref"] == base
+                && pr["head"]["sha"] == oid
+                && pr["head"]["repo"]["full_name"] == slug)
+                .then_some((url, number))
+        });
+        let result = matching.next()?;
+        matching.next().is_none().then_some(result)
     }
 
     pub(in crate::units) async fn create_pull(

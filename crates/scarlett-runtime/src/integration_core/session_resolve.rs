@@ -222,6 +222,21 @@ fn refresh_org<S: ControllerSession>(
     } else if truthy(state.get("factoryOrgUnresolved")) {
         let org_id = org_id.map(str::to_owned);
         seed(session, org_id.as_deref(), warn);
+    } else if !truthy(state.get("factoryProjectId")) {
+        let looked_up = match sessions {
+            Some(lookup) => lookup.get_by_session_id(session_id),
+            None => Ok(None),
+        };
+        match looked_up {
+            Ok(Some(_row)) => {}
+            Ok(None) => seed(session, None, warn),
+            Err(error) => {
+                warn(&format!(
+                    "[{label} webhook] Unable to resolve the session organization. Error: {error}"
+                ));
+                seed(session, None, warn);
+            }
+        }
     }
     Ok(())
 }

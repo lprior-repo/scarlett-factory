@@ -135,7 +135,7 @@ fn parse_groups(request: &GroupRequest) -> (BTreeSet<String>, Vec<String>) {
 }
 
 pub fn metrics_service(env: &BTreeMap<String, String>) -> Service {
-    match env.get("MASTRA_WORKERS") {
+    match env.get("SCARLETT_WORKERS") {
         None => Service::All,
         Some(workers) if trim_js(workers) == "false" => Service::Api,
         Some(_) => Service::Worker,

@@ -21,10 +21,10 @@ async fn pin_count(
 ) -> Result<i64, sqlx::Error> {
     let pinned: i64 = sqlx::query_scalar(
         r#"SELECT count(*)
-           FROM mastra_agents a
+           FROM scarlett_agents a
            LEFT JOIN LATERAL (
                SELECT v."toolProviders" AS config
-               FROM mastra_agent_versions v
+               FROM scarlett_agent_versions v
                WHERE v."agentId" = a.id OR v.id = a."activeVersionId"
                ORDER BY (v.id = a."activeVersionId") DESC NULLS LAST, v."versionNumber" DESC
                LIMIT 1
@@ -78,7 +78,7 @@ pub async fn delete_tool_provider_connection_gated(
 ) -> Result<Disconnection, sqlx::Error> {
     let mut tx = pool.begin().await?;
     let matched = sqlx::query(
-        "SELECT toolkit FROM public.mastra_tool_provider_connections
+        "SELECT toolkit FROM public.scarlett_tool_provider_connections
          WHERE \"authorId\" = $1 AND \"providerId\" = $2 AND \"connectionId\" = $3
            AND ($4::text IS NULL OR toolkit = $4)
          FOR UPDATE",
@@ -101,7 +101,7 @@ pub async fn delete_tool_provider_connection_gated(
         }
     }
     let deleted = sqlx::query(
-        "DELETE FROM public.mastra_tool_provider_connections
+        "DELETE FROM public.scarlett_tool_provider_connections
          WHERE \"authorId\" = $1 AND \"providerId\" = $2 AND \"connectionId\" = $3
            AND ($4::text IS NULL OR toolkit = $4)",
     )

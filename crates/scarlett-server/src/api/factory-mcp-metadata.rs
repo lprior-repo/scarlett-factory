@@ -33,7 +33,7 @@ pub(crate) struct Configuration {
 
 pub(crate) fn discover() -> Option<Arc<Configuration>> {
     let issuer =
-        launch_environment::var("MASTRA_FACTORY_MCP_AUTHORIZATION_SERVER").unwrap_or_default();
+        launch_environment::var("SCARLETT_FACTORY_MCP_AUTHORIZATION_SERVER").unwrap_or_default();
     let issuer = issuer.trim_matches(factory_js_text::is_whitespace);
     let mcp_enabled = !issuer.is_empty();
     let (metadata, challenge) = if mcp_enabled {
@@ -50,7 +50,7 @@ pub(crate) fn discover() -> Option<Arc<Configuration>> {
 }
 
 fn public_origin() -> String {
-    launch_environment::var("MASTRACODE_PUBLIC_URL").map_or_else(
+    launch_environment::var("SCARLETT_PUBLIC_URL").map_or_else(
         || String::from("http://localhost:4111"),
         |value| value.trim_end_matches('/').to_owned(),
     )
@@ -61,7 +61,7 @@ fn metadata_body(issuer: &str, public_origin: &str) -> Option<Bytes> {
         resource: format!("{public_origin}{MCP_PATH}"),
         authorization_servers: [issuer],
         bearer_methods_supported: ["header"],
-        resource_name: "Mastra Factory",
+        resource_name: "Scarlett",
     };
     serde_json::to_vec(&metadata).ok().map(Bytes::from)
 }

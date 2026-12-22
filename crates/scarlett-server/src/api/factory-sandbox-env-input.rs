@@ -21,9 +21,22 @@ const KEY_BASE64: GeneralPurpose = GeneralPurpose::new(
         .with_decode_padding_mode(DecodePaddingMode::RequireNone)
         .with_decode_allow_trailing_bits(true),
 );
-const ENVELOPE_PREFIX: &str = "mastra:factory-secret:v1:";
+const ENVELOPE_PREFIX: &str = "scarlett:factory-secret:v1:";
+
+// Existing databases can still contain envelopes written before the rename.
+// Recognize both on read; new ciphertext always uses the Scarlett prefix.
+fn envelope_payload(stored: &str) -> Option<&str> {
+    stored
+        .strip_prefix(ENVELOPE_PREFIX)
+        .or_else(|| stored.strip_prefix("mastra:factory-secret:v1:"))
+}
 const MAX_VALUE: usize = 32_768;
-const RESERVED: [&str; 2] = ["GH_TOKEN", "MASTRA_REPOSITORY_ACCESS_TOKEN"];
+const RESERVED: [&str; 3] = [
+    "GH_TOKEN",
+    "SCARLETT_REPOSITORY_ACCESS_TOKEN",
+    "SCARLETT_REPOSITORY_ACCESS_TOKEN",
+];
+const EXACT_RESERVED: [&str; 2] = ["SCARLETT_BUILD_ENV_REVISION", "SCARLETT_BUILD_ENV_REVISION"];
 const OBJECT_PROTOTYPE: [&str; 12] = [
     "constructor",
     "__defineGetter__",
@@ -73,7 +86,7 @@ pub(super) fn name_error(name: &str) -> Option<&'static str> {
     {
         return Some("Use letters, digits and underscores, not starting with a digit.");
     }
-    if name == "MASTRA_BUILD_ENV_REVISION"
+    if EXACT_RESERVED.contains(&name)
         || RESERVED.iter().any(|reserved| {
             name == *reserved
                 || name
@@ -209,12 +222,12 @@ impl SecretKey {
     }
 
     fn decrypt_at_depth(&self, stored: &str, depth: u8) -> Result<Value, DecryptError> {
-        let value = match stored.strip_prefix(ENVELOPE_PREFIX) {
+        let value = match envelope_payload(stored) {
             Some(encoded) => self.decrypt_envelope(encoded)?,
             None => serde_json::from_str(stored).unwrap_or_else(|_| Value::from(stored)),
         };
         if depth < 4
-            && let Some(nested) = value.as_str().filter(|s| s.starts_with(ENVELOPE_PREFIX))
+            && let Some(nested) = value.as_str().filter(|s| envelope_payload(s).is_some())
             && let Ok(decoded) = self.decrypt_at_depth(nested, depth + 1)
         {
             return Ok(decoded);
@@ -260,9 +273,36 @@ mod tests {
     #[test]
     fn name_rules_do_not_reserve_similar_valid_keys() {
         assert_eq!(
-            name_error("MASTRA_REPOSITORY_ACCESS_TOKEN"),
+            name_error("GH_TOKEN"),
             Some("This name is reserved by Factory.")
         );
+        assert_eq!(
+            name_error("SCARLETT_REPOSITORY_ACCESS_TOKEN"),
+            Some("This name is reserved by Factory.")
+        );
+        assert_eq!(
+            name_error("SCARLETT_REPOSITORY_ACCESS_TOKEN_42"),
+            Some("This name is reserved by Factory.")
+        );
+        assert_eq!(
+            name_error("SCARLETT_REPOSITORY_ACCESS_TOKEN"),
+            Some("This name is reserved by Factory.")
+        );
+        assert_eq!(
+            name_error("SCARLETT_REPOSITORY_ACCESS_TOKEN_42"),
+            Some("This name is reserved by Factory.")
+        );
+        assert_eq!(
+            name_error("SCARLETT_BUILD_ENV_REVISION"),
+            Some("This name is reserved by Factory.")
+        );
+        assert_eq!(
+            name_error("SCARLETT_BUILD_ENV_REVISION"),
+            Some("This name is reserved by Factory.")
+        );
+        assert_eq!(name_error("SCARLETT_BUILD_ENV_REVISION_42"), None);
+        assert_eq!(name_error("SCARLETT_BUILD_ENV_REVISION_42"), None);
+        assert_eq!(name_error("SCARLETT_REPOSITORY_ACCESS_TOKEN_"), None);
         assert_eq!(
             name_error("GH_TOKEN_42"),
             Some("This name is reserved by Factory.")
@@ -318,7 +358,7 @@ mod tests {
         let value = json!({"token": "synthetic-github-token"});
         let healthy = primary.encrypt(&value).expect("encrypt healthy fixture");
         let mismatch = other.encrypt(&value).expect("encrypt wrong-key fixture");
-        let corrupt = "mastra:factory-secret:v1:not-a-valid-envelope";
+        let corrupt = "scarlett:factory-secret:v1:not-a-valid-envelope";
         assert_eq!(
             primary.decrypt(&healthy).expect("decrypt healthy fixture"),
             value

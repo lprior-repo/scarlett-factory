@@ -1,7 +1,7 @@
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 
-/// Mirrors @mastra/core extractTrajectoryFromTrace(spans). Timestamps are
+/// Mirrors @scarlett/core extractTrajectoryFromTrace(spans). Timestamps are
 /// RFC3339 strings as emitted by the native PG read projection.
 pub fn extract_trajectory(spans: &[Value]) -> Value {
     if spans.is_empty() {

@@ -207,16 +207,16 @@ macro_rules! append_sql {
         ), entries AS (
             SELECT elem, ord FROM jsonb_array_elements($10::jsonb) WITH ORDINALITY AS e(elem, ord)
         ), inserted AS (
-            INSERT INTO public.mastra_workflow_run_entries
+            INSERT INTO public.scarlett_workflow_run_entries
                 (workflow_name, run_id, seq, kind, step_id, payload, first_seq)
             SELECT $1, $2, h."lastSeq" - $3::int + e.ord, e.elem ->> 'kind', e.elem ->> 'step_id', e.elem -> 'payload',
                 CASE WHEN e.elem ->> 'kind' = 'step' THEN (
-                    SELECT MIN(COALESCE(o.first_seq, o.seq)) FROM public.mastra_workflow_run_entries o
+                    SELECT MIN(COALESCE(o.first_seq, o.seq)) FROM public.scarlett_workflow_run_entries o
                     WHERE o.workflow_name = $1 AND o.run_id = $2 AND o.kind = 'step' AND o.step_id = e.elem ->> 'step_id'
                 ) END
             FROM h CROSS JOIN entries e
         ), compacted AS (
-            DELETE FROM public.mastra_workflow_run_entries o USING h
+            DELETE FROM public.scarlett_workflow_run_entries o USING h
             WHERE o.workflow_name = $1 AND o.run_id = $2 AND o.kind IN ('step', 'step-patch')
               AND o.step_id IN (SELECT elem ->> 'step_id' FROM entries WHERE elem ->> 'kind' = 'step')
         ) SELECT * FROM h"#)
@@ -225,7 +225,7 @@ macro_rules! append_sql {
 
 const WITH_HEADER: &str = append_sql!(
     r#"
-    INSERT INTO public.mastra_workflow_runs AS r (
+    INSERT INTO public.scarlett_workflow_runs AS r (
         workflow_name, run_id, "resourceId", "threadId", status, header, "lastSeq", "startStateSeq", "stateShared",
         "stateSeq", "statePatchCount", "statePatchBytes", "stateBytes", "runToken", "createdAt", "updatedAt", "createdAtZ", "updatedAtZ"
     ) VALUES (
@@ -234,7 +234,8 @@ const WITH_HEADER: &str = append_sql!(
         CASE WHEN $6::boolean THEN $7::int END, gen_random_uuid()::text,
         statement_timestamp(), statement_timestamp(), statement_timestamp(), statement_timestamp()
     ) ON CONFLICT (workflow_name, run_id) DO UPDATE SET
-        "resourceId" = COALESCE(EXCLUDED."resourceId", r."resourceId"), "threadId" = EXCLUDED."threadId",
+        "resourceId" = COALESCE(EXCLUDED."resourceId", r."resourceId"),
+        "threadId" = COALESCE(EXCLUDED."threadId", r."threadId"),
         status = EXCLUDED.status, header = EXCLUDED.header, "lastSeq" = r."lastSeq" + EXCLUDED."lastSeq",
         "startStateSeq" = COALESCE($5::int, r."startStateSeq")"#,
     r#"r."lastSeq" + EXCLUDED."lastSeq""#
@@ -242,7 +243,7 @@ const WITH_HEADER: &str = append_sql!(
 
 const WITHOUT_HEADER: &str = append_sql!(
     r#"
-    UPDATE public.mastra_workflow_runs AS r SET
+    UPDATE public.scarlett_workflow_runs AS r SET
         "lastSeq" = r."lastSeq" + $3::int,
         header = CASE WHEN $4::jsonb IS NULL THEN r.header ELSE jsonb_set(r.header, '{requestContext}',
             CASE WHEN jsonb_typeof(r.header -> 'requestContext') = 'object' THEN r.header -> 'requestContext'

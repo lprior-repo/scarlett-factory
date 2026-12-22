@@ -1,4 +1,348 @@
 use super::*;
+#[tokio::test]
+async fn invalid_controller_thread_switch_does_not_open_a_live_stream() -> TestResult {
+    use crate::units::factory_scarlett_api_agent_controller::{
+        lifecycle,
+        test_support::{has_live_stream, registry, storage_at, subscribe_controller_stream},
+        thread_switch,
+    };
+    use axum::routing::post;
+    use std::sync::Arc;
+
+    let fx = fixture().await?;
+    let session = "mounted-thread-switch-refusal-session";
+    let current = session;
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+           VALUES ($1, 'local', 'Switch refusal current', jsonb_build_object('factorySessionId', $2::text), now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', now(), now())"#,
+    )
+    .bind(current)
+    .bind(session)
+    .execute(&fx.pool)
+    .await?;
+
+    let mut storage = storage_at(&fx.url);
+    storage.pool = fx.pool.clone();
+    let registry = Arc::new(registry());
+    let mut startup_headers = HeaderMap::new();
+    startup_headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/json"),
+    );
+    let started = lifecycle::handle(
+        &registry,
+        &storage,
+        "code",
+        Some(&json!({"sessionId":session,"resourceId":"local","threadId":current})),
+        false,
+        &startup_headers,
+    )
+    .await;
+    assert_eq!(started.status(), StatusCode::OK);
+    assert!(!has_live_stream(&registry, session).await);
+
+    const PATH: &str = "/api/agent-controller/code/sessions/mounted-thread-switch-refusal-session/thread";
+    let route_registry = Arc::clone(&registry);
+    let route_storage = storage.clone();
+    let route_session = session.to_owned();
+    let router = Router::new().route(
+        PATH,
+        post(move |headers: HeaderMap, axum::Json(body): axum::Json<Value>| {
+            let registry = Arc::clone(&route_registry);
+            let storage = route_storage.clone();
+            let session = route_session.clone();
+            async move {
+                thread_switch::handle(
+                    &registry,
+                    &storage,
+                    "code",
+                    &session,
+                    Some(&body),
+                    &headers,
+                )
+                .await
+            }
+        }),
+    );
+
+    let (status, refusal) = send(
+        &router,
+        Method::POST,
+        PATH,
+        Some(json!({"threadId":"mounted-thread-switch-missing-target"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refusal}");
+    assert_eq!(registry.thread_for(session).await.as_deref(), Some(current));
+    assert!(
+        !has_live_stream(&registry, session).await,
+        "refused target must not materialize a live session stream"
+    );
+    let binding: Option<String> = sqlx::query_scalar(
+        "SELECT metadata->>'factorySessionId' FROM scarlett_threads WHERE id = $1",
+    )
+    .bind(current)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(binding.as_deref(), Some(session));
+
+    let target = "mounted-thread-switch-valid-target";
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+           VALUES ($1, 'local', 'Switch target', '{}', now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', now(), now())"#,
+    )
+    .bind(target)
+    .execute(&fx.pool)
+    .await?;
+    let mut subscription = subscribe_controller_stream(&registry, &storage, session).await?;
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    while matches!(
+        subscription.poll_frame(std::time::Instant::now(), &mut context),
+        std::task::Poll::Ready(Some(_))
+    ) {}
+
+    let (status, switched) = send(
+        &router,
+        Method::POST,
+        PATH,
+        Some(json!({"threadId":target})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{switched}");
+    assert_eq!(registry.thread_for(session).await.as_deref(), Some(target));
+    let mut messages = Vec::new();
+    while let std::task::Poll::Ready(Some(frame)) =
+        subscription.poll_frame(std::time::Instant::now(), &mut context)
+    {
+        if let Some(data) = frame.as_str().strip_prefix("data: ")
+            && let Ok(message) = serde_json::from_str::<Value>(data)
+        {
+            messages.push(message);
+        }
+    }
+    assert!(messages.contains(&json!({
+        "type":"thread_changed",
+        "threadId":target,
+        "previousThreadId":current
+    })));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn clone_binding_prepare_failure_rolls_back_before_retry() -> TestResult {
+    use crate::units::factory_scarlett_api_agent_controller::{
+        lifecycle,
+        test_support::{registry, storage_at},
+        thread_clone::handle,
+    };
+    use axum::routing::post;
+    use std::sync::Arc;
+
+    let fx = fixture().await?;
+    let source = "mounted-clone-copy-rollback-source";
+    let session = source;
+    let source_message = "mounted-clone-copy-rollback-message";
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+           VALUES ($1, 'local', 'Copy rollback source', jsonb_build_object('factorySessionId', $2::text), now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', now(), now())"#,
+    )
+    .bind(source)
+    .bind(session)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+           VALUES ($1, $2, '{"format":2,"parts":[{"type":"text","text":"Keep source"}]}', 'user', 'text', now() AT TIME ZONE 'UTC', now(), 'local')"#,
+    )
+    .bind(source_message)
+    .bind(source)
+    .execute(&fx.pool)
+    .await?;
+
+    let mut storage = storage_at(&fx.url);
+    storage.pool = fx.pool.clone();
+    let registry = Arc::new(registry());
+    let mut startup_headers = HeaderMap::new();
+    startup_headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/json"),
+    );
+    let started = lifecycle::handle(
+        &registry,
+        &storage,
+        "code",
+        Some(&json!({"sessionId": session, "resourceId": "local", "threadId": source})),
+        false,
+        &startup_headers,
+    )
+    .await;
+    assert_eq!(started.status(), StatusCode::OK);
+
+    let other_resource = "mounted-clone-foreign-resource";
+    let foreign_source = "mounted-clone-foreign-source";
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+           VALUES ($1, $2, 'Foreign source', '{}', now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', now(), now())"#,
+    )
+    .bind(foreign_source)
+    .bind(other_resource)
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "CREATE FUNCTION reject_clone_binding_prepare() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.metadata->'clone'->>'sourceThreadId' = 'mounted-clone-copy-rollback-source' THEN NEW.metadata := NEW.metadata || '{\"forkedSubagent\":true}'::jsonb; END IF; RETURN NEW; END; $$",
+    )
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "CREATE TRIGGER reject_clone_binding_prepare BEFORE INSERT ON scarlett_threads FOR EACH ROW EXECUTE FUNCTION reject_clone_binding_prepare()",
+    )
+    .execute(&fx.pool)
+    .await?;
+
+    let route_registry = Arc::clone(&registry);
+    let route_storage = storage.clone();
+    let route_session = session.to_owned();
+    let path = "/api/agent-controller/code/sessions/mounted-clone-copy-rollback-source/threads/clone";
+    let router = Router::new().route(
+        path,
+        post(move |headers: HeaderMap, body: Bytes| {
+            let registry = Arc::clone(&route_registry);
+            let storage = route_storage.clone();
+            let session = route_session.clone();
+            async move {
+                handle(
+                    &storage,
+                    &registry,
+                    "code",
+                    &session,
+                    Some(&body),
+                    &headers,
+                )
+                .await
+            }
+        }),
+    );
+
+    for invalid_source in ["mounted-clone-missing-source", foreign_source] {
+        let (status, error) = send(
+            &router,
+            Method::POST,
+            path,
+            Some(json!({"sourceThreadId": invalid_source})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+        assert!(error["error"].as_str().is_some());
+        assert_eq!(registry.thread_for(session).await.as_deref(), Some(source));
+        let source_binding: Option<String> = sqlx::query_scalar(
+            "SELECT metadata->>'factorySessionId' FROM scarlett_threads WHERE id = $1",
+        )
+        .bind(source)
+        .fetch_one(&fx.pool)
+        .await?;
+        assert_eq!(source_binding.as_deref(), Some(session));
+        let clone_count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM scarlett_threads WHERE metadata->'clone'->>'sourceThreadId' = $1",
+        )
+        .bind(source)
+        .fetch_one(&fx.pool)
+        .await?;
+        assert_eq!(clone_count, 0, "invalid source must not create a clone");
+    }
+
+    let (status, failed_clone) = send(
+        &router,
+        Method::POST,
+        path,
+        Some(json!({"sourceThreadId": source, "title": "Failed title"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{failed_clone}");
+    assert_eq!(registry.thread_for(session).await.as_deref(), Some(source));
+    let source_binding: Option<String> = sqlx::query_scalar(
+        "SELECT metadata->>'factorySessionId' FROM scarlett_threads WHERE id = $1",
+    )
+    .bind(source)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(source_binding.as_deref(), Some(session));
+    let clone_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM scarlett_threads WHERE metadata->>'factorySessionId' = $1 AND metadata->'clone'->>'sourceThreadId' = $2",
+    )
+    .bind(session)
+    .bind(source)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(
+        clone_count, 0,
+        "failed clone write must roll back the inserted clone"
+    );
+    let messages_after_refusal: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_messages")
+        .fetch_one(&fx.pool)
+        .await?;
+    assert_eq!(
+        messages_after_refusal, 1,
+        "failed transaction must not leave copied messages"
+    );
+
+    sqlx::query("DROP TRIGGER reject_clone_binding_prepare ON scarlett_threads")
+        .execute(&fx.pool)
+        .await?;
+    sqlx::query("DROP FUNCTION reject_clone_binding_prepare()")
+        .execute(&fx.pool)
+        .await?;
+
+    let (status, retried) = send(
+        &router,
+        Method::POST,
+        path,
+        Some(json!({"sourceThreadId": source, "title": "Different retry title"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{retried}");
+    let clone_id = retried["id"].as_str().ok_or("retry response omitted clone id")?;
+    assert_eq!(registry.thread_for(session).await.as_deref(), Some(clone_id));
+    let source_binding: Option<String> = sqlx::query_scalar(
+        "SELECT metadata->>'factorySessionId' FROM scarlett_threads WHERE id = $1",
+    )
+    .bind(source)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(source_binding, None, "previous thread marker must be cleared");
+    let clone_binding: Option<String> = sqlx::query_scalar(
+        "SELECT metadata->>'factorySessionId' FROM scarlett_threads WHERE id = $1",
+    )
+    .bind(clone_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(clone_binding.as_deref(), Some(session));
+    let clone_title: String = sqlx::query_scalar("SELECT title FROM scarlett_threads WHERE id = $1")
+        .bind(clone_id)
+        .fetch_one(&fx.pool)
+        .await?;
+    assert_eq!(clone_title, "Different retry title");
+    assert_eq!(retried["title"], "Different retry title");
+    let matching: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM scarlett_threads WHERE metadata->>'factorySessionId' = $1 AND metadata->'clone'->>'sourceThreadId' = $2",
+    )
+    .bind(session)
+    .bind(source)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(matching, 1, "retry must leave one committed clone");
+    let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM scarlett_messages")
+        .fetch_one(&fx.pool)
+        .await?;
+    assert_eq!(messages, 2, "retry must not copy history twice");
+    let preserved: String =
+        sqlx::query_scalar("SELECT id FROM scarlett_messages WHERE thread_id = $1")
+            .bind(source)
+            .fetch_one(&fx.pool)
+            .await?;
+    assert_eq!(preserved, source_message);
+    Ok(())
+}
 
 #[tokio::test]
 async fn workspace_draft_resumes_before_its_first_message() -> TestResult {
@@ -134,6 +478,19 @@ async fn controller_thread_clone_owner_delete_and_relist_lifecycle() -> TestResu
     assert_eq!(status, StatusCode::OK, "{created}");
     assert_eq!(created["threadId"], source_id);
 
+    let source_message_id = "mounted-controllerthreads-source-message";
+    let source_message_content =
+        json!({"format":2,"parts":[{"type":"text","text":"Question in the source thread"}]});
+    sqlx::query(
+        r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+           VALUES ($1, $2, $3, 'user', 'text', now() AT TIME ZONE 'UTC', now(), 'local')"#,
+    )
+    .bind(source_message_id)
+    .bind(source_id)
+    .bind(source_message_content.to_string())
+    .execute(&fx.pool)
+    .await?;
+
     let (status, cloned) = send(
         &router,
         Method::POST,
@@ -149,6 +506,25 @@ async fn controller_thread_clone_owner_delete_and_relist_lifecycle() -> TestResu
     assert_eq!(cloned["resourceId"], "local");
     let clone_id = cloned["id"].as_str().ok_or("clone response omitted id")?;
     assert_ne!(clone_id, source_id);
+
+    let (status, clone_history) = send(
+        &router,
+        Method::GET,
+        &format!("/api/agent-controller/code/sessions/{session_id}/threads/{clone_id}/messages"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{clone_history}");
+    assert_eq!(clone_history["total"], 1);
+    assert_eq!(clone_history["messages"].as_array().map(Vec::len), Some(1));
+    assert_ne!(clone_history["messages"][0]["id"], source_message_id);
+    assert_eq!(clone_history["messages"][0]["threadId"], clone_id);
+    assert_eq!(clone_history["messages"][0]["resourceId"], "local");
+    assert_eq!(clone_history["messages"][0]["role"], "user");
+    assert_eq!(
+        clone_history["messages"][0]["content"],
+        source_message_content
+    );
 
     let (status, listed) = send(
         &router,
@@ -186,17 +562,17 @@ async fn controller_thread_clone_owner_delete_and_relist_lifecycle() -> TestResu
     assert_eq!(status, StatusCode::OK, "{owner}");
     assert_eq!(owner, json!({"ok": true, "ownerId": "local"}));
     let stored_metadata: Value =
-        sqlx::query_scalar(r#"SELECT metadata FROM mastra_threads WHERE id = $1"#)
+        sqlx::query_scalar(r#"SELECT metadata FROM scarlett_threads WHERE id = $1"#)
             .bind(source_id)
             .fetch_one(&fx.pool)
             .await?;
     assert_eq!(stored_metadata["ownerId"], "local");
     let cloned_metadata: Value =
-        sqlx::query_scalar(r#"SELECT metadata FROM mastra_threads WHERE id = $1"#)
+        sqlx::query_scalar(r#"SELECT metadata FROM scarlett_threads WHERE id = $1"#)
             .bind(clone_id)
             .fetch_one(&fx.pool)
             .await?;
-    assert_eq!(cloned_metadata["ownerId"], "mastra-code");
+    assert_eq!(cloned_metadata["ownerId"], "scarlett-code");
     assert_eq!(cloned_metadata["factorySessionId"], session_id);
     assert_eq!(cloned_metadata["clone"]["sourceThreadId"], source_id);
 
@@ -213,7 +589,7 @@ async fn controller_thread_clone_owner_delete_and_relist_lifecycle() -> TestResu
         .as_str()
         .ok_or("default clone omitted id")?;
     let default_clone_metadata: Value =
-        sqlx::query_scalar(r#"SELECT metadata FROM mastra_threads WHERE id = $1"#)
+        sqlx::query_scalar(r#"SELECT metadata FROM scarlett_threads WHERE id = $1"#)
             .bind(default_clone_id)
             .fetch_one(&fx.pool)
             .await?;
@@ -228,6 +604,113 @@ async fn controller_thread_clone_owner_delete_and_relist_lifecycle() -> TestResu
     .await?;
     assert_eq!(status, StatusCode::OK, "{deleted_source}");
     assert_eq!(deleted_source, json!({"ok": true}));
+    let (status, repeated_delete) = send(
+        &router,
+        Method::DELETE,
+        &format!("/api/agent-controller/code/sessions/{session_id}/threads/{source_id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{repeated_delete}");
+    assert_eq!(repeated_delete, json!({"error":"Thread not found"}));
+
+    let missing_thread_path = format!(
+        "/api/agent-controller/code/sessions/{session_id}/threads/mounted-controllerthreads-missing"
+    );
+    let (status, missing_delete) = send(
+        &router,
+        Method::DELETE,
+        &missing_thread_path,
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing_delete}");
+    assert_eq!(missing_delete, json!({"error":"Thread not found"}));
+
+    let foreign_thread_id = "mounted-controllerthreads-foreign";
+    sqlx::query(
+        r#"INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
+           VALUES ($1,'other-resource','Foreign thread','{}'::jsonb,now(),now())"#,
+    )
+    .bind(foreign_thread_id)
+    .execute(&fx.pool)
+    .await?;
+    let foreign_message_id = "mounted-controllerthreads-foreign-message";
+    sqlx::query(
+        r#"INSERT INTO scarlett_messages (id, thread_id, content, role, type, "createdAt", "createdAtZ", "resourceId")
+           VALUES ($1, $2, '{"parts":[{"type":"text","text":"Foreign child"}]}', 'user', 'text', now() AT TIME ZONE 'UTC', now(), 'other-resource')"#,
+    )
+    .bind(foreign_message_id)
+    .bind(foreign_thread_id)
+    .execute(&fx.pool)
+    .await?;
+    let (status, foreign_delete) = send(
+        &router,
+        Method::DELETE,
+        &format!(
+            "/api/agent-controller/code/sessions/{session_id}/threads/{foreign_thread_id}"
+        ),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{foreign_delete}");
+    assert_eq!(foreign_delete, json!({"error":"Thread not found"}));
+    let foreign_thread: Option<(String, String)> = sqlx::query_as(
+        r#"SELECT "resourceId", title FROM scarlett_threads WHERE id = $1"#,
+    )
+    .bind(foreign_thread_id)
+    .fetch_optional(&fx.pool)
+    .await?;
+    assert_eq!(
+        foreign_thread,
+        Some(("other-resource".to_owned(), "Foreign thread".to_owned()))
+    );
+    let foreign_message: Option<(String, String)> = sqlx::query_as(
+        r#"SELECT thread_id, "resourceId" FROM scarlett_messages WHERE id = $1"#,
+    )
+    .bind(foreign_message_id)
+    .fetch_optional(&fx.pool)
+    .await?;
+    assert_eq!(
+        foreign_message,
+        Some((foreign_thread_id.to_owned(), "other-resource".to_owned()))
+    );
+
+    let (status, missing_session) = send(
+        &router,
+        Method::DELETE,
+        "/api/agent-controller/code/sessions/mounted-controllerthreads-missing-session/threads/mounted-controllerthreads-missing",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing_session}");
+    assert_eq!(
+        missing_session["error"],
+        "No session \"mounted-controllerthreads-missing-session\" has been started. Create it with POST /agent-controller/:controllerId/sessions first."
+    );
+
+    let (status, clone_history_after_source_delete) = send(
+        &router,
+        Method::GET,
+        &format!("/api/agent-controller/code/sessions/{session_id}/threads/{clone_id}/messages"),
+        None,
+    )
+    .await?;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{clone_history_after_source_delete}"
+    );
+    assert_eq!(clone_history_after_source_delete["total"], 1);
+    assert_eq!(
+        clone_history_after_source_delete["messages"][0]["role"],
+        "user"
+    );
+    assert_eq!(
+        clone_history_after_source_delete["messages"][0]["content"],
+        source_message_content
+    );
+
     let (status, remaining) = send(
         &router,
         Method::GET,

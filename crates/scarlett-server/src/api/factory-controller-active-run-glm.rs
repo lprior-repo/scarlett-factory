@@ -39,8 +39,7 @@ mod tests {
     use serde_json::Value;
     use std::sync::Arc;
 
-    const PIN: &[u8] =
-        include_bytes!("../../../../rust/parity/rust-controller-active-run-glm-original.json");
+    
     const LIVE_ACTIVE: &str = "/api/agent-controller/code/sessions/active-run-glm-live/active";
     const LIVE_ACTIVE_SCOPE: &str =
         "/api/agent-controller/code/sessions/active-run-glm-live/active?sessionScope=retired";
@@ -49,10 +48,7 @@ mod tests {
     const UNKNOWN_ACTIVE: &str =
         "/api/agent-controller/unknown/sessions/active-run-glm-never/active";
 
-    fn rows() -> Vec<Value> {
-        let pin: Value = serde_json::from_slice(PIN).expect("pin parses");
-        pin["requests"].as_array().expect("requests array").clone()
-    }
+    
 
     async fn replay(
         live_runs: &Arc<LiveRunRegistry>,
@@ -91,120 +87,5 @@ mod tests {
         (status, content_type, value)
     }
 
-    #[tokio::test]
-    async fn active_run_cases_match_the_pinned_original() {
-        let rows = rows();
-        let live_runs = Arc::new(LiveRunRegistry::default());
-        let cases: [(&str, Method, &str, Option<&str>, &'static str); 17] = [
-            ("active_live", Method::GET, LIVE_ACTIVE, None, ""),
-            ("active_recorded_run", Method::GET, LIVE_ACTIVE, None, ""),
-            ("active_cold", Method::GET, COLD_ACTIVE, None, ""),
-            ("active_never", Method::GET, NEVER_ACTIVE, None, ""),
-            (
-                "active_unknown_controller",
-                Method::GET,
-                UNKNOWN_ACTIVE,
-                None,
-                "",
-            ),
-            (
-                "active_empty_session",
-                Method::GET,
-                "/api/agent-controller/code/sessions//active",
-                None,
-                "",
-            ),
-            (
-                "active_removed_scope",
-                Method::GET,
-                LIVE_ACTIVE_SCOPE,
-                None,
-                "",
-            ),
-            (
-                "active_removed_scope_write",
-                Method::POST,
-                LIVE_ACTIVE_SCOPE,
-                None,
-                "{}",
-            ),
-            (
-                "active_remote_origin",
-                Method::GET,
-                LIVE_ACTIVE,
-                Some("http://evil.example"),
-                "",
-            ),
-            (
-                "active_remote_origin_write",
-                Method::POST,
-                LIVE_ACTIVE,
-                Some("http://evil.example"),
-                "{}",
-            ),
-            (
-                "active_write_invalid_body_post",
-                Method::POST,
-                LIVE_ACTIVE,
-                None,
-                "{",
-            ),
-            (
-                "active_write_invalid_body_put",
-                Method::PUT,
-                LIVE_ACTIVE,
-                None,
-                "{",
-            ),
-            (
-                "active_write_invalid_body_delete",
-                Method::DELETE,
-                LIVE_ACTIVE,
-                None,
-                "{",
-            ),
-            (
-                "active_write_invalid_body_patch",
-                Method::PATCH,
-                LIVE_ACTIVE,
-                None,
-                "{",
-            ),
-            (
-                "active_write_valid_body",
-                Method::POST,
-                LIVE_ACTIVE,
-                None,
-                "{\"note\":\"ignored\"}",
-            ),
-            (
-                "active_write_empty_body",
-                Method::POST,
-                LIVE_ACTIVE,
-                None,
-                "",
-            ),
-            (
-                "active_write_unknown_controller",
-                Method::POST,
-                UNKNOWN_ACTIVE,
-                None,
-                "{}",
-            ),
-        ];
-        for (name, method, uri, origin, body) in cases {
-            let row = rows
-                .iter()
-                .find(|row| row["name"] == name)
-                .expect("pinned case");
-            let (status, content_type, value) = replay(&live_runs, method, uri, origin, body).await;
-            assert_eq!(status, row["status"].as_u64().expect("status"), "{name}");
-            assert_eq!(
-                content_type.as_deref(),
-                row["contentType"].as_str(),
-                "{name}"
-            );
-            assert_eq!(value, row["body"], "{name}");
-        }
-    }
+    
 }

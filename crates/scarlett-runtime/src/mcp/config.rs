@@ -1,5 +1,3 @@
-pub const PLATFORM_MCP_AUTHORIZATION_SERVER: &str = "https://auth-kit.mastra.ai";
-
 pub fn is_js_whitespace(c: char) -> bool {
     matches!(
         c,
@@ -23,7 +21,6 @@ pub fn js_trim(text: &str) -> &str {
 }
 
 pub fn resolve_authorization_servers(
-    provider_name: &str,
     configured: Option<&[String]>,
     env_value: Option<&str>,
 ) -> Vec<String> {
@@ -32,9 +29,6 @@ pub fn resolve_authorization_servers(
     }
     if let Some(from_env) = env_value.map(js_trim).filter(|value| !value.is_empty()) {
         return vec![from_env.to_owned()];
-    }
-    if provider_name == "mastra-studio" {
-        return vec![PLATFORM_MCP_AUTHORIZATION_SERVER.to_owned()];
     }
     Vec::new()
 }

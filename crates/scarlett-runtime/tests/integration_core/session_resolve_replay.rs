@@ -85,6 +85,9 @@ fn live_session(log: &Log, live: &Value) -> FakeSession {
     if let Some(org) = live.get("org") {
         data.insert("factoryOrgId".to_owned(), org.clone());
     }
+    if let Some(project_id) = live.get("projectId") {
+        data.insert("factoryProjectId".to_owned(), project_id.clone());
+    }
     if live["unresolved"] == json!(true) {
         data.insert("factoryOrgUnresolved".to_owned(), json!(true));
     }
@@ -245,7 +248,7 @@ fn replay_case(case: &Value) -> Result<(), Box<dyn Error>> {
     };
 
     let warnings = RefCell::new(Vec::<String>::new());
-    let actual = match resolve_subscription_session(
+    let (actual, final_state) = match resolve_subscription_session(
         &controller,
         &subscription,
         "GitLab",
@@ -253,14 +256,24 @@ fn replay_case(case: &Value) -> Result<(), Box<dyn Error>> {
         &run_context,
         &|message: &str| warnings.borrow_mut().push(message.to_owned()),
     ) {
-        Ok(Some(session)) => json!({ "kind": "session", "threadId": session.thread_id() }),
-        Ok(None) => json!({ "kind": "undefined" }),
-        Err(error) => json!({ "kind": "throw", "message": error.0 }),
+        Ok(Some(session)) => (
+            json!({ "kind": "session", "threadId": session.thread_id() }),
+            session
+                .state
+                .as_ref()
+                .map(|state| Value::Object(state.data.clone()))
+                .unwrap_or(Value::Null),
+        ),
+        Ok(None) => (json!({ "kind": "undefined" }), Value::Null),
+        Err(error) => (json!({ "kind": "throw", "message": error.0 }), Value::Null),
     };
     let actual_log = Value::Array(log.borrow().clone());
     let actual_warnings = json!(warnings.into_inner());
     check_field(name, "log", &actual_log, &case["log"])?;
     check_field(name, "result", &actual, &case["result"])?;
+    if let Some(expected_state) = case.get("finalState") {
+        check_field(name, "finalState", &final_state, expected_state)?;
+    }
     check_field(
         name,
         "warnings",

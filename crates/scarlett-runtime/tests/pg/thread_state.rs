@@ -51,7 +51,7 @@ async fn overwrite_replaces_value_and_keeps_created_at() -> TestResult {
     let outcome = async {
         store.set_state("thread-a", "goal", &json!({"objective": "first"})).await?;
         let created_before: (String,) = sqlx::query_as(&format!(
-            "SELECT \"createdAt\"::text FROM \"{schema}\".\"mastra_thread_state\" WHERE \"threadId\" = 'thread-a'"
+            "SELECT \"createdAt\"::text FROM \"{schema}\".\"scarlett_thread_state\" WHERE \"threadId\" = 'thread-a'"
         ))
         .fetch_one(&pool)
         .await?;
@@ -61,7 +61,7 @@ async fn overwrite_replaces_value_and_keeps_created_at() -> TestResult {
             Some(json!({"objective": "second"}))
         );
         let created_after: (String,) = sqlx::query_as(&format!(
-            "SELECT \"createdAt\"::text FROM \"{schema}\".\"mastra_thread_state\" WHERE \"threadId\" = 'thread-a'"
+            "SELECT \"createdAt\"::text FROM \"{schema}\".\"scarlett_thread_state\" WHERE \"threadId\" = 'thread-a'"
         ))
         .fetch_one(&pool)
         .await?;
@@ -115,12 +115,19 @@ async fn delete_removes_only_the_addressed_row() -> TestResult {
         store
             .set_state("thread-a", "task", &json!({"v": "t"}))
             .await?;
+        store
+            .set_state("thread-b", "goal", &json!({"v": "other"}))
+            .await?;
         store.delete_state("thread-a", "goal").await?;
         store.delete_state("thread-a", "goal").await?;
         assert_eq!(store.get_state("thread-a", "goal").await?, None);
         assert_eq!(
             store.get_state("thread-a", "task").await?,
             Some(json!({"v": "t"}))
+        );
+        assert_eq!(
+            store.get_state("thread-b", "goal").await?,
+            Some(json!({"v": "other"}))
         );
         Ok::<(), Box<dyn Error>>(())
     }

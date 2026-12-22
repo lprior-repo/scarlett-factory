@@ -15,7 +15,7 @@ use sqlx::{PgConnection, Postgres, Transaction};
 
 use super::super::{
     factory_intake_registry::load_work_board,
-    factory_mastra_api_agent_controller::build_model,
+    factory_scarlett_api_agent_controller::build_model,
     factory_projects::{column_thinking_level, default_model},
     factory_session_model_policy::Project,
     factory_work_item_wire::card_wire,
@@ -110,7 +110,7 @@ pub(super) async fn target(
                   AND w.org_id=b.org_id AND w.factory_project_id=b.factory_project_id
                JOIN source_control_sessions s ON s.session_id=$4 AND s.branch=$5
                  AND s.org_id=b.org_id AND s.factory_project_id=b.factory_project_id
-               JOIN mastra_threads t ON t.id=$4 AND t."resourceId"=$6 AND t.metadata->>'factorySessionId'=$4
+               JOIN scarlett_threads t ON t.id=$4 AND t."resourceId"=$6 AND t.metadata->>'factorySessionId'=$4
                WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.id=$3::uuid
                  AND $6=CASE WHEN s.visibility='private' THEN s.user_id ELSE s.factory_project_id END
                  AND b.sessions->$7::text @> jsonb_build_object('sessionId',$4::text,'threadId',$4::text,
@@ -316,7 +316,7 @@ pub(in crate::units) async fn retry(
         None => return Err(AttemptError::Superseded),
     };
     let delivered = sqlx::query_scalar::<_, bool>(
-        r#"SELECT EXISTS(SELECT FROM mastra_notifications WHERE "sourceId"=$1 AND source='factory'
+        r#"SELECT EXISTS(SELECT FROM scarlett_notifications WHERE "sourceId"=$1 AND source='factory'
             AND kind='rule-message' AND status='delivered' AND "dedupeKey"=$2)"#,
     )
     .bind(&row.id)

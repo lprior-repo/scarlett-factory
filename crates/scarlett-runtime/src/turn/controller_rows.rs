@@ -28,6 +28,7 @@ pub(crate) struct UserSignal<'a> {
     text: &'a str,
     now: &'a str,
     authenticated: Option<AuthenticatedTurn<'a>>,
+    supplied_signal: Option<&'a Value>,
 }
 
 impl<'a> UserSignal<'a> {
@@ -42,6 +43,22 @@ impl<'a> UserSignal<'a> {
             text,
             now,
             authenticated,
+            supplied_signal: None,
+        }
+    }
+
+    pub(crate) fn with_signal(
+        id: &'a str,
+        text: &'a str,
+        now: &'a str,
+        signal: &'a Value,
+    ) -> Self {
+        Self {
+            id,
+            text,
+            now,
+            authenticated: None,
+            supplied_signal: Some(signal),
         }
     }
 
@@ -50,13 +67,13 @@ impl<'a> UserSignal<'a> {
     }
 
     pub(crate) fn start(&self) -> Value {
-        let mut signal = json!({
+        let mut signal = self.supplied_signal.cloned().unwrap_or_else(|| json!({
             "id": self.id, "type": "user", "tagName": "user",
             "contents": self.text, "createdAt": self.now, "acceptedAt": self.accepted_at(),
-        });
+        }));
         if let Some(turn) = self.authenticated {
             signal["author"] = turn.author.json();
-            signal["providerOptions"] = json!({"mastra": {"author": turn.author.json()}});
+            signal["providerOptions"] = json!({"scarlett": {"author": turn.author.json()}});
         }
         json!({
             "id": self.id,
@@ -75,13 +92,13 @@ impl<'a> UserSignal<'a> {
             "format": 2,
             "parts": [{"type": "text", "text": self.text, "createdAt": self.now}],
         });
-        let mut signal = json!({
+        let mut signal = self.supplied_signal.cloned().unwrap_or_else(|| json!({
             "id": self.id, "type": "user", "tagName": "user",
             "createdAt": self.now, "acceptedAt": self.accepted_at(),
-        });
+        }));
         if let Some(turn) = self.authenticated {
             signal["author"] = turn.author.json();
-            content["providerMetadata"] = json!({"mastra": {"author": turn.author.json()}});
+            content["providerMetadata"] = json!({"scarlett": {"author": turn.author.json()}});
         }
         content["metadata"] = json!({"signal": signal});
         json!({
@@ -249,7 +266,7 @@ pub(crate) fn finalize_stored_row(row: &mut Value) -> Result<(), FactoryError> {
         };
         if part
             .get("providerMetadata")
-            .and_then(|metadata| metadata.pointer("/mastra/tokenEstimate"))
+            .and_then(|metadata| metadata.pointer("/scarlett/tokenEstimate"))
             .is_some()
         {
             continue;
@@ -262,12 +279,12 @@ pub(crate) fn finalize_stored_row(row: &mut Value) -> Result<(), FactoryError> {
             .or_insert_with(|| json!({}))
             .as_object_mut()
             .ok_or_else(|| FactoryError::new("invalid part provider metadata"))?;
-        let mastra = provider
-            .entry("mastra")
+        let scarlett = provider
+            .entry("scarlett")
             .or_insert_with(|| json!({}))
             .as_object_mut()
-            .ok_or_else(|| FactoryError::new("invalid Mastra part provider metadata"))?;
-        mastra.insert("tokenEstimate".to_owned(), estimate);
+            .ok_or_else(|| FactoryError::new("invalid Scarlett part provider metadata"))?;
+        scarlett.insert("tokenEstimate".to_owned(), estimate);
     }
     Ok(())
 }

@@ -36,7 +36,7 @@ async fn row_snapshot(pool: &PgPool, thread_id: &str) -> Result<Value, sqlx::Err
             'createdAt', "createdAt", 'updatedAt', "updatedAt",
             'createdAtZ', "createdAtZ", 'updatedAtZ', "updatedAtZ"
         ) ORDER BY type), '[]'::json)
-        FROM mastra_thread_state WHERE "threadId" = $1"#,
+        FROM scarlett_thread_state WHERE "threadId" = $1"#,
     )
     .bind(thread_id)
     .fetch_one(pool)
@@ -162,7 +162,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .await?,
     );
     sqlx::query(
-        r#"INSERT INTO mastra_threads
+        r#"INSERT INTO scarlett_threads
            (id, "resourceId", title, metadata, "createdAt", "updatedAt")
            VALUES ($1, $2, $3, '{}'::jsonb, now(), now())
            ON CONFLICT (id) DO NOTHING"#,

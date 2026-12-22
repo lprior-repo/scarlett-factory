@@ -11,7 +11,6 @@ fn recovery(value: &Value) -> Result<RunErrorRecovery, String> {
         "credentials" => RunErrorRecovery::Credentials,
         "model" => RunErrorRecovery::Model,
         "memory_model" => RunErrorRecovery::MemoryModel,
-        "credits" => RunErrorRecovery::Credits,
         "continue" => RunErrorRecovery::Continue,
         "new_session" => RunErrorRecovery::NewSession,
         other => return Err(format!("unknown recovery {other}")),

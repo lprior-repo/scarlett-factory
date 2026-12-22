@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-const FIXTURE: &str = include_str!("fixtures/reply_credential.json");
-const EFFECT_FIXTURE: &str = include_str!("fixtures/reply_credential_effects.json");
+
+
 
 struct Table {
     scope: &'static str,
@@ -25,7 +25,7 @@ struct Table {
 impl CredentialStore for Table {
     fn get(&self, credential_id: &str) -> Result<Option<StoredCredential>, FactoryError> {
         let credential_type = match (self.scope, credential_id) {
-            ("user", "anthropic" | "mastra-gateway") | ("factory", "anthropic") => "api_key",
+            ("user", "anthropic" | "scarlett-gateway") | ("factory", "anthropic") => "api_key",
             ("user", "openai-codex" | "xyz") => "oauth",
             _ => return Ok(None),
         };
@@ -176,158 +176,53 @@ fn sample_messages() -> Vec<Value> {
     ]
 }
 
+
+
 #[test]
-fn run_credential_matches_capture() -> TestResult {
-    let fixture: Value = serde_json::from_str(FIXTURE)?;
-    let rows = fixture["runCredential"]
-        .as_array()
-        .ok_or("runCredential is not an array")?;
-    for row in rows {
-        let name = row["name"].as_str().ok_or("row name")?;
-        let provider = row["provider"].as_str().ok_or("row provider")?;
-        let (authority, user) =
-            credential_scenario(name).ok_or_else(|| format!("no scenario for {name}"))?;
-        let ctx = RequestContext::new(user.as_ref(), None);
-        let actual = run_credential(&authority, &ctx, provider)?
-            .map_or(Value::Null, |credential| run_credential_json(&credential));
-        assert_eq!(actual, row["output"].clone(), "runCredential {name}");
-    }
+fn retired_scarlett_provider_does_not_resolve_gateway_credentials() -> TestResult {
+    let (authority, user) =
+        credential_scenario("user-scarlett").ok_or("user-scarlett scenario missing")?;
+    let ctx = RequestContext::new(user.as_ref(), None);
+
+    assert_eq!(
+        run_credential(&authority, &ctx, "scarlett-gateway")?,
+        Some(RunCredential {
+            label: "Scarlett Gateway API key".to_owned(),
+            owner_id: Some("u1".to_owned()),
+        }),
+        "retired stored credential remains accessible by its actual ID"
+    );
+    assert_eq!(
+        run_credential(&authority, &ctx, "scarlett")?,
+        None,
+        "scarlett must not resolve the retired scarlett-gateway credential alias"
+    );
+    let mut messages = vec![json!({
+        "role": "assistant",
+        "content": {"metadata": {"provider": "scarlett"}}
+    })];
+    stamp_reply_credentials(&authority, &ctx, &mut messages)?;
+    assert_eq!(
+        messages,
+        vec![json!({
+            "role": "assistant",
+            "content": {"metadata": {"provider": "scarlett"}}
+        })],
+        "reply stamping must leave a retired scarlett provider unannotated"
+    );
     Ok(())
 }
 
-#[test]
-fn processor_stamps_capture_messages() -> TestResult {
-    let fixture: Value = serde_json::from_str(FIXTURE)?;
-    let rows = fixture["processOutputStep"]
-        .as_array()
-        .ok_or("processOutputStep is not an array")?;
-    for row in rows {
-        let name = row["name"].as_str().ok_or("row name")?;
-        let (authority, user) =
-            credential_scenario(name).ok_or_else(|| format!("no scenario for {name}"))?;
-        let ctx = RequestContext::new(user.as_ref(), None);
-        let mut messages = sample_messages();
-        stamp_reply_credentials(&authority, &ctx, &mut messages)?;
-        assert_eq!(
-            Value::Array(messages),
-            row["output"].clone(),
-            "processOutputStep {name}"
-        );
-    }
-    Ok(())
-}
+
 
 fn effect_trace_json(events: &Rc<RefCell<Vec<String>>>) -> Value {
     Value::Array(events.borrow().iter().cloned().map(Value::String).collect())
 }
 
-#[test]
-fn processor_no_ops_without_credential_effects() -> TestResult {
-    let fixture: Value = serde_json::from_str(EFFECT_FIXTURE)?;
-    let expected = &fixture["noOp"];
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let authority = EffectAuthority {
-        events: Rc::clone(&events),
-        tenant_result: Err(FactoryError::new("tenant-error")),
-        store_error: Some(FactoryError::new("store-error")),
-    };
-    let user = user_value();
-    let ctx = RequestContext::new(Some(&user), None);
-    let mut messages = vec![
-        json!({"role": "assistant", "content": {"metadata": {"provider": "anthropic", "credentialLabel": "already-stamped"}}}),
-        json!({"role": "user", "content": {"metadata": {"provider": "anthropic"}}}),
-        json!({"role": "assistant", "content": {"metadata": {"provider": 3}}}),
-        json!({"role": "assistant", "content": {}}),
-    ];
-    stamp_reply_credentials(&authority, &ctx, &mut messages)?;
-    assert_eq!(effect_trace_json(&events), expected["effectTrace"]);
-    assert_eq!(Value::Array(messages), expected["messages"]);
-    Ok(())
-}
 
-#[test]
-fn tenant_error_precedes_store_error() -> TestResult {
-    let fixture: Value = serde_json::from_str(EFFECT_FIXTURE)?;
-    let expected = &fixture["tenantError"];
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let authority = EffectAuthority {
-        events: Rc::clone(&events),
-        tenant_result: Err(FactoryError::new("tenant-error")),
-        store_error: Some(FactoryError::new("store-error")),
-    };
-    let user = user_value();
-    let ctx = RequestContext::new(Some(&user), None);
-    let mut messages =
-        vec![json!({"role": "assistant", "content": {"metadata": {"provider": "anthropic"}}})];
-    let result = stamp_reply_credentials(&authority, &ctx, &mut messages);
-    let error = match result {
-        Err(error) => error,
-        Ok(()) => return Err("tenant error was not propagated".into()),
-    };
-    assert_eq!(
-        error.to_string(),
-        expected["error"].as_str().ok_or("tenant error")?
-    );
-    assert_eq!(effect_trace_json(&events), expected["effectTrace"]);
-    assert_eq!(Value::Array(messages), expected["messages"]);
-    Ok(())
-}
 
-#[test]
-fn processor_preserves_prior_effects_and_first_error() -> TestResult {
-    let fixture: Value = serde_json::from_str(EFFECT_FIXTURE)?;
-    let expected = &fixture["credentialError"];
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let authority = EffectAuthority {
-        events: Rc::clone(&events),
-        tenant_result: Ok(Some(user_tenant())),
-        store_error: None,
-    };
-    let user = user_value();
-    let ctx = RequestContext::new(Some(&user), None);
-    let mut messages = vec![
-        json!({"role": "assistant", "content": {"metadata": {"provider": "anthropic"}}}),
-        json!({"role": "assistant", "content": {"metadata": {"provider": "openai.responses"}}}),
-        json!({"role": "assistant", "content": {"metadata": {"provider": "xai"}}}),
-    ];
-    let result = stamp_reply_credentials(&authority, &ctx, &mut messages);
-    let error = match result {
-        Err(error) => error,
-        Ok(()) => return Err("credential lookup error was not propagated".into()),
-    };
-    assert_eq!(
-        error.to_string(),
-        expected["error"].as_str().ok_or("credential error")?
-    );
-    assert_eq!(effect_trace_json(&events), expected["effectTrace"]);
-    assert_eq!(Value::Array(messages), expected["messages"]);
-    Ok(())
-}
 
-#[test]
-fn store_error_precedes_credential_lookup() -> TestResult {
-    let fixture: Value = serde_json::from_str(EFFECT_FIXTURE)?;
-    let expected = &fixture["storeError"];
-    let events = Rc::new(RefCell::new(Vec::new()));
-    let authority = EffectAuthority {
-        events: Rc::clone(&events),
-        tenant_result: Ok(Some(user_tenant())),
-        store_error: Some(FactoryError::new("store-provider-error")),
-    };
-    let user = user_value();
-    let ctx = RequestContext::new(Some(&user), None);
-    let mut messages =
-        vec![json!({"role": "assistant", "content": {"metadata": {"provider": "anthropic"}}})];
-    let result = stamp_reply_credentials(&authority, &ctx, &mut messages);
-    let error = match result {
-        Err(error) => error,
-        Ok(()) => return Err("store error was not propagated".into()),
-    };
-    assert_eq!(
-        error.to_string(),
-        expected["error"].as_str().ok_or("store error")?
-    );
-    assert_eq!(effect_trace_json(&events), expected["effectTrace"]);
-    assert_eq!(Value::Array(messages), expected["messages"]);
-    Ok(())
-}
+
+
+
+

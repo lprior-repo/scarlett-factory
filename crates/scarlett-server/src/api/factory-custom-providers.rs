@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc};
 
 use axum::Extension;
 use axum::body::to_bytes;
@@ -10,6 +10,7 @@ use rig_reqwest::reqwest::header::HeaderMap;
 use serde_json::{Value, json};
 
 use super::factory_catalog_custom_reads::url_problem;
+use super::factory_catalog_routes::{CustomProviders, custom_providers_unavailable};
 use super::factory_sandbox_env_input::{DecryptError, EncryptError, SecretKey};
 use super::{ProjectReads, native_json};
 
@@ -32,7 +33,7 @@ const BODY_LIMIT: usize = 4_718_592;
 
 const BUILT_IN_PROVIDERS: &str = include_str!("../../assets/models-dev-provider-ids.txt");
 
-fn reserved_id(id: &str) -> bool {
+pub(super) fn reserved_id(id: &str) -> bool {
     matches!(
         id,
         "amazon-bedrock"
@@ -40,15 +41,15 @@ fn reserved_id(id: &str) -> bool {
             | "github-copilot"
             | "google-vertex"
             | "kimi-for-coding"
-            | "mastra"
-            | "mastra-gateway"
-            | "mastracode"
+            | "scarlett"
+            | "scarlett-gateway"
+            | "scarlettcode"
             | "openai-codex"
     ) || BUILT_IN_PROVIDERS.lines().any(|built_in| built_in == id)
 }
 
 pub(super) fn hosted_on_platform() -> bool {
-    std::env::var("MASTRA_DEPLOYMENT_ID").is_ok_and(|id| !id.trim().is_empty())
+    crate::launch_environment::var("SCARLETT_DEPLOYMENT_ID").is_some_and(|id| !id.trim().is_empty())
 }
 
 pub(super) struct TurnProvider {
@@ -62,6 +63,17 @@ pub(super) enum TurnProviderError {
     UnavailableScope,
     Storage(sqlx::Error),
     Invalid,
+}
+
+pub(super) fn turn_endpoint_problem(url: &str, hosted: bool) -> bool {
+    turn_selection_problem(url, hosted) || check_client::validate_url(url).is_err()
+}
+
+pub(super) fn turn_selection_problem(url: &str, hosted: bool) -> bool {
+    hosted
+        || url_problem(url, hosted).is_some()
+        || draft::ConnectionDraft::stored(url).is_err()
+        || !url::Url::parse(url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https"))
 }
 
 fn ensure_custom_turn_supported(hosted: bool) -> Result<(), TurnProviderError> {
@@ -111,6 +123,38 @@ impl scarlett_runtime::providers::StreamingTextRedactor for diagnostics::Streami
     }
 }
 
+pub(super) async fn preference_model_allowed(
+    storage: &ProjectReads,
+    provider_id: &str,
+    model: &str,
+    owner: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    let models: Option<Value> = if let Some(owner) = owner {
+        sqlx::query_scalar(
+            "SELECT models FROM user_custom_providers \
+             WHERE org_id = 'local' AND user_id = $1 AND provider_id = $2",
+        )
+        .bind(owner)
+        .bind(provider_id)
+        .fetch_optional(&storage.pool)
+        .await?
+    } else {
+        sqlx::query_scalar(
+            "SELECT models FROM custom_providers \
+             WHERE org_id = 'local' AND provider_id = $1",
+        )
+        .bind(provider_id)
+        .fetch_optional(&storage.pool)
+        .await?
+    };
+    // Preferences can precede provider installation or model discovery.
+    Ok(models.is_none_or(|value| {
+        value.as_array().is_some_and(|models| {
+            models.is_empty() || models.iter().any(|entry| entry.as_str() == Some(model))
+        })
+    }))
+}
+
 pub(super) async fn turn_provider(
     storage: &ProjectReads,
     provider_id: &str,
@@ -130,7 +174,7 @@ pub(super) async fn turn_provider(
         _ => TurnProviderError::Invalid,
     })?
     .ok_or(TurnProviderError::UnavailableScope)?;
-    if url_problem(&row.url, hosted_on_platform()).is_some() {
+    if turn_endpoint_problem(&row.url, hosted_on_platform()) {
         return Err(TurnProviderError::Invalid);
     }
     let connection =
@@ -144,7 +188,6 @@ pub(super) async fn turn_provider(
         .map_err(|_| TurnProviderError::Invalid)?;
     let headers =
         check_client::request_headers(&resolved, true).ok_or(TurnProviderError::Invalid)?;
-    check_client::validate_url(&row.url).map_err(|_| TurnProviderError::Invalid)?;
     Ok(TurnProvider {
         url: row.url.clone(),
         headers,
@@ -165,6 +208,7 @@ pub(super) fn unauthorized(request: &Request) -> Response {
 
 pub(super) async fn save(
     Extension(storage): Extension<ProjectReads>,
+    Extension(domain): Extension<Arc<CustomProviders>>,
     request: Request,
 ) -> Response {
     if !super::factory_request_gate::local_request(&request) {
@@ -203,6 +247,9 @@ pub(super) async fn save(
                 "message": format!("\"{}\" is reserved for a built-in provider. Choose another name.", draft.name),
             }),
         );
+    }
+    if !domain.initialize_model_catalog().await {
+        return custom_providers_unavailable(&parts.headers);
     }
     let verified = if draft.check {
         let client = &storage.provider_check_client;
@@ -252,11 +299,15 @@ fn save_error(error: persist::SaveError, headers: &axum::http::HeaderMap) -> Res
 
 pub(super) async fn remove(
     Extension(storage): Extension<ProjectReads>,
+    Extension(domain): Extension<Arc<CustomProviders>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Response {
     if !super::factory_request_gate::local_request(&request) {
         return unauthorized(&request);
+    }
+    if !domain.initialize_model_catalog().await {
+        return custom_providers_unavailable(request.headers());
     }
     let id = match path {
         Ok(Path(id)) => id,

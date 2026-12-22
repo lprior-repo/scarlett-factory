@@ -57,7 +57,7 @@ impl ThreadMetadataStore for PgThreadMetadata {
             .handle
             .block_on(
                 sqlx::query_scalar::<_, Option<Value>>(
-                    r#"SELECT metadata FROM mastra_threads WHERE id = $1 AND "resourceId" = $2"#,
+                    r#"SELECT metadata FROM scarlett_threads WHERE id = $1 AND "resourceId" = $2"#,
                 )
                 .bind(thread_id)
                 .bind(self.resource.as_deref())
@@ -76,7 +76,7 @@ impl ThreadMetadataStore for PgThreadMetadata {
             .handle
             .block_on(
                 sqlx::query(
-                    r#"UPDATE mastra_threads
+                    r#"UPDATE scarlett_threads
                        SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb),
                            "updatedAt" = NOW(), "updatedAtZ" = NOW()
                        WHERE id = $1 AND "resourceId" = $4"#,

@@ -14,10 +14,10 @@ pub(super) const BYTE_CAP: usize = 8 * 1024 * 1024;
 const MAX_MEASURES: usize = 128;
 const MAX_PARAMETERS: usize = 12_000;
 const MAX_STATEMENT_BYTES: usize = 1024 * 1024;
-const INPUT_METRIC: &str = "mastra_model_total_input_tokens";
-const OUTPUT_METRIC: &str = "mastra_model_total_output_tokens";
-const REASONING_METRIC: &str = "mastra_model_output_reasoning_tokens";
-const CACHED_METRIC: &str = "mastra_model_input_cache_read_tokens";
+const INPUT_METRIC: &str = "scarlett_model_total_input_tokens";
+const OUTPUT_METRIC: &str = "scarlett_model_total_output_tokens";
+const REASONING_METRIC: &str = "scarlett_model_output_reasoning_tokens";
+const CACHED_METRIC: &str = "scarlett_model_input_cache_read_tokens";
 const MIXED_UNITS: &str = "MIN(f.unit_min COLLATE \"C\") <> MAX(f.unit_max COLLATE \"C\")";
 const COST_COVERAGE: &str = "(COUNT(*) FILTER (WHERE f.covered))::float8 / NULLIF(COUNT(*) FILTER (WHERE f.usage_bearing), 0) AS cost_coverage";
 const COST_COLUMNS: [&str; 2] = ["cost_coverage", "cost_unit"];
@@ -366,7 +366,7 @@ fn build(plan: &Plan) -> Result<(String, Vec<Value>), DbFailure> {
     }
     let population = if usage { "candidates" } else { "facts" };
     let mut sql = format!(
-        "WITH {population} AS (SELECT {} FROM public.mastra_ai_spans c WHERE {COMPLETED_CURRENT_ROOTS_WHERE}",
+        "WITH {population} AS (SELECT {} FROM public.scarlett_ai_spans c WHERE {COMPLETED_CURRENT_ROOTS_WHERE}",
         facts.join(", ")
     );
     if let Some(tree) = &plan.where_tree {

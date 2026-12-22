@@ -1800,229 +1800,229 @@
 {"fn":"getReasoningIdentityKeys","args":[[]],"ok":[],"post":true}
 {"fn":"getReasoningIdentityKeys","args":[null],"ok":[],"post":true}
 {"fn":"appendReasoningIdentityKeys","args":["prefix",[]],"ok":"prefix","post":true}
-{"fn":"repoSetupMarkerPath","args":["straße"],"ok":".mastra-sandbox/repos/straße","post":true}
-{"fn":"repoSetupMarkerPath","args":["a.b.c"],"ok":".mastra-sandbox/repos/a.b.c","post":true}
-{"fn":"repoSetupMarkerPath","args":["  padded  "],"ok":".mastra-sandbox/repos/  padded  ","post":true}
-{"fn":"repoSetupMarkerPath","args":["aa:b:c"],"ok":".mastra-sandbox/repos/aa:b:c","post":true}
-{"fn":"repoSetupMarkerPath","args":["hello"],"ok":".mastra-sandbox/repos/hello","post":true}
-{"fn":"repoSetupMarkerPath","args":["key_name-1"],"ok":".mastra-sandbox/repos/key_name-1","post":true}
-{"fn":"repoSetupMarkerPath","args":[":"],"ok":".mastra-sandbox/repos/:","post":true}
-{"fn":"repoSetupMarkerPath","args":["line1\nline2a..b"],"ok":".mastra-sandbox/repos/line1\nline2a..b","post":true}
-{"fn":"repoSetupMarkerPath","args":["ΣΊΣΥΦΟΣ"],"ok":".mastra-sandbox/repos/ΣΊΣΥΦΟΣ","post":true}
-{"fn":"repoSetupMarkerPath","args":["src/a/b.ts"],"ok":".mastra-sandbox/repos/src/a/b.ts","post":true}
-{"fn":"repoSetupMarkerPath","args":["a"],"ok":".mastra-sandbox/repos/a","post":true}
-{"fn":"repoSetupMarkerPath","args":["ab"],"ok":".mastra-sandbox/repos/ab","post":true}
-{"fn":"repoSetupMarkerPath","args":["line1\nline2"],"ok":".mastra-sandbox/repos/line1\nline2","post":true}
-{"fn":"repoSetupMarkerPath","args":["{name} has {count} itemsünïcödé"],"ok":".mastra-sandbox/repos/{name} has {count} itemsünïcödé","post":true}
-{"fn":"repoSetupMarkerPath","args":["helloHello World"],"ok":".mastra-sandbox/repos/helloHello World","post":true}
-{"fn":"repoSetupMarkerPath","args":["ns:key.path"],"ok":".mastra-sandbox/repos/ns:key.path","post":true}
-{"fn":"repoSetupMarkerPath","args":["trailing."],"ok":".mastra-sandbox/repos/trailing.","post":true}
-{"fn":"repoSetupMarkerPath","args":["ünïcödéünïcödé"],"ok":".mastra-sandbox/repos/ünïcödéünïcödé","post":true}
-{"fn":"repoSetupMarkerPath","args":["İstanbul"],"ok":".mastra-sandbox/repos/İstanbul","post":true}
-{"fn":"repoSetupMarkerPath","args":["{name} has {count} items"],"ok":".mastra-sandbox/repos/{name} has {count} items","post":true}
-{"fn":"repoSetupMarkerPath","args":[""],"ok":".mastra-sandbox/repos/","post":true}
-{"fn":"repoSetupMarkerPath","args":["atrailing."],"ok":".mastra-sandbox/repos/atrailing.","post":true}
-{"fn":"repoSetupMarkerPath","args":["é"],"ok":".mastra-sandbox/repos/é","post":true}
-{"fn":"repoSetupMarkerPath","args":["a😀b😀cé"],"ok":".mastra-sandbox/repos/a😀b😀cé","post":true}
-{"fn":"repoSetupMarkerPath","args":["HELLO"],"ok":".mastra-sandbox/repos/HELLO","post":true}
-{"fn":"repoSetupMarkerPath","args":["hello world"],"ok":".mastra-sandbox/repos/hello world","post":true}
-{"fn":"repoSetupMarkerPath","args":[":日本語のテキスト"],"ok":".mastra-sandbox/repos/:日本語のテキスト","post":true}
-{"fn":"repoSetupMarkerPath","args":["a😀b😀cabc"],"ok":".mastra-sandbox/repos/a😀b😀cabc","post":true}
-{"fn":"repoSetupMarkerPath","args":["İstanbulstraße"],"ok":".mastra-sandbox/repos/İstanbulstraße","post":true}
-{"fn":"repoSetupMarkerPath","args":["日本語のテキスト"],"ok":".mastra-sandbox/repos/日本語のテキスト","post":true}
-{"fn":"repoSetupMarkerPath","args":["Hello Worldsrc/a/b.ts"],"ok":".mastra-sandbox/repos/Hello Worldsrc/a/b.ts","post":true}
-{"fn":"repoSetupMarkerPath","args":["a..b"],"ok":".mastra-sandbox/repos/a..b","post":true}
-{"fn":"repoSetupMarkerPath","args":[".leading"],"ok":".mastra-sandbox/repos/.leading","post":true}
-{"fn":"repoSetupMarkerPath","args":["﻿bom"],"ok":".mastra-sandbox/repos/﻿bom","post":true}
-{"fn":"repoSetupMarkerPath","args":["hello world:"],"ok":".mastra-sandbox/repos/hello world:","post":true}
-{"fn":"repoSetupMarkerPath","args":["straßeabc"],"ok":".mastra-sandbox/repos/straßeabc","post":true}
-{"fn":"repoSetupMarkerPath","args":["😀"],"ok":".mastra-sandbox/repos/😀","post":true}
-{"fn":"repoSetupMarkerPath","args":["ünïcödé"],"ok":".mastra-sandbox/repos/ünïcödé","post":true}
-{"fn":"repoSetupMarkerPath","args":["src/a/b.tstab\tseparated"],"ok":".mastra-sandbox/repos/src/a/b.tstab\tseparated","post":true}
-{"fn":"repoSetupMarkerPath","args":["abc"],"ok":".mastra-sandbox/repos/abc","post":true}
-{"fn":"repoSetupMarkerPath","args":["Hello World"],"ok":".mastra-sandbox/repos/Hello World","post":true}
-{"fn":"repoSetupMarkerPath","args":["tab\tseparatedhello world"],"ok":".mastra-sandbox/repos/tab\tseparatedhello world","post":true}
-{"fn":"repoSetupMarkerPath","args":["tab\tseparatedab"],"ok":".mastra-sandbox/repos/tab\tseparatedab","post":true}
-{"fn":"repoSetupMarkerPath","args":["tab\tseparated{name} has {count} items"],"ok":".mastra-sandbox/repos/tab\tseparated{name} has {count} items","post":true}
-{"fn":"repoSetupMarkerPath","args":["tab\tseparated"],"ok":".mastra-sandbox/repos/tab\tseparated","post":true}
-{"fn":"repoSetupMarkerPath","args":["a.b.cΣΊΣΥΦΟΣ"],"ok":".mastra-sandbox/repos/a.b.cΣΊΣΥΦΟΣ","post":true}
-{"fn":"repoSetupMarkerPath","args":["😀ab"],"ok":".mastra-sandbox/repos/😀ab","post":true}
-{"fn":"repoSetupMarkerPath","args":["a:b:c"],"ok":".mastra-sandbox/repos/a:b:c","post":true}
-{"fn":"repoSetupMarkerPath","args":["a😀b😀c"],"ok":".mastra-sandbox/repos/a😀b😀c","post":true}
-{"fn":"repoSetupMarkerPath","args":["HELLOünïcödé"],"ok":".mastra-sandbox/repos/HELLOünïcödé","post":true}
-{"fn":"repoSetupMarkerPath","args":["éhello world"],"ok":".mastra-sandbox/repos/éhello world","post":true}
-{"fn":"repoSetupMarkerPath","args":["😀HELLO"],"ok":".mastra-sandbox/repos/😀HELLO","post":true}
-{"fn":"repoSetupMarkerPath","args":["tab\tseparated﻿bom"],"ok":".mastra-sandbox/repos/tab\tseparated﻿bom","post":true}
-{"fn":"repoSetupMarkerPath","args":["./x/**/*.jsonünïcödé"],"ok":".mastra-sandbox/repos/./x/**/*.jsonünïcödé","post":true}
-{"fn":"repoSetupMarkerPath","args":["./x/**/*.json"],"ok":".mastra-sandbox/repos/./x/**/*.json","post":true}
-{"fn":"repoSetupMarkerPath","args":["日本語のテキストa..b"],"ok":".mastra-sandbox/repos/日本語のテキストa..b","post":true}
-{"fn":"repoSetupMarkerPath","args":["src/a/b.tsab"],"ok":".mastra-sandbox/repos/src/a/b.tsab","post":true}
-{"fn":"repoSetupMarkerPath","args":["ns:key.pathkey_name-1"],"ok":".mastra-sandbox/repos/ns:key.pathkey_name-1","post":true}
-{"fn":"repoSetupMarkerPath","args":["ünïcödéa😀b😀c"],"ok":".mastra-sandbox/repos/ünïcödéa😀b😀c","post":true}
-{"fn":"repoSetupMarkerPath","args":["HELLO日本語のテキスト"],"ok":".mastra-sandbox/repos/HELLO日本語のテキスト","post":true}
-{"fn":"repoSetupMarkerPath","args":["a:b:ckey_name-1"],"ok":".mastra-sandbox/repos/a:b:ckey_name-1","post":true}
-{"fn":"repoSetupMarkerPath","args":["İstanbulİstanbul"],"ok":".mastra-sandbox/repos/İstanbulİstanbul","post":true}
-{"fn":"repoSetupMarkerPath","args":["line1\nline2abc"],"ok":".mastra-sandbox/repos/line1\nline2abc","post":true}
-{"fn":"repoSetupMarkerPath","args":["emoji 👍🏽 mix"],"ok":".mastra-sandbox/repos/emoji 👍🏽 mix","post":true}
-{"fn":"repoSetupMarkerPath","args":["a:b:cΣΊΣΥΦΟΣ"],"ok":".mastra-sandbox/repos/a:b:cΣΊΣΥΦΟΣ","post":true}
-{"fn":"repoSetupMarkerPath","args":["ünïcödé:"],"ok":".mastra-sandbox/repos/ünïcödé:","post":true}
-{"fn":"repoSetupMarkerPath","args":["a日本語のテキスト"],"ok":".mastra-sandbox/repos/a日本語のテキスト","post":true}
-{"fn":"repoSetupMarkerPath","args":["😀straße"],"ok":".mastra-sandbox/repos/😀straße","post":true}
-{"fn":"repoSetupMarkerPath","args":["a.b.ctrailing."],"ok":".mastra-sandbox/repos/a.b.ctrailing.","post":true}
-{"fn":"repoSetupMarkerPath","args":["éab"],"ok":".mastra-sandbox/repos/éab","post":true}
-{"fn":"repoSetupMarkerPath","args":["{name} has {count} itemsİstanbul"],"ok":".mastra-sandbox/repos/{name} has {count} itemsİstanbul","post":true}
-{"fn":"repoSetupMarkerPath","args":["emoji 👍🏽 mix日本語のテキスト"],"ok":".mastra-sandbox/repos/emoji 👍🏽 mix日本語のテキスト","post":true}
-{"fn":"repoSetupMarkerPath","args":["ΣΊΣΥΦΟΣa.b.c"],"ok":".mastra-sandbox/repos/ΣΊΣΥΦΟΣa.b.c","post":true}
-{"fn":"repoSetupMarkerPath","args":["hello world日本語のテキスト"],"ok":".mastra-sandbox/repos/hello world日本語のテキスト","post":true}
-{"fn":"repoSetupMarkerPath","args":["{name} has {count} itemstab\tseparated"],"ok":".mastra-sandbox/repos/{name} has {count} itemstab\tseparated","post":true}
-{"fn":"repoSetupMarkerPath","args":["😀日本語のテキスト"],"ok":".mastra-sandbox/repos/😀日本語のテキスト","post":true}
-{"fn":"repoSetupMarkerPath","args":["ns:key.path.leading"],"ok":".mastra-sandbox/repos/ns:key.path.leading","post":true}
-{"fn":"repoSetupMarkerPath","args":["aemoji 👍🏽 mix"],"ok":".mastra-sandbox/repos/aemoji 👍🏽 mix","post":true}
-{"fn":"repoSetupMarkerPath","args":["line1\nline2tab\tseparated"],"ok":".mastra-sandbox/repos/line1\nline2tab\tseparated","post":true}
-{"fn":"repoSetupMarkerPath","args":["a.b.c.leading"],"ok":".mastra-sandbox/repos/a.b.c.leading","post":true}
-{"fn":"repoSetupMarkerPath","args":["ΣΊΣΥΦΟΣHello World"],"ok":".mastra-sandbox/repos/ΣΊΣΥΦΟΣHello World","post":true}
-{"fn":"repoSetupMarkerPath","args":[":ns:key.path"],"ok":".mastra-sandbox/repos/:ns:key.path","post":true}
-{"fn":"repoSetupMarkerPath","args":["a.b.c﻿bom"],"ok":".mastra-sandbox/repos/a.b.c﻿bom","post":true}
-{"fn":"repoSetupMarkerPath","args":["aabc"],"ok":".mastra-sandbox/repos/aabc","post":true}
-{"fn":"repoSetupMarkerPath","args":["a:b:cemoji 👍🏽 mix"],"ok":".mastra-sandbox/repos/a:b:cemoji 👍🏽 mix","post":true}
-{"fn":"repoSetupMarkerPath","args":["  padded  HELLO"],"ok":".mastra-sandbox/repos/  padded  HELLO","post":true}
-{"fn":"repoSetupMarkerPath","args":["ns:key.pathHELLO"],"ok":".mastra-sandbox/repos/ns:key.pathHELLO","post":true}
-{"fn":"repoSetupMarkerPath","args":["src/a/b.tsline1\nline2"],"ok":".mastra-sandbox/repos/src/a/b.tsline1\nline2","post":true}
-{"fn":"repoSetupMarkerPath","args":["a:b:csrc/a/b.ts"],"ok":".mastra-sandbox/repos/a:b:csrc/a/b.ts","post":true}
-{"fn":"repoSetupMarkerPath","args":[".leading:"],"ok":".mastra-sandbox/repos/.leading:","post":true}
-{"fn":"repoSetupMarkerPath","args":["a.leading"],"ok":".mastra-sandbox/repos/a.leading","post":true}
-{"fn":"repoSetupMarkerPath","args":["ΣΊΣΥΦΟΣa😀b😀c"],"ok":".mastra-sandbox/repos/ΣΊΣΥΦΟΣa😀b😀c","post":true}
-{"fn":"repoSetupMarkerPath","args":["emoji 👍🏽 mixemoji 👍🏽 mix"],"ok":".mastra-sandbox/repos/emoji 👍🏽 mixemoji 👍🏽 mix","post":true}
-{"fn":"repoSetupMarkerPath","args":["ab./x/**/*.json"],"ok":".mastra-sandbox/repos/ab./x/**/*.json","post":true}
-{"fn":"repoSetupMarkerPath","args":["Hello World😀"],"ok":".mastra-sandbox/repos/Hello World😀","post":true}
-{"fn":"repoSetupMarkerPath","args":["a.b.c日本語のテキスト"],"ok":".mastra-sandbox/repos/a.b.c日本語のテキスト","post":true}
-{"fn":"repoSetupMarkerPath","args":["./x/**/*.json😀"],"ok":".mastra-sandbox/repos/./x/**/*.json😀","post":true}
-{"fn":"repoSetupMarkerPath","args":["trailing.emoji 👍🏽 mix"],"ok":".mastra-sandbox/repos/trailing.emoji 👍🏽 mix","post":true}
-{"fn":"repoSetupMarkerPath","args":["abchello world"],"ok":".mastra-sandbox/repos/abchello world","post":true}
-{"fn":"repoSetupMarkerPath","args":["aa..b"],"ok":".mastra-sandbox/repos/aa..b","post":true}
-{"fn":"repoSetupMarkerPath","args":["HELLOstraße"],"ok":".mastra-sandbox/repos/HELLOstraße","post":true}
-{"fn":"repoSetupMarkerPath","args":["İstanbul  padded  "],"ok":".mastra-sandbox/repos/İstanbul  padded  ","post":true}
-{"fn":"repoSetupMarkerPath","args":["ahello"],"ok":".mastra-sandbox/repos/ahello","post":true}
-{"fn":"repoSetupMarkerPath","args":["hello worldabc"],"ok":".mastra-sandbox/repos/hello worldabc","post":true}
-{"fn":"repoSetupMarkerPath","args":["line1\nline2:"],"ok":".mastra-sandbox/repos/line1\nline2:","post":true}
-{"fn":"repoSetupMarkerPath","args":["trailing.ns:key.path"],"ok":".mastra-sandbox/repos/trailing.ns:key.path","post":true}
-{"fn":"repoSetupMarkerPath","args":["emoji 👍🏽 mixline1\nline2"],"ok":".mastra-sandbox/repos/emoji 👍🏽 mixline1\nline2","post":true}
-{"fn":"repoSetupMarkerPath","args":["tab\tseparatedns:key.path"],"ok":".mastra-sandbox/repos/tab\tseparatedns:key.path","post":true}
-{"fn":"repoSetupMarkerPath","args":["HELLO.leading"],"ok":".mastra-sandbox/repos/HELLO.leading","post":true}
-{"fn":"repoSetupMarkerPath","args":["ΣΊΣΥΦΟΣ.leading"],"ok":".mastra-sandbox/repos/ΣΊΣΥΦΟΣ.leading","post":true}
-{"fn":"repoSetupMarkerPath","args":["./x/**/*.json:"],"ok":".mastra-sandbox/repos/./x/**/*.json:","post":true}
-{"fn":"repoSetupMarkerPath","args":["😀😀"],"ok":".mastra-sandbox/repos/😀😀","post":true}
-{"fn":"repoSetupMarkerPath","args":["ns:key.path😀"],"ok":".mastra-sandbox/repos/ns:key.path😀","post":true}
-{"fn":"repoSetupMarkerPath","args":["ünïcödéemoji 👍🏽 mix"],"ok":".mastra-sandbox/repos/ünïcödéemoji 👍🏽 mix","post":true}
-{"fn":"repoSetupMarkerPath","args":["straße  padded  "],"ok":".mastra-sandbox/repos/straße  padded  ","post":true}
-{"fn":"repoSetupMarkerPath","args":["./x/**/*.jsonsrc/a/b.ts"],"ok":".mastra-sandbox/repos/./x/**/*.jsonsrc/a/b.ts","post":true}
-{"fn":"repoSetupMarkerPath","args":["src/a/b.ts  padded  "],"ok":".mastra-sandbox/repos/src/a/b.ts  padded  ","post":true}
-{"fn":"repoSetupMarkerPath","args":["﻿bom{name} has {count} items"],"ok":".mastra-sandbox/repos/﻿bom{name} has {count} items","post":true}
-{"fn":"repoSetupMarkerPath","args":["./x/**/*.jsona:b:c"],"ok":".mastra-sandbox/repos/./x/**/*.jsona:b:c","post":true}
-{"fn":"repoSetupMarkerPath","args":["hello world😀"],"ok":".mastra-sandbox/repos/hello world😀","post":true}
-{"fn":"repoSetupMarkerPath","args":["İstanbul﻿bom"],"ok":".mastra-sandbox/repos/İstanbul﻿bom","post":true}
-{"fn":"repoSetupMarkerPath","args":[":Hello World"],"ok":".mastra-sandbox/repos/:Hello World","post":true}
-{"fn":"repoSetupMarkerPath","args":["abcİstanbul"],"ok":".mastra-sandbox/repos/abcİstanbul","post":true}
-{"fn":"repoSetupMarkerPath","args":["hello worldab"],"ok":".mastra-sandbox/repos/hello worldab","post":true}
-{"fn":"repoSetupMarkerPath","args":["﻿bomhello world"],"ok":".mastra-sandbox/repos/﻿bomhello world","post":true}
-{"fn":"repoSetupMarkerPath","args":["a😀b😀ckey_name-1"],"ok":".mastra-sandbox/repos/a😀b😀ckey_name-1","post":true}
-{"fn":"repoSetupMarkerPath","args":["line1\nline2hello world"],"ok":".mastra-sandbox/repos/line1\nline2hello world","post":true}
-{"fn":"repoSetupMarkerPath","args":["line1\nline2key_name-1"],"ok":".mastra-sandbox/repos/line1\nline2key_name-1","post":true}
-{"fn":"repoSetupMarkerPath","args":["key_name-1src/a/b.ts"],"ok":".mastra-sandbox/repos/key_name-1src/a/b.ts","post":true}
-{"fn":"repoSetupMarkerPath","args":["trailing.a..b"],"ok":".mastra-sandbox/repos/trailing.a..b","post":true}
-{"fn":"repoSetupMarkerPath","args":["  padded  emoji 👍🏽 mix"],"ok":".mastra-sandbox/repos/  padded  emoji 👍🏽 mix","post":true}
-{"fn":"repoSetupMarkerPath","args":["a:b:ca:b:c"],"ok":".mastra-sandbox/repos/a:b:ca:b:c","post":true}
-{"fn":"repoSetupMarkerPath","args":["{name} has {count} itemsline1\nline2"],"ok":".mastra-sandbox/repos/{name} has {count} itemsline1\nline2","post":true}
-{"fn":"repoSetupMarkerPath","args":[".leading﻿bom"],"ok":".mastra-sandbox/repos/.leading﻿bom","post":true}
-{"fn":"repoSetupMarkerPath","args":[":straße"],"ok":".mastra-sandbox/repos/:straße","post":true}
-{"fn":"repoSetupMarkerPath","args":["a:"],"ok":".mastra-sandbox/repos/a:","post":true}
-{"fn":"repoSetupMarkerPath","args":["key_name-1﻿bom"],"ok":".mastra-sandbox/repos/key_name-1﻿bom","post":true}
-{"fn":"repoSetupMarkerPath","args":["emoji 👍🏽 mixabc"],"ok":".mastra-sandbox/repos/emoji 👍🏽 mixabc","post":true}
-{"fn":"repoSetupMarkerPath","args":["key_name-1  padded  "],"ok":".mastra-sandbox/repos/key_name-1  padded  ","post":true}
-{"fn":"repoSetupMarkerPath","args":["helloa:b:c"],"ok":".mastra-sandbox/repos/helloa:b:c","post":true}
-{"fn":"repoSetupMarkerPath","args":["é日本語のテキスト"],"ok":".mastra-sandbox/repos/é日本語のテキスト","post":true}
-{"fn":"repoSetupMarkerPath","args":["﻿bom.leading"],"ok":".mastra-sandbox/repos/﻿bom.leading","post":true}
-{"fn":"repoSetupMarkerPath","args":["HELLO{name} has {count} items"],"ok":".mastra-sandbox/repos/HELLO{name} has {count} items","post":true}
-{"fn":"repoSetupMarkerPath","args":["{name} has {count} items  padded  "],"ok":".mastra-sandbox/repos/{name} has {count} items  padded  ","post":true}
-{"fn":"repoSetupMarkerPath","args":["a😀b😀c.leading"],"ok":".mastra-sandbox/repos/a😀b😀c.leading","post":true}
-{"fn":"repoSetupMarkerPath","args":["é./x/**/*.json"],"ok":".mastra-sandbox/repos/é./x/**/*.json","post":true}
-{"fn":"repoSetupMarkerPath","args":["a..bns:key.path"],"ok":".mastra-sandbox/repos/a..bns:key.path","post":true}
-{"fn":"repoSetupMarkerPath","args":["é.leading"],"ok":".mastra-sandbox/repos/é.leading","post":true}
-{"fn":"repoSetupMarkerPath","args":[":﻿bom"],"ok":".mastra-sandbox/repos/:﻿bom","post":true}
-{"fn":"repoSetupMarkerPath","args":["hellohello world"],"ok":".mastra-sandbox/repos/hellohello world","post":true}
-{"fn":"repoSetupMarkerPath","args":["  padded  ab"],"ok":".mastra-sandbox/repos/  padded  ab","post":true}
-{"fn":"repoSetupMarkerPath","args":[".leadinga😀b😀c"],"ok":".mastra-sandbox/repos/.leadinga😀b😀c","post":true}
-{"fn":"repoSetupMarkerPath","args":["HELLOa:b:c"],"ok":".mastra-sandbox/repos/HELLOa:b:c","post":true}
-{"fn":"repoSetupMarkerPath","args":["akey_name-1"],"ok":".mastra-sandbox/repos/akey_name-1","post":true}
-{"fn":"repoSetupMarkerPath","args":[".leadingHello World"],"ok":".mastra-sandbox/repos/.leadingHello World","post":true}
-{"fn":"repoSetupMarkerPath","args":["a.b.cstraße"],"ok":".mastra-sandbox/repos/a.b.cstraße","post":true}
-{"fn":"repoSetupMarkerPath","args":["abctrailing."],"ok":".mastra-sandbox/repos/abctrailing.","post":true}
-{"fn":"repoSetupMarkerPath","args":["HELLOa"],"ok":".mastra-sandbox/repos/HELLOa","post":true}
-{"fn":"repoSetupMarkerPath","args":["abc./x/**/*.json"],"ok":".mastra-sandbox/repos/abc./x/**/*.json","post":true}
-{"fn":"repoSetupMarkerPath","args":["helloİstanbul"],"ok":".mastra-sandbox/repos/helloİstanbul","post":true}
-{"fn":"repoSetupMarkerPath","args":["src/a/b.tssrc/a/b.ts"],"ok":".mastra-sandbox/repos/src/a/b.tssrc/a/b.ts","post":true}
-{"fn":"repoSetupMarkerPath","args":["tab\tseparatedΣΊΣΥΦΟΣ"],"ok":".mastra-sandbox/repos/tab\tseparatedΣΊΣΥΦΟΣ","post":true}
-{"fn":"repoSetupMarkerPath","args":["HELLOhello"],"ok":".mastra-sandbox/repos/HELLOhello","post":true}
-{"fn":"repoSetupMarkerPath","args":["aba"],"ok":".mastra-sandbox/repos/aba","post":true}
-{"fn":"repoSetupMarkerPath","args":["étab\tseparated"],"ok":".mastra-sandbox/repos/étab\tseparated","post":true}
-{"fn":"repoSetupMarkerPath","args":["aline1\nline2"],"ok":".mastra-sandbox/repos/aline1\nline2","post":true}
-{"fn":"repoSetupMarkerPath","args":["Hello Worldline1\nline2"],"ok":".mastra-sandbox/repos/Hello Worldline1\nline2","post":true}
-{"fn":"repoSetupMarkerPath","args":["a  padded  "],"ok":".mastra-sandbox/repos/a  padded  ","post":true}
-{"fn":"repoSetupMarkerPath","args":["ns:key.pathΣΊΣΥΦΟΣ"],"ok":".mastra-sandbox/repos/ns:key.pathΣΊΣΥΦΟΣ","post":true}
-{"fn":"repoSetupMarkerPath","args":["./x/**/*.jsonHello World"],"ok":".mastra-sandbox/repos/./x/**/*.jsonHello World","post":true}
-{"fn":"repoSetupMarkerPath","args":["a😀b😀cHello World"],"ok":".mastra-sandbox/repos/a😀b😀cHello World","post":true}
-{"fn":"repoSetupMarkerPath","args":["straßea:b:c"],"ok":".mastra-sandbox/repos/straßea:b:c","post":true}
-{"fn":"repoSetupMarkerPath","args":["a.b.ca😀b😀c"],"ok":".mastra-sandbox/repos/a.b.ca😀b😀c","post":true}
-{"fn":"repoSetupMarkerPath","args":["﻿bom:"],"ok":".mastra-sandbox/repos/﻿bom:","post":true}
-{"fn":"repoSetupMarkerPath","args":["a..bemoji 👍🏽 mix"],"ok":".mastra-sandbox/repos/a..bemoji 👍🏽 mix","post":true}
-{"fn":"repoSetupMarkerPath","args":["line1\nline2a"],"ok":".mastra-sandbox/repos/line1\nline2a","post":true}
-{"fn":"repoSetupMarkerPath","args":["a😀b😀cemoji 👍🏽 mix"],"ok":".mastra-sandbox/repos/a😀b😀cemoji 👍🏽 mix","post":true}
-{"fn":"repoSetupMarkerPath","args":["a.b.ctab\tseparated"],"ok":".mastra-sandbox/repos/a.b.ctab\tseparated","post":true}
-{"fn":"repoSetupMarkerPath","args":["abc.leading"],"ok":".mastra-sandbox/repos/abc.leading","post":true}
-{"fn":"repoSetupMarkerPath","args":["HELLOtab\tseparated"],"ok":".mastra-sandbox/repos/HELLOtab\tseparated","post":true}
-{"fn":"repoSetupMarkerPath","args":["straßens:key.path"],"ok":".mastra-sandbox/repos/straßens:key.path","post":true}
-{"fn":"repoSetupMarkerPath","args":["abcns:key.path"],"ok":".mastra-sandbox/repos/abcns:key.path","post":true}
-{"fn":"repoSetupMarkerPath","args":["  padded  a:b:c"],"ok":".mastra-sandbox/repos/  padded  a:b:c","post":true}
-{"fn":"repoSetupMarkerPath","args":["ans:key.path"],"ok":".mastra-sandbox/repos/ans:key.path","post":true}
-{"fn":"repoSetupMarkerPath","args":["日本語のテキストHELLO"],"ok":".mastra-sandbox/repos/日本語のテキストHELLO","post":true}
-{"fn":"repoSetupMarkerPath","args":["trailing../x/**/*.json"],"ok":".mastra-sandbox/repos/trailing../x/**/*.json","post":true}
-{"fn":"repoSetupMarkerPath","args":["key_name-1a..b"],"ok":".mastra-sandbox/repos/key_name-1a..b","post":true}
-{"fn":"repoSetupMarkerPath","args":["﻿bom  padded  "],"ok":".mastra-sandbox/repos/﻿bom  padded  ","post":true}
-{"fn":"repoSetupMarkerPath","args":["{name} has {count} items:"],"ok":".mastra-sandbox/repos/{name} has {count} items:","post":true}
-{"fn":"repoSetupMarkerPath","args":["abckey_name-1"],"ok":".mastra-sandbox/repos/abckey_name-1","post":true}
-{"fn":"repoSetupMarkerPath","args":["{name} has {count} items{name} has {count} items"],"ok":".mastra-sandbox/repos/{name} has {count} items{name} has {count} items","post":true}
-{"fn":"repoSetupMarkerPath","args":["  padded  ﻿bom"],"ok":".mastra-sandbox/repos/  padded  ﻿bom","post":true}
-{"fn":"repoSetupMarkerPath","args":["line1\nline2a😀b😀c"],"ok":".mastra-sandbox/repos/line1\nline2a😀b😀c","post":true}
-{"fn":"repoSetupMarkerPath","args":["é﻿bom"],"ok":".mastra-sandbox/repos/é﻿bom","post":true}
-{"fn":"repoSetupMarkerPath","args":["hello:"],"ok":".mastra-sandbox/repos/hello:","post":true}
-{"fn":"repoSetupMarkerPath","args":["aa.b.c"],"ok":".mastra-sandbox/repos/aa.b.c","post":true}
-{"fn":"repoSetupMarkerPath","args":["{name} has {count} items./x/**/*.json"],"ok":".mastra-sandbox/repos/{name} has {count} items./x/**/*.json","post":true}
-{"fn":"repoSetupMarkerPath","args":["İstanbulHello World"],"ok":".mastra-sandbox/repos/İstanbulHello World","post":true}
-{"fn":"repoSetupMarkerPath","args":["hello worldemoji 👍🏽 mix"],"ok":".mastra-sandbox/repos/hello worldemoji 👍🏽 mix","post":true}
-{"fn":"repoSetupMarkerPath","args":["a.b.ca"],"ok":".mastra-sandbox/repos/a.b.ca","post":true}
-{"fn":"repoSetupMarkerPath","args":["héllo wörld"],"ok":".mastra-sandbox/repos/héllo wörld","post":true}
-{"fn":"repoSetupMarkerPath","args":["👍🏽 thumbs"],"ok":".mastra-sandbox/repos/👍🏽 thumbs","post":true}
-{"fn":"repoSetupMarkerPath","args":["日本語"],"ok":".mastra-sandbox/repos/日本語","post":true}
-{"fn":"repoSetupMarkerPath","args":["ılık ırmak"],"ok":".mastra-sandbox/repos/ılık ırmak","post":true}
-{"fn":"repoSetupMarkerPath","args":["👨‍👩‍👧 family"],"ok":".mastra-sandbox/repos/👨‍👩‍👧 family","post":true}
-{"fn":"repoSetupMarkerPath","args":["a b"],"ok":".mastra-sandbox/repos/a b","post":true}
-{"fn":"repoSetupMarkerPath","args":["a😀b"],"ok":".mastra-sandbox/repos/a😀b","post":true}
-{"fn":"repoSetupMarkerPath","args":["a²b x½ y①"],"ok":".mastra-sandbox/repos/a²b x½ y①","post":true}
-{"fn":"repoSetupMarkerPath","args":["aⅠb Ⅻ"],"ok":".mastra-sandbox/repos/aⅠb Ⅻ","post":true}
-{"fn":"repoSetupMarkerPath","args":["a𐐀b 𝐀bc"],"ok":".mastra-sandbox/repos/a𐐀b 𝐀bc","post":true}
-{"fn":"repoSetupMarkerPath","args":["कि ٣٤"],"ok":".mastra-sandbox/repos/कि ٣٤","post":true}
-{"fn":"repoSetupMarkerPath","args":["Iı İi"],"ok":".mastra-sandbox/repos/Iı İi","post":true}
-{"fn":"repoSetupMarkerPath","args":["K K k"],"ok":".mastra-sandbox/repos/K K k","post":true}
-{"fn":"repoSetupMarkerPath","args":["ſ s S"],"ok":".mastra-sandbox/repos/ſ s S","post":true}
-{"fn":"repoSetupMarkerPath","args":["x‍y 👨‍👩‍👧"],"ok":".mastra-sandbox/repos/x‍y 👨‍👩‍👧","post":true}
-{"fn":"repoSetupMarkerPath","args":["a b c　d"],"ok":".mastra-sandbox/repos/a b c　d","post":true}
-{"fn":"repoSetupMarkerPath","args":["١٢٣ ٤٥"],"ok":".mastra-sandbox/repos/١٢٣ ٤٥","post":true}
-{"fn":"repoSetupMarkerPath","args":["𝟘𝟙 ²³"],"ok":".mastra-sandbox/repos/𝟘𝟙 ²³","post":true}
-{"fn":"repoSetupMarkerPath","args":["snake_case foo-bar o'neil"],"ok":".mastra-sandbox/repos/snake_case foo-bar o'neil","post":true}
-{"fn":"repoSetupMarkerPath","args":["ǅungla Ǆ"],"ok":".mastra-sandbox/repos/ǅungla Ǆ","post":true}
-{"fn":"repoSetupMarkerPath","args":["one\r\ntwo threefour"],"ok":".mastra-sandbox/repos/one\r\ntwo threefour","post":true}
-{"fn":"repoSetupMarkerPath","args":["café café"],"ok":".mastra-sandbox/repos/café café","post":true}
-{"fn":"repoSetupMarkerPath","args":["ΣΑΣ σας ς"],"ok":".mastra-sandbox/repos/ΣΑΣ σας ς","post":true}
+{"fn":"repoSetupMarkerPath","args":["straße"],"ok":".scarlett-sandbox/repos/straße","post":true}
+{"fn":"repoSetupMarkerPath","args":["a.b.c"],"ok":".scarlett-sandbox/repos/a.b.c","post":true}
+{"fn":"repoSetupMarkerPath","args":["  padded  "],"ok":".scarlett-sandbox/repos/  padded  ","post":true}
+{"fn":"repoSetupMarkerPath","args":["aa:b:c"],"ok":".scarlett-sandbox/repos/aa:b:c","post":true}
+{"fn":"repoSetupMarkerPath","args":["hello"],"ok":".scarlett-sandbox/repos/hello","post":true}
+{"fn":"repoSetupMarkerPath","args":["key_name-1"],"ok":".scarlett-sandbox/repos/key_name-1","post":true}
+{"fn":"repoSetupMarkerPath","args":[":"],"ok":".scarlett-sandbox/repos/:","post":true}
+{"fn":"repoSetupMarkerPath","args":["line1\nline2a..b"],"ok":".scarlett-sandbox/repos/line1\nline2a..b","post":true}
+{"fn":"repoSetupMarkerPath","args":["ΣΊΣΥΦΟΣ"],"ok":".scarlett-sandbox/repos/ΣΊΣΥΦΟΣ","post":true}
+{"fn":"repoSetupMarkerPath","args":["src/a/b.ts"],"ok":".scarlett-sandbox/repos/src/a/b.ts","post":true}
+{"fn":"repoSetupMarkerPath","args":["a"],"ok":".scarlett-sandbox/repos/a","post":true}
+{"fn":"repoSetupMarkerPath","args":["ab"],"ok":".scarlett-sandbox/repos/ab","post":true}
+{"fn":"repoSetupMarkerPath","args":["line1\nline2"],"ok":".scarlett-sandbox/repos/line1\nline2","post":true}
+{"fn":"repoSetupMarkerPath","args":["{name} has {count} itemsünïcödé"],"ok":".scarlett-sandbox/repos/{name} has {count} itemsünïcödé","post":true}
+{"fn":"repoSetupMarkerPath","args":["helloHello World"],"ok":".scarlett-sandbox/repos/helloHello World","post":true}
+{"fn":"repoSetupMarkerPath","args":["ns:key.path"],"ok":".scarlett-sandbox/repos/ns:key.path","post":true}
+{"fn":"repoSetupMarkerPath","args":["trailing."],"ok":".scarlett-sandbox/repos/trailing.","post":true}
+{"fn":"repoSetupMarkerPath","args":["ünïcödéünïcödé"],"ok":".scarlett-sandbox/repos/ünïcödéünïcödé","post":true}
+{"fn":"repoSetupMarkerPath","args":["İstanbul"],"ok":".scarlett-sandbox/repos/İstanbul","post":true}
+{"fn":"repoSetupMarkerPath","args":["{name} has {count} items"],"ok":".scarlett-sandbox/repos/{name} has {count} items","post":true}
+{"fn":"repoSetupMarkerPath","args":[""],"ok":".scarlett-sandbox/repos/","post":true}
+{"fn":"repoSetupMarkerPath","args":["atrailing."],"ok":".scarlett-sandbox/repos/atrailing.","post":true}
+{"fn":"repoSetupMarkerPath","args":["é"],"ok":".scarlett-sandbox/repos/é","post":true}
+{"fn":"repoSetupMarkerPath","args":["a😀b😀cé"],"ok":".scarlett-sandbox/repos/a😀b😀cé","post":true}
+{"fn":"repoSetupMarkerPath","args":["HELLO"],"ok":".scarlett-sandbox/repos/HELLO","post":true}
+{"fn":"repoSetupMarkerPath","args":["hello world"],"ok":".scarlett-sandbox/repos/hello world","post":true}
+{"fn":"repoSetupMarkerPath","args":[":日本語のテキスト"],"ok":".scarlett-sandbox/repos/:日本語のテキスト","post":true}
+{"fn":"repoSetupMarkerPath","args":["a😀b😀cabc"],"ok":".scarlett-sandbox/repos/a😀b😀cabc","post":true}
+{"fn":"repoSetupMarkerPath","args":["İstanbulstraße"],"ok":".scarlett-sandbox/repos/İstanbulstraße","post":true}
+{"fn":"repoSetupMarkerPath","args":["日本語のテキスト"],"ok":".scarlett-sandbox/repos/日本語のテキスト","post":true}
+{"fn":"repoSetupMarkerPath","args":["Hello Worldsrc/a/b.ts"],"ok":".scarlett-sandbox/repos/Hello Worldsrc/a/b.ts","post":true}
+{"fn":"repoSetupMarkerPath","args":["a..b"],"ok":".scarlett-sandbox/repos/a..b","post":true}
+{"fn":"repoSetupMarkerPath","args":[".leading"],"ok":".scarlett-sandbox/repos/.leading","post":true}
+{"fn":"repoSetupMarkerPath","args":["﻿bom"],"ok":".scarlett-sandbox/repos/﻿bom","post":true}
+{"fn":"repoSetupMarkerPath","args":["hello world:"],"ok":".scarlett-sandbox/repos/hello world:","post":true}
+{"fn":"repoSetupMarkerPath","args":["straßeabc"],"ok":".scarlett-sandbox/repos/straßeabc","post":true}
+{"fn":"repoSetupMarkerPath","args":["😀"],"ok":".scarlett-sandbox/repos/😀","post":true}
+{"fn":"repoSetupMarkerPath","args":["ünïcödé"],"ok":".scarlett-sandbox/repos/ünïcödé","post":true}
+{"fn":"repoSetupMarkerPath","args":["src/a/b.tstab\tseparated"],"ok":".scarlett-sandbox/repos/src/a/b.tstab\tseparated","post":true}
+{"fn":"repoSetupMarkerPath","args":["abc"],"ok":".scarlett-sandbox/repos/abc","post":true}
+{"fn":"repoSetupMarkerPath","args":["Hello World"],"ok":".scarlett-sandbox/repos/Hello World","post":true}
+{"fn":"repoSetupMarkerPath","args":["tab\tseparatedhello world"],"ok":".scarlett-sandbox/repos/tab\tseparatedhello world","post":true}
+{"fn":"repoSetupMarkerPath","args":["tab\tseparatedab"],"ok":".scarlett-sandbox/repos/tab\tseparatedab","post":true}
+{"fn":"repoSetupMarkerPath","args":["tab\tseparated{name} has {count} items"],"ok":".scarlett-sandbox/repos/tab\tseparated{name} has {count} items","post":true}
+{"fn":"repoSetupMarkerPath","args":["tab\tseparated"],"ok":".scarlett-sandbox/repos/tab\tseparated","post":true}
+{"fn":"repoSetupMarkerPath","args":["a.b.cΣΊΣΥΦΟΣ"],"ok":".scarlett-sandbox/repos/a.b.cΣΊΣΥΦΟΣ","post":true}
+{"fn":"repoSetupMarkerPath","args":["😀ab"],"ok":".scarlett-sandbox/repos/😀ab","post":true}
+{"fn":"repoSetupMarkerPath","args":["a:b:c"],"ok":".scarlett-sandbox/repos/a:b:c","post":true}
+{"fn":"repoSetupMarkerPath","args":["a😀b😀c"],"ok":".scarlett-sandbox/repos/a😀b😀c","post":true}
+{"fn":"repoSetupMarkerPath","args":["HELLOünïcödé"],"ok":".scarlett-sandbox/repos/HELLOünïcödé","post":true}
+{"fn":"repoSetupMarkerPath","args":["éhello world"],"ok":".scarlett-sandbox/repos/éhello world","post":true}
+{"fn":"repoSetupMarkerPath","args":["😀HELLO"],"ok":".scarlett-sandbox/repos/😀HELLO","post":true}
+{"fn":"repoSetupMarkerPath","args":["tab\tseparated﻿bom"],"ok":".scarlett-sandbox/repos/tab\tseparated﻿bom","post":true}
+{"fn":"repoSetupMarkerPath","args":["./x/**/*.jsonünïcödé"],"ok":".scarlett-sandbox/repos/./x/**/*.jsonünïcödé","post":true}
+{"fn":"repoSetupMarkerPath","args":["./x/**/*.json"],"ok":".scarlett-sandbox/repos/./x/**/*.json","post":true}
+{"fn":"repoSetupMarkerPath","args":["日本語のテキストa..b"],"ok":".scarlett-sandbox/repos/日本語のテキストa..b","post":true}
+{"fn":"repoSetupMarkerPath","args":["src/a/b.tsab"],"ok":".scarlett-sandbox/repos/src/a/b.tsab","post":true}
+{"fn":"repoSetupMarkerPath","args":["ns:key.pathkey_name-1"],"ok":".scarlett-sandbox/repos/ns:key.pathkey_name-1","post":true}
+{"fn":"repoSetupMarkerPath","args":["ünïcödéa😀b😀c"],"ok":".scarlett-sandbox/repos/ünïcödéa😀b😀c","post":true}
+{"fn":"repoSetupMarkerPath","args":["HELLO日本語のテキスト"],"ok":".scarlett-sandbox/repos/HELLO日本語のテキスト","post":true}
+{"fn":"repoSetupMarkerPath","args":["a:b:ckey_name-1"],"ok":".scarlett-sandbox/repos/a:b:ckey_name-1","post":true}
+{"fn":"repoSetupMarkerPath","args":["İstanbulİstanbul"],"ok":".scarlett-sandbox/repos/İstanbulİstanbul","post":true}
+{"fn":"repoSetupMarkerPath","args":["line1\nline2abc"],"ok":".scarlett-sandbox/repos/line1\nline2abc","post":true}
+{"fn":"repoSetupMarkerPath","args":["emoji 👍🏽 mix"],"ok":".scarlett-sandbox/repos/emoji 👍🏽 mix","post":true}
+{"fn":"repoSetupMarkerPath","args":["a:b:cΣΊΣΥΦΟΣ"],"ok":".scarlett-sandbox/repos/a:b:cΣΊΣΥΦΟΣ","post":true}
+{"fn":"repoSetupMarkerPath","args":["ünïcödé:"],"ok":".scarlett-sandbox/repos/ünïcödé:","post":true}
+{"fn":"repoSetupMarkerPath","args":["a日本語のテキスト"],"ok":".scarlett-sandbox/repos/a日本語のテキスト","post":true}
+{"fn":"repoSetupMarkerPath","args":["😀straße"],"ok":".scarlett-sandbox/repos/😀straße","post":true}
+{"fn":"repoSetupMarkerPath","args":["a.b.ctrailing."],"ok":".scarlett-sandbox/repos/a.b.ctrailing.","post":true}
+{"fn":"repoSetupMarkerPath","args":["éab"],"ok":".scarlett-sandbox/repos/éab","post":true}
+{"fn":"repoSetupMarkerPath","args":["{name} has {count} itemsİstanbul"],"ok":".scarlett-sandbox/repos/{name} has {count} itemsİstanbul","post":true}
+{"fn":"repoSetupMarkerPath","args":["emoji 👍🏽 mix日本語のテキスト"],"ok":".scarlett-sandbox/repos/emoji 👍🏽 mix日本語のテキスト","post":true}
+{"fn":"repoSetupMarkerPath","args":["ΣΊΣΥΦΟΣa.b.c"],"ok":".scarlett-sandbox/repos/ΣΊΣΥΦΟΣa.b.c","post":true}
+{"fn":"repoSetupMarkerPath","args":["hello world日本語のテキスト"],"ok":".scarlett-sandbox/repos/hello world日本語のテキスト","post":true}
+{"fn":"repoSetupMarkerPath","args":["{name} has {count} itemstab\tseparated"],"ok":".scarlett-sandbox/repos/{name} has {count} itemstab\tseparated","post":true}
+{"fn":"repoSetupMarkerPath","args":["😀日本語のテキスト"],"ok":".scarlett-sandbox/repos/😀日本語のテキスト","post":true}
+{"fn":"repoSetupMarkerPath","args":["ns:key.path.leading"],"ok":".scarlett-sandbox/repos/ns:key.path.leading","post":true}
+{"fn":"repoSetupMarkerPath","args":["aemoji 👍🏽 mix"],"ok":".scarlett-sandbox/repos/aemoji 👍🏽 mix","post":true}
+{"fn":"repoSetupMarkerPath","args":["line1\nline2tab\tseparated"],"ok":".scarlett-sandbox/repos/line1\nline2tab\tseparated","post":true}
+{"fn":"repoSetupMarkerPath","args":["a.b.c.leading"],"ok":".scarlett-sandbox/repos/a.b.c.leading","post":true}
+{"fn":"repoSetupMarkerPath","args":["ΣΊΣΥΦΟΣHello World"],"ok":".scarlett-sandbox/repos/ΣΊΣΥΦΟΣHello World","post":true}
+{"fn":"repoSetupMarkerPath","args":[":ns:key.path"],"ok":".scarlett-sandbox/repos/:ns:key.path","post":true}
+{"fn":"repoSetupMarkerPath","args":["a.b.c﻿bom"],"ok":".scarlett-sandbox/repos/a.b.c﻿bom","post":true}
+{"fn":"repoSetupMarkerPath","args":["aabc"],"ok":".scarlett-sandbox/repos/aabc","post":true}
+{"fn":"repoSetupMarkerPath","args":["a:b:cemoji 👍🏽 mix"],"ok":".scarlett-sandbox/repos/a:b:cemoji 👍🏽 mix","post":true}
+{"fn":"repoSetupMarkerPath","args":["  padded  HELLO"],"ok":".scarlett-sandbox/repos/  padded  HELLO","post":true}
+{"fn":"repoSetupMarkerPath","args":["ns:key.pathHELLO"],"ok":".scarlett-sandbox/repos/ns:key.pathHELLO","post":true}
+{"fn":"repoSetupMarkerPath","args":["src/a/b.tsline1\nline2"],"ok":".scarlett-sandbox/repos/src/a/b.tsline1\nline2","post":true}
+{"fn":"repoSetupMarkerPath","args":["a:b:csrc/a/b.ts"],"ok":".scarlett-sandbox/repos/a:b:csrc/a/b.ts","post":true}
+{"fn":"repoSetupMarkerPath","args":[".leading:"],"ok":".scarlett-sandbox/repos/.leading:","post":true}
+{"fn":"repoSetupMarkerPath","args":["a.leading"],"ok":".scarlett-sandbox/repos/a.leading","post":true}
+{"fn":"repoSetupMarkerPath","args":["ΣΊΣΥΦΟΣa😀b😀c"],"ok":".scarlett-sandbox/repos/ΣΊΣΥΦΟΣa😀b😀c","post":true}
+{"fn":"repoSetupMarkerPath","args":["emoji 👍🏽 mixemoji 👍🏽 mix"],"ok":".scarlett-sandbox/repos/emoji 👍🏽 mixemoji 👍🏽 mix","post":true}
+{"fn":"repoSetupMarkerPath","args":["ab./x/**/*.json"],"ok":".scarlett-sandbox/repos/ab./x/**/*.json","post":true}
+{"fn":"repoSetupMarkerPath","args":["Hello World😀"],"ok":".scarlett-sandbox/repos/Hello World😀","post":true}
+{"fn":"repoSetupMarkerPath","args":["a.b.c日本語のテキスト"],"ok":".scarlett-sandbox/repos/a.b.c日本語のテキスト","post":true}
+{"fn":"repoSetupMarkerPath","args":["./x/**/*.json😀"],"ok":".scarlett-sandbox/repos/./x/**/*.json😀","post":true}
+{"fn":"repoSetupMarkerPath","args":["trailing.emoji 👍🏽 mix"],"ok":".scarlett-sandbox/repos/trailing.emoji 👍🏽 mix","post":true}
+{"fn":"repoSetupMarkerPath","args":["abchello world"],"ok":".scarlett-sandbox/repos/abchello world","post":true}
+{"fn":"repoSetupMarkerPath","args":["aa..b"],"ok":".scarlett-sandbox/repos/aa..b","post":true}
+{"fn":"repoSetupMarkerPath","args":["HELLOstraße"],"ok":".scarlett-sandbox/repos/HELLOstraße","post":true}
+{"fn":"repoSetupMarkerPath","args":["İstanbul  padded  "],"ok":".scarlett-sandbox/repos/İstanbul  padded  ","post":true}
+{"fn":"repoSetupMarkerPath","args":["ahello"],"ok":".scarlett-sandbox/repos/ahello","post":true}
+{"fn":"repoSetupMarkerPath","args":["hello worldabc"],"ok":".scarlett-sandbox/repos/hello worldabc","post":true}
+{"fn":"repoSetupMarkerPath","args":["line1\nline2:"],"ok":".scarlett-sandbox/repos/line1\nline2:","post":true}
+{"fn":"repoSetupMarkerPath","args":["trailing.ns:key.path"],"ok":".scarlett-sandbox/repos/trailing.ns:key.path","post":true}
+{"fn":"repoSetupMarkerPath","args":["emoji 👍🏽 mixline1\nline2"],"ok":".scarlett-sandbox/repos/emoji 👍🏽 mixline1\nline2","post":true}
+{"fn":"repoSetupMarkerPath","args":["tab\tseparatedns:key.path"],"ok":".scarlett-sandbox/repos/tab\tseparatedns:key.path","post":true}
+{"fn":"repoSetupMarkerPath","args":["HELLO.leading"],"ok":".scarlett-sandbox/repos/HELLO.leading","post":true}
+{"fn":"repoSetupMarkerPath","args":["ΣΊΣΥΦΟΣ.leading"],"ok":".scarlett-sandbox/repos/ΣΊΣΥΦΟΣ.leading","post":true}
+{"fn":"repoSetupMarkerPath","args":["./x/**/*.json:"],"ok":".scarlett-sandbox/repos/./x/**/*.json:","post":true}
+{"fn":"repoSetupMarkerPath","args":["😀😀"],"ok":".scarlett-sandbox/repos/😀😀","post":true}
+{"fn":"repoSetupMarkerPath","args":["ns:key.path😀"],"ok":".scarlett-sandbox/repos/ns:key.path😀","post":true}
+{"fn":"repoSetupMarkerPath","args":["ünïcödéemoji 👍🏽 mix"],"ok":".scarlett-sandbox/repos/ünïcödéemoji 👍🏽 mix","post":true}
+{"fn":"repoSetupMarkerPath","args":["straße  padded  "],"ok":".scarlett-sandbox/repos/straße  padded  ","post":true}
+{"fn":"repoSetupMarkerPath","args":["./x/**/*.jsonsrc/a/b.ts"],"ok":".scarlett-sandbox/repos/./x/**/*.jsonsrc/a/b.ts","post":true}
+{"fn":"repoSetupMarkerPath","args":["src/a/b.ts  padded  "],"ok":".scarlett-sandbox/repos/src/a/b.ts  padded  ","post":true}
+{"fn":"repoSetupMarkerPath","args":["﻿bom{name} has {count} items"],"ok":".scarlett-sandbox/repos/﻿bom{name} has {count} items","post":true}
+{"fn":"repoSetupMarkerPath","args":["./x/**/*.jsona:b:c"],"ok":".scarlett-sandbox/repos/./x/**/*.jsona:b:c","post":true}
+{"fn":"repoSetupMarkerPath","args":["hello world😀"],"ok":".scarlett-sandbox/repos/hello world😀","post":true}
+{"fn":"repoSetupMarkerPath","args":["İstanbul﻿bom"],"ok":".scarlett-sandbox/repos/İstanbul﻿bom","post":true}
+{"fn":"repoSetupMarkerPath","args":[":Hello World"],"ok":".scarlett-sandbox/repos/:Hello World","post":true}
+{"fn":"repoSetupMarkerPath","args":["abcİstanbul"],"ok":".scarlett-sandbox/repos/abcİstanbul","post":true}
+{"fn":"repoSetupMarkerPath","args":["hello worldab"],"ok":".scarlett-sandbox/repos/hello worldab","post":true}
+{"fn":"repoSetupMarkerPath","args":["﻿bomhello world"],"ok":".scarlett-sandbox/repos/﻿bomhello world","post":true}
+{"fn":"repoSetupMarkerPath","args":["a😀b😀ckey_name-1"],"ok":".scarlett-sandbox/repos/a😀b😀ckey_name-1","post":true}
+{"fn":"repoSetupMarkerPath","args":["line1\nline2hello world"],"ok":".scarlett-sandbox/repos/line1\nline2hello world","post":true}
+{"fn":"repoSetupMarkerPath","args":["line1\nline2key_name-1"],"ok":".scarlett-sandbox/repos/line1\nline2key_name-1","post":true}
+{"fn":"repoSetupMarkerPath","args":["key_name-1src/a/b.ts"],"ok":".scarlett-sandbox/repos/key_name-1src/a/b.ts","post":true}
+{"fn":"repoSetupMarkerPath","args":["trailing.a..b"],"ok":".scarlett-sandbox/repos/trailing.a..b","post":true}
+{"fn":"repoSetupMarkerPath","args":["  padded  emoji 👍🏽 mix"],"ok":".scarlett-sandbox/repos/  padded  emoji 👍🏽 mix","post":true}
+{"fn":"repoSetupMarkerPath","args":["a:b:ca:b:c"],"ok":".scarlett-sandbox/repos/a:b:ca:b:c","post":true}
+{"fn":"repoSetupMarkerPath","args":["{name} has {count} itemsline1\nline2"],"ok":".scarlett-sandbox/repos/{name} has {count} itemsline1\nline2","post":true}
+{"fn":"repoSetupMarkerPath","args":[".leading﻿bom"],"ok":".scarlett-sandbox/repos/.leading﻿bom","post":true}
+{"fn":"repoSetupMarkerPath","args":[":straße"],"ok":".scarlett-sandbox/repos/:straße","post":true}
+{"fn":"repoSetupMarkerPath","args":["a:"],"ok":".scarlett-sandbox/repos/a:","post":true}
+{"fn":"repoSetupMarkerPath","args":["key_name-1﻿bom"],"ok":".scarlett-sandbox/repos/key_name-1﻿bom","post":true}
+{"fn":"repoSetupMarkerPath","args":["emoji 👍🏽 mixabc"],"ok":".scarlett-sandbox/repos/emoji 👍🏽 mixabc","post":true}
+{"fn":"repoSetupMarkerPath","args":["key_name-1  padded  "],"ok":".scarlett-sandbox/repos/key_name-1  padded  ","post":true}
+{"fn":"repoSetupMarkerPath","args":["helloa:b:c"],"ok":".scarlett-sandbox/repos/helloa:b:c","post":true}
+{"fn":"repoSetupMarkerPath","args":["é日本語のテキスト"],"ok":".scarlett-sandbox/repos/é日本語のテキスト","post":true}
+{"fn":"repoSetupMarkerPath","args":["﻿bom.leading"],"ok":".scarlett-sandbox/repos/﻿bom.leading","post":true}
+{"fn":"repoSetupMarkerPath","args":["HELLO{name} has {count} items"],"ok":".scarlett-sandbox/repos/HELLO{name} has {count} items","post":true}
+{"fn":"repoSetupMarkerPath","args":["{name} has {count} items  padded  "],"ok":".scarlett-sandbox/repos/{name} has {count} items  padded  ","post":true}
+{"fn":"repoSetupMarkerPath","args":["a😀b😀c.leading"],"ok":".scarlett-sandbox/repos/a😀b😀c.leading","post":true}
+{"fn":"repoSetupMarkerPath","args":["é./x/**/*.json"],"ok":".scarlett-sandbox/repos/é./x/**/*.json","post":true}
+{"fn":"repoSetupMarkerPath","args":["a..bns:key.path"],"ok":".scarlett-sandbox/repos/a..bns:key.path","post":true}
+{"fn":"repoSetupMarkerPath","args":["é.leading"],"ok":".scarlett-sandbox/repos/é.leading","post":true}
+{"fn":"repoSetupMarkerPath","args":[":﻿bom"],"ok":".scarlett-sandbox/repos/:﻿bom","post":true}
+{"fn":"repoSetupMarkerPath","args":["hellohello world"],"ok":".scarlett-sandbox/repos/hellohello world","post":true}
+{"fn":"repoSetupMarkerPath","args":["  padded  ab"],"ok":".scarlett-sandbox/repos/  padded  ab","post":true}
+{"fn":"repoSetupMarkerPath","args":[".leadinga😀b😀c"],"ok":".scarlett-sandbox/repos/.leadinga😀b😀c","post":true}
+{"fn":"repoSetupMarkerPath","args":["HELLOa:b:c"],"ok":".scarlett-sandbox/repos/HELLOa:b:c","post":true}
+{"fn":"repoSetupMarkerPath","args":["akey_name-1"],"ok":".scarlett-sandbox/repos/akey_name-1","post":true}
+{"fn":"repoSetupMarkerPath","args":[".leadingHello World"],"ok":".scarlett-sandbox/repos/.leadingHello World","post":true}
+{"fn":"repoSetupMarkerPath","args":["a.b.cstraße"],"ok":".scarlett-sandbox/repos/a.b.cstraße","post":true}
+{"fn":"repoSetupMarkerPath","args":["abctrailing."],"ok":".scarlett-sandbox/repos/abctrailing.","post":true}
+{"fn":"repoSetupMarkerPath","args":["HELLOa"],"ok":".scarlett-sandbox/repos/HELLOa","post":true}
+{"fn":"repoSetupMarkerPath","args":["abc./x/**/*.json"],"ok":".scarlett-sandbox/repos/abc./x/**/*.json","post":true}
+{"fn":"repoSetupMarkerPath","args":["helloİstanbul"],"ok":".scarlett-sandbox/repos/helloİstanbul","post":true}
+{"fn":"repoSetupMarkerPath","args":["src/a/b.tssrc/a/b.ts"],"ok":".scarlett-sandbox/repos/src/a/b.tssrc/a/b.ts","post":true}
+{"fn":"repoSetupMarkerPath","args":["tab\tseparatedΣΊΣΥΦΟΣ"],"ok":".scarlett-sandbox/repos/tab\tseparatedΣΊΣΥΦΟΣ","post":true}
+{"fn":"repoSetupMarkerPath","args":["HELLOhello"],"ok":".scarlett-sandbox/repos/HELLOhello","post":true}
+{"fn":"repoSetupMarkerPath","args":["aba"],"ok":".scarlett-sandbox/repos/aba","post":true}
+{"fn":"repoSetupMarkerPath","args":["étab\tseparated"],"ok":".scarlett-sandbox/repos/étab\tseparated","post":true}
+{"fn":"repoSetupMarkerPath","args":["aline1\nline2"],"ok":".scarlett-sandbox/repos/aline1\nline2","post":true}
+{"fn":"repoSetupMarkerPath","args":["Hello Worldline1\nline2"],"ok":".scarlett-sandbox/repos/Hello Worldline1\nline2","post":true}
+{"fn":"repoSetupMarkerPath","args":["a  padded  "],"ok":".scarlett-sandbox/repos/a  padded  ","post":true}
+{"fn":"repoSetupMarkerPath","args":["ns:key.pathΣΊΣΥΦΟΣ"],"ok":".scarlett-sandbox/repos/ns:key.pathΣΊΣΥΦΟΣ","post":true}
+{"fn":"repoSetupMarkerPath","args":["./x/**/*.jsonHello World"],"ok":".scarlett-sandbox/repos/./x/**/*.jsonHello World","post":true}
+{"fn":"repoSetupMarkerPath","args":["a😀b😀cHello World"],"ok":".scarlett-sandbox/repos/a😀b😀cHello World","post":true}
+{"fn":"repoSetupMarkerPath","args":["straßea:b:c"],"ok":".scarlett-sandbox/repos/straßea:b:c","post":true}
+{"fn":"repoSetupMarkerPath","args":["a.b.ca😀b😀c"],"ok":".scarlett-sandbox/repos/a.b.ca😀b😀c","post":true}
+{"fn":"repoSetupMarkerPath","args":["﻿bom:"],"ok":".scarlett-sandbox/repos/﻿bom:","post":true}
+{"fn":"repoSetupMarkerPath","args":["a..bemoji 👍🏽 mix"],"ok":".scarlett-sandbox/repos/a..bemoji 👍🏽 mix","post":true}
+{"fn":"repoSetupMarkerPath","args":["line1\nline2a"],"ok":".scarlett-sandbox/repos/line1\nline2a","post":true}
+{"fn":"repoSetupMarkerPath","args":["a😀b😀cemoji 👍🏽 mix"],"ok":".scarlett-sandbox/repos/a😀b😀cemoji 👍🏽 mix","post":true}
+{"fn":"repoSetupMarkerPath","args":["a.b.ctab\tseparated"],"ok":".scarlett-sandbox/repos/a.b.ctab\tseparated","post":true}
+{"fn":"repoSetupMarkerPath","args":["abc.leading"],"ok":".scarlett-sandbox/repos/abc.leading","post":true}
+{"fn":"repoSetupMarkerPath","args":["HELLOtab\tseparated"],"ok":".scarlett-sandbox/repos/HELLOtab\tseparated","post":true}
+{"fn":"repoSetupMarkerPath","args":["straßens:key.path"],"ok":".scarlett-sandbox/repos/straßens:key.path","post":true}
+{"fn":"repoSetupMarkerPath","args":["abcns:key.path"],"ok":".scarlett-sandbox/repos/abcns:key.path","post":true}
+{"fn":"repoSetupMarkerPath","args":["  padded  a:b:c"],"ok":".scarlett-sandbox/repos/  padded  a:b:c","post":true}
+{"fn":"repoSetupMarkerPath","args":["ans:key.path"],"ok":".scarlett-sandbox/repos/ans:key.path","post":true}
+{"fn":"repoSetupMarkerPath","args":["日本語のテキストHELLO"],"ok":".scarlett-sandbox/repos/日本語のテキストHELLO","post":true}
+{"fn":"repoSetupMarkerPath","args":["trailing../x/**/*.json"],"ok":".scarlett-sandbox/repos/trailing../x/**/*.json","post":true}
+{"fn":"repoSetupMarkerPath","args":["key_name-1a..b"],"ok":".scarlett-sandbox/repos/key_name-1a..b","post":true}
+{"fn":"repoSetupMarkerPath","args":["﻿bom  padded  "],"ok":".scarlett-sandbox/repos/﻿bom  padded  ","post":true}
+{"fn":"repoSetupMarkerPath","args":["{name} has {count} items:"],"ok":".scarlett-sandbox/repos/{name} has {count} items:","post":true}
+{"fn":"repoSetupMarkerPath","args":["abckey_name-1"],"ok":".scarlett-sandbox/repos/abckey_name-1","post":true}
+{"fn":"repoSetupMarkerPath","args":["{name} has {count} items{name} has {count} items"],"ok":".scarlett-sandbox/repos/{name} has {count} items{name} has {count} items","post":true}
+{"fn":"repoSetupMarkerPath","args":["  padded  ﻿bom"],"ok":".scarlett-sandbox/repos/  padded  ﻿bom","post":true}
+{"fn":"repoSetupMarkerPath","args":["line1\nline2a😀b😀c"],"ok":".scarlett-sandbox/repos/line1\nline2a😀b😀c","post":true}
+{"fn":"repoSetupMarkerPath","args":["é﻿bom"],"ok":".scarlett-sandbox/repos/é﻿bom","post":true}
+{"fn":"repoSetupMarkerPath","args":["hello:"],"ok":".scarlett-sandbox/repos/hello:","post":true}
+{"fn":"repoSetupMarkerPath","args":["aa.b.c"],"ok":".scarlett-sandbox/repos/aa.b.c","post":true}
+{"fn":"repoSetupMarkerPath","args":["{name} has {count} items./x/**/*.json"],"ok":".scarlett-sandbox/repos/{name} has {count} items./x/**/*.json","post":true}
+{"fn":"repoSetupMarkerPath","args":["İstanbulHello World"],"ok":".scarlett-sandbox/repos/İstanbulHello World","post":true}
+{"fn":"repoSetupMarkerPath","args":["hello worldemoji 👍🏽 mix"],"ok":".scarlett-sandbox/repos/hello worldemoji 👍🏽 mix","post":true}
+{"fn":"repoSetupMarkerPath","args":["a.b.ca"],"ok":".scarlett-sandbox/repos/a.b.ca","post":true}
+{"fn":"repoSetupMarkerPath","args":["héllo wörld"],"ok":".scarlett-sandbox/repos/héllo wörld","post":true}
+{"fn":"repoSetupMarkerPath","args":["👍🏽 thumbs"],"ok":".scarlett-sandbox/repos/👍🏽 thumbs","post":true}
+{"fn":"repoSetupMarkerPath","args":["日本語"],"ok":".scarlett-sandbox/repos/日本語","post":true}
+{"fn":"repoSetupMarkerPath","args":["ılık ırmak"],"ok":".scarlett-sandbox/repos/ılık ırmak","post":true}
+{"fn":"repoSetupMarkerPath","args":["👨‍👩‍👧 family"],"ok":".scarlett-sandbox/repos/👨‍👩‍👧 family","post":true}
+{"fn":"repoSetupMarkerPath","args":["a b"],"ok":".scarlett-sandbox/repos/a b","post":true}
+{"fn":"repoSetupMarkerPath","args":["a😀b"],"ok":".scarlett-sandbox/repos/a😀b","post":true}
+{"fn":"repoSetupMarkerPath","args":["a²b x½ y①"],"ok":".scarlett-sandbox/repos/a²b x½ y①","post":true}
+{"fn":"repoSetupMarkerPath","args":["aⅠb Ⅻ"],"ok":".scarlett-sandbox/repos/aⅠb Ⅻ","post":true}
+{"fn":"repoSetupMarkerPath","args":["a𐐀b 𝐀bc"],"ok":".scarlett-sandbox/repos/a𐐀b 𝐀bc","post":true}
+{"fn":"repoSetupMarkerPath","args":["कि ٣٤"],"ok":".scarlett-sandbox/repos/कि ٣٤","post":true}
+{"fn":"repoSetupMarkerPath","args":["Iı İi"],"ok":".scarlett-sandbox/repos/Iı İi","post":true}
+{"fn":"repoSetupMarkerPath","args":["K K k"],"ok":".scarlett-sandbox/repos/K K k","post":true}
+{"fn":"repoSetupMarkerPath","args":["ſ s S"],"ok":".scarlett-sandbox/repos/ſ s S","post":true}
+{"fn":"repoSetupMarkerPath","args":["x‍y 👨‍👩‍👧"],"ok":".scarlett-sandbox/repos/x‍y 👨‍👩‍👧","post":true}
+{"fn":"repoSetupMarkerPath","args":["a b c　d"],"ok":".scarlett-sandbox/repos/a b c　d","post":true}
+{"fn":"repoSetupMarkerPath","args":["١٢٣ ٤٥"],"ok":".scarlett-sandbox/repos/١٢٣ ٤٥","post":true}
+{"fn":"repoSetupMarkerPath","args":["𝟘𝟙 ²³"],"ok":".scarlett-sandbox/repos/𝟘𝟙 ²³","post":true}
+{"fn":"repoSetupMarkerPath","args":["snake_case foo-bar o'neil"],"ok":".scarlett-sandbox/repos/snake_case foo-bar o'neil","post":true}
+{"fn":"repoSetupMarkerPath","args":["ǅungla Ǆ"],"ok":".scarlett-sandbox/repos/ǅungla Ǆ","post":true}
+{"fn":"repoSetupMarkerPath","args":["one\r\ntwo threefour"],"ok":".scarlett-sandbox/repos/one\r\ntwo threefour","post":true}
+{"fn":"repoSetupMarkerPath","args":["café café"],"ok":".scarlett-sandbox/repos/café café","post":true}
+{"fn":"repoSetupMarkerPath","args":["ΣΑΣ σας ς"],"ok":".scarlett-sandbox/repos/ΣΑΣ σας ς","post":true}
 {"fn":"normalizeSetupCommands","args":[["abc","HELLO",""]],"ok":["abc","HELLO"],"post":true}
 {"fn":"normalizeSetupCommands","args":[{"$undefined":true}],"ok":[],"post":true}
 {"fn":"normalizeSetupCommands","args":[["a😀b😀c"]],"ok":["a😀b😀c"],"post":true}
@@ -2423,10 +2423,10 @@
 {"fn":"setupMarkerContent","args":[["key_name-1a😀b😀c"]],"ok":"sha256:7d42b7d1319c56e613affda677116b73566d362137e79c4bc64a4ba5c00c187f","post":true}
 {"fn":"setupMarkerContent","args":[["tab\tseparated","İstanbul","straßeΣΊΣΥΦΟΣ"]],"ok":"sha256:bd3770dce779ee5423465765071802bb5c253b3761c894866312c1cfad2e366c","post":true}
 {"fn":"setupMarkerContent","args":[["﻿bom","hello world","hello"]],"ok":"sha256:022fd8028fa3bf7fec62cc5d02edb52d6b775c0718dc39fa3ae524b448f7d8a5","post":true}
-{"fn":"repoSetupMarkerPath","args":["mastra"],"ok":".mastra-sandbox/repos/mastra","post":true}
-{"fn":"repoSetupMarkerPath","args":[""],"ok":".mastra-sandbox/repos/","post":true}
-{"fn":"repoSetupMarkerPath","args":["folder/with space"],"ok":".mastra-sandbox/repos/folder/with space","post":true}
-{"fn":"repoSetupMarkerPath","args":["répo"],"ok":".mastra-sandbox/repos/répo","post":true}
+{"fn":"repoSetupMarkerPath","args":["scarlett"],"ok":".scarlett-sandbox/repos/scarlett","post":true}
+{"fn":"repoSetupMarkerPath","args":[""],"ok":".scarlett-sandbox/repos/","post":true}
+{"fn":"repoSetupMarkerPath","args":["folder/with space"],"ok":".scarlett-sandbox/repos/folder/with space","post":true}
+{"fn":"repoSetupMarkerPath","args":["répo"],"ok":".scarlett-sandbox/repos/répo","post":true}
 {"fn":"normalizeSetupCommands","args":[],"ok":[],"post":true}
 {"fn":"normalizeSetupCommands","args":["pnpm i"],"ok":["pnpm i"],"post":true}
 {"fn":"normalizeSetupCommands","args":[[" pnpm i ","","   ","pnpm build"]],"ok":[" pnpm i ","pnpm build"],"post":true}

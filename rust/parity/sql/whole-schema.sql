@@ -1,5 +1,5 @@
--- Fresh schema composed from pinned source-family fragments. Order: base Mastra/factory, board, project/run, work-item, intake/integration/source-control, provider/model, spans/function/trigger.
-CREATE TABLE IF NOT EXISTS public.mastra_mcp_clients (
+-- Fresh schema composed from pinned source-family fragments. Order: base Scarlett/factory, board, project/run, work-item, intake/integration/source-control, provider/model, spans/function/trigger.
+CREATE TABLE IF NOT EXISTS public.scarlett_mcp_clients (
     id text PRIMARY KEY NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_mcp_clients (
     "createdAtZ" timestamp with time zone DEFAULT NOW(),
     "updatedAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_mcp_client_versions (
+CREATE TABLE IF NOT EXISTS public.scarlett_mcp_client_versions (
     id text PRIMARY KEY NOT NULL,
     "mcpClientId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -23,8 +23,8 @@ CREATE TABLE IF NOT EXISTS public.mastra_mcp_client_versions (
     "createdAtZ" timestamp with time zone DEFAULT NOW()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_mcp_client_versions_client_version"
-    ON public.mastra_mcp_client_versions ("mcpClientId", "versionNumber");
-CREATE TABLE IF NOT EXISTS public.mastra_mcp_servers (
+    ON public.scarlett_mcp_client_versions ("mcpClientId", "versionNumber");
+CREATE TABLE IF NOT EXISTS public.scarlett_mcp_servers (
     id text PRIMARY KEY NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_mcp_servers (
     "createdAtZ" timestamp with time zone DEFAULT NOW(),
     "updatedAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_mcp_server_versions (
+CREATE TABLE IF NOT EXISTS public.scarlett_mcp_server_versions (
     id text PRIMARY KEY NOT NULL,
     "mcpServerId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_mcp_server_versions (
     "createdAtZ" timestamp with time zone DEFAULT NOW()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_mcp_server_versions_server_version"
-    ON public.mastra_mcp_server_versions ("mcpServerId", "versionNumber");
+    ON public.scarlett_mcp_server_versions ("mcpServerId", "versionNumber");
 CREATE TABLE IF NOT EXISTS factory_intake_routes (
     id uuid PRIMARY KEY,
     org_id text NOT NULL,
@@ -222,14 +222,14 @@ DO $$ BEGIN
 END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS factory_rule_ingress_tenant_identity_unique
     ON public.factory_rule_ingress USING btree (org_id, factory_project_id, identity);
-CREATE TABLE IF NOT EXISTS public.mastra_channel_config (
+CREATE TABLE IF NOT EXISTS public.scarlett_channel_config (
     platform text NOT NULL,
     data jsonb NOT NULL,
     "updatedAt" timestamp without time zone NOT NULL,
     "updatedAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT mastra_channel_config_pkey PRIMARY KEY (platform)
+    CONSTRAINT scarlett_channel_config_pkey PRIMARY KEY (platform)
 );
-CREATE TABLE IF NOT EXISTS public.mastra_channel_installations (
+CREATE TABLE IF NOT EXISTS public.scarlett_channel_installations (
     id text NOT NULL,
     platform text NOT NULL,
     "agentId" text NOT NULL,
@@ -242,13 +242,13 @@ CREATE TABLE IF NOT EXISTS public.mastra_channel_installations (
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT mastra_channel_installations_pkey PRIMARY KEY (id)
+    CONSTRAINT scarlett_channel_installations_pkey PRIMARY KEY (id)
 );
 CREATE INDEX IF NOT EXISTS idx_channel_installations_platform_agent
-    ON public.mastra_channel_installations USING btree (platform, "agentId");
+    ON public.scarlett_channel_installations USING btree (platform, "agentId");
 CREATE UNIQUE INDEX IF NOT EXISTS idx_channel_installations_webhook
-    ON public.mastra_channel_installations USING btree ("webhookId");
-CREATE TABLE IF NOT EXISTS public.mastra_notifications (
+    ON public.scarlett_channel_installations USING btree ("webhookId");
+CREATE TABLE IF NOT EXISTS public.scarlett_notifications (
     id text NOT NULL,
     "threadId" text NOT NULL,
     source text NOT NULL,
@@ -290,16 +290,16 @@ CREATE TABLE IF NOT EXISTS public.mastra_notifications (
     "deliverAtZ" timestamp with time zone DEFAULT now(),
     "summaryAtZ" timestamp with time zone DEFAULT now(),
     "lastDeliveryAttemptAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT mastra_notifications_pkey PRIMARY KEY ("threadId", id)
+    CONSTRAINT scarlett_notifications_pkey PRIMARY KEY ("threadId", id)
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_coalescing
-    ON public.mastra_notifications USING btree
+    ON public.scarlett_notifications USING btree
        ("threadId", source, kind, status, "agentId", "resourceId", "dedupeKey", "coalesceKey");
 CREATE INDEX IF NOT EXISTS idx_notifications_due
-    ON public.mastra_notifications USING btree (status, "deliverAt", "summaryAt");
+    ON public.scarlett_notifications USING btree (status, "deliverAt", "summaryAt");
 CREATE INDEX IF NOT EXISTS idx_notifications_thread_status_updated
-    ON public.mastra_notifications USING btree ("threadId", status, "updatedAt");
-CREATE TABLE IF NOT EXISTS "mastra_workspaces" (
+    ON public.scarlett_notifications USING btree ("threadId", status, "updatedAt");
+CREATE TABLE IF NOT EXISTS "scarlett_workspaces" (
     "id" TEXT PRIMARY KEY,
     "status" TEXT NOT NULL,
     "activeVersionId" TEXT,
@@ -310,7 +310,7 @@ CREATE TABLE IF NOT EXISTS "mastra_workspaces" (
     "createdAtZ" TIMESTAMPTZ DEFAULT now(),
     "updatedAtZ" TIMESTAMPTZ DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS "mastra_workspace_versions" (
+CREATE TABLE IF NOT EXISTS "scarlett_workspace_versions" (
     "id" TEXT PRIMARY KEY,
     "workspaceId" TEXT NOT NULL,
     "versionNumber" INTEGER NOT NULL,
@@ -330,8 +330,8 @@ CREATE TABLE IF NOT EXISTS "mastra_workspace_versions" (
     "createdAtZ" TIMESTAMPTZ DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_workspace_versions_workspace_version"
-    ON "mastra_workspace_versions" ("workspaceId", "versionNumber");
-CREATE TABLE IF NOT EXISTS "mastra_favorites" (
+    ON "scarlett_workspace_versions" ("workspaceId", "versionNumber");
+CREATE TABLE IF NOT EXISTS "scarlett_favorites" (
     "userId" TEXT NOT NULL,
     "entityType" TEXT NOT NULL,
     "entityId" TEXT NOT NULL,
@@ -340,8 +340,8 @@ CREATE TABLE IF NOT EXISTS "mastra_favorites" (
     PRIMARY KEY ("userId", "entityType", "entityId")
 );
 CREATE INDEX IF NOT EXISTS "idx_favorites_entity"
-    ON "mastra_favorites" ("entityType", "entityId");
-CREATE TABLE IF NOT EXISTS public.mastra_agent_versions (
+    ON "scarlett_favorites" ("entityType", "entityId");
+CREATE TABLE IF NOT EXISTS public.scarlett_agent_versions (
     id text NOT NULL,
     "agentId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -371,9 +371,9 @@ CREATE TABLE IF NOT EXISTS public.mastra_agent_versions (
     "changeMessage" text,
     "createdAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT mastra_agent_versions_pkey PRIMARY KEY (id)
+    CONSTRAINT scarlett_agent_versions_pkey PRIMARY KEY (id)
 );
-CREATE TABLE IF NOT EXISTS public.mastra_agents (
+CREATE TABLE IF NOT EXISTS public.scarlett_agents (
     id text NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -385,9 +385,9 @@ CREATE TABLE IF NOT EXISTS public.mastra_agents (
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT mastra_agents_pkey PRIMARY KEY (id)
+    CONSTRAINT scarlett_agents_pkey PRIMARY KEY (id)
 );
-CREATE TABLE IF NOT EXISTS public.mastra_workflow_definitions (
+CREATE TABLE IF NOT EXISTS public.scarlett_workflow_definitions (
     id text NOT NULL,
     description text,
     metadata jsonb,
@@ -404,10 +404,10 @@ CREATE TABLE IF NOT EXISTS public.mastra_workflow_definitions (
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT mastra_workflow_definitions_pkey PRIMARY KEY (id)
+    CONSTRAINT scarlett_workflow_definitions_pkey PRIMARY KEY (id)
 );
 CREATE INDEX IF NOT EXISTS idx_workflow_definitions_status
-    ON public.mastra_workflow_definitions USING btree (status);
+    ON public.scarlett_workflow_definitions USING btree (status);
 CREATE TABLE IF NOT EXISTS factory_run_bindings (
     id uuid NOT NULL,
     org_id text NOT NULL,
@@ -461,7 +461,7 @@ CREATE INDEX IF NOT EXISTS factory_pending_starts_claim_idx
     ON factory_pending_starts (status, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS factory_pending_starts_tenant_kickoff_unique
     ON factory_pending_starts (org_id, factory_project_id, kickoff_key);
-CREATE TABLE IF NOT EXISTS public.mastra_prompt_blocks (
+CREATE TABLE IF NOT EXISTS public.scarlett_prompt_blocks (
     id text PRIMARY KEY NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -472,7 +472,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_prompt_blocks (
     "createdAtZ" timestamp with time zone DEFAULT NOW(),
     "updatedAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_prompt_block_versions (
+CREATE TABLE IF NOT EXISTS public.scarlett_prompt_block_versions (
     id text PRIMARY KEY NOT NULL,
     "blockId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -487,8 +487,8 @@ CREATE TABLE IF NOT EXISTS public.mastra_prompt_block_versions (
     "createdAtZ" timestamp with time zone DEFAULT NOW()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_prompt_block_versions_block_version"
-    ON public.mastra_prompt_block_versions ("blockId", "versionNumber");
-CREATE TABLE IF NOT EXISTS public.mastra_skills (
+    ON public.scarlett_prompt_block_versions ("blockId", "versionNumber");
+CREATE TABLE IF NOT EXISTS public.scarlett_skills (
     id text PRIMARY KEY NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -500,7 +500,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_skills (
     "createdAtZ" timestamp with time zone DEFAULT NOW(),
     "updatedAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_skill_versions (
+CREATE TABLE IF NOT EXISTS public.scarlett_skill_versions (
     id text PRIMARY KEY NOT NULL,
     "skillId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -522,8 +522,8 @@ CREATE TABLE IF NOT EXISTS public.mastra_skill_versions (
     "createdAtZ" timestamp with time zone DEFAULT NOW()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_skill_versions_skill_version"
-    ON public.mastra_skill_versions ("skillId", "versionNumber");
-CREATE TABLE IF NOT EXISTS public.mastra_skill_blobs (
+    ON public.scarlett_skill_versions ("skillId", "versionNumber");
+CREATE TABLE IF NOT EXISTS public.scarlett_skill_blobs (
     hash text PRIMARY KEY NOT NULL,
     content text NOT NULL,
     size integer NOT NULL,
@@ -531,7 +531,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_skill_blobs (
     "createdAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS "mastra_datasets" (
+CREATE TABLE IF NOT EXISTS "scarlett_datasets" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "name" TEXT NOT NULL,
     "description" TEXT,
@@ -553,7 +553,7 @@ CREATE TABLE IF NOT EXISTS "mastra_datasets" (
     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
     "updatedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS "mastra_dataset_items" (
+CREATE TABLE IF NOT EXISTS "scarlett_dataset_items" (
     "id" TEXT NOT NULL,
     "datasetId" TEXT NOT NULL,
     "datasetVersion" INTEGER NOT NULL,
@@ -577,14 +577,14 @@ CREATE TABLE IF NOT EXISTS "mastra_dataset_items" (
     "updatedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
     PRIMARY KEY ("id", "datasetVersion")
 );
-CREATE TABLE IF NOT EXISTS "mastra_dataset_versions" (
+CREATE TABLE IF NOT EXISTS "scarlett_dataset_versions" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "datasetId" TEXT NOT NULL,
     "version" INTEGER NOT NULL,
     "createdAt" TIMESTAMP WITHOUT TIME ZONE NOT NULL,
     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS "mastra_experiments" (
+CREATE TABLE IF NOT EXISTS "scarlett_experiments" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "name" TEXT,
     "description" TEXT,
@@ -618,7 +618,7 @@ CREATE TABLE IF NOT EXISTS "mastra_experiments" (
     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
     "updatedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS "mastra_experiment_results" (
+CREATE TABLE IF NOT EXISTS "scarlett_experiment_results" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "experimentId" TEXT NOT NULL,
     "itemId" TEXT NOT NULL,
@@ -644,23 +644,23 @@ CREATE TABLE IF NOT EXISTS "mastra_experiment_results" (
     "completedAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now(),
     "createdAtZ" TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_validto" ON "mastra_dataset_items" ("datasetId", "validTo");
-CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_version" ON "mastra_dataset_items" ("datasetId", "datasetVersion");
-CREATE INDEX IF NOT EXISTS "idx_dataset_items_external_id_history" ON "mastra_dataset_items" ("datasetId", "externalId", "datasetVersion");
-CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_validto_deleted" ON "mastra_dataset_items" ("datasetId", "validTo", "isDeleted");
-CREATE INDEX IF NOT EXISTS "idx_dataset_versions_dataset_version" ON "mastra_dataset_versions" ("datasetId", "version");
-CREATE UNIQUE INDEX IF NOT EXISTS "idx_dataset_versions_dataset_version_unique" ON "mastra_dataset_versions" ("datasetId", "version");
-CREATE INDEX IF NOT EXISTS "idx_datasets_org_project" ON "mastra_datasets" ("organizationId", "projectId");
-CREATE INDEX IF NOT EXISTS "idx_datasets_candidate" ON "mastra_datasets" ("candidateKey", "candidateId");
-CREATE INDEX IF NOT EXISTS "idx_dataset_items_org_project" ON "mastra_dataset_items" ("organizationId", "projectId");
-CREATE INDEX IF NOT EXISTS "idx_experiments_datasetid" ON "mastra_experiments" ("datasetId");
-CREATE INDEX IF NOT EXISTS "idx_experiments_grouping" ON "mastra_experiments" ("experimentSetId", "comparisonId", "variantId", "trialIndex");
-CREATE INDEX IF NOT EXISTS "idx_experiment_results_experimentid" ON "mastra_experiment_results" ("experimentId");
-CREATE UNIQUE INDEX IF NOT EXISTS "idx_experiment_results_exp_item_attempt" ON "mastra_experiment_results" ("experimentId", "itemId", "attempt");
-CREATE INDEX IF NOT EXISTS "idx_experiments_org_project" ON "mastra_experiments" ("organizationId", "projectId");
-CREATE INDEX IF NOT EXISTS "idx_experiment_results_org_project" ON "mastra_experiment_results" ("organizationId", "projectId");
-CREATE INDEX IF NOT EXISTS "idx_experiment_results_tags_gin" ON "mastra_experiment_results" USING gin ("tags");
-CREATE TABLE IF NOT EXISTS public.mastra_threads (
+CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_validto" ON "scarlett_dataset_items" ("datasetId", "validTo");
+CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_version" ON "scarlett_dataset_items" ("datasetId", "datasetVersion");
+CREATE INDEX IF NOT EXISTS "idx_dataset_items_external_id_history" ON "scarlett_dataset_items" ("datasetId", "externalId", "datasetVersion");
+CREATE INDEX IF NOT EXISTS "idx_dataset_items_dataset_validto_deleted" ON "scarlett_dataset_items" ("datasetId", "validTo", "isDeleted");
+CREATE INDEX IF NOT EXISTS "idx_dataset_versions_dataset_version" ON "scarlett_dataset_versions" ("datasetId", "version");
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_dataset_versions_dataset_version_unique" ON "scarlett_dataset_versions" ("datasetId", "version");
+CREATE INDEX IF NOT EXISTS "idx_datasets_org_project" ON "scarlett_datasets" ("organizationId", "projectId");
+CREATE INDEX IF NOT EXISTS "idx_datasets_candidate" ON "scarlett_datasets" ("candidateKey", "candidateId");
+CREATE INDEX IF NOT EXISTS "idx_dataset_items_org_project" ON "scarlett_dataset_items" ("organizationId", "projectId");
+CREATE INDEX IF NOT EXISTS "idx_experiments_datasetid" ON "scarlett_experiments" ("datasetId");
+CREATE INDEX IF NOT EXISTS "idx_experiments_grouping" ON "scarlett_experiments" ("experimentSetId", "comparisonId", "variantId", "trialIndex");
+CREATE INDEX IF NOT EXISTS "idx_experiment_results_experimentid" ON "scarlett_experiment_results" ("experimentId");
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_experiment_results_exp_item_attempt" ON "scarlett_experiment_results" ("experimentId", "itemId", "attempt");
+CREATE INDEX IF NOT EXISTS "idx_experiments_org_project" ON "scarlett_experiments" ("organizationId", "projectId");
+CREATE INDEX IF NOT EXISTS "idx_experiment_results_org_project" ON "scarlett_experiment_results" ("organizationId", "projectId");
+CREATE INDEX IF NOT EXISTS "idx_experiment_results_tags_gin" ON "scarlett_experiment_results" USING gin ("tags");
+CREATE TABLE IF NOT EXISTS public.scarlett_threads (
     id text PRIMARY KEY NOT NULL,
     "resourceId" text NOT NULL,
     title text NOT NULL,
@@ -670,7 +670,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_threads (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_messages (
+CREATE TABLE IF NOT EXISTS public.scarlett_messages (
     id text PRIMARY KEY NOT NULL,
     thread_id text NOT NULL,
     content text NOT NULL,
@@ -680,7 +680,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_messages (
     "resourceId" text,
     "createdAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_resources (
+CREATE TABLE IF NOT EXISTS public.scarlett_resources (
     id text PRIMARY KEY NOT NULL,
     "workingMemory" text,
     metadata jsonb,
@@ -689,7 +689,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_resources (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_observational_memory (
+CREATE TABLE IF NOT EXISTS public.scarlett_observational_memory (
     id text PRIMARY KEY NOT NULL,
     "lookupKey" text NOT NULL,
     scope text NOT NULL,
@@ -731,21 +731,21 @@ CREATE TABLE IF NOT EXISTS public.mastra_observational_memory (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_memory_run_fences (
+CREATE TABLE IF NOT EXISTS public.scarlett_memory_run_fences (
     "runId" text PRIMARY KEY NOT NULL,
     generation bigint NOT NULL,
     "ownerId" text NOT NULL,
     "retiredAt" bigint
 );
-CREATE INDEX IF NOT EXISTS mastra_threads_resourceid_createdat_idx
-    ON public.mastra_threads ("resourceId", "createdAt" DESC);
-CREATE INDEX IF NOT EXISTS mastra_threads_metadata_gin_idx
-    ON public.mastra_threads USING gin (metadata jsonb_path_ops);
-CREATE INDEX IF NOT EXISTS mastra_messages_thread_id_createdat_idx
-    ON public.mastra_messages (thread_id, "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_threads_resourceid_createdat_idx
+    ON public.scarlett_threads ("resourceId", "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_threads_metadata_gin_idx
+    ON public.scarlett_threads USING gin (metadata jsonb_path_ops);
+CREATE INDEX IF NOT EXISTS scarlett_messages_thread_id_createdat_idx
+    ON public.scarlett_messages (thread_id, "createdAt" DESC);
 CREATE INDEX IF NOT EXISTS idx_om_lookup_key
-    ON public.mastra_observational_memory ("lookupKey");
-CREATE TABLE IF NOT EXISTS "public"."mastra_background_tasks" (
+    ON public.scarlett_observational_memory ("lookupKey");
+CREATE TABLE IF NOT EXISTS "public"."scarlett_background_tasks" (
     id text NOT NULL PRIMARY KEY,
     tool_call_id text NOT NULL,
     tool_name text NOT NULL,
@@ -776,15 +776,15 @@ CREATE TABLE IF NOT EXISTS "public"."mastra_background_tasks" (
     "leaseExpiresAtZ" timestamp with time zone DEFAULT now(),
     "expiresAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS "mastra_bg_tasks_status_created_at_idx"
-    ON public.mastra_background_tasks (status, "createdAt");
-CREATE INDEX IF NOT EXISTS "mastra_bg_tasks_agent_status_idx"
-    ON public.mastra_background_tasks (agent_id, status);
-CREATE INDEX IF NOT EXISTS "mastra_bg_tasks_thread_idx"
-    ON public.mastra_background_tasks (thread_id, "createdAt");
-CREATE INDEX IF NOT EXISTS "mastra_bg_tasks_tool_call_idx"
-    ON public.mastra_background_tasks (tool_call_id);
-CREATE TABLE IF NOT EXISTS "public"."mastra_schedules" (
+CREATE INDEX IF NOT EXISTS "scarlett_bg_tasks_status_created_at_idx"
+    ON public.scarlett_background_tasks (status, "createdAt");
+CREATE INDEX IF NOT EXISTS "scarlett_bg_tasks_agent_status_idx"
+    ON public.scarlett_background_tasks (agent_id, status);
+CREATE INDEX IF NOT EXISTS "scarlett_bg_tasks_thread_idx"
+    ON public.scarlett_background_tasks (thread_id, "createdAt");
+CREATE INDEX IF NOT EXISTS "scarlett_bg_tasks_tool_call_idx"
+    ON public.scarlett_background_tasks (tool_call_id);
+CREATE TABLE IF NOT EXISTS "public"."scarlett_schedules" (
     id text NOT NULL PRIMARY KEY,
     target jsonb NOT NULL,
     cron text NOT NULL,
@@ -801,9 +801,9 @@ CREATE TABLE IF NOT EXISTS "public"."mastra_schedules" (
     run_at bigint,
     end_at bigint
 );
-CREATE INDEX IF NOT EXISTS "idx_mastra_schedules_status_next_fire"
-    ON public.mastra_schedules (status, next_fire_at);
-CREATE TABLE IF NOT EXISTS "public"."mastra_schedule_triggers" (
+CREATE INDEX IF NOT EXISTS "idx_scarlett_schedules_status_next_fire"
+    ON public.scarlett_schedules (status, next_fire_at);
+CREATE TABLE IF NOT EXISTS "public"."scarlett_schedule_triggers" (
     id text NOT NULL PRIMARY KEY,
     schedule_id text NOT NULL,
     run_id text,
@@ -815,9 +815,9 @@ CREATE TABLE IF NOT EXISTS "public"."mastra_schedule_triggers" (
     parent_trigger_id text,
     metadata jsonb
 );
-CREATE INDEX IF NOT EXISTS "idx_mastra_schedule_triggers_schedule_fire"
-    ON public.mastra_schedule_triggers (schedule_id, actual_fire_at DESC);
-CREATE TABLE IF NOT EXISTS public.mastra_scorer_definition_versions (
+CREATE INDEX IF NOT EXISTS "idx_scarlett_schedule_triggers_schedule_fire"
+    ON public.scarlett_schedule_triggers (schedule_id, actual_fire_at DESC);
+CREATE TABLE IF NOT EXISTS public.scarlett_scorer_definition_versions (
     id text NOT NULL,
     "scorerDefinitionId" text NOT NULL,
     "versionNumber" integer NOT NULL,
@@ -833,9 +833,9 @@ CREATE TABLE IF NOT EXISTS public.mastra_scorer_definition_versions (
     "changeMessage" text,
     "createdAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT mastra_scorer_definition_versions_pkey PRIMARY KEY (id)
+    CONSTRAINT scarlett_scorer_definition_versions_pkey PRIMARY KEY (id)
 );
-CREATE TABLE IF NOT EXISTS public.mastra_scorer_definitions (
+CREATE TABLE IF NOT EXISTS public.scarlett_scorer_definitions (
     id text NOT NULL,
     status text NOT NULL,
     "activeVersionId" text,
@@ -847,9 +847,9 @@ CREATE TABLE IF NOT EXISTS public.mastra_scorer_definitions (
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT mastra_scorer_definitions_pkey PRIMARY KEY (id)
+    CONSTRAINT scarlett_scorer_definitions_pkey PRIMARY KEY (id)
 );
-CREATE TABLE IF NOT EXISTS public.mastra_scorers (
+CREATE TABLE IF NOT EXISTS public.scarlett_scorers (
     id text NOT NULL,
     "scorerId" text NOT NULL,
     "traceId" text,
@@ -887,13 +887,13 @@ CREATE TABLE IF NOT EXISTS public.mastra_scorers (
     "updatedAt" timestamp without time zone NOT NULL,
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now(),
-    CONSTRAINT mastra_scorers_pkey PRIMARY KEY (id)
+    CONSTRAINT scarlett_scorers_pkey PRIMARY KEY (id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_scorer_definition_versions_def_version
-    ON public.mastra_scorer_definition_versions USING btree ("scorerDefinitionId", "versionNumber");
-CREATE INDEX IF NOT EXISTS mastra_scores_trace_id_span_id_created_at_idx
-    ON public.mastra_scorers USING btree ("traceId", "spanId", "createdAt" DESC);
-CREATE TABLE IF NOT EXISTS public.mastra_thread_state (
+    ON public.scarlett_scorer_definition_versions USING btree ("scorerDefinitionId", "versionNumber");
+CREATE INDEX IF NOT EXISTS scarlett_scores_trace_id_span_id_created_at_idx
+    ON public.scarlett_scorers USING btree ("traceId", "spanId", "createdAt" DESC);
+CREATE TABLE IF NOT EXISTS public.scarlett_thread_state (
     "threadId" text NOT NULL,
     type text NOT NULL,
     value jsonb NOT NULL,
@@ -903,7 +903,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_thread_state (
     "updatedAtZ" timestamp with time zone DEFAULT now(),
     PRIMARY KEY ("threadId", type)
 );
-CREATE TABLE IF NOT EXISTS public.mastra_tool_provider_connections (
+CREATE TABLE IF NOT EXISTS public.scarlett_tool_provider_connections (
     "authorId" text NOT NULL,
     "providerId" text NOT NULL,
     "connectionId" text NOT NULL,
@@ -917,8 +917,8 @@ CREATE TABLE IF NOT EXISTS public.mastra_tool_provider_connections (
     PRIMARY KEY ("authorId", "providerId", "connectionId")
 );
 CREATE INDEX IF NOT EXISTS idx_tool_provider_connections_author
-    ON public.mastra_tool_provider_connections USING btree ("authorId", "providerId", toolkit);
-CREATE TABLE IF NOT EXISTS public.mastra_workflow_run_entries (
+    ON public.scarlett_tool_provider_connections USING btree ("authorId", "providerId", toolkit);
+CREATE TABLE IF NOT EXISTS public.scarlett_workflow_run_entries (
     workflow_name text NOT NULL,
     run_id text NOT NULL,
     seq integer NOT NULL,
@@ -927,14 +927,14 @@ CREATE TABLE IF NOT EXISTS public.mastra_workflow_run_entries (
     payload jsonb,
     first_seq integer
 );
-CREATE TABLE IF NOT EXISTS public.mastra_workflow_run_owners (
+CREATE TABLE IF NOT EXISTS public.scarlett_workflow_run_owners (
     "runId" text NOT NULL,
     generation bigint NOT NULL,
     "ownerId" text NOT NULL,
     "leaseExpiresAt" bigint,
     "updatedAt" bigint NOT NULL
 );
-CREATE TABLE IF NOT EXISTS public.mastra_workflow_runs (
+CREATE TABLE IF NOT EXISTS public.scarlett_workflow_runs (
     workflow_name text NOT NULL,
     run_id text NOT NULL,
     "resourceId" text,
@@ -954,7 +954,7 @@ CREATE TABLE IF NOT EXISTS public.mastra_workflow_runs (
     "createdAtZ" timestamp with time zone DEFAULT now(),
     "updatedAtZ" timestamp with time zone DEFAULT now()
 );
-CREATE TABLE IF NOT EXISTS public.mastra_workflow_snapshot (
+CREATE TABLE IF NOT EXISTS public.scarlett_workflow_snapshot (
     workflow_name text NOT NULL,
     run_id text NOT NULL,
     "resourceId" text,
@@ -966,41 +966,41 @@ CREATE TABLE IF NOT EXISTS public.mastra_workflow_snapshot (
 );
 DO $$ BEGIN
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'mastra_workflow_run_entries_pkey'
+        SELECT 1 FROM pg_constraint WHERE conname = 'scarlett_workflow_run_entries_pkey'
     ) THEN
-        ALTER TABLE ONLY public.mastra_workflow_run_entries ADD CONSTRAINT mastra_workflow_run_entries_pkey PRIMARY KEY (workflow_name, run_id, seq);
+        ALTER TABLE ONLY public.scarlett_workflow_run_entries ADD CONSTRAINT scarlett_workflow_run_entries_pkey PRIMARY KEY (workflow_name, run_id, seq);
     END IF;
 END $$;
 DO $$ BEGIN
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'mastra_workflow_run_owners_pkey'
+        SELECT 1 FROM pg_constraint WHERE conname = 'scarlett_workflow_run_owners_pkey'
     ) THEN
-        ALTER TABLE ONLY public.mastra_workflow_run_owners ADD CONSTRAINT mastra_workflow_run_owners_pkey PRIMARY KEY ("runId");
+        ALTER TABLE ONLY public.scarlett_workflow_run_owners ADD CONSTRAINT scarlett_workflow_run_owners_pkey PRIMARY KEY ("runId");
     END IF;
 END $$;
 DO $$ BEGIN
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'mastra_workflow_runs_pkey'
+        SELECT 1 FROM pg_constraint WHERE conname = 'scarlett_workflow_runs_pkey'
     ) THEN
-        ALTER TABLE ONLY public.mastra_workflow_runs ADD CONSTRAINT mastra_workflow_runs_pkey PRIMARY KEY (workflow_name, run_id);
+        ALTER TABLE ONLY public.scarlett_workflow_runs ADD CONSTRAINT scarlett_workflow_runs_pkey PRIMARY KEY (workflow_name, run_id);
     END IF;
 END $$;
 DO $$ BEGIN
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'public_mastra_workflow_snapshot_workflow_name_run_id_key'
+        SELECT 1 FROM pg_constraint WHERE conname = 'public_scarlett_workflow_snapshot_workflow_name_run_id_key'
     ) THEN
-        ALTER TABLE ONLY public.mastra_workflow_snapshot ADD CONSTRAINT public_mastra_workflow_snapshot_workflow_name_run_id_key UNIQUE (workflow_name, run_id);
+        ALTER TABLE ONLY public.scarlett_workflow_snapshot ADD CONSTRAINT public_scarlett_workflow_snapshot_workflow_name_run_id_key UNIQUE (workflow_name, run_id);
     END IF;
 END $$;
-ALTER TABLE ONLY public.mastra_workflow_snapshot REPLICA IDENTITY USING INDEX public_mastra_workflow_snapshot_workflow_name_run_id_key;
-CREATE INDEX IF NOT EXISTS mastra_workflow_run_entries_state_base_idx ON public.mastra_workflow_run_entries USING btree (((payload ->> 'workflowName'::text)), ((payload ->> 'runId'::text))) WHERE (kind = 'state-base'::text);
-CREATE INDEX IF NOT EXISTS mastra_workflow_run_entries_step_idx ON public.mastra_workflow_run_entries USING btree (workflow_name, run_id, kind, step_id, seq);
-CREATE INDEX IF NOT EXISTS mastra_workflow_runs_name_createdat_idx ON public.mastra_workflow_runs USING btree (workflow_name, "createdAt" DESC);
-CREATE INDEX IF NOT EXISTS mastra_workflow_runs_name_status_createdat_idx ON public.mastra_workflow_runs USING btree (workflow_name, status, "createdAt" DESC);
-CREATE INDEX IF NOT EXISTS mastra_workflow_runs_threadid_idx ON public.mastra_workflow_runs USING btree ("threadId");
-CREATE INDEX IF NOT EXISTS mastra_workflow_snapshot_name_createdat_idx ON public.mastra_workflow_snapshot USING btree (workflow_name, "createdAt" DESC);
-CREATE INDEX IF NOT EXISTS mastra_workflow_snapshot_name_status_createdat_idx ON public.mastra_workflow_snapshot USING btree (workflow_name, ((snapshot ->> 'status'::text)), "createdAt" DESC);
-CREATE INDEX IF NOT EXISTS mastra_workflow_snapshot_threadid_idx ON public.mastra_workflow_snapshot USING btree (COALESCE((jsonb_path_query_first(snapshot, '$."context".*?(@."status" == "suspended")."suspendPayload"."__streamState"."messageList"."memoryInfo"."threadId"'::jsonpath) #>> '{}'::text[]), (snapshot #>> '{context,input,messageListState,memoryInfo,threadId}'::text[])));
+ALTER TABLE ONLY public.scarlett_workflow_snapshot REPLICA IDENTITY USING INDEX public_scarlett_workflow_snapshot_workflow_name_run_id_key;
+CREATE INDEX IF NOT EXISTS scarlett_workflow_run_entries_state_base_idx ON public.scarlett_workflow_run_entries USING btree (((payload ->> 'workflowName'::text)), ((payload ->> 'runId'::text))) WHERE (kind = 'state-base'::text);
+CREATE INDEX IF NOT EXISTS scarlett_workflow_run_entries_step_idx ON public.scarlett_workflow_run_entries USING btree (workflow_name, run_id, kind, step_id, seq);
+CREATE INDEX IF NOT EXISTS scarlett_workflow_runs_name_createdat_idx ON public.scarlett_workflow_runs USING btree (workflow_name, "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_workflow_runs_name_status_createdat_idx ON public.scarlett_workflow_runs USING btree (workflow_name, status, "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_workflow_runs_threadid_idx ON public.scarlett_workflow_runs USING btree ("threadId");
+CREATE INDEX IF NOT EXISTS scarlett_workflow_snapshot_name_createdat_idx ON public.scarlett_workflow_snapshot USING btree (workflow_name, "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_workflow_snapshot_name_status_createdat_idx ON public.scarlett_workflow_snapshot USING btree (workflow_name, ((snapshot ->> 'status'::text)), "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_workflow_snapshot_threadid_idx ON public.scarlett_workflow_snapshot USING btree (COALESCE((jsonb_path_query_first(snapshot, '$."context".*?(@."status" == "suspended")."suspendPayload"."__streamState"."messageList"."memoryInfo"."threadId"'::jsonpath) #>> '{}'::text[]), (snapshot #>> '{context,input,messageListState,memoryInfo,threadId}'::text[])));
 --
 -- PostgreSQL database dump
 --
@@ -1944,7 +1944,7 @@ CREATE INDEX IF NOT EXISTS audit_events_org_occurred_idx ON public.audit_events 
 
 CREATE INDEX IF NOT EXISTS audit_events_org_project_occurred_idx ON public.audit_events USING btree (org_id, factory_project_id, occurred_at);
 -- Fresh-create DDL for the four factory initializer tables missing from earlier fragments.
--- Types/nullability and unique indexes follow the pinned @mastra/factory initializer schemas.
+-- Types/nullability and unique indexes follow the pinned @scarlett/factory initializer schemas.
 CREATE TABLE IF NOT EXISTS public.custom_providers (
     id uuid PRIMARY KEY,
     org_id text NOT NULL,
@@ -2034,7 +2034,7 @@ $$;
 
 --
 
-CREATE TABLE IF NOT EXISTS public.mastra_ai_spans (
+CREATE TABLE IF NOT EXISTS public.scarlett_ai_spans (
     "traceId" text NOT NULL,
     "spanId" text NOT NULL,
     name text NOT NULL,
@@ -2101,66 +2101,66 @@ CREATE TABLE IF NOT EXISTS public.mastra_ai_spans (
 
 DO $$ BEGIN
     IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'public_mastra_ai_spans_traceid_spanid_pk'
+        SELECT 1 FROM pg_constraint WHERE conname = 'public_scarlett_ai_spans_traceid_spanid_pk'
     ) THEN
-        ALTER TABLE ONLY public.mastra_ai_spans ADD CONSTRAINT public_mastra_ai_spans_traceid_spanid_pk PRIMARY KEY ("traceId", "spanId");
+        ALTER TABLE ONLY public.scarlett_ai_spans ADD CONSTRAINT public_scarlett_ai_spans_traceid_spanid_pk PRIMARY KEY ("traceId", "spanId");
     END IF;
 END $$;
 
 
 --
 
-CREATE INDEX IF NOT EXISTS mastra_ai_spans_entitytype_entityid_idx ON public.mastra_ai_spans USING btree ("entityType", "entityId");
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_entitytype_entityid_idx ON public.scarlett_ai_spans USING btree ("entityType", "entityId");
 
 
 --
 
-CREATE INDEX IF NOT EXISTS mastra_ai_spans_entitytype_entityname_idx ON public.mastra_ai_spans USING btree ("entityType", "entityName");
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_entitytype_entityname_idx ON public.scarlett_ai_spans USING btree ("entityType", "entityName");
 
 
 --
 
-CREATE INDEX IF NOT EXISTS mastra_ai_spans_metadata_gin_idx ON public.mastra_ai_spans USING gin (metadata);
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_metadata_gin_idx ON public.scarlett_ai_spans USING gin (metadata);
 
 
 --
 
-CREATE INDEX IF NOT EXISTS mastra_ai_spans_name_idx ON public.mastra_ai_spans USING btree (name);
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_name_idx ON public.scarlett_ai_spans USING btree (name);
 
 
 --
 
-CREATE INDEX IF NOT EXISTS mastra_ai_spans_orgid_userid_idx ON public.mastra_ai_spans USING btree ("organizationId", "userId");
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_orgid_userid_idx ON public.scarlett_ai_spans USING btree ("organizationId", "userId");
 
 
 --
 
-CREATE INDEX IF NOT EXISTS mastra_ai_spans_parentspanid_startedat_idx ON public.mastra_ai_spans USING btree ("parentSpanId", "startedAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_parentspanid_startedat_idx ON public.scarlett_ai_spans USING btree ("parentSpanId", "startedAt" DESC);
 
 
 --
 
-CREATE INDEX IF NOT EXISTS mastra_ai_spans_root_spans_idx ON public.mastra_ai_spans USING btree ("startedAt" DESC) WHERE ("parentSpanId" IS NULL);
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_root_spans_idx ON public.scarlett_ai_spans USING btree ("startedAt" DESC) WHERE ("parentSpanId" IS NULL);
 
 
 --
 
-CREATE INDEX IF NOT EXISTS mastra_ai_spans_spantype_startedat_idx ON public.mastra_ai_spans USING btree ("spanType", "startedAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_spantype_startedat_idx ON public.scarlett_ai_spans USING btree ("spanType", "startedAt" DESC);
 
 
 --
 
-CREATE INDEX IF NOT EXISTS mastra_ai_spans_tags_gin_idx ON public.mastra_ai_spans USING gin (tags);
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_tags_gin_idx ON public.scarlett_ai_spans USING gin (tags);
 
 
 --
 
-CREATE INDEX IF NOT EXISTS mastra_ai_spans_traceid_startedat_idx ON public.mastra_ai_spans USING btree ("traceId", "startedAt" DESC);
+CREATE INDEX IF NOT EXISTS scarlett_ai_spans_traceid_startedat_idx ON public.scarlett_ai_spans USING btree ("traceId", "startedAt" DESC);
 
 
 --
 
-CREATE OR REPLACE TRIGGER mastra_ai_spans_timestamps BEFORE INSERT OR UPDATE ON public.mastra_ai_spans FOR EACH ROW EXECUTE FUNCTION public.trigger_set_timestamps();
+CREATE OR REPLACE TRIGGER scarlett_ai_spans_timestamps BEFORE INSERT OR UPDATE ON public.scarlett_ai_spans FOR EACH ROW EXECUTE FUNCTION public.trigger_set_timestamps();
 
 
 --

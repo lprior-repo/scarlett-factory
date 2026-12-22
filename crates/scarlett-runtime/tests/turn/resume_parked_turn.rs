@@ -200,6 +200,10 @@ async fn approved_parked_call_runs_and_the_model_is_asked_again() -> TestResult 
     let result = final_result(asked_again);
     assert_eq!(result["type"], "tool_result");
     assert_eq!(result["tool_use_id"], "toolu_1");
+    assert_eq!(
+        result["content"], "{\"echoed\":\"hi\"}",
+        "the model receives the approved tool's actual result"
+    );
     Ok(())
 }
 

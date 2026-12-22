@@ -16,9 +16,9 @@ use crate::util::{
     run_psql_sql, run_self_in_bwrap, sha256_hex, wait_health_ready,
 };
 
-pub const WEB_PROVIDER_KEY_ROWS_SQL: &str = "SELECT COALESCE(json_agg(json_build_object('orgId',org_id,'userId',user_id,'provider',provider,'type',type,'data',CASE WHEN data::text LIKE '\"mastra:factory-secret:v1:%' THEN 'encrypted' ELSE data::text END,'refreshFailed',refresh_failed_at IS NOT NULL,'createdAgo',extract(epoch from now() - created_at)::int < 600,'updatedAgo',extract(epoch from now() - updated_at)::int < 600,'createdBeforeUpdated',created_at <= updated_at) ORDER BY org_id, provider, user_id NULLS FIRST),'[]'::json) FROM model_provider_credentials;";
+pub const WEB_PROVIDER_KEY_ROWS_SQL: &str = "SELECT COALESCE(json_agg(json_build_object('orgId',org_id,'userId',user_id,'provider',provider,'type',type,'data',CASE WHEN data::text LIKE '\"scarlett:factory-secret:v1:%' THEN 'encrypted' ELSE data::text END,'refreshFailed',refresh_failed_at IS NOT NULL,'createdAgo',extract(epoch from now() - created_at)::int < 600,'updatedAgo',extract(epoch from now() - updated_at)::int < 600,'createdBeforeUpdated',created_at <= updated_at) ORDER BY org_id, provider, user_id NULLS FIRST),'[]'::json) FROM model_provider_credentials;";
 
-pub const WEB_CONFIG_PROVIDERS_SELECTION_SQL: &str = "SELECT json_build_object('selection', metadata->'factoryModelSelection', 'model', metadata->'currentModelId', 'thinking', metadata->'thinkingLevel') FROM mastra_threads WHERE id='model-selection-thread' AND \"resourceId\"='local';";
+pub const WEB_CONFIG_PROVIDERS_SELECTION_SQL: &str = "SELECT json_build_object('selection', metadata->'factoryModelSelection', 'model', metadata->'currentModelId', 'thinking', metadata->'thinkingLevel') FROM scarlett_threads WHERE id='model-selection-thread' AND \"resourceId\"='local';";
 
 pub const WEB_CUSTOM_PROVIDERS_ROWS_SQL: &str = "SELECT jsonb_build_object('user', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', provider_id, 'name', name, 'url', url, 'models', models, 'auth', auth_scheme, 'key', api_key IS NOT NULL, 'headers', headers IS NOT NULL, 'check', last_check) ORDER BY provider_id) FROM user_custom_providers WHERE provider_id LIKE 'capture-%'), '[]'::jsonb), 'org', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', provider_id, 'name', name, 'url', url, 'models', models) ORDER BY provider_id) FROM custom_providers WHERE provider_id LIKE 'capture-%'), '[]'::jsonb));";
 
@@ -830,7 +830,7 @@ pub fn cmd_capture_web_intake_read(args: &[String]) -> Result<(), String> {
     let lab = TempDir::new("pg")?;
     let lab_path = lab.path();
     fs::create_dir_all(lab_path.join("home")).map_err(|e| format!("mkdir home: {e}"))?;
-    fs::create_dir_all(lab_path.join("mastra")).map_err(|e| format!("mkdir mastra: {e}"))?;
+    fs::create_dir_all(lab_path.join("scarlett")).map_err(|e| format!("mkdir scarlett: {e}"))?;
     copy_app_tree(&app, &lab_path.join("app"))?;
     let mut pg = PgCluster::init(lab_path, DEFAULT_PG_PORT)?;
     pg.start(10)?;
@@ -891,13 +891,13 @@ fn spawn_intake_server(
                 ("GITLAB_ACCESS_TOKEN", "offline-gitlab-token"),
                 ("GITLAB_BASE_URL", "http://127.0.0.1:4128"),
                 ("NODE_EXTRA_CA_CERTS", &ca_pem),
-                ("MASTRA_TELEMETRY_DISABLED", "1"),
+                ("SCARLETT_TELEMETRY_DISABLED", "1"),
                 ("FACTORY_CREDENTIAL_ENCRYPTION_KEY", DEFAULT_ENCRYPTION_KEY),
-                ("MASTRACODE_GITHUB_RECONCILE_ENABLED", "false"),
+                ("SCARLETTCODE_GITHUB_RECONCILE_ENABLED", "false"),
                 ("FACTORY_STATE_SECRET", DEFAULT_STATE_SECRET),
                 ("PORT", "4127"),
                 ("HOST", "127.0.0.1"),
-                ("MASTRA_AUTO_REFRESH_PROVIDERS", "false"),
+                ("SCARLETT_AUTO_REFRESH_PROVIDERS", "false"),
             ],
             None,
             &log,
@@ -999,7 +999,7 @@ pub fn cmd_capture_web_project_source_control(args: &[String]) -> Result<(), Str
         if !binary.is_empty() {
             pg.dropdb("scarlett_rust_parity", false)?;
             pg.createdb("scarlett_rust_parity")?;
-            for schema in ["mastra", "intake-integrations", "projects-runs"] {
+            for schema in ["scarlett", "intake-integrations", "projects-runs"] {
                 let path = repo_root()?.join("migrations").join(format!("whole-schema-{schema}.sql"));
                 if path.is_file() {
                     run_psql_file(&db, &path)?;
@@ -1083,12 +1083,12 @@ fn spawn_source_control_server(
                 ("HOME", &home),
                 ("DATABASE_URL", db),
                 ("SCARLETT_PARITY_DISPOSABLE_DB", "yes"),
-                ("MASTRA_TELEMETRY_DISABLED", "1"),
+                ("SCARLETT_TELEMETRY_DISABLED", "1"),
                 ("FACTORY_CREDENTIAL_ENCRYPTION_KEY", DEFAULT_ENCRYPTION_KEY),
                 ("FACTORY_STATE_SECRET", DEFAULT_STATE_SECRET),
                 ("PORT", "4127"),
                 ("HOST", "127.0.0.1"),
-                ("MASTRA_AUTO_REFRESH_PROVIDERS", "false"),
+                ("SCARLETT_AUTO_REFRESH_PROVIDERS", "false"),
                 ("GITHUB_ACCESS_TOKEN", "synthetic-github-token"),
                 ("GITLAB_ACCESS_TOKEN", "synthetic-gitlab-token"),
                 ("GITLAB_BASE_URL", "http://127.0.0.1:43999"),
@@ -1329,12 +1329,12 @@ fn spawn_voice_server(
                 ("HOME", &home),
                 ("DATABASE_URL", db),
                 ("SCARLETT_PARITY_DISPOSABLE_DB", "yes"),
-                ("MASTRA_TELEMETRY_DISABLED", "1"),
+                ("SCARLETT_TELEMETRY_DISABLED", "1"),
                 ("FACTORY_CREDENTIAL_ENCRYPTION_KEY", DEFAULT_ENCRYPTION_KEY),
                 ("FACTORY_STATE_SECRET", DEFAULT_STATE_SECRET),
                 ("PORT", "4127"),
                 ("HOST", "127.0.0.1"),
-                ("MASTRA_AUTO_REFRESH_PROVIDERS", "false"),
+                ("SCARLETT_AUTO_REFRESH_PROVIDERS", "false"),
                 ("OPENAI_BASE_URL", "http://127.0.0.1:4133/v1"),
             ],
             None,

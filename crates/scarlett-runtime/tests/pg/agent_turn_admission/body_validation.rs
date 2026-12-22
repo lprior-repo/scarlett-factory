@@ -2,7 +2,7 @@ use super::*;
 use scarlett_runtime::pg::agent_turn_admission::{
     ClaimOutcome, Settlement, begin_effect, claim_next_turn, settle_admission_turn,
 };
-use scarlett_runtime::pg::mastra_memory::{MemoryError, NewMessage, Order};
+use scarlett_runtime::pg::scarlett_memory::{MemoryError, NewMessage, Order};
 use serde_json::json;
 
 const TS_USER: &str = "2026-12-16T10:00:00.000Z";
@@ -15,7 +15,7 @@ async fn pair_validation_rejects_malformed_nonv2_reversed_and_out_of_range_bodie
     with_scratch(|pool, _options| async move {
         const THREAD: &str = "body-validation";
         const RESOURCE: &str = "resource-alpha";
-        scarlett_runtime::pg::mastra_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
+        scarlett_runtime::pg::scarlett_memory::ensure_thread(&pool, THREAD, RESOURCE).await?;
         let admitted = admit(&pool, THREAD, RESOURCE, json!({"turn": 1})).await?;
         let claimed = claim_next_turn(&pool, RESOURCE, THREAD, "owner-1", 600_000).await?;
         let ClaimOutcome::Claimed(_, _) = claimed else {
@@ -400,25 +400,25 @@ async fn pair_validation_rejects_malformed_nonv2_reversed_and_out_of_range_bodie
         // The stored column carries the production bytes verbatim: no
         // re-serialization, no normalization, no metadata shape drift.
         let stored_user_raw: String =
-            sqlx::query_scalar("SELECT content FROM mastra_messages WHERE id='msg-bv-ok-u'")
+            sqlx::query_scalar("SELECT content FROM scarlett_messages WHERE id='msg-bv-ok-u'")
                 .fetch_one(&pool)
                 .await?;
         assert_eq!(stored_user_raw, v2_text_body("leap prompt"));
         let stored_assistant_raw: String =
-            sqlx::query_scalar("SELECT content FROM mastra_messages WHERE id='msg-bv-ok-a'")
+            sqlx::query_scalar("SELECT content FROM scarlett_messages WHERE id='msg-bv-ok-a'")
                 .fetch_one(&pool)
                 .await?;
         assert_eq!(stored_assistant_raw, v2_text_body("leap answer"));
 
         let stored_user: serde_json::Value =
-            sqlx::query_scalar("SELECT content::json FROM mastra_messages WHERE id='msg-bv-ok-u'")
+            sqlx::query_scalar("SELECT content::json FROM scarlett_messages WHERE id='msg-bv-ok-u'")
                 .fetch_one(&pool)
                 .await?;
         assert_eq!(stored_user["format"], json!(2));
         assert_eq!(stored_user["content"], json!("leap prompt"));
         assert_eq!(stored_user["parts"][0]["text"], json!("leap prompt"));
         let stored_assistant: serde_json::Value =
-            sqlx::query_scalar("SELECT content::json FROM mastra_messages WHERE id='msg-bv-ok-a'")
+            sqlx::query_scalar("SELECT content::json FROM scarlett_messages WHERE id='msg-bv-ok-a'")
                 .fetch_one(&pool)
                 .await?;
         assert_eq!(stored_assistant["format"], json!(2));
@@ -426,17 +426,17 @@ async fn pair_validation_rejects_malformed_nonv2_reversed_and_out_of_range_bodie
         assert_eq!(stored_assistant["parts"][0]["text"], json!("leap answer"));
 
         let created_at: String =
-            sqlx::query_scalar("SELECT \"createdAt\"::text FROM mastra_messages WHERE id='msg-bv-ok-u'")
+            sqlx::query_scalar("SELECT \"createdAt\"::text FROM scarlett_messages WHERE id='msg-bv-ok-u'")
                 .fetch_one(&pool)
                 .await?;
         assert_eq!(created_at, "2024-02-29 00:00:00");
         let created_at_z: String =
-            sqlx::query_scalar("SELECT \"createdAtZ\"::text FROM mastra_messages WHERE id='msg-bv-ok-u'")
+            sqlx::query_scalar("SELECT \"createdAtZ\"::text FROM scarlett_messages WHERE id='msg-bv-ok-u'")
                 .fetch_one(&pool)
                 .await?;
         assert_eq!(created_at_z, "2024-02-29 00:00:00+00");
 
-        let messages = scarlett_runtime::pg::mastra_memory::list_messages(&pool, THREAD, RESOURCE, 0, 10, Order::Asc).await?;
+        let messages = scarlett_runtime::pg::scarlett_memory::list_messages(&pool, THREAD, RESOURCE, 0, 10, Order::Asc).await?;
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0]["id"], json!("msg-bv-ok-u"));
         assert_eq!(messages[0]["role"], json!("user"));
@@ -496,12 +496,12 @@ async fn pair_validation_rejects_malformed_nonv2_reversed_and_out_of_range_bodie
         assert!(!meta_settled.already_settled);
         assert_eq!(meta_settled.state, AdmissionState::Completed);
         let stored_meta: String =
-            sqlx::query_scalar("SELECT content FROM mastra_messages WHERE id='msg-bv-mk-u'")
+            sqlx::query_scalar("SELECT content FROM scarlett_messages WHERE id='msg-bv-mk-u'")
                 .fetch_one(&pool)
                 .await?;
         assert_eq!(stored_meta, META_BODY);
         let stored_meta_json: serde_json::Value =
-            sqlx::query_scalar("SELECT content::json FROM mastra_messages WHERE id='msg-bv-mk-u'")
+            sqlx::query_scalar("SELECT content::json FROM scarlett_messages WHERE id='msg-bv-mk-u'")
                 .fetch_one(&pool)
                 .await?;
         assert_eq!(stored_meta_json["parts"][0]["providerMetadata"]["openai"]["cacheControl"], json!(true));

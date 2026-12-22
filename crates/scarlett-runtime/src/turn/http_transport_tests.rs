@@ -431,6 +431,32 @@ fn url_credentials_are_redacted_from_transport_errors() -> TestResult {
 }
 
 #[test]
+fn post_does_not_follow_redirects_or_forward_to_redirect_target() -> TestResult {
+    let target_listener = TcpListener::bind("127.0.0.1:0")?;
+    target_listener.set_nonblocking(true)?;
+    let target_url = format!("http://{}", target_listener.local_addr()?);
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = Url::parse(&format!("http://{}", listener.local_addr()?))?;
+    let peer = thread::spawn(move || redirect_reply_peer(listener, &target_url));
+    let transport = HttpTransport::new();
+
+    let response = transport.post(url, HeaderMap::new(), "{}", None)?;
+    let ResponseBody::Text(body) = response.body else {
+        return Err("expected buffered redirect response".into());
+    };
+    assert_eq!(response.status, 302);
+    assert_eq!(body, "redirect");
+    match target_listener.accept() {
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+        Ok(_) => return Err("redirect target received a forwarded request".into()),
+        Err(error) => return Err(error.into()),
+    }
+    peer.join().map_err(|_| "peer thread panicked")??;
+    drop(transport);
+    Ok(())
+}
+
+#[test]
 fn resolved_endpoint_headers_reach_the_peer() -> TestResult {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let base_url = format!("http://{}", listener.local_addr()?);
@@ -686,6 +712,19 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> std::io::Result<()> {
     let mut body = vec![0_u8; content_length];
     reader.read_exact(&mut body)
 }
+
+fn redirect_reply_peer(listener: TcpListener, target_url: &str) -> std::io::Result<()> {
+    let (stream, _) = listener.accept()?;
+    let mut reader = BufReader::new(stream);
+    read_request(&mut reader)?;
+    let mut stream = reader.into_inner();
+    write!(
+        stream,
+        "HTTP/1.1 302 Found\r\nlocation: {target_url}\r\ncontent-length: 8\r\nconnection: close\r\n\r\nredirect"
+    )?;
+    stream.flush()
+}
+
 
 fn header_capturing_peer(
     listener: TcpListener,

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -75,10 +76,18 @@ struct Snapshot {
     next_hydration: u64,
 }
 
-type SharedSnapshot = Arc<Mutex<Snapshot>>;
+struct CachedSnapshot {
+    invalidated: AtomicBool,
+    state: Mutex<Snapshot>,
+}
 
-fn lock(snapshot: &Mutex<Snapshot>) -> MutexGuard<'_, Snapshot> {
-    snapshot.lock().unwrap_or_else(PoisonError::into_inner)
+type SharedSnapshot = Arc<CachedSnapshot>;
+
+fn lock(snapshot: &CachedSnapshot) -> MutexGuard<'_, Snapshot> {
+    snapshot
+        .state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
 type StoreKey = (String, String, CredentialScope);
@@ -92,7 +101,8 @@ struct Stores {
 
 impl Stores {
     fn remove(&mut self, key: &StoreKey) {
-        if let Some((seq, _)) = self.by_key.remove(key) {
+        if let Some((seq, snapshot)) = self.by_key.remove(key) {
+            snapshot.invalidated.store(true, Ordering::Release);
             self.order.remove(&seq);
         }
     }
@@ -150,16 +160,21 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
         user_id: &str,
         scope: CredentialScope,
     ) -> Result<(), StartError> {
-        let key = (org_id.to_owned(), user_id.to_owned(), scope);
         for _ in 0..MAX_HYDRATION_ATTEMPTS {
             let snapshot = self.store(org_id, user_id, scope);
+            let fresh = {
+                let state = lock(&snapshot);
+                !snapshot.invalidated.load(Ordering::Acquire)
+                    && state.hydrated
+                    && self.clock.now_ms().saturating_sub(state.fetched_at) < SNAPSHOT_TTL_MS
+            };
+            if fresh {
+                return Ok(());
+            }
             let hydration = {
                 let mut state = lock(&snapshot);
-                if state.hydrated
-                    && self.clock.now_ms().saturating_sub(state.fetched_at) < SNAPSHOT_TTL_MS
-                    && self.store_is_current(&key, &snapshot)
-                {
-                    return Ok(());
+                if snapshot.invalidated.load(Ordering::Acquire) {
+                    continue;
                 }
                 match &state.hydrating {
                     Some((_, hydration)) => hydration.clone(),
@@ -182,7 +197,10 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
             // An invalidation during the hydration orphans this snapshot: its
             // records predate the credential change that triggered it. Reject
             // the stale result and reauthorize against the current store.
-            if self.store_is_current(&key, &snapshot) {
+            let current = self.store(org_id, user_id, scope);
+            if Arc::ptr_eq(&current, &snapshot)
+                && !snapshot.invalidated.load(Ordering::Acquire)
+            {
                 return Ok(());
             }
         }
@@ -191,17 +209,9 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
         ))
     }
 
-    fn store_is_current(&self, key: &StoreKey, snapshot: &SharedSnapshot) -> bool {
-        let stores = lock_stores(&self.stores);
-        stores
-            .by_key
-            .get(key)
-            .is_some_and(|(_, current)| Arc::ptr_eq(current, snapshot))
-    }
-
     fn hydrate(
         &self,
-        snapshot: Weak<Mutex<Snapshot>>,
+        snapshot: Weak<CachedSnapshot>,
         id: u64,
         org_id: String,
         user_id: String,
@@ -216,13 +226,15 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
             };
             let mut state = lock(&snapshot);
             let result = listed.map(|rows| {
-                state.records = rows
-                    .into_iter()
-                    .filter(|row| row.scope == stored)
-                    .map(|row| (row.provider, row.credential))
-                    .collect();
-                state.fetched_at = clock.now_ms();
-                state.hydrated = true;
+                if !snapshot.invalidated.load(Ordering::Acquire) {
+                    state.records = rows
+                        .into_iter()
+                        .filter(|row| row.scope == stored)
+                        .map(|row| (row.provider, row.credential))
+                        .collect();
+                    state.fetched_at = clock.now_ms();
+                    state.hydrated = true;
+                }
             });
             if state
                 .hydrating
@@ -245,9 +257,17 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
         provider: &str,
     ) -> Option<serde_json::Value> {
         let key = (org_id.to_owned(), user_id.to_owned(), scope);
-        let stores = lock_stores(&self.stores);
-        let (_, snapshot) = stores.by_key.get(&key)?;
-        lock(snapshot).records.get(provider).cloned()
+        let snapshot = {
+            let stores = lock_stores(&self.stores);
+            Arc::clone(&stores.by_key.get(&key)?.1)
+        };
+        if snapshot.invalidated.load(Ordering::Acquire) {
+            return None;
+        }
+        let credential = lock(&snapshot).records.get(provider).cloned();
+        (!snapshot.invalidated.load(Ordering::Acquire))
+            .then_some(credential)
+            .flatten()
     }
 
     pub fn invalidate(&self, org_id: &str, user_id: Option<&str>) {
@@ -280,12 +300,16 @@ impl<L: CredentialLister, C: Clock> TenantCredentialCache<L, C> {
         }
         if stores.by_key.len() >= MAX_CACHED_TENANTS
             && let Some((_, oldest)) = stores.order.pop_first()
+            && let Some((_, snapshot)) = stores.by_key.remove(&oldest)
         {
-            stores.by_key.remove(&oldest);
+            snapshot.invalidated.store(true, Ordering::Release);
         }
         let seq = stores.next_seq;
         stores.next_seq += 1;
-        let snapshot = SharedSnapshot::default();
+        let snapshot = Arc::new(CachedSnapshot {
+            invalidated: AtomicBool::new(false),
+            state: Mutex::new(Snapshot::default()),
+        });
         stores.order.insert(seq, key.clone());
         stores.by_key.insert(key, (seq, Arc::clone(&snapshot)));
         snapshot
@@ -616,6 +640,53 @@ mod tests {
     }
 
     #[test]
+    fn get_does_not_hold_store_lock_while_waiting_for_snapshot_lock() {
+        let h = harness(mixed_rows());
+        let snapshot = h.cache.store(ORG, "u1", CredentialScope::User);
+        let state = lock(&snapshot);
+        let cache = Arc::clone(&h.cache);
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            started_tx.send(()).expect("test receiver is alive");
+            cache.get(ORG, "u1", CredentialScope::User, "anthropic")
+        });
+        started_rx.recv().expect("lookup thread started");
+        let cache = Arc::clone(&h.cache);
+        let (invalidated_tx, invalidated_rx) = std::sync::mpsc::channel();
+        let invalidator = std::thread::spawn(move || {
+            cache.invalidate(ORG, Some("u1"));
+            invalidated_tx.send(()).expect("test receiver is alive");
+        });
+        let invalidation_completed = invalidated_rx
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .is_ok();
+        drop(state);
+        invalidator.join().expect("invalidation thread completes");
+        assert!(
+            reader.join().expect("lookup completes after snapshot unlock").is_none()
+        );
+        assert!(
+            invalidation_completed,
+            "store invalidation must not wait for the snapshot lock"
+        );
+    }
+
+    #[test]
+    fn org_invalidation_marks_every_removed_snapshot_stale() -> Result<(), StartError> {
+        let h = harness(mixed_rows());
+        prime_all(&h, ORG, "u1")?;
+        let user_snapshot = h.cache.store(ORG, "u1", CredentialScope::User);
+        let factory_snapshot = h.cache.store(ORG, "u1", CredentialScope::Factory);
+
+        h.cache.invalidate(ORG, None);
+
+        assert!(user_snapshot.invalidated.load(Ordering::Acquire));
+        assert!(factory_snapshot.invalidated.load(Ordering::Acquire));
+        assert!(h.cache.get(ORG, "u1", CredentialScope::User, "anthropic").is_none());
+        Ok(())
+    }
+
+    #[test]
     fn user_invalidation_drops_only_that_users_stores() -> Result<(), StartError> {
         let h = harness(mixed_rows());
         prime_all(&h, ORG, "u1")?;
@@ -681,6 +752,17 @@ mod tests {
             TestClock(Arc::new(AtomicU64::new(START_MS))),
         ));
         (cache, calls, on_fetch)
+    }
+
+    #[test]
+    fn concurrent_invalidation_and_get_never_serves_the_removed_snapshot() {
+        let (cache, _, _) = gated_harness();
+        let cache_for_reader = Arc::clone(&cache);
+        let reader = std::thread::spawn(move || {
+            cache_for_reader.get(ORG, "u1", CredentialScope::User, "anthropic")
+        });
+        cache.invalidate(ORG, Some("u1"));
+        assert!(reader.join().expect("lookup thread completes").is_none());
     }
 
     #[test]
