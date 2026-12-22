@@ -1182,6 +1182,9 @@ pub(super) struct BuilderResolver<'a> {
     pub registered: &'a [&'a str],
     pub builder: &'a BuilderStore,
     pub approval: Option<&'a super::factory_scarlett_api_agent_generate::approval::Gate>,
+    pub task_tools: bool,
+    pub task_thread: Option<&'a str>,
+    pub task_read_only: bool,
 }
 
 impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'_> {
@@ -1247,6 +1250,37 @@ impl scarlett_runtime::turn::responses_tool_loop::Resolver for BuilderResolver<'
     ) -> scarlett_runtime::turn::responses_tool_loop::Resolution {
         if !self.registered.contains(&name) {
             return Ok(None);
+        }
+        if self.task_tools
+            && let Some(tool) = super::factory_scarlett_task_tools::TaskTool::parse(name)
+        {
+            let Ok(args) = serde_json::from_str::<Value>(arguments) else {
+                return Ok(Some(Err("Invalid JSON tool arguments".to_owned())));
+            };
+            if let Some(error) = tool.validation_error(&args) {
+                return Ok(Some(Err(error["message"]
+                    .as_str()
+                    .unwrap_or("Invalid tool arguments")
+                    .to_owned())));
+            }
+            if self.task_read_only && !matches!(tool, super::factory_scarlett_task_tools::TaskTool::Check) {
+                return Ok(Some(Err("Task memory is read-only".to_owned())));
+            }
+            let result = if let Some(thread) = self.task_thread {
+                super::factory_scarlett_task_store::answer(&self.builder.pool, thread, tool, &args)
+                    .await
+            } else {
+                serde_json::from_str(&tool.http_answer(&args)).map_err(|error| {
+                    scarlett_runtime::turn::FactoryError::new(format!(
+                        "Invalid task tool result: {error}"
+                    ))
+                })?
+            };
+            return Ok(Some(if result["isError"] == true {
+                Err(result["content"].as_str().unwrap_or("Task tool failed").to_owned())
+            } else {
+                Ok(result)
+            }));
         }
         if builder_name(name).is_none() && browser::tool_name(name).is_none() {
             return Err(scarlett_runtime::turn::FactoryError::new(

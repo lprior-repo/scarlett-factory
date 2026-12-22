@@ -11,6 +11,7 @@ pub const MAX_STEPS: usize = 5;
 pub enum Error {
     Resolve(FactoryError),
     Step(FactoryError),
+    Continuation { error: FactoryError, completed: Box<Steps> },
     Suspended { step: Box<Step>, round: usize },
 }
 
@@ -23,7 +24,7 @@ impl From<FactoryError> for Error {
 impl From<Error> for FactoryError {
     fn from(error: Error) -> Self {
         match error {
-            Error::Resolve(error) | Error::Step(error) => error,
+            Error::Resolve(error) | Error::Step(error) | Error::Continuation { error, .. } => error,
             Error::Suspended { .. } => FactoryError::new("Tool approval required"),
         }
     }
@@ -213,7 +214,14 @@ where
                 headers: state.wire.headers.clone(),
                 body: body.clone(),
             })
-            .await?
+            .await
+            .map_err(|error| match state.head.take() {
+                Some(head) => Error::Continuation {
+                    error,
+                    completed: Box::new(Steps::new(head, std::mem::take(&mut state.rest))),
+                },
+                None => Error::Step(error),
+            })?
         }
     };
     let (step, next) = advance(

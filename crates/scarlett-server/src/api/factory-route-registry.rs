@@ -26,6 +26,10 @@ pub(super) fn is_registered(method: &Method, path: &str) -> bool {
         || (method == Method::POST && (path == "/web/verification/review"
             || path_matches("/web/user-sessions/:id/title", path)
             || path_matches("/api/agents/:agentId/network/approval", path)
+            || path_matches("/api/agents/:agentId/approve-tool-call", path)
+            || path_matches("/api/agents/:agentId/decline-tool-call", path)
+            || path_matches("/api/agents/:agentId/approve-tool-call-generate", path)
+            || path_matches("/api/agents/:agentId/decline-tool-call-generate", path)
             || path_matches("/api/agents/:agentId/stream/ui", path)))
         || registered_in(ROUTES, &[], false, method, path)
 }
