@@ -1,0 +1,754 @@
+use dioxus::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{
+    ApiError, ErrorNotice, IntakeRoute, LEGACY_EVENT, NewRoute, NewTarget, RoutePatch, Routes,
+    STATUS_EVENTS, Target, conditions::{
+        CONDITION_FIELDS, CONDITION_OPERATORS, condition_drafts, condition_group_editable,
+        condition_group_operator, condition_patch, conditions_match, empty_condition_draft, read_when,
+    },
+    form_text, load_routes, update_route, create_route, delete_route, NAME_MAX, retest,
+};
+
+fn rule_problem(name: &str, on: &[&str]) -> Option<&'static str> {
+    if name.is_empty() {
+        return Some("Name the rule.");
+    }
+    if name.chars().count() > NAME_MAX {
+        return Some("Keep the rule name to 120 characters or fewer.");
+    }
+    if on.is_empty() {
+        return Some("Choose at least one event.");
+    }
+    None
+}
+
+struct RuleFields {
+    name: String,
+    enabled: bool,
+    on: Vec<&'static str>,
+    target_board: String,
+    phase: Option<String>,
+    move_to_board: Option<String>,
+    join_closed_issue: bool,
+    when: Option<serde_json::Value>,
+    replace_when: bool,
+    clear_when: bool,
+}
+
+impl RuleFields {
+    fn read(
+        event: &Event<FormData>,
+        events: &[&'static str],
+        initial_target: &Target,
+    ) -> Result<Self, String> {
+        let on = events
+            .iter()
+            .copied()
+            .filter(|ev| event.get_first(ev).is_some())
+            .collect();
+        let name = form_text(event, "name")
+            .map(|value| value.trim().to_owned())
+            .unwrap_or_default();
+        let enabled = event.get_first("enabled").is_some();
+        let target_board_selection = form_text(event, "target-board");
+        let target_board = target_board_selection.clone()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| initial_target.board_key.clone());
+        let phase_was_selected = event.get_first("target-phase").is_some();
+        let phase_selection = form_text(event, "target-phase").filter(|value| !value.is_empty());
+        let phase = phase_selection.as_deref().and_then(|value| value.split_once("::"));
+        let phase = match phase {
+            Some((phase_board, phase_key)) if phase_board == target_board => Some(phase_key.to_owned()),
+            Some(_) => return Err("Choose a phase on the selected target board.".to_owned()),
+            None if phase_selection.is_some() => return Err("Choose a valid target phase.".to_owned()),
+            None if !phase_was_selected && target_board == initial_target.board_key => initial_target.phase_key.clone(),
+            None => None,
+        };
+        let move_to_selection = form_text(event, "target-move-board");
+        let move_to_board = move_to_selection.as_deref().filter(|value| !value.is_empty());
+        let replace_when = event.get_first("replace-conditions").is_some()
+            || event.get_first("conditions-enabled").is_some();
+        let clear_when = event.get_first("clear-conditions").is_some();
+        let when = if replace_when && !clear_when { read_when(event)? } else { None };
+        let join_closed_issue = if event.get_first("target-join-closed").is_some() {
+            true
+        } else if event.get_first("target-join-closed-present").is_some() {
+            false
+        } else {
+            initial_target.join_closed_issue
+        };
+        let target_board_changed = target_board != initial_target.board_key;
+        let phase = if target_board_changed && !phase_was_selected {
+            None
+        } else {
+            phase
+        };
+        let move_to_board = if event.get_first("target-move-board").is_some() {
+            move_to_board.map(str::to_owned)
+        } else {
+            initial_target.move_to_board_key.clone()
+        };
+        let fields = Self {
+            name,
+            enabled,
+            on,
+            target_board,
+            phase,
+            move_to_board,
+            join_closed_issue,
+            when,
+            replace_when,
+            clear_when,
+        };
+        if let Some(problem) = fields.problem() {
+            Err(problem.to_owned())
+        } else {
+            Ok(fields)
+        }
+    }
+
+    fn problem(&self) -> Option<&'static str> {
+        rule_problem(&self.name, &self.on)
+    }
+
+    fn target_changed(&self, saved: &Target) -> bool {
+        self.target_board != saved.board_key
+            || self.phase.as_deref() != saved.phase_key.as_deref()
+            || self.move_to_board.as_deref() != saved.move_to_board_key.as_deref()
+            || self.join_closed_issue != saved.join_closed_issue
+    }
+
+    fn target<'a>(
+        &'a self,
+        join_closed_issue: bool,
+        extra: &'a serde_json::Map<String, serde_json::Value>,
+    ) -> NewTarget<'a> {
+        NewTarget {
+            board_key: &self.target_board,
+            phase_key: self.phase.as_deref(),
+            move_to_board_key: self.move_to_board.as_deref(),
+            join_closed_issue,
+            extra,
+        }
+    }
+}
+
+fn route_patch<'a>(
+    fields: &'a RuleFields,
+    saved_name: &str,
+    saved_enabled: bool,
+    saved_target: &'a Target,
+    saved_events: &'a [&'static str],
+    conditions_edited: bool,
+    revision: i64,
+) -> RoutePatch<'a> {
+    let target_changed = fields.target_changed(saved_target);
+    RoutePatch {
+        name: (fields.name != saved_name).then_some(fields.name.as_str()),
+        enabled: (fields.enabled != saved_enabled).then_some(fields.enabled),
+        when: condition_patch(fields, conditions_edited),
+        target: target_changed.then(|| fields.target(fields.join_closed_issue, &saved_target.extra)),
+        on: (fields.on.as_slice() != saved_events).then_some(fields.on.as_slice()),
+        expected_revision: revision,
+    }
+}
+#[component]
+fn RouteEditor(
+    project_id: String,
+    route: IntakeRoute,
+    retest: Option<retest::Subject>,
+    mut routes: Routes,
+    mut busy: Signal<bool>,
+    mut notice: Signal<Option<String>>,
+    on_deleted: EventHandler<String>,
+    on_done: EventHandler<()>,
+) -> Element {
+    let mut error = use_signal(|| None::<String>);
+    let mut conflict = use_signal(|| false);
+    let baseline_revision = use_signal(|| route.revision);
+    let events: Vec<&'static str> = STATUS_EVENTS
+        .into_iter()
+        .chain(
+            route
+                .on
+                .iter()
+                .any(|on| on == LEGACY_EVENT)
+                .then_some(LEGACY_EVENT),
+        )
+        .collect();
+    let saved_events: Vec<_> = events
+        .iter()
+        .copied()
+        .filter(|ev| route.on.iter().any(|on| on == ev))
+        .collect();
+    let mut edited_name = use_signal(|| route.name.clone());
+    let mut edited_events = use_signal(|| saved_events.clone());
+    let mut enabled = use_signal(|| route.enabled);
+    let saved_target = route.target.clone();
+    let saved_when = route.when.clone();
+    let mut edited_target_board = use_signal(|| saved_target.board_key.clone());
+    let saved_phase_selection = saved_target.phase_key.as_deref()
+        .map(|phase| format!("{}::{phase}", saved_target.board_key)).unwrap_or_default();
+    let mut edited_target_phase = use_signal(|| saved_phase_selection.clone());
+    let mut edited_target_move = use_signal(|| saved_target.move_to_board_key.clone().unwrap_or_default());
+    let mut edited_target_join_closed = use_signal(|| saved_target.join_closed_issue);
+    let condition_editable = condition_group_editable(route.when.as_ref());
+    let catalog = use_context::<crate::FactoryShellData>().read().as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .map(|(_, catalog)| catalog.clone());
+    let condition_rows = use_signal(|| condition_drafts(route.when.as_ref()));
+    let condition_operator = use_signal(|| condition_group_operator(route.when.as_ref()));
+    let mut conditions_edited = use_signal(|| false);
+    let mut clear_conditions = use_signal(|| false);
+    let reset_conditions = {
+        let when = saved_when.clone();
+        let mut condition_rows = condition_rows;
+        let mut condition_operator = condition_operator;
+        let mut conditions_edited = conditions_edited;
+        let mut clear_conditions = clear_conditions;
+        move || {
+            condition_rows.set(condition_drafts(when.as_ref()));
+            condition_operator.set(condition_group_operator(when.as_ref()));
+            conditions_edited.set(false);
+            clear_conditions.set(false);
+        }
+    };
+    let rows = condition_rows();
+    let condition_op = condition_operator();
+    let name = edited_name();
+    let checked = edited_events();
+    let enabled_value = enabled();
+    let triggers_changed = checked != saved_events;
+    let when_changed = conditions_edited();
+    let condition_rows_changed = condition_editable
+        && !conditions_match(&rows, condition_op, route.when.as_ref());
+    let target_changed = edited_target_board() != saved_target.board_key
+        || edited_target_phase() != saved_phase_selection
+        || edited_target_move() != saved_target.move_to_board_key.clone().unwrap_or_default()
+        || edited_target_join_closed() != saved_target.join_closed_issue;
+    let changed = name != route.name || triggers_changed || enabled_value != route.enabled || when_changed || condition_rows_changed || target_changed || clear_conditions();
+    let preview = triggers_changed && rule_problem(name.trim(), &checked).is_none();
+    let back_to_test = retest
+        .as_ref()
+        .map(|test| (test.on_back, test.subject.clone()));
+    let save_project = project_id.clone();
+    let reload = {
+        let project = project_id.clone();
+        move |_| {
+            let board = match &*routes.peek() {
+                Some(Ok((board, _))) => board.clone(),
+                _ => return,
+            };
+            let project = project.clone();
+            busy.set(true);
+            error.set(None);
+            spawn(async move {
+                let outcome = load_routes(project, board.clone()).await;
+                busy.set(false);
+                match outcome {
+                    Ok(list) => {
+                        routes.set(Some(Ok((board, list))));
+                        on_done.call(());
+                    }
+                    Err(failure) => error.set(Some(failure.to_string())),
+                }
+            });
+        }
+    };
+    let discard = {
+        let name = route.name.clone();
+        move |_| {
+            edited_name.set(name.clone());
+            enabled.set(route.enabled);
+            edited_events.set(saved_events.clone());
+            edited_target_board.set(saved_target.board_key.clone());
+            edited_target_phase.set(saved_phase_selection.clone());
+            edited_target_move.set(saved_target.move_to_board_key.clone().unwrap_or_default());
+            edited_target_join_closed.set(saved_target.join_closed_issue);
+            condition_rows.set(condition_drafts(route.when.as_ref()));
+            condition_operator.set(condition_group_operator(route.when.as_ref()));
+            conditions_edited.set(false);
+            clear_conditions.set(false);
+            error.set(None);
+        }
+    };
+    let (route_id, revision) = (route.id.clone(), baseline_revision());
+    let delete = {
+        let (project, id, name) = (project_id.clone(), route_id.clone(), route.name.clone());
+        move |_| {
+            if busy() || conflict() {
+                return;
+            }
+            busy.set(true);
+            notice.set(None);
+            let (project, id, name) = (project.clone(), id.clone(), name.clone());
+            spawn(async move {
+                let outcome = delete_route(&project, &id, revision).await;
+                busy.set(false);
+                match outcome {
+                    Ok(()) => {
+                        on_deleted.call(name);
+                        on_done.call(());
+                        routes.restart();
+                    }
+                    Err(ApiError::Http { status: 404, .. }) => {
+                        notice.set(Some("This rule no longer exists.".to_owned()));
+                        on_done.call(());
+                        routes.restart();
+                    }
+                    Err(failure) => {
+                        if matches!(&failure, ApiError::Http { status: 409, .. }) {
+                            conflict.set(true);
+                        } else {
+                            notice.set(Some(failure.to_string()));
+                        }
+                    }
+                }
+            });
+        }
+    };
+    rsx! {
+        form { class: "intake-editor", "data-testid": "intake-route-editor",
+            onsubmit: move |event: Event<FormData>| {
+                event.prevent_default();
+                if busy() || conflict() {
+                    return;
+                }
+                let conditions_edited = conditions_edited();
+                let clear_conditions = clear_conditions();
+                let fields = match RuleFields::read(&event, &events, &saved_target) {
+                    Ok(fields) => fields,
+                    Err(problem) => {
+                        error.set(Some(problem));
+                        return;
+                    }
+                };
+                if fields.target_changed(&saved_target) {
+                    let Some(catalog) = &catalog else {
+                        error.set(Some("Board catalog is unavailable.".to_owned()));
+                        return;
+                    };
+                    let board_exists = catalog.boards.iter().any(|board| board.id == fields.target_board);
+                    let phase_exists = fields.phase.as_ref().is_none_or(|phase|
+                        catalog.boards.iter().any(|board| board.id == fields.target_board
+                            && board.phases.iter().any(|candidate| candidate.id == *phase)));
+                    let move_exists = fields.move_to_board.as_ref().is_none_or(|target|
+                        catalog.boards.iter().any(|board| board.id == *target));
+                    if !board_exists || !phase_exists || !move_exists {
+                        error.set(Some("Choose a valid target board, phase, and move destination.".to_owned()));
+                        return;
+                    }
+                }
+                busy.set(true);
+                error.set(None);
+                let (project, id) = (save_project.clone(), route_id.clone());
+                spawn(async move {
+                    let fields = RuleFields { join_closed_issue: saved_target.join_closed_issue, ..fields };
+                    let patch = route_patch(
+                        &fields, &route.name, route.enabled, &route.target, &saved_events,
+                        conditions_edited, revision,
+                    );
+                    let outcome = update_route(&project, &id, &patch).await;
+                    busy.set(false);
+                    match outcome {
+                        Ok(()) => {
+                            routes.restart();
+                            on_done.call(());
+                        }
+                        Err(failure) => {
+                            if matches!(&failure, ApiError::Http { status: 409, .. }) {
+                                conflict.set(true);
+                            } else {
+                                error.set(Some(failure.to_string()));
+                            }
+                        }
+                    }
+                });
+            },
+            label { r#for: "edit-name-{route.id}", "Name" }
+            input { id: "edit-name-{route.id}", name: "name", value: "{name}", disabled: busy(),
+                required: true,
+                oninput: move |event| edited_name.set(event.value()) }
+            label { input { r#type: "checkbox", name: "enabled", checked: enabled_value, disabled: busy(),
+                onchange: move |event| enabled.set(event.checked()) }
+                "Enabled" }
+            label { r#for: "edit-target-board-{route.id}", "Board" }
+            select { id: "edit-target-board-{route.id}", name: "target-board", value: "{edited_target_board}", disabled: busy(),
+            if let Some(Ok((_, catalog))) = use_context::<crate::FactoryShellData>().read().as_ref() {
+                if !catalog.boards.iter().any(|board| board.id == route.target.board_key) {
+                        option { value: "{route.target.board_key}", "Unavailable board: {route.target.board_key}" }
+                    }
+                    for board in &catalog.boards {
+                        option { key: "{board.id}", value: "{board.id}", "{board.title}" }
+                    }
+                } else {
+                    option { value: "{route.target.board_key}", "{route.target.board_key}" }
+                }
+                oninput: move |event| {
+                    edited_target_board.set(event.value());
+                    edited_target_phase.set(String::new());
+                }
+            }
+            label { r#for: "edit-target-phase-{route.id}", "Phase" }
+            select { id: "edit-target-phase-{route.id}", name: "target-phase", value: "{edited_target_phase}", disabled: busy(),
+                option { value: "", "No phase" }
+                if let Some(phase_key) = route.target.phase_key.as_deref()
+                    && edited_target_board() == saved_target.board_key {
+                    let available = use_context::<crate::FactoryShellData>().read().as_ref()
+                        .and_then(|result| result.as_ref().ok())
+                        .is_some_and(|(_, catalog)| catalog.boards.iter().any(|board| board.id == route.target.board_key && board.phases.iter().any(|phase| phase.id == phase_key)));
+                    if !available {
+                        option { value: "{route.target.board_key}::{phase_key}", selected: true, "Unavailable phase: {phase_key}" }
+                    }
+                }
+                if let Some(Ok((_, catalog))) = use_context::<crate::FactoryShellData>().read().as_ref() {
+                    for board in &catalog.boards {
+                        if board.id == edited_target_board() {
+                            for phase in &board.phases {
+                                option { key: "{board.id}::{phase.id}", value: "{board.id}::{phase.id}",
+                                    "{board.title} · {phase.title}" }
+                            }
+                        }
+                    }
+                }
+                oninput: move |event| edited_target_phase.set(event.value())
+            }
+            label { r#for: "edit-target-move-{route.id}", "Move existing card to board" }
+            select { id: "edit-target-move-{route.id}", name: "target-move-board", value: "{edited_target_move}", disabled: busy(),
+                option { value: "", "Do not move" }
+                if let Some(move_to) = route.target.move_to_board_key.as_deref() {
+                    let available = use_context::<crate::FactoryShellData>().read().as_ref()
+                        .and_then(|result| result.as_ref().ok())
+                        .is_some_and(|(_, catalog)| catalog.boards.iter().any(|board| board.id == move_to));
+                    if !available {
+                        option { value: "{move_to}", selected: true, "Unavailable board: {move_to}" }
+                    }
+                }
+                if let Some(Ok((_, catalog))) = use_context::<crate::FactoryShellData>().read().as_ref() {
+                    for board in &catalog.boards {
+                        option { key: "{board.id}", value: "{board.id}", "{board.title}" }
+                    }
+                }
+            }
+            input { r#type: "hidden", name: "target-join-closed-present", value: "true" }
+            if edited_target_join_closed() {
+                label { input { r#type: "checkbox", name: "target-join-closed", checked: true, disabled: busy(),
+                    onchange: move |event| edited_target_join_closed.set(event.checked()) }
+                    "Join pull requests to their closed issue" }
+            } else {
+                label { input { r#type: "checkbox", name: "target-join-closed", disabled: true,
+                    onchange: move |event| edited_target_join_closed.set(event.checked()) }
+                    "Join pull requests to their closed issue" }
+            }
+            if condition_editable {
+                label { input { r#type: "checkbox", name: "replace-conditions", checked: when_changed || conditions_edited(), disabled: busy(),
+                    onchange: move |event| {
+                        conditions_edited.set(event.checked());
+                        if event.checked() { clear_conditions.set(false); }
+                    } }
+                    "Replace saved conditions" }
+                label { input { r#type: "checkbox", name: "clear-conditions", checked: clear_conditions(), disabled: busy(),
+                    onchange: move |event| {
+                    clear_conditions.set(event.checked());
+                    if event.checked() {
+                        conditions_edited.set(true);
+                        condition_rows.set(Vec::new());
+                    } else {
+                        reset_conditions();
+                    }
+                } }
+                "Remove saved conditions" }
+                fieldset {
+                    legend { "Conditions (AND or OR)" }
+                select { name: "conditions-operator", disabled: busy(), value: "{condition_op}",
+                    option { value: "AND", "AND" }
+                    option { value: "OR", "OR" }
+                    oninput: move |event| {
+                        condition_operator.set(if event.value() == "OR" { "OR" } else { "AND" });
+                        conditions_edited.set(true);
+                    },
+                }
+                input { r#type: "hidden", name: "condition-count", value: "{rows.len()}" }
+                for (index, row) in rows.iter().enumerate() {
+                    fieldset { key: "condition-{index}",
+                        input { r#type: "hidden", name: "condition-{index}-original-field", value: "{row.field}" }
+                        input { r#type: "hidden", name: "condition-{index}-original-operator", value: "{row.operator}" }
+                        select { name: "condition-{index}-field", disabled: busy(), value: "{row.field}",
+                            for field in CONDITION_FIELDS { option { value: "{field}", "{field}" } }
+                            oninput: move |event| {
+                                condition_rows.with_mut(|rows| rows[index].field = event.value());
+                                conditions_edited.set(true);
+                            },
+                        }
+                        select { name: "condition-{index}-operator", disabled: busy(), value: "{row.operator}",
+                            for operator in CONDITION_OPERATORS { option { value: "{operator}", "{operator}" } }
+                            oninput: move |event| {
+                                condition_rows.with_mut(|rows| rows[index].operator = event.value());
+                                conditions_edited.set(true);
+                            },
+                        }
+                        if !matches!(row.operator.as_str(), "exists" | "not_exists") {
+                            select { name: "condition-{index}-value-type", disabled: busy(), value: "{row.value_type}",
+                                option { value: "string", "Text" }
+                                option { value: "number", "Number" }
+                                option { value: "boolean", "True / false" }
+                                if matches!(row.operator.as_str(), "in" | "not_in") {
+                                    option { value: "mixed", "Mixed scalar list" }
+                                }
+                                oninput: move |event| {
+                                    condition_rows.with_mut(|rows| rows[index].value_type = match event.value().as_str() { "number" => "number", "boolean" => "boolean", "mixed" => "mixed", _ => "string" });
+                                    conditions_edited.set(true);
+                                },
+                            }
+                            label { "Value (lists: one value per line)"
+                                textarea { name: "condition-{index}-value", disabled: busy(), value: "{row.value}",
+                                    oninput: move |event| {
+                                        condition_rows.with_mut(|rows| rows[index].value = event.value());
+                                        conditions_edited.set(true);
+                                    } }
+                            }
+                        }
+                    }
+                }
+                button { r#type: "button", disabled: busy() || rows.len() >= 20,
+                    onclick: move |_| {
+                        condition_rows.with_mut(|rows| rows.push(empty_condition_draft()));
+                        conditions_edited.set(true);
+                    }, "Add condition" }
+                if rows.len() > 1 {
+                    button { r#type: "button", disabled: busy(), onclick: move |_| {
+                        condition_rows.with_mut(|rows| { rows.pop(); });
+                        conditions_edited.set(true);
+                    }, "Remove last condition" }
+                }
+                }
+            } else if route.when.is_some() {
+                p { class: "muted", role: "status", "Saved conditions use a nested or unsupported expression. They are preserved unchanged; edit other rule fields without replacing them." }
+            }
+            fieldset {
+                legend { "Events" }
+                for event in events.iter().copied() {
+                    label {
+                        input { r#type: "checkbox", name: "{event}", disabled: busy(),
+                            checked: checked.contains(&event),
+                            onchange: move |change| {
+                                edited_events.with_mut(|events| {
+                                    events.retain(|current| *current != event);
+                                    if change.checked() {
+                                        events.push(event);
+                                        events.sort_unstable_by_key(|ev| STATUS_EVENTS.iter().position(|known| known == ev).unwrap_or(STATUS_EVENTS.len()));
+                                    }
+                                });
+                            }
+                        }
+                        "{event}"
+                    }
+                }
+            }
+            if let Some((on_back, subject)) = back_to_test {
+                button { r#type: "button", disabled: busy(), onclick: move |_| on_back.call(Some(subject.clone())), "Back to test" }
+            }
+            if preview {
+                if let Some(test) = retest {
+                    retest::Comparison { project_id, subject: test, on: checked }
+                }
+            }
+            button { r#type: "submit", disabled: busy() || conflict(), "Save rule" }
+            if changed {
+                button { r#type: "button", disabled: busy(), onclick: discard, "Discard changes" }
+            } else if !conflict() {
+                button { r#type: "button", disabled: busy(), onclick: move |_| on_done.call(()), "Close editor" }
+            }
+            button { r#type: "button", disabled: busy() || conflict(), onclick: delete, "Delete rule" }
+            if conflict() {
+                p { class: "error", role: "alert", "data-testid": "intake-route-conflict",
+                    "This rule changed elsewhere. Your draft is preserved. Reload the latest version to continue." }
+                button { r#type: "button", disabled: busy(), "data-testid": "intake-route-conflict-reload",
+                    onclick: reload, "Reload latest version" }
+            }
+            if let Some(message) = error() { ErrorNotice { message } }
+        }
+    }
+}
+#[cfg(test)]
+#[path = "rule_tests.rs"]
+mod intake_rule_tests;
+
+#[component]
+fn RuleForm(
+    project_id: String,
+    board_key: String,
+    notice: Signal<Option<String>>,
+    refresh: EventHandler<()>,
+    on_done: EventHandler<()>,
+) -> Element {
+    let mut busy = use_signal(|| false);
+    let mut error = use_signal(|| None::<String>);
+    let shell = use_context::<crate::FactoryShellData>();
+    let catalog = shell.read().as_ref().and_then(|result| result.as_ref().ok()).map(|(_, catalog)| catalog.clone());
+    let mut draft_board = use_signal(|| board_key.clone());
+    let mut draft_phase = use_signal(String::new);
+    let mut draft_condition_rows = use_signal(|| vec![empty_condition_draft()]);
+    let mut draft_condition_operator = use_signal(|| "AND".to_owned());
+    let mut draft_conditions_enabled = use_signal(|| false);
+    rsx! {
+        form { class: "intake-editor", "data-testid": "intake-draft-form",
+            onsubmit: move |event: Event<FormData>| {
+                event.prevent_default();
+                let initial_target = Target {
+                    board_key: draft_board(),
+                    phase_key: draft_phase().split_once("::").filter(|(board, _)| *board == draft_board()).map(|(_, phase)| phase.to_owned()),
+                    move_to_board_key: form_text(&event, "target-move-board").filter(|value| !value.is_empty()),
+                    join_closed_issue: false,
+                    extra: serde_json::Map::new(),
+                };
+                let fields = match RuleFields::read(&event, &STATUS_EVENTS, &initial_target) {
+                    Ok(fields) => fields,
+                    Err(problem) => {
+                        error.set(Some(problem));
+                        return;
+                    }
+                };
+                let Some(catalog) = &catalog else {
+                    error.set(Some("Board catalog is unavailable.".to_owned()));
+                    return;
+                };
+                let board_exists = catalog.boards.iter().any(|board| board.id == fields.target_board);
+                let phase_exists = fields.phase.as_ref().is_none_or(|phase|
+                    catalog.boards.iter().any(|board| board.id == fields.target_board && board.phases.iter().any(|candidate| candidate.id == *phase)));
+                let move_exists = fields.move_to_board.as_ref().is_none_or(|target|
+                    catalog.boards.iter().any(|board| board.id == *target));
+                if !board_exists || !phase_exists || !move_exists {
+                    error.set(Some("Choose a valid target board, phase, and move destination.".to_owned()));
+                    return;
+                }
+                busy.set(true);
+                error.set(None);
+                let project = project_id.clone();
+                spawn(async move {
+                    let extra = serde_json::Map::new();
+                    let body = NewRoute {
+                        name: &fields.name,
+                        enabled: fields.enabled,
+                        when: fields.when.as_ref(),
+                        target: fields.target(fields.join_closed_issue, &extra),
+                        on: &fields.on,
+                    };
+                    let outcome = create_route(&project, &body).await;
+                    busy.set(false);
+                    match outcome {
+                        Ok(()) => {
+                            notice.set(None);
+                            refresh.call(());
+                            on_done.call(());
+                        }
+                        Err(failure) => error.set(Some(failure.to_string())),
+                    }
+                });
+            },
+            label { r#for: "draft-name", "Name" }
+            input { id: "draft-name", name: "name", required: true }
+            label { r#for: "draft-target-board", "Target board" }
+            select { id: "draft-target-board", name: "target-board", required: true,
+                value: "{draft_board}", disabled: busy(),
+                if let Some(catalog) = &catalog {
+                    for board in &catalog.boards {
+                        option { key: "{board.id}", value: "{board.id}", "{board.title}" }
+                    }
+                }
+                oninput: move |event| {
+                    draft_board.set(event.value());
+                    draft_phase.set(String::new());
+                }
+            }
+            label { r#for: "draft-target-phase", "Target phase" }
+            select { id: "draft-target-phase", name: "target-phase", disabled: busy(), value: "{draft_phase}",
+                option { value: "", "No phase" }
+                if let Some(catalog) = &catalog {
+                    for board in &catalog.boards {
+                        if board.id == draft_board() {
+                            for phase in &board.phases {
+                                option { key: "{board.id}::{phase.id}", value: "{board.id}::{phase.id}", "{phase.title}" }
+                            }
+                        }
+                    }
+                }
+                let selected_phase_exists = draft_phase().split_once("::").is_some_and(|(board_id, phase_key)|
+                    catalog.as_ref().is_some_and(|catalog| catalog.boards.iter().any(|board| board.id == board_id && board.phases.iter().any(|phase| phase.id == phase_key))));
+                if let Some((phase_board, phase_key)) = draft_phase().split_once("::") {
+                    if !selected_phase_exists && phase_board == draft_board() {
+                        option { value: "{draft_phase}", "Unavailable phase: {phase_key}" }
+                    }
+                }
+                oninput: move |event| draft_phase.set(event.value())
+            }
+            label { r#for: "draft-target-move", "Move existing card to board" }
+            select { id: "draft-target-move", name: "target-move-board", disabled: busy(),
+                option { value: "", "Do not move" }
+                if let Some(catalog) = &catalog {
+                    for board in &catalog.boards {
+                        option { value: "{board.id}", "{board.title}" }
+                    }
+                }
+            }
+            label { input { r#type: "checkbox", name: "enabled", checked: true } "Enabled" }
+            label { input { r#type: "checkbox", name: "conditions-enabled", checked: draft_conditions_enabled(), disabled: busy(),
+                onchange: move |event| draft_conditions_enabled.set(event.checked()) }
+                "Add condition" }
+            if draft_conditions_enabled() {
+                fieldset {
+                    legend { "Condition (AND or OR)" }
+                select { name: "conditions-operator", disabled: busy(), value: "{draft_condition_operator}",
+                    option { value: "AND", "AND" }
+                    option { value: "OR", "OR" }
+                    oninput: move |event| draft_condition_operator.set(event.value())
+                }
+                input { r#type: "hidden", name: "condition-count", value: "{draft_condition_rows.read().len()}" }
+                for (index, row) in draft_condition_rows().iter().enumerate() {
+                    fieldset { key: "draft-condition-{index}",
+                        select { name: "condition-{index}-field", disabled: busy(), value: "{row.field}",
+                            for field in CONDITION_FIELDS { option { value: "{field}", "{field}" } }
+                            oninput: move |event| draft_condition_rows.with_mut(|rows| rows[index].field = event.value())
+                        }
+                        select { name: "condition-{index}-operator", disabled: busy(), value: "{row.operator}",
+                            for operator in CONDITION_OPERATORS { option { value: "{operator}", "{operator}" } }
+                            oninput: move |event| draft_condition_rows.with_mut(|rows| rows[index].operator = event.value())
+                        }
+                        if !matches!(row.operator.as_str(), "exists" | "not_exists") {
+                            select { name: "condition-{index}-value-type", disabled: busy(), value: "{row.value_type}",
+                                option { value: "string", "Text" }
+                                option { value: "number", "Number" }
+                                option { value: "boolean", "True / false" }
+                                if matches!(row.operator.as_str(), "in" | "not_in") {
+                                    option { value: "mixed", "Mixed scalar list" }
+                                }
+                                oninput: move |event| draft_condition_rows.with_mut(|rows| rows[index].value_type = match event.value().as_str() { "number" => "number", "boolean" => "boolean", "mixed" => "mixed", _ => "string" })
+                            }
+                            label { "Value (lists: one value per line)"
+                                textarea { name: "condition-{index}-value", disabled: busy(), value: "{row.value}",
+                                    oninput: move |event| draft_condition_rows.with_mut(|rows| rows[index].value = event.value()) }
+                            }
+                        }
+                        button { r#type: "button", disabled: busy() || draft_condition_rows.read().len() <= 1,
+                            onclick: move |_| draft_condition_rows.with_mut(|rows| { if rows.len() > 1 { rows.remove(index); } }),
+                            "Remove condition" }
+                    }
+                }
+                    button { r#type: "button", disabled: busy() || draft_condition_rows.read().len() >= 20,
+                    onclick: move |_| draft_condition_rows.with_mut(|rows| { if rows.len() < 20 { rows.push(empty_condition_draft()); } }),
+                    "Add condition" }
+                }
+            }
+            fieldset {
+                legend { "Events" }
+                for event in STATUS_EVENTS {
+                    label { input { r#type: "checkbox", name: "{event}" } "{event}" }
+                }
+            }
+            button { r#type: "submit", disabled: busy(), "Create rule" }
+            if let Some(message) = error() { ErrorNotice { message } }
+        }
+    }
+}
