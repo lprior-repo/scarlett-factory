@@ -860,6 +860,89 @@ async fn oauth_delete_cancels_only_matching_sessions_and_blocks_late_completion(
 }
 
 #[tokio::test]
+async fn key_delete_cancels_pending_logins_in_the_same_transaction() -> TestResult {
+    use crate::units::factory_model_credential_write::{Tenant, finish_oauth};
+
+    let fx = fixture().await?;
+    let router = catalog_router(&fx);
+    let key = "/web/config/providers/openai/key";
+    let (status, body) = send(
+        &router,
+        Method::PUT,
+        key,
+        Some(json!({"key": "disposable-fixture-only"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    sqlx::query(
+        "INSERT INTO oauth_login_sessions
+         (session_id, org_id, user_id, provider, kind, credential_scope, pending, expires_at, created_at)
+         SELECT id, org_id, user_id, provider, 'device-code', scope, '{}'::jsonb,
+                now() + interval '5 minutes', now()
+         FROM (VALUES ('alias', 'local', 'local', 'openai', NULL),
+                      ('canonical', 'local', 'local', 'openai-codex', 'user'),
+                      ('org', 'local', 'local', 'openai', 'org'),
+                      ('other-user', 'local', 'another-user', 'openai', NULL),
+                      ('other-provider', 'local', 'local', 'anthropic', NULL))
+         AS sessions(id, org_id, user_id, provider, scope)",
+    )
+    .execute(&fx.pool)
+    .await?;
+    let session_ids = || {
+        sqlx::query_scalar::<_, String>("SELECT session_id FROM oauth_login_sessions ORDER BY 1")
+            .fetch_all(&fx.pool)
+    };
+    let credentials = || {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM model_provider_credentials")
+            .fetch_one(&fx.pool)
+    };
+
+    sqlx::raw_sql(
+        "CREATE TABLE fixture_credential_delete_guard
+            (credential_id UUID REFERENCES model_provider_credentials(id));
+         INSERT INTO fixture_credential_delete_guard SELECT id FROM model_provider_credentials",
+    )
+    .execute(&fx.pool)
+    .await?;
+    let (status, body) = send(&router, Method::DELETE, key, None).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(credentials().await?, 1);
+    assert_eq!(
+        session_ids().await?,
+        ["alias", "canonical", "org", "other-provider", "other-user"]
+    );
+    sqlx::query("DROP TABLE fixture_credential_delete_guard")
+        .execute(&fx.pool)
+        .await?;
+
+    for _ in 0..2 {
+        let (status, body) = send(&router, Method::DELETE, key, None).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(session_ids().await?, ["org", "other-provider", "other-user"]);
+    }
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
+    assert!(
+        !finish_oauth(
+            &fx.pool,
+            &storage.sandbox_env_key,
+            Tenant { org_id: "local", user_id: Some("local") },
+            "openai-codex",
+            "alias",
+            &json!({"type": "oauth", "access": "disposable-fixture-only"}),
+        )
+        .await?
+    );
+    assert_eq!(credentials().await?, 0);
+
+    let (status, body) =
+        send(&router, Method::DELETE, &format!("{key}?scope=org"), None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(session_ids().await?, ["other-provider", "other-user"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn custom_provider_check_rejects_query_url_before_any_connection_attempt() -> TestResult {
     let fx = fixture().await?;
     let router = catalog_router(&fx);
