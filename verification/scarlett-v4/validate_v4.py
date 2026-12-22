@@ -379,7 +379,18 @@ if "not shipped" not in mutation.get("mutant_note", ""):
     fail("model_checks: historical mutant digest must say that the mutant source is not shipped")
 
 http = mc["http"]
-check_digest(http, "module_sha256", http["module"])
+http_revision = http.get("module_revision")
+if http_revision is None:
+    check_digest(http, "module_sha256", http["module"])
+elif not isinstance(http_revision, str) or not re.fullmatch(r"[a-f0-9]{40}", http_revision):
+    fail("model_checks: historical HTTP module_revision must be a full Git commit ID")
+else:
+    historical_module = subprocess.run(
+        ["git", "-C", repo, "show", f"{http_revision}:verification/scarlett-v4/{http['module']}"],
+        capture_output=True,
+    )
+    if historical_module.returncode or hashlib.sha256(historical_module.stdout).hexdigest() != http["module_sha256"]:
+        fail(f"model_checks: {http['module']} module_sha256 differs from revision {http_revision}")
 check_digest(http, "results_sha256", http["results"])
 check_digest(http, "asbuilt_results_sha256", http["asbuilt_results"])
 families = load_yaml_unique(f"{bundle}/http/families.yaml")["families"]
