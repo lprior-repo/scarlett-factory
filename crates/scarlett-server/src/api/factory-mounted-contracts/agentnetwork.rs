@@ -318,11 +318,23 @@ async fn stored_agent_network_routes_through_generation_and_emits_sse() -> TestR
             key: "mounted-network-contract-key".to_owned(),
         },
     ));
+    let (status, semantic_error) = send(
+        &router,
+        Method::POST,
+        &path(STORED_ROOT),
+        Some(json!({"messages":"Handle the request","runId":"mounted-network-missing-embedder","memory":{"thread":NETWORK_THREAD,"resource":"mounted-network-resource","options":{"semanticRecall":true}}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{semantic_error}");
+    assert_eq!(
+        semantic_error["error"],
+        "Semantic recall is on for this agent but no embedder is configured; turn off memory.config.options.semanticRecall to use it.",
+    );
     let (status, headers, bytes) = raw(
         &router,
         Method::POST,
         &path(STORED_ROOT),
-        Some(json!({"messages":"Handle the request","runId":"mounted-network-run","memory":{"thread":NETWORK_THREAD,"resource":"mounted-network-resource"}})),
+        Some(json!({"messages":"Handle the request","runId":"mounted-network-run","model":"openai/gpt-4o","memory":{"thread":NETWORK_THREAD,"resource":"mounted-network-resource"}})),
     ).await?;
     server.abort();
     assert_eq!(
@@ -344,7 +356,7 @@ async fn stored_agent_network_routes_through_generation_and_emits_sse() -> TestR
         .lock()
         .map_err(|_| "provider request lock poisoned")?;
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0]["model"], "gpt-4o-mini");
+    assert_eq!(requests[0]["model"], "gpt-4o");
     assert!(
         requests[0]["input"].to_string().contains("Handle the request"),
         "{}",
@@ -632,6 +644,20 @@ async fn network_approval_resumes_saved_selection_without_rerouting_or_replaying
                 .await?
                 .0
                 .is_success()
+        );
+        let turns: Vec<(String, String)> = sqlx::query_as(
+            r#"SELECT role, content::jsonb #>> '{parts,0,text}' FROM scarlett_messages
+               WHERE thread_id=$1 AND "resourceId"='local' ORDER BY role"#,
+        )
+        .bind(&run_id)
+        .fetch_all(&fx.pool)
+        .await?;
+        assert_eq!(
+            turns,
+            [
+                ("assistant".to_owned(), finish["payload"]["text"].as_str().ok_or("missing finish text")?.to_owned()),
+                ("user".to_owned(), "List workflows".to_owned()),
+            ],
         );
     }
     server.abort();

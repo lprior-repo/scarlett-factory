@@ -188,6 +188,13 @@ async fn run(
     {
         input["versions"]["agents"][&agent_id]["versionId"] = Value::String(version);
     }
+    if input.get("model").is_some_and(|model| !model.is_string()) {
+        return_after_recovery!(native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid model override"}),
+            headers,
+        ));
+    }
     let (mut root, stored_model, tool_policy) = if registered {
         let Some(mut root) = agents::rendered_agent("agents", &agent_id) else {
             return_after_recovery!(agents::agent_not_found(&agent_id, headers));
@@ -200,13 +207,6 @@ async fn run(
             .extensions
             .get::<std::sync::Arc<Selections>>()
             .map(AsRef::as_ref);
-        if input.get("model").is_some_and(|model| !model.is_string()) {
-            return_after_recovery!(native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error":"Invalid model override"}),
-                headers,
-            ));
-        }
         let configured = Selections::generation(selected, &agent_id, &root, false).await;
         let model = match input["model"].as_str() {
             Some(requested) if super::valid_model_id(requested) => {
@@ -255,7 +255,8 @@ async fn run(
                 headers,
             ));
         }
-        (resolved.config, resolved.model, resolved.tool_policy)
+        let model = input["model"].as_str().map_or(resolved.model, str::to_owned);
+        (resolved.config, model, resolved.tool_policy)
     };
     if tool_policy == ToolPolicy::Disabled {
         root["tools"] = Value::Null;
@@ -282,7 +283,9 @@ async fn run(
             ));
         }
     };
-    if memory::semantic_recall_requested(&root["memory"]) {
+    if memory::semantic_recall_requested(&root["memory"])
+        || memory::semantic_recall_requested(&input["memory"])
+    {
         return_after_recovery!(memory::semantic_recall_error(headers));
     }
     let (thread, resource, _) = memory_ids(&input, &run_id, &auth.user_id);
