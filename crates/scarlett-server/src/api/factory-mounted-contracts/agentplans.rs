@@ -5,6 +5,7 @@ const FILE: &str = "/api/agents/planner/plans/file";
 const PLAN: &str = ".artifacts/plans/issue-42.md";
 const V4_PLAN: &str = ".legacycode/plans/nested/example.md";
 const COMPAT_PLAN: &str = ".scarlettcode/plans/example.md";
+const EARLIER_PLAN: &str = ".mastracode/plans/nested/example.md";
 
 async fn create_planner(fx: &Fixture, bound: bool) -> TestResult<Value> {
     let mut body = json!({"id":"planner","name":"Planner","instructions":"Plan",
@@ -55,6 +56,8 @@ async fn submitted_plan_uses_the_selected_version_and_registered_checkout() -> T
     fs::write(fx.checkout.join(V4_PLAN), "# V4 plan\n")?;
     fs::create_dir_all(fx.checkout.join(".scarlettcode/plans"))?;
     fs::write(fx.checkout.join(COMPAT_PLAN), "# Compatible plan\n")?;
+    fs::create_dir_all(fx.checkout.join(".mastracode/plans/nested"))?;
+    fs::write(fx.checkout.join(EARLIER_PLAN), "# Earlier plan\n")?;
     fx.publish().await?;
     assert_eq!(
         fx.request(Method::GET, &uri, None).await?,
@@ -85,6 +88,18 @@ async fn submitted_plan_uses_the_selected_version_and_registered_checkout() -> T
         (
             StatusCode::OK,
             json!({"path":COMPAT_PLAN,"content":"# Compatible plan\n"})
+        )
+    );
+    assert_eq!(
+        fx.request(
+            Method::GET,
+            &format!("{FILE}?path={EARLIER_PLAN}"),
+            None
+        )
+        .await?,
+        (
+            StatusCode::OK,
+            json!({"path":EARLIER_PLAN,"content":"# Earlier plan\n"})
         )
     );
     assert_eq!(

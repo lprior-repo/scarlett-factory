@@ -87,6 +87,8 @@ impl From<&PartialUsage> for InterruptedCall {
 enum Provider {
     Openai,
     Anthropic,
+    // Receipts staged before the rename. Rewriting them could exceed the table's size limit.
+    #[serde(alias = "mastra")]
     Scarlett,
 }
 
