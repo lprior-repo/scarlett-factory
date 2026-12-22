@@ -603,6 +603,7 @@ fn merge(config: &Config, env: &mut Env) -> Result<()> {
     };
     let fixture = Fixture::start(port, &config.mode, &head)?;
     env.insert("FIXTURE_HEAD".into(), head.clone());
+    env.insert("SCARLETT_VELVET_LEGACY_TARGET".into(), "1".into());
     env.insert(
         "TMPDIR".into(),
         config.work().join("target/t").display().to_string(),
