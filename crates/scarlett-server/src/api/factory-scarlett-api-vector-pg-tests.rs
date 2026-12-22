@@ -1,4 +1,5 @@
 use std::error::Error;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,6 +19,7 @@ use crate::units::{
     DispatchRuntime, Original,
     factory_scarlett_api_vector_pg::{VectorPgConfig, VectorPgStore},
 };
+use scarlett_runtime::embed::semantic_index::{LocalEmbedderIdentity, SemanticIndexRequest};
 
 const REQUEST_LIMIT: Duration = Duration::from_secs(10);
 const STORE_NAME: &str = "factory-vectors";
@@ -114,7 +116,7 @@ async fn mounted(
         storage.vector_store = Some(Arc::new(
             VectorPgStore::open(pool.clone(), config)
                 .await
-                .map_err(|error| error.message)?,
+                .map_err(|error| std::io::Error::other(error.message))?,
         ));
     }
     let (_shutdown, shutdown_rx) = watch::channel(false);
@@ -1008,6 +1010,264 @@ async fn unconfigured_store_keeps_legacy_shapes() -> Result<(), Box<dyn Error>> 
         json_body(response, StatusCode::NOT_FOUND).await?,
         json!({"error":"Vector with name whatever not found"})
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL with pgvector via SCARLETT_PGVECTOR_TEST_PREFIX"]
+async fn semantic_binding_uses_catalog_identity_and_blocks_raw_access() -> Result<(), Box<dyn Error>>
+{
+    const SELECTOR: &str = "local/bge-small";
+    const STORE: &str = "factory-vectors";
+    let (db, pool) = database(true).await?;
+    let store = VectorPgStore::open(pool.clone(), vector_config())
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let memory = json!({
+        "vector": STORE,
+        "embedder": SELECTOR,
+        "embedderOptions": {},
+        "options": {"semanticRecall": {"indexName": "semantic", "topK": 3}}
+    });
+    let request = SemanticIndexRequest::from_resolved_memory(&memory)?
+        .ok_or("semantic recall unexpectedly disabled")?;
+    let dimension = NonZeroU32::new(2).ok_or("zero test dimension")?;
+    let identity = LocalEmbedderIdentity::new(SELECTOR, [7; 32], dimension)?;
+
+    store
+        .create_index(&json!({"indexName":"semantic","dimension":2,"metric":"cosine"}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    store
+        .bind_semantic_index(request, identity)
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let reopened = VectorPgStore::open(pool.clone(), vector_config())
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let listed = reopened
+        .list_indexes()
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    assert_eq!(listed, json!(["semantic"]));
+    let raw_upsert = reopened
+        .upsert(&json!({"indexName":"semantic","ids":["raw"],"vectors":[[1,0]]}))
+        .await;
+    assert_eq!(
+        raw_upsert.as_ref().err().map(|error| error.status),
+        Some(409)
+    );
+    let raw_query = reopened
+        .query(&json!({"indexName":"semantic","queryVector":[1,0]}))
+        .await;
+    assert_eq!(
+        raw_query.as_ref().err().map(|error| error.status),
+        Some(409)
+    );
+    let raw_delete = store.delete_index("semantic").await;
+    assert_eq!(
+        raw_delete.as_ref().err().map(|error| error.status),
+        Some(409)
+    );
+
+    store
+        .upsert_semantic(
+            &json!({"indexName":"semantic","ids":["bound"],"vectors":[[1,0]]}),
+            request,
+            identity,
+        )
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let response = store
+        .query_semantic(
+            &json!({"indexName":"semantic","queryVector":[1,0]}),
+            request,
+            identity,
+        )
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    assert_eq!(
+        serde_json::from_str::<Value>(&response)?,
+        json!([{"id":"bound","score":1,"metadata":{}}])
+    );
+
+    sqlx::query("COMMENT ON TABLE owned_vectors.semantic IS 'scarlett:vector-index:v2:local;local/bge-small;invalid;2'").execute(&pool).await?;
+    let malformed_raw = store
+        .upsert(&json!({"indexName":"semantic","ids":["invalid"],"vectors":[[1,0]]}))
+        .await;
+    assert_eq!(
+        malformed_raw.as_ref().err().map(|error| error.status),
+        Some(409)
+    );
+    let malformed_rebind = store.bind_semantic_index(request, identity).await;
+    assert_eq!(
+        malformed_rebind.as_ref().err().map(|error| error.status),
+        Some(409)
+    );
+    sqlx::query("COMMENT ON TABLE owned_vectors.semantic IS 'scarlett:vector-index:v2:local;local/bge-small;0707070707070707070707070707070707070707070707070707070707070707;2'").execute(&pool).await?;
+
+    let other_space = LocalEmbedderIdentity::new(SELECTOR, [8; 32], dimension)?;
+    let mismatched = store
+        .query_semantic(
+            &json!({"indexName":"semantic","queryVector":[1,0]}),
+            request,
+            other_space,
+        )
+        .await;
+    assert_eq!(
+        mismatched.as_ref().err().map(|error| error.status),
+        Some(409)
+    );
+    let metric_change = store
+        .create_index(&json!({"indexName":"semantic","dimension":2,"metric":"euclidean"}))
+        .await;
+    assert_eq!(
+        metric_change.as_ref().err().map(|error| error.status),
+        Some(409)
+    );
+    assert_eq!(
+        store
+            .describe_index("semantic")
+            .await
+            .map_err(|error| std::io::Error::other(error.message))?["metric"],
+        json!("cosine")
+    );
+
+    let drifted_identity = LocalEmbedderIdentity::new(SELECTOR, [8; 32], dimension)?;
+    let drifted_identity_query = store
+        .query_semantic(
+            &json!({"indexName":"semantic","queryVector":[1,0]}),
+            request,
+            drifted_identity,
+        )
+        .await;
+    assert_eq!(
+        drifted_identity_query
+            .as_ref()
+            .err()
+            .map(|error| error.status),
+        Some(409)
+    );
+    let deleted = store
+        .delete_semantic_index(request)
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    assert_eq!(deleted, json!({"success":true}));
+    assert_eq!(
+        store
+            .delete_semantic_index(request)
+            .await
+            .map_err(|error| std::io::Error::other(error.message))?,
+        json!({"success":true})
+    );
+    let missing_memory = json!({
+        "vector": STORE,
+        "embedder": SELECTOR,
+        "embedderOptions": {},
+        "options": {"semanticRecall": {"indexName": "not_created"}}
+    });
+    let missing_request = SemanticIndexRequest::from_resolved_memory(&missing_memory)?
+        .ok_or("semantic recall unexpectedly disabled")?;
+    let missing_delete = store.delete_semantic_index(missing_request).await;
+    assert_eq!(
+        missing_delete.as_ref().err().map(|error| error.status),
+        Some(404)
+    );
+    assert_eq!(
+        store
+            .delete_semantic_index(missing_request)
+            .await
+            .map_err(|error| std::io::Error::other(error.message))?,
+        json!({"success":true})
+    );
+    store
+        .create_index(&json!({"indexName":"wrong_metric","dimension":2,"metric":"euclidean"}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let metric_memory = json!({
+        "vector": STORE,
+        "embedder": SELECTOR,
+        "embedderOptions": {},
+        "options": {"semanticRecall": {"indexName": "wrong_metric"}}
+    });
+    let metric_request = SemanticIndexRequest::from_resolved_memory(&metric_memory)?
+        .ok_or("semantic recall unexpectedly disabled")?;
+    assert_eq!(
+        store
+            .bind_semantic_index(metric_request, identity)
+            .await
+            .as_ref()
+            .err()
+            .map(|error| error.status),
+        Some(409)
+    );
+    store
+        .upsert(&json!({"indexName":"wrong_metric","ids":["still-raw"],"vectors":[[1,0]]}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+
+    store
+        .create_index(&json!({"indexName":"populated_unbound","dimension":2,"metric":"cosine"}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    store
+        .upsert(&json!({"indexName":"populated_unbound","ids":["existing"],"vectors":[[1,0]]}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let populated_memory = json!({
+        "vector": STORE,
+        "embedder": SELECTOR,
+        "embedderOptions": {},
+        "options": {"semanticRecall": {"indexName": "populated_unbound"}}
+    });
+    let populated_request = SemanticIndexRequest::from_resolved_memory(&populated_memory)?
+        .ok_or("semantic recall unexpectedly disabled")?;
+    assert_eq!(
+        store
+            .bind_semantic_index(populated_request, identity)
+            .await
+            .as_ref()
+            .err()
+            .map(|error| error.status),
+        Some(409)
+    );
+    let raw_results = store
+        .query(&json!({"indexName":"populated_unbound","queryVector":[1,0]}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    assert_eq!(
+        serde_json::from_str::<Value>(&raw_results)?,
+        json!([{"id":"existing","score":1,"metadata":{}}])
+    );
+
+    store
+        .create_index(&json!({"indexName":"wrong_dimension","dimension":3,"metric":"cosine"}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    let dimension_memory = json!({
+        "vector": STORE,
+        "embedder": SELECTOR,
+        "embedderOptions": {},
+        "options": {"semanticRecall": {"indexName": "wrong_dimension"}}
+    });
+    let dimension_request = SemanticIndexRequest::from_resolved_memory(&dimension_memory)?
+        .ok_or("semantic recall unexpectedly disabled")?;
+    assert_eq!(
+        store
+            .bind_semantic_index(dimension_request, identity)
+            .await
+            .as_ref()
+            .err()
+            .map(|error| error.status),
+        Some(409)
+    );
+    store
+        .upsert(&json!({"indexName":"wrong_dimension","ids":["still-raw"],"vectors":[[1,0,0]]}))
+        .await
+        .map_err(|error| std::io::Error::other(error.message))?;
+    drop(store);
+    drop(pool);
+    drop(db);
     Ok(())
 }
 
