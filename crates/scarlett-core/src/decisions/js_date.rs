@@ -3,6 +3,7 @@ mod es5;
 mod legacy;
 mod token;
 
+use chrono::{DateTime, Local, LocalResult, TimeDelta, TimeZone};
 use compose::Fields;
 use es5::{Es5Exit, parse_es5};
 use legacy::parse_legacy;
@@ -123,3 +124,43 @@ mod tests {
         );
     }
 }
+
+const CHRONO_SAFE_MS: i64 = 8_200_000_000_000_000;
+
+pub fn local_wall_time(instant_ms: i64) -> i64 {
+    instant_ms.saturating_add(local_offset_ms(instant_ms))
+}
+
+pub fn instant_from_local_wall_time(wall_ms: i64) -> Option<i64> {
+    let limit = MAX_TIME_CLIP + MS_PER_DAY;
+    if !(-limit..=limit).contains(&wall_ms) {
+        return None;
+    }
+    local_to_utc(wall_ms).filter(|utc| (-MAX_TIME_CLIP..=MAX_TIME_CLIP).contains(utc))
+}
+
+fn local_offset_ms(instant: i64) -> i64 {
+    let clamped = instant.clamp(-CHRONO_SAFE_MS, CHRONO_SAFE_MS);
+    DateTime::from_timestamp_millis(clamped).map_or(0, |t| {
+        i64::from(
+            Local
+                .offset_from_utc_datetime(&t.naive_utc())
+                .local_minus_utc(),
+        ) * 1000
+    })
+}
+
+fn local_to_utc(wall: i64) -> Option<i64> {
+    let Some(naive) = DateTime::from_timestamp_millis(wall).map(|t| t.naive_utc()) else {
+        return Some(wall - local_offset_ms(wall));
+    };
+    match Local.from_local_datetime(&naive) {
+        LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => Some(t.timestamp_millis()),
+        LocalResult::None => {
+            let day_before = naive.checked_sub_signed(TimeDelta::days(1))?;
+            let before = Local.offset_from_utc_datetime(&day_before);
+            wall.checked_sub(i64::from(before.local_minus_utc()) * 1000)
+        }
+    }
+}
+
