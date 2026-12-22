@@ -9,7 +9,7 @@ const ACTOR: &str = "factory-intake-route-again";
 pub(super) const DISPATCHER: &str = "factory-rule-dispatcher";
 
 pub(super) async fn enqueue(
-    pool: &PgPool,
+    connection: &mut PgConnection,
     project: &str,
     decision: &str,
     arrival: &Value,
@@ -45,7 +45,7 @@ pub(super) async fn enqueue(
     .bind(arrival)
     .bind(PREFIX)
     .bind(ACTOR)
-    .execute(pool)
+    .execute(&mut *connection)
     .await?;
     Ok(())
 }
@@ -266,8 +266,9 @@ mod tests {
             .await?;
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
 
+        let mut connection = pool.acquire().await?;
         enqueue(
-            &pool,
+            &mut connection,
             "bb193bc0-e112-4f28-88a0-bd904be90aa8",
             "upsertLinkedWorkItem",
             &json!({"type":"upsertLinkedWorkItem","sourceKey":"issue:route-token","title":"Route token"}),
@@ -279,7 +280,6 @@ mod tests {
             .into_iter()
             .next()
             .ok_or("enqueued route was not ready")?;
-        let mut connection = pool.acquire().await?;
         let original = claim(&mut connection, &receipt, cutoff)
             .await?
             .ok_or("first claim was not acquired")?;

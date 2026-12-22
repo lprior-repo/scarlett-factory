@@ -133,12 +133,17 @@ async fn wait_for_blocked_feedback_patches(
     for _ in 0..100 {
         ticks.tick().await;
         let blocked: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity
-             WHERE state = 'active'
-               AND query LIKE '%SELECT payload FROM scarlett_observability_events%FOR UPDATE%'
-               AND $1 = ANY(pg_blocking_pids(pid))",
+            "WITH RECURSIVE blocked(pid) AS (
+                 SELECT $1::int
+                 UNION
+                 SELECT a.pid FROM pg_stat_activity a JOIN blocked b
+                   ON b.pid = ANY(pg_blocking_pids(a.pid))
+                 WHERE a.datname = current_database() AND a.state = 'active'
+                   AND a.query = $2
+             ) SELECT count(*) FROM blocked WHERE pid <> $1",
         )
         .bind(blocker_pid)
+        .bind(LOCKED_SQL)
         .fetch_one(pool)
         .await?;
         if blocked >= 2 {
@@ -164,6 +169,7 @@ async fn success_returns_updated_record_directly_and_preserves_unchanged_fields(
     assert_eq!(reloaded["reviewStatus"], json!("reviewed"));
     assert_eq!(reloaded["comment"], json!("keep-me"));
     assert_eq!(reloaded["tags"], json!(["alpha"]));
+    assert_eq!(reloaded["timestamp"], json!("2026-01-01T00:00:00.000Z"));
     Ok(())
 }
 
@@ -258,6 +264,94 @@ async fn real_update_drives_existing_outbox_trigger_with_exactly_one_new_marker(
 }
 
 #[tokio::test]
+async fn legacy_feedback_gets_project_canonical_timestamp_and_review_status_without_mutation()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fx = fixture().await?;
+    for (id, review_status, timestamp) in [
+        ("fb-missing-status", None, "2026-02-03T04:05:06.789Z"),
+        ("fb-null-status", Some(Value::Null), "2026-02-03T05:05:06.120+01:00"),
+        ("fb-invalid-status", Some(json!("pending")), "2026-02-04T04:05:06Z"),
+        ("fb-reviewed", Some(json!("reviewed")), "2026-02-05T04:05:06.456789Z"),
+    ] {
+        let mut payload = json!({
+            "id": id,
+            "organizationId": "local",
+            "userId": "local",
+            "timestamp": "1999-01-01T00:00:00Z",
+            "comment": "preserve",
+        });
+        if let Some(review_status) = review_status {
+            payload["reviewStatus"] = review_status;
+        }
+        let persisted_timestamp = chrono::DateTime::parse_from_rfc3339(timestamp)?
+            .with_timezone(&chrono::Utc);
+        sqlx::query(
+            "INSERT INTO scarlett_observability_events(kind,id,payload,\"timestamp\") VALUES ('feedback',$1,$2,$3)",
+        )
+        .bind(id)
+        .bind(payload)
+        .bind(persisted_timestamp)
+        .execute(&fx.pool)
+        .await?;
+    }
+
+    let (status, list) = mounted_request(
+        &fx.router,
+        Method::GET,
+        "/api/observability/feedback?organizationId=local&userId=local&direction=ASC",
+        b"",
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    let items = list["feedback"].as_array().ok_or("missing feedback list")?;
+    assert_eq!(items.len(), 4);
+    for (id, expected_status, expected_timestamp) in [
+        ("fb-missing-status", "needs-review", "2026-02-03T04:05:06.789Z"),
+        ("fb-null-status", "needs-review", "2026-02-03T04:05:06.120Z"),
+        ("fb-invalid-status", "needs-review", "2026-02-04T04:05:06.000Z"),
+        ("fb-reviewed", "reviewed", "2026-02-05T04:05:06.456Z"),
+    ] {
+        let listed = items
+            .iter()
+            .find(|item| item["id"] == json!(id))
+            .ok_or("missing listed feedback")?;
+        assert_eq!(listed["timestamp"], json!(expected_timestamp));
+        assert_eq!(listed["reviewStatus"], json!(expected_status));
+        assert_eq!(listed["comment"], json!("preserve"));
+
+        let (detail_status, detail) = mounted_request(
+            &fx.router,
+            Method::GET,
+            &format!("/api/observability/feedback/{id}"),
+            b"",
+        )
+        .await?;
+        assert_eq!(detail_status, StatusCode::OK);
+        assert_eq!(detail["feedback"], *listed);
+    }
+
+    let persisted: Value = sqlx::query_scalar(
+        "SELECT jsonb_object_agg(id, payload) FROM scarlett_observability_events WHERE kind='feedback'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    for id in [
+        "fb-missing-status",
+        "fb-null-status",
+        "fb-invalid-status",
+        "fb-reviewed",
+    ] {
+        assert_eq!(persisted[id]["timestamp"], json!("1999-01-01T00:00:00Z"));
+        assert_eq!(persisted[id]["comment"], json!("preserve"));
+    }
+    assert!(persisted["fb-missing-status"]["reviewStatus"].is_null());
+    assert_eq!(persisted["fb-null-status"]["reviewStatus"], Value::Null);
+    assert_eq!(persisted["fb-invalid-status"]["reviewStatus"], json!("pending"));
+    assert_eq!(persisted["fb-reviewed"]["reviewStatus"], json!("reviewed"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_review_mutation_changes_the_scoped_feedback_consumer_query()
 -> Result<(), Box<dyn std::error::Error>> {
     let fx = fixture().await?;
@@ -328,6 +422,60 @@ async fn mounted_review_mutation_changes_the_scoped_feedback_consumer_query()
     .await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["feedback"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn feedback_get_review_status_filter_uses_normalized_legacy_status()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fx = fixture().await?;
+    for (id, review_status) in [
+        ("fb-legacy-no-status", None),
+        ("fb-legacy-null", Some(Value::Null)),
+        ("fb-legacy-invalid", Some(json!("queued"))),
+        ("fb-legacy-reviewed", Some(json!("reviewed"))),
+    ] {
+        let mut payload = json!({
+            "id": id,
+            "organizationId": "local",
+            "userId": "local",
+            "timestamp": "1999-01-01T00:00:00Z",
+        });
+        if let Some(review_status) = review_status {
+            payload["reviewStatus"] = review_status;
+        }
+        sqlx::query(
+            "INSERT INTO scarlett_observability_events(kind,id,payload,\"timestamp\") VALUES ('feedback',$1,$2,'2026-03-01T00:00:00Z')",
+        )
+        .bind(id)
+        .bind(payload)
+        .execute(&fx.pool)
+        .await?;
+    }
+
+    for (filter, expected_ids) in [
+        (
+            "needs-review",
+            vec!["fb-legacy-no-status", "fb-legacy-null", "fb-legacy-invalid"],
+        ),
+        ("reviewed", vec!["fb-legacy-reviewed"]),
+    ] {
+        let query = format!(
+            "/api/observability/feedback?reviewStatus={filter}&organizationId=local&userId=local"
+        );
+        let (status, body) = mounted_request(&fx.router, Method::GET, &query, b"").await?;
+        assert_eq!(status, StatusCode::OK);
+        let mut ids = body["feedback"]
+            .as_array()
+            .ok_or("missing filtered feedback list")?
+            .iter()
+            .filter_map(|item| item["id"].as_str().map(str::to_owned))
+            .collect::<Vec<_>>();
+        ids.sort();
+        let mut expected = expected_ids.into_iter().map(str::to_owned).collect::<Vec<_>>();
+        expected.sort();
+        assert_eq!(ids, expected);
+    }
     Ok(())
 }
 

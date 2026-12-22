@@ -12,48 +12,47 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool};
 use std::time::Duration;
-use tokio::sync::Semaphore;
 
 const QUERY_DEADLINE: Duration = Duration::from_secs(5);
 const DOMAIN_UNAVAILABLE: &str = "Observability storage domain is not available";
-static ADMISSION: Semaphore = Semaphore::const_new(2);
+static ADMISSION: &tokio::sync::Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
 
 pub(super) async fn handle(
     pool: &PgPool,
     parsed: Option<Value>,
     local: bool,
-) -> Result<(StatusCode, Value), String> {
+) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, String> {
     let plan = match validate::validate(parsed) {
         Ok(plan) => plan,
         Err((message, issues)) => {
-            return Ok((
+            return Ok(super::observability_analytics::AdmissionReply::Complete((
                 StatusCode::UNPROCESSABLE_ENTITY,
                 json!({"code":"TRACE_QUERY_INVALID","message":message,"issues":issues}),
-            ));
+            )));
         }
     };
     if !local {
-        return Ok((
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::NOT_IMPLEMENTED,
             json!({"code":"SPAN_AGGREGATE_UNSUPPORTED","message":DOMAIN_UNAVAILABLE}),
-        ));
+        )));
     }
-    let Ok(_permit) = ADMISSION.try_acquire() else {
-        return Ok((
+    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
+        return Ok(super::observability_analytics::AdmissionReply::Busy((
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"code":"TRACE_QUERY_RESOURCE_LIMIT","message":"The query exceeded its resource limit"}),
-        ));
+        )));
     };
-    match tokio::time::timeout(QUERY_DEADLINE, run(pool, &plan)).await {
-        Ok(Ok(value)) => Ok((StatusCode::OK, value)),
-        Ok(Err(sql::Failure::Resource)) => Ok((
+    match tokio::time::timeout_at(deadline, run(pool, &plan)).await {
+        Ok(Ok(value)) => Ok(super::observability_analytics::AdmissionReply::Complete((StatusCode::OK, value))),
+        Ok(Err(sql::Failure::Resource)) => Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"code":"TRACE_QUERY_RESOURCE_LIMIT","message":"The query exceeded its resource limit"}),
-        )),
-        Ok(Err(sql::Failure::Timeout)) | Err(_) => Ok((
+        ))),
+        Ok(Err(sql::Failure::Timeout)) | Err(_) => Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::GATEWAY_TIMEOUT,
             json!({"code":"TRACE_QUERY_EXECUTION_TIMEOUT","message":"The query exceeded its execution timeout"}),
-        )),
+        ))),
         Ok(Err(sql::Failure::Other(error))) => Err(error),
     }
 }

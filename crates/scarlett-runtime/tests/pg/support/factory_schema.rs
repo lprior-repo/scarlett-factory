@@ -51,6 +51,8 @@ CREATE TABLE factory_pending_starts (
     available_at timestamp with time zone NOT NULL,
     lease_owner text,
     lease_expires_at timestamp with time zone,
+    failure_code text,
+    last_error text,
     work_item_generation bigint,
     observed_parent text,
     attempt_ordinal bigint,

@@ -1,0 +1,3 @@
+{"name":"metrics-custom-board-outcomes","method":"GET","path":"/web/factory/projects/e4400000-0000-4000-8000-000000000001/metrics?from=2026-01-01&to=2026-01-31"}
+{"name":"metrics-custom-board-narrow-window","method":"GET","path":"/web/factory/projects/e4400000-0000-4000-8000-000000000001/metrics?from=2026-01-05&to=2026-01-12"}
+{"name":"metrics-custom-board-default-window","method":"GET","path":"/web/factory/projects/e4400000-0000-4000-8000-000000000001/metrics"}

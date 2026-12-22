@@ -262,6 +262,7 @@ fn custom_provider_facts(
         .into_iter()
         .filter_map(|provider| {
             let scope = custom_provider_scope(provider.scope, scopes)?;
+            let callable = !super::factory_custom_providers::hosted_on_platform();
             let models = provider
                 .models
                 .into_iter()
@@ -277,6 +278,7 @@ fn custom_provider_facts(
                 provider_id: provider.id,
                 user_id: (scope == CredentialScope::User).then(|| LOCAL.to_owned()),
                 models,
+                callable,
             })
         })
         .collect()

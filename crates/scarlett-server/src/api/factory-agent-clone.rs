@@ -1,7 +1,7 @@
-use super::super::{factory_scarlett_api_agents, factory_request_gate};
+use super::super::{factory_request_gate, factory_scarlett_api_agents};
 use super::{
-    ProjectReads, get_resolved, invalid_issues, mutations, read_body,
-    readable, received, response, snapshot_config_issues,
+    ProjectReads, get_resolved, invalid_issues, mutations, read_body, readable, received, response,
+    snapshot_config_issues,
 };
 use axum::{
     extract::{Extension, Path, Request},
@@ -65,10 +65,7 @@ pub(in crate::units) async fn handle(
     mutations::create_from_body(&storage.pool, &Value::Object(clone), &headers).await
 }
 
-async fn clone_source(
-    pool: &sqlx::PgPool,
-    id: &str,
-) -> Result<Option<Value>, sqlx::Error> {
+async fn clone_source(pool: &sqlx::PgPool, id: &str) -> Result<Option<Value>, sqlx::Error> {
     if let Some(agent) = factory_scarlett_api_agents::rendered_agent("agentDetails", id) {
         return Ok(Some(agent));
     }
@@ -200,10 +197,17 @@ fn clone_body(
     clone.insert("name".to_owned(), Value::String(name));
 
     clone.insert("model".to_owned(), clone_model(source)?);
-    for field in ["inputProcessors", "outputProcessors", "skills", "skillsFormat"] {
+    for field in ["inputProcessors", "outputProcessors", "skills"] {
         if let Some(value) = source.get(field) {
             clone.insert(field.to_owned(), value.clone());
         }
+    }
+    if let Some(skills_format) = source
+        .get("skills_format")
+        .or_else(|| source.get("skillsFormat"))
+        .and_then(Value::as_str)
+    {
+        clone.insert("skillsFormat".to_owned(), json!(skills_format));
     }
     if let Some(model_list) = model_list {
         clone.insert("modelList".to_owned(), model_list.clone());

@@ -1,21 +1,36 @@
+use axum::http::HeaderMap;
+use serde_json::json;
 use sqlx::{PgConnection, PgPool};
+use thiserror::Error;
 
+use super::factory_audit_write::{self, Event};
 use super::factory_feed_events::bump_board_version;
 use super::factory_work_item_parent;
 use super::factory_work_item_wire::unprefixed_external_id;
 
+#[derive(Debug, Error)]
+pub(super) enum Error {
+    #[error("work-item deletion database operation failed: {0}")]
+    Sql(#[from] sqlx::Error),
+    #[error("work-item deletion audit write failed: {0}")]
+    Audit(#[from] factory_audit_write::Error),
+}
+
 pub(super) enum Outcome {
     NotFound,
     Deleted {
-        id: String,
-        title: String,
         project: String,
         other_projects: Vec<String>,
         unfollowed: bool,
     },
 }
 
-pub(super) async fn delete(pool: &PgPool, org: &str, id: &str) -> Result<Outcome, sqlx::Error> {
+pub(super) async fn delete(
+    pool: &PgPool,
+    org: &str,
+    id: &str,
+    headers: &HeaderMap,
+) -> Result<Outcome, Error> {
     let project: Option<String> = sqlx::query_scalar(
         "SELECT b.factory_project_id FROM factory_board_items b \
          JOIN factory_projects p ON p.org_id = b.org_id AND p.id::text = b.factory_project_id \
@@ -131,14 +146,21 @@ pub(super) async fn delete(pool: &PgPool, org: &str, id: &str) -> Result<Outcome
     .bind(&project)
     .fetch_all(&mut *tx)
     .await?;
+    let event = Event {
+        org,
+        actor: org,
+        project: project.as_str(),
+        action: "factory.work_item.deleted",
+        targets: json!([{"type":"work_item", "id":id, "name":title}]),
+        metadata: json!({}),
+    };
+    factory_audit_write::record_tx(&mut *tx, event, headers).await?;
     tx.commit().await?;
     bump_board_version(pool, org, &project).await?;
     for child_project in &other_projects {
         bump_board_version(pool, org, child_project).await?;
     }
     Ok(Outcome::Deleted {
-        id,
-        title,
         project,
         other_projects,
         unfollowed,

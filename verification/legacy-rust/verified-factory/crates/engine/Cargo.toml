@@ -1,0 +1,12 @@
+[package]
+name = "engine"
+version = "0.1.0"
+edition = "2021"
+
+# Zero external dependencies: strict `#![no_std]` + `#![forbid(unsafe_code)]`.
+# Flux and Verus verification crates live isolated under `verify/` so stable
+# `cargo test` never stalls resolving nightly/release-pinned prover dependencies.
+[dependencies]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

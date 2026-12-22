@@ -202,6 +202,8 @@ async fn mounted_project_model_pack_head_update_is_persisted_and_project_scoped(
 
 #[tokio::test]
 async fn mounted_model_catalog_and_status_routes_expose_local_data() -> TestResult {
+    const SYNTHETIC_ORG_KEY: &str = "synthetic embedded org key";
+
     let fx = fixture().await?;
     let router = catalog_router(&fx);
 
@@ -236,18 +238,49 @@ async fn mounted_model_catalog_and_status_routes_expose_local_data() -> TestResu
     assert_eq!(synthetic["provider"], "offline-fixture");
     assert_eq!(synthetic["modelName"], "synthetic-model");
 
-    let (status, providers) = send(&router, Method::GET, "/web/config/providers", None).await?;
-    assert_eq!(status, StatusCode::OK, "{providers}");
-    let descriptors = providers["providers"]
+    let (status, providers_without_key) =
+        send(&router, Method::GET, "/web/config/providers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{providers_without_key}");
+    let descriptors = providers_without_key["providers"]
         .as_array()
         .ok_or("provider catalog omitted providers")?;
-    let offline = descriptors
+    let offline_without_key = descriptors
         .iter()
         .find(|provider| provider["provider"] == "offline-fixture")
-        .ok_or("provider catalog omitted synthetic local provider")?;
-    assert_eq!(offline["custom"], true);
-    assert_eq!(offline["source"], "stored-org");
-    assert_eq!(offline["orgKey"], true);
+        .ok_or("provider catalog omitted synthetic local provider without a key")?;
+    assert_eq!(offline_without_key["custom"], true);
+    assert_eq!(offline_without_key["source"], "none");
+    assert!(offline_without_key.get("orgKey").is_none());
+    assert!(offline_without_key.get("orgCredential").is_none());
+
+    let storage =
+        crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&fx.url);
+    let org_key = storage.sandbox_env_key.encrypt(&SYNTHETIC_ORG_KEY)?;
+    sqlx::query(
+        "UPDATE custom_providers SET api_key = $1, updated_at = now() \
+         WHERE org_id = 'local' AND provider_id = 'offline-fixture'",
+    )
+    .bind(&org_key)
+    .execute(&fx.pool)
+    .await?;
+
+    let (status, providers_with_key) =
+        send(&router, Method::GET, "/web/config/providers", None).await?;
+    assert_eq!(status, StatusCode::OK, "{providers_with_key}");
+    let descriptors = providers_with_key["providers"]
+        .as_array()
+        .ok_or("provider catalog omitted providers")?;
+    let offline_with_key = descriptors
+        .iter()
+        .find(|provider| provider["provider"] == "offline-fixture")
+        .ok_or("provider catalog omitted synthetic local provider with stored key")?;
+    assert_eq!(offline_with_key["custom"], true);
+    assert_eq!(offline_with_key["source"], "stored-org");
+    assert_eq!(offline_with_key["orgKey"], true);
+    assert_eq!(offline_with_key["orgCredential"], "api_key");
+    let providers_with_key_json = providers_with_key.to_string();
+    assert!(!providers_with_key_json.contains(SYNTHETIC_ORG_KEY));
+    assert!(!providers_with_key_json.contains(&org_key));
     Ok(())
 }
 
@@ -259,10 +292,12 @@ async fn mounted_session_model_selection_persists_the_selected_synthetic_model()
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
     let packs: Value = serde_json::from_str(DEFAULT_PACKS)?;
+    let endpoint = format!("http://{}/v1", tokio::net::TcpListener::bind("127.0.0.1:0").await?.local_addr()?);
     sqlx::query(
-        "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'offline-fixture', 'Offline fixture', 'http://127.0.0.1:9/not-called', NULL, NULL, $2::jsonb, now(), now())",
+        "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'offline-fixture', 'Offline fixture', $2, NULL, NULL, $3::jsonb, now(), now())",
     )
     .bind("00000000-0000-4000-8000-000000000073")
+    .bind(endpoint)
     .bind(json!(["synthetic-model", "synthetic-precise"]))
     .execute(&fx.pool)
     .await?;
@@ -314,6 +349,82 @@ async fn mounted_session_model_selection_persists_the_selected_synthetic_model()
         metadata["factoryModelSelection"],
         json!({"kind":"pack","packId":"synthetic-fast"})
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_session_model_selection_rejects_unsupported_chat_route_without_changing_thread_state()
+-> TestResult {
+    const PROJECT: &str = "00000000-0000-4000-8000-000000000091";
+    const THREAD: &str = "mounted-providermodels-unsupported-thread";
+
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let packs: Value = serde_json::from_str(DEFAULT_PACKS)?;
+    let endpoint = format!("http://{}/v1", tokio::net::TcpListener::bind("127.0.0.1:0").await?.local_addr()?);
+    sqlx::query(
+        "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'offline-fixture', 'Offline fixture', $2, NULL, NULL, $3::jsonb, now(), now())",
+    )
+    .bind("00000000-0000-4000-8000-000000000092")
+    .bind(endpoint)
+    .bind(json!(["synthetic-model", "synthetic-precise"]))
+    .execute(&fx.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, default_model_id, default_thinking_level, model_packs, default_model_pack_id, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Unsupported model route fixture', 'factory', 'offline-fixture/synthetic-model', 'low', $2::jsonb, 'synthetic-fast', now(), now())",
+    )
+    .bind(PROJECT)
+    .bind(packs)
+    .execute(&fx.pool)
+    .await?;
+    let (status, started) = send(
+        &router,
+        Method::POST,
+        "/api/agent-controller/code/sessions",
+        Some(json!({"sessionId":PROJECT,"resourceId":PROJECT,"threadId":THREAD})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{started}");
+
+    let (status, configured) = send(
+        &router,
+        Method::PUT,
+        "/web/config/session-model",
+        Some(json!({"resourceId":PROJECT,"sessionId":PROJECT,"threadId":THREAD,"selection":{"kind":"model","modelId":"offline-fixture/synthetic-model"}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{configured}");
+    assert_eq!(configured["modelSelection"], json!({"kind":"model"}));
+
+    let initial: Value = sqlx::query_scalar(
+        "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2",
+    )
+    .bind(THREAD)
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(initial["currentModelId"], "offline-fixture/synthetic-model");
+    let (status, rejected) = send(
+        &router,
+        Method::PUT,
+        "/web/config/session-model",
+        Some(json!({"resourceId":PROJECT,"sessionId":PROJECT,"threadId":THREAD,"selection":{"kind":"model","modelId":"offline-fixture/not-configured"}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+    assert_eq!(rejected["error"], "unsupported_chat_route");
+    assert_eq!(
+        rejected["message"],
+        super::super::factory_model_chat_route::INVALID_CUSTOM_ROUTE_REASON
+    );
+    let after: Value = sqlx::query_scalar(
+        "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2",
+    )
+    .bind(THREAD)
+    .bind(PROJECT)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(after, initial);
     Ok(())
 }
 

@@ -14,7 +14,9 @@ pub(super) fn router() -> Router<Original> {
         )
         .route(
             "/web/user-sessions/{session_id}/title",
-            any(factory_route_registry::fallback).put(factory_session_title::handle),
+            any(factory_route_registry::fallback)
+                .post(factory_session_title::generate)
+                .put(factory_session_title::handle),
         )
         .route(
             "/web/user-sessions/{session_id}/parked-approval",

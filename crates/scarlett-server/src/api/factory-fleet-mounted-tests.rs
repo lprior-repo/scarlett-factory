@@ -11,12 +11,60 @@ const PATH: &str = "/api/factory/fleet/status";
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-async fn mounted() -> TestResult<(axum::Router, ReplayDb)> {
+async fn mounted(configured: bool, persisted_policy: bool) -> TestResult<(axum::Router, ReplayDb, Option<tempfile::TempDir>)> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
+    let mut storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
     crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-    let policy = FleetPolicy::new(400, 99, ResourceBudget::UNLIMITED)?;
-    scarlett_runtime::pg::fleet::ensure_fleet_schema_in(&storage.pool, "public", policy).await?;
+    let mut config_root = None;
+    if configured {
+        let policy = FleetPolicy::new(400, 99, ResourceBudget::UNLIMITED)?;
+        if persisted_policy {
+            scarlett_runtime::pg::fleet::ensure_fleet_schema_in(&storage.pool, "public", policy).await?;
+        }
+        let root = tempfile::tempdir()?;
+        let checkout = root.path().join("checkout");
+        std::fs::create_dir(&checkout)?;
+        let config_path = root.path().join("fleet.json");
+        let config = serde_json::json!({
+            "active": true,
+            "policy": {
+                "globalCap": 400,
+                "solLowAutoRatio": 99,
+                "budgets": {
+                    "builds": 65535,
+                    "gpuSlots": 65535,
+                    "memoryBytes": 18446744073709551615u64,
+                    "diskBytes": 18446744073709551615u64
+                }
+            },
+            "lanes": [{
+                "key": "local-test",
+                "projectId": "local-test",
+                "projectName": "Local test",
+                "projectPrefix": "test",
+                "modelPrefix": "test",
+                "repoId": "local-test",
+                "ownerId": "local-test",
+                "owner": "Local test",
+                "workspaceRoot": root.path(),
+                "checkout": checkout,
+                "stateFile": root.path().join("state.json"),
+                "gpuSlots": 1,
+                "maxActive": 1,
+                "maxParked": 1,
+                "pressure": {"lowDiskBytes": 1, "lowMemoryBytes": 1, "sampleIntervalSecs": 1, "maxAgeSecs": 1},
+                "routes": [{
+                    "role": "test",
+                    "provider": "ai-deals",
+                    "model": "auto",
+                    "resources": {"builds": 0, "gpuSlots": 0, "memoryBytes": 0, "diskBytes": 0}
+                }]
+            }]
+        });
+        std::fs::write(&config_path, serde_json::to_vec(&config)?)?;
+        storage.fleet_config = Some(std::sync::Arc::new(scarlett_runtime::fleet_config::FleetConfig::load(&config_path)?));
+        config_root = Some(root);
+    }
     let (_, shutdown) = tokio::sync::watch::channel(false);
     let runtime = DispatchRuntime::new(storage.pool.clone(), shutdown);
     let app = router(
@@ -26,7 +74,7 @@ async fn mounted() -> TestResult<(axum::Router, ReplayDb)> {
         Original::Disabled,
         runtime,
     );
-    Ok((app, db))
+    Ok((app, db, config_root))
 }
 
 async fn send(app: &axum::Router, host: &str, origin: Option<&str>) -> TestResult<(StatusCode, Value)> {
@@ -45,10 +93,31 @@ async fn send(app: &axum::Router, host: &str, origin: Option<&str>) -> TestResul
 }
 
 #[tokio::test]
-async fn mounted_fleet_status_returns_ledger_snapshot_and_requires_authenticated_host() -> TestResult {
-    let (app, db) = mounted().await?;
+async fn mounted_fleet_status_reports_unconfigured_without_querying_fleet_tables() -> TestResult {
+    let (app, db, _config_root) = mounted(false, false).await?;
     let (status, body) = send(&app, "localhost:4111", None).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::json!({"configured": false}));
+    db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_fleet_status_keeps_configured_query_failures_as_server_errors() -> TestResult {
+    let (app, db, _config_root) = mounted(true, false).await?;
+    let (status, body) = send(&app, "localhost:4111", None).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(body["error"], "fleet_status_unavailable");
+    db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_fleet_status_returns_ledger_snapshot_and_requires_authenticated_host() -> TestResult {
+    let (app, db, _config_root) = mounted(true, true).await?;
+    let (status, body) = send(&app, "localhost:4111", None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["configured"], true);
     for field in [
         "scope",
         "observationComplete",

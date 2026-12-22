@@ -42,7 +42,7 @@ pub async fn read_v2_workflow_run_detail(
     workflow: &str,
     run: &str,
 ) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
-    read_v2_workflow_run_detail_with_scope(pool, workflow, run, None).await
+    read_v2_workflow_run_detail_with_scope(pool, workflow, run, None, None).await
 }
 
 pub async fn read_v2_workflow_run_detail_scoped(
@@ -51,7 +51,23 @@ pub async fn read_v2_workflow_run_detail_scoped(
     run: &str,
     resource_id: Option<&str>,
 ) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
-    read_v2_workflow_run_detail_with_scope(pool, workflow, run, Some(resource_id)).await
+    read_v2_workflow_run_detail_with_scope(pool, workflow, run, Some(resource_id), None).await
+}
+pub async fn read_v2_workflow_run_detail_with_header_owner(
+    pool: &PgPool,
+    workflow: &str,
+    run: &str,
+    owner_key: &str,
+    owner: &str,
+) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
+    read_v2_workflow_run_detail_with_scope(
+        pool,
+        workflow,
+        run,
+        None,
+        Some((owner_key, owner)),
+    )
+    .await
 }
 
 async fn read_v2_workflow_run_detail_with_scope(
@@ -59,6 +75,7 @@ async fn read_v2_workflow_run_detail_with_scope(
     workflow: &str,
     run: &str,
     resource_scope: Option<Option<&str>>,
+    header_owner: Option<(&str, &str)>,
 ) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
     if workflow.is_empty() || run.is_empty() {
         return Ok(None);
@@ -68,7 +85,7 @@ async fn read_v2_workflow_run_detail_with_scope(
         sqlx::query(SET_STATEMENT_TIMEOUT_SQL)
             .execute(&mut *tx)
             .await?;
-        let row = select_v2_run(&mut tx, workflow, run, resource_scope).await?;
+        let row = select_v2_run(&mut tx, workflow, run, resource_scope, header_owner).await?;
         tx.commit().await?;
         Ok::<_, WorkflowRunDetailError>(row)
     })
@@ -89,7 +106,7 @@ pub async fn read_v2_workflow_run_detail_in_tx(
     workflow: &str,
     run: &str,
 ) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
-    read_v2_workflow_run_detail_in_tx_with_scope(tx, workflow, run, None).await
+    read_v2_workflow_run_detail_in_tx_with_scope(tx, workflow, run, None, None).await
 }
 
 pub async fn read_v2_workflow_run_detail_scoped_in_tx(
@@ -98,7 +115,7 @@ pub async fn read_v2_workflow_run_detail_scoped_in_tx(
     run: &str,
     resource_id: Option<&str>,
 ) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
-    read_v2_workflow_run_detail_in_tx_with_scope(tx, workflow, run, Some(resource_id)).await
+    read_v2_workflow_run_detail_in_tx_with_scope(tx, workflow, run, Some(resource_id), None).await
 }
 
 async fn read_v2_workflow_run_detail_in_tx_with_scope(
@@ -106,6 +123,7 @@ async fn read_v2_workflow_run_detail_in_tx_with_scope(
     workflow: &str,
     run: &str,
     resource_scope: Option<Option<&str>>,
+    header_owner: Option<(&str, &str)>,
 ) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
     if workflow.is_empty() || run.is_empty() {
         return Ok(None);
@@ -113,7 +131,7 @@ async fn read_v2_workflow_run_detail_in_tx_with_scope(
     sqlx::query(SET_STATEMENT_TIMEOUT_SQL)
         .execute(&mut **tx)
         .await?;
-    select_v2_run(tx, workflow, run, resource_scope).await
+    select_v2_run(tx, workflow, run, resource_scope, header_owner).await
 }
 
 async fn select_v2_run(
@@ -121,6 +139,7 @@ async fn select_v2_run(
     workflow: &str,
     run: &str,
     resource_scope: Option<Option<&str>>,
+    header_owner: Option<(&str, &str)>,
 ) -> Result<Option<WorkflowRunDetailRow>, WorkflowRunDetailError> {
     let created = time_sql("\"createdAtZ\"", "\"createdAt\"");
     let updated = time_sql("\"updatedAtZ\"", "\"updatedAt\"");
@@ -136,6 +155,7 @@ async fn select_v2_run(
         FROM public.scarlett_workflow_runs
         WHERE workflow_name = $1 AND run_id = $2
           AND ($3::boolean OR "resourceId" IS NOT DISTINCT FROM $4::text)
+          AND ($6::boolean OR COALESCE(header ->> $7, 'local') = $8::text)
         "#
     );
     let (unscoped, resource_id) =
@@ -146,6 +166,9 @@ async fn select_v2_run(
         .bind(unscoped)
         .bind(resource_id)
         .bind(MAX_WORKFLOW_RUN_DETAIL_BYTES)
+        .bind(header_owner.is_none())
+        .bind(header_owner.map(|(key, _)| key))
+        .bind(header_owner.map(|(_, owner)| owner))
         .fetch_optional(&mut **tx)
         .await?
     else {

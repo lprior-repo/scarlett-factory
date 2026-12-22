@@ -1,0 +1,13 @@
+{"name":"abort_setup_live_session","method":"POST","path":"/api/agent-controller/code/sessions","headers":{"content-type":"application/json"},"body":"{\"resourceId\":\"local\",\"sessionId\":\"abort-glm-live\",\"threadId\":\"abort-glm-live\"}"}
+{"name":"abort_live_idle","method":"POST","path":"/api/agent-controller/code/sessions/abort-glm-live/abort","headers":{"content-type":"application/json"},"body":"{}"}
+{"name":"abort_thread_resume","method":"POST","path":"/api/agent-controller/code/sessions/abort-glm-thread/abort","headers":{"content-type":"application/json"},"body":"{}"}
+{"name":"abort_never_started","method":"POST","path":"/api/agent-controller/code/sessions/abort-glm-never/abort","headers":{"content-type":"application/json"},"body":"{}"}
+{"name":"abort_unknown_controller","method":"POST","path":"/api/agent-controller/unknown/sessions/abort-glm-never/abort","headers":{"content-type":"application/json"},"body":"{}"}
+{"name":"abort_removed_scope","method":"POST","path":"/api/agent-controller/code/sessions/abort-glm-live/abort?sessionScope=retired","headers":{"content-type":"application/json"},"body":"{}"}
+{"name":"abort_remote_origin","method":"POST","path":"/api/agent-controller/code/sessions/abort-glm-live/abort","headers":{"content-type":"application/json","origin":"http://evil.example"},"body":"{}"}
+{"name":"abort_malformed_body","method":"POST","path":"/api/agent-controller/code/sessions/abort-glm-live/abort","headers":{"content-type":"application/json"},"body":"{"}
+{"name":"abort_malformed_unknown_controller","method":"POST","path":"/api/agent-controller/unknown/sessions/abort-glm-never/abort","headers":{"content-type":"application/json"},"body":"{"}
+{"name":"abort_wellformed_body_ignored","method":"POST","path":"/api/agent-controller/code/sessions/abort-glm-live/abort","headers":{"content-type":"application/json"},"body":"{\"note\":\"ignored\"}"}
+{"name":"abort_empty_body","method":"POST","path":"/api/agent-controller/code/sessions/abort-glm-live/abort","headers":{"content-type":"application/json"},"body":""}
+{"name":"abort_plain_content_type","method":"POST","path":"/api/agent-controller/code/sessions/abort-glm-live/abort","headers":{"content-type":"text/plain"},"body":"{"}
+{"name":"abort_empty_session","method":"POST","path":"/api/agent-controller/code/sessions//abort","headers":{"content-type":"application/json"},"body":"{}"}

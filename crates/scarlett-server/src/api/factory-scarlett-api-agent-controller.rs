@@ -1053,10 +1053,24 @@ pub(super) async fn handle(
                     &parts.headers,
                 );
             }
+            Err(turn::TurnReadinessError::CustomProviderUnavailable) => {
+                return native_json(
+                    StatusCode::FORBIDDEN,
+                    json!({"error":"custom_provider_unavailable", "message":"No custom provider with this name is configured for this scope."}),
+                    &parts.headers,
+                );
+            }
             Err(turn::TurnReadinessError::ModelUnavailable) => {
                 return native_json(
                     StatusCode::FORBIDDEN,
                     json!({"error":"session model unavailable"}),
+                    &parts.headers,
+                );
+            }
+            Err(turn::TurnReadinessError::ChatRouteUnavailable(reason)) => {
+                return native_json(
+                    StatusCode::FORBIDDEN,
+                    json!({"error":"unsupported_chat_route", "message":reason}),
                     &parts.headers,
                 );
             }
@@ -1260,7 +1274,7 @@ pub(crate) mod test_support {
         .await
         .expect("clear disposable controller fixture tables");
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../rust/parity/sql")
+            .join("../../verification/legacy-rust/parity/sql")
             .join(script);
         let sql = load_sql_fixture(&fixture);
         sqlx::raw_sql(&sql)

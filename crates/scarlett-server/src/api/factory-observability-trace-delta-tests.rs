@@ -118,6 +118,129 @@ async fn insert_root(
     Ok(())
 }
 
+async fn insert_root_with_stored_tags(
+    pool: &PgPool,
+    trace_id: &str,
+    span_id: &str,
+    resource_id: &str,
+    tags: Value,
+    metadata: Value,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"INSERT INTO scarlett_ai_spans
+             ("traceId","spanId",name,"spanType","isEvent","startedAt","endedAt","createdAt",
+              "parentSpanId","resourceId","tags","metadata")
+           VALUES ($1,$2,'Tags fixture','agent_run',false,
+              '2026-01-01 10:00:00'::timestamp,'2026-01-01 10:00:05'::timestamp,
+              '2026-01-01 10:00:00'::timestamp,NULL,$3,$4,$5)"#,
+    )
+    .bind(trace_id)
+    .bind(span_id)
+    .bind(resource_id)
+    .bind(tags)
+    .bind(metadata)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_trace_pages_and_delta_preserve_canonical_stored_tags() -> Result<(), Box<dyn Error>> {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let bootstrap = get_delta(&router, "mode=delta").await?;
+    let baseline = bootstrap["deltaCursor"]
+        .as_str()
+        .ok_or("baseline missing")?
+        .to_owned();
+
+    let array_tags = json!([
+        "  retained ", 7, "duplicate", "retained", null, "duplicate", "", " trimmed  ",
+        "\u{feff}bom-tag\u{feff}", "\u{0085}nel-tag\u{0085}"
+    ]);
+    let legacy_tags = json!({"legacy":"shape"});
+    insert_root_with_stored_tags(
+        &fx.pool,
+        "svg1n03-trace-a",
+        "svg1n03-span-a",
+        "svg1n03-resource",
+        legacy_tags.clone(),
+        json!({"fixture":"legacy-known-data"}),
+    )
+    .await?;
+    insert_root_with_stored_tags(
+        &fx.pool,
+        "svg1n03-trace-array",
+        "svg1n03-span-array",
+        "svg1n03-resource",
+        array_tags.clone(),
+        json!({"fixture":"array-known-data"}),
+    )
+    .await?;
+
+    let expected = [
+        (
+            "svg1n03-trace-a",
+            "svg1n03-span-a",
+            json!([]),
+            json!({"fixture":"legacy-known-data"}),
+        ),
+        (
+            "svg1n03-trace-array",
+            "svg1n03-span-array",
+            json!(["retained", "duplicate", "trimmed", "bom-tag", "\u{0085}nel-tag\u{0085}"]),
+            json!({"fixture":"array-known-data"}),
+        ),
+    ];
+    for &(trace_id, span_id, ref expected_tags, ref expected_metadata) in &expected {
+        let (status, page) = get_json(
+            &router,
+            &format!("{TRACES}?resourceId=svg1n03-resource&traceId={trace_id}&perPage=20"),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK);
+        let spans = page["spans"].as_array().ok_or("page spans missing")?;
+        assert_eq!(spans.len(), 1, "page must retain only the selected trace");
+        assert_eq!(page["pagination"]["total"], json!(1));
+        assert_eq!(spans[0]["traceId"], json!(trace_id));
+        assert_eq!(spans[0]["spanId"], json!(span_id));
+        assert_eq!(spans[0]["resourceId"], json!("svg1n03-resource"));
+        assert_eq!(&spans[0]["metadata"], expected_metadata);
+        assert_eq!(&spans[0]["tags"], expected_tags);
+    }
+
+    let delta = get_delta(&router, &format!("mode=delta&after={baseline}")).await?;
+    let spans = delta["spans"].as_array().ok_or("delta spans missing")?;
+    assert_eq!(spans.len(), expected.len());
+    for &(trace_id, span_id, ref tags, ref metadata) in &expected {
+        let span = spans
+            .iter()
+            .find(|span| span["spanId"] == json!(span_id))
+            .ok_or("expected delta span missing")?;
+        assert_eq!(span["traceId"], json!(trace_id));
+        assert_eq!(&span["tags"], tags);
+        assert_eq!(&span["metadata"], metadata);
+        assert_eq!(span["resourceId"], json!("svg1n03-resource"));
+    }
+
+    let stored_tags: Vec<(String, Value)> = sqlx::query_as(
+        r#"SELECT "spanId", "tags" FROM scarlett_ai_spans
+           WHERE "traceId" IN ('svg1n03-trace-a','svg1n03-trace-array')
+           ORDER BY "spanId""#,
+    )
+    .fetch_all(&fx.pool)
+    .await?;
+    assert_eq!(
+        stored_tags,
+        vec![
+            ("svg1n03-span-a".to_owned(), legacy_tags),
+            ("svg1n03-span-array".to_owned(), array_tags),
+        ],
+        "GET projections canonicalize tags without rewriting stored JSON"
+    );
+    Ok(())
+}
+
 async fn insert_root_rich(
     pool: &PgPool,
     trace_id: &str,
@@ -531,6 +654,50 @@ async fn delta_rollback_hides_open_transaction_root_and_keeps_committed_one()
         Some(format!("{d_xact}:{d_cursor}").as_str())
     );
     assert!(cursor_xact(&baseline) < cursor_xact(&format!("{d_xact}:{d_cursor}")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn trace_list_status_treats_json_null_error_as_absent() -> Result<(), Box<dyn Error>> {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+
+    insert_root(
+        &fx.pool,
+        "json-null-error",
+        "root",
+        "2026-01-01 10:00:00",
+        Some("2026-01-01 10:00:05"),
+    )
+    .await?;
+    insert_root(
+        &fx.pool,
+        "object-error",
+        "root",
+        "2026-01-01 11:00:00",
+        Some("2026-01-01 11:00:05"),
+    )
+    .await?;
+    sqlx::query(r#"UPDATE scarlett_ai_spans SET error = 'null'::jsonb WHERE "traceId" = 'json-null-error'"#)
+        .execute(&fx.pool)
+        .await?;
+    sqlx::query(r#"UPDATE scarlett_ai_spans SET error = '{"message":"failed"}'::jsonb WHERE "traceId" = 'object-error'"#)
+        .execute(&fx.pool)
+        .await?;
+
+    let (status, success) = get_json(&router, "/api/observability/traces?status=success").await?;
+    assert_eq!(status, StatusCode::OK);
+    let success_spans = success["spans"].as_array().ok_or("spans missing")?;
+    assert_eq!(success_spans.len(), 1);
+    assert_eq!(success_spans[0]["traceId"], json!("json-null-error"));
+    assert_eq!(success_spans[0]["status"], json!("success"));
+
+    let (status, errors) = get_json(&router, "/api/observability/traces?status=error").await?;
+    assert_eq!(status, StatusCode::OK);
+    let error_spans = errors["spans"].as_array().ok_or("spans missing")?;
+    assert_eq!(error_spans.len(), 1);
+    assert_eq!(error_spans[0]["traceId"], json!("object-error"));
+    assert_eq!(error_spans[0]["status"], json!("error"));
     Ok(())
 }
 

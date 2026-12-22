@@ -287,7 +287,7 @@ pub(super) fn provider(
     live_model: &str,
 ) -> Result<(String, String, String, Option<ChildGuard>)> {
     if lab.execution == "scripted" {
-        let original = lab.root.join("rust/parity/slice-03-fixtures");
+        let original = lab.root.join("verification/legacy-rust/parity/slice-03-fixtures");
         let model_dir = lab.file("model");
         let tool_call = fs::read_to_string(original.join("x1_turn_tool_call.jsonl"))?;
         let final_text = fs::read_to_string(original.join("x2_turn_final_text.jsonl"))?;

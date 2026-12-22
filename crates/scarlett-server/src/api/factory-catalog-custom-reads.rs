@@ -72,6 +72,7 @@ impl ProviderInfo {
     pub(super) fn is_callable(&self) -> bool {
         self.url_problem.is_none()
     }
+
 }
 
 #[derive(Serialize)]

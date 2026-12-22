@@ -8,6 +8,7 @@ mod board_run_queue;
 mod board_settings;
 mod card_metadata;
 mod card_page;
+mod card_run_approval;
 mod card_timeline;
 mod command_palette;
 mod create_board;
@@ -105,10 +106,11 @@ enum Route {
     },
     #[route("/factories/:project_id/new-board")]
     CreateBoard { project_id: String },
-    #[route("/factories/:project_id/rules?:group")]
+    #[route("/factories/:project_id/rules?:group#:fragment")]
     RuleDecisions {
         project_id: String,
         group: Option<String>,
+        fragment: String,
     },
     #[route("/factories/:project_id/activity")]
     Activity { project_id: String },
@@ -626,7 +628,7 @@ fn Knowledge(project_id: String) -> Element {
             rsx! { knowledge::KnowledgePage { key: "{project_id}", project_id: project_id.clone() } }
         }
         Some(Ok(_)) => {
-            rsx! { main { class: "knowledge", h1 { "Knowledge" } p { "Knowledge is not enabled for this deployment." } } }
+            rsx! { main { class: "knowledge", h1 { "Knowledge" } p { "Knowledge is not available in this version." } } }
         }
         Some(Err(error)) => rsx! { ErrorNotice { message: error.to_string() } },
         None => rsx! { p { role: "status", "Loading Factory features…" } },
@@ -635,9 +637,9 @@ fn Knowledge(project_id: String) -> Element {
 }
 
 #[component]
-fn RuleDecisions(project_id: String, group: Option<String>) -> Element {
+fn RuleDecisions(project_id: String, group: Option<String>, fragment: String) -> Element {
     let child =
-        rsx! { rule_decisions::RuleDecisionsPage { project_id: project_id.clone(), group } };
+        rsx! { rule_decisions::RuleDecisionsPage { project_id: project_id.clone(), group, fragment } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 

@@ -299,7 +299,7 @@ async fn scoped_turn_sink_concurrent_budget_reservations_are_durably_accounted()
         vec![("turn-race", opening, 100)],
     );
     let (first, second) = tokio::join!(first, second);
-    let outcomes: Vec<_> = first.into_iter().chain(second).flatten().collect();
+    let outcomes: Vec<_> = first.into_iter().chain(second).collect();
     assert_eq!(outcomes.len(), 2);
     assert_eq!(
         outcomes

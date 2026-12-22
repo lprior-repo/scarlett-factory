@@ -19,7 +19,16 @@ const LAST: &str = "35000000-0000-4000-8000-000000000204";
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-
+async fn fixture() -> TestResult<(ReplayDb, units::ProjectReads)> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    db.apply(include_str!(
+        "../../../../verification/legacy-rust/parity/factory-work-item-split-fixture.sql"
+    ))
+    .await?;
+    Ok((db, storage))
+}
 
 async fn complete(storage: &units::ProjectReads) -> TestResult<Result<usize, Error>> {
     Ok(tokio::time::timeout(

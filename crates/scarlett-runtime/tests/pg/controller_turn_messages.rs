@@ -21,7 +21,7 @@ use sqlx::{
     raw_sql,
 };
 
-const DDL: &str = include_str!("fixtures/memory_threads_ddl.sql");
+const DDL: &str = crate::support::MEMORY_THREADS_SCHEMA;
 
 
 const THREAD_ID: &str = "live-http-thread";

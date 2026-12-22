@@ -1,0 +1,8 @@
+{"name":"order-legacy-sampled-cards","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-order"}
+{"name":"order-next-project","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000002/intake-order"}
+{"name":"order-empty","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000006/intake-order"}
+{"name":"order-foreign","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/intake-order"}
+{"name":"order-absent","method":"GET","path":"/web/factory/projects/9ca62a47-c80d-4abe-ad03-18ea370f6ca5/intake-order"}
+{"name":"order-malformed","method":"GET","path":"/web/factory/projects/not-a-project/intake-order"}
+{"name":"order-uppercase-id","method":"GET","path":"/web/factory/projects/A1000000-0000-4000-8000-000000000001/intake-order"}
+{"name":"order-unrelated-query","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-order?take=2"}

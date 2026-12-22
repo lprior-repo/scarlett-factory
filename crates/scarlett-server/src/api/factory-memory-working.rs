@@ -154,6 +154,33 @@ pub(super) async fn working_memory(
         headers,
     )
 }
+fn working_memory_body_issues(body: &Value) -> Vec<Value> {
+    if !body.is_object() {
+        let message = format!(
+            "Invalid input: expected object, received {}",
+            received(body)
+        );
+        return vec![issue("root", &message)];
+    }
+    let working_memory_issue = (!body.get("workingMemory").is_some_and(Value::is_string)).then(|| {
+        let message = format!(
+            "Invalid input: expected string, received {}",
+            received_or_undefined(body.get("workingMemory"))
+        );
+        issue("workingMemory", &message)
+    });
+    working_memory_issue
+        .into_iter()
+        .chain(optional_string_issue(body, "resourceId"))
+        .chain(optional_record_issue(body, "memoryConfig"))
+        .chain(optional_string_issue(body, "mode"))
+        .chain(unexpected_keys(
+            body,
+            &["workingMemory", "resourceId", "memoryConfig", "mode"],
+        ))
+        .collect()
+}
+
 pub(super) async fn update_working_memory(
     pool: &PgPool,
     thread_id: &str,
@@ -165,11 +192,14 @@ pub(super) async fn update_working_memory(
     if let Some(response) = agent_gate(pool, agent_id, headers).await {
         return response;
     }
+    let issues = working_memory_body_issues(body);
+    if !issues.is_empty() {
+        return invalid_request_body(headers, issues);
+    }
     let Some(working_memory) = json_string(body, "workingMemory") else {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"workingMemory is required"}),
+        return invalid_request_body(
             headers,
+            vec![issue("workingMemory", "Invalid input: expected string, received undefined")],
         );
     };
     let mut transaction = match pool.begin().await {
@@ -193,7 +223,10 @@ pub(super) async fn update_working_memory(
         }
         Err(_) => return storage_failure(headers),
     };
-    if json_string(body, "resourceId").is_some_and(|scope| scope != resource_id)
+    if body
+        .get("resourceId")
+        .and_then(Value::as_str)
+        .is_some_and(|scope| scope != resource_id)
         || value(query, "resourceId").is_some_and(|scope| scope != resource_id)
     {
         return resource_forbidden(headers);
@@ -219,17 +252,6 @@ pub(super) async fn update_working_memory(
         .get("mode")
         .and_then(Value::as_str)
         .unwrap_or("replace");
-    if body.get("mode").is_some_and(|mode| !mode.is_string())
-        || body
-            .get("memoryConfig")
-            .is_some_and(|config| !config.is_object())
-    {
-        return native_json(
-            StatusCode::BAD_REQUEST,
-            json!({"error":"Invalid request body"}),
-            headers,
-        );
-    }
     if !matches!(mode, "replace" | "merge") {
         return native_json(
             StatusCode::BAD_REQUEST,

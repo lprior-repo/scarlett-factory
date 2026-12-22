@@ -11249,7 +11249,7 @@ routes:
         type: string
       path:
         type: string
-        description: Relative path to a markdown plan under .scarlettcode/plans/
+        description: Relative path to a markdown plan under .artifacts/plans/, .legacycode/plans/, or .scarlettcode/plans/. Files under .artifacts/plans/ must be directly in that directory.
     required:
     - path
     additionalProperties: false

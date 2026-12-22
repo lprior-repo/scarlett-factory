@@ -804,7 +804,7 @@ pub(super) async fn list_experiments(
     match result {
         Ok((experiments, total)) => native_json(
             StatusCode::OK,
-            json!({"experiments":experiments,"pagination":{"total":total,"page":page,"perPage":if empty_page { Value::Bool(false) } else { json!(per_page) },"hasMore":if empty_page { total>0 } else { offset.saturating_add(per_page)<total}}}),
+            json!({"experiments":experiments,"pagination":{"total":total,"page":page,"perPage":json!(per_page),"hasMore":if empty_page { total>0 } else { offset.saturating_add(per_page)<total}}}),
             headers,
         ),
         Err(_) => native_json(

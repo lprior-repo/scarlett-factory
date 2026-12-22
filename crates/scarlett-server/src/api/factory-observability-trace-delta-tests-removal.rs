@@ -47,12 +47,38 @@ async fn delta_full_and_light_projections_differ_by_payload_privacy() -> Result<
         "boom-2",
     )
     .await?;
+    sqlx::query(
+        r#"UPDATE scarlett_ai_spans
+           SET "input"=$1, "output"=$2, "error"=$3,
+               "inputPreview"=NULL, "outputPreview"=NULL, "errorPreview"=NULL
+           WHERE "traceId"='TP' AND "spanId"='p1'"#,
+    )
+    .bind(json!("legacy input"))
+    .bind(json!("legacy output"))
+    .bind(json!({"message":"legacy error"}))
+    .execute(&fx.pool)
+    .await?;
+
+    sqlx::query(
+        r#"UPDATE scarlett_ai_spans
+           SET "inputPreview"=$1, "outputPreview"=$2, "errorPreview"=$3
+           WHERE "traceId"='TP2' AND "spanId"='p2'"#,
+    )
+    .bind("  retained input  ")
+    .bind("retained output")
+    .bind("retained error")
+    .execute(&fx.pool)
+    .await?;
     let query = format!("mode=delta&after={baseline}");
 
     let full_response = request(&router, Method::GET, &format!("{TRACES}?{query}")).await?;
     let full = response_json(full_response, StatusCode::OK).await?;
-    let full_span = &full["spans"][0];
-    assert_eq!(full_span["traceId"], json!("TP2"));
+    let full_spans = full["spans"].as_array().ok_or("full spans missing")?;
+    assert_eq!(full_spans.len(), 2);
+    let full_span = full_spans
+        .iter()
+        .find(|span| span["traceId"] == json!("TP2"))
+        .ok_or("TP2 full delta span missing")?;
     assert_eq!(full_span["output"]["secret"], json!("full-output-2"));
     assert_eq!(full_span["metadata"]["k"], json!(2));
     assert_eq!(full_span["tags"], json!(["verification-2"]));
@@ -61,21 +87,81 @@ async fn delta_full_and_light_projections_differ_by_payload_privacy() -> Result<
 
     let light_response = request(&router, Method::GET, &format!("{TRACES_LIGHT}?{query}")).await?;
     let light = response_json(light_response, StatusCode::OK).await?;
-    let light_span = &light["spans"][0];
-    assert_eq!(light_span["traceId"], json!("TP2"));
+    let light_spans = light["spans"].as_array().ok_or("light spans missing")?;
+    assert_eq!(light_spans.len(), 2);
+    let light_span = light_spans
+        .iter()
+        .find(|span| span["traceId"] == json!("TP2"))
+        .ok_or("TP2 light delta span missing")?;
+    assert_eq!(light_span["metadata"]["k"], json!(2));
+    assert_eq!(light_span["error"]["message"], json!("boom-2"));
+    assert_eq!(light_span["status"], json!("error"));
+    assert_eq!(light_span["inputPreview"], json!("retained input"));
+    assert_eq!(light_span["outputPreview"], json!("retained output"));
+    let legacy_light_span = light_spans
+        .iter()
+        .find(|span| span["traceId"] == json!("TP"))
+        .ok_or("TP legacy light delta span missing")?;
+    assert_eq!(legacy_light_span["inputPreview"], json!("legacy input"));
+    assert_eq!(legacy_light_span["outputPreview"], json!("legacy output"));
+    assert_eq!(legacy_light_span["errorPreview"], json!("legacy error"));
+    for key in ["input", "output", "attributes", "tags", "links", "requestContext"] {
+        assert!(
+            legacy_light_span.get(key).is_none(),
+            "light projection must drop {key}"
+        );
+    }
+    assert_eq!(light_span["errorPreview"], json!("retained error"));
     for key in [
         "input",
         "output",
         "attributes",
-        "metadata",
         "tags",
         "links",
-        "error",
         "requestContext",
     ] {
         assert!(
             light_span.get(key).is_none(),
             "light projection must drop {key}"
+        );
+    }
+
+    let (full_page_status, full_page) =
+        get_json(&router, &format!("{TRACES}?perPage=10")).await?;
+    assert_eq!(full_page_status, StatusCode::OK);
+    let full_page_span = full_page["spans"]
+        .as_array()
+        .and_then(|spans| spans.iter().find(|span| span["traceId"] == json!("TP2")))
+        .ok_or("TP2 full page span missing")?;
+    assert_eq!(full_page_span["metadata"]["k"], json!(2));
+    assert_eq!(full_page_span["error"]["message"], json!("boom-2"));
+    assert_eq!(full_page_span["status"], json!("error"));
+
+    let (light_page_status, light_page) =
+        get_json(&router, &format!("{TRACES_LIGHT}?perPage=10")).await?;
+    assert_eq!(light_page_status, StatusCode::OK);
+    let light_page_span = light_page["spans"]
+        .as_array()
+        .and_then(|spans| spans.iter().find(|span| span["traceId"] == json!("TP2")))
+        .ok_or("TP2 light page span missing")?;
+    assert_eq!(light_page_span["metadata"]["k"], json!(2));
+    assert_eq!(light_page_span["error"]["message"], json!("boom-2"));
+    assert_eq!(light_page_span["status"], json!("error"));
+    assert_eq!(light_page_span["inputPreview"], json!("retained input"));
+    assert_eq!(light_page_span["outputPreview"], json!("retained output"));
+    assert_eq!(light_page_span["errorPreview"], json!("retained error"));
+
+    let legacy_light_span = light_page["spans"]
+        .as_array()
+        .and_then(|spans| spans.iter().find(|span| span["traceId"] == json!("TP")))
+        .ok_or("TP legacy light page span missing")?;
+    assert_eq!(legacy_light_span["inputPreview"], json!("legacy input"));
+    assert_eq!(legacy_light_span["outputPreview"], json!("legacy output"));
+    assert_eq!(legacy_light_span["errorPreview"], json!("legacy error"));
+    for key in ["input", "output", "attributes", "tags", "links", "requestContext"] {
+        assert!(
+            light_page_span.get(key).is_none(),
+            "light page projection must drop {key}"
         );
     }
     Ok(())

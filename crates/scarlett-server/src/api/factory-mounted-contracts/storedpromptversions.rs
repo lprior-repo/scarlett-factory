@@ -3,6 +3,7 @@ use super::*;
 const PROMPT_BLOCKS: &str = "/api/stored/prompt-blocks";
 const PROMPT_ID: &str = "mounted-prompt-version-lifecycle";
 
+
 #[tokio::test]
 async fn manual_prompt_snapshot_uses_restored_draft_when_active_version_differs() -> TestResult {
     let fx = fixture().await?;

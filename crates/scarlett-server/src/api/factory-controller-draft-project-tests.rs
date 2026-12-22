@@ -43,7 +43,34 @@ struct Mounted {
 }
 
 impl Mounted {
-    
+    async fn start() -> TestResult<Self> {
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let mut storage = storage_at(&db.url());
+        storage.integrations = &["github"];
+        crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+        db.apply(include_str!(
+            "../../../../verification/legacy-rust/parity/sql/controller-draft-project-fixtures.sql"
+        ))
+        .await?;
+        let pool = storage.pool.clone();
+        let (stop, shutdown) = watch::channel(false);
+        let runtime = DispatchRuntime::new(pool.clone(), shutdown);
+        let registry = runtime.registry.clone();
+        let app = router(
+            storage,
+            Arc::default(),
+            Arc::new(Notify::new()),
+            Original::Disabled,
+            runtime,
+        );
+        Ok(Self {
+            app,
+            pool,
+            registry,
+            _stop: stop,
+            _db: db,
+        })
+    }
 
     async fn request(
         &self,

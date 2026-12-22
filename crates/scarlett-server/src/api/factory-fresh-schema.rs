@@ -16,6 +16,7 @@ const MESSAGE_METADATA_DECODER: &str = r#"
         RETURN NULL;
     END;
     $fn$"#;
+
 /// Indexes added after the pinned fragments shipped, as `(name, definition after ON)`. Each is
 /// installed only when absent and is never unique, so upgrading a populated database cannot fail
 /// on existing rows or tighten a constraint.
@@ -97,6 +98,7 @@ pub async fn ensure_public_schema(
         ensure_claim_generation_column(&mut transaction, table).await?;
     }
     ensure_manual_run_receipt_columns(&mut transaction).await?;
+    ensure_workspace_operation_timeout_numeric(&mut transaction).await?;
     scarlett_runtime::pg::work_item_funding::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::run_start::lineage::ensure_schema_in(&mut transaction).await?;
     scarlett_runtime::pg::factory_attempt_archive::ensure_schema_in(&mut transaction).await?;
@@ -107,6 +109,9 @@ pub async fn ensure_public_schema(
         .execute(&mut *transaction)
         .await?;
     sqlx::raw_sql(include_str!("../../../../migrations/protected-publication-effects.sql"))
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::raw_sql(include_str!("../../../../migrations/factory-manual-run-consent.sql"))
         .execute(&mut *transaction)
         .await?;
 
@@ -138,6 +143,9 @@ pub async fn ensure_public_schema(
             .execute(&mut *transaction)
             .await?;
     }
+    sqlx::raw_sql(include_str!("../../../../migrations/scarlett-message-content-decoder.sql"))
+        .execute(&mut *transaction)
+        .await?;
     transaction.commit().await?;
     Ok(outcome)
 }
@@ -181,6 +189,31 @@ async fn ensure_manual_run_receipt_columns(
             "ALTER TABLE public.factory_pending_starts \
              ADD COLUMN IF NOT EXISTS request_fingerprint text, \
              ADD COLUMN IF NOT EXISTS prepared_response jsonb",
+        )
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn ensure_workspace_operation_timeout_numeric(
+    tx: &mut Transaction<'_, Postgres>,
+) -> Result<(), sqlx::Error> {
+    let is_integer: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM pg_attribute
+             WHERE attrelid = to_regclass('public.scarlett_workspace_versions')
+               AND attname = 'operationTimeout'
+               AND atttypid = 'integer'::regtype
+               AND NOT attisdropped
+         )",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if is_integer {
+        sqlx::query(
+            "ALTER TABLE public.scarlett_workspace_versions
+             ALTER COLUMN \"operationTimeout\" TYPE NUMERIC",
         )
         .execute(&mut **tx)
         .await?;

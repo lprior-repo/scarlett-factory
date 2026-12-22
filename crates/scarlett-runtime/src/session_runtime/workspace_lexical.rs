@@ -1,26 +1,25 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
+use rustix::io::Errno;
 
-use super::workspace_fs::{Checkout, FsError, WorkspacePath};
+use super::workspace_fs::{Checkout, EntryKind, FileFingerprint, FsError, WorkspacePath};
+use super::workspace_fs::inspection::Query;
 
-const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
-const MAX_INDEX_BYTES: usize = 1024 * 1024;
-const MAX_DOCUMENTS: usize = 128;
+const MAX_DOCUMENT_BYTES: usize = 3 * 1024 * 1024;
+const MAX_INDEX_BYTES: usize = 4 * 1024 * 1024;
+const MAX_IGNORE_BATCH_BYTES: usize = 512 * 1024;
+const MAX_DOCUMENTS: usize = 256;
+const MAX_WORKSPACE_FILES: usize = 256;
+const MAX_WORKSPACE_SCAN_FILES: usize = 4096;
+const MAX_WORKSPACE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_WORKSPACE_SEARCH_TIME: Duration = Duration::from_secs(15);
 const STOPWORDS: [&str; 26] = [
     "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "he", "in", "is", "it",
     "its", "of", "on", "or", "that", "the", "to", "was", "were", "will", "with",
 ];
-
-#[derive(Debug, Default)]
-pub(super) struct Index(Mutex<IndexState>);
-
-#[derive(Debug, Default)]
-struct IndexState {
-    documents: IndexMap<String, Arc<Document>>,
-    next_revision: u64,
-}
 
 #[derive(Debug)]
 struct Document {
@@ -29,7 +28,12 @@ struct Document {
     terms: HashMap<String, usize>,
     length: usize,
     index_bytes: usize,
-    revision: u64,
+}
+
+#[derive(Debug)]
+pub(super) struct WorkspaceIndex {
+    documents: IndexMap<String, Arc<Document>>,
+    fingerprints: HashMap<String, FileFingerprint>,
 }
 
 pub struct Match {
@@ -49,11 +53,16 @@ fn tokens(text: &str) -> impl Iterator<Item = String> + '_ {
 }
 
 impl Document {
-    fn new(id: String, content: String, path: &str) -> Result<Self, FsError> {
-        let mut index_bytes = id.capacity() + content.capacity() + path.len() + 256;
+    fn new(
+        id: String,
+        content: String,
+        additional: &str,
+        path: &str,
+    ) -> Result<Self, FsError> {
+        let mut index_bytes = id.capacity() + content.capacity() + path.len() + additional.len() + 256;
         let mut terms = HashMap::new();
         let mut length = 0;
-        for token in tokens(&content) {
+        for token in tokens(&content).chain(tokens(additional)) {
             if let Some(count) = terms.get_mut(&token) {
                 *count += 1;
             } else {
@@ -71,7 +80,6 @@ impl Document {
             terms,
             length,
             index_bytes,
-            revision: 0,
         })
     }
 }
@@ -94,17 +102,23 @@ struct BaseScore {
     average_length: f64,
 }
 
-fn current(checkout: &Checkout, path: &WorkspacePath, content: &str) -> Result<(), FsError> {
-    match checkout.read_bounded(path, content.len()) {
-        Ok(bytes) if bytes == content.as_bytes() => Ok(()),
-        Ok(_) | Err(FsError::Limit) => Err(FsError::Changed),
-        Err(error) => Err(error),
-    }
-}
-
 impl Checkout {
     pub fn rank_documents(
         documents: impl IntoIterator<Item = (String, String)>,
+        query: &str,
+        limit: usize,
+        min_score: f64,
+    ) -> Result<Vec<Match>, FsError> {
+        Self::rank_documents_with_fields(
+            documents.into_iter().map(|(id, content)| (id, content, String::new())),
+            query,
+            limit,
+            min_score,
+        )
+    }
+
+    pub fn rank_documents_with_fields(
+        documents: impl IntoIterator<Item = (String, String, String)>,
         query: &str,
         limit: usize,
         min_score: f64,
@@ -115,159 +129,248 @@ impl Checkout {
         }
         let mut index = IndexMap::new();
         let mut remaining = MAX_INDEX_BYTES;
-        for (id, content) in documents {
-            if content.len() > MAX_DOCUMENT_BYTES || index.len() == MAX_DOCUMENTS {
+        for (id, content, additional) in documents {
+            if content.len().saturating_add(additional.len()) > MAX_DOCUMENT_BYTES
+                || index.len() == MAX_DOCUMENTS
+            {
                 return Err(FsError::Limit);
             }
-            let doc = Document::new(id.clone(), content, &id)?;
-            remaining = remaining
-                .checked_sub(doc.index_bytes)
-                .ok_or(FsError::Limit)?;
+            if content.len().saturating_add(additional.len()).saturating_add(id.len()) > remaining {
+                return Err(FsError::Limit);
+            }
+            let doc = Document::new(id.clone(), content, &additional, &id)?;
+            if doc.index_bytes > remaining {
+                return Err(FsError::Limit);
+            }
+            remaining -= doc.index_bytes;
             index.insert(id, Arc::new(doc));
         }
         Ok(matches(&index, &query, limit as f64, min_score))
     }
 
-    pub fn index_keyword_document(&self, id: String, content: String) -> Result<(), FsError> {
-        if content.len() > MAX_DOCUMENT_BYTES {
+    pub fn search_workspace_keywords(
+        &self,
+        query: &str,
+        top_k: f64,
+        min_score: f64,
+    ) -> Result<Vec<Match>, FsError> {
+        if top_k < 1.0 || tokens(query).next().is_none() {
+            return Ok(Vec::new());
+        }
+        let started = Instant::now();
+        let inspection = self.inspection();
+        let paths = workspace_paths(&inspection, started)?;
+        if started.elapsed() > MAX_WORKSPACE_SEARCH_TIME {
             return Err(FsError::Limit);
         }
-        let path = self.resolve_path(&id)?;
-        let key = path.absolute();
-        let mut doc = Document::new(id, content, &key)?;
-        let revision = {
-            let mut state = self
-                .keyword_index
-                .0
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            state.next_revision = state.next_revision.checked_add(1).ok_or(FsError::Limit)?;
-            state.next_revision
-        };
-
-        // Keep filesystem I/O outside the index lock. Arc snapshots let us discard stale
-        // entries later without deleting a document refreshed while validation was in flight.
-        current(self, &path, &doc.content)?;
-        let snapshot = {
-            let state = self
-                .keyword_index
-                .0
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            state
-                .documents
-                .iter()
-                .map(|(key, doc)| (key.clone(), Arc::clone(doc)))
-                .collect::<Vec<_>>()
-        };
-        let stale = stale_documents(self, snapshot);
-
-        let mut state = self
-            .keyword_index
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        remove_unchanged(&mut state.documents, &stale);
-        if state
-            .documents
-            .get(&key)
-            .is_some_and(|current| current.revision > revision)
-        {
-            return Ok(());
-        }
-        doc.revision = revision;
-        let total = state
-            .documents
-            .iter()
-            .filter(|(path, _)| *path != &key)
-            .map(|(_, doc)| doc.index_bytes)
-            .sum::<usize>();
-        if total + doc.index_bytes > MAX_INDEX_BYTES
-            || (state.documents.len() == MAX_DOCUMENTS && !state.documents.contains_key(&key))
-        {
+        let mut cached = self.keyword_index();
+        let index = reconcile_workspace_index(self, paths, cached.as_ref(), started)?;
+        if started.elapsed() > MAX_WORKSPACE_SEARCH_TIME {
             return Err(FsError::Limit);
         }
-        state.documents.shift_remove(&key);
-        state.documents.insert(key, Arc::new(doc));
-        Ok(())
-    }
-
-    pub fn search_keywords(&self, query: &str, top_k: f64, min_score: f64) -> Vec<Match> {
-        let query: Vec<_> = tokens(query).collect();
-        if query.is_empty() {
-            return Vec::new();
+        let hits = matches(
+            &index.documents,
+            &tokens(query).collect::<Vec<_>>(),
+            top_k.min(MAX_WORKSPACE_FILES as f64),
+            min_score,
+        );
+        *cached = Some(index);
+        if started.elapsed() > MAX_WORKSPACE_SEARCH_TIME {
+            return Err(FsError::Limit);
         }
-        let snapshot = {
-            let state = self
-                .keyword_index
-                .0
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            state
-                .documents
-                .iter()
-                .map(|(key, doc)| (key.clone(), Arc::clone(doc)))
-                .collect::<Vec<_>>()
-        };
-        let (fresh, stale) = validated_documents(self, snapshot);
-        let mut state = self
-            .keyword_index
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        remove_unchanged(&mut state.documents, &stale);
-        drop(state);
-        matches(&fresh, &query, top_k, min_score)
+        Ok(hits)
     }
 }
 
-fn stale_documents(
-    checkout: &Checkout,
-    snapshot: Vec<(String, Arc<Document>)>,
-) -> Vec<(String, Arc<Document>)> {
-    snapshot
-        .into_iter()
-        .filter(|(key, doc)| {
-            checkout
-                .resolve_path(key)
-                .and_then(|path| current(checkout, &path, &doc.content))
-                .is_err()
-        })
-        .collect()
+fn workspace_paths(
+    inspection: &super::workspace_fs::inspection::Inspection<'_>,
+    started: Instant,
+) -> Result<Vec<String>, FsError> {
+    let output = inspection.run(Query::Files, MAX_INDEX_BYTES)?;
+    if output.truncated {
+        return Err(FsError::Limit);
+    }
+    if output.status != Some(0) {
+        return Err(FsError::Unsafe);
+    }
+    let text = String::from_utf8(output.stdout).map_err(|_| FsError::Unsafe)?;
+    let mut paths = Vec::new();
+    let mut batch = Vec::new();
+    let mut candidates = Vec::new();
+    let mut bytes: usize = 0;
+    let mut scanned = 0;
+    for path in text
+        .split_terminator('\0')
+        .filter(|path| workspace_path_allowed(path))
+    {
+        scanned += 1;
+        if scanned > MAX_WORKSPACE_SCAN_FILES {
+            return Err(FsError::Limit);
+        }
+        bytes = bytes
+            .checked_add(path.len() + 1)
+            .ok_or(FsError::Limit)?;
+        if bytes > MAX_INDEX_BYTES {
+            return Err(FsError::Limit);
+        }
+        if batch.len() + path.len() + 1 > MAX_IGNORE_BATCH_BYTES && !batch.is_empty() {
+            filter_ignored_batch(inspection, &mut batch, &mut candidates, &mut paths, started)?;
+        }
+        batch.extend_from_slice(path.as_bytes());
+        batch.push(0);
+        candidates.push(path);
+    }
+    filter_ignored_batch(inspection, &mut batch, &mut candidates, &mut paths, started)?;
+    Ok(paths)
 }
 
-fn validated_documents(
+fn filter_ignored_batch(
+    inspection: &super::workspace_fs::inspection::Inspection<'_>,
+    input: &mut Vec<u8>,
+    candidates: &mut Vec<&str>,
+    paths: &mut Vec<String>,
+    started: Instant,
+) -> Result<(), FsError> {
+    if input.is_empty() {
+        return Ok(());
+    }
+    if started.elapsed() > MAX_WORKSPACE_SEARCH_TIME {
+        return Err(FsError::Limit);
+    }
+    let output = inspection.run(Query::SearchIgnored(input), MAX_IGNORE_BATCH_BYTES)?;
+    input.clear();
+    if output.truncated {
+        return Err(FsError::Limit);
+    }
+    if !matches!(output.status, Some(0 | 1)) {
+        return Err(FsError::Unsafe);
+    }
+    let ignored = std::str::from_utf8(&output.stdout)
+        .map_err(|_| FsError::Unsafe)?
+        .split_terminator('\0')
+        .collect::<HashSet<_>>();
+    for path in candidates.drain(..) {
+        if !ignored.contains(path) {
+            paths.push(path.to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn reconcile_workspace_index(
     checkout: &Checkout,
-    snapshot: Vec<(String, Arc<Document>)>,
-) -> (IndexMap<String, Arc<Document>>, Vec<(String, Arc<Document>)>) {
-    let mut fresh = IndexMap::new();
-    let mut stale = Vec::new();
-    for (key, doc) in snapshot {
-        let is_current = checkout
-            .resolve_path(&key)
-            .and_then(|path| current(checkout, &path, &doc.content))
-            .is_ok();
-        if is_current {
-            fresh.insert(key, doc);
+    paths: Vec<String>,
+    previous: Option<&WorkspaceIndex>,
+    started: Instant,
+) -> Result<WorkspaceIndex, FsError> {
+    if paths.len() > MAX_WORKSPACE_SCAN_FILES {
+        return Err(FsError::Limit);
+    }
+    let mut documents = IndexMap::new();
+    let mut fingerprints = HashMap::new();
+    let mut remaining = MAX_WORKSPACE_BYTES;
+    let mut index_remaining = MAX_INDEX_BYTES;
+    let mut files = 0;
+    for path in paths {
+        if started.elapsed() > MAX_WORKSPACE_SEARCH_TIME {
+            return Err(FsError::Limit);
+        }
+        let workspace_path = WorkspacePath::parse(&path)?;
+        let (stat, fingerprint) = match checkout.stat_with_fingerprint(&workspace_path) {
+            Ok((stat, fingerprint)) if stat.kind == EntryKind::File => (stat, fingerprint),
+            Ok(_) | Err(FsError::Unsafe)
+            | Err(FsError::System(Errno::LOOP | Errno::XDEV | Errno::NOENT | Errno::NOTDIR)) => continue,
+            Err(FsError::System(Errno::ACCESS | Errno::PERM)) => continue,
+            Err(error) => return Err(error),
+        };
+        files += 1;
+        if files > MAX_WORKSPACE_FILES {
+            return Err(FsError::Limit);
+        }
+        let file_size = usize::try_from(stat.size).map_err(|_| FsError::Limit)?;
+        if file_size > MAX_DOCUMENT_BYTES || file_size > remaining {
+            return Err(FsError::Limit);
+        }
+        remaining = remaining.checked_sub(file_size).ok_or(FsError::Limit)?;
+        let cached = previous
+            .and_then(|index| index.documents.get(&path).zip(index.fingerprints.get(&path)))
+            .filter(|(_, old_fingerprint)| **old_fingerprint == fingerprint)
+            .map(|(document, _)| Arc::clone(document));
+        let document = if let Some(document) = cached {
+            document
         } else {
-            stale.push((key, doc));
+            let bytes = checkout.read_bounded(&workspace_path, MAX_DOCUMENT_BYTES.min(file_size))?;
+            if bytes.len() != file_size {
+                return Err(FsError::Changed);
+            }
+            let (_, current_fingerprint) = checkout.stat_with_fingerprint(&workspace_path)?;
+            if current_fingerprint != fingerprint {
+                return Err(FsError::Changed);
+            }
+            if bytes.contains(&0) {
+                continue;
+            }
+            let Ok(content) = String::from_utf8(bytes) else {
+                continue;
+            };
+            Arc::new(Document::new(path.clone(), content, "", &path)?)
+        };
+        if document.index_bytes > index_remaining {
+            return Err(FsError::Limit);
         }
+        index_remaining = index_remaining
+            .checked_sub(document.index_bytes)
+            .ok_or(FsError::Limit)?;
+        fingerprints.insert(path.clone(), fingerprint);
+        documents.insert(path, document);
     }
-    (fresh, stale)
+    Ok(WorkspaceIndex {
+        documents,
+        fingerprints,
+    })
 }
 
-fn remove_unchanged(
-    documents: &mut IndexMap<String, Arc<Document>>,
-    stale: &[(String, Arc<Document>)],
-) {
-    for (key, snapshot) in stale {
-        if documents
-            .get(key)
-            .is_some_and(|current| Arc::ptr_eq(current, snapshot))
-        {
-            documents.shift_remove(key);
-        }
-    }
+fn workspace_path_allowed(path: &str) -> bool {
+    !path.is_empty()
+        && path.split('/').all(|part| {
+            if part.starts_with(".scarlett-write-") || part.starts_with(".skill-stage-") {
+                return false;
+            }
+            let lower = part.to_ascii_lowercase();
+            !matches!(
+                lower.as_str(),
+                ".git"
+                    | ".scarlett-sandbox"
+                    | ".ssh"
+                    | ".aws"
+                    | ".gnupg"
+                    | ".kube"
+                    | ".docker"
+                    | ".azure"
+                    | ".gcloud"
+                    | ".terraform"
+            ) && !lower.starts_with(".env")
+                && !lower.contains("credential")
+                && !lower.contains("secret")
+                && !matches!(
+                    lower.as_str(),
+                    ".netrc"
+                        | ".npmrc"
+                        | ".pypirc"
+                        | ".vault-token"
+                        | "authorized_keys"
+                        | "id_rsa"
+                        | "id_dsa"
+                        | "id_ecdsa"
+                        | "id_ed25519"
+                        | "id_ed25519_sk"
+                        | "identity"
+                )
+                && !matches!(
+                    lower.rsplit('.').next(),
+                    Some("pem" | "key" | "p12" | "pfx" | "crt" | "cer" | "ppk")
+                )
+        })
 }
 
 fn matches(
@@ -338,26 +441,3 @@ fn line_range(content: &str, query: &HashSet<&str>) -> Option<(usize, usize)> {
     Some((first, matches.last().map_or(first, |last| last)))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stale_validation_cannot_remove_a_concurrently_refreshed_document() {
-        let key = "/src/lib.rs".to_owned();
-        let stale = Arc::new(
-            Document::new("src/lib.rs".to_owned(), "old text".to_owned(), &key).unwrap(),
-        );
-        let refreshed = Arc::new(
-            Document::new("src/lib.rs".to_owned(), "new text".to_owned(), &key).unwrap(),
-        );
-        let stale_snapshot = vec![(key.clone(), Arc::clone(&stale))];
-        let mut documents = IndexMap::from([(key.clone(), Arc::clone(&refreshed))]);
-
-        remove_unchanged(&mut documents, &stale_snapshot);
-
-        assert!(documents
-            .get(&key)
-            .is_some_and(|document| Arc::ptr_eq(document, &refreshed)));
-    }
-}

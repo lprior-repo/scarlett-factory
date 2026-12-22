@@ -298,6 +298,19 @@ pub(super) async fn work_board_ready(
     }
 }
 
+pub(super) async fn work_board_ready_for_create(
+    connection: &mut PgConnection,
+    org: &str,
+    project: &str,
+) -> Result<bool, ReadError> {
+    match require_seeded_work_among_boards(&mut *connection, org, project).await {
+        Ok(()) => Ok(true),
+        Err(MetricsStorageError::UnsupportedBoard) => Ok(false),
+        Err(error) => Err(ReadError::Board(error)),
+    }
+}
+
+
 pub(super) async fn work_roles(
     connection: &mut PgConnection,
     org: &str,
@@ -327,6 +340,14 @@ async fn decision_rows(
     if !query.statuses.is_empty() {
         sql.push(" AND status = ANY(")
             .push_bind(&query.statuses)
+            .push(")");
+    }
+    if let Some(decision_id) = query.decision_id {
+        sql.push(" AND id = ").push_bind(decision_id).push("::uuid");
+    }
+    if let Some(request_id) = query.automation_request_id {
+        sql.push(" AND idempotency_key = ('external-orchestrator:' || ")
+            .push_bind(request_id)
             .push(")");
     }
     if let Some(before) = &query.before {
@@ -457,6 +478,11 @@ impl Decision {
             completed_at: self.completed_at.map(iso),
         }
     }
+    pub(super) fn requires_work_item_funding(&self) -> bool {
+        self.work_item_id.is_some()
+            && matches!(self.field("type"), Some("invokeSkill" | "sendMessage"))
+    }
+
     pub(super) fn retryable_failure(&self) -> bool {
         self.status == "failed"
             && failure(self.failure_code.as_deref()).is_none_or(|(_, can_retry)| can_retry)

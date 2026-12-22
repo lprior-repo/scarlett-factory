@@ -1,0 +1,12 @@
+{"name":"sources-default","method":"GET","path":"/web/intake/sources"}
+{"name":"sources-github-query","method":"GET","path":"/web/intake/sources?integrationId=github"}
+{"name":"items-no-selection","method":"GET","path":"/web/intake/items"}
+{"name":"items-invalid-cursor","method":"GET","path":"/web/intake/items?cursor=not-a-cursor"}
+{"name":"items-repeated-cursor","method":"GET","path":"/web/intake/items?cursor=a&cursor=b"}
+{"name":"config-read-default","method":"GET","path":"/web/intake/config"}
+{"name":"config-disable-github","method":"PUT","path":"/web/intake/config","headers":{"Origin":"http://localhost:4173","Content-Type":"application/json"},"body":"{\"github\":{\"enabled\":false,\"sourceIds\":null}}"}
+{"name":"items-disabled-github","method":"GET","path":"/web/intake/items"}
+{"name":"items-disabled-invalid-cursor","method":"GET","path":"/web/intake/items?cursor=not-a-cursor"}
+{"name":"config-enable-github-empty","method":"PUT","path":"/web/intake/config","headers":{"Origin":"http://localhost:4173","Content-Type":"application/json"},"body":"{\"github\":{\"enabled\":true,\"sourceIds\":[]}}"}
+{"name":"items-enabled-empty-selection","method":"GET","path":"/web/intake/items"}
+{"name":"sources-after-config","method":"GET","path":"/web/intake/sources?integrationId=github"}

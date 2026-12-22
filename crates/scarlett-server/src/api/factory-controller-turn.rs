@@ -775,6 +775,10 @@ impl Drop for CancellationRegistration {
 }
 
 impl TurnRuntime {
+    pub(in crate::units) fn has_funding_policy(&self) -> bool {
+        self.funding_policy.is_some()
+    }
+
     pub(in crate::units) fn from_env(
         pool: PgPool,
         live_runs: Arc<LiveRunRegistry>,
@@ -1173,6 +1177,9 @@ impl TurnRuntime {
                         .map_err(FleetPrepareError::Ledger)?;
                     return Err(FleetPrepareError::Setup(error));
                 }
+                if matches!(error, TurnStartError::SpendingPolicyRequired(_) | TurnStartError::SandboxToolchainUnavailable(_)) {
+                    return Err(FleetPrepareError::Setup(error));
+                }
                 if error.environment() {
                     metered(Some(&meter), |meter| {
                         meter.failure = Some(FailureClass::EnvFailure);
@@ -1300,7 +1307,31 @@ impl TurnRuntime {
             let provider = identity.provider();
             let model = identity.model();
             let dedicated = identity.model_tier() == scarlett_core::fleet::ModelTier::SolLow;
-            let (client, redactor, endpoint, scope) = if dedicated || provider == "ai-deals" {
+            let evidence = if dedicated {
+                super::super::factory_model_chat_route::ChatRouteEvidence::FleetSol
+            } else if provider == "ai-deals" {
+                super::super::factory_model_chat_route::ChatRouteEvidence::FleetChat
+            } else {
+                super::super::factory_model_chat_route::ChatRouteEvidence::FleetCustom {
+                    callable: true,
+                }
+            };
+            let resolved_route = super::super::factory_model_chat_route::resolve_chat_route(
+                provider,
+                model,
+                evidence,
+            )
+            .map_err(TurnStartError::ChatRouteUnavailable)?;
+            let routed_chat = matches!(
+                resolved_route,
+                super::super::factory_model_chat_route::ControllerChatRoute::FleetChat
+                    | super::super::factory_model_chat_route::ControllerChatRoute::FleetSol
+            );
+            let fleet_custom = matches!(
+                resolved_route,
+                super::super::factory_model_chat_route::ControllerChatRoute::FleetCustom
+            );
+            let (client, redactor, endpoint, scope) = if routed_chat {
                 let (url_var, key_var) = if dedicated {
                     ("SCARLETT_SOL_PROVIDER_URL", "SCARLETT_SOL_PROVIDER_KEY")
                 } else {
@@ -1340,7 +1371,7 @@ impl TurnRuntime {
                     )?
                 };
                 (client, None, endpoint, None)
-            } else {
+            } else if fleet_custom {
                 let custom =
                     super::super::factory_custom_providers::turn_provider(storage, provider, None)
                         .await
@@ -1373,6 +1404,8 @@ impl TurnRuntime {
                     custom.url,
                     Some(CredentialScope::Factory),
                 )
+            } else {
+                return Err(TurnStartError::ModelUnavailable);
             };
             return Ok((
                 provider.to_owned(),
@@ -1434,12 +1467,34 @@ impl TurnRuntime {
             return Err(TurnStartError::ModelUnavailable);
         }
         let owner = (policy.scope() == CredentialScope::User).then(|| policy.owner());
+        let builtin_route = scarlett_core::catalog::registry_entry(provider).is_some();
+        let controller_route = if builtin_route {
+            Some(
+                super::super::factory_model_chat_route::resolve_chat_route(
+                    provider,
+                    model,
+                    super::super::factory_model_chat_route::ChatRouteEvidence::BuiltinModel,
+                )
+                .map_err(TurnStartError::ChatRouteUnavailable)?,
+            )
+        } else {
+            None
+        };
         let scope_name = match policy.scope() {
             CredentialScope::Factory => "factory",
             CredentialScope::User => "user",
         };
         let thinking = head.unwrap_or(&metadata)["thinkingLevel"].as_str();
-        let (client, redactor, endpoint) = if matches!(provider, "openai" | "anthropic") {
+        let native_wire = controller_route.and_then(|route| match route {
+            super::super::factory_model_chat_route::ControllerChatRoute::OpenAi => {
+                Some(WireKind::OpenAi)
+            }
+            super::super::factory_model_chat_route::ControllerChatRoute::Anthropic => {
+                Some(WireKind::Anthropic)
+            }
+            _ => None,
+        });
+        let (client, redactor, endpoint) = if let Some(wire) = native_wire {
             let key = provider_key(storage, "local", owner, get_auth_provider_id(provider))
                 .await
                 .map_err(|error| match error {
@@ -1449,11 +1504,7 @@ impl TurnRuntime {
                 .ok_or_else(|| {
                     TurnStartError::CredentialUnavailable(missing_key(owner, provider, model))
                 })?;
-            let endpoint = match provider {
-                "openai" => WireKind::OpenAi.configured_base()?,
-                "anthropic" => WireKind::Anthropic.configured_base()?,
-                _ => return Err(TurnStartError::ModelUnavailable),
-            };
+            let endpoint = wire.configured_base()?;
             let tenant = format!("resource:{}:{}:{}", address.resource, scope_name, policy.owner());
             let transport_policy = format!(
                 "factory:{}:{}:selected:{}:{}",
@@ -1462,23 +1513,13 @@ impl TurnRuntime {
                 thinking.unwrap_or_default(),
                 scope_name,
             );
-            let client = match provider {
-                "openai" => RigChatProvider::selected_scoped(
-                    WireKind::OpenAi,
-                    &key,
-                    thinking,
-                    &tenant,
-                    &transport_policy,
-                )?,
-                "anthropic" => RigChatProvider::selected_scoped(
-                    WireKind::Anthropic,
-                    &key,
-                    thinking,
-                    &tenant,
-                    &transport_policy,
-                )?,
-                _ => return Err(TurnStartError::ModelUnavailable),
-            };
+            let client = RigChatProvider::selected_scoped(
+                wire,
+                &key,
+                thinking,
+                &tenant,
+                &transport_policy,
+            )?;
             (client, None, endpoint)
         } else {
             let custom =
@@ -1490,7 +1531,7 @@ impl TurnRuntime {
                     TurnStartError::ModelUnavailable
                 }
                 super::super::factory_custom_providers::TurnProviderError::UnavailableScope => {
-                    TurnStartError::ModelUnavailable
+                    TurnStartError::CustomProviderUnavailable
                 }
                 super::super::factory_custom_providers::TurnProviderError::Storage(error) => {
                     TurnStartError::Storage(error)
@@ -1500,6 +1541,17 @@ impl TurnRuntime {
                 }
             }
                     })?;
+            let route = super::super::factory_model_chat_route::resolve_chat_route(
+                provider,
+                model,
+                super::super::factory_model_chat_route::ChatRouteEvidence::ScopedCustom {
+                    callable: true,
+                },
+            )
+            .map_err(TurnStartError::ChatRouteUnavailable)?;
+            if route != super::super::factory_model_chat_route::ControllerChatRoute::ScopedCustom {
+                return Err(TurnStartError::ModelUnavailable);
+            }
             let endpoint = custom.url.clone();
             let provider_redactor = custom.redactor.clone();
             let stream_redactor = custom.redactor.clone();
@@ -1554,6 +1606,30 @@ impl TurnRuntime {
             .as_ref()
             .and_then(|job| job.fleet_plan.as_ref())
             .map(|plan| plan.route.clone());
+        let no_policy_manual_attempt = if let Some(job) = dispatch.as_ref() {
+            if self.funding_policy.is_none() {
+                let attempt = job.claim.try_attempt_identity(job.run, job.binding)
+                    .map_err(|error| TurnStartError::Failed(error.to_string()))?;
+                if fleet_route.is_some() {
+                    return Err(TurnStartError::SpendingPolicyRequired(
+                        "spending policy is required for Fleet work-item dispatch",
+                    ));
+                }
+                 match crate::units::factory_manual_run_consent::consume(&self.pool, &attempt).await {
+                    Ok(()) => Some(attempt),
+                    Err(sqlx::Error::RowNotFound) => {
+                        return Err(TurnStartError::SpendingPolicyRequired(
+                            "work-item dispatch requires spending policy authorization or unused authenticated manual approval consent",
+                        ));
+                    }
+                    Err(error) => return Err(TurnStartError::Failed(error.to_string())),
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let (thread, resource, events, hub, reservation, route_session, route, cancel, cancellation_registration) = {
             let mut sessions = registry.shard(session_id).lock().await;
             let session = resume_session(&mut sessions, storage, session_id)
@@ -1711,7 +1787,15 @@ impl TurnRuntime {
                 })
                 .await
                 .map_err(|error| TurnStartError::Failed(error.to_string()))?
-                .map_err(|error| TurnStartError::Failed(error.to_string()))?,
+                .map_err(|error| {
+                    if no_policy_manual_attempt.is_some() {
+                        TurnStartError::SandboxToolchainUnavailable(
+                            "Workspace toolchain is not configured: set SCARLETT_CARGO and SCARLETT_RUSTC on the server",
+                        )
+                    } else {
+                        TurnStartError::Failed(error.to_string())
+                    }
+                })?,
             )
         } else {
             None
@@ -1770,7 +1854,15 @@ impl TurnRuntime {
                     provider_funding_scope: scope,
                 })
             }
-            (Some(_), None, _) => return Err(TurnStartError::Failed("work-item funding policy is required for dispatch".to_owned())),
+            (Some(_), None, _) if !is_fleet_dispatch => {
+                if no_policy_manual_attempt.is_none() {
+                    return Err(TurnStartError::SpendingPolicyRequired(
+                        "spending policy is required for automatic work-item dispatch",
+                    ));
+                }
+                None
+            }
+            (Some(_), None, _) => return Err(TurnStartError::SpendingPolicyRequired("spending policy is required for automatic work-item dispatch")),
             (Some(_), Some(_), None) => return Err(TurnStartError::Failed("funded dispatch requires a durable attempt".to_owned())),
             _ => None,
         };
@@ -2244,12 +2336,20 @@ pub(in crate::units) enum TurnStartError {
     ThreadReserved,
     #[error("selected session model is unavailable")]
     ModelUnavailable,
+    #[error("No custom provider with this name is configured for this scope.")]
+    CustomProviderUnavailable,
+    #[error("{0}")]
+    ChatRouteUnavailable(&'static str),
     #[error("{0}")]
     CredentialUnavailable(String),
     #[error("thread already has blocking run {0}")]
     Conflict(String),
     #[error("controller role configuration is invalid")]
     InvalidRoleConfig,
+    #[error("{0}")]
+    SpendingPolicyRequired(&'static str),
+    #[error("{0}")]
+    SandboxToolchainUnavailable(&'static str),
     #[error("{0}")]
     Failed(String),
 }
@@ -2267,6 +2367,8 @@ impl TurnStartError {
             self,
             TurnStartError::Storage(_)
                 | TurnStartError::ModelUnavailable
+                | TurnStartError::CustomProviderUnavailable
+                | TurnStartError::ChatRouteUnavailable(_)
                 | TurnStartError::CredentialUnavailable(_)
         )
     }
@@ -2277,6 +2379,8 @@ pub(in crate::units) enum TurnReadinessError {
     SessionUnavailable,
     MissingFleetRoute,
     ModelUnavailable,
+    CustomProviderUnavailable,
+    ChatRouteUnavailable(&'static str),
     CredentialUnavailable,
     ThreadReserved,
     Internal,
@@ -2296,6 +2400,10 @@ fn require_same_authorization(
 fn readiness_error(error: TurnStartError) -> TurnReadinessError {
     match error {
         TurnStartError::ModelUnavailable => TurnReadinessError::ModelUnavailable,
+        TurnStartError::CustomProviderUnavailable => TurnReadinessError::CustomProviderUnavailable,
+        TurnStartError::ChatRouteUnavailable(reason) => {
+            TurnReadinessError::ChatRouteUnavailable(reason)
+        }
         TurnStartError::CredentialUnavailable(_) => TurnReadinessError::CredentialUnavailable,
         TurnStartError::ThreadReserved => TurnReadinessError::ThreadReserved,
         _ => TurnReadinessError::Internal,

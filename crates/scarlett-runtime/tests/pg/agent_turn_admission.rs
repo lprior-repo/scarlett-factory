@@ -131,7 +131,7 @@ where
         match pool_result {
             Ok(pool) => {
                 let inner = async {
-                    sqlx::raw_sql(include_str!("fixtures/memory_threads_ddl.sql"))
+                    sqlx::raw_sql(crate::support::MEMORY_THREADS_SCHEMA)
                         .execute(&pool)
                         .await?;
                     ensure_admission_schema(&pool).await?;

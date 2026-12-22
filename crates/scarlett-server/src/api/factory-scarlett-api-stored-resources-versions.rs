@@ -11,24 +11,69 @@ pub(super) async fn versions(
     scorer_org: Option<&str>,
 ) -> Response {
     if tail.is_empty() && method == Method::GET {
-        let versions = match list_versions(pool, kind, id, prompt_scope).await {
-            Ok(value) => value,
-            Err(_) => {
-                return error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Internal Server Error",
-                    headers,
-                );
-            }
+        let query = request.uri().query();
+        let (page, per_page) = match super::super::factory_scarlett_api_stored_extra::parse_page_params(query, 20) {
+            Ok((page, per_page)) if per_page <= 100 => (page, per_page),
+            _ => return invalid_page_params(headers),
         };
-        let total = versions.len();
-        let mut payload = page_metadata(total, 0, 20, false);
+        let (order_by, direction) = match version_order(query) {
+            Ok(order) => order,
+            Err(()) => return invalid_page_params(headers),
+        };
+        let Some(offset) = page.checked_mul(per_page).and_then(|offset| i64::try_from(offset).ok()) else {
+            return invalid_page_params(headers);
+        };
+        let parent_sql = match kind {
+            Kind::Prompt => format!(
+                "SELECT EXISTS(SELECT 1 FROM {} WHERE id=$1 AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text)))",
+                kind.table()
+            ),
+            Kind::Scorer => format!(
+                "SELECT EXISTS(SELECT 1 FROM {} WHERE id=$1 AND \"organizationId\"=$2)",
+                kind.table()
+            ),
+        };
+        let exists = match kind {
+            Kind::Prompt => sqlx::query_scalar::<_, bool>(&parent_sql)
+                .bind(id)
+                .bind(prompt_scope)
+                .bind(SCOPE_KEY)
+                .fetch_one(pool)
+                .await,
+            Kind::Scorer => sqlx::query_scalar::<_, bool>(&parent_sql)
+                .bind(id)
+                .bind(scorer_org)
+                .fetch_one(pool)
+                .await,
+        };
+        let exists = match exists {
+            Ok(exists) => exists,
+            Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        };
+        if !exists {
+            return error(StatusCode::NOT_FOUND, format!("{} with id {id} not found", kind.noun()), headers);
+        }
+        let total = match count_versions(pool, kind, id, prompt_scope).await {
+            Ok(total) => usize::try_from(total).unwrap_or(usize::MAX),
+            Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        };
+        let per_page_i64 = match i64::try_from(per_page) {
+            Ok(per_page) => per_page,
+            Err(_) => return invalid_page_params(headers),
+        };
+        let versions = match list_versions(pool, kind, id, prompt_scope, per_page_i64, offset, order_by, direction).await {
+            Ok(value) => value,
+            Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+        };
+        let has_more = offset.saturating_add(i64::try_from(versions.len()).unwrap_or(i64::MAX)) < i64::try_from(total).unwrap_or(i64::MAX);
+        let mut payload = page_metadata(total, page, per_page, has_more);
         payload["versions"] = json!(versions);
         return native_json(StatusCode::OK, payload, headers);
     }
     if tail.is_empty() && method == Method::POST {
         let body = match read_body(request, headers).await {
-            Ok(body) => body,
+            Ok(body) if valid_change_message(&body) => body,
+            Ok(_) => return invalid_body(headers),
             Err(response) => return response,
         };
         let mut tx = match pool.begin().await {
@@ -43,11 +88,11 @@ pub(super) async fn versions(
         };
         let parent_sql = match kind {
             Kind::Prompt => format!(
-                "SELECT id FROM {} WHERE id=$1 AND status='draft' AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text)) FOR UPDATE",
+                "SELECT id FROM {} WHERE id=$1 AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text)) FOR UPDATE",
                 kind.table()
             ),
             Kind::Scorer => format!(
-                "SELECT id FROM {} WHERE id=$1 AND status='draft' AND \"organizationId\"=$2 FOR UPDATE",
+                "SELECT id FROM {} WHERE id=$1 AND \"organizationId\"=$2 FOR UPDATE",
                 kind.table()
             ),
         };
@@ -87,7 +132,7 @@ pub(super) async fn versions(
         }
         let resolved_sql = format!(
             "{} WHERE p.id=$1 AND ($2::text IS NULL OR p.metadata -> $3::text = to_jsonb($2::text))",
-            resolved_select(kind, true)
+            resolved_select(kind, matches!(kind, Kind::Prompt))
         );
         let parent = match sqlx::query(&resolved_sql)
             .bind(id)
@@ -123,7 +168,7 @@ pub(super) async fn versions(
         };
         let config = config_from_version(kind, &parent);
         let previous_sql = format!(
-            "SELECT to_jsonb(v) AS version FROM {} v WHERE v.\"{}\"=$1 AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM {} p WHERE p.id=v.\"{}\" AND p.metadata -> $3::text = to_jsonb($2::text))) ORDER BY v.\"versionNumber\" DESC LIMIT 1",
+            "SELECT to_jsonb(v)||jsonb_build_object('createdAtZ',v.\"createdAtZ\") AS version FROM {} v WHERE v.\"{}\"=$1 AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM {} p WHERE p.id=v.\"{}\" AND p.metadata -> $3::text = to_jsonb($2::text))) ORDER BY v.\"versionNumber\" DESC LIMIT 1",
             kind.versions(),
             kind.parent_column(),
             kind.table(),
@@ -183,7 +228,10 @@ pub(super) async fn versions(
                 .into_iter()
                 .filter(|(_, value)| value.is_none())
                 .map(|(field, _)| {
-                    json!({"field":field,"message":"Invalid input: expected string, received undefined"})
+                    json!({
+                        "field": field,
+                        "message": "Invalid input: expected string, received undefined"
+                    })
                 })
                 .collect::<Vec<_>>();
             return native_json(
@@ -193,9 +241,9 @@ pub(super) async fn versions(
             );
         }
         let (from, to) = (from.unwrap_or_default(), to.unwrap_or_default());
-        let (from, to) = match (
-            get_version(pool, kind, id, from, prompt_scope).await,
-            get_version(pool, kind, id, to, prompt_scope).await,
+        let (mut from, mut to) = match (
+            get_version(pool, kind, id, &from, prompt_scope).await,
+            get_version(pool, kind, id, &to, prompt_scope).await,
         ) {
             (Ok(Some(from)), Ok(Some(to))) => (from, to),
             (Ok(None), _) | (_, Ok(None)) => {
@@ -209,6 +257,8 @@ pub(super) async fn versions(
                 );
             }
         };
+        normalize_date_time(&mut from, "createdAt", "createdAtZ");
+        normalize_date_time(&mut to, "createdAt", "createdAtZ");
         let diffs = kind
             .fields()
             .iter()
@@ -247,7 +297,7 @@ pub(super) async fn versions(
     } else {
         version_selector.to_owned()
     };
-    let version = match get_version(pool, kind, id, &version_id, prompt_scope).await {
+    let mut version = match get_version(pool, kind, id, &version_id, prompt_scope).await {
         Ok(Some(version)) => version,
         Ok(None) => {
             return error(
@@ -264,12 +314,13 @@ pub(super) async fn versions(
             );
         }
     };
+    normalize_date_time(&mut version, "createdAt", "createdAtZ");
     if tail.len() == 2 && method == Method::GET {
         return native_json(StatusCode::OK, version, headers);
     }
     if tail.len() == 3 && tail[2] == "activate" && method == Method::POST {
         let sql = format!(
-            "UPDATE {} SET \"activeVersionId\"=$2,status='published',\"updatedAt\"=now() WHERE id=$1 AND ($3::text IS NULL OR (metadata -> $4::text = to_jsonb($3::text) AND EXISTS (SELECT 1 FROM {} WHERE id=$2 AND \"{}\"=$1)))",
+            "UPDATE {} SET \"activeVersionId\"=$2,status='published',\"updatedAt\"=now(),\"updatedAtZ\"=now() WHERE id=$1 AND ($3::text IS NULL OR (metadata -> $4::text = to_jsonb($3::text) AND EXISTS (SELECT 1 FROM {} WHERE id=$2 AND \"{}\"=$1)))",
             kind.table(),
             kind.versions(),
             kind.parent_column()
@@ -310,11 +361,11 @@ pub(super) async fn versions(
         };
         let parent_sql = match kind {
             Kind::Prompt => format!(
-                "SELECT id FROM {} WHERE id=$1 AND status='draft' AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text)) FOR UPDATE",
+                "SELECT id FROM {} WHERE id=$1 AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text)) FOR UPDATE",
                 kind.table()
             ),
             Kind::Scorer => format!(
-                "SELECT id FROM {} WHERE id=$1 AND status='draft' AND \"organizationId\"=$2 FOR UPDATE",
+                "SELECT id FROM {} WHERE id=$1 AND \"organizationId\"=$2 FOR UPDATE",
                 kind.table()
             ),
         };
@@ -353,7 +404,7 @@ pub(super) async fn versions(
             }
         }
         let latest_sql = format!(
-            "SELECT to_jsonb(v) AS version FROM {} v WHERE v.\"{}\"=$1 AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM {} p WHERE p.id=v.\"{}\" AND p.metadata -> $3::text = to_jsonb($2::text))) ORDER BY v.\"versionNumber\" DESC LIMIT 1",
+            "SELECT to_jsonb(v)||jsonb_build_object('createdAtZ',v.\"createdAtZ\") AS version FROM {} v WHERE v.\"{}\"=$1 AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM {} p WHERE p.id=v.\"{}\" AND p.metadata -> $3::text = to_jsonb($2::text))) ORDER BY v.\"versionNumber\" DESC LIMIT 1",
             kind.versions(),
             kind.parent_column(),
             kind.table(),

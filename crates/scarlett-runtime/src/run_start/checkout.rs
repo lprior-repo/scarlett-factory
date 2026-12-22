@@ -26,6 +26,7 @@ const GIT_CA_ENV: &str = "SCARLETT_GIT_CA_FILE";
 const RELEASE_AUTHORIZATIONS_ENV: &str = "SCARLETT_RELEASE_AUTHORIZATIONS";
 const RELEASE_PUBLIC_KEY_ENV: &str = "SCARLETT_RELEASE_PUBLIC_KEY";
 const RELEASE_OWNER_ID_ENV: &str = "SCARLETT_RELEASE_OWNER_ID";
+const VERIFIED_RECEIPTS_ENV: &str = "SCARLETT_VERIFIED_RECEIPTS";
 
 pub struct ProtectedIntegrationAuthorization {
     pub(crate) tree: String,
@@ -57,6 +58,7 @@ pub struct Checkout {
     artifact_store: Option<ArtifactStore>,
     artifact_access: AuthorizedAccess,
     publication_lease: Option<PublicationLease>,
+    receipt_root: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -277,7 +279,9 @@ impl Checkout {
             self.invalidate_receipt(previous)?;
             self.invalidate_release_authorization(previous)?;
         }
-        self.invalidate_receipt(&tree)?;
+        if self.receipt_root.is_some() {
+            self.invalidate_receipt(&tree)?;
+        }
         self.invalidate_release_authorization(&tree)?;
         git.index = None;
         git.local(&["apply", "--index", "--whitespace=error", "--", input])?;
@@ -416,18 +420,13 @@ impl Checkout {
     // The operator owns this directory outside the writable checkout. The agent
     // cannot provide its own evidence in tool arguments or through stdout.
     fn invalidate_receipt(&self, tree: &str) -> Result<(), String> {
-        let Some(path) = std::env::var_os("SCARLETT_VERIFIED_RECEIPTS") else {
-            return if self.applied_tree.is_some() {
-                Err("Missing receipt directory; cannot safely repair a verified tree".into())
-            } else {
-                Ok(())
-            };
+        let Some(path) = &self.receipt_root else {
+            return Ok(());
         };
-        let root = PathBuf::from(path);
-        if !root.is_absolute() {
+        if !path.is_absolute() {
             return Err("SCARLETT_VERIFIED_RECEIPTS must be an absolute directory".into());
         }
-        let root = root
+        let root = path
             .canonicalize()
             .map_err(|_| "Receipt directory unavailable")?;
         if paths_overlap(&root, &self.roots.worktree)
@@ -470,8 +469,9 @@ impl Checkout {
             .publication_lease
             .as_ref()
             .ok_or("Automated publication requires a durable worker lease")?;
-        let root = std::env::var_os("SCARLETT_VERIFIED_RECEIPTS")
-            .map(PathBuf::from)
+        let root = self
+            .receipt_root
+            .as_ref()
             .filter(|path| path.is_absolute())
             .ok_or("Missing SCARLETT_VERIFIED_RECEIPTS directory")?
             .canonicalize()
@@ -1209,6 +1209,7 @@ fn provision_workspace(
         artifact_store,
         artifact_access,
         publication_lease,
+        receipt_root: std::env::var_os(VERIFIED_RECEIPTS_ENV).map(PathBuf::from),
     })
 }
 
@@ -1755,12 +1756,15 @@ mod tests {
             revision: revision.trim().to_owned(),
         };
         let artifact_root = temp.path().join("artifacts");
+        let receipts = temp.path().join("receipts");
+        fs::create_dir(&receipts)?;
         let mut checkout = provision_workspace(
             mapping.clone(),
             workspaces.clone(),
             Some(ArtifactStore::open(&artifact_root)?),
             None,
         )?;
+        checkout.receipt_root = Some(receipts);
         assert_eq!(
             fs::read_to_string(checkout.roots.worktree.join("value.txt"))?,
             "pinned\n"

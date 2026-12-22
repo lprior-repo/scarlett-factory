@@ -95,7 +95,6 @@ async fn retired_endpoints_are_not_mounted() -> TestResult {
         (Method::POST, "/api/workspaces/example/index"),
         (Method::POST, "/web/config/providers/scarlett/connect"),
         (Method::POST, "/web/github/projects/example/sessions"),
-        (Method::POST, "/web/user-sessions/example/title"),
     ] {
         let (status, _, _) = raw(&router, method.clone(), path, None).await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");

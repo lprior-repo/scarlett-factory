@@ -3,8 +3,6 @@ use axum::{Json, Router, extract::State, http::HeaderMap, routing::post};
 use std::sync::{Arc, Mutex};
 use tokio::task::JoinHandle;
 
-const DATASET_ID: &str = "datasetmodel-generation-positive";
-const SHORT_DATASET_ID: &str = "datasetmodel-generation-short";
 const MODEL_KEY: &str = "datasetmodel-loopback-key";
 
 #[derive(Clone)]
@@ -107,13 +105,12 @@ async fn complete(
     }))
 }
 
-async fn create_dataset(router: &Router, id: &str) -> TestResult {
+async fn create_dataset(router: &Router) -> TestResult<String> {
     let (status, created) = send(
         router,
         Method::POST,
         "/api/datasets",
         Some(json!({
-            "id":id,
             "name":"Refund support evaluation",
             "description":"Exercise duplicate charges and return-window decisions.",
             "inputSchema":{"type":"object","properties":{"request":{"type":"string"}},"required":["request"]},
@@ -122,8 +119,10 @@ async fn create_dataset(router: &Router, id: &str) -> TestResult {
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{created}");
-    assert_eq!(created["id"], id);
-    Ok(())
+    let id = created["id"]
+        .as_str()
+        .ok_or("dataset creation response has no id")?;
+    Ok(id.to_owned())
 }
 
 #[tokio::test]
@@ -158,12 +157,12 @@ async fn generate_items_returns_structured_schema_fitting_output_without_implici
     }
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
-    create_dataset(&router, DATASET_ID).await?;
+    let dataset_id = create_dataset(&router).await?;
 
     let (status, generated) = send(
         &router,
         Method::POST,
-        &format!("/api/datasets/{DATASET_ID}/generate-items"),
+        &format!("/api/datasets/{dataset_id}/generate-items"),
         Some(json!({
             "modelId":"openai/fixture-dataset-model",
             "prompt":"Cover duplicate-charge refunds and late returns.",
@@ -190,7 +189,7 @@ async fn generate_items_returns_structured_schema_fitting_output_without_implici
     let count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM scarlett_dataset_items WHERE \"datasetId\"=$1 AND \"validTo\" IS NULL AND NOT \"isDeleted\"",
     )
-    .bind(DATASET_ID)
+    .bind(&dataset_id)
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(
@@ -201,7 +200,7 @@ async fn generate_items_returns_structured_schema_fitting_output_without_implici
     let (status, stored) = send(
         &router,
         Method::POST,
-        &format!("/api/datasets/{DATASET_ID}/items"),
+        &format!("/api/datasets/{dataset_id}/items"),
         Some(json!({
             "externalId":"reviewed-generated-refund-case",
             "input":generated["items"][0]["input"],
@@ -215,7 +214,7 @@ async fn generate_items_returns_structured_schema_fitting_output_without_implici
     let count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM scarlett_dataset_items WHERE \"datasetId\"=$1 AND \"validTo\" IS NULL AND NOT \"isDeleted\"",
     )
-    .bind(DATASET_ID)
+    .bind(&dataset_id)
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(count, 1);
@@ -240,12 +239,12 @@ async fn generate_items_rejects_provider_output_shorter_than_requested_count() -
 
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
-    create_dataset(&router, SHORT_DATASET_ID).await?;
+    let dataset_id = create_dataset(&router).await?;
 
     let (status, response) = send(
         &router,
         Method::POST,
-        &format!("/api/datasets/{SHORT_DATASET_ID}/generate-items"),
+        &format!("/api/datasets/{dataset_id}/generate-items"),
         Some(json!({
             "modelId":"openai/fixture-dataset-model",
             "prompt":"Cover duplicate-charge refunds and late returns.",
@@ -258,6 +257,13 @@ async fn generate_items_rejects_provider_output_shorter_than_requested_count() -
         response["error"],
         "Structured output validation failed: - items: Too small: expected array to have >=2 items"
     );
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM scarlett_dataset_items WHERE \"datasetId\"=$1",
+    )
+    .bind(&dataset_id)
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(count, 0, "rejected generation must not write dataset rows");
     Ok(())
 }
 
@@ -292,8 +298,7 @@ async fn cluster_failures_returns_structured_evidence_based_groups_without_mutat
     }
     let fx = fixture().await?;
     let router = router_for(&fx).await?;
-    let dataset_id = "datasetmodel-cluster-positive";
-    create_dataset(&router, dataset_id).await?;
+    let dataset_id = create_dataset(&router).await?;
     let (status, item) = send(
         &router,
         Method::POST,
@@ -346,7 +351,7 @@ async fn cluster_failures_returns_structured_evidence_based_groups_without_mutat
     let count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM scarlett_dataset_items WHERE \"datasetId\"=$1 AND \"validTo\" IS NULL AND NOT \"isDeleted\"",
     )
-    .bind(dataset_id)
+    .bind(&dataset_id)
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(

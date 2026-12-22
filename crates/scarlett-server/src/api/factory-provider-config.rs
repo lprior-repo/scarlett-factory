@@ -338,5 +338,19 @@ mod tests {
         );
     }
 
-    
+    #[test]
+    fn provider_settings_match_original_receipts() {
+        let inputs = include_str!("../../../../verification/legacy-rust/parity/factory-provider-config-inputs.jsonl");
+        let receipts =
+            include_str!("../../../../verification/legacy-rust/parity/factory-provider-config-original.jsonl");
+        assert_eq!(inputs.lines().count(), receipts.lines().count());
+        for (input, receipt) in inputs.lines().zip(receipts.lines()) {
+            let input: ProviderProjectionInput =
+                serde_json::from_str(input).expect("valid provider fixture");
+            let expected: Value = serde_json::from_str(receipt).expect("valid installed receipt");
+            let actual = project(&input).expect("catalog collation is available");
+            let actual = serde_json::to_value(&actual).expect("provider descriptors serialize");
+            assert_eq!(actual, expected["providers"], "{}", expected["name"]);
+        }
+    }
 }

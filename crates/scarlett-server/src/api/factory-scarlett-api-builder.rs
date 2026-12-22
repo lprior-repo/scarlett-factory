@@ -28,6 +28,7 @@ pub(super) mod planning;
 pub(super) mod run_list;
 
 const ACTIONS: [&str; 2] = ["merge-template", "workflow-builder"];
+pub(super) const TEMPLATE_OWNER: &str = "__scarlettTemplateOwner";
 const CREATE_RUN_ERROR: &str = "Error creating workflow run";
 const CANCEL_RUN_ERROR: &str = "Error canceling workflow run";
 fn builder_graph(workflow: &str) -> Option<Value> {
@@ -419,7 +420,7 @@ async fn editor_registry(
     match operation {
         "search" => workspaces::skills_sh_search(request).await,
         "popular" => workspaces::skills_sh_popular(request).await,
-        "preview" => workspaces::skills_sh_preview(request, true).await,
+        "preview" => workspaces::skills_sh_preview(request).await,
         _ => {
             super::factory_scarlett_api_stored_extra::import_registry_skill(
                 &storage.pool,
@@ -449,12 +450,11 @@ fn response_for(method: &str, path: &str, query: &str) -> Option<(StatusCode, Va
         return action_error(path).map(|error| (StatusCode::BAD_REQUEST, error));
     }
     match (method, path) {
-        ("GET", "/api/agent-builder") => {
-            let actions = ACTIONS.into_iter()
-                .filter_map(|id| actions::info(id).map(|info| (id.to_owned(), info)))
-                .collect();
-            Some((StatusCode::OK, Value::Object(actions)))
-        }
+        ("GET", "/api/agent-builder") => serde_json::from_str(include_str!(
+            concat!(env!("OUT_DIR"), "/factory-scarlett-api-builder-actions.json")
+        ))
+        .ok()
+        .map(|body| (StatusCode::OK, body)),
         ("GET", "/api/editor/builder/settings") => Some((
             StatusCode::OK,
             json!({"enabled": false, "modelPolicy": {"active": false}}),
@@ -477,6 +477,7 @@ async fn builder_create_run(
     workflow_id: &str,
     requested_run_id: Option<&str>,
     resource_id: Option<&str>,
+    owner: Option<&str>,
     headers: &HeaderMap,
 ) -> Response {
     let run_id = requested_run_id
@@ -490,7 +491,7 @@ async fn builder_create_run(
         );
     };
     let timestamp = chrono::Utc::now().timestamp_millis();
-    let header = json!({
+    let mut header = json!({
         "runId": run_id,
         "status": "pending",
         "activePaths": [],
@@ -501,6 +502,9 @@ async fn builder_create_run(
         "waitingPaths": {},
         "timestamp": timestamp
     });
+    if let Some(owner) = owner {
+        header[actions::TEMPLATE_OWNER] = json!(owner);
+    }
     let steps = Map::new();
     let request = WorkflowRunCheckpointRequest {
         workflow_name: workflow_id,
@@ -528,6 +532,22 @@ async fn builder_create_run(
         .fetch_one(&mut *tx)
         .await
         .map_err(|_| ())?;
+        if exists && let Some(owner) = owner {
+            let owned = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 AND COALESCE(header ->> $3, 'local') = $4::text)",
+            )
+            .bind(workflow_id)
+            .bind(&run_id)
+            .bind(TEMPLATE_OWNER)
+            .bind(owner)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| ())?;
+            if !owned {
+                tx.commit().await.map_err(|_| ())?;
+                return Ok(false);
+            }
+        }
         if !exists {
             let checkpoint = write_workflow_run_checkpoint_in_tx(&mut tx, request)
                 .await
@@ -537,11 +557,16 @@ async fn builder_create_run(
             }
         }
         tx.commit().await.map_err(|_| ())?;
-        Ok::<(), ()>(())
+        Ok::<bool, ()>(true)
     }
     .await;
     match result {
-        Ok(()) => native_json(StatusCode::OK, json!({"runId": run_id}), headers),
+        Ok(true) => native_json(StatusCode::OK, json!({"runId": run_id}), headers),
+        Ok(false) => native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Workflow run not found"}),
+            headers,
+        ),
         Err(_) => native_json(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({"error": CREATE_RUN_ERROR}),
@@ -549,6 +574,7 @@ async fn builder_create_run(
         ),
     }
 }
+
 
 async fn builder_cancel_run(
     pool: &PgPool,
@@ -641,11 +667,12 @@ pub(crate) async fn handle(
     }
     if method == "POST"
         && let [_, "api", "agent-builder", action, route] = segments.as_slice()
-        && decode_segment(action) == "workflow-builder"
+        && matches!(decode_segment(action).as_str(), "workflow-builder" | "merge-template")
         && matches!(*route, "stream" | "observe" | "start" | "resume")
     {
+        let action = decode_segment(action);
         let route = (*route).to_owned();
-        return actions::handle(storage, request, &body_bytes, &route).await;
+        return actions::handle(storage, request, &body_bytes, &action, &route).await;
     }
     if method == "GET"
         && path == "/api/editor/workflow-builder/settings"
@@ -700,7 +727,15 @@ pub(crate) async fn handle(
                 headers,
             );
         }
-        return run_list::list(&storage.pool, action_workflow(&action), params, headers).await;
+        let owner = if action == "merge-template" {
+            match super::factory_request_auth::resolve_request_auth(&request) {
+                Ok(auth) => Some(auth.user_id),
+                Err(_) => return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), headers),
+            }
+        } else {
+            None
+        };
+        return run_list::list(&storage.pool, action_workflow(&action), params, owner.as_deref(), headers).await;
     }
     if method == "GET"
         && let [_, "api", "agent-builder", action, "runs", run_id] = segments.as_slice()
@@ -717,6 +752,26 @@ pub(crate) async fn handle(
                 json!({"error": format!("Invalid agent-builder action: {action}")}),
                 headers,
             );
+        }
+        let owner = if action == "merge-template" {
+            match super::factory_request_auth::resolve_request_auth(&request) {
+                Ok(auth) => Some(auth.user_id),
+                Err(_) => return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), headers),
+            }
+        } else {
+            None
+        };
+        if let Some(owner) = owner.as_deref() {
+            return run_detail::read_template(
+                &storage.pool,
+                action_workflow(&action),
+                &decode_segment(run_id),
+                owner,
+                fields,
+                "Error getting agent builder action run",
+                headers,
+            )
+            .await;
         }
         return run_detail::read(
             &storage.pool,
@@ -761,11 +816,23 @@ pub(crate) async fn handle(
             .get("runId")
             .map_or(params.run_id.as_deref(), Value::as_str);
         let resource_id = parameters.get("resourceId").and_then(Value::as_str);
+        let owner = if action == "merge-template" {
+            match super::factory_request_auth::resolve_request_auth(&request) {
+                Ok(auth) => Some(auth.user_id),
+                Err(_) => return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), &headers),
+            }
+        } else {
+            None
+        };
+        if action == "merge-template" && run_id.is_some_and(|id| id.is_empty() || id.len() > 200) {
+            return native_json(StatusCode::BAD_REQUEST, invalid_query("runId"), &headers);
+        }
         return builder_create_run(
             &storage.pool,
             action_workflow(&action),
             run_id,
             resource_id,
+            owner.as_deref(),
             &headers,
         )
         .await;
@@ -775,9 +842,15 @@ pub(crate) async fn handle(
         && ACTIONS.contains(&decode_segment(action).as_str())
     {
         let action = decode_segment(action);
-        let workflow_id = action_workflow(&action);
         let run_id = decode_segment(run_id);
         let headers = request.headers().clone();
+        if action == "merge-template" {
+            let Ok(auth) = super::factory_request_auth::resolve_request_auth(&request) else {
+                return native_json(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}), &headers);
+            };
+            return actions::cancel_template_run(&storage.pool, &run_id, &auth.user_id, &headers).await;
+        }
+        let workflow_id = action_workflow(&action);
         return builder_cancel_run(&storage.pool, workflow_id, &run_id, &headers).await;
     }
     if path.starts_with("/api/editor/builder/registries")

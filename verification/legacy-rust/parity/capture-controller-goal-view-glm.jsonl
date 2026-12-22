@@ -1,0 +1,9 @@
+{"name":"goal_setup_live_session","method":"POST","path":"/api/agent-controller/code/sessions","headers":{"content-type":"application/json"},"body":"{\"resourceId\":\"local\",\"sessionId\":\"goal-glm-live\",\"threadId\":\"goal-glm-live\"}"}
+{"name":"goal_live_with_goal","method":"GET","path":"/api/agent-controller/code/sessions/goal-glm-live/goal"}
+{"name":"goal_cold_with_goal","method":"GET","path":"/api/agent-controller/code/sessions/goal-glm-full/goal"}
+{"name":"goal_cold_minimal","method":"GET","path":"/api/agent-controller/code/sessions/goal-glm-minimal/goal"}
+{"name":"goal_cold_no_goal","method":"GET","path":"/api/agent-controller/code/sessions/goal-glm-nogoal/goal"}
+{"name":"goal_never_started","method":"GET","path":"/api/agent-controller/code/sessions/goal-glm-never/goal"}
+{"name":"goal_unknown_controller","method":"GET","path":"/api/agent-controller/unknown/sessions/goal-glm-live/goal"}
+{"name":"goal_removed_scope","method":"GET","path":"/api/agent-controller/code/sessions/goal-glm-live/goal?sessionScope=retired"}
+{"name":"goal_remote_origin","method":"GET","path":"/api/agent-controller/code/sessions/goal-glm-live/goal","headers":{"origin":"http://evil.example"}}

@@ -22,7 +22,7 @@ const LIMIT_DEFAULT: i64 = 25;
 const LIMIT_MIN: i64 = 1;
 const LIMIT_MAX: i64 = 100;
 
-static ADMISSION: Semaphore = Semaphore::const_new(2);
+static ADMISSION: &Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
 
 #[derive(Debug, PartialEq)]
 struct Issue {
@@ -829,7 +829,7 @@ pub(super) async fn handle(
     parsed: Option<Value>,
     path: &str,
     local: bool,
-) -> Result<(StatusCode, Value), String> {
+) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, Value)>, String> {
     let values_route = path.ends_with("/values");
     let plan = match validate_discovery(parsed.as_ref(), values_route) {
         Ok(plan) => plan,
@@ -844,26 +844,26 @@ pub(super) async fn handle(
                     })
                 })
                 .collect();
-            return Ok((
+            return Ok(super::observability_analytics::AdmissionReply::Complete((
                 StatusCode::UNPROCESSABLE_ENTITY,
                 json!({
                     "code": "TRACE_QUERY_INVALID",
                     "message": "The trace query is invalid",
                     "issues": issues,
                 }),
-            ));
+            )));
         }
     };
     if !local {
-        return Ok((
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::NOT_IMPLEMENTED,
             json!({"code": "TRACE_QUERY_DISCOVERY_UNSUPPORTED", "message": DOMAIN_UNAVAILABLE}),
-        ));
+        )));
     }
-    let Ok(_permit) = ADMISSION.try_acquire() else {
-        return Ok((StatusCode::SERVICE_UNAVAILABLE, resource_payload()));
+    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
+        return Ok(super::observability_analytics::AdmissionReply::Busy((StatusCode::SERVICE_UNAVAILABLE, resource_payload())));
     };
-    let outcome = tokio::time::timeout(QUERY_DEADLINE, async {
+    let outcome = tokio::time::timeout_at(deadline, async {
         if values_route {
             run_values(pool, &plan).await
         } else {
@@ -872,17 +872,17 @@ pub(super) async fn handle(
     })
     .await;
     match outcome {
-        Ok(Ok(payload)) => Ok((StatusCode::OK, payload)),
+        Ok(Ok(payload)) => Ok(super::observability_analytics::AdmissionReply::Complete((StatusCode::OK, payload))),
         Ok(Err(error)) => {
             if is_discovery_statement_timeout(&error) {
-                return Ok((StatusCode::GATEWAY_TIMEOUT, timeout_payload()));
+                return Ok(super::observability_analytics::AdmissionReply::Complete((StatusCode::GATEWAY_TIMEOUT, timeout_payload())));
             }
             if is_resource_limit(&error) {
-                return Ok((StatusCode::SERVICE_UNAVAILABLE, resource_payload()));
+                return Ok(super::observability_analytics::AdmissionReply::Complete((StatusCode::SERVICE_UNAVAILABLE, resource_payload())));
             }
             Err(error.to_string())
         }
-        Err(_) => Ok((StatusCode::GATEWAY_TIMEOUT, timeout_payload())),
+        Err(_) => Ok(super::observability_analytics::AdmissionReply::Complete((StatusCode::GATEWAY_TIMEOUT, timeout_payload()))),
     }
 }
 

@@ -280,15 +280,61 @@ async fn targeted_scoring_fallback_republish_uses_admitted_versions_and_rescores
     let runtime = ScoringRuntime::new(gateway.config.clone());
     let (router, pool) = mounted_fixture(&db, true).await?;
     let router = router.layer(Extension(runtime.clone()));
-    let first_version = publish_judge(&router).await?;
     ok(
         &router,
         Method::POST,
-        "/api/datasets",
-        json!({"id":"fallback","name":"fallback","scorerIds":[NAME]}),
+        "/api/stored/scorers",
+        json!({
+            "id":JUDGE,"name":NAME,"type":"llm-judge","instructions":INSTRUCTIONS,
+            "model":{"provider":"openai","name":MODEL},"scoreRange":{"min":0.1,"max":0.9}
+        }),
     )
     .await?;
-    let dataset = "/api/datasets/fallback";
+    let new_model = "republished-judge";
+    ok(
+        &router,
+        Method::PATCH,
+        &format!("/api/stored/scorers/{JUDGE}"),
+        json!({
+            "model":{"provider":"openai","name":new_model},
+            "instructions":"Use the republished rubric."
+        }),
+    )
+    .await?;
+    let versions = ok(
+        &router,
+        Method::GET,
+        &format!("/api/stored/scorers/{JUDGE}/versions"),
+        json!({}),
+    )
+    .await?;
+    let first_version_id = versions["versions"]
+        .as_array()
+        .and_then(|versions| versions.iter().find(|version| version["versionNumber"] == 1))
+        .and_then(|version| version["id"].as_str())
+        .ok_or("missing initial scorer version id")?;
+    let first_version = ok(
+        &router,
+        Method::POST,
+        &format!("/api/stored/scorers/{JUDGE}/versions/{first_version_id}/activate"),
+        json!({}),
+    )
+    .await?["activeVersionId"]
+        .as_str()
+        .ok_or("missing active scorer version id")?
+        .to_owned();
+    let dataset = ok(
+        &router,
+        Method::POST,
+        "/api/datasets",
+        json!({"name":"fallback","scorerIds":[NAME]}),
+    )
+    .await?;
+    let dataset_id = dataset["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or("missing dataset id")?;
+    let dataset = format!("/api/datasets/{dataset_id}");
     let dataset_item = ok(
         &router,
         Method::POST,
@@ -322,10 +368,6 @@ async fn targeted_scoring_fallback_republish_uses_admitted_versions_and_rescores
     await_state(&pool, 2, "pending").await?;
     expect_admitted_pins(&pool, &first_version).await?;
 
-    let new_model = "republished-judge";
-    ok(&router, Method::PATCH, &format!("/api/stored/scorers/{JUDGE}"), json!({
-        "model":{"provider":"openai","name":new_model},"instructions":"Use the republished rubric."
-    })).await?;
     let new_version = activate_latest(&router, JUDGE).await?;
     assert_ne!(first_version, new_version);
     let worker = Worker::start(&pool, runtime);

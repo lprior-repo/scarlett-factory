@@ -146,6 +146,18 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
             .iter()
             .all(|entry| { entry["datasetId"] == json!("dataset-experiments") })
     );
+    let (status, empty_dataset_page) = send(
+        &router,
+        Method::GET,
+        "/api/datasets/dataset-experiments/experiments?page=0&perPage=0",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty_dataset_page["pagination"]["perPage"], json!(0));
+    assert_eq!(empty_dataset_page["pagination"]["total"], json!(2));
+    assert_eq!(empty_dataset_page["pagination"]["hasMore"], json!(true));
+    assert_eq!(empty_dataset_page["experiments"], json!([]));
 
     let (status, all_experiments) = send(
         &router,
@@ -172,6 +184,18 @@ async fn mounted_experiment_reads_summary_and_global_delete_cover_seeded_state()
             "exp-delete"
         ]
     );
+    let (status, empty_global_page) = send(
+        &router,
+        Method::GET,
+        "/api/experiments?page=0&perPage=0",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty_global_page["pagination"]["perPage"], json!(0));
+    assert_eq!(empty_global_page["pagination"]["total"], json!(4));
+    assert_eq!(empty_global_page["pagination"]["hasMore"], json!(true));
+    assert_eq!(empty_global_page["experiments"], json!([]));
     let unattached = all_rows
         .iter()
         .find(|entry| entry["id"] == json!("exp-unattached"))

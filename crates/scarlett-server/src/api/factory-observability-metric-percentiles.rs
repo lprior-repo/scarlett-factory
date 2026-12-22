@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool};
 
-static ADMISSION: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+static ADMISSION: &tokio::sync::Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
 
 fn metric_time_bound(
     binds: &mut Vec<Bind>,
@@ -39,39 +39,39 @@ pub(super) async fn handle(
     pool: &PgPool,
     body: Option<Value>,
     local: bool,
-) -> Result<(StatusCode, String), AggregateError> {
+) -> Result<super::observability_analytics::AdmissionReply<(StatusCode, String)>, AggregateError> {
     let Some(Value::Object(root)) = body else {
         let (status, payload) = root_issue(super::factory_js_text::json_type(body.as_ref()));
-        return Ok((status, encode(&payload)));
+        return Ok(super::observability_analytics::AdmissionReply::Complete((status, encode(&payload))));
     };
     let request = match validate_body(&root) {
         Ok(request) => request,
-        Err((status, payload)) => return Ok((status, encode(&payload))),
+        Err((status, payload)) => return Ok(super::observability_analytics::AdmissionReply::Complete((status, encode(&payload)))),
     };
     if !local {
-        return Ok((
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::NOT_IMPLEMENTED,
             encode(&json!({"error": DOMAIN_UNAVAILABLE})),
-        ));
+        )));
     }
     if request.percentiles.len() > MAX_PERCENTILES {
-        return Ok((
+        return Ok(super::observability_analytics::AdmissionReply::Complete((
             StatusCode::SERVICE_UNAVAILABLE,
             encode(
                 &json!({"error":"Metric percentiles resource limit exceeded: too many percentiles"}),
             ),
-        ));
+        )));
     }
-    let Ok(_permit) = ADMISSION.try_acquire() else {
-        return Ok((
+    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
+        return Ok(super::observability_analytics::AdmissionReply::Busy((
             StatusCode::SERVICE_UNAVAILABLE,
             encode(&json!({"error":"Metric percentiles is busy"})),
-        ));
+        )));
     };
-    let (status, payload) = tokio::time::timeout(QUERY_DEADLINE, percentiles(pool, &request))
+    let (status, payload) = tokio::time::timeout_at(deadline, percentiles(pool, &request))
         .await
         .map_err(|_| AggregateError::Deadline("metric percentiles"))??;
-    Ok((status, encode(&payload)))
+    Ok(super::observability_analytics::AdmissionReply::Complete((status, encode(&payload))))
 }
 
 struct Validated {

@@ -5,7 +5,8 @@ use axum::response::Response;
 use serde_json::{Value, json};
 
 use super::{
-    ProjectReads, factory_agent_lifecycle_runtime as runtime, factory_scarlett_api_agents as agents,
+    ProjectReads, factory_agent_lifecycle_runtime as runtime,
+    factory_scarlett_api_agent_generate::approval, factory_scarlett_api_agents as agents,
     factory_request_auth::resolve_request_auth, native_json,
 };
 
@@ -67,12 +68,60 @@ pub(super) async fn handle(
     }
     match runtime::status(&storage.pool, &agent_id, &run_id, &auth.user_id).await {
         Ok(Some(_)) if recover => not_durable(headers),
-        Ok(Some(_)) => runtime::observe(&storage.pool, run_id, offset, headers),
-        Ok(None) if !registered => native_json(
+        Ok(Some(_)) => {
+            match approval::network_resume_pending(&storage.pool, &agent_id, &run_id, &auth.user_id).await {
+                Ok(false) => runtime::observe(&storage.pool, run_id, &auth.user_id, &agent_id, offset, headers),
+                Ok(true) => native_json(
+                    StatusCode::CONFLICT,
+                    json!({"error":approval::NETWORK_RESUME_UNCERTAIN}),
+                    headers,
+                ),
+                Err(error) => {
+                    tracing::warn!(%error, "Could not load network approval ownership");
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Error reading agent run"}),
+                        headers,
+                    )
+                }
+            }
+        }
+        Ok(None) if !registered && recover => native_json(
             StatusCode::NOT_FOUND,
             json!({"error":format!("Agent with id {agent_id} not found")}),
             headers,
         ),
+        Ok(None) if !registered => {
+            let exists = sqlx::query_scalar::<_, bool>(
+                r#"SELECT EXISTS (SELECT 1 FROM scarlett_agents
+                   WHERE id=$1 AND status='published'
+                     AND ("authorId"=$2 OR visibility='public'))"#,
+            )
+            .bind(&agent_id)
+            .bind(&auth.user_id)
+            .fetch_one(&storage.pool)
+            .await;
+            match exists {
+                Ok(true) => native_json(
+                    StatusCode::NOT_FOUND,
+                    json!({"error":"Run not found"}),
+                    headers,
+                ),
+                Ok(false) => native_json(
+                    StatusCode::NOT_FOUND,
+                    json!({"error":format!("Agent with id {agent_id} not found")}),
+                    headers,
+                ),
+                Err(error) => {
+                    tracing::warn!(%error, "Could not verify stored agent visibility");
+                    native_json(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"error":"Error reading agent run"}),
+                        headers,
+                    )
+                }
+            }
+        }
         Ok(None) => native_json(
             StatusCode::NOT_FOUND,
             json!({"error":"Run not found"}),

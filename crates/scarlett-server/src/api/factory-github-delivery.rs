@@ -123,7 +123,7 @@ pub(super) async fn dispatch(
             {
                 let already_announced = sqlx::query_scalar::<_, bool>(
                     r#"SELECT EXISTS (SELECT FROM scarlett_messages WHERE thread_id=$1 AND "resourceId"=$2
-                       AND role='assistant' AND content::jsonb #>> '{metadata,deliveryId}'=$3)"#,
+                       AND role='assistant' AND public.scarlett_message_metadata(content::text) ->> 'deliveryId'=$3)"#,
                 )
                 .bind(&row.thread_id)
                 .bind(&row.resource_id)

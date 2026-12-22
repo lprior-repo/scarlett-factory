@@ -1,0 +1,6 @@
+{"name":"environment-linked-repositories","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/environment"}
+{"name":"environment-without-repositories","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000006/environment"}
+{"name":"environment-unresolved-repositories","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000002/environment"}
+{"name":"environment-uppercase-id","method":"GET","path":"/web/factory/projects/A1000000-0000-4000-8000-000000000001/environment"}
+{"name":"environment-other-organization","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/environment"}
+{"name":"environment-malformed-id","method":"GET","path":"/web/factory/projects/not-a-uuid/environment"}

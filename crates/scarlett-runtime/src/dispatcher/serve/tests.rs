@@ -123,6 +123,8 @@ async fn shutdown_aborts_a_blocked_handler_and_releases_its_owned_slot() {
                 available_at_ms: now,
                 lease_owner: Some("owner-a:1:1:00000000-0000-4000-8000-000000000001".to_owned()),
                 lease_expires_at_ms: Some(now + super::LEASE_MS),
+                failure_code: None,
+                last_error: None,
                 created_at_ms: now,
                 updated_at_ms: now,
             }],
@@ -272,6 +274,8 @@ async fn stopped_handler_releases_its_owned_slot() {
                     "worker:pool:1:1:00000000-0000-4000-8000-000000000001".to_owned(),
                 ),
                 lease_expires_at_ms: Some(now + super::LEASE_MS),
+                failure_code: None,
+                last_error: None,
                 created_at_ms: now,
                 updated_at_ms: now,
             }],
@@ -503,6 +507,7 @@ async fn pending_start_fixture(url: &str, id: &str) -> Result<PgPool, sqlx::Erro
             binding_id text NOT NULL, kickoff_key text NOT NULL, message text,
             status text NOT NULL, attempts integer NOT NULL, claim_generation bigint NOT NULL DEFAULT 0,
             available_at timestamptz NOT NULL, lease_owner text, lease_expires_at timestamptz,
+            failure_code text, last_error text,
             created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL
         )",
     )

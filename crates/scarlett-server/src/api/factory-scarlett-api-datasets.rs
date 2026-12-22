@@ -1,7 +1,7 @@
 use super::*;
 use axum::{Extension, extract::State, http::Method, response::Response};
 use serde_json::{Value, json};
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Row, types::Json};
 use std::collections::{HashMap, HashSet};
 
 #[path = "factory-scarlett-api-datasets-analysis.rs"]
@@ -235,7 +235,7 @@ async fn list_datasets(pool: &PgPool, headers: &HeaderMap, query: &str) -> Respo
     };
     let order = format!("d.\"{sort_column}\" {direction},d.id");
     let sql = format!(
-        "WITH filtered AS (SELECT * FROM scarlett_datasets d WHERE ($1::text IS NULL OR d.\"targetType\"=$1) AND (cardinality($2::text[])=0 OR jsonb_exists_any(d.\"targetIds\",$2)) AND (NOT $3::boolean OR d.id=ANY($4))) SELECT COALESCE((SELECT jsonb_agg(jsonb_strip_nulls(to_jsonb(d)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) ORDER BY {order}) FROM (SELECT * FROM filtered d ORDER BY {order} LIMIT CASE WHEN $7::boolean THEN NULL ELSE $5 END OFFSET CASE WHEN $7::boolean THEN 0 ELSE $6 END) d),'[]'::jsonb),(SELECT count(*) FROM filtered)"
+        "WITH filtered AS (SELECT * FROM scarlett_datasets d WHERE ($1::text IS NULL OR d.\"targetType\"=$1) AND (cardinality($2::text[])=0 OR jsonb_exists_any(d.\"targetIds\",$2)) AND (NOT $3::boolean OR d.id=ANY($4))) SELECT COALESCE((SELECT jsonb_agg((SELECT jsonb_object_agg(field.key,field.value) FROM jsonb_each(to_jsonb(d)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) AS field(key,value) WHERE field.value <> 'null'::jsonb) ORDER BY {order}) FROM (SELECT * FROM filtered d ORDER BY {order} LIMIT CASE WHEN $7::boolean THEN NULL ELSE $5 END OFFSET CASE WHEN $7::boolean THEN 0 ELSE $6 END) d),'[]'::jsonb),(SELECT count(*) FROM filtered)"
     );
     let result = sqlx::query_as::<_, (Value, i64)>(&sql)
         .bind(target_type)
@@ -263,7 +263,7 @@ async fn list_datasets(pool: &PgPool, headers: &HeaderMap, query: &str) -> Respo
 
 async fn dataset(pool: &PgPool, headers: &HeaderMap, id: &str) -> Response {
     match sqlx::query_scalar::<_, Value>(
-        "SELECT jsonb_strip_nulls(to_jsonb(d)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) FROM scarlett_datasets d WHERE id=$1",
+        "SELECT (SELECT jsonb_object_agg(field.key,field.value) FROM jsonb_each(to_jsonb(d)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) AS field(key,value) WHERE field.value <> 'null'::jsonb) FROM scarlett_datasets d WHERE id=$1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -556,7 +556,7 @@ async fn create_dataset(pool: &PgPool, request: Request) -> Response {
             &headers,
         );
     };
-    let result = sqlx::query("INSERT INTO scarlett_datasets(id,name,description,metadata,\"inputSchema\",\"groundTruthSchema\",\"requestContextSchema\",\"targetType\",\"targetIds\",\"scorerIds\",version,\"createdAt\",\"updatedAt\") VALUES(gen_random_uuid()::text,$1,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6::jsonb,$7,$8::jsonb,$9::jsonb,0,now(),now()) RETURNING jsonb_strip_nulls(to_jsonb(scarlett_datasets)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId'])")
+    let result = sqlx::query("INSERT INTO scarlett_datasets(id,name,description,metadata,\"inputSchema\",\"groundTruthSchema\",\"requestContextSchema\",\"targetType\",\"targetIds\",\"scorerIds\",version,\"createdAt\",\"updatedAt\") VALUES(gen_random_uuid()::text,$1,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6::jsonb,$7,$8::jsonb,$9::jsonb,0,now(),now()) RETURNING (SELECT jsonb_object_agg(field.key,field.value) FROM jsonb_each(to_jsonb(scarlett_datasets)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) AS field(key,value) WHERE field.value <> 'null'::jsonb)")
         .bind(name).bind(value.get("description").and_then(Value::as_str)).bind(json_field(&value,"metadata")).bind(json_field(&value,"inputSchema")).bind(json_field(&value,"groundTruthSchema")).bind(json_field(&value,"requestContextSchema")).bind(value.get("targetType").and_then(Value::as_str)).bind(json_field(&value,"targetIds")).bind(json_field(&value,"scorerIds")).fetch_one(pool).await;
     match result {
         Ok(row) => native_json(StatusCode::OK, row.get::<Value, _>(0), &headers),
@@ -566,6 +566,45 @@ async fn create_dataset(pool: &PgPool, request: Request) -> Response {
             &headers,
         ),
     }
+}
+
+fn dataset_patch_issue(value: &Value) -> Option<Value> {
+    if !value.is_object() {
+        return Some(json!({
+            "field":"body",
+            "message":format!("Invalid input: expected object, received {}", json_type_name(Some(value)))
+        }));
+    }
+    for (field, expected, nullable) in [
+        ("name", "string", false),
+        ("description", "string", false),
+        ("metadata", "object", false),
+        ("inputSchema", "object", true),
+        ("groundTruthSchema", "object", true),
+        ("requestContextSchema", "object", true),
+        ("tags", "array of strings", false),
+        ("targetType", "string", false),
+        ("targetIds", "array of strings", false),
+        ("scorerIds", "array of strings", true),
+    ] {
+        let Some(item) = value.get(field) else { continue };
+        if nullable && item.is_null() {
+            continue;
+        }
+        let valid = match expected {
+            "string" => item.is_string(),
+            "object" => item.is_object(),
+            "array of strings" => item.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
+            _ => false,
+        };
+        if !valid {
+            return Some(json!({
+                "field":field,
+                "message":format!("Invalid input: expected {expected}, received {}", json_type_name(Some(item)))
+            }));
+        }
+    }
+    None
 }
 
 async fn update_dataset(pool: &PgPool, request: Request, id: &str) -> Response {
@@ -580,7 +619,34 @@ async fn update_dataset(pool: &PgPool, request: Request, id: &str) -> Response {
     ) {
         return response;
     }
-    match sqlx::query("UPDATE scarlett_datasets SET name=COALESCE($2,name), description=COALESCE($3,description), metadata=COALESCE($4::jsonb,metadata), \"updatedAt\"=now() WHERE id=$1 RETURNING jsonb_strip_nulls(to_jsonb(scarlett_datasets)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId'])").bind(id).bind(value.get("name").and_then(Value::as_str)).bind(value.get("description").and_then(Value::as_str)).bind(json_field(&value,"metadata")).fetch_optional(pool).await {
+    if let Some(issue) = dataset_patch_issue(&value) {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Invalid request body","issues":[issue]}),
+            &headers,
+        );
+    }
+    match sqlx::query(
+        r#"UPDATE scarlett_datasets SET
+            name=CASE WHEN $2 ? 'name' THEN COALESCE($2->>'name',name) ELSE name END,
+            description=CASE WHEN $2 ? 'description' THEN COALESCE($2->>'description',description) ELSE description END,
+            metadata=CASE WHEN $2 ? 'metadata' THEN $2->'metadata' ELSE metadata END,
+            "inputSchema"=CASE WHEN $2 ? 'inputSchema' THEN NULLIF($2->'inputSchema','null'::jsonb) ELSE "inputSchema" END,
+            "groundTruthSchema"=CASE WHEN $2 ? 'groundTruthSchema' THEN NULLIF($2->'groundTruthSchema','null'::jsonb) ELSE "groundTruthSchema" END,
+            "requestContextSchema"=CASE WHEN $2 ? 'requestContextSchema' THEN NULLIF($2->'requestContextSchema','null'::jsonb) ELSE "requestContextSchema" END,
+            tags=CASE WHEN $2 ? 'tags' THEN $2->'tags' ELSE tags END,
+            "targetType"=CASE WHEN $2 ? 'targetType' THEN COALESCE($2->>'targetType',"targetType") ELSE "targetType" END,
+            "targetIds"=CASE WHEN $2 ? 'targetIds' THEN $2->'targetIds' ELSE "targetIds" END,
+            "scorerIds"=CASE WHEN $2 ? 'scorerIds' THEN NULLIF($2->'scorerIds','null'::jsonb) ELSE "scorerIds" END,
+            "updatedAt"=now()
+           WHERE id=$1
+           RETURNING (SELECT jsonb_object_agg(field.key,field.value) FROM jsonb_each(to_jsonb(scarlett_datasets)-ARRAY['createdAtZ','updatedAtZ','organizationId','projectId','candidateKey','candidateId']) AS field(key,value) WHERE field.value <> 'null'::jsonb)"#,
+    )
+    .bind(id)
+    .bind(Json(value))
+    .fetch_optional(pool)
+    .await
+    {
         Ok(Some(row)) => {
             let mut value = row.get::<Value, _>(0);
             if let Some(object) = value.as_object_mut() {

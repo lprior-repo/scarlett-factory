@@ -1,7 +1,7 @@
 use axum::{
     Router,
     body::{Body, Bytes, to_bytes},
-    http::{Method, Request, StatusCode},
+    http::{Method, Request, StatusCode, header},
 };
 use replay_db_rs::{ReplayDb, ToolPaths};
 use scarlett_runtime::pg::{
@@ -42,6 +42,17 @@ async fn request_bytes(
     body: Body,
     expected: StatusCode,
 ) -> TestResult<Bytes> {
+    request_with_media_type(router, method, path, body, expected, None).await
+}
+
+async fn request_with_media_type(
+    router: &Router,
+    method: Method,
+    path: &str,
+    body: Body,
+    expected: StatusCode,
+    media_type: Option<&str>,
+) -> TestResult<Bytes> {
     let req = Request::builder()
         .method(method)
         .uri(path)
@@ -51,6 +62,9 @@ async fn request_bytes(
         .body(body)?;
     let response = router.clone().oneshot(req).await?;
     let status = response.status();
+    if let Some(media_type) = media_type {
+        assert_eq!(response.headers()[header::CONTENT_TYPE], media_type);
+    }
     let bytes = to_bytes(
         response.into_body(),
         MAX_WORKFLOW_RUN_DETAIL_BYTES as usize + 65_536,
@@ -152,12 +166,13 @@ async fn observe_reads_committed_steps_and_finishes_after_rebuilding_router() ->
     )
     .await?;
     let (_, fresh) = router(&db.url());
-    let observed = request_bytes(
+    let observed = request_with_media_type(
         &fresh,
         Method::POST,
         &format!("{INPUT}/observe?runId={id}"),
         Body::empty(),
         StatusCode::OK,
+        Some("text/plain"),
     )
     .await?;
     let decode = |body: &[u8]| -> TestResult<Vec<Value>> {
@@ -166,7 +181,8 @@ async fn observe_reads_committed_steps_and_finishes_after_rebuilding_router() ->
             .map(serde_json::from_str::<Value>)
             .collect::<Result<_, _>>()?)
     };
-    assert_eq!(decode(&observed)?, decode(&first)?);
+    let expected = decode(&first)?;
+    assert_eq!(decode(&observed)?, expected);
     let tail = request_bytes(
         &fresh,
         Method::POST,
@@ -186,10 +202,7 @@ async fn observe_reads_committed_steps_and_finishes_after_rebuilding_router() ->
         )
         .await?;
     }
-    let frames = std::str::from_utf8(&observed)?
-        .split_terminator('\u{1e}')
-        .map(serde_json::from_str::<Value>)
-        .collect::<Result<Vec<_>, _>>()?;
+    let frames = decode(&observed)?;
     let finish = frames.last().ok_or("missing finish frame")?;
     assert_eq!(finish["type"], "workflow-finish");
     assert_eq!(finish["payload"]["workflowStatus"], "success");
@@ -222,6 +235,28 @@ async fn observe_reads_committed_steps_and_finishes_after_rebuilding_router() ->
         finish["payload"]["finalWorkflowResult"]["observedFromStorage"],
         true
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_run_rejects_invalid_body_without_creating_a_run() -> TestResult {
+    let (_db, pool, mounted) = mounted().await?;
+    for (id, body) in [
+        ("create-invalid-resource", json!({"resourceId":17})),
+        ("create-invalid-scorers", json!({"disableScorers":"yes"})),
+        ("create-invalid-extra", json!({"unexpected":true})),
+    ] {
+        let response = request(
+            &mounted,
+            Method::POST,
+            &format!("{INPUT}/create-run?runId={id}"),
+            Body::from(body.to_string()),
+            StatusCode::BAD_REQUEST,
+        )
+        .await?;
+        assert_eq!(response["error"], "Invalid body");
+        assert_no_workflow_run(&pool, "code-agent-input-processor", id).await?;
+    }
     Ok(())
 }
 

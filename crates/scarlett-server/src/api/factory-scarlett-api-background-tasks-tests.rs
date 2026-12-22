@@ -195,8 +195,7 @@ async fn background_task_reads_reloads_rows_and_wire_fields_on_a_fresh_router_an
         "threadId":"thread-a", "resourceId":"resource-a", "runId":"run-a",
         "result":{"revision":"abc"}, "createdAt":"2026-01-01T01:04:05.006Z",
         "startedAt":"2026-01-04T00:00:00.000Z", "completedAt":"2026-01-05T00:00:00.000Z",
-        "retryCount":2, "maxRetries":4, "timeoutMs":5000,
-        "expiresAt":"2026-02-05T00:00:00.000Z", "metadata":{"source":"archive"}
+        "retryCount":2, "maxRetries":4, "timeoutMs":5000
     });
     let list = get(
         &first,
@@ -205,7 +204,14 @@ async fn background_task_reads_reloads_rows_and_wire_fields_on_a_fresh_router_an
     )
     .await?;
     assert_eq!(list, json!({"tasks":[archived],"total":1}));
-    assert_eq!(get(&first, path, StatusCode::OK).await?, archived);
+    for field in ["ownerId", "leaseExpiresAt", "expiresAt", "metadata"] {
+        assert!(list["tasks"][0].get(field).is_none(), "undeclared response field {field}");
+    }
+    let detail = get(&first, path, StatusCode::OK).await?;
+    assert_eq!(detail, archived);
+    for field in ["ownerId", "leaseExpiresAt", "expiresAt", "metadata"] {
+        assert!(detail.get(field).is_none(), "undeclared response field {field}");
+    }
     drop(first);
     first_pool.close().await;
     let (_, reopened) = mounted_router(&reader, Some("yes"));
@@ -215,15 +221,9 @@ async fn background_task_reads_reloads_rows_and_wire_fields_on_a_fresh_router_an
         failed["error"],
         json!({"message":"tool failed","stack":"fixture stack"})
     );
-    assert_eq!(failed["ownerId"], "resource-b");
-    let legacy_lease = Local
-        .with_ymd_and_hms(2026, 1, 4, 1, 0, 0)
-        .earliest()
-        .expect("valid local fixture time")
-        .with_timezone(&Utc)
-        .to_rfc3339_opts(SecondsFormat::Millis, true);
-    assert_eq!(failed["leaseExpiresAt"], legacy_lease);
-    assert!(failed.get("expiresAt").is_none());
+    for field in ["ownerId", "leaseExpiresAt", "expiresAt", "metadata"] {
+        assert!(failed.get(field).is_none(), "undeclared response field {field}");
+    }
     let cancelled = get(&reopened, "/api/background-tasks/cancelled", StatusCode::OK).await?;
     assert_eq!(cancelled["status"], "cancelled");
     assert_eq!(cancelled["suspendedAt"], "2026-01-06T16:00:00.000Z");
@@ -788,10 +788,12 @@ async fn background_task_reads_handle_extreme_dates_and_infinities() -> TestResu
     )
     .await?;
     assert_eq!(mirror["createdAt"], "+270000-01-01T21:45:00.123Z");
-    for field in ["startedAt", "completedAt", "suspendedAt", "leaseExpiresAt"] {
+    for field in ["startedAt", "completedAt", "suspendedAt"] {
         assert_eq!(mirror.get(field), Some(&Value::Null), "{field}");
     }
-    assert!(mirror.get("expiresAt").is_none());
+    for field in ["ownerId", "leaseExpiresAt", "expiresAt", "metadata"] {
+        assert!(mirror.get(field).is_none(), "undeclared response field {field}");
+    }
     let legacy = get(&router, "/api/background-tasks/failed", StatusCode::OK).await?;
     let local_instant = Local
         .with_ymd_and_hms(2400, 1, 15, 12, 0, 0)
@@ -803,8 +805,10 @@ async fn background_task_reads_handle_extreme_dates_and_infinities() -> TestResu
     assert_eq!(legacy["startedAt"], local_instant);
     assert_eq!(legacy["completedAt"], "1969-12-31T23:59:59.999Z");
     assert_eq!(legacy.get("createdAt"), Some(&Value::Null));
-    assert_eq!(legacy.get("expiresAt"), Some(&Value::Null));
     assert!(legacy.get("suspendedAt").is_none());
+    for field in ["ownerId", "leaseExpiresAt", "expiresAt", "metadata"] {
+        assert!(legacy.get(field).is_none(), "undeclared response field {field}");
+    }
     let page = get(
         &router,
         "/api/background-tasks?resourceId=resource-a",
@@ -826,8 +830,6 @@ struct NestedTask<'a> {
     error: Option<&'a RawValue>,
     #[serde(rename = "suspendPayload", borrow)]
     suspend_payload: &'a RawValue,
-    #[serde(borrow)]
-    metadata: &'a RawValue,
 }
 
 fn assert_nested_task(task: &NestedTask<'_>) {
@@ -842,7 +844,6 @@ fn assert_nested_task(task: &NestedTask<'_>) {
     );
     assert!(task.error.is_none());
     assert_eq!(task.suspend_payload.get(), "null");
-    assert_eq!(task.metadata.get(), r#"[null,9007199254740992,"\ud800"]"#);
 }
 
 #[tokio::test]
@@ -857,8 +858,7 @@ async fn background_task_reads_preserve_deep_raw_and_once_reparsed_json() -> Tes
         UPDATE public.scarlett_background_tasks SET
             args = (repeat('[', 180) || '7' || repeat(']', 180))::jsonb,
             result = to_jsonb(repeat('[', 190) || '9' || repeat(']', 190)),
-            suspend_payload = to_jsonb('null'::text),
-            metadata = to_jsonb($json$[1e999,9007199254740993,"\ud800"]$json$::text)
+            suspend_payload = to_jsonb('null'::text)
         WHERE id = 'unscoped';
     "#;
     let (_db, reader, _serial) = fixture(&[TASK_ROWS, updates].concat()).await?;

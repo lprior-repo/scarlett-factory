@@ -1,0 +1,10 @@
+[bans]
+multiple-versions = "allow"
+deny = [
+  { crate = "serde_yaml", reason = "archived; use serde-saphyr" },
+  { crate = "serde_yml", reason = "deprecated; use serde-saphyr" },
+  { crate = "xshell", reason = "Scarlett never runs a shell" },
+  { crate = "duct", reason = "Scarlett never runs a shell" },
+  { crate = "cmd_lib", reason = "Scarlett never runs a shell" },
+  { crate = "subprocess", reason = "programs start only in scarlett-sandbox" },
+]

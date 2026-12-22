@@ -80,7 +80,9 @@ impl StreamReducer {
             let event = match anthropic_stream::classify(data.to_owned()) {
                 WireEvent::Known(event) => event.fields,
                 WireEvent::Unknown { .. } => return Ok(()),
-                WireEvent::Corrupt(_) => return Err(FactoryError::new("invalid Anthropic stream")),
+                WireEvent::Corrupt(error) => {
+                    return Err(FactoryError::new(format!("invalid Anthropic stream: {error}")));
+                }
             };
             observer.event(&event);
             if let Some((message, _text)) = state.event(event, |_| {})? {
@@ -174,8 +176,8 @@ data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinki
 data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"ing\"}}\n\n\
 data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig\"}}\n\n\
 data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"lookup\",\"input\":{}}}\n\n\
-data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"q\\\":\"}}}\n\n\
-data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"x\\\"}\"}}\n\n\
+data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"q\\\":\"}}\n\n\
+data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\\\"x\\\"}\"}}\n\n\
 data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":5}}\n\n\
 data: {\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens_details\":{\"thinking_tokens\":2}}}\n\n\
 data: {\"type\":\"message_stop\"}\n\n";
@@ -217,7 +219,6 @@ data: {\"type\":\"message_stop\"}\n\n";
 
         assert_eq!(whole, split);
         assert_eq!(whole.0["stop_reason"], "tool_use");
-        assert_eq!(whole.0["stop_sequence"], "initial_sequence");
         assert_eq!(whole.0["usage"]["cache_read_input_tokens"], 4);
         assert_eq!(whole.0["usage"]["input_tokens"], 7);
         assert_eq!(whole.0["usage"]["output_tokens"], 5);
@@ -225,6 +226,7 @@ data: {\"type\":\"message_stop\"}\n\n";
             whole.0["usage"]["output_tokens_details"]["thinking_tokens"],
             2
         );
+        assert_eq!(whole.0["stop_sequence"], "initial_sequence");
         assert_eq!(
             whole.0["content"][0],
             serde_json::json!({"type":"text","text":"haha"})
@@ -241,8 +243,7 @@ data: {\"type\":\"message_stop\"}\n\n";
         let malformed = b"data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"content\":[],\"usage\":{}}}\n\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tool_1\",\"name\":\"lookup\",\"input\":{}}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n";
         let observer = Recorder(RefCell::new(Vec::new()));
         let mut reducer = StreamReducer::for_provider(WireKind::Anthropic);
-        reducer.push(malformed, &observer)?;
-        assert!(reducer.require_complete(&observer).is_err());
+        assert!(reducer.push(malformed, &observer).is_err());
         Ok(())
     }
 

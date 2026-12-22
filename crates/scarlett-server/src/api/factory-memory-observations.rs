@@ -184,17 +184,21 @@ pub(super) async fn buffer(pool: &PgPool, body: &Value, headers: &HeaderMap) -> 
     )
 }
 
-const SEARCH: &str = r#"WITH messages AS (
-    SELECT m.id,m.thread_id,m.role,coalesce(nullif(t.title,''),m.thread_id) AS title,
-        coalesce(m."createdAtZ",m."createdAt" AT TIME ZONE 'UTC') AS stamp,
-        CASE jsonb_typeof(m.content::jsonb)
-            WHEN 'string' THEN m.content::jsonb #>> '{}'
+const SEARCH: &str = r#"WITH message_docs AS MATERIALIZED (
+    SELECT m.id,m.thread_id,m.role,m."createdAtZ",m."createdAt",m."resourceId",
+        public.scarlett_message_content(m.content) AS content_doc
+    FROM scarlett_messages m
+    WHERE m."resourceId"=$1 AND ($2::text IS NULL OR m.thread_id=$2)
+), messages AS (
+    SELECT d.id,d.thread_id,d.role,coalesce(nullif(t.title,''),d.thread_id) AS title,
+        coalesce(d."createdAtZ",d."createdAt" AT TIME ZONE 'UTC') AS stamp,
+        CASE jsonb_typeof(d.content_doc)
+            WHEN 'string' THEN d.content_doc #>> '{}'
             WHEN 'object' THEN COALESCE((SELECT p->>'text'
-                FROM jsonb_array_elements(CASE WHEN jsonb_typeof(m.content::jsonb->'parts')='array' THEN m.content::jsonb->'parts' ELSE '[]'::jsonb END)
+                FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.content_doc->'parts')='array' THEN d.content_doc->'parts' ELSE '[]'::jsonb END)
                     WITH ORDINALITY AS part(p,n) WHERE p->>'type'='text' ORDER BY n LIMIT 1),'')
             ELSE '' END AS content
-    FROM scarlett_messages m JOIN scarlett_threads t ON t.id=m.thread_id AND t."resourceId"=m."resourceId"
-    WHERE m."resourceId"=$1 AND ($2::text IS NULL OR m.thread_id=$2)
+    FROM message_docs d JOIN scarlett_threads t ON t.id=d.thread_id AND t."resourceId"=d."resourceId"
 ), contextual AS (
     SELECT *,jsonb_build_object('id',id,'role',role,'content',content,'createdAt',stamp) AS item FROM messages
 ), ranked AS (

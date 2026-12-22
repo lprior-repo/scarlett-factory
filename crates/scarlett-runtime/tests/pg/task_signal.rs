@@ -75,7 +75,7 @@ fn task_signal_content(
 async fn memory_backed_task_signals_round_trip_snapshot_and_delta()
 -> Result<(), Box<dyn std::error::Error>> {
     support::with_scratch_database(
-        include_str!("fixtures/memory_threads_ddl.sql"),
+        support::MEMORY_THREADS_SCHEMA,
         |pool| async move {
             let thread_id = "stream-task-flow-openai";
             let resource_id = "local";

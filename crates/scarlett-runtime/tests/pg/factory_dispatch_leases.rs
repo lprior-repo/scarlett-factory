@@ -1126,12 +1126,16 @@ async fn pending_start_claims_retry_and_complete() -> TestResult {
         PendingStartFailure {
             terminal: false,
             available_at_ms: retry_at,
+            failure_code: "run_failed",
+            last_error: "Agent run ended in error",
             now_ms: T0 + 1,
         },
     )
     .await?
     .ok_or("owner-a holds the lease")?;
     assert_eq!(failed.status, "retry");
+    assert_eq!(failed.failure_code.as_deref(), Some("run_failed"));
+    assert_eq!(failed.last_error.as_deref(), Some("Agent run ended in error"));
     assert_eq!(next_claimable_at_ms(&pool).await?, Some(retry_at));
     assert!(
         claim_pending_starts(&pool, claim("owner-a", retry_at - 1, 3))
@@ -1349,6 +1353,8 @@ async fn expired_pending_start_reclaim_fences_late_owner_and_settles_once() -> T
             PendingStartFailure {
                 terminal: true,
                 available_at_ms: owner_b_lease_expires_at + LEASE,
+                failure_code: "run_failed",
+                last_error: "Agent run ended in error",
                 now_ms: wall_clock_ms(),
             },
         )

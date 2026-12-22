@@ -300,6 +300,108 @@ async fn later_provider_calls_fail_closed_when_route_authority_changes() -> Resu
 }
 
 #[tokio::test]
+async fn unsupported_inherited_and_direct_custom_models_are_refused_before_provider_effects()
+-> Result<(), Box<dyn std::error::Error>> {
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
+    crate::units::factory_custom_provider_readiness::ensure_schema(&storage.pool).await?;
+
+    let provider_id = "unsupported-turn-provider";
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/v1", listener.local_addr()?);
+    let provider_effects = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&provider_effects);
+    let provider_router = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move || {
+            let observed = Arc::clone(&observed);
+            async move {
+                observed.fetch_add(1, Ordering::SeqCst);
+                axum::http::StatusCode::OK
+            }
+        }),
+    );
+    let provider_task = tokio::spawn(async move { axum::serve(listener, provider_router).await });
+    let encrypted_key = storage.sandbox_env_key.encrypt(&"unsupported-turn-private-key")?;
+    sqlx::query(
+        "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key, headers, auth_scheme, models, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', $2, $2, $3, $4, NULL, 'bearer', $5::jsonb, now(), now())",
+    )
+    .bind("00000000-0000-4000-8000-000000000093")
+    .bind(provider_id)
+    .bind(&endpoint)
+    .bind(encrypted_key)
+    .bind(json!(["supported-model"]))
+    .execute(&storage.pool)
+    .await?;
+
+    const PROJECT: &str = "00000000-0000-4000-8000-000000000094";
+    let session = PROJECT;
+    ensure_thread(&storage.pool, session, PROJECT, "").await?;
+    let inherited_packs = json!([{"id":"unsupported-inherited-pack","name":"Unsupported inherited","models":[{"modelId":"opencode/o4-mini","thinkingLevel":"low"}]}]);
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, default_model_id, model_packs, default_model_pack_id, created_at, updated_at) VALUES ($1::uuid, 'local', 'local', 'Unsupported turn fixture', 'factory', $2, $3::jsonb, 'unsupported-inherited-pack', now(), now())",
+    )
+    .bind(PROJECT)
+    .bind("opencode/o4-mini")
+    .bind(inherited_packs)
+    .execute(&storage.pool)
+    .await?;
+
+    let registry = registry();
+    let runtime = fixture_runtime(&storage, false);
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata - 'factoryModelSelection' - 'factoryModelPacks' - 'currentModelId' WHERE id=$1"#)
+        .bind(session)
+        .execute(&storage.pool)
+        .await?;
+    let inherited = runtime
+        .start(&registry, &storage, session, None, None, "unsupported-inherited", "hello")
+        .await;
+    assert!(matches!(
+        inherited,
+        Err(TurnStartError::ChatRouteUnavailable(reason))
+            if reason == crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON
+    ));
+    assert!(runtime.live_runs.active_thread_ids().is_empty());
+    let inherited_current: Option<String> = sqlx::query_scalar(
+        r#"SELECT metadata->>'currentModelId' FROM scarlett_threads WHERE id=$1"#,
+    )
+    .bind(session)
+    .fetch_one(&storage.pool)
+    .await?;
+    assert_eq!(inherited_current, None);
+    assert_eq!(provider_effects.load(Ordering::SeqCst), 0);
+
+    sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata || $2::jsonb WHERE id=$1"#)
+        .bind(session)
+        .bind(json!({
+            "currentModelId":"missing-turn-provider/not-configured",
+            "factoryModelSelection":{"kind":"model"}
+        }))
+        .execute(&storage.pool)
+        .await?;
+    assert!(matches!(
+        runtime
+            .start(&registry, &storage, session, None, None, "unsupported-direct", "hello")
+            .await,
+        Err(TurnStartError::CustomProviderUnavailable)
+    ));
+    assert!(runtime.live_runs.active_thread_ids().is_empty());
+    let direct_current: String = sqlx::query_scalar(
+        r#"SELECT metadata->>'currentModelId' FROM scarlett_threads WHERE id=$1"#,
+    )
+    .bind(session)
+    .fetch_one(&storage.pool)
+    .await?;
+    assert_eq!(direct_current, "missing-turn-provider/not-configured");
+    assert_eq!(provider_effects.load(Ordering::SeqCst), 0);
+    provider_task.abort();
+    let _ = provider_task.await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn explicitly_retired_gateway_selection_is_unavailable_before_provider_effects()
 -> Result<(), Box<dyn std::error::Error>> {
     let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
@@ -341,6 +443,18 @@ fn unavailable_scoped_model_is_denied_without_becoming_a_storage_failure() {
     assert_eq!(
         readiness_error(TurnStartError::ModelUnavailable),
         TurnReadinessError::ModelUnavailable
+    );
+}
+
+#[test]
+fn unavailable_chat_route_keeps_its_user_actionable_reason() {
+    assert_eq!(
+        readiness_error(TurnStartError::ChatRouteUnavailable(
+            crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON,
+        )),
+        TurnReadinessError::ChatRouteUnavailable(
+            crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON,
+        )
     );
 }
 

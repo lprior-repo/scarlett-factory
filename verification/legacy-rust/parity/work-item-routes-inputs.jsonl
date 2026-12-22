@@ -1,0 +1,8 @@
+{"name":"create-invalid-json","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items","headers":{"Content-Type":"application/json"},"body":"{"}
+{"name":"create-invalid-input","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items","headers":{"Content-Type":"application/json"},"body":"{\"title\":\" \"} "}
+{"name":"working-pr-invalid-card-path","method":"PUT","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items/not-a-uuid/working-pull-request","headers":{"Content-Type":"application/json"},"body":"{"}
+{"name":"working-pr-invalid-body","method":"PUT","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items/72000000-0000-4000-8000-000000000099/working-pull-request","headers":{"Content-Type":"application/json"},"body":"{"}
+{"name":"transition-invalid-card-path","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items/not-a-uuid/transition","headers":{"Content-Type":"application/json"},"body":"{"}
+{"name":"transition-invalid-body","method":"POST","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/work-items/72000000-0000-4000-8000-000000000099/transition","headers":{"Content-Type":"application/json"},"body":"{"}
+{"name":"patch-invalid-card-path","method":"PATCH","path":"/web/factory/work-items/not-a-uuid","headers":{"Content-Type":"application/json"},"body":"{"}
+{"name":"delete-invalid-card-path","method":"DELETE","path":"/web/factory/work-items/not-a-uuid"}

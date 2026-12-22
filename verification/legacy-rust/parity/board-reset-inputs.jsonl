@@ -1,0 +1,6 @@
+{"name":"board-reset-first-use-catalog","method":"GET","path":"/web/factory/projects/f1000000-0000-4000-8000-000000000001/boards"}
+{"name":"board-reset-stale-revision","method":"POST","path":"/web/factory/projects/f1000000-0000-4000-8000-000000000001/boards/work/reset","body":"{\"expectedRevision\":2}"}
+{"name":"board-reset-string-revision-refusal","method":"POST","path":"/web/factory/projects/f1000000-0000-4000-8000-000000000001/boards/work/reset","body":"{\"expectedRevision\":\"3\"}"}
+{"name":"board-reset-array-body-refusal","method":"POST","path":"/web/factory/projects/f1000000-0000-4000-8000-000000000001/boards/work/reset","body":"[]"}
+{"name":"board-reset-custom-refusal","method":"POST","path":"/web/factory/projects/f1000000-0000-4000-8000-000000000001/boards/reset-oracle-custom/reset","body":"{\"expectedRevision\":1}"}
+{"name":"board-reset-missing-refusal","method":"POST","path":"/web/factory/projects/f1000000-0000-4000-8000-000000000001/boards/reset-oracle-missing/reset","body":"{\"expectedRevision\":1}"}

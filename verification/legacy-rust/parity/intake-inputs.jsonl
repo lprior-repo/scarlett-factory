@@ -1,0 +1,8 @@
+{"name":"intake-registered-integration-settings","method":"GET","path":"/web/intake/config"}
+{"name":"intake-visible-ordered-bindings","method":"GET","path":"/web/intake/bindings"}
+{"name":"intake-project-rules","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes"}
+{"name":"intake-work-board-rules","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes?boardKey=work"}
+{"name":"intake-first-repeated-board-key","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes?boardKey=%77ork&boardKey=missing"}
+{"name":"intake-unmatched-board","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes?boardKey=missing"}
+{"name":"intake-empty-board-key","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000001/intake-routes?boardKey="}
+{"name":"intake-inaccessible-project-precedes-validation","method":"GET","path":"/web/factory/projects/a1000000-0000-4000-8000-000000000007/intake-routes?boardKey="}

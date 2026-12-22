@@ -115,6 +115,8 @@ mod factory_decision_list;
 mod factory_decision_query;
 #[path = "factory-decision-retry.rs"]
 mod factory_decision_retry;
+#[path = "factory-manual-run-consent.rs"]
+mod factory_manual_run_consent;
 
 #[path = "factory-dispatch-runtime.rs"]
 mod factory_dispatch_runtime;
@@ -420,6 +422,8 @@ pub(crate) mod factory_model_credential_readiness;
 mod factory_model_credential_reads;
 #[path = "factory-model-credential-write.rs"]
 mod factory_model_credential_write;
+#[path = "factory-model-chat-route.rs"]
+mod factory_model_chat_route;
 #[path = "factory-model-pack-input.rs"]
 mod factory_model_pack_input;
 #[path = "factory-model-preferences.rs"]

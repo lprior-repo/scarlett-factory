@@ -374,18 +374,17 @@ impl ProviderDecoder {
             Self::Responses(state) => {
                 state.event(classify_responses_payload(&data), projection, out)
             }
-            Self::Messages(state) => match anthropic_stream::classify(data) {
-                WireEvent::Known(event) => {
-                    if event.fields["content_block"]["type"] == "tool_use"
+            Self::Messages(state) => match serde_json::from_str::<Value>(&data) {
+                Ok(event) => {
+                    if event["content_block"]["type"] == "tool_use"
                         && let Some(turn) = &mut projection.tasks
                     {
                         turn.tool_positions.push(state.text_len());
                     }
-                    if projection.tool_frame(&event.fields, out).is_err() {
+                    if projection.tool_frame(&event, out).is_err() {
                         return invalid();
                     }
-                    match state.event(event.fields, |text| projection.text(out, STABLE_UUID, text))
-                    {
+                    match state.event(event, |text| projection.text(out, STABLE_UUID, text)) {
                         Ok(Some((response, text))) => {
                             ControlFlow::Break(End::Complete(Completion::Messages {
                                 response,

@@ -80,6 +80,10 @@ pub(super) async fn select(
         Ok(true) => (StatusCode::OK, json!({"ok":true})),
         Ok(false) => (StatusCode::NOT_FOUND, session_not_started(&session_id)),
         Err(CreateError::Denied) => (StatusCode::NOT_FOUND, json!({"error":"Session not found"})),
+        Err(CreateError::UnsupportedChatRoute(reason)) => (
+            StatusCode::BAD_REQUEST,
+            json!({"error":"unsupported_chat_route", "message":reason}),
+        ),
         Err(CreateError::Database(error)) => {
             tracing::error!(%error, "controller model selection storage failed");
             (
@@ -298,6 +302,50 @@ mod tests {
         ).await?;
         assert_eq!(response.status(), StatusCode::OK);
 
+        let response = app.clone().oneshot(
+            Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"modelId":"legacy-bare-model"}"#))?,
+        ).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bare: Value = sqlx::query_scalar(
+            "SELECT metadata FROM scarlett_threads WHERE id='selector-owner-thread'",
+        )
+        .fetch_one(&storage.pool)
+        .await?;
+        assert_eq!(bare["currentModelId"], "legacy-bare-model");
+        sqlx::query(
+            r#"UPDATE scarlett_threads SET metadata=metadata || '{"currentModelId":"openai/owner-default","factoryModelSelection":{"kind":"pack","packId":"owner-pack"}}'::jsonb WHERE id='selector-owner-thread'"#,
+        )
+        .execute(&storage.pool)
+        .await?;
+
+        let response = app.clone().oneshot(
+            Request::post("/api/agent-controller/code/sessions/selector-owner-session/model")
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"modelId":"opencode/o4-mini"}"#))?,
+        ).await?;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let rejected: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), BODY_LIMIT).await?,
+        )?;
+        assert_eq!(rejected["error"], "unsupported_chat_route");
+        assert_eq!(
+            rejected["message"],
+            crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON
+        );
+        let unchanged: Value = sqlx::query_scalar(
+            "SELECT metadata FROM scarlett_threads WHERE id='selector-owner-thread'",
+        )
+        .fetch_one(&storage.pool)
+        .await?;
+        assert_eq!(unchanged["currentModelId"], "openai/owner-default");
+        assert_eq!(unchanged["factoryModelSelection"], json!({"kind":"pack","packId":"owner-pack"}));
+
         let response = app
             .clone()
             .oneshot(
@@ -305,7 +353,7 @@ mod tests {
                     .header(header::HOST, "localhost")
                     .header(header::ORIGIN, "http://localhost")
                     .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(r#"{"modelId":"standalone/intentional"}"#))?,
+                    .body(Body::from(r#"{"modelId":"turn-oracle-provider/alpha"}"#))?,
             )
             .await?;
         assert_eq!(response.status(), StatusCode::OK);
@@ -314,7 +362,7 @@ mod tests {
         )
         .fetch_one(&storage.pool)
         .await?;
-        assert_eq!(metadata["currentModelId"], "standalone/intentional");
+        assert_eq!(metadata["currentModelId"], "turn-oracle-provider/alpha");
         assert_eq!(metadata["factoryModelSelection"], json!({"kind":"model"}));
 
         let response = app.clone().oneshot(
@@ -338,6 +386,44 @@ mod tests {
         assert_eq!(metadata["currentModelId"], "turn-oracle-provider/alpha");
         assert_eq!(metadata["factoryModelSelection"], json!({"kind":"model"}));
 
+        sqlx::query(
+            r#"UPDATE scarlett_threads SET metadata=metadata || '{"currentModelId":"opencode/o4-mini","factoryModelSelection":{"kind":"model"}}'::jsonb WHERE id='selector-owner-thread'"#,
+        )
+        .execute(&storage.pool)
+        .await?;
+        let response = app.clone().oneshot(
+            Request::post("/api/agent-controller/code/sessions")
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({
+                    "sessionId":"selector-owner-session",
+                    "resourceId":PROJECT,
+                    "threadId":"selector-owner-thread"
+                }).to_string()))?,
+        ).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = app.clone().oneshot(
+            Request::post("/api/agent-controller/code/sessions/selector-owner-session/messages")
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"message":"Say pong."}"#))?,
+        ).await?;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let rejected: Value = serde_json::from_slice(
+            &to_bytes(response.into_body(), BODY_LIMIT).await?,
+        )?;
+        assert_eq!(rejected["error"], "unsupported_chat_route");
+        assert_eq!(
+            rejected["message"],
+            crate::units::factory_model_chat_route::UNSUPPORTED_ROUTE_REASON
+        );
+        sqlx::query(
+            r#"UPDATE scarlett_threads SET metadata=metadata || '{"currentModelId":"turn-oracle-provider/alpha","factoryModelSelection":{"kind":"model"}}'::jsonb WHERE id='selector-owner-thread'"#,
+        )
+        .execute(&storage.pool)
+        .await?;
         let response = app
             .clone()
             .oneshot(

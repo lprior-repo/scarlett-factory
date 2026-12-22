@@ -132,9 +132,10 @@ async fn existing_pulls(
         .into_iter()
         .filter(|pull| {
             let head_matches = query.get("head").is_none_or(|head| {
-                let owner = pull["head"]["repo"]["full_name"]
+                let repository = pull["head"]["repo"]["full_name"]
                     .as_str()
                     .unwrap_or_default();
+                let owner = repository.split_once('/').map_or(repository, |(owner, _)| owner);
                 let branch = pull["head"]["ref"].as_str().unwrap_or_default();
                 head == &format!("{owner}:{branch}")
             });

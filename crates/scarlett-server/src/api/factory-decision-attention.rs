@@ -326,6 +326,10 @@ pub(super) fn failure_metadata(code: &str) -> Option<(&'static str, bool)> {
             "Add an organization model key to run this automatically",
             true,
         ),
+        "manual_approval_required" => {
+            let metadata = scarlett_core::contracts::factory_dispatch_errors::FailureCode::ManualApprovalRequired.metadata();
+            (metadata.label, metadata.can_retry)
+        }
         "run_failed" => ("Agent run ended in error", true),
         "unknown" => ("Factory automation failed", true),
         "plan_awaiting_approval" => ("Plan waiting for review", false),

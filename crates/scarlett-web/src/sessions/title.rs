@@ -35,6 +35,7 @@ pub(super) fn SessionTitle(id: String) -> Element {
     let mut draft = use_signal(|| None::<String>);
     let mut saved = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
+    let mut regenerating = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let state = detail.read();
     let session = match state.as_ref() {
@@ -57,13 +58,14 @@ pub(super) fn SessionTitle(id: String) -> Element {
         .or_else(|| session.title.clone())
         .unwrap_or_default();
     let heading = super::or_label(Some(&title), "Session transcript");
+    let save_path = path.clone();
     let save = EventHandler::new(move |title: String| {
         if *busy.peek() {
             return;
         }
         busy.set(true);
         error.set(None);
-        let url = format!("{path}/title");
+        let url = format!("{save_path}/title");
         spawn(async move {
             let result = api::put::<Saved>(&url, &json!({ "title": title })).await;
             match result {
@@ -74,6 +76,26 @@ pub(super) fn SessionTitle(id: String) -> Element {
                 }
                 Err(failure) => error.set(Some(failure.to_string())),
             }
+            busy.set(false);
+        });
+    });
+    let regenerate = EventHandler::new(move |_: ()| {
+        if *busy.peek() {
+            return;
+        }
+        busy.set(true);
+        regenerating.set(true);
+        error.set(None);
+        let url = format!("{path}/title");
+        spawn(async move {
+            match api::post_bare::<Saved>(&url).await {
+                Ok(response) => {
+                    saved.set(Some(response.title));
+                    revision += 1;
+                }
+                Err(failure) => error.set(Some(failure.to_string())),
+            }
+            regenerating.set(false);
             busy.set(false);
         });
     });
@@ -102,12 +124,17 @@ pub(super) fn SessionTitle(id: String) -> Element {
                         }, "Cancel" }
                     }
                 } else {
+                    button { disabled: busy(), onclick: move |_| regenerate.call(()),
+                        if title.trim().is_empty() { "Generate title" } else { "Regenerate title" }
+                    }
                     button { disabled: busy(), onclick: move |_| {
                         error.set(None);
                         draft.set(Some(title.clone()));
                     }, "Rename session" }
                 }
-                if busy() { span { role: "status", "Updating title…" } }
+                if busy() {
+                    span { role: "status", if regenerating() { "Generating title…" } else { "Updating title…" } }
+                }
             }
         }
         if let Some(message) = error() { ErrorNotice { message } }

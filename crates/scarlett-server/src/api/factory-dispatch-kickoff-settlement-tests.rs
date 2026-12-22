@@ -154,6 +154,32 @@ impl Fixture {
     }
 }
 
+async fn seed_consumed_manual_consent(fixture: &Fixture) -> TestResult {
+    let decision = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde79";
+    sqlx::query(
+        "INSERT INTO factory_deferred_decisions \
+         (id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key, \
+          causal_chain, decision, status, attempts, available_at, created_at, updated_at) \
+         VALUES ($1::uuid, 'local', 'p1', 'consumed-consent-eval', 'work1', \
+                 'consumed-consent-key', '[]'::jsonb, '{\"type\":\"sendMessage\"}'::jsonb, \
+                 'pending', 0, now(), now(), now())",
+    )
+    .bind(decision)
+    .execute(&fixture.pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_manual_run_consents \
+         (org_id, factory_project_id, decision_id, delivery_generation, authorized_revision, \
+          actor_id, consumed_at, consumed_pending_start_id) \
+         VALUES ('local', 'p1', $1::uuid, 0, 1, 'local', now(), $2::uuid)",
+    )
+    .bind(decision)
+    .bind(ID)
+    .execute(&fixture.pool)
+    .await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn kickoff_settlement_rolls_back_audit_failure_and_retries_original_completion() -> TestResult
 {
@@ -523,6 +549,43 @@ async fn kickoff_settlement_publishes_terminal_failure_using_the_recovered_run_a
     );
     assert_eq!(fixture.recover(&sixth_owner).await?, Recovery::Settled);
     assert_eq!(fixture.pending().await?, ("failed".into(), 5, None));
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_terminalizes_consumed_manual_consent_with_receipt() -> TestResult {
+    let fixture = Fixture::start().await?;
+    fixture.stage(bare_end(RunOutcome::Error)).await?;
+    seed_consumed_manual_consent(&fixture).await?;
+
+    assert_eq!(fixture.recover(OWNER).await?, Recovery::Settled);
+    assert_eq!(fixture.pending().await?, ("failed".into(), 1, None));
+    assert_eq!(fixture.stored().await?, (json!([OWNER, "error", ENDED, ENDED]), vec![json!([
+        "run:factory-kickoff:0e392c0e-b9e6-44c1-aa91-98ca2e8cde78:1:end",
+        1, "local", "p1", "work1", "build", ENDED, "error", null, null, null, null
+    ])], false));
+    Ok(())
+}
+
+#[tokio::test]
+async fn kickoff_settlement_terminalizes_consumed_manual_consent_without_receipt() -> TestResult {
+    let fixture = Fixture::start().await?;
+    sqlx::query(
+        "UPDATE factory_open_runs SET end_reason='error', ended_at=$2 WHERE kickoff_id=$1",
+    )
+    .bind(FIRST)
+    .bind(ENDED)
+    .execute(&fixture.pool)
+    .await?;
+    seed_consumed_manual_consent(&fixture).await?;
+
+    assert_eq!(fixture.recover(OWNER).await?, Recovery::Settled);
+    assert_eq!(fixture.pending().await?, ("failed".into(), 1, None));
+    let (run, audits, receipt) = fixture.stored().await?;
+    assert_eq!(run, json!([OWNER, "error", ENDED, RESUMED]));
+    assert_eq!(audits.len(), 1);
+    assert_eq!(audits[0][7], "error");
+    assert!(!receipt);
     Ok(())
 }
 

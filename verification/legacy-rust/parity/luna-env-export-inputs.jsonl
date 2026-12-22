@@ -1,0 +1,4 @@
+{"name":"luna-github-webhook-secret-rejects-invalid-signature","method":"POST","path":"/web/github/webhook","headers":{"content-type":"application/json","x-github-event":"issues","x-github-delivery":"00000000-0000-4000-8000-000000000001","x-hub-signature-256":"sha256=0000000000000000000000000000000000000000000000000000000000000000"},"body":"{\"action\":\"opened\",\"issue\":{\"number\":1}}"}
+{"name":"luna-gitlab-webhook-secret-rejects-invalid-token","method":"POST","path":"/web/gitlab/webhook","headers":{"content-type":"application/json","x-gitlab-event":"Push Hook","x-gitlab-token":"wrong-synthetic-token"},"body":"{\"object_kind\":\"push\",\"project\":{\"id\":1}}"}
+{"name":"luna-mcp-public-url","method":"GET","path":"/.well-known/oauth-protected-resource/mcp"}
+{"name":"luna-gitlab-access-token-base-url-token-type","method":"GET","path":"/web/gitlab/status"}
