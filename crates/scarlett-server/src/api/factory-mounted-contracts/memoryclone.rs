@@ -107,18 +107,21 @@ async fn mounted_memory_thread_clone_copies_history_with_new_ids_without_mutatin
         cloned["thread"]["metadata"]["clone"]["lastMessageId"],
         "mounted-memoryclone-assistant"
     );
-    let id_map = cloned["messageIdMap"]
-        .as_object()
-        .ok_or("clone response omitted messageIdMap")?;
-    assert_eq!(id_map.len(), 2);
-    assert_ne!(
-        id_map["mounted-memoryclone-user"],
-        "mounted-memoryclone-user"
+    assert_eq!(cloned["clonedMessages"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        cloned["clonedMessages"][0]["content"]["parts"][0]["text"],
+        "Question from the source"
     );
-    assert_ne!(
-        id_map["mounted-memoryclone-assistant"],
-        "mounted-memoryclone-assistant"
+    assert_eq!(cloned["clonedMessages"][0]["role"], "user");
+    assert_eq!(cloned["clonedMessages"][0]["threadId"], CLONE_THREAD);
+    assert_eq!(cloned["clonedMessages"][0]["resourceId"], "local");
+    assert_eq!(
+        cloned["clonedMessages"][1]["content"]["parts"][0]["text"],
+        "Answer from the source"
     );
+    assert_eq!(cloned["clonedMessages"][1]["role"], "assistant");
+    assert_eq!(cloned["clonedMessages"][1]["threadId"], CLONE_THREAD);
+    assert_eq!(cloned["clonedMessages"][1]["resourceId"], "local");
 
     let (status, source_history) = send(
         &router,
@@ -157,10 +160,7 @@ async fn mounted_memory_thread_clone_copies_history_with_new_ids_without_mutatin
     .await?;
     assert_eq!(status, StatusCode::OK, "{clone_history}");
     assert_eq!(clone_history["total"], 2);
-    assert_eq!(
-        clone_history["messages"][0]["id"],
-        id_map["mounted-memoryclone-user"]
-    );
+    assert_ne!(clone_history["messages"][0]["id"], "mounted-memoryclone-user");
     assert_eq!(clone_history["messages"][0]["threadId"], CLONE_THREAD);
     assert_eq!(clone_history["messages"][0]["resourceId"], "local");
     assert_eq!(clone_history["messages"][0]["role"], "user");
@@ -168,10 +168,7 @@ async fn mounted_memory_thread_clone_copies_history_with_new_ids_without_mutatin
         clone_history["messages"][0]["content"]["parts"][0]["text"],
         "Question from the source"
     );
-    assert_eq!(
-        clone_history["messages"][1]["id"],
-        id_map["mounted-memoryclone-assistant"]
-    );
+    assert_ne!(clone_history["messages"][1]["id"], "mounted-memoryclone-assistant");
     assert_eq!(clone_history["messages"][1]["threadId"], CLONE_THREAD);
     assert_eq!(clone_history["messages"][1]["resourceId"], "local");
     assert_eq!(clone_history["messages"][1]["role"], "assistant");
@@ -187,6 +184,206 @@ async fn mounted_memory_thread_clone_copies_history_with_new_ids_without_mutatin
         clone_history["messages"][1]["id"],
         source_history["messages"][1]["id"]
     );
+    assert_ne!(clone_history["messages"][0]["id"], clone_history["messages"][1]["id"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_memory_thread_clone_applies_context_message_filters_and_limit() -> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    seed_thread(
+        &fx.pool,
+        "mounted-memoryclone-options-source",
+        "local",
+        "Filtered source",
+        json!({}),
+    )
+    .await?;
+    for (id, text, created_at) in [
+        (
+            "mounted-memoryclone-options-old",
+            "Before context window",
+            "2026-03-03T00:00:01.000Z",
+        ),
+        (
+            "mounted-memoryclone-options-selected-older",
+            "Selected older message",
+            "2026-03-03T00:00:01.750Z",
+        ),
+        (
+            "mounted-memoryclone-options-selected",
+            "Selected newest message",
+            "2026-03-03T00:00:02.000Z",
+        ),
+        (
+            "mounted-memoryclone-options-outside-window",
+            "After context window",
+            "2026-03-03T00:00:03.500Z",
+        ),
+    ] {
+        seed_message(
+            &fx.pool,
+            id,
+            "mounted-memoryclone-options-source",
+            "local",
+            "user",
+            text,
+            created_at,
+        )
+        .await?;
+    }
+    seed_message(
+        &fx.pool,
+        "mounted-memoryclone-options-id-excluded",
+        "mounted-memoryclone-options-source",
+        "local",
+        "user",
+        "Newer message excluded by ID filter",
+        "2026-03-03T00:00:02.500Z",
+    )
+    .await?;
+
+    seed_message(
+        &fx.pool,
+        "mounted-memoryclone-options-other-resource",
+        "mounted-memoryclone-options-source",
+        "other-resource",
+        "user",
+        "Must not leak across resource scope",
+        "2026-03-03T00:00:02.750Z",
+    )
+    .await?;
+
+    let (status, cloned) = send(
+        &router,
+        Method::POST,
+        "/api/memory/threads/mounted-memoryclone-options-source/clone?agentId=code-agent",
+        Some(json!({
+            "newThreadId": "mounted-memoryclone-options-copy",
+            "options": {
+                "messageLimit": 1,
+                "messageFilter": {
+                    "messageIds": [
+                        "mounted-memoryclone-options-old",
+                        "mounted-memoryclone-options-selected-older",
+                        "mounted-memoryclone-options-selected",
+                        "mounted-memoryclone-options-other-resource",
+                        "mounted-memoryclone-options-outside-window"
+                    ],
+                    "startDate": "2026-03-03T00:00:01.500Z",
+                    "endDate": "2026-03-03T00:00:03.000Z"
+                }
+            }
+        })),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{cloned}");
+    assert_eq!(cloned["clonedMessages"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        cloned["clonedMessages"][0]["content"]["parts"][0]["text"],
+        "Selected newest message"
+    );
+    assert_eq!(cloned["clonedMessages"][0]["threadId"], "mounted-memoryclone-options-copy");
+    assert_eq!(cloned["clonedMessages"][0]["resourceId"], "local");
+
+    let (status, persisted) = send(
+        &router,
+        Method::GET,
+        "/api/memory/threads/mounted-memoryclone-options-copy/messages?resourceId=local",
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{persisted}");
+    assert_eq!(persisted["total"], 1);
+    assert!(persisted["messages"][0]["id"].as_str().is_some());
+    assert_ne!(
+        persisted["messages"][0]["id"],
+        "mounted-memoryclone-options-selected"
+    );
+    assert_eq!(
+        persisted["messages"][0]["content"]["parts"][0]["text"],
+        "Selected newest message"
+    );
+    let source_count = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM scarlett_messages WHERE thread_id = 'mounted-memoryclone-options-source' AND \"resourceId\" = 'local'",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(source_count, 5);
+    Ok(())
+}
+
+#[tokio::test]
+async fn mounted_memory_thread_clone_rejects_unknown_options_and_invalid_resource_id()
+-> TestResult {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    seed_thread(
+        &fx.pool,
+        "mounted-memoryclone-validation-source",
+        "local",
+        "Validation source",
+        json!({}),
+    )
+    .await?;
+
+    for (body, expected_issue) in [
+        (
+            json!({
+                "newThreadId": "mounted-memoryclone-invalid-option",
+                "options": {"unknownContextOption": true}
+            }),
+            json!({"field":"options.unknownContextOption","message":"Unrecognized key"}),
+        ),
+        (
+            json!({
+                "newThreadId": "mounted-memoryclone-invalid-top-level",
+                "unknownCloneOption": true
+            }),
+            json!({"field":"unknownCloneOption","message":"Unrecognized key"}),
+        ),
+        (
+            json!({
+                "newThreadId": "mounted-memoryclone-invalid-filter",
+                "options": {"messageFilter":{"unknownContextFilter": true}}
+            }),
+            json!({"field":"options.messageFilter.unknownContextFilter","message":"Unrecognized key"}),
+        ),
+        (
+            json!({
+                "newThreadId": "mounted-memoryclone-invalid-context-flag",
+                "options": {"contextWindowOnly": "yes"}
+            }),
+            json!({"field":"options.contextWindowOnly","message":"Expected a boolean"}),
+        ),
+        (
+            json!({
+                "newThreadId": "mounted-memoryclone-invalid-resource",
+                "resourceId": ["local"]
+            }),
+            json!({"field":"resourceId","message":"Expected a string"}),
+        ),
+    ] {
+        let (status, body) = send(
+            &router,
+            Method::POST,
+            "/api/memory/threads/mounted-memoryclone-validation-source/clone?agentId=code-agent",
+            Some(body),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], "Invalid request body");
+        assert_eq!(body["issues"].as_array().map(Vec::len), Some(1));
+        assert_eq!(body["issues"][0], expected_issue);
+    }
+
+    let clones = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM scarlett_threads WHERE id IN ('mounted-memoryclone-invalid-option', 'mounted-memoryclone-invalid-top-level', 'mounted-memoryclone-invalid-filter', 'mounted-memoryclone-invalid-context-flag', 'mounted-memoryclone-invalid-resource')",
+    )
+    .fetch_one(&fx.pool)
+    .await?;
+    assert_eq!(clones, 0);
     Ok(())
 }
 

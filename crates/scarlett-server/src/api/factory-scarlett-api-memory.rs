@@ -16,6 +16,8 @@ const SESSION_NOT_FOUND: &str = "Session not found";
 const THREAD_NOT_FOUND: &str = "Thread not found";
 #[path = "factory-memory-threads.rs"]
 mod mutations;
+#[path = "factory-memory-clone-om.rs"]
+mod clone_om;
 #[path = "factory-memory-observations.rs"]
 mod observations;
 #[path = "factory-memory-working.rs"]
@@ -362,11 +364,20 @@ async fn read_messages(
         Ok(number) => number,
         Err(message) => return invalid_pagination(query, headers, message),
     };
-    let field = value(query, "orderBy[field]").map_or("createdAt", |field| field);
+    let submitted_order = match value(query, "orderBy") {
+        Some(raw) => match serde_json::from_str::<serde_json::Map<String, Value>>(raw) {
+            Ok(order) if order.keys().all(|key| matches!(key.as_str(), "field" | "direction"))
+                && order.values().all(Value::is_string) => Some(order),
+            _ => return invalid_order_by(headers, "field"),
+        },
+        None => None,
+    };
+    let order_value = |key| submitted_order.as_ref().and_then(|order| order.get(key)).and_then(Value::as_str);
+    let field = value(query, "orderBy[field]").or_else(|| order_value("field")).unwrap_or("createdAt");
     if field != "createdAt" {
         return invalid_order_by(headers, "field");
     }
-    let order = match value(query, "orderBy[direction]").unwrap_or("ASC") {
+    let order = match value(query, "orderBy[direction]").or_else(|| order_value("direction")).unwrap_or("ASC") {
         "ASC" => Order::Asc,
         "DESC" => Order::Desc,
         _ => return invalid_order_by(headers, "direction"),
@@ -553,9 +564,15 @@ async fn handle_mutation(
             return update_working_memory(pool, thread_id, agent_id, query, &body, headers).await;
         }
         if let Some(thread_id) = suffix.strip_suffix("/clone") {
-            return clone_thread(pool, thread_id, &body, headers).await;
+            if let Some(response) = agent_gate(pool, agent_id, headers).await {
+                return response;
+            }
+            return clone_thread(pool, thread_id, value(query, "resourceId"), &body, headers).await;
         }
         if let Some(thread_id) = suffix.strip_suffix("/transfer") {
+            if let Some(response) = agent_gate(pool, agent_id, headers).await {
+                return response;
+            }
             return transfer_thread(pool, thread_id, &body, headers).await;
         }
         if *method == axum::http::Method::PATCH {
@@ -856,8 +873,9 @@ mod memory_content_tests {
             "role":"assistant",
             "content":raw
         });
-        let prepared = prepare_message(&message);
-        assert_eq!(prepared.as_ref().map(|message| message.content.as_ref()), Some(r#""{"format":2}""#));
+        let prepared = prepare_message(&message).expect("valid message");
+        let decoded: Value = serde_json::from_str(&prepared.content).expect("valid stored JSON");
+        assert_eq!(decoded, Value::String(raw.to_owned()));
     }
 
     #[test]
