@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
 use super::{ProjectReads, local_mutation_request, native_json};
+use super::factory_scarlett_api_stored_extra::normalize_date_time;
 #[path = "factory-scarlett-api-stored-resources-versions.rs"]
 mod version_routes;
 
@@ -138,11 +139,127 @@ fn invalid_status(status: Option<&str>, headers: &axum::http::HeaderMap) -> Opti
 }
 
 fn response_config(kind: Kind, value: &Value) -> Value {
+    let mut version = value.clone();
+    normalize_date_time(&mut version, "createdAt", "createdAtZ");
     super::factory_scarlett_api_stored_extra::response_version_fields(
-        value.clone(),
+        version,
         kind.fields(),
         Some("description"),
     )
+}
+
+fn valid_change_message(body: &Value) -> bool {
+    body.as_object().is_some_and(|object| {
+        object.keys().all(|key| key == "changeMessage")
+            && object
+                .get("changeMessage")
+                .is_none_or(|message| message.as_str().is_some_and(|message| message.chars().count() <= 500))
+    })
+}
+
+fn valid_config_body(kind: Kind, body: &Value, create: bool) -> bool {
+    let Some(object) = body.as_object() else {
+        return false;
+    };
+    let allowed = kind
+        .fields()
+        .iter()
+        .copied()
+        .chain(["authorId", "metadata"])
+        .chain(create.then_some("id"))
+        .collect::<Vec<_>>();
+    object.keys().all(|key| allowed.contains(&key.as_str()))
+        && (!matches!(kind, Kind::Prompt) || valid_prompt_fields(body))
+        && (!create
+            || kind
+                .required_config()
+                .iter()
+                .all(|field| body.get(*field).is_some_and(Value::is_string)))
+        && object.iter().all(|(field, value)| match field.as_str() {
+            "id" | "authorId" | "name" | "description" | "content" | "type" | "instructions" => value.is_string(),
+            "metadata" | "rules" | "requestContextSchema" | "scoreRange" | "presetConfig" | "defaultSampling" => value.is_object(),
+            "model" => value.is_object(),
+            _ => true,
+        })
+        && (!matches!(kind, Kind::Scorer) || valid_scorer_fields(body))
+}
+
+fn valid_prompt_fields(body: &Value) -> bool {
+    body.as_object().is_some_and(|object| {
+        object.iter().all(|(field, value)| match field.as_str() {
+            "rules" => value.as_object().is_some_and(|rules| {
+                rules.keys().all(|key| matches!(key.as_str(), "operator" | "conditions"))
+                    && rules.get("operator").is_some_and(valid_rule_operator)
+                    && rules.get("conditions").is_some_and(|conditions| {
+                        conditions.as_array().is_some_and(|conditions| {
+                            conditions
+                                .iter()
+                                .all(|condition| valid_rule_condition(condition, 0))
+                        })
+                    })
+            }),
+            "requestContextSchema" => value.is_object(),
+            _ => true,
+        })
+    })
+}
+
+fn valid_rule_operator(value: &Value) -> bool {
+    value.as_str().is_some_and(|operator| matches!(operator, "AND" | "OR"))
+}
+
+fn valid_rule_condition(value: &Value, depth: u8) -> bool {
+    let Some(condition) = value.as_object() else {
+        return false;
+    };
+    if condition.contains_key("field") {
+        return condition.keys().all(|key| matches!(key.as_str(), "field" | "operator" | "value"))
+            && condition.len() >= 2
+            && condition.get("field").is_some_and(Value::is_string)
+            && condition.get("operator").and_then(Value::as_str).is_some_and(|operator| {
+                matches!(operator, "equals" | "not_equals" | "contains" | "not_contains" | "greater_than" | "less_than" | "greater_than_or_equal" | "less_than_or_equal" | "in" | "not_in" | "exists" | "not_exists")
+            });
+    }
+    if depth >= 2
+        || condition.keys().any(|key| !matches!(key.as_str(), "operator" | "conditions"))
+        || !condition.get("operator").is_some_and(valid_rule_operator)
+    {
+        return false;
+    }
+    condition.get("conditions").is_some_and(|conditions| {
+        conditions.as_array().is_some_and(|conditions| {
+            conditions.iter().all(|condition| valid_rule_condition(condition, depth + 1))
+        })
+    })
+}
+
+fn valid_scorer_fields(body: &Value) -> bool {
+    let Some(object) = body.as_object() else {
+        return false;
+    };
+    object.iter().all(|(field, value)| match field.as_str() {
+        "type" => value.as_str().is_some_and(|value| matches!(
+            value,
+            "llm-judge" | "answer-relevancy" | "answer-similarity" | "bias"
+                | "context-precision" | "context-relevance" | "faithfulness"
+                | "hallucination" | "noise-sensitivity" | "prompt-alignment"
+                | "tool-call-accuracy" | "toxicity"
+        )),
+        "model" => value.is_null() || value.as_object().is_some_and(|model| {
+            model.get("provider").is_some_and(Value::is_string)
+                && model.get("name").is_some_and(Value::is_string)
+        }),
+        "scoreRange" => value.as_object().is_some_and(|range| {
+            range.keys().all(|key| matches!(key.as_str(), "min" | "max"))
+                && range.values().all(Value::is_number)
+        }),
+        "defaultSampling" => value.as_object().is_some_and(|sampling| match sampling.get("type").and_then(Value::as_str) {
+            Some("none") => sampling.len() == 1,
+            Some("ratio") => sampling.len() == 2 && sampling.get("rate").and_then(Value::as_f64).is_some_and(|rate| (0.0..=1.0).contains(&rate)),
+            _ => false,
+        }),
+        _ => true,
+    })
 }
 
 fn config_from_version(kind: Kind, version: &Value) -> Value {
@@ -177,14 +294,18 @@ fn merge_resolved(kind: Kind, parent: &mut Value, version: &Value, has_draft: bo
                 record.insert((*field).to_owned(), value.clone());
             }
         }
-        if let Some(version_id) = version.get("id") {
-            record.insert("resolvedVersionId".to_owned(), version_id.clone());
-        }
+
         if record.get("metadata").is_some_and(Value::is_null) {
             record.remove("metadata");
         }
         record.remove("createdAtZ");
         record.remove("updatedAtZ");
+        record.remove("requestContextSchema");
+        for field in ["authorId", "metadata", "description"] {
+            if record.get(field).is_some_and(Value::is_null) {
+                record.remove(field);
+            }
+        }
         if kind.with_has_draft() {
             record.insert("hasDraft".to_owned(), Value::Bool(has_draft));
         }
@@ -202,7 +323,7 @@ async fn latest_version(
     prompt_scope: Option<&str>,
 ) -> Result<Option<Value>, sqlx::Error> {
     let sql = format!(
-        "SELECT to_jsonb(v) AS version FROM {} v WHERE v.\"{}\"=$1 AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM {} p WHERE p.id=v.\"{}\" AND p.metadata -> $3::text = to_jsonb($2::text))) ORDER BY v.\"versionNumber\" DESC LIMIT 1",
+        "SELECT to_jsonb(v)||jsonb_build_object('createdAtZ',v.\"createdAtZ\") AS version FROM {} v WHERE v.\"{}\"=$1 AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM {} p WHERE p.id=v.\"{}\" AND p.metadata -> $3::text = to_jsonb($2::text))) ORDER BY v.\"versionNumber\" DESC LIMIT 1",
         kind.versions(),
         kind.parent_column(),
         kind.table(),
@@ -225,7 +346,7 @@ async fn get_version(
     prompt_scope: Option<&str>,
 ) -> Result<Option<Value>, sqlx::Error> {
     let sql = format!(
-        "SELECT to_jsonb(v) AS version FROM {} v WHERE v.id=$1 AND v.\"{}\"=$2 AND ($3::text IS NULL OR EXISTS (SELECT 1 FROM {} p WHERE p.id=v.\"{}\" AND p.metadata -> $4::text = to_jsonb($3::text)))",
+        "SELECT to_jsonb(v)||jsonb_build_object('createdAtZ',v.\"createdAtZ\") AS version FROM {} v WHERE v.id=$1 AND v.\"{}\"=$2 AND ($3::text IS NULL OR EXISTS (SELECT 1 FROM {} p WHERE p.id=v.\"{}\" AND p.metadata -> $4::text = to_jsonb($3::text)))",
         kind.versions(),
         kind.parent_column(),
         kind.table(),
@@ -246,17 +367,23 @@ fn resolved_select(kind: Kind, draft: bool) -> String {
     let parent = kind.parent_column();
     let table = kind.table();
     let (selection, active) = if draft {
-        ("to_jsonb(latest)", String::new())
+        ("CASE WHEN latest.id IS NULL THEN NULL ELSE to_jsonb(latest)||jsonb_build_object('createdAtZ',latest.\"createdAtZ\") END", String::new())
     } else {
         (
-            "COALESCE(to_jsonb(active),to_jsonb(latest))",
+            "CASE WHEN active.id IS NULL THEN to_jsonb(latest)||jsonb_build_object('createdAtZ',latest.\"createdAtZ\") ELSE to_jsonb(active)||jsonb_build_object('createdAtZ',active.\"createdAtZ\") END",
             format!(
                 r#"LEFT JOIN {versions} active ON active.id=p."activeVersionId" AND active."{parent}"=p.id"#
             ),
         )
     };
+    let parent_projection = if matches!(kind, Kind::Scorer) {
+        "to_jsonb(p) - 'organizationId' - 'projectId'"
+    } else {
+        "to_jsonb(p)"
+    };
     format!(
-        r#"SELECT to_jsonb(p) AS parent,{selection} AS version,latest.id AS latest_id
+        r#"SELECT {parent_projection}||jsonb_build_object('createdAtZ',p."createdAtZ",'updatedAtZ',p."updatedAtZ") AS parent,
+                  {selection} AS version,latest.id AS latest_id
            FROM {table} p {active}
            LEFT JOIN LATERAL (SELECT * FROM {versions} v WHERE v."{parent}"=p.id
                               ORDER BY v."versionNumber" DESC LIMIT 1) latest ON TRUE"#
@@ -267,15 +394,24 @@ fn resolved_row(kind: Kind, row: sqlx::postgres::PgRow) -> Result<Value, sqlx::E
     let mut parent: Value = row.try_get("parent")?;
     let version: Option<Value> = row.try_get("version")?;
     let latest_id: Option<&str> = row.try_get("latest_id")?;
+    normalize_date_time(&mut parent, "createdAt", "createdAtZ");
+    normalize_date_time(&mut parent, "updatedAt", "updatedAtZ");
     let active_id = parent.get("activeVersionId").and_then(Value::as_str);
     let has_draft = latest_id.is_some_and(|id| Some(id) != active_id);
     if let Some(version) = version {
+        let mut version = version;
+        normalize_date_time(&mut version, "createdAt", "createdAtZ");
         merge_resolved(kind, &mut parent, &version, has_draft);
+        if let (Some(record), Some(version_id)) = (parent.as_object_mut(), version.get("id")) {
+            record.insert("resolvedVersionId".to_owned(), version_id.clone());
+        }
     } else if let Some(record) = parent.as_object_mut() {
         record.remove("createdAtZ");
         record.remove("updatedAtZ");
-        if record.get("metadata").is_some_and(Value::is_null) {
-            record.remove("metadata");
+        for field in ["activeVersionId", "authorId", "metadata"] {
+            if record.get(field).is_some_and(Value::is_null) {
+                record.remove(field);
+            }
         }
         if kind.with_has_draft() {
             record.insert("hasDraft".to_owned(), Value::Bool(has_draft));
@@ -303,48 +439,6 @@ async fn get_resolved(
         .await?
         .map(|row| resolved_row(kind, row))
         .transpose()
-}
-
-async fn create_version(
-    pool: &PgPool,
-    kind: Kind,
-    id: &str,
-    config: &Value,
-    message: Option<&str>,
-    changed: Value,
-    prompt_scope: Option<&str>,
-    scorer_org: Option<&str>,
-) -> Result<Value, sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    let parent_sql = match kind {
-        Kind::Prompt => format!(
-            "SELECT id FROM {} WHERE id=$1 AND ($2::text IS NULL OR metadata -> $3::text = to_jsonb($2::text)) FOR UPDATE",
-            kind.table()
-        ),
-        Kind::Scorer => format!(
-            "SELECT id FROM {} WHERE id=$1 AND \"organizationId\"=$2 FOR UPDATE",
-            kind.table()
-        ),
-    };
-    let parent = match kind {
-        Kind::Prompt => sqlx::query(&parent_sql)
-            .bind(id)
-            .bind(prompt_scope)
-            .bind(SCOPE_KEY)
-            .fetch_optional(&mut *tx)
-            .await?,
-        Kind::Scorer => sqlx::query(&parent_sql)
-            .bind(id)
-            .bind(scorer_org.ok_or(sqlx::Error::RowNotFound)?)
-            .fetch_optional(&mut *tx)
-            .await?,
-    };
-    if parent.is_none() {
-        return Err(sqlx::Error::RowNotFound);
-    }
-    let version = create_version_in(&mut tx, kind, id, config, message, changed).await?;
-    tx.commit().await?;
-    Ok(version)
 }
 
 async fn create_version_in(
@@ -379,6 +473,7 @@ async fn create_version_in(
         "\"changedFields\"".to_owned(),
         "\"changeMessage\"".to_owned(),
         "\"createdAt\"".to_owned(),
+        "\"createdAtZ\"".to_owned(),
     ]);
     let mut values = vec![
         "gen_random_uuid()::text".to_owned(),
@@ -390,9 +485,9 @@ async fn create_version_in(
         ),
     ];
     values.extend(config_exprs);
-    values.extend(["$3::jsonb".to_owned(), "$4".to_owned(), "now()".to_owned()]);
+    values.extend(["$3::jsonb".to_owned(), "$4".to_owned(), "now()".to_owned(), "now()".to_owned()]);
     let sql = format!(
-        "INSERT INTO {} ({}) SELECT {} RETURNING to_jsonb({}.*)",
+        "INSERT INTO {} ({}) SELECT {} RETURNING to_jsonb({}.*)||jsonb_build_object('createdAtZ',\"createdAtZ\")",
         kind.versions(),
         columns.join(","),
         values.join(","),
@@ -413,18 +508,31 @@ async fn list_versions(
     kind: Kind,
     id: &str,
     prompt_scope: Option<&str>,
+    per_page: i64,
+    offset: i64,
+    order_by: &str,
+    direction: &str,
 ) -> Result<Vec<Value>, sqlx::Error> {
+    let order_column = match order_by {
+        "versionNumber" => "versionNumber",
+        "createdAt" => "createdAtZ",
+        _ => "versionNumber",
+    };
     let sql = format!(
-        "SELECT to_jsonb(v) AS version FROM {} v WHERE v.\"{}\"=$1 AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM {} p WHERE p.id=v.\"{}\" AND p.metadata -> $3::text = to_jsonb($2::text))) ORDER BY v.\"versionNumber\" DESC",
+        "SELECT to_jsonb(v)||jsonb_build_object('createdAtZ',v.\"createdAtZ\") AS version FROM {} v WHERE v.\"{}\"=$1 AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM {} p WHERE p.id=v.\"{}\" AND p.metadata -> $3::text = to_jsonb($2::text))) ORDER BY v.\"{}\" {},v.id ASC LIMIT $4 OFFSET $5",
         kind.versions(),
         kind.parent_column(),
         kind.table(),
-        kind.parent_column()
+        kind.parent_column(),
+        order_column,
+        direction
     );
     sqlx::query(&sql)
         .bind(id)
         .bind(prompt_scope)
         .bind(SCOPE_KEY)
+        .bind(per_page)
+        .bind(offset)
         .fetch_all(pool)
         .await
         .map(|rows| {
@@ -434,26 +542,131 @@ async fn list_versions(
         })
 }
 
-fn query_param<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
-    let prefix = format!("{name}=");
-    query?
-        .split('&')
-        .find_map(|pair| pair.strip_prefix(prefix.as_str()))
+async fn count_versions(
+    pool: &PgPool,
+    kind: Kind,
+    id: &str,
+    prompt_scope: Option<&str>,
+) -> Result<i64, sqlx::Error> {
+    let sql = format!(
+        "SELECT COUNT(*) FROM {} v WHERE v.\"{}\"=$1 AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM {} p WHERE p.id=v.\"{}\" AND p.metadata -> $3::text = to_jsonb($2::text)))",
+        kind.versions(),
+        kind.parent_column(),
+        kind.table(),
+        kind.parent_column()
+    );
+    sqlx::query_scalar(&sql)
+        .bind(id)
+        .bind(prompt_scope)
+        .bind(SCOPE_KEY)
+        .fetch_one(pool)
+        .await
 }
 
-fn page_params(query: Option<&str>, default_per_page: usize) -> (usize, usize) {
-    let page = query_param(query, "page")
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(0);
-    let per_page = query_param(query, "perPage")
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(default_per_page)
-        .clamp(1, 1000);
-    (page, per_page)
+fn query_param(query: Option<&str>, name: &str) -> Option<String> {
+    url::form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .find_map(|(key, value)| (key == name).then(|| value.into_owned()))
+}
+
+fn query_json(query: Option<&str>, name: &str) -> Result<Option<Value>, ()> {
+    let mut result = None;
+    for (key, value) in url::form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        if key == name {
+            if result.is_some() {
+                return Err(());
+            }
+            let parsed: Value = serde_json::from_str(&value).map_err(|_| ())?;
+            if !parsed.is_object() {
+                return Err(());
+            }
+            result = Some(parsed);
+        }
+    }
+    Ok(result)
+}
+
+fn version_order(query: Option<&str>) -> Result<(&'static str, &'static str), ()> {
+    parse_order(query, &["versionNumber", "createdAt"], ("versionNumber", "DESC"))
+}
+
+fn resource_order(query: Option<&str>) -> Result<(&'static str, &'static str), ()> {
+    parse_order(query, &["createdAt", "updatedAt"], ("createdAt", "DESC"))
+}
+
+fn parse_order(
+    query: Option<&str>,
+    fields: &[&'static str],
+    default: (&'static str, &'static str),
+) -> Result<(&'static str, &'static str), ()> {
+    let mut json_value = None;
+    let mut bracket_field = None;
+    let mut bracket_direction = None;
+    for (key, value) in url::form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        match key.as_ref() {
+            "orderBy" => {
+                if json_value.is_some() {
+                    return Err(());
+                }
+                let parsed: Value = serde_json::from_str(&value).map_err(|_| ())?;
+                if !parsed.is_object() {
+                    return Err(());
+                }
+                json_value = Some(parsed);
+            }
+            "orderBy[field]" => {
+                if bracket_field.replace(value.into_owned()).is_some() {
+                    return Err(());
+                }
+            }
+            "orderBy[direction]" => {
+                if bracket_direction.replace(value.into_owned()).is_some() {
+                    return Err(());
+                }
+            }
+            _ if key.starts_with("orderBy[") => return Err(()),
+            _ => (),
+        }
+    }
+    if json_value.is_some() && (bracket_field.is_some() || bracket_direction.is_some()) {
+        return Err(());
+    }
+    let value = json_value;
+    let object = value.as_ref().and_then(Value::as_object);
+    if object.is_some_and(|object| object.keys().any(|key| !matches!(key.as_str(), "field" | "direction"))) {
+        return Err(());
+    }
+    let field_value = bracket_field.as_deref().or_else(|| object.and_then(|object| object.get("field")).and_then(Value::as_str));
+    let direction_value = bracket_direction.as_deref().or_else(|| object.and_then(|object| object.get("direction")).and_then(Value::as_str));
+    if object.is_some_and(|object| {
+        object.get("field").is_some_and(|value| !value.is_string())
+            || object.get("direction").is_some_and(|value| !value.is_string())
+    }) {
+        return Err(());
+    }
+    let field = field_value.unwrap_or(default.0);
+    let direction = direction_value.unwrap_or(default.1);
+    if !fields.contains(&field) {
+        return Err(());
+    }
+    let field = fields.iter().copied().find(|valid| *valid == field).ok_or(())?;
+    let direction = match direction {
+        "ASC" => "ASC",
+        "DESC" => "DESC",
+        _ => return Err(()),
+    };
+    Ok((field, direction))
 }
 
 fn page_metadata(total: usize, page: usize, per_page: usize, has_more: bool) -> Value {
     json!({"total":total,"page":page,"perPage":per_page,"hasMore":has_more})
+}
+
+fn invalid_page_params(headers: &axum::http::HeaderMap) -> Response {
+    native_json(
+        StatusCode::BAD_REQUEST,
+        json!({"error":"Invalid query parameters","issues":[{"field":"page","message":"Invalid numeric pagination parameters"}]}),
+        headers,
+    )
 }
 
 async fn collection(
@@ -463,18 +676,44 @@ async fn collection(
     prompt_scope: Option<&str>,
     headers: &axum::http::HeaderMap,
 ) -> Response {
-    let status = query_param(query.as_deref(), "status").or_else(|| kind.list_default_status());
-    if let Some(response) = invalid_status(status, headers) {
+    let status_values = url::form_urlencoded::parse(query.as_deref().unwrap_or_default().as_bytes())
+        .filter_map(|(key, value)| (key == "status").then(|| value.into_owned()))
+        .collect::<Vec<_>>();
+    if status_values.len() > 1 {
+        return invalid_page_params(headers);
+    }
+    let status = status_values.into_iter().next().or_else(|| kind.list_default_status().map(str::to_owned));
+    if let Some(response) = invalid_status(status.as_deref(), headers) {
         return response;
     }
+    let (page, per_page) = match super::factory_scarlett_api_stored_extra::parse_page_params(query.as_deref(), 100) {
+        Ok((page, per_page)) if per_page <= 1000 => (page, per_page),
+        _ => return invalid_page_params(headers),
+    };
+    let author_id = query_param(query.as_deref(), "authorId");
+    let metadata = match query_json(query.as_deref(), "metadata") {
+        Ok(metadata) => metadata,
+        Err(()) => return invalid_page_params(headers),
+    };
+    if query_param(query.as_deref(), "orderBy[field]").is_some()
+        || query_param(query.as_deref(), "orderBy[direction]").is_some()
+    {
+        return invalid_page_params(headers);
+    }
+    let (order, direction) = match resource_order(query.as_deref()) {
+        Ok(order) => order,
+        Err(()) => return invalid_page_params(headers),
+    };
     let count_sql = format!(
-        "SELECT COUNT(*) FROM {} p WHERE ($1::text IS NULL OR p.status=$1) AND ($2::text IS NULL OR p.metadata -> $3::text = to_jsonb($2::text))",
+        "SELECT COUNT(*) FROM {} p WHERE ($1::text IS NULL OR p.status=$1) AND ($2::text IS NULL OR p.metadata -> $3::text = to_jsonb($2::text)) AND ($4::text IS NULL OR p.\"authorId\"=$4) AND ($5::jsonb IS NULL OR p.metadata @> $5)",
         kind.table()
     );
     let count = sqlx::query_scalar::<_, i64>(&count_sql)
-        .bind(status)
+        .bind(status.as_deref())
         .bind(prompt_scope)
         .bind(SCOPE_KEY)
+        .bind(author_id.as_deref())
+        .bind(metadata.as_ref())
         .fetch_one(pool)
         .await;
     let total = match count {
@@ -488,33 +727,23 @@ async fn collection(
             );
         }
     };
-    let (page, per_page) = page_params(query.as_deref(), 100);
-    let offset = page.saturating_mul(per_page);
-    let order = if query_param(query.as_deref(), "orderBy")
-        .is_some_and(|value| value.contains("updatedAt"))
-    {
-        "updatedAt"
-    } else {
-        "createdAt"
+    let Some(offset) = page.checked_mul(per_page) else {
+        return invalid_page_params(headers);
     };
-    let direction =
-        if query_param(query.as_deref(), "orderBy").is_some_and(|value| value.contains("ASC")) {
-            "ASC"
-        } else {
-            "DESC"
-        };
     let sql = format!(
-        "{} WHERE ($1::text IS NULL OR p.status=$1) AND ($2::text IS NULL OR p.metadata -> $3::text = to_jsonb($2::text)) ORDER BY p.\"{}\" {} LIMIT {} OFFSET {}",
-        resolved_select(kind, status == Some("draft")),
+        "{} WHERE ($1::text IS NULL OR p.status=$1) AND ($2::text IS NULL OR p.metadata -> $3::text = to_jsonb($2::text)) AND ($4::text IS NULL OR p.\"authorId\"=$4) AND ($5::jsonb IS NULL OR p.metadata @> $5) ORDER BY p.\"{}\" {},p.id ASC LIMIT {} OFFSET {}",
+        resolved_select(kind, status.as_deref() == Some("draft")),
         order,
         direction,
         per_page,
         offset
     );
     let rows = sqlx::query(&sql)
-        .bind(status)
+        .bind(status.as_deref())
         .bind(prompt_scope)
         .bind(SCOPE_KEY)
+        .bind(author_id.as_deref())
+        .bind(metadata.as_ref())
         .fetch_all(pool)
         .await;
     let rows = match rows {
@@ -567,11 +796,7 @@ async fn create(
         Ok(body) => body,
         Err(response) => return response,
     };
-    if kind
-        .required_config()
-        .iter()
-        .any(|field| body.get(*field).and_then(Value::as_str).is_none())
-    {
+    if !valid_config_body(kind, &body, true) {
         return invalid_body(headers);
     }
     let name = body.get("name").and_then(Value::as_str).unwrap_or_default();
@@ -600,17 +825,21 @@ async fn create(
     }
     let (sql, org) = match &scorer_auth {
         Some(auth) => (
-            r#"INSERT INTO scarlett_scorer_definitions (id,status,"authorId",metadata,"organizationId","createdAt","updatedAt") VALUES ($1,'draft',$2,$3,$4,now(),now()) ON CONFLICT (id) DO NOTHING"#,
+            r#"INSERT INTO scarlett_scorer_definitions (id,status,"authorId",metadata,"organizationId","createdAt","updatedAt","createdAtZ","updatedAtZ") VALUES ($1,'draft',$2,$3,$4,now(),now(),now(),now()) ON CONFLICT (id) DO NOTHING"#,
             Some(auth.org_id.as_str()),
         ),
         None => (
-            r#"INSERT INTO scarlett_prompt_blocks (id,status,"authorId",metadata,"createdAt","updatedAt") VALUES ($1,'draft',$2,$3,now(),now()) ON CONFLICT (id) DO NOTHING"#,
+            r#"INSERT INTO scarlett_prompt_blocks (id,status,"authorId",metadata,"createdAt","updatedAt","createdAtZ","updatedAtZ") VALUES ($1,'draft',$2,$3,now(),now(),now(),now()) ON CONFLICT (id) DO NOTHING"#,
             None,
         ),
     };
     let scoped = prompt_scope
         .as_deref()
         .map(|scope| scoped_metadata(body.get("metadata"), scope));
+    let mut tx = match pool.begin().await {
+        Ok(tx) => tx,
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers),
+    };
     let insert = sqlx::query(sql)
         .bind(&id)
         .bind(body.get("authorId").and_then(Value::as_str))
@@ -619,7 +848,7 @@ async fn create(
         Some(org) => insert.bind(org),
         None => insert,
     };
-    match insert.execute(pool).await {
+    match insert.execute(&mut *tx).await {
         Ok(result) if result.rows_affected() == 1 => (),
         Ok(_) => {
             return error(
@@ -637,24 +866,18 @@ async fn create(
         }
     }
     let changed = Value::Array(kind.fields().iter().map(|field| json!(field)).collect());
-    if create_version(
-        pool,
-        kind,
-        &id,
-        &body,
-        Some("Initial version"),
-        changed,
-        prompt_scope.as_deref(),
-        scorer_auth.as_ref().map(|auth| auth.org_id.as_str()),
-    )
-    .await
-    .is_err()
+    if create_version_in(&mut tx, kind, &id, &body, Some("Initial version"), changed)
+        .await
+        .is_err()
     {
         return error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Internal Server Error",
             headers,
         );
+    }
+    if tx.commit().await.is_err() {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error", headers);
     }
     match get_resolved(pool, kind, &id, "draft", prompt_scope.as_deref()).await {
         Ok(Some(value)) => native_json(StatusCode::OK, value, headers),
@@ -691,7 +914,8 @@ async fn update(
     let prompt_scope = prompt_scope.map(str::to_owned);
     let scorer_org = scorer_org.map(str::to_owned);
     let body = match read_body(request, headers).await {
-        Ok(body) => body,
+        Ok(body) if valid_config_body(kind, &body, false) => body,
+        Ok(_) => return invalid_body(headers),
         Err(response) => return response,
     };
     let mut tx = match pool.begin().await {
@@ -790,7 +1014,7 @@ async fn update(
         return prompt_not_found(headers);
     }
     let latest_sql = format!(
-        "SELECT to_jsonb(v) AS version FROM {} v WHERE v.\"{}\"=$1 AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM {} p WHERE p.id=v.\"{}\" AND p.metadata -> $3::text = to_jsonb($2::text))) ORDER BY v.\"versionNumber\" DESC LIMIT 1",
+        "SELECT to_jsonb(v)||jsonb_build_object('createdAtZ',v.\"createdAtZ\") AS version FROM {} v WHERE v.\"{}\"=$1 AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM {} p WHERE p.id=v.\"{}\" AND p.metadata -> $3::text = to_jsonb($2::text))) ORDER BY v.\"versionNumber\" DESC LIMIT 1",
         kind.versions(),
         kind.parent_column(),
         kind.table(),
@@ -816,10 +1040,10 @@ async fn update(
         .as_ref()
         .map(|value| config_from_version(kind, value))
         .unwrap_or_else(|| json!({}));
-    let patch = body.as_object();
-    if patch.is_none() && matches!(kind, Kind::Scorer) {
+    if !valid_config_body(kind, &body, false) {
         return invalid_body(headers);
     }
+    let patch = body.as_object();
     let mut config = previous.as_object().cloned().unwrap_or_default();
     if let Some(patch) = patch {
         for field in kind.fields() {
@@ -844,7 +1068,7 @@ async fn update(
         Value::Object(merged)
     });
     let sql = format!(
-        "UPDATE {} SET \"updatedAt\"=now(),\"authorId\"=COALESCE($2,\"authorId\"),metadata=COALESCE($3,metadata) WHERE id=$1 AND ($4::text IS NULL OR metadata -> $5::text = to_jsonb($4::text)) AND ($6::boolean OR ($2::text IS NOT NULL AND \"authorId\" IS DISTINCT FROM $2) OR ($3::jsonb IS NOT NULL AND metadata IS DISTINCT FROM $3))",
+        "UPDATE {} SET \"updatedAt\"=now(),\"updatedAtZ\"=now(),\"authorId\"=COALESCE($2,\"authorId\"),metadata=COALESCE($3,metadata) WHERE id=$1 AND ($4::text IS NULL OR metadata -> $5::text = to_jsonb($4::text)) AND ($6::boolean OR ($2::text IS NOT NULL AND \"authorId\" IS DISTINCT FROM $2) OR ($3::jsonb IS NOT NULL AND metadata IS DISTINCT FROM $3))",
         kind.table()
     );
     match sqlx::query(&sql)
@@ -1046,11 +1270,11 @@ pub(super) async fn handle(
     if segments.len() == 1 {
         return match method {
             Method::GET => {
-                let status = query_param(query.as_deref(), "status").unwrap_or("published");
-                if let Some(response) = invalid_status(Some(status), &headers) {
+                let status = query_param(query.as_deref(), "status").unwrap_or_else(|| "published".to_owned());
+                if let Some(response) = invalid_status(Some(&status), &headers) {
                     return response;
                 }
-                match get_resolved(&storage.pool, kind, id, status, prompt_scope.as_deref()).await {
+                match get_resolved(&storage.pool, kind, id, &status, prompt_scope.as_deref()).await {
                     Ok(Some(value)) => native_json(StatusCode::OK, value, &headers),
                     Ok(None) => error(
                         StatusCode::NOT_FOUND,
@@ -1227,6 +1451,29 @@ pub(super) fn compare_query_validation(query: Option<&str>) -> Option<Value> {
 #[cfg(test)]
 #[path = "factory-scarlett-api-stored-resources-tests.rs"]
 mod stored_resource_tests;
+
+#[cfg(test)]
+mod order_query_tests {
+    use super::{parse_order, resource_order, version_order};
+
+    #[test]
+    fn accepts_bracketed_order_and_preserves_json_order() {
+        assert_eq!(resource_order(Some("orderBy%5Bfield%5D=updatedAt&orderBy%5Bdirection%5D=ASC")), Ok(("updatedAt", "ASC")));
+        assert_eq!(resource_order(Some("orderBy%5Bdirection%5D=ASC")), Ok(("createdAt", "ASC")));
+        assert_eq!(version_order(Some("orderBy=%7B%22field%22%3A%22createdAt%22%2C%22direction%22%3A%22ASC%22%7D")), Ok(("createdAt", "ASC")));
+        assert_eq!(resource_order(None), Ok(("createdAt", "DESC")));
+    }
+
+    #[test]
+    fn rejects_duplicate_malformed_and_conflicting_order_fields() {
+        assert!(resource_order(Some("orderBy%5Bfield%5D=createdAt&orderBy%5Bfield%5D=updatedAt")).is_err());
+        assert!(resource_order(Some("orderBy%5Bdirection%5D=ASC&orderBy%5Bdirection%5D=DESC")).is_err());
+        assert!(resource_order(Some("orderBy%5Bfield%5D=createdAt&orderBy%5Bdirection%5D=sideways")).is_err());
+        assert!(resource_order(Some("orderBy%5Bfield%5D=createdAt&orderBy=%7B%22field%22%3A%22updatedAt%22%7D")).is_err());
+        assert!(parse_order(Some("orderBy=%7B%22field%22%3A1%7D"), &["createdAt", "updatedAt"], ("createdAt", "DESC")).is_err());
+        assert!(resource_order(Some("orderBy%5Bunknown%5D=x")).is_err());
+    }
+}
 
 #[cfg(test)]
 mod compare_query_tests {
