@@ -322,7 +322,7 @@ CREATE TABLE IF NOT EXISTS "scarlett_workspace_versions" (
     "skills" JSONB,
     "tools" JSONB,
     "autoSync" BOOLEAN,
-    "operationTimeout" INTEGER,
+    "operationTimeout" NUMERIC,
     "changedFields" JSONB,
     "changeMessage" TEXT,
     "createdAt" TIMESTAMP WITHOUT TIME ZONE NOT NULL,
