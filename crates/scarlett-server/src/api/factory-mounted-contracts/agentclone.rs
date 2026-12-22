@@ -15,8 +15,8 @@ async fn create_source(router: &Router) -> TestResult<Value> {
             "instructions":"Keep the original instructions.",
             "model":{"provider":"openai","name":"gpt-4o-mini","temperature":0.4},
             "modelList":[
-                {"id":"primary","model":{"provider":"openai","modelId":"gpt-4o-mini","modelVersion":"v3"},"enabled":true,"maxRetries":0},
-                {"id":"backup","model":{"provider":"anthropic","modelId":"claude-3-5-haiku"},"enabled":true,"maxRetries":2}
+                {"id":"primary","provider":"openai","modelId":"gpt-4o-mini","modelVersion":"v3","enabled":true,"maxRetries":0},
+                {"id":"backup","provider":"anthropic","modelId":"claude-3-5-haiku","enabled":true,"maxRetries":2}
             ],
             "inputProcessors":{"steps":[{"type":"step","step":{"id":"input-step","providerId":"processor-provider","config":{"mode":"strict"},"enabledPhases":["processInput"]}}]},
             "outputProcessors":{"steps":[{"type":"step","step":{"id":"output-step","providerId":"processor-provider","config":{"format":"compact"},"enabledPhases":["processOutputResult"]}}]},

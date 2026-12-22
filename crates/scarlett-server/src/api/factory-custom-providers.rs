@@ -123,6 +123,38 @@ impl scarlett_runtime::providers::StreamingTextRedactor for diagnostics::Streami
     }
 }
 
+pub(super) async fn preference_model_allowed(
+    storage: &ProjectReads,
+    provider_id: &str,
+    model: &str,
+    owner: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    let models: Option<Value> = if let Some(owner) = owner {
+        sqlx::query_scalar(
+            "SELECT models FROM user_custom_providers \
+             WHERE org_id = 'local' AND user_id = $1 AND provider_id = $2",
+        )
+        .bind(owner)
+        .bind(provider_id)
+        .fetch_optional(&storage.pool)
+        .await?
+    } else {
+        sqlx::query_scalar(
+            "SELECT models FROM custom_providers \
+             WHERE org_id = 'local' AND provider_id = $1",
+        )
+        .bind(provider_id)
+        .fetch_optional(&storage.pool)
+        .await?
+    };
+    // Preferences can precede provider installation or model discovery.
+    Ok(models.is_none_or(|value| {
+        value.as_array().is_some_and(|models| {
+            models.is_empty() || models.iter().any(|entry| entry.as_str() == Some(model))
+        })
+    }))
+}
+
 pub(super) async fn turn_provider(
     storage: &ProjectReads,
     provider_id: &str,

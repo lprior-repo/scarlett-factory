@@ -386,6 +386,16 @@ async fn mounted_session_model_selection_rejects_unsupported_chat_route_without_
     .await?;
     assert_eq!(status, StatusCode::OK, "{started}");
 
+    let (status, configured) = send(
+        &router,
+        Method::PUT,
+        "/web/config/session-model",
+        Some(json!({"resourceId":PROJECT,"sessionId":PROJECT,"threadId":THREAD,"selection":{"kind":"model","modelId":"offline-fixture/synthetic-model"}})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{configured}");
+    assert_eq!(configured["modelSelection"], json!({"kind":"model"}));
+
     let initial: Value = sqlx::query_scalar(
         "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2",
     )
@@ -393,6 +403,7 @@ async fn mounted_session_model_selection_rejects_unsupported_chat_route_without_
     .bind(PROJECT)
     .fetch_one(&fx.pool)
     .await?;
+    assert_eq!(initial["currentModelId"], "offline-fixture/synthetic-model");
     let (status, rejected) = send(
         &router,
         Method::PUT,
