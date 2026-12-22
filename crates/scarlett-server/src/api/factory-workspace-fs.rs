@@ -1,9 +1,10 @@
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 use std::sync::LazyLock;
-use std::time::UNIX_EPOCH;
+use std::sync::mpsc;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
@@ -295,16 +296,92 @@ fn read_workspace_file(
     }
 }
 
+const GIT_TIMEOUT: Duration = Duration::from_secs(10);
+
 fn git(cwd: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(cwd)
-        .output()
-        .ok()?;
+    let mut command = Command::new("git");
+    command.args(args).current_dir(cwd);
+    let output = bounded_output(command, GIT_TIMEOUT)?;
     output
         .status
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// Runs `command` to completion. When it outlives `timeout` the child is
+/// killed and reaped and `None` is returned, like any other failed run.
+fn bounded_output(mut command: Command, timeout: Duration) -> Option<Output> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().ok()?;
+    let deadline = Instant::now() + timeout;
+    let stdout = child.stdout.take().map(drain_pipe);
+    let stderr = child.stderr.take().map(drain_pipe);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            Ok(None) | Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    Some(Output {
+        status,
+        stdout: collect_pipe(stdout, deadline)?,
+        stderr: collect_pipe(stderr, deadline)?,
+    })
+}
+
+fn drain_pipe(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if pipe.read_to_end(&mut bytes).is_ok() {
+            let _ = sender.send(bytes);
+        }
+    });
+    receiver
+}
+
+/// A pipe still open after the deadline belongs to a process that outlived
+/// the command, so the run fails instead of waiting for it.
+fn collect_pipe(receiver: Option<mpsc::Receiver<Vec<u8>>>, deadline: Instant) -> Option<Vec<u8>> {
+    let Some(receiver) = receiver else {
+        return Some(Vec::new());
+    };
+    let remaining = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(100));
+    receiver.recv_timeout(remaining).ok()
+}
+
+#[cfg(test)]
+mod git_timeout_tests {
+    use super::bounded_output;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn command_that_never_finishes_is_abandoned_at_the_deadline() {
+        let mut command = Command::new("sleep");
+        command.arg("60");
+        let started = Instant::now();
+        assert!(bounded_output(command, Duration::from_millis(200)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn command_within_the_deadline_returns_its_output() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "printf ok"]);
+        let output = bounded_output(command, Duration::from_secs(10));
+        assert_eq!(output.map(|output| output.stdout), Some(b"ok".to_vec()));
+    }
 }
 
 fn slug(value: &str) -> String {
