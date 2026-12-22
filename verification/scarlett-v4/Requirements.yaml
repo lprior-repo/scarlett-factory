@@ -1,0 +1,797 @@
+format_version: '4.0'
+product: Scarlett Factory
+baseline: 42db5275b5b7662dad856f82d5b56b9e70ce7832
+scope: Proposed contracts at implementation baseline 42db5275. Stage and dependency assignments are planning decisions. Model
+  properties cover abstractions only. Acceptance case links identify relevant trials, not passing tests.
+requirements:
+  LLM-001:
+    stage: M0
+    rule: Require a live model response and matching provider identity for a live result.
+    depends_on: []
+    acceptance:
+    - A02
+    model_properties:
+    - ELiveWitnessComplete
+    - EHybridIsExplicit
+    section: inference
+  SCH-001:
+    stage: M5
+    rule: Fence a grant by work ID, generation and pinned parent. Bound active slots.
+    depends_on: []
+    acceptance:
+    - A01
+    - A06
+    - A11
+    - A13
+    - A14
+    model_properties:
+    - Progress
+    - GDependencies
+    - GCapacity
+    - GFenced
+    section: scheduler
+  CAS-001:
+    stage: M5
+    rule: Authorize each read and pin immutable BLAKE3 objects for the reader lifetime.
+    depends_on: []
+    acceptance:
+    - A12
+    - A18
+    model_properties:
+    - GAuthorized
+    - GImmutable
+    section: transport
+  VER-001:
+    stage: M4
+    rule: Require the exact candidate, current policy, passing protected tests and independent authority.
+    depends_on:
+    - LLM-001
+    acceptance:
+    - A07
+    - A08
+    - A09
+    - A10
+    model_properties:
+    - ReleaseSafe
+    - Outcome
+    section: verification
+  PUB-001:
+    stage: M4
+    rule: Update by expected parent, reconcile uncertain outcomes and suppress duplicate effects.
+    depends_on:
+    - VER-001
+    acceptance:
+    - A15
+    - A16
+    - A17
+    model_properties:
+    - ReleaseSafe
+    - Recovered
+    section: execution
+  BUD-001:
+    stage: M4
+    rule: Reserve once per call. Hold unknown charges until reconciled and settle once.
+    depends_on: []
+    acceptance:
+    - A03
+    model_properties:
+    - BudgetSafe
+    section: inference
+  CACHE-001:
+    stage: M5
+    rule: Allow one current producer per equivalent authorized action. Discard late output and settle its cost.
+    depends_on:
+    - BUD-001
+    - CAS-001
+    acceptance:
+    - A11
+    - A18
+    model_properties:
+    - GFenced
+    - GJoinExactlyOnce
+    section: fleet
+  TURN-001:
+    stage: M3
+    rule: Preserve tool approvals, resume state and bounded complete exchanges.
+    depends_on:
+    - LLM-001
+    acceptance:
+    - A03
+    - A04
+    - A05
+    model_properties:
+    - ToolSafety
+    - ERestartReplayStable
+    section: inference
+  FORM-001:
+    stage: M4
+    rule: Check publication invariants and compare traces with real adapters.
+    depends_on:
+    - PUB-001
+    acceptance:
+    - A09
+    - A15
+    model_properties:
+    - Outcome
+    - CatalogOK
+    section: formal
+  SELF-001:
+    stage: M8
+    rule: Keep the evaluator outside candidate control and roll back on regressions.
+    depends_on:
+    - FORM-001
+    - SCH-001
+    - CACHE-001
+    acceptance:
+    - A19
+    - A20
+    model_properties:
+    - LunaPromotionGate
+    - LunaRollbackSafe
+    section: self_review
+  API-001:
+    stage: M4
+    rule: Every HTTP operation meets the contract for its kind. Reads change nothing. Refused or unavailable calls change
+      nothing. A mutating call passes the local-caller gate unless it is auth bootstrap. A request ID takes effect once. A
+      natural key stays unique. A delete removes every descendant. An external effect is recorded before it is sent and reconciled
+      before any resend. Streams stay bounded.
+    depends_on:
+    - SCH-001
+    - PUB-001
+    acceptance:
+    - A01
+    - A16
+    - A17
+    - A18
+    model_properties:
+    - HReadsPure
+    - HRefusalHasNoEffect
+    - HUnavailableHasNoEffect
+    - HRequestIdOnce
+    - HNaturalKeyUnique
+    - HNoOrphans
+    - HExternalAtMostOnce
+    - HExternalResolves
+    - HStreamsBounded
+    - HEveryOperationServes
+    section: endpoints
+targets:
+- id: PERF-001
+  metric: kernel_64_p99
+  operator: lt
+  value: 100
+  unit: us
+  conditions: 64-command batch on one named core. Zero steady-state heap allocations for common transitions.
+  status: proposed
+- id: PERF-002
+  metric: warm_dispatch_p99
+  operator: lt
+  value: 10
+  unit: ms
+  conditions: Warm one-region p99 with free credits. Include durable commit and delivery.
+  status: proposed
+- id: TOK-001
+  metric: uncached_input_reduction_per_accepted_change
+  operator: gte
+  value: 30
+  unit: percent
+  conditions: Uncached input tokens per accepted outcome with identical quality and coverage.
+  status: proposed
+acceptance_cases:
+  A01:
+    stimulus: Retry one request, vary expectedRevision or surrounding whitespace, then change card, role, skill or arguments.
+    expected: One durable decision. Replay equivalent input after preflight. Reject conflicting input and stale first submissions.
+    reasons:
+    - accepted
+  A02:
+    stimulus: Model endpoint lists models but refuses inference.
+    expected: Live case fails visibly. No scripted substitution or tool execution.
+    reasons:
+    - no-live
+  A03:
+    stimulus: Turn reaches the round cap with approvals on and off.
+    expected: Exhaustion is distinct from completion. Resume preserves the target durable budget.
+    reasons:
+    - exhausted
+  A04:
+    stimulus: Duplicate, late or mismatched approval arrives.
+    expected: One effect at most for the exact current call and arguments.
+    reasons:
+    - accepted
+  A05:
+    stimulus: Historical context exceeds the projection limit.
+    expected: The model receives complete exchanges and bounded recent context. Full replay remains intact.
+    reasons:
+    - accepted
+  A06:
+    stimulus: Cancellation occurs while queued, running or draining.
+    expected: No new child after cancellation. Cleanup and slot recovery are observable.
+    reasons:
+    - cancelled
+  A07:
+    stimulus: Required reviewer is unavailable, slow, malformed or the author.
+    expected: Evidence incomplete. No independent model approval claimed.
+    reasons:
+    - review-incomplete
+  A08:
+    stimulus: A test command is filtered, selects zero cases, ignores a mandatory case or merely checks compilation.
+    expected: Publication blocked. Record why the manifest was unsatisfied.
+    reasons:
+    - filter
+    - empty
+    - ignore
+    - check
+  A09:
+    stimulus: A receipt is stale, wrong-tree, wrong-policy or issued by the wrong authority.
+    expected: No publication and a typed reason.
+    reasons:
+    - tree
+    - issuer
+    - policy
+    - expired
+    - generation
+  A10:
+    stimulus: The last permitted repair fails.
+    expected: No further unverified edit. Reported tree matches the last checked tree.
+    reasons:
+    - failed-repair
+  A11:
+    stimulus: Two workers compute the same authorized action and one loses its lease.
+    expected: One accepted result. Stale generation rejected even if content matches.
+    reasons:
+    - accepted
+  A12:
+    stimulus: An image or index changes while pinned.
+    expected: No mutable replacement exposed to readers. Quarantine the object and invalidate dependent work.
+    reasons:
+    - changed-image
+  A13:
+    stimulus: A host dies between durable claim and worker acknowledgment.
+    expected: A new epoch reconciles the claim. Committed work is never silently lost.
+    reasons:
+    - accepted
+  A14:
+    stimulus: A notification is dropped under sustained load.
+    expected: Poll recovery discovers durable work. Lease renewal and completion remain live.
+    reasons:
+    - accepted
+  A15:
+    stimulus: Two or more verified candidates race on the same target.
+    expected: One wins each expected-head update. Every loser is re-based and reverified, or ends with generation-exhausted
+      or budget-exhausted when its funded retries run out.
+    reasons:
+    - accepted
+    - generation-exhausted
+    - budget-exhausted
+  A16:
+    stimulus: The PR provider succeeds and the local audit write fails.
+    expected: Reconciliation repairs the audit and subscription without a duplicate PR.
+    reasons:
+    - accepted
+  A17:
+    stimulus: A missing Git comparison ref or failed diff is encountered.
+    expected: Explicit error. Never return a misleading clean branch.
+    reasons:
+    - diff-error
+  A18:
+    stimulus: Tenant or credential scope changes before execution.
+    expected: Reject or reauthorize before effects. No cross-scope cache or client reuse.
+    reasons:
+    - scope-changed
+  A19:
+    stimulus: The evaluator detects a protected-policy edit.
+    expected: Separate trust-boundary review. The candidate cannot approve weakened tests.
+    reasons:
+    - separate-policy-review
+  A20:
+    stimulus: The live trial regresses on correctness or cost.
+    expected: Stop new grants, reconcile ongoing effects, roll back and retain evidence.
+    reasons:
+    - rolled-back
+milestones:
+  M0:
+    name: Re-establish baseline
+    work: Pin the exact checkout and dependency locks. Build the native app, UI, verifier and replay tools. Record one real
+      model request, one replay and one hybrid change.
+    exit: Fresh host reproduces the witness, scope and receipt. A failed live call cannot silently switch providers.
+  M1:
+    name: One native run
+    work: Move disposable orchestration from the operator harness into Rust using the existing lab, loopback Git and replay
+      components. Keep live and scripted modes explicit.
+    exit: One invocation produces a machine-readable decision, timings and evidence. Unknown options, missing tools and unsafe
+      destinations fail closed.
+  M2:
+    name: Compiler and admission
+    work: Prepare a trusted compiler image once per host. Defer expensive sandbox setup until a tool actually runs. Introduce
+      bounded asynchronous admission and hold capacity through process cleanup.
+    exit: Repeated jobs avoid compiler copies, cancelled waits consume no slot, process limits hold and clean verification
+      still runs.
+  M3:
+    name: One turn engine
+    work: Reconcile the synchronous streaming controller with the asynchronous turn loop. Move lifecycle, approval and accounting
+      into shared transitions.
+    exit: Captured input yields equivalent requests, paired observations, persisted rows and terminal reasons, including resume
+      and cancellation.
+  M4:
+    name: Durable policy
+    work: Add scoped contracts, reservations, effect identities, receipts, verifier identity, audit recovery and a protected
+      release owner.
+    exit: Replay and crash tests leave one logical publication. A builder cannot approve its own candidate.
+  M5:
+    name: Host caches and scheduling
+    work: Add immutable local artifact storage, private overlays, fenced single-flight execution, ready queues, dependency
+      counters and bounded grants.
+    exit: All cache misses, producer crashes, expired generations and moved bases are accounted for in deterministic and live
+      tests.
+  M6:
+    name: Distributed trials
+    work: Extend worker leases, transport and locality hints across hosts. Run the fixed and scaled hardware matrix.
+    exit: Compare verified throughput, token cost and p99 latency through saturation with no safety regression.
+  M7:
+    name: Specialized speed work
+    work: Benchmark binary frames, rkyv indexes, alternate owned codecs, compiler optimizations and memory layout.
+    exit: Retain a change only if a representative end-to-end benchmark demonstrates a material improvement.
+  M8:
+    name: Controlled self-improvement
+    work: Let the incumbent run Scarlett changes through the same verifier, shadow scheduler and release controls.
+    exit: Independent approval, measured outcome, downtime test and rollback rehearsal complete.
+model_checks:
+  module: ScarlettFactory.tla
+  module_sha256: f388f91d2cf4dc6fea5c0831dccf3dbb4a9a23a5ca0f4cb477b2a1c9cda98993
+  source_commit: 42db5275b5b7662dad856f82d5b56b9e70ce7832
+  checker: 'TLC2 Version 2026.12.16.022133 (rev: 7c00e6c)'
+  jar_sha256: b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
+  scope: Finite TLC instances under weak fairness. Views overlap. Synthetic inputs only. Static declarations do not imply
+    runtime coverage.
+  verified_against_rust: false
+  runs:
+  - configuration: ScarlettFactory.cfg
+    specification: Spec
+    log: checks/lifecycle/ScarlettFactory.log
+    distinct: 4336
+    generated: 8086
+    depth: 56
+    result: passed
+    properties:
+    - BudgetSafe
+    - ToolSafety
+    - ReleaseSafe
+    - Outcome
+    - Progress
+    - Recovered
+    configuration_sha256: e4cf5969b2545da69c6c9bef069bb31a5f09835c107ea28b4e5de37c8c2f1493
+    log_sha256: be3f2dd29e3c944af6cc3c9e007302d36d5b9fe5d57e2f78ab105cef655f93c0
+  - configuration: Three.cfg
+    specification: ThreeSpec
+    log: checks/lifecycle/Three.log
+    distinct: 94781
+    generated: 306890
+    depth: 91
+    result: passed
+    properties:
+    - BudgetSafe
+    - ToolSafety
+    - ReleaseSafe
+    - Outcome
+    - Progress
+    - Recovered
+    configuration_sha256: 15e8fe83d5e49022f226b38ce3033036a309c0239cab2fc83d43039cf61f0cf5
+    log_sha256: 319b3be1eef7985fbd5a0cc619f9eae7749f9c501643f187161583332e820e6f
+  - configuration: Contention.cfg
+    specification: ContentionSpec
+    log: checks/lifecycle/Contention.log
+    distinct: 253525
+    generated: 800554
+    depth: 106
+    result: passed
+    properties:
+    - BudgetSafe
+    - ToolSafety
+    - ReleaseSafe
+    - Outcome
+    - Progress
+    - Recovered
+    configuration_sha256: 092221c3a8f26b2a3d43701cd4a1238ae8afb024896575817f3f5ffb55f0b5e8
+    log_sha256: d8b7e30999d1ff2908182c96d5ecd7f4b4d375aae0076708401c02fee83782c6
+  - configuration: Scheduler.cfg
+    specification: GraphSpec
+    log: checks/lifecycle/Scheduler.log
+    distinct: 202
+    generated: 401
+    depth: 11
+    result: passed
+    properties:
+    - GJoinExactlyOnce
+    - GFenced
+    - GCapacity
+    - GDependencies
+    - GAuthorized
+    - GImmutable
+    - GEventuallyDone
+    configuration_sha256: 3db970188b26755ba88bdebc9964f3f25e73cd5308703aea4b5ba0d8542e69d1
+    log_sha256: 9402ce3f4a2f1db549db31ac8cae9ac1aee018a1ee988e204a3b50ee9da67a19
+  - configuration: Rollout.cfg
+    specification: LunaRolloutSpec
+    log: checks/lifecycle/Rollout.log
+    distinct: 192
+    generated: 210
+    depth: 17
+    result: passed
+    properties:
+    - LunaBaselineContinuity
+    - LunaPromotionGate
+    - LunaRollbackSafe
+    - LunaOutcome
+    - LunaRolloutProgress
+    configuration_sha256: 87c6c2092d60203efe21179970113f697dd2bd10b76fba8e5ac5978b595e99c1
+    log_sha256: 0a37dea01cec695a214e72aad665206a63b2243a7d01a4a2cb9098bd40e27a77
+  - configuration: Evidence.cfg
+    specification: EProtocol
+    log: checks/lifecycle/Evidence.log
+    distinct: 95
+    generated: 108
+    depth: 11
+    result: passed
+    properties:
+    - ELiveWitnessComplete
+    - EHybridIsExplicit
+    - EPublicationExactTree
+    - ERestartReplayStable
+    - EOutcome
+    - ERunbookProgress
+    configuration_sha256: f78eeba009a34fa3124ecec98ccdc0a8c84e82c288bc0c2057ed390682aa7bfb
+    log_sha256: 25040e6ede61793114dfd0c413ba931fe4819e68432b0615fae6532f0838bdfa
+  bounded_runs:
+  - configuration: FourSimulate.cfg
+    specification: FourSpec
+    log: checks/lifecycle/Four-simulate.log
+    properties:
+    - BudgetSafe
+    - ToolSafety
+    - ReleaseSafe
+    - Outcome
+    - Progress
+    - Recovered
+    distinct: null
+    generated: 2044958
+    depth: null
+    result: no violation in bounded simulation
+    configuration_sha256: 8e4632e37ccae968193e07102671515f9a1ebd09630e61851d34e93f7f660910
+    log_sha256: b1fa2329dbcba7a3a7827c66a9f8aab547f9f64fe9d4aec959df6edaae849fe2
+    note: 'Bounded random simulation only: TLC ran 4,000 traces of 200 steps and generated 2,044,958 states; no distinct-state count or exhaustive state-graph result was reported.'
+    bounded_limits:
+      traces: 4000
+      steps: 200
+  controls:
+  - configuration: controls/approval.cfg
+    log: checks/lifecycle/controls/approval.log
+    violated: ToolSafety
+    fault: approval
+    result: detected
+    configuration_sha256: 82e3f9bf37acb42d481e9ec872d6536abea5c9b77afe21731f2ff21c1fec6717
+    log_sha256: d014701a0412a586f9d144df5752704205d573b1861a48a5c5722c862668f733
+  - configuration: controls/archive.cfg
+    log: checks/lifecycle/controls/archive.log
+    violated: ELiveWitnessComplete
+    fault: archive
+    result: detected
+    configuration_sha256: 93323400b316cfe77864eb339866b40a9115b2bd66d5fc9899d52b71a15798ab
+    log_sha256: 1f22781f42e7688e8b238131302a47cfdb37b10e5c78cfea1337a1f7dddeaac7
+  - configuration: controls/capacity-admission.cfg
+    log: checks/lifecycle/controls/capacity-admission.log
+    violated: GCapacity
+    fault: capacity-admission
+    result: detected
+    configuration_sha256: 2ad751e28060af871354104fcb99f4db24a1ee7e436812ad6800578031f9f3dd
+    log_sha256: 3444359bbd95dfea3360db4c35e25bc45de36b2fcce4886ffc28965345517ec2
+  - configuration: controls/content.cfg
+    log: checks/lifecycle/controls/content.log
+    violated: ReleaseSafe
+    fault: content
+    result: detected
+    configuration_sha256: 1890cf62067ba7dd49c62fe5e76c78c3ef41fe9500021a4c280aa9bd03b1561d
+    log_sha256: 6efc50947edb0fda267e28d8caa0e106fd000d4ed06841fd41ac48ef6875e624
+  - configuration: controls/decision.cfg
+    log: checks/lifecycle/controls/decision.log
+    violated: ReleaseSafe
+    fault: decision
+    result: detected
+    configuration_sha256: 0b848691ddf6d2ec24cba3c761e17c02cb5961feb1180767d899b0897ff62d35
+    log_sha256: 15a361c6b801a75fc398284035903d9734eced1c1b7531dbc3af85a649d1df1d
+  - configuration: controls/double-start.cfg
+    log: checks/lifecycle/controls/double-start.log
+    violated: ERestartReplayStable
+    fault: double-start
+    result: detected
+    configuration_sha256: 17ab5547bc4fd48fc8ba699a09085f8cc13da8faedb261f5ed083ba4c11fb254
+    log_sha256: 2303c12513044e1103d9e60da0bb09ca220ca9e8b1d6dc156359007b26674a65
+  - configuration: controls/drop-all-tools.cfg
+    log: checks/lifecycle/controls/drop-all-tools.log
+    violated: EOutcome
+    fault: drop-all-tools
+    result: detected
+    configuration_sha256: 28dfbabd13872761d1512bc3e247c06b28bbc9e8742464d112ee1458dc78809f
+    log_sha256: eb9cf0b6c9c2914077eeb46290cd536c69a348132d02de0d57c136a809f64b06
+  - configuration: controls/duplicate.cfg
+    log: checks/lifecycle/controls/duplicate.log
+    violated: ToolSafety
+    fault: duplicate
+    result: detected
+    configuration_sha256: 63656bdf92e733ea50ee60ba52660fc55dc53a5b672275dcc581e19554ce8f08
+    log_sha256: 164b1b8e4bfe9f604443f59130b33de703a940a1e2a76e95547264167579ca7d
+  - configuration: controls/early.cfg
+    log: checks/lifecycle/controls/early.log
+    violated: GDependencies
+    fault: early
+    result: detected
+    configuration_sha256: 2793c9a6b3e50fbe499cddd1e42859dbd8c1ddf3ee3fefd7c1b790ee3c9dd6d8
+    log_sha256: 8812f7cc19ee4e4e008a17eb092cb46635fdb603b53dc1c790db3c9f671fa127
+  - configuration: controls/empty-original-history.cfg
+    log: checks/lifecycle/controls/empty-original-history.log
+    violated: EOutcome
+    fault: empty-history
+    result: detected
+    configuration_sha256: e60ea41034e02f28a9c15dca432c7da16c0ce0c87313cee35ab159f6e858549a
+    log_sha256: 84ea17e78e75eef1178df147a728100551f9cde5aa131b45b4b021d657b95642
+  - configuration: controls/expired.cfg
+    log: checks/lifecycle/controls/expired.log
+    violated: ReleaseSafe
+    fault: expired
+    result: detected
+    configuration_sha256: fec6d0af639f6f3c2ffa2799a9e488de9ac8092eb255a248b65b79186fd94b8d
+    log_sha256: 01a508497ff078434e8f647a11739007cab99d2d13d221a862af854e3d64c14f
+  - configuration: controls/failed-milestone-attestation.cfg
+    log: checks/lifecycle/controls/failed-milestone-attestation.log
+    violated: LunaBaselineContinuity
+    fault: failed-attestation
+    result: detected
+    configuration_sha256: 662e8329c2fcdd6d63bbb059dd7cdf4f8eb877d19a246fd56cb9b89008d0ce2b
+    log_sha256: e507861eef88d5e333531a34b3ce4739ee509aaf1a77135febc1e114d28b3fb4
+  - configuration: controls/ignoreMetrics.cfg
+    log: checks/lifecycle/controls/ignoreMetrics.log
+    violated: LunaPromotionGate
+    fault: ignoreMetrics
+    result: detected
+    configuration_sha256: eeb216c76b01a9f26bc48b871bb608d1ff3891209025af54e9893d658df70b3a
+    log_sha256: 216c3b18a34f88e36ec48b39521df74cf2ff8ac6f48163e5d441289de7d24b7d
+  - configuration: controls/inflate.cfg
+    log: checks/lifecycle/controls/inflate.log
+    violated: ELiveWitnessComplete
+    fault: inflate
+    result: detected
+    configuration_sha256: a6c7ab33bd3271ff5ddc96874dc1b83b99ad6a4f5d3dbe38418b8ff43244be14
+    log_sha256: 797bf817443d4a03d79880abc479de9a1c28977749110bfc232be8111e6744e6
+  - configuration: controls/missing-milestone-attestation.cfg
+    log: checks/lifecycle/controls/missing-milestone-attestation.log
+    violated: LunaBaselineContinuity
+    fault: missing-attestation
+    result: detected
+    configuration_sha256: 864324c6b0c1b0cf811295397916ea73eec20599052720e325b523595457a4a0
+    log_sha256: 0fbc91a8b095bac9ac9265f007c3deb072f2f8b7ae9c57a6352a6e831923bf03
+  - configuration: controls/missing-tool-history.cfg
+    log: checks/lifecycle/controls/missing-tool-history.log
+    violated: EPublicationExactTree
+    fault: skip-transcript
+    result: detected
+    configuration_sha256: 89591d477c0e57199ddb2c3adf315f81c5ef745f8a2018b8322141ab394d35e3
+    log_sha256: 6738d05558c6a0609a6a5a105c5e88499a485e89385d93f58a9672e898a85c54
+  - configuration: controls/mutable.cfg
+    log: checks/lifecycle/controls/mutable.log
+    violated: GImmutable
+    fault: mutable
+    result: detected
+    configuration_sha256: 015c335b6d6a59670c913d84655647cfa8de86682ebef2c22818be6a304971ee
+    log_sha256: 55beb312b8a6641ebe53cb4c356333afb353cdcd0340ee78548a63124fc5f344
+  - configuration: controls/occupied.cfg
+    log: checks/lifecycle/controls/occupied.log
+    violated: ReleaseSafe
+    fault: occupied
+    result: detected
+    configuration_sha256: 8e0e04d98e0ae1e2e6cfbad985f46aad9d6d41a58d720e872911bf0607a29024
+    log_sha256: 32dac7e971e08791c0031ca01833bca62d67b1cc3444a338aa87c8a65c1bbdb6
+  - configuration: controls/owner.cfg
+    log: checks/lifecycle/controls/owner.log
+    violated: ReleaseSafe
+    fault: owner
+    result: detected
+    configuration_sha256: 79192f393ce7689569dfedf487c73d13c067adfb130aaca42dc9fbace70a2327
+    log_sha256: 66a90f7ef09140c89b887ccf14c88f0da8821d05fede90cbff113c77a2a773b9
+  - configuration: controls/parent.cfg
+    log: checks/lifecycle/controls/parent.log
+    violated: ReleaseSafe
+    fault: parent
+    result: detected
+    configuration_sha256: a6aea5877f20617b92d2c342612b14a81d283b008112f1d50a4da12128741c4a
+    log_sha256: 0130a47fedc48ae911ee21155687199c3296bddcf92e7ffc1a5d10c38d854885
+  - configuration: controls/repeat-join.cfg
+    log: checks/lifecycle/controls/repeat-join.log
+    violated: GJoinExactlyOnce
+    fault: repeat-join
+    result: detected
+    configuration_sha256: 498cefb831217feb7a6fd0fb7fc458bc057ef8f8f39fb992d2d7647e27899f66
+    log_sha256: 9a1802f5fb5a6d0b78756923402a848e4609dfd513f7d9a27093a19fb2318f39
+  - configuration: controls/requeue.cfg
+    log: checks/lifecycle/controls/requeue.log
+    violated: BudgetSafe
+    fault: requeue
+    result: detected
+    configuration_sha256: 2c80103751e267d0b13b04f2290226b48321ceddd5e174687660fdc8b8c92c0b
+    log_sha256: f8ccf75233ba0d32cb51872504218acc60b481112c168dab52651080e0d971d9
+  - configuration: controls/revision.cfg
+    log: checks/lifecycle/controls/revision.log
+    violated: Outcome
+    fault: revision
+    result: detected
+    configuration_sha256: 1fa0d27fc9186e65868106c7391b27b32ce038ac1e250d48cd17a9ff187da5a3
+    log_sha256: 5dbde8c73c4856543a137adefc63126dbf093071692c17d1682cbc2f349454bd
+  - configuration: controls/revoked.cfg
+    log: checks/lifecycle/controls/revoked.log
+    violated: ReleaseSafe
+    fault: revoked
+    result: detected
+    configuration_sha256: 335b9351f48f1fe7f9eb1db9b3a5bafc6a0a74fcab603c50cda297dd371c9bc0
+    log_sha256: acbf1e21030560bf24c06f9eeba161ca0c19837c99d2547dd9b3a90d660e7200
+  - configuration: controls/self-review.cfg
+    log: checks/lifecycle/controls/self-review.log
+    violated: ReleaseSafe
+    fault: self-review
+    result: detected
+    configuration_sha256: 37de99f540a4c2c1230908adfee38e3a460e99cdd6902bbed7d681b6009915cb
+    log_sha256: 191583ccca079d82d7a3d4fc199095df557f70212921dc924c85761479c12e78
+  - configuration: controls/self.cfg
+    log: checks/lifecycle/controls/self.log
+    violated: LunaPromotionGate
+    fault: self
+    result: detected
+    configuration_sha256: 1c4552bce3200b791445f2e39c35ce828596a80b088b1255a28de800b76177f9
+    log_sha256: f5583d27f974cbf71ad7059f941474739ae323b31b8023d35058884098c8e34c
+  - configuration: controls/settlement.cfg
+    log: checks/lifecycle/controls/settlement.log
+    violated: BudgetSafe
+    fault: settlement
+    result: detected
+    configuration_sha256: cabd32ed2061d9183c56857f5728afffc522be7344af9c91b583d49da5262b3e
+    log_sha256: 6033659010e638161bc1fced50c569adbd4abdc9ddbc338d942b264d3629abe9
+  - configuration: controls/skipDrain.cfg
+    log: checks/lifecycle/controls/skipDrain.log
+    violated: LunaRollbackSafe
+    fault: skipDrain
+    result: detected
+    configuration_sha256: ccceec9a82cf5585fd24b58d2c0c10ccc1323d8a08022b1929d2b1f17c9ffe8b
+    log_sha256: 8fd67b089744da93182482c8866d5d2e022367d42862ce23eb87636cff12c080
+  - configuration: controls/stale-commit.cfg
+    log: checks/lifecycle/controls/stale-commit.log
+    violated: GFenced
+    fault: stale-commit
+    result: detected
+    configuration_sha256: 1b7c31d9f8b509c66d5367eabc43f61a5a3e2777176edf4b82286e052fba7072
+    log_sha256: aa1fc561cde06e88ada0759c3b110dd93638a038819e0b7f9de71440b6d6e16b
+  - configuration: controls/stale.cfg
+    log: checks/lifecycle/controls/stale.log
+    violated: ToolSafety
+    fault: stale
+    result: detected
+    configuration_sha256: 24556381de77274a1b1aa85a54e8699b723373dfca671e717ca3ea45cfaa8990
+    log_sha256: e9f544eec818d259dc7b4fc04245a97225f83bc90b610b8e0c192731ed112ef1
+  - configuration: controls/trust.cfg
+    log: checks/lifecycle/controls/trust.log
+    violated: ReleaseSafe
+    fault: trust
+    result: detected
+    configuration_sha256: 655c41beb506254587a9a5e84b13a03a994e90d91a390e4dbede9643d2406216
+    log_sha256: c87b2049b38c74d98014306ca3894f623f4fad6a00157f045668b92ad4022601
+  - configuration: controls/twice.cfg
+    log: checks/lifecycle/controls/twice.log
+    violated: BudgetSafe
+    fault: twice
+    result: detected
+    configuration_sha256: 291a7e02be810844e78117f852ef89301ce1ded2143a4a20f0c83e8a72c4c024
+    log_sha256: 6a9910fab2a0243cb527dca9851d669b5b931de8bb9134187d1bad2befab4265
+  - configuration: controls/unauthorized-read.cfg
+    log: checks/lifecycle/controls/unauthorized-read.log
+    violated: GAuthorized
+    fault: unauthorized-read
+    result: detected
+    configuration_sha256: 2b0a181f785d850afec0057dc0e8def05ef4b6f09404031bfb72632245bf6ccd
+    log_sha256: d9931542eef75016be6a55bfd3c0f7c6b9f859b2d2f6f92e41679ed27b4c0e29
+  - configuration: controls/untrusted-milestone-attestation.cfg
+    log: checks/lifecycle/controls/untrusted-milestone-attestation.log
+    violated: LunaBaselineContinuity
+    fault: untrusted-attestation
+    result: detected
+    configuration_sha256: 739f62e3d2a5a5e64a0b1cabe1a319c709c967aff544bb7e75c58088ebb24f2c
+    log_sha256: 4e35ddda120f478a9ef78612da95927fa79bdb458da6dedfec94c7fb62b2d6b9
+  - configuration: controls/wrong-candidate-milestone.cfg
+    log: checks/lifecycle/controls/wrong-candidate-milestone.log
+    violated: LunaBaselineContinuity
+    fault: wrong-candidate-attestation
+    result: detected
+    configuration_sha256: 7359363d9e141f3e099b6c842ffeea75932714559f6e3ef02ec4252c499453f0
+    log_sha256: 8b45a90dc6ee9d73515552cc888f5ef00b32e5c221d6f96259e568819b57d60b
+  - configuration: controls/wrong-tree.cfg
+    log: checks/lifecycle/controls/wrong-tree.log
+    violated: EPublicationExactTree
+    fault: wrong-tree
+    result: detected
+    configuration_sha256: 598da895564f0827cc311ccde425d974007b5dd23b14d21e91f12f7e3cef6022
+    log_sha256: 0adb70344c474eef1894616d48d5cb45b78fe77df9b395867f84d9b0af824958
+  catalog_mutation:
+    diff: controls/contradictory-catalog.diff
+    diff_sha256: 844f1bb97b4fd3179d7d6142d1256ca50434a475ff6bc04bc8119ac6c6ab6475
+    mutant_sha256: 677b8041c3f1ddf34ee39dc558c6adde56b75f1272bb59e5955c9dd7cba9b400
+    mutant_note: Historical digest only; mutant source was not shipped in this bundle.
+    configuration: ScarlettFactory.cfg
+    configuration_sha256: e4cf5969b2545da69c6c9bef069bb31a5f09835c107ea28b4e5de37c8c2f1493
+    log: checks/lifecycle/controls/contradictory-catalog.log
+    log_sha256: 31e882ba361810261724e15c2350ff6291c477f48914f3de98dc626bb9d31bcd
+    result: CatalogOK rejected contradiction
+  http:
+    module: ScarlettHTTP.tla
+    module_sha256: f1aac3f3d112423b14cc1aba895573c94c2c1d225ba41fc4f26fbbd2fde2f2a9
+    module_revision: 484ac54f2949eff5ef8d2d14311fdc401cbe180a
+    families: 177
+    contract_passed: 177
+    contract_distinct: 14206
+    asbuilt_failed_families:
+    - 1
+    - 14
+    - 15
+    - 16
+    - 17
+    - 18
+    - 19
+    - 20
+    - 27
+    - 28
+    - 29
+    - 30
+    - 31
+    - 32
+    - 37
+    - 38
+    - 95
+    - 96
+    - 97
+    - 98
+    - 99
+    - 100
+    - 101
+    - 102
+    - 103
+    - 117
+    - 118
+    - 129
+    - 130
+    - 132
+    - 133
+    - 134
+    - 135
+    - 136
+    - 137
+    - 138
+    - 139
+    - 140
+    - 141
+    - 142
+    - 143
+    - 144
+    - 145
+    - 146
+    - 147
+    - 148
+    - 149
+    - 150
+    - 151
+    - 152
+    - 153
+    - 154
+    - 166
+    - 167
+    - 169
+    asbuilt_passed: 122
+    asbuilt_distinct: 2487
+    asbuilt_results: checks/http/asbuilt-results.txt
+    asbuilt_results_sha256: e6bb269f2518a3c621d583cca78e6024e3150c4250e1193ab4f1514b74619b0b
+    controls_detected: 13
+    results: checks/http/contract-results.txt
+    results_sha256: e8a789dc58ca0d207f13d80381cd50677f4982f5cf78c99605d6c8ceae9c97de

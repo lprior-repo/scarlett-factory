@@ -1,0 +1,205 @@
+TLC2 Version 2026.12.16.022133 (rev: 7c00e6c)
+Warning: Please run the Java VM, which executes TLC with a throughput optimized garbage collector, by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running breadth-first search Model-Checking with fp 57 and seed 3691333841242591843 with 1 worker on 8 cores with 1024MB heap and 64MB offheap memory [pid: 48900] (Linux 6.12.115+ amd64, Debian 21.0.13.1 64bit, MSBDiskFPSet, DiskStateQueue).
+Parsing file /workspace/Scarlett-v4-cleaned/ScarlettFactory.tla
+Parsing file /tmp/tlc-17847100404277078116/Naturals.tla (jar:file:/workspace/tla-tools/tla2tools.jar!/tla2sany/StandardModules/Naturals.tla)
+Parsing file /tmp/tlc-17847100404277078116/Sequences.tla (jar:file:/workspace/tla-tools/tla2tools.jar!/tla2sany/StandardModules/Sequences.tla)
+Parsing file /tmp/tlc-17847100404277078116/FiniteSets.tla (jar:file:/workspace/tla-tools/tla2tools.jar!/tla2sany/StandardModules/FiniteSets.tla)
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module ScarlettFactory
+Linting of module ScarlettFactory
+line 619, col 11 to line 619, col 18 of module ScarlettFactory
+
+The field name "Complete" in the record constructor is identical to the existing definition or declaration
+named Complete, located at line 2287, col 1 to line 2287, col 51 of module ScarlettFactory.
+The field in the record will not take the value of the Complete definition or declaration.
+In TLA+, field names in records are strings, regardless of any similarly named declarations or definitions.
+Therefore, DOMAIN [Complete |-> ...] = {"Complete"} holds true.
+
+
+
+Starting... (2026-12-20 04:08:01)
+Computing initial states...
+Computed 2 initial states...
+Computed 4 initial states...
+Computed 8 initial states...
+Computed 16 initial states...
+Computed 32 initial states...
+Computed 64 initial states...
+Finished computing initial states: 66 distinct states generated at 2026-12-20 04:08:01.
+Error: Invariant BudgetSafe is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ scenario = "A01"
+/\ jobs = << [ scope |-> "current",
+     decision |-> <<>>,
+     conflict |-> FALSE,
+     slot |-> FALSE,
+     gen |-> 0,
+     spent |-> 0,
+     pc |-> "request",
+     body |-> 0,
+     admittedBy |-> 0,
+     decisions |-> 0,
+     retired |-> <<>>,
+     ledger |-> <<>>,
+     replayed |-> FALSE,
+     parent |-> 0,
+     epoch |-> 1,
+     ack |-> FALSE,
+     missed |-> FALSE,
+     held |-> 0,
+     ticket |-> <<>>,
+     calls |-> 0,
+     unknown |-> FALSE,
+     method |-> "unset",
+     launches |-> 0,
+     live |-> FALSE,
+     projected |-> <<>>,
+     paused |-> FALSE,
+     round |-> 0,
+     approval |-> <<>>,
+     effects |-> {},
+     rejected |-> FALSE,
+     cancelled |-> FALSE,
+     pinned |-> FALSE,
+     quarantined |-> FALSE,
+     winner |-> 0,
+     staleRejected |-> FALSE,
+     late |-> FALSE,
+     checked |-> <<>>,
+     proof |-> <<>>,
+     reviewed |-> FALSE,
+     sealed |-> FALSE,
+     audit |-> FALSE,
+     subscription |-> FALSE,
+     lost |-> FALSE,
+     auditFailed |-> FALSE,
+     renewed |-> FALSE,
+     reviewStatus |-> "pending",
+     observed |-> FALSE,
+     frozen |-> FALSE,
+     reason |-> "pending" ] >>
+/\ fleet = 0
+/\ rollout = 0
+/\ commits = <<>>
+/\ variant = "concurrent"
+
+State 2: <Next line 2289, col 9 to line 2289, col 64 of module ScarlettFactory>
+/\ scenario = "A01"
+/\ jobs = << [ scope |-> "current",
+     decision |-> <<>>,
+     conflict |-> FALSE,
+     slot |-> FALSE,
+     gen |-> 0,
+     spent |-> 0,
+     pc |-> "repeat",
+     body |-> 1,
+     admittedBy |-> 1,
+     decisions |-> 1,
+     retired |-> <<>>,
+     ledger |-> <<>>,
+     replayed |-> FALSE,
+     parent |-> 0,
+     epoch |-> 1,
+     ack |-> FALSE,
+     missed |-> FALSE,
+     held |-> 0,
+     ticket |-> <<>>,
+     calls |-> 0,
+     unknown |-> FALSE,
+     method |-> "unset",
+     launches |-> 0,
+     live |-> FALSE,
+     projected |-> <<>>,
+     paused |-> FALSE,
+     round |-> 0,
+     approval |-> <<>>,
+     effects |-> {},
+     rejected |-> FALSE,
+     cancelled |-> FALSE,
+     pinned |-> FALSE,
+     quarantined |-> FALSE,
+     winner |-> 0,
+     staleRejected |-> FALSE,
+     late |-> FALSE,
+     checked |-> <<>>,
+     proof |-> <<>>,
+     reviewed |-> FALSE,
+     sealed |-> FALSE,
+     audit |-> FALSE,
+     subscription |-> FALSE,
+     lost |-> FALSE,
+     auditFailed |-> FALSE,
+     renewed |-> FALSE,
+     reviewStatus |-> "pending",
+     observed |-> FALSE,
+     frozen |-> FALSE,
+     reason |-> "pending" ] >>
+/\ fleet = 0
+/\ rollout = 0
+/\ commits = <<>>
+/\ variant = "concurrent"
+
+State 3: <Next line 2289, col 9 to line 2289, col 64 of module ScarlettFactory>
+/\ scenario = "A01"
+/\ jobs = << [ scope |-> "current",
+     decision |-> <<>>,
+     conflict |-> FALSE,
+     slot |-> FALSE,
+     gen |-> 0,
+     spent |-> 0,
+     pc |-> "conflict",
+     body |-> 1,
+     admittedBy |-> 1,
+     decisions |-> 2,
+     retired |-> <<>>,
+     ledger |-> <<>>,
+     replayed |-> FALSE,
+     parent |-> 0,
+     epoch |-> 1,
+     ack |-> FALSE,
+     missed |-> FALSE,
+     held |-> 0,
+     ticket |-> <<>>,
+     calls |-> 0,
+     unknown |-> FALSE,
+     method |-> "unset",
+     launches |-> 0,
+     live |-> FALSE,
+     projected |-> <<>>,
+     paused |-> FALSE,
+     round |-> 0,
+     approval |-> <<>>,
+     effects |-> {},
+     rejected |-> FALSE,
+     cancelled |-> FALSE,
+     pinned |-> FALSE,
+     quarantined |-> FALSE,
+     winner |-> 0,
+     staleRejected |-> FALSE,
+     late |-> FALSE,
+     checked |-> <<>>,
+     proof |-> <<>>,
+     reviewed |-> FALSE,
+     sealed |-> FALSE,
+     audit |-> FALSE,
+     subscription |-> FALSE,
+     lost |-> FALSE,
+     auditFailed |-> FALSE,
+     renewed |-> FALSE,
+     reviewStatus |-> "pending",
+     observed |-> FALSE,
+     frozen |-> FALSE,
+     reason |-> "pending" ] >>
+/\ fleet = 0
+/\ rollout = 0
+/\ commits = <<>>
+/\ variant = "concurrent"
+
+141 states generated, 141 distinct states found, 73 states left on queue.
+The depth of the complete state graph search is 3.
+Finished in 01s at (2026-12-20 04:08:01)
