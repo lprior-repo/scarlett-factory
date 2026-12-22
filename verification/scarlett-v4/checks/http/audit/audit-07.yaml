@@ -1,0 +1,143 @@
+- id: post_api_workflows_workflowId_start
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "store_update, model_inference"
+    actual: "Only store_update is found: the native start path runs in-process processor steps and makes no model call."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-workflows-execution.rs:264-266 finish_processor hands the body only to processor_run, and crates/scarlett-server/src/api/factory-legacy-api-workflows.rs:489-497 runs only processor step ids."
+  - field: preconditions
+    claimed: "Run exists and is pending"
+    actual: "The pending check applies only to non-final statuses; a native run already in a final status (success, failed, etc.) falls through to the default arm and is re-executed, overwriting its checkpoint."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-workflows-execution.rs:317-321 the conflict arm excludes final statuses and the fallthrough is '_ => {}', and lines 333-342 then checkpoint the new result."
+  note: "The missing-run 404 and the 'Workflow run started' response for an existing pending run match the code."
+
+- id: delete_web_factory_projects_id_sandbox_envs_name
+  verdict: agree
+  field_issues: []
+  note: "The audit row is written after commit and an audit failure is only logged, and a repeated DELETE returns 404 MissingVariable without changing state."
+
+- id: post_api_observability_traces_query_values
+  verdict: agree
+  field_issues: []
+  note: "The query runs inside a BEGIN READ ONLY transaction that is rolled back, so no durable state changes."
+
+- id: post_api_agents_agentId_send_tool_approval
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "store_update, model_inference, store_create"
+    actual: "store_delete also occurs: release() deletes the approval snapshot row when its claim is still 'resuming' after the resumed run completes, and store_create was not verified."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-agent-generate/approval.rs:352 DELETEs the legacy_workflow_snapshot row matching the run and claim token, called from crates/scarlett-server/src/api/factory-legacy-api-tool-approval.rs:196."
+  note: "The claim step (approval.rs:327-342) only updates a call whose approved field is still null, so a repeated call returns Conflict and leaves state unchanged, which supports 'idempotent'."
+
+- id: post_api_workflows_workflowId_time_travel_async
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "store_update, model_inference"
+    actual: "Only store_update is found: the replay re-runs processor steps in-process via run_processor_steps and persists a checkpoint, with no model call."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-workflow-resume.rs:394-399 ProcessorReplay::execute calls run_processor_steps, and crates/scarlett-server/src/api/factory-legacy-api-workflows-execution.rs:507-511 persists the outcome."
+  note: "The 'running' conflict (factory-legacy-api-workflows-execution.rs:468-470) and the required body step match the claimed preconditions."
+
+- id: post_api_observability_metrics_percentiles
+  verdict: agree
+  field_issues: []
+  note: "The percentile query runs in a BEGIN READ ONLY transaction, so it has no durable effect."
+
+- id: get_api_auth_roles_roleId_permissions
+  verdict: agree
+  field_issues: []
+  note: "The fallback handler returns 403 'Admin access required' for /api/auth/roles/ paths and writes nothing; it only parses the body for non-GET methods."
+
+- id: post_api_auth_credentials_sign_up
+  verdict: disagree
+  field_issues:
+  - field: idempotency
+    claimed: "none"
+    actual: "safe: the fallback returns 404 'Credentials authentication not configured' without any write, so repeated calls have no effect."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-auth.rs:398-401 returns the 404 for sign-up, and lines 372-386 parse the body without writing anything."
+  note: "The no-account-created postcondition and the mutates=false and effects=none fields match the code."
+
+- id: post_api_stored_prompt_blocks_promptBlockId_versions_versionId_activate
+  verdict: agree
+  field_issues: []
+  note: "When no prompt scope is given, the UPDATE runs without an existence check on the parent, so the precondition 'Prompt block exists in scope' is only enforced when a scope is supplied (factory-legacy-api-stored-resources-versions.rs:221-222)."
+
+- id: post_api_agent_controller_controllerId_sessions_sessionId_messages
+  verdict: agree
+  field_issues: []
+  note: "The handler returns a JSON body with ok set to true as soon as the turn task is spawned (factory-controller-turn.rs:981-990), so the reply is published asynchronously after the response."
+
+- id: get_web_factory_projects_id_intake_routes_routeId
+  verdict: disagree
+  field_issues:
+  - field: mutates
+    claimed: "false"
+    actual: "True when the board registry version marker is incomplete: the GET path calls registry(), which runs prepare() and seeds boards and applies migrations."
+    evidence: "crates/scarlett-server/src/api/factory-intake-registry.rs:227-243 registry_snapshot calls prepare() when the marker is not complete, and lines 560-578 run seed_work and apply_migrations."
+  - field: effects
+    claimed: "none"
+    actual: "store_create and store_update (a version row INSERT and board seeding/migration writes) on the first read or when the marker is incomplete."
+    evidence: "crates/scarlett-server/src/api/factory-intake-registry.rs:580-589 ensure_version_row runs an INSERT ... ON CONFLICT DO NOTHING on factory_board_definition_versions."
+  - field: idempotency
+    claimed: "safe"
+    actual: "idempotent: the seeding and migrations run only until the marker is complete, after which reads have no effect."
+    evidence: "crates/scarlett-server/src/api/factory-intake-registry.rs:565-576 runs prepare steps only when the version marker is missing or incomplete."
+  note: "The route rule read itself (factory-intake-rules.rs:330-340 get_route) is a plain SELECT, so the write comes only from the board registry preparation."
+
+- id: post_web_github_projects_id_sessions
+  verdict: disagree
+  field_issues:
+  - field: idempotency
+    claimed: "request_id"
+    actual: "natural_key: the dedupe key is the client-supplied session id, which returns the existing session or 409 on a mismatch; no request ID is read."
+    evidence: "crates/scarlett-server/src/api/factory-source-control-sessions.rs:316-326 looks up an existing session by the requested session id, and lines 352-355 return a conflict when the stored row differs."
+  - field: effects
+    claimed: "store_create"
+    actual: "Also an in-memory registration: every call, including replays of an existing session, registers a live conversation in the session registry."
+    evidence: "crates/scarlett-server/src/api/factory-source-control-sessions.rs:379-383 answer() calls start_conversation, which calls registry.create_session at line 402."
+  note: "The local-caller check, the GitHub-link check and the session row store all match the code."
+
+- id: get_api_workspaces_workspaceId_skills_skillName_references
+  verdict: agree
+  field_issues: []
+  note: "The lookup goes through a read-only checkout closure (catalog() uses checkout.list and reads), so no state changes."
+
+- id: post_web_factory_projects_id_attention_read_all
+  verdict: disagree
+  field_issues:
+  - field: postconditions
+    claimed: "Current automation occurrences in the scanned range are marked read"
+    actual: "Receipts already in 'archived' state stay archived; only non-archived receipts are set to 'read'."
+    evidence: "crates/scarlett-server/src/api/factory-attention-bulk.rs:49-50 the ON CONFLICT update sets state to 'archived' when the existing state is archived and to 'read' otherwise."
+  note: "The INSERT/upsert keyed by the natural key and its idempotency (store_create and store_update, idempotent) match the code (factory-attention-bulk.rs:45)."
+
+- id: post_web_github_projects_id_push
+  verdict: agree
+  field_issues: []
+  note: "After a successful push, an audit-write failure returns 'audit-pending' instead of success, so the 'Push audit record is written' postcondition is not guaranteed on that path (factory-github-project-git.rs:252)."
+
+- id: get_api_mcp_v0_servers
+  verdict: agree
+  field_issues: []
+  note: "list_servers only builds the response from the hosted server info and writes nothing (factory-legacy-api-mcp.rs:215-249)."
+
+- id: get_api_observability_traces_traceId_branches_spanId
+  verdict: agree
+  field_issues: []
+  note: "get_branch issues only SELECTs and returns 404 when the anchor span is not in the trace (factory-observability-traces.rs:142)."
+
+- id: post_api_observability_traces_query_fields
+  verdict: agree
+  field_issues: []
+  note: "For non-trace scopes run_fields returns canonical fields without running any query (factory-observability-trace-field-discovery.rs:734-737), and trace scope runs inside a BEGIN READ ONLY transaction (line 793)."
+
+- id: post_api_memory_network_threads
+  verdict: agree
+  field_issues: []
+  note: "A repeated POST without title or metadata overwrites the stored title with an empty string and metadata with null, because the ON CONFLICT update uses EXCLUDED values (crates/scarlett-runtime/src/pg/legacy_memory.rs:58-63)."
+
+- id: get_api_observability_traces_traceId_spans_spanId
+  verdict: agree
+  field_issues: []
+  note: "get_span is a single SELECT that returns the full span or 404 'Span not found' (factory-observability-traces.rs:100-106)."

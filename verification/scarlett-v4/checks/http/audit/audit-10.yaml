@@ -1,0 +1,123 @@
+- id: get_api_mcp_serverId_events
+  verdict: agree
+  field_issues: []
+  note: "Read-only: the GET events branch returns an empty list plus testEmit from the legacy_DEV variable; the feature flag and the server-id precondition were not re-checked."
+
+- id: delete_web_factory_projects_id_boards_boardKey
+  verdict: disagree
+  field_issues:
+  - field: preconditions
+    claimed: "Board has no cards"
+    actual: "Only canonical factory_board_items rows block the delete; the census counts those rows, and legacy work_items cards do not block it."
+    evidence: "crates/scarlett-server/src/api/factory-board-delete.rs:143-158 and the test legacy_only_cards_do_not_block_delete at :430-458"
+  note: "Effects match the code (board and phase deletes, intake route delete and lock update, definition version bump, two audit events); factory_intake_bootstrap::ensure at line 184 runs before the transaction and may write, which the effects list does not mention, but I did not open it."
+
+- id: post_api_schedules_scheduleId_pause
+  verdict: agree
+  field_issues: []
+  note: "The pause locks the row, returns it unchanged if already paused, and refuses completed schedules; the claim that the scheduler tick skips paused schedules was not traced beyond the status write."
+
+- id: post_api_workflows_workflowId_resume_async
+  verdict: unsure
+  field_issues:
+  - field: effects
+    claimed: "store_update, model_inference"
+    actual: "The store writes are confirmed: claim_execution, persist_replay and the checkpoint release run in one transaction before commit; the model_inference effect depends on run_processor_steps, which I did not open."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-workflows-execution.rs:486-511"
+  note: "Idempotency none fits the code, since the run-state check at line 495 makes a repeat call return a conflict rather than the same state; the runId precondition was not traced."
+
+- id: get_api_memory_network_threads
+  verdict: agree
+  field_issues: []
+  note: "This batch entry uses the same threads handler as get_api_memory_threads; its SQL is a COUNT and a SELECT only, and the network path routing was not checked."
+
+- id: post_api_observability_metrics_aggregate
+  verdict: agree
+  field_issues: []
+  note: "The query runs in a BEGIN READ ONLY transaction with a timeout, and a non-local caller gets 501; the SCARLETT_LOCAL_OBSERVABILITY precondition and the comparison period were not traced."
+
+- id: post_api_observability_feedback
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "store_create, enqueue"
+    actual: "The only write on this path is a single INSERT into scarlett_observability_events with ON CONFLICT DO NOTHING; no enqueue call appears in the observability files."
+    evidence: "crates/scarlett-server/src/api/factory-observability-signal-write.rs:577-592 and :466-471"
+  note: "The natural_key idempotency holds only when the client supplies feedbackId, since line 271 generates a UUID otherwise; a repeat with the same trace returns the stored record (lines 510-527) and a different trace gets 409; the contextMode resolve precondition (context::resolve) was not opened."
+
+- id: get_auth_me
+  verdict: agree
+  field_issues: []
+  note: "The handler at this line is deployer_current_user, and it returns the local identity for local requests and the anonymous 200 response otherwise, with no store access; the local check itself is applied by routing, which was not re-derived."
+
+- id: post_api_agent_controller_controllerId_sessions_sessionId_tool_approval
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "store_update"
+    actual: "The approval is answered in the in-memory approval hub (is_armed, then respond_to_approval), and the in-memory stream buffer is cleared; no storage write appears in this path."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-agent-controller-approval.rs:337-381 and :251-257; crates/scarlett-runtime/src/turn/approval_park.rs:434-436"
+  note: "mutates true still holds because the hub state outlives the request; session_hub at factory-legacy-api-agent-controller-lifecycle.rs:263-273 calls resume_session, which may read or rehydrate from storage and was not traced."
+
+- id: get_api_memory_search
+  verdict: agree
+  field_issues: []
+  note: "The search is a SELECT run in a transaction that is rolled back, and the searchQuery, resourceId and rendered-agent preconditions match the checks at lines 209-225."
+
+- id: get_web_source_control_projects_id_settings
+  verdict: agree
+  field_issues: []
+  note: "The handler checks the plain loopback request and the UUID syntax, and the settings query is a SELECT; the batch omits that an ambiguous match returns a 409 error body."
+
+- id: post_api_agents_agentId_stream_vnext_ui
+  verdict: agree
+  field_issues: []
+  note: "After the local, POST and messages checks the handler always returns a 500 deprecation error and writes nothing."
+
+- id: get_api_stored_workspaces
+  verdict: agree
+  field_issues: []
+  note: "The collection query is a SELECT with a matching COUNT, and the claimed local-host precondition is enforced outside this handler."
+
+- id: get_api_stored_workflows
+  verdict: agree
+  field_issues: []
+  note: "The GET branch defaults the status filter to active and runs a single SELECT with no writes; the POST branch that saves a definition is a different operation."
+
+- id: post_api_agents_agentId_voice_speak
+  verdict: disagree
+  field_issues:
+  - field: kind
+    claimed: "external_effect"
+    actual: "The handler is a POST that calls the OpenAI speech provider and returns audio, so the kind should be action; external_effect is not one of the allowed kinds."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-agent-voice.rs:45-59 and crates/scarlett-server/src/api/factory-web-voice-agent.rs:35-39"
+  note: "No durable Scarlett write is visible here, and the text-required check is at factory-legacy-api-agent-voice.rs:97; the rate_limited call before the provider call and the api_keys lookup were not opened to confirm what they record."
+
+- id: post_api_workflows_workflowId_observe_stream_legacy
+  verdict: agree
+  field_issues: []
+  note: "The stream opens with a read-only REPEATABLE READ snapshot, and a run that is not active (terminal or suspended) gets a finite body instead of a live stream."
+
+- id: post_api_datasets_cluster_failures
+  verdict: agree
+  field_issues: []
+  note: "The handler validates the body and calls generate_clusters, which only makes a model call through generate_structured and returns JSON; the only SQL in the structured file is a SELECT in load_dataset_details."
+
+- id: get_api_workspaces_workspaceId_skills
+  verdict: agree
+  field_issues: []
+  note: "The list handler reads the skills catalog through registrations::read and returns metadata with no write visible in the handler; that function was not opened, so a cache write there was not ruled out."
+
+- id: get_api_memory_threads
+  verdict: agree
+  field_issues: []
+  note: "Same read-only threads handler as get_api_memory_network_threads: a COUNT, a threads-table existence check on error, and a SELECT ordered by the validated field and direction."
+
+- id: post_api_agents_agentId_models_reorder
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "store_update"
+    actual: "For code-defined agents the reorder only writes the in-memory selections map; the durable store write goes through mutations::edit_model_list (patch_locked) for the other agents."
+    evidence: "crates/scarlett-server/src/api/factory-agent-model-selection.rs:222-244 and :246-258"
+  note: "The non-empty list precondition (line 227) and the reorderedModelIds array checks (lines 281-299) match the claim, and a repeated order yields the same list, but whether the durable patch creates a new version on each repeat was not traced."
