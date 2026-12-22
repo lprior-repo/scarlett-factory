@@ -12,7 +12,7 @@ Host:
 
 - Linux with a systemd user manager. `systemctl --user` must work for the service user.
 - Kernel 5.14 or later. The process limit in the sandbox counts per user namespace only from that version. Earlier kernels were not tested.
-- The memory and pids controllers must be delegated to the user manager. Otherwise `MemoryMax` and `TasksMax` do nothing. This project has not tested the units on a real systemd. Check that the user manager has both controllers:
+- The memory and pids controllers must be delegated to the user manager. Otherwise `MemoryMax` and `TasksMax` do nothing. This project has tested the restart and start-limit rules on systemd 255 with stand-in programs, but not these limits. Check that the user manager has both controllers:
 
   ```bash
   cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers
@@ -52,30 +52,41 @@ The release gate is the local check for this checkout. It does not use GitHub Ac
 moon run scarlett:release-gate
 ```
 
+The task runs `scripts/release-gate.sh`. You can run that script yourself. It does the same without moon.
+
+The gate first checks that every tool is there and stops with a message if one is missing. Then it runs all parts, one after the other. It fails if any part failed and names those parts at the end.
+
 Requirements:
 
-- moon 2.6.10 or newer. `.moon/workspace.yml` sets this.
-- bubblewrap, as in section 1.
-- PostgreSQL 16 server binaries (`initdb` and `pg_ctl`) on `PATH`.
+- moon 2.6.10 or newer, unless you run the script yourself. `.moon/workspace.yml` sets this.
+- A normal user. The gate refuses root, because `initdb` and several tests do.
+- bubblewrap and util-linux, as in section 1.
+- PostgreSQL 16 server and client programs on `PATH`, with pgvector. On Ubuntu they are in `/usr/lib/postgresql/16/bin`.
+- Chromium as `chromium` on `PATH`. One server test drives a browser.
+- `SCARLETT_EMBED_ORT_DYLIB` set to an ONNX Runtime library (`libonnxruntime.so`), and the `fast-bge-small-en-v1.5` model in `~/.cache/scarlett/fastembed-models/` or in the directory that `SCARLETT_EMBED_MODEL_DIR` names. One test compares local embeddings with recorded ones.
 - The `wasm32-unknown-unknown` target.
-- Run as a normal user. `initdb` refuses to run as root. If you must run as root, set `PG_LAB_USER` to another user. The database tests then run as that user.
-- `DATABASE_URL` set to a disposable database. See the weakness below.
+- Port 54339 free on 127.0.0.1.
 
-The gate runs these tasks. Each one is a dependency of `release-gate`:
+You do not set a database. The gate ignores your `DATABASE_URL`, and starts throwaway PostgreSQL clusters that it removes afterwards. They use a private Unix socket. During `release-test-crates` the cluster also listens on 127.0.0.1:54339 with the login `factory`/`factory`, which some tests expect. Other users of the machine could log in to that throwaway cluster while the tests run.
 
-| Task | What it runs |
-| --- | --- |
-| `release-test-crates` | `cargo test --locked` for `scarlett-core`, `scarlett-runtime`, `scarlett-server` and `scarlett-web`. |
-| `release-test-workers` | `cargo test --locked` for the velvet and deploy crates under `rust/`. |
-| `release-check-web-wasm` | `cargo check` of `scarlett-web` for `wasm32-unknown-unknown`. |
-| `release-test-database` | The 42 named PostgreSQL tests in `scripts/ci-database-tests.txt`, in a disposable cluster on a Unix socket. |
-| `release-test-postgres-safety` | `scripts/ci-postgres-safety.sh`, in a disposable cluster. |
+To run one part, use its task or its script argument:
+
+| Task | Argument | What it runs |
+| --- | --- | --- |
+| `release-check-tools` | `tools` | Only the check that every tool is there. |
+| `release-test-crates` | `crates` | `cargo test --locked` for `scarlett-core`, `scarlett-runtime`, `scarlett-server` and `scarlett-web`. |
+| `release-test-workers` | `workers` | `cargo test --locked` for the velvet and deploy crates under `rust/`. |
+| `release-check-web-wasm` | `web-wasm` | `cargo check` of `scarlett-web` for `wasm32-unknown-unknown`. |
+| `release-test-database` | `database` | The PostgreSQL tests named in `scripts/ci-database-tests.txt`. |
+| `release-test-postgres-safety` | `postgres-safety` | `scripts/ci-postgres-safety.sh`. |
+
+These tasks belong to the root project only and do not run in `moon ci`, which the merge worker uses as its gate.
 
 Known gaps in the gate:
 
-- `release-test-crates` is the largest task. It needs about 8 GB and can take hours on a 2-core machine. The last check did not run it to completion.
+- `release-test-crates` is the largest part. It needs about 8 GB and can take hours on a 2-core machine.
 - The gate does not run `cargo fmt --check` or clippy. `cargo fmt --check` fails today, with about 3,000 hunks.
-- Two scarlett-server tests return success when `DATABASE_URL` is unset. They then pass without running. `release-test-crates` does not set `DATABASE_URL`. Export it to a disposable database before you run the gate.
+- PostgreSQL tests that are marked `ignored` run only if `scripts/ci-database-tests.txt` or `scripts/ci-postgres-safety.sh` names them. Many older ones are not named.
 
 ## 3. Build and install
 
@@ -397,9 +408,16 @@ Agent turns need two settings in `native.env`: `SCARLETT_TURN_PROVIDER_URL` and 
 
 Systemd limits:
 
-- The server waits up to 600 seconds for `/ready` after it starts. systemd allows 630 seconds for the start.
+- systemd allows the server 630 seconds to become ready, so that a first upgrade can finish. If the server exits before that, the start fails at once.
 - The server restarts 30 seconds after a failure.
-- A service that fails to start 60 times within 3 hours stays stopped. Every start counts, including manual starts and deploys. When systemd refuses a start with `start-limit-hit`, fix the cause, run `systemctl --user reset-failed <unit>`, then start the unit again.
+- A server that starts 80 times within 3 hours stays stopped. A server that cannot start reaches this after 40 to 80 minutes, so a database outage of 30 minutes does not stop it. A server that hangs without exiting is stopped after 630 seconds and tried again without end.
+- For the verifier and the two Velvet workers the limit is 120 starts within 3 hours. Every restart of the server counts as a start for them too.
+- Every start counts, including manual starts and deploys. When systemd refuses a start with `start-limit-hit`, fix the cause. Then reset all units and start again:
+
+  ```bash
+  systemctl --user reset-failed 'scarlett-native*'
+  systemctl --user start scarlett-native.service
+  ```
 
 ## 7. Check
 
@@ -550,7 +568,7 @@ What the first start does:
 
 - It runs the schema upgrade in one transaction. If it refuses or fails, nothing changed, and the message says what to do.
 - It renames old keys and values inside stored rows. On the 2-core test machine it rewrote about 15,000 rows a second. Time grows with the rows rewritten. A database of 580,000 rows took 46 seconds. A database with 200,000 runs and 200,000 messages took 40 seconds.
-- The systemd start allows 630 seconds, with at most 600 seconds of readiness wait. At the test rate that is roughly nine million rows. Above that, the unit stops the start and rolls the upgrade back, and the next attempt fails the same way. For a larger database, run the first start by hand:
+- The systemd start allows 630 seconds. At the test rate that is roughly nine million rows. Above that, the unit stops the start and rolls the upgrade back, and the next attempt fails the same way. For a larger database, run the first start by hand:
 
   ```bash
   systemctl --user stop scarlett-native.service
@@ -582,12 +600,20 @@ systemctl --user daemon-reload
 
 Rollback swaps `current` and `previous`. It does not start anything.
 
+Releases from before the pause files ignore both `SCARLETT_DISPATCH_PAUSE_FILE` and `SCARLETT_MERGE_PAUSE_FILE`. After a rollback to one of them, a pause no longer holds anything. The old server claims work and calls models. The old merge worker merges and pushes, and without a fleet configuration it merges the built-in `velvet-ballistics` target. If you paused for a reason, do not start the old services. Stop them and keep them from starting at the next login:
+
+```bash
+systemctl --user disable --now scarlett-native-velvet-merge.service scarlett-native-velvet-feeder.service scarlett-native.service
+```
+
+Enable and start them again only when that work may run.
+
 After an upgrade of the database, roll back in this order:
 
 1. Stop the server and its units.
 2. Restore the pre-upgrade backup into the database with `--replace-existing-data`. Changes made after the backup are lost.
 3. Run the rollback command above.
-4. Start the server.
+4. Start the server, unless you paused it for a reason. See above.
 
 Before you roll back to a release without the verifier, stop the verifier. That release removes the verifier's unit link and keeps the keys. Publishing then fails with `Missing independent tree receipt`. Return to a release that has the verifier to publish again.
 
@@ -651,7 +677,7 @@ Money:
 Sandbox:
 
 - Limits are checked when a job is created, not at server start.
-- The memory limit is per process, not per job. Total memory is capped only by the unit's `MemoryMax`, which is 80% for the server.
+- The memory limit is per process, not per job. Total memory is capped only by the unit's `MemoryMax`, which is 80% for the server and 70% for the verifier.
 - Disk use of a job's scratch and target directories is not limited.
 - Repository setup commands run on the host, through `workspace_sandbox/local_command.rs`. They have no limits.
 - When a job runs out of memory, the kernel kills a process inside it. Jobs share one out-of-memory counter. If one job is killed while another loses a process to an unrelated kill, both are reported as `resource_limit`.
@@ -700,11 +726,10 @@ Logs:
 Release gate:
 
 - The gate does not run `cargo fmt --check` or clippy. `cargo fmt --check` fails today.
-- `release-test-crates` was not run to completion in the last check.
-- Two scarlett-server tests pass when `DATABASE_URL` is unset, so they pass without running.
+- Most older `ignored` PostgreSQL tests are not part of the gate. See section 2.
 
 Systemd:
 
-- Each service has a start limit. A stopped service stays stopped until you reset it with `systemctl --user reset-failed <unit>`.
+- Each service has a start limit. A service that reached it stays stopped until you reset it. See section 6.
 - The memory and pids controllers must be delegated to the user manager, or the unit limits do nothing.
-- The unit limits have not been tested on a real systemd in this project.
+- The memory and task limits have not been tested on a real systemd in this project.
