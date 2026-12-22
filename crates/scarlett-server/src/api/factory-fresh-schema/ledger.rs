@@ -17,7 +17,10 @@ struct Step {
     definition: &'static [&'static str],
 }
 
-const STEPS: [Step; 2] = [
+/// Also repeated whenever an older server left tables behind. See `initialize`.
+pub(super) const STORED_VALUES: &str = "0003-rename-stored-values";
+
+const STEPS: [Step; 3] = [
     Step {
         name: "0001-baseline",
         definition: &["additive startup schema of December 2026"],
@@ -25,6 +28,10 @@ const STEPS: [Step; 2] = [
     Step {
         name: "0002-rename-mastra-tables",
         definition: &RENAMED_TABLES,
+    },
+    Step {
+        name: STORED_VALUES,
+        definition: &["mastra keys and values stored inside rows become scarlett"],
     },
 ];
 

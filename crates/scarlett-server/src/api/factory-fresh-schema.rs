@@ -205,12 +205,21 @@ async fn initialize(
     sqlx::raw_sql(include_str!("../../../../migrations/scarlett-message-content-decoder.sql"))
         .execute(&mut *transaction)
         .await?;
+    // A table that an older server filled after the recorded upgrade also holds old values.
+    let rewritten = if renamed > 0 || !applied.iter().any(|step| step == ledger::STORED_VALUES) {
+        stored_values::run(&mut transaction).await?
+    } else {
+        0
+    };
     // Last, because the steps above may only now have created the public copy of a table.
     shadow::check(&mut transaction).await?;
     ledger::record(&mut transaction, &applied).await?;
     transaction.commit().await?;
     if renamed > 0 {
         eprintln!("moved {renamed} mastra_* table(s) to their scarlett_* names");
+    }
+    if rewritten > 0 {
+        eprintln!("renamed old keys and values inside {rewritten} stored row(s)");
     }
     Ok(outcome)
 }
@@ -380,6 +389,8 @@ mod rename;
 mod shadow;
 #[path = "factory-fresh-schema/sources.rs"]
 mod sources;
+#[path = "factory-fresh-schema/stored_values.rs"]
+mod stored_values;
 
 use scarlett_runtime::pg::collection as pg_collection;
 use scarlett_runtime::pg::scarlett_schemas;

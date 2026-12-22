@@ -18,25 +18,13 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const OLD_SCHEMA: &str = include_str!("schema-42db5275.sql");
 
-const OLD_ROWS: &str = r#"
-    INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
-        VALUES ('thread-1', 'owner', 'First', '{"k":1}', now(), now()),
-               ('thread-2', 'owner', 'Second', NULL, now(), now());
-    INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt", "resourceId")
-        VALUES ('question', 'thread-1', 'hello', 'user', 'v2', now(), 'owner'),
-               ('answer', 'thread-1', 'hi there', 'assistant', 'v2', now(), 'owner');
-    INSERT INTO mastra_responses (response_id, conversation_id, agent_id, member_count)
-        VALUES ('answer', 'thread-1', 'agent', 1);
-    INSERT INTO mastra_response_members (message_id, response_id, ordinal, role, content)
-        VALUES ('answer', 'answer', 1, 'assistant', 'hi there');
-    INSERT INTO mastra_tool_provider_connections
-            ("authorId", "providerId", "connectionId", toolkit, scope, "createdAt", "updatedAt")
-        VALUES ('author', 'provider', 'connection', 'oauth', 'user', now(), now());
-    INSERT INTO scarlett_provider_accounts ("authorId", "providerId", "connectionId", account_id)
-        VALUES ('author', 'provider', 'connection', 'account');
-    INSERT INTO mastra_workspace_versions
-            (id, "workspaceId", "versionNumber", name, "operationTimeout", "createdAt")
-        VALUES ('version', 'workspace', 1, 'one', 45000, now());"#;
+const OLD_ROWS: &str = include_str!("rows-42db5275.sql");
+
+const STEPS: [&str; 3] = [
+    "0001-baseline",
+    "0002-rename-mastra-tables",
+    "0003-rename-stored-values",
+];
 
 /// Everything a dependent could notice about the public schema, one line per fact.
 const CATALOG: &str = "
@@ -143,8 +131,8 @@ async fn start_without_rename(connection: &mut PgConnection) -> TestResult {
 /// which came with them still act.
 async fn assert_old_rows_work(connection: &mut PgConnection) -> TestResult {
     let messages: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT t.title, m.id, m.content FROM scarlett_messages m
-         JOIN scarlett_threads t ON t.id = m.thread_id ORDER BY m.id",
+        "SELECT t.title, m.id, m.content::jsonb #>> '{parts,0,text}' FROM scarlett_messages m
+         JOIN scarlett_threads t ON t.id = m.thread_id WHERE t.id = 'thread-1' ORDER BY m.id",
     )
     .fetch_all(&mut *connection)
     .await?;
@@ -160,7 +148,7 @@ async fn assert_old_rows_work(connection: &mut PgConnection) -> TestResult {
     )
     .fetch_one(&mut *connection)
     .await?;
-    assert_eq!(counts, (2, 1, 1, "45000".to_owned()));
+    assert_eq!(counts, (2, 2, 1, "45000".to_owned()));
 
     let mut transaction = connection.begin().await?;
     // The lineage trigger body names the tables, so it fails if it still uses the old names.
@@ -211,7 +199,7 @@ async fn upgrades_a_populated_database_from_before_the_table_rename() -> TestRes
     let steps = ledger(&mut db).await?;
     assert_eq!(
         steps.iter().map(|step| step.1.as_str()).collect::<Vec<_>>(),
-        ["0001-baseline", "0002-rename-mastra-tables"]
+        STEPS
     );
 
     let before = catalog(&mut db).await?;
@@ -268,6 +256,74 @@ async fn recovers_a_database_that_already_has_empty_new_tables() -> TestResult {
     .fetch_one(&mut db)
     .await?;
     assert_eq!(kept, "Kept");
+    db.close().await?;
+    server.db.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn rewrites_only_rows_with_old_values_and_keeps_newer_ones() -> TestResult {
+    const VERSIONS: &str = "SELECT id, xmin::text FROM scarlett_messages
+        UNION ALL SELECT id, xmin::text FROM scarlett_threads ORDER BY id";
+    let mut server = Server::start().await?;
+    let mut db = server.database("stored").await?;
+    run(&mut db, OLD_SCHEMA).await?;
+    run(&mut db, OLD_ROWS).await?;
+    run(
+        &mut db,
+        r#"INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt")
+           VALUES ('both', 'local', 'Both', '{"mastra":{"om":{"currentTask":"old"},"stateSignals":{"a":1}},
+                                              "scarlett":{"om":{"currentTask":"new"}}}', now(), now()),
+                  ('list', 'local', 'List', '["mastra"]', now(), now());
+           INSERT INTO mastra_messages (id, thread_id, content, role, type, "createdAt") VALUES
+               ('plain', 'both', 'not JSON "mastra"', 'user', 'v2', now()),
+               ('nul', 'both', '{"parts":[{"type":"text","text":"a\u0000b"}],"metadata":{"mastra":{"x":1}}}',
+                'user', 'v2', now())"#,
+    )
+    .await?;
+    let before: Vec<(String, String)> =
+        sqlx::query_as(&VERSIONS.replace("scarlett_", "mastra_")).fetch_all(&mut db).await?;
+    ensure_public_schema(&mut db).await?;
+    let after: Vec<(String, String)> = sqlx::query_as(VERSIONS).fetch_all(&mut db).await?;
+    let changed: Vec<_> = before
+        .iter()
+        .zip(&after)
+        .filter(|(old, new)| old != new)
+        .map(|(old, _)| old.0.as_str())
+        .collect();
+    assert_eq!(changed, ["answer", "both", "nul", "thread-2", "typed", "worked"]);
+    let both: serde_json::Value =
+        sqlx::query_scalar("SELECT metadata->'scarlett' FROM scarlett_threads WHERE id = 'both'")
+            .fetch_one(&mut db)
+            .await?;
+    assert_eq!(both, serde_json::json!({"om":{"currentTask":"new"},"stateSignals":{"a":1}}));
+    let nul: String = sqlx::query_scalar("SELECT content FROM scarlett_messages WHERE id = 'nul'")
+        .fetch_one(&mut db)
+        .await?;
+    assert_eq!(
+        nul,
+        r#"{"parts":[{"type":"text","text":"a\u0000b"}],"metadata":{"scarlett":{"x":1}}}"#
+    );
+
+    // The step is recorded, so another start leaves every row alone.
+    ensure_public_schema(&mut db).await?;
+    let again: Vec<(String, String)> = sqlx::query_as(VERSIONS).fetch_all(&mut db).await?;
+    assert_eq!(again, after);
+
+    // An older server started by mistake fills its own tables. Those rows need the step too.
+    run(
+        &mut db,
+        r#"DELETE FROM scarlett_prompt_blocks;
+           CREATE TABLE mastra_prompt_blocks (LIKE scarlett_prompt_blocks INCLUDING ALL);
+           INSERT INTO mastra_prompt_blocks (id, status, metadata, "createdAt", "updatedAt")
+               VALUES ('late', 'draft', '{"mastra.resourceId":"local"}', now(), now())"#,
+    )
+    .await?;
+    ensure_public_schema(&mut db).await?;
+    let late: serde_json::Value = sqlx::query_scalar("SELECT metadata FROM scarlett_prompt_blocks")
+        .fetch_one(&mut db)
+        .await?;
+    assert_eq!(late, serde_json::json!({"scarlett.resourceId":"local"}));
     db.close().await?;
     server.db.stop().await?;
     Ok(())
@@ -385,7 +441,7 @@ async fn an_up_to_date_database_adopts_the_ledger_without_other_changes() -> Tes
     let adopted = catalog(&mut db).await?;
     let added: Vec<_> = adopted.symmetric_difference(&fresh).cloned().collect();
     assert_eq!(added, ["column mastra_reports id text f ", "table mastra_reports"]);
-    assert_eq!(ledger(&mut db).await?.len(), 2);
+    assert_eq!(ledger(&mut db).await?.len(), STEPS.len());
     db.close().await?;
     server.db.stop().await?;
     Ok(())
