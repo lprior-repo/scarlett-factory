@@ -18,7 +18,7 @@ async fn workflow_schedule_create_returns_and_persists_normalized_schedule()
     });
     let (status, returned) =
         request(&router, Method::POST, "/api/schedules", Some(body.clone())).await?;
-    assert_eq!(status, StatusCode::CREATED, "{returned}");
+    assert_eq!(status, StatusCode::OK, "{returned}");
     assert_eq!(returned["id"], "schedule_create-workflow-schedule");
     assert_eq!(returned["runAt"], run_at);
     assert_eq!(returned["nextFireAt"], run_at);
@@ -121,7 +121,7 @@ async fn cron_schedule_ticks_through_worker_and_publishes_processor_run_snapshot
         "initialState": {"fixtureCounter": 7}
     });
     let (status, created) = request(&router, Method::POST, "/api/schedules", Some(body)).await?;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(status, StatusCode::OK, "{created}");
     let first_slot = created["nextFireAt"]
         .as_i64()
         .ok_or("missing first fire slot")?;

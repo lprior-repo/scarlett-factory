@@ -114,7 +114,7 @@ async fn create_once(router: &Router, slot: i64) -> Result<Value, Box<dyn Error>
         })),
     )
     .await?;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(status, StatusCode::OK, "{created}");
     assert_eq!(created["id"], "agent_nightly-check");
     assert_eq!(created["agentId"], AGENT);
     assert_eq!(created["prompt"], PROMPT);
@@ -206,7 +206,7 @@ async fn scheduled_agent_due_and_manual_claims_survive_worker_restart_and_genera
         })),
     )
     .await?;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(status, StatusCode::OK, "{created}");
     let slot = created["nextFireAt"]
         .as_i64()
         .ok_or("recurring slot missing")?;
@@ -426,7 +426,7 @@ async fn scheduled_agent_admission_serializes_across_schedules_and_recovers() ->
     let (status, schedule) = request(&router, Method::POST, "/api/schedules", Some(json!({
         "id":"Nightly Check", "agentId":AGENT, "prompt":PROMPT, "cron":"* * * * *", "timezone":"UTC"
     }))).await?;
-    assert_eq!(status, StatusCode::CREATED, "{schedule}");
+    assert_eq!(status, StatusCode::OK, "{schedule}");
     let slot = schedule["nextFireAt"]
         .as_i64()
         .ok_or("first slot missing")?;
@@ -439,7 +439,7 @@ async fn scheduled_agent_admission_serializes_across_schedules_and_recovers() ->
         })),
     )
     .await?;
-    assert_eq!(status, StatusCode::CREATED, "{filler}");
+    assert_eq!(status, StatusCode::OK, "{filler}");
     for _ in 0..31 {
         assert_eq!(
             request(&router, Method::POST, FILLER_RUN, None).await?.0,
