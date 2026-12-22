@@ -1001,6 +1001,7 @@ async fn multipart_timeseries_uses_last_field() -> TestResult<()> {
 #[tokio::test]
 async fn queued_timeseries_completes_when_database_lock_releases() -> TestResult<()> {
     let f = Fixture::start().await?;
+    let _saturation = super::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION.lock().await;
     let router = f.router_with_pool(true, f.pool.clone());
     let mut blocker = f.pool.begin().await?;
     let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")

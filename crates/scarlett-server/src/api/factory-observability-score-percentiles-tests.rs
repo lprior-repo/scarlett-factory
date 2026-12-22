@@ -581,6 +581,7 @@ async fn resource_rejection_fails_explicitly_when_buckets_times_percentiles_exce
 #[tokio::test]
 async fn queued_admission_returns_retry_after_when_deadline_expires() -> TestResult<()> {
     let f = Fixture::start().await?;
+    let _saturation = super::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION.lock().await;
     let router = f.router(true);
     let body = r#"{"scorerId":"judge","percentiles":[0.5],"interval":"1h"}"#;
     use crate::units::observability_analytics::{OBSERVABILITY_ADMISSION, OBSERVABILITY_ADMISSION_LIMIT};

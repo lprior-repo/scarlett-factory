@@ -21,6 +21,7 @@ type TestResult<T> = Result<T, Box<dyn Error>>;
 // The endpoint has two process-wide admission permits; independently seeded
 // fixtures must not consume another test's permit while it holds database locks.
 static SCORE_FIXTURE: Mutex<()> = Mutex::const_new(());
+pub(super) static DELIBERATE_ADMISSION_SATURATION: Mutex<()> = Mutex::const_new(());
 
 struct Fixture {
     db: ReplayDb,
@@ -379,6 +380,7 @@ async fn repeated_score_sources_bind_the_driver_text_without_widening_the_filter
 #[tokio::test]
 async fn queued_admission_runs_after_capacity_is_released() -> TestResult<()> {
     let f = Fixture::start().await?;
+    let _saturation = DELIBERATE_ADMISSION_SATURATION.lock().await;
     use crate::units::observability_analytics::{OBSERVABILITY_ADMISSION, OBSERVABILITY_ADMISSION_LIMIT};
     let permits = OBSERVABILITY_ADMISSION.acquire_many(OBSERVABILITY_ADMISSION_LIMIT as u32).await?;
     let router = f.router(true);
