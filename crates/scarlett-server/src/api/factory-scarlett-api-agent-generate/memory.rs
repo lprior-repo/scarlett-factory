@@ -50,6 +50,7 @@ pub(super) struct Call<'a> {
     pub(super) model_id: &'a str,
     pub(super) instructions: &'a [&'a str],
     pub(super) stream: bool,
+    pub(super) read_only: bool,
 }
 
 pub(super) enum Memory {
@@ -72,6 +73,7 @@ pub(super) struct Run {
     estimated: bool,
     task_steps: Vec<TaskStep>,
     incoming: Option<temporal::Input>,
+    read_only: bool,
 }
 
 impl Run {
@@ -126,6 +128,38 @@ struct TaskStep {
     created_at: i64,
 }
 
+pub(super) fn semantic_recall_requested(memory: &Value) -> bool {
+    memory
+        .get("config")
+        .and_then(|config| config.pointer("/options/semanticRecall"))
+        .or_else(|| {
+            memory
+                .get("options")
+                .and_then(|options| options.get("semanticRecall"))
+        })
+        .is_some_and(|value| value == true || value.is_object())
+}
+
+pub(super) fn read_only_requested(request: &Value, config: &Value) -> bool {
+    fn configured(memory: &Value) -> Option<&Value> {
+        memory
+            .get("readOnly")
+            .or_else(|| memory.pointer("/config/options/readOnly"))
+            .or_else(|| memory.pointer("/options/readOnly"))
+    }
+    configured(request)
+        .or_else(|| configured(config))
+        .is_some_and(|value| value == true)
+}
+
+pub(super) fn semantic_recall_error(headers: &HeaderMap) -> Response {
+    native_json(
+        StatusCode::NOT_IMPLEMENTED,
+        json!({"error":"Semantic recall is on for this agent but no embedder is configured; turn off memory.config.options.semanticRecall to use it."}),
+        headers,
+    )
+}
+
 pub(super) async fn prepare(
     pool: &PgPool,
     auth: &RequestAuth,
@@ -135,6 +169,12 @@ pub(super) async fn prepare(
     turns: &[Turn<'_>],
     headers: &HeaderMap,
 ) -> Result<Option<Memory>, Response> {
+    if input
+        .get("memory")
+        .is_some_and(semantic_recall_requested)
+    {
+        return Err(semantic_recall_error(headers));
+    }
     let Some(memory) = input.get("memory").and_then(Value::as_object) else {
         return Ok(None);
     };
@@ -174,7 +214,8 @@ pub(super) async fn prepare(
         Some(_) => return Err(invalid_request(headers, "memory.thread", "Invalid input")),
     };
     let single_user_turn = matches!(turns, [turn] if turn.role == "user");
-    if call.agent_id != "code-agent"
+    if !call.read_only
+        && call.agent_id != "code-agent"
         && (call.stream || (matches!(call.provider, WireKind::Anthropic) && single_user_turn))
     {
         return Ok(Some(Memory::Ephemeral {
@@ -186,6 +227,18 @@ pub(super) async fn prepare(
         return Err(storage_failure(headers));
     };
     let exists = stored_thread.is_some();
+    if call.read_only
+        && !exists
+        && thread_owned_by_another_resource(pool, thread, resource)
+            .await
+            .map_err(|_| storage_failure(headers))?
+    {
+        return Err(native_json(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Session not found"}),
+            headers,
+        ));
+    }
     let mut history = if !exists {
         Vec::new()
     } else if call.agent_id == "code-agent" {
@@ -214,7 +267,8 @@ pub(super) async fn prepare(
     let Some(wire) = memory_wire(call, &history, turns, &context) else {
         return Ok(None);
     };
-    if call.agent_id == "code-agent"
+    if !call.read_only
+        && call.agent_id == "code-agent"
         && estimate_history(
             pool,
             thread,
@@ -227,7 +281,7 @@ pub(super) async fn prepare(
     {
         return Err(storage_failure(headers));
     }
-    if !exists {
+    if !exists && !call.read_only {
         match scarlett_memory::ensure_thread(pool, thread, resource).await {
             Ok(true) => {}
             Ok(false) => {
@@ -240,7 +294,7 @@ pub(super) async fn prepare(
             Err(_) => return Err(storage_failure(headers)),
         }
     }
-    let observer_config = if call.agent_id == "code-agent" && call.stream {
+    let observer_config = if !call.read_only && call.agent_id == "code-agent" && call.stream {
         observer::scoped_config(pool, auth, resource)
             .await
             .map_err(|_| storage_failure(headers))?
@@ -294,8 +348,23 @@ pub(super) async fn prepare(
             estimated: call.agent_id == "code-agent",
             task_steps: Vec::new(),
             incoming,
+            read_only: call.read_only,
         }),
     }))
+}
+
+async fn thread_owned_by_another_resource(
+    pool: &PgPool,
+    thread: &str,
+    resource: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (SELECT 1 FROM scarlett_threads WHERE id=$1 AND "resourceId" IS DISTINCT FROM $2)"#,
+    )
+    .bind(thread)
+    .bind(resource)
+    .fetch_one(pool)
+    .await
 }
 
 async fn estimate_history(
@@ -733,6 +802,18 @@ impl Run {
         user_at: DateTime<Utc>,
         assistant: AssistantMessage<'_>,
     ) -> Result<Vec<Value>, scarlett_memory::MemoryError> {
+        if self.read_only {
+            let mut messages = self.history.clone();
+            messages.push(json!({
+                "id": assistant.id,
+                "role": "assistant",
+                "content": assistant.content,
+                "createdAt": assistant.created_at,
+                "resourceId": self.resource,
+                "threadId": self.thread,
+            }));
+            return Ok(messages);
+        }
         self.save(pool, user_at, Some(assistant)).await?;
         last_messages(pool, &self.thread, &self.resource).await
     }
@@ -759,6 +840,9 @@ impl Run {
         user_at: DateTime<Utc>,
         assistant: Option<AssistantMessage<'_>>,
     ) -> Result<(), scarlett_memory::MemoryError> {
+        if self.read_only {
+            return Ok(());
+        }
         let merge = assistant.is_some()
             && self
                 .inputs
@@ -1045,7 +1129,7 @@ pub(super) struct StreamTurn {
     pool: PgPool,
     run: Run,
     started_at: DateTime<Utc>,
-    observation: observer::Prepared,
+    observation: Option<observer::Prepared>,
 }
 
 impl StreamTurn {
@@ -1062,7 +1146,11 @@ impl StreamTurn {
         wire: &mut WireRequest,
     ) -> Result<Self, observer::Error> {
         let started_at = Utc::now();
-        let observation = observer::prepare(pool, &mut run, started_at, http, wire).await?;
+        let observation = if run.read_only {
+            None
+        } else {
+            Some(observer::prepare(pool, &mut run, started_at, http, wire).await?)
+        };
         if !run.observation_parts.is_empty() {
             run.observed_inputs = run.inputs.len();
             let stored = scarlett_memory::get_thread(pool, &run.thread, &run.resource).await?;
@@ -1107,8 +1195,8 @@ impl StreamTurn {
         &self.run.history
     }
 
-    pub(super) fn observation(&mut self) -> &mut observer::Prepared {
-        &mut self.observation
+    pub(super) fn observation_mut(&mut self) -> Option<&mut observer::Prepared> {
+        self.observation.as_mut()
     }
 
     pub(super) fn record_tools(
@@ -1138,7 +1226,7 @@ impl StreamTurn {
 
     pub(super) fn take_projection(&mut self) -> (Vec<Value>, Vec<Value>, Option<Value>) {
         let (history, input) = self.run.stream_messages(self.started_at);
-        (history, input, self.observation.status.take())
+        (history, input, self.observation.as_mut().and_then(|observation| observation.status.take()))
     }
     pub(super) async fn save(
         &self,
@@ -1148,7 +1236,9 @@ impl StreamTurn {
             .run
             .save_stream(&self.pool, self.started_at, outcome)
             .await?;
-        self.observation.commit(&self.pool).await?;
+        if let Some(observation) = &self.observation {
+            observation.commit(&self.pool).await?;
+        }
         Ok(StreamFinish {
             run: &self.run,
             assistant,
