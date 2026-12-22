@@ -192,7 +192,11 @@ async fn mounted_tool_provider_catalog_returns_registry_data() -> TestResult {
 
     let (status, listed) = get(&router, "/api/tool-providers").await;
     assert_eq!(status, StatusCode::OK, "{listed}");
-    assert!(listed["providers"][0].get("capabilities").is_none());
+    assert_eq!(listed["providers"][0]["capabilities"], json!({
+        "multipleConnectionsPerToolkit":false,
+        "batchConnectionStatus":false,
+        "reauthorizeReusesConnectionId":false
+    }));
 
     let (status, tools) = get(
         &router,
