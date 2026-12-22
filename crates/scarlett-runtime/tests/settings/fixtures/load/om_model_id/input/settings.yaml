@@ -1,0 +1,3 @@
+{
+  "raw": "{\n  \"models\": {\n    \"omModelId\": \"openai/x\",\n    \"modeDefaults\": {\n      \"plan\": \"a\"\n    }\n  }\n}"
+}

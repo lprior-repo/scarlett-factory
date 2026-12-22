@@ -1,0 +1,10 @@
+mod chunk_parity;
+mod embedding_text_parity;
+mod fastembed_parity;
+mod observation_index_live;
+mod observation_index_parity;
+mod ort_missing_library;
+mod ort_not_a_library;
+mod pgvector_parity;
+mod remote_parity;
+mod semantic_index;

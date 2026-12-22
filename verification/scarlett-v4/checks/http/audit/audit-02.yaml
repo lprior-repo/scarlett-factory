@@ -1,0 +1,159 @@
+- id: get_api_datasets_datasetId_items_itemId
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "[none]"
+    actual: "Every request to the datasets handler first runs ready(), which calls ManagedDatasetRuntime::install and issues CREATE TABLE IF NOT EXISTS and CREATE INDEX IF NOT EXISTS with no guard, so this read also runs DDL on every call."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:299 calls ready() before routing, and crates/scarlett-server/src/api/factory-legacy-api-datasets-managed.rs:202 begins the unconditional CREATE TABLE IF NOT EXISTS legacy_dataset_run_jobs statement."
+  note: "The DDL is a no-op once the tables exist, so mutates=false still holds; the item lookup itself is a single SELECT."
+
+- id: delete_api_datasets_datasetId_items_batch
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "[store_delete, store_update]"
+    actual: "No row is deleted; the code bumps legacy_datasets.version, closes matching items by setting validTo, inserts tombstone item rows with isDeleted=true, and inserts a legacy_dataset_versions row, all in one transaction, and the request path also runs the per-request DDL."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:781 is the UPDATE that bumps the dataset version, and lines 786-815 close items and insert tombstones and the version row before commit."
+  - field: postconditions
+    claimed: "Returns deletedCount"
+    actual: "The response reports ids.len() (the number requested), not the number of rows actually tombstoned, so an already-deleted or foreign id is counted as deleted."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:1202 returns json deletedCount ids.len() after record_deletions returns Ok(false) for zero affected rows without treating it as an error."
+  note: "Idempotency=idempotent holds: a repeat with the same ids affects zero rows and rolls back the version bump."
+
+- id: get_api_scores_entity_entityType_entityId
+  verdict: agree
+  field_issues: []
+  note: "list_scoped runs in a REPEATABLE READ, READ ONLY transaction and no write statement was found on this path."
+
+- id: post_api_workflows_workflowId_restart_all_active_workflow_runs_async
+  verdict: unsure
+  field_issues:
+  - field: effects
+    claimed: "[store_update, model_inference]"
+    actual: "Store writes are confirmed (a run lease claim and checkpoint persistence per replayed run), but on the processor-replay path I followed the steps are in-process processor functions with no model call; I did not trace replay for non-processor workflow kinds, so model_inference is not evidenced."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-workflows-execution.rs:516 starts bulk_restart_sweep, and crates/scarlett-server/src/api/factory-legacy-api-workflows.rs:485 is the only processor_output call I found in the replay path."
+  note: "The route name is inverted in code: the '-async' path passes background=false (workflows.rs:737-743), so it runs the sweep to completion before responding, which matches the claimed postcondition; the plain path is the one that spawns in the background."
+
+- id: post_api_agent_controller_controllerId_sessions
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "[store_create, store_update]"
+    actual: "The handler also mutates the in-process session registry, inserting a new Session on first create and reassigning session.thread on an existing one, and both outlive the request."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-agent-controller-lifecycle.rs:724 inserts a new Session into the registry, and line 744 sets session.thread = thread on a live session."
+  - field: postconditions
+    claimed: "existing session is returned unchanged"
+    actual: "For a live session whose thread differs, the handler rebinds the stored session to the new thread and may rebind its stream, so it is changed rather than returned unchanged."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-agent-controller-lifecycle.rs:735-744 compares session.thread with the new thread and calls stream::rebind and then assigns session.thread."
+  note: "Database writes in attach() (thread insert, bind_draft) were not each traced line by line, so the store_update attribution is unverified."
+
+- id: post_api_observability_spans_aggregate
+  verdict: agree
+  field_issues: []
+  note: "The query runs inside BEGIN READ ONLY and is rolled back, so no durable write occurs."
+
+- id: get_web_github_repos
+  verdict: agree
+  field_issues: []
+  note: "The GET is a list call but it deletes a source_control_installations row when GitHub returns 404, so mutates=true and store_delete are correct; kind=action is a judgment call that fits the side effect."
+
+- id: post_api_agents_agentId_threads_abort
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "[store_update]"
+    actual: "No database statement runs on this path; the abort sends a cancel signal to the in-memory active run and, when clearPendingSignals is true, drains the in-memory deferred queue with ReservationCanceled."
+    evidence: "crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:445-480 abort_thread takes the in-memory hub lock, drains channel.deferred at line 472, and then calls cancel via abort_active."
+  note: "Any DB write would come only from the cancelled run's own shutdown path, which I did not trace."
+
+- id: get_api_background_tasks_backgroundTaskId
+  verdict: agree
+  field_issues: []
+  note: "The route requires SCARLETT_BACKGROUND_TASK_READS to equal 'yes' and reads inside a REPEATABLE READ, READ ONLY snapshot."
+
+- id: post_api_agent_controller_controllerId_sessions_sessionId_notifications
+  verdict: disagree
+  field_issues:
+  - field: idempotency
+    claimed: natural_key
+    actual: "Only a signal carrying dedupeKey or coalesceKey is keyed; with neither field, each call inserts a new legacy_notifications row, so the operation is not idempotent by key."
+    evidence: "crates/scarlett-runtime/src/pg/notifications.rs:10-34 coalesces only when dedupeKey or coalesceKey is non-empty, and line 63 otherwise inserts a fresh row."
+  - field: effects
+    claimed: "[store_create]"
+    actual: "A keyed repeat takes an advisory lock and updates the existing pending row (coalescedCount incremented) instead of inserting, so store_update is also present."
+    evidence: "crates/scarlett-runtime/src/pg/notifications.rs:34 is the UPDATE legacy_notifications that coalesces into the pending row."
+  note: "Receipt keys are fine; the failure is only the unkeyed case."
+
+- id: get_web_factory_projects_id_health_thresholds
+  verdict: agree
+  field_issues: []
+  note: "The query is a read, and encode_thresholds falls back to the in-code default body when stored settings are missing or unusable."
+
+- id: post_api_observability_scores_timeseries
+  verdict: agree
+  field_issues: []
+  note: "The timeseries executor opens a BEGIN READ ONLY transaction, so no mutation occurs."
+
+- id: patch_api_stored_workspaces_storedWorkspaceId
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "[store_update]"
+    actual: "A changed config also inserts a new legacy_workspace_versions row, which is a store_create, in addition to the workspace row UPDATE that runs on every call."
+    evidence: "crates/scarlett-server/src/api/factory-stored-workspaces.rs:53 is the INSERT INTO legacy_workspace_versions inside create_workspace_version, called when any tracked field changed."
+  note: "The workspace row UPDATE at line 337 also runs unconditionally, so updatedAt changes even on a no-op patch; idempotent is still defensible for the config."
+
+- id: post_api_stored_agents
+  verdict: agree
+  field_issues: []
+  note: "The insert is ON CONFLICT DO NOTHING and maps a duplicate to DuplicateAgent, which matches natural_key; the handler also runs the per-process table ensure, which is not listed."
+
+- id: get_api_workspaces_workspaceId_skills_sh_popular
+  verdict: unsure
+  field_issues:
+  - field: preconditions
+    claimed: "Caller is signed in"
+    actual: "The handler itself performs no sign-in check; it only parses query numbers and fetches the upstream skills.sh registry."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-workspaces.rs:566-591 takes only the Request and calls skills_sh_get with no auth extraction."
+  note: "The sign-in requirement may be enforced by routing outside this handler, which I did not trace; the mutation and effect fields are correct (no write, upstream HTTP read only)."
+
+- id: get_api_stored_agents_storedAgentId
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "[none]"
+    actual: "The first request to the stored-agents handler in a process runs CREATE TABLE IF NOT EXISTS for legacy_agents, the favorites table and legacy_agent_versions through a OnceCell, so DDL is an effect of this GET."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:1173 calls ensure_tables before routing, and lines 87-99 run the CREATE statements once via readiness.0.get_or_try_init."
+  - field: postconditions
+    claimed: "Nothing is written"
+    actual: "Nothing is written to rows, but DDL can run once per process on the first request."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:82 defines CREATE_AGENTS as CREATE TABLE IF NOT EXISTS legacy_agents."
+  note: "After the first call the OnceCell short-circuits, so the DDL is a one-time startup effect rather than a per-call write."
+
+- id: get_api_datasets_datasetId_experiments
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "[none]"
+    actual: "Every datasets request runs ready() before dispatch, and ready() calls ManagedDatasetRuntime::install, which issues CREATE TABLE IF NOT EXISTS statements on every call, so this list runs DDL too."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:299 calls ready() before routing to list_experiments, and crates/scarlett-server/src/api/factory-legacy-api-datasets-managed.rs:202 holds the unguarded CREATE TABLE IF NOT EXISTS."
+  note: "The experiments list itself is a read-only SELECT with pagination, so mutates=false holds."
+
+- id: get_api_agent_controller_controllerId_sessions_sessionId_threads
+  verdict: agree
+  field_issues: []
+  note: "The thread list is a read (THREADS_SQL stream), with no write statements on the path."
+
+- id: get_api_agents_agentId
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "[none]"
+    actual: "On a registry-snapshot miss the handler calls editor_agent, which calls ensure_tables and so can run the stored-agents CREATE TABLE IF NOT EXISTS statements once per process."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-stored-agents.rs:302 calls ensure_tables inside editor_agent, which agent_detail (crates/scarlett-server/src/api/factory-legacy-api-agents.rs:1284) calls on a registry-snapshot miss."
+  note: "The registry-snapshot path (factory-legacy-api-agents.rs:45) is a pure in-memory read and does not run DDL; only the stored-agent fallback does."
+
+- id: get_web_source_control_projects_id_sessions
+  verdict: agree
+  field_issues: []
+  note: "sessions() opens a REPEATABLE READ, READ ONLY transaction and only selects rows."
