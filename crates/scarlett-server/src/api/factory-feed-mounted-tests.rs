@@ -384,16 +384,21 @@ async fn mounted_transition_only_changes_cards_normalized_at_boot() -> Result<()
         "/web/factory/projects/{}/work-items/{}/transition",
         f.project, legacy_id
     );
-    let rejected = f
-        .move_at(
-            &path,
-            "held",
-            1,
-            uuid::Uuid::new_v4(),
-            StatusCode::UNPROCESSABLE_ENTITY,
-        )
-        .await?;
-    assert_eq!(rejected["status"], json!("rejected"));
+    let response = request(
+        &f.router,
+        Method::POST,
+        &path,
+        Some(json!({
+            "board":"move-test",
+            "stage":"held",
+            "expectedRevision":1,
+            "requestId":uuid::Uuid::new_v4().to_string(),
+            "cause":"Move from mounted fixture"
+        })),
+    )
+    .await?;
+    let payload = response_json(response, StatusCode::NOT_FOUND).await?;
+    assert_eq!(payload["error"], "Work item not found");
     assert_eq!(crate::units::complete_legacy_split(&f.pool).await?, 1);
     let mut guard = f.pool.begin().await?;
     sqlx::query("LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE")

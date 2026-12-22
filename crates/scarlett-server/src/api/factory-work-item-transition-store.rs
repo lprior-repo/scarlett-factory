@@ -64,11 +64,6 @@ pub(super) enum Outcome {
     OutsideContract,
     Missing,
     Replay(Value),
-    Rejected {
-        result: Value,
-        from: String,
-        title: String,
-    },
     Evaluated {
         result: Value,
         from: Option<String>,
@@ -287,7 +282,7 @@ async fn commit_once(
         armed,
     }) = card
     else {
-        return refuse_vanished(tx, request, from, title).await;
+        return refuse_absent(tx, request).await;
     };
     let Some(current) = stage(&stages) else {
         return Ok(Outcome::OutsideContract);
@@ -632,16 +627,6 @@ async fn record_refusal(
     record_evaluation(&mut tx, request, &result, now).await?;
     tx.commit().await?;
     Ok(result)
-}
-
-async fn refuse_vanished(
-    tx: Transaction<'_, Postgres>,
-    request: &Move<'_>,
-    _from: &str,
-    _title: String,
-) -> Result<Outcome, sqlx::Error> {
-    record_missing_card(tx, request).await?;
-    Ok(Outcome::Missing)
 }
 
 async fn record_receipt(

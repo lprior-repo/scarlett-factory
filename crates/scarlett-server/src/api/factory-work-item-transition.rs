@@ -258,23 +258,6 @@ pub(super) async fn handle(
         Ok(Outcome::ConflictingReplay) => {
             error(StatusCode::CONFLICT, "request_id_conflict", headers)
         }
-        Ok(Outcome::Rejected {
-            result,
-            from,
-            title,
-        }) => {
-            audit(
-                pool,
-                &project,
-                &input,
-                Some(&from),
-                Some(&title),
-                &result,
-                headers,
-            )
-            .await;
-            respond(result, headers)
-        }
         Ok(Outcome::Evaluated {
             result,
             from,
