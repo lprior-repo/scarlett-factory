@@ -17,6 +17,15 @@ async fn next(client: &mut Client) -> TestResult<String> {
         .ok_or("stream ended")??;
     Ok(message.into_text()?.to_string())
 }
+async fn wait_status(client: &mut Client, expected: &str) -> TestResult<()> {
+    for _ in 0..32 {
+        let text = next(client).await?;
+        if text.starts_with('{') && serde_json::from_str::<Value>(&text)?["status"] == expected {
+            return Ok(());
+        }
+    }
+    Err(format!("browser stream did not report {expected}").into())
+}
 async fn get_frame(client: &mut Client) -> TestResult<()> {
     let mut streaming = false;
     let mut viewport = false;
@@ -52,7 +61,7 @@ async fn reject(url: &str, origin: Option<&str>) -> TestResult {
     };
     assert!(matches!(
         response.status(),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
     ));
     Ok(())
 }
@@ -78,6 +87,17 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
     let hit = clicked.clone();
     let pages=Router::new().route("/page",get(||async{Html(r#"<!doctype html><a href="/clicked" style="position:fixed;inset:0;background:green">Click the test link</a>"#)})).route("/clicked",get(move ||async move{hit.notify_one();"success"}));
     let site = tokio::spawn(async move { axum::serve(page, pages).await });
+    let (_, before) = send(
+        &router,
+        Method::GET,
+        &format!("{BASE}/session?threadId=one"),
+        None,
+    )
+    .await?;
+    assert_eq!(
+        before,
+        json!({"hasSession":false,"screencastAvailable":true})
+    );
     let (status, issued) = send(
         &router,
         Method::POST,
@@ -92,6 +112,7 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
     let upgrade = format!("{ws}&ticket={ticket}");
     reject(&upgrade.replace("threadId=one", "threadId=two"), None).await?;
     reject(&upgrade.replace("code-agent", "workflow-builder"), None).await?;
+    reject(&upgrade.replace("code-agent", "no-such-agent"), None).await?;
     reject(&upgrade, Some("https://other.invalid")).await?;
     let (mut first, response) = connect_async(&upgrade).await?;
     assert_eq!(response.status(), 101);
@@ -99,7 +120,20 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
         serde_json::from_str::<Value>(&next(&mut first).await?)?["status"],
         "connected"
     );
+    wait_status(&mut first, "browser_starting").await?;
     reject(&upgrade, None).await?;
+    wait_status(&mut first, "streaming").await?;
+    let (_, launched) = send(
+        &router,
+        Method::GET,
+        &format!("{BASE}/session?threadId=one"),
+        None,
+    )
+    .await?;
+    assert_eq!(
+        launched,
+        json!({"hasSession":true,"screencastAvailable":true})
+    );
     let path = "/api/agents/code-agent/tools/browser_goto";
     let (_, tool) = send(&router, Method::GET, path, None).await?;
     assert_eq!(tool["id"], "browser_goto");

@@ -56,6 +56,9 @@ pub(super) async fn handle(
     ) {
         return response;
     }
+    if let Some(response) = validate_objective_fields(operation, body.as_ref(), &headers) {
+        return response;
+    }
     let owner = match sqlx::query_scalar::<_, String>(
         r#"SELECT "resourceId" FROM scarlett_threads WHERE id = $1"#,
     )
@@ -125,6 +128,35 @@ enum Operation {
     Set,
     Update,
     Delete,
+}
+
+fn validate_objective_fields(
+    operation: Operation,
+    body: Option<&serde_json::Value>,
+    headers: &axum::http::HeaderMap,
+) -> Option<Response> {
+    if operation == Operation::Delete {
+        return None;
+    }
+    let Some(serde_json::Value::Object(fields)) = body else {
+        return None;
+    };
+    let allowed = match operation {
+        Operation::Set => &["objective", "judgeModelId", "maxRuns"][..],
+        Operation::Update => &["judgeModelId", "maxRuns", "status"][..],
+        Operation::Delete => &[][..],
+    };
+    let unknown = fields.keys().find(|field| !allowed.contains(&field.as_str()));
+    unknown.map(|field| {
+        native_json(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error":"Invalid request body",
+                "issues":[{"field":field,"message":"Unrecognized key"}]
+            }),
+            headers,
+        )
+    })
 }
 
 fn thread_not_found(headers: &axum::http::HeaderMap) -> Response {
