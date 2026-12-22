@@ -1,5 +1,5 @@
 \ir ../project-storage-fixtures.sql
-INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
+INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
 VALUES
   ('perm-write-live','local','Live synthetic','{}',now(),now()),
   ('perm-write-cold','local','Cold synthetic','{"permissionRules":{"categories":{"edit":"deny"},"tools":{"alpha_tool":"allow"}}}',now(),now()),

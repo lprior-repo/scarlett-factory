@@ -9,8 +9,8 @@ use crate::json::{JsonValue, parse_json, parse_jsonl};
 use crate::util::{
     DEFAULT_ENCRYPTION_KEY, DEFAULT_HTTP_PORT, DEFAULT_PG_PORT, DEFAULT_STATE_SECRET,
     ManagedProcess, PgCluster, TempDir, assert_equal_text, copy_app_tree,
-    ensure_no_runtime_env_files, env_u16, env_u64, is_uuid_v4, parity_root, require_tool,
-    run_psql_file, run_psql_sql, run_self_in_bwrap, wait_health_ready,
+    ensure_no_runtime_env_files, env_u16, env_u64, is_uuid_v4, parity_root, repo_root,
+    require_tool, run_psql_file, run_psql_sql, run_self_in_bwrap, wait_health_ready,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,31 +94,31 @@ impl LabSuite {
 pub fn suite_rows_sql(suite: LabSuite) -> &'static str {
     match suite {
         LabSuite::Abort => {
-            "SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\") ORDER BY id),'[]'::json) FROM mastra_threads WHERE id LIKE 'abort-glm-%';"
+            "SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\") ORDER BY id),'[]'::json) FROM scarlett_threads WHERE id LIKE 'abort-glm-%';"
         }
         LabSuite::ActiveRun => {
-            "SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\") ORDER BY id),'[]'::json) FROM mastra_threads WHERE id LIKE 'active-run-glm-%';"
+            "SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\") ORDER BY id),'[]'::json) FROM scarlett_threads WHERE id LIKE 'active-run-glm-%';"
         }
         LabSuite::GoalView => {
-            "SELECT json_build_object('threads', COALESCE((SELECT json_agg(json_build_object('id',id,'resourceId',\"resourceId\") ORDER BY id) FROM mastra_threads WHERE id LIKE 'goal-glm-%'),'[]'::json), 'states', COALESCE((SELECT json_agg(json_build_object('threadId',\"threadId\",'type',\"type\") ORDER BY \"threadId\") FROM mastra_thread_state WHERE \"threadId\" LIKE 'goal-glm-%'),'[]'::json));"
+            "SELECT json_build_object('threads', COALESCE((SELECT json_agg(json_build_object('id',id,'resourceId',\"resourceId\") ORDER BY id) FROM scarlett_threads WHERE id LIKE 'goal-glm-%'),'[]'::json), 'states', COALESCE((SELECT json_agg(json_build_object('threadId',\"threadId\",'type',\"type\") ORDER BY \"threadId\") FROM scarlett_thread_state WHERE \"threadId\" LIKE 'goal-glm-%'),'[]'::json));"
         }
         LabSuite::ModelSelect => {
-            "SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\",'title',title,'metadata',metadata) ORDER BY id),'[]'::json) FROM mastra_threads WHERE id LIKE 'ms-%';"
+            "SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\",'title',title,'metadata',metadata) ORDER BY id),'[]'::json) FROM scarlett_threads WHERE id LIKE 'ms-%';"
         }
         LabSuite::OmOverview => {
-            "SELECT json_build_object('threads', COALESCE((SELECT json_agg(json_build_object('id',id,'resourceId',\"resourceId\") ORDER BY id) FROM mastra_threads WHERE id LIKE 'glm-state-%'),'[]'::json), 'messages', COALESCE((SELECT json_agg(json_build_object('id',id,'threadId',thread_id) ORDER BY id) FROM mastra_messages WHERE thread_id LIKE 'glm-state-%'),'[]'::json), 'states', COALESCE((SELECT json_agg(json_build_object('threadId',\"threadId\",'type',type) ORDER BY \"threadId\",type) FROM mastra_thread_state WHERE \"threadId\" LIKE 'glm-state-%'),'[]'::json));"
+            "SELECT json_build_object('threads', COALESCE((SELECT json_agg(json_build_object('id',id,'resourceId',\"resourceId\") ORDER BY id) FROM scarlett_threads WHERE id LIKE 'glm-state-%'),'[]'::json), 'messages', COALESCE((SELECT json_agg(json_build_object('id',id,'threadId',thread_id) ORDER BY id) FROM scarlett_messages WHERE thread_id LIKE 'glm-state-%'),'[]'::json), 'states', COALESCE((SELECT json_agg(json_build_object('threadId',\"threadId\",'type',type) ORDER BY \"threadId\",type) FROM scarlett_thread_state WHERE \"threadId\" LIKE 'glm-state-%'),'[]'::json));"
         }
         LabSuite::OmRead => {
-            "SELECT json_build_object('threads', COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\") ORDER BY id),'[]'::json), 'records', COALESCE(json_agg(json_build_object('id',id,'lookupKey',\"lookupKey\",'generationCount',\"generationCount\",'supersededBy',\"supersededBy\",'pendingMessageTokens',\"pendingMessageTokens\") ORDER BY id),'[]'::json)) FROM mastra_observational_memory;"
+            "SELECT json_build_object('threads', COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\") ORDER BY id),'[]'::json), 'records', COALESCE(json_agg(json_build_object('id',id,'lookupKey',\"lookupKey\",'generationCount',\"generationCount\",'supersededBy',\"supersededBy\",'pendingMessageTokens',\"pendingMessageTokens\") ORDER BY id),'[]'::json)) FROM scarlett_observational_memory;"
         }
         LabSuite::ResourceView => {
-            "SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\",'forkedSubagent',metadata->'forkedSubagent') ORDER BY id),'[]'::json) FROM mastra_threads;"
+            "SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\",'forkedSubagent',metadata->'forkedSubagent') ORDER BY id),'[]'::json) FROM scarlett_threads;"
         }
         LabSuite::ThreadOwner => {
-            "SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\",'title',title,'metadata',metadata) ORDER BY id),'[]'::json) FROM mastra_threads WHERE id LIKE 'owner-glm-t-%';"
+            "SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\",'title',title,'metadata',metadata) ORDER BY id),'[]'::json) FROM scarlett_threads WHERE id LIKE 'owner-glm-t-%';"
         }
         LabSuite::ThreadSwitch => {
-            "SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\") ORDER BY id),'[]'::json) FROM mastra_threads WHERE id LIKE 'switch-glm-%';"
+            "SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\") ORDER BY id),'[]'::json) FROM scarlett_threads WHERE id LIKE 'switch-glm-%';"
         }
         LabSuite::WebProviderKey => crate::capture_web::WEB_PROVIDER_KEY_ROWS_SQL,
         LabSuite::WebConfigProviders => crate::capture_web::WEB_CONFIG_PROVIDERS_SELECTION_SQL,
@@ -126,7 +126,7 @@ pub fn suite_rows_sql(suite: LabSuite) -> &'static str {
     }
 }
 
-pub const MODEL_SELECT_SEED_SQL: &str = "INSERT INTO mastra_threads (id,\"resourceId\",title,metadata,\"createdAt\",\"updatedAt\") VALUES ('ms-cold-thread','local','Cold model selection','{}',now() - interval '1 day',now() - interval '1 day'), ('ms-foreign-thread','foreign-synthetic','Foreign synthetic','{\"currentModelId\":\"synthetic/before\"}',now() - interval '1 day',now() - interval '1 day');";
+pub const MODEL_SELECT_SEED_SQL: &str = "INSERT INTO scarlett_threads (id,\"resourceId\",title,metadata,\"createdAt\",\"updatedAt\") VALUES ('ms-cold-thread','local','Cold model selection','{}',now() - interval '1 day',now() - interval '1 day'), ('ms-foreign-thread','foreign-synthetic','Foreign synthetic','{\"currentModelId\":\"synthetic/before\"}',now() - interval '1 day',now() - interval '1 day');";
 
 pub fn cmd_capture_controller_http(args: &[String]) -> Result<(), String> {
     let req_path = args
@@ -319,12 +319,12 @@ fn spawn_lab_server(
                 ("HOME", &home),
                 ("DATABASE_URL", &db),
                 ("SCARLETT_PARITY_DISPOSABLE_DB", "yes"),
-                ("MASTRA_TELEMETRY_DISABLED", "1"),
+                ("SCARLETT_TELEMETRY_DISABLED", "1"),
                 ("FACTORY_CREDENTIAL_ENCRYPTION_KEY", DEFAULT_ENCRYPTION_KEY),
                 ("FACTORY_STATE_SECRET", DEFAULT_STATE_SECRET),
                 ("PORT", &http_port_str),
                 ("HOST", "127.0.0.1"),
-                ("MASTRA_AUTO_REFRESH_PROVIDERS", "false"),
+                ("SCARLETT_AUTO_REFRESH_PROVIDERS", "false"),
             ],
             None,
             &log,
@@ -556,7 +556,7 @@ pub fn cmd_capture_controller_perm_view_glm(args: &[String]) -> Result<(), Strin
             pg.start(10)?;
             pg.createdb("scarlett_rust_parity")?;
             let db = pg.database_url("scarlett_rust_parity");
-            let dump_sql = "SELECT COALESCE(json_agg(json_build_object('id',id,'metadata',metadata) ORDER BY id),'[]'::json) FROM mastra_threads WHERE id LIKE 'perm-view-glm-%';";
+            let dump_sql = "SELECT COALESCE(json_agg(json_build_object('id',id,'metadata',metadata) ORDER BY id),'[]'::json) FROM scarlett_threads WHERE id LIKE 'perm-view-glm-%';";
 
             let mut srv =
                 spawn_lab_server("original", lab, app, "", DEFAULT_PG_PORT, DEFAULT_HTTP_PORT)?;
@@ -587,7 +587,7 @@ pub fn cmd_capture_controller_perm_view_glm(args: &[String]) -> Result<(), Strin
             let persisted = parse_json(&run_psql_sql(&db, dump_sql)?)?;
 
             let native = if !binary.is_empty() {
-                run_psql_sql(&db, "TRUNCATE mastra_threads, source_control_sessions;")?;
+                run_psql_sql(&db, "TRUNCATE scarlett_threads, source_control_sessions;")?;
                 if fixture.is_file() {
                     run_psql_file(&db, &fixture)?;
                 }
@@ -636,7 +636,7 @@ pub fn cmd_capture_controller_permissions_write_5090(args: &[String]) -> Result<
             pg.start(10)?;
             pg.createdb("scarlett_rust_parity")?;
             let db = pg.database_url("scarlett_rust_parity");
-            let dump_sql = "SELECT COALESCE(json_agg(json_build_object('id',id,'metadata',metadata) ORDER BY id),'[]'::json) FROM mastra_threads WHERE id LIKE 'perm-write-%';";
+            let dump_sql = "SELECT COALESCE(json_agg(json_build_object('id',id,'metadata',metadata) ORDER BY id),'[]'::json) FROM scarlett_threads WHERE id LIKE 'perm-write-%';";
 
             let mut srv =
                 spawn_lab_server("original", lab, app, "", DEFAULT_PG_PORT, DEFAULT_HTTP_PORT)?;
@@ -675,7 +675,7 @@ pub fn cmd_capture_controller_permissions_write_5090(args: &[String]) -> Result<
             let mut native_rows = JsonValue::Array(Vec::new());
             let mut native_rules = JsonValue::Array(Vec::new());
             if !binary.is_empty() {
-                run_psql_sql(&db, "TRUNCATE mastra_threads, source_control_sessions;")?;
+                run_psql_sql(&db, "TRUNCATE scarlett_threads, source_control_sessions;")?;
                 if fixture.is_file() {
                     run_psql_file(&db, &fixture)?;
                 }
@@ -729,15 +729,16 @@ pub fn cmd_capture_controller_permissions_write_5090(args: &[String]) -> Result<
 
 pub fn cmd_capture_controller_state_write_glm(args: &[String]) -> Result<(), String> {
     let native_only = env::var("STATE_WRITE_NATIVE_ONLY").unwrap_or_default() == "yes";
-    let root = parity_root()?;
     if args.first().map(String::as_str) != Some("--inner") {
-        let app_manifest = root.join("../app/Cargo.toml");
+        let app_manifest = repo_root()?.join("Cargo.toml");
         let status = Command::new("cargo")
             .args([
                 "build",
                 "--locked",
                 "--manifest-path",
                 &app_manifest.to_string_lossy(),
+                "--package",
+                "scarlett-server",
                 "--bin",
                 "capture-controller-state-write",
             ])
@@ -761,7 +762,11 @@ pub fn cmd_capture_controller_state_write_glm(args: &[String]) -> Result<(), Str
             let helper = env::var("HELPER").unwrap_or_else(|_| {
                 env::var("CARGO_TARGET_DIR")
                     .map(|d| format!("{d}/debug/capture-controller-state-write"))
-                    .unwrap_or_else(|_| "target/debug/capture-controller-state-write".to_string())
+                    .unwrap_or_else(|_| {
+                        repo_root()
+                            .map(|repo| repo.join("target/debug/capture-controller-state-write").display().to_string())
+                            .unwrap_or_else(|_| "target/debug/capture-controller-state-write".to_string())
+                    })
             });
             let mut pg = PgCluster::from_existing(lab, DEFAULT_PG_PORT);
             pg.start(10)?;
@@ -859,7 +864,7 @@ pub fn cmd_capture_controller_steer(args: &[String]) -> Result<(), String> {
                 spawn_lab_server("original", lab, app, "", DEFAULT_PG_PORT, DEFAULT_HTTP_PORT)?;
             run_psql_sql(
                 &db,
-                "INSERT INTO mastra_threads (id,\"resourceId\",title,metadata,\"createdAt\",\"updatedAt\") VALUES ('steer-cold-thread','local','Cold steer synthetic','{}',now(),now()), ('steer-foreign-thread','steer-foreign-res','Foreign steer synthetic','{}',now(),now()) ON CONFLICT (id) DO NOTHING;",
+                "INSERT INTO scarlett_threads (id,\"resourceId\",title,metadata,\"createdAt\",\"updatedAt\") VALUES ('steer-cold-thread','local','Cold steer synthetic','{}',now(),now()), ('steer-foreign-thread','steer-foreign-res','Foreign steer synthetic','{}',now(),now()) ON CONFLICT (id) DO NOTHING;",
             )?;
 
             let raw_cases = fs::read_to_string(root.join("capture-controller-steer.jsonl"))
@@ -997,8 +1002,8 @@ pub fn cmd_capture_controller_thread_clone_glm(args: &[String]) -> Result<(), St
             pg.createdb("scarlett_rust_parity")?;
             let db = pg.database_url("scarlett_rust_parity");
 
-            let rows_sql = "SELECT COALESCE(json_agg(json_build_object('id', CASE WHEN id ~ '^[0-9a-f]{8}-' THEN '<uuid>' ELSE id END, 'resourceId',\"resourceId\",'title',title,'metadata',metadata, 'createdAtIsZ', \"createdAt\" = \"createdAtZ\" AT TIME ZONE 'UTC', 'updatedAtIsZ', \"updatedAt\" = \"updatedAtZ\" AT TIME ZONE 'UTC') ORDER BY \"createdAtZ\", id),'[]'::json) FROM mastra_threads WHERE id LIKE 'thread-clone-glm-%' OR metadata ? 'clone';";
-            let msgs_sql = "SELECT COALESCE(json_agg(json_build_object('content', content, 'role', role, 'type', type, 'resourceId',\"resourceId\") ORDER BY content, role, type),'[]'::json) FROM mastra_messages WHERE thread_id IN (SELECT id FROM mastra_threads WHERE metadata ? 'clone');";
+            let rows_sql = "SELECT COALESCE(json_agg(json_build_object('id', CASE WHEN id ~ '^[0-9a-f]{8}-' THEN '<uuid>' ELSE id END, 'resourceId',\"resourceId\",'title',title,'metadata',metadata, 'createdAtIsZ', \"createdAt\" = \"createdAtZ\" AT TIME ZONE 'UTC', 'updatedAtIsZ', \"updatedAt\" = \"updatedAtZ\" AT TIME ZONE 'UTC') ORDER BY \"createdAtZ\", id),'[]'::json) FROM scarlett_threads WHERE id LIKE 'thread-clone-glm-%' OR metadata ? 'clone';";
+            let msgs_sql = "SELECT COALESCE(json_agg(json_build_object('content', content, 'role', role, 'type', type, 'resourceId',\"resourceId\") ORDER BY content, role, type),'[]'::json) FROM scarlett_messages WHERE thread_id IN (SELECT id FROM scarlett_threads WHERE metadata ? 'clone');";
             let ids_sql = "SELECT COALESCE(json_agg(json_build_object('session_id', session_id, 'user_id', user_id, 'org_id', org_id) ORDER BY session_id),'[]'::json) FROM source_control_sessions WHERE session_id LIKE 'thread-clone-glm-%';";
 
             let mut srv =
@@ -1032,7 +1037,7 @@ pub fn cmd_capture_controller_thread_clone_glm(args: &[String]) -> Result<(), St
             .map_err(|e| format!("write original.json: {e}"))?;
 
             if !binary.is_empty() {
-                run_psql_sql(&db, "DELETE FROM mastra_threads WHERE metadata ? 'clone';")?;
+                run_psql_sql(&db, "DELETE FROM scarlett_threads WHERE metadata ? 'clone';")?;
                 let mut nsrv = spawn_lab_server(
                     "native",
                     lab,
@@ -1077,7 +1082,7 @@ pub fn cmd_capture_controller_thread_create_glm(args: &[String]) -> Result<(), S
             pg.createdb("scarlett_rust_parity")?;
             let db = pg.database_url("scarlett_rust_parity");
 
-            let rows_sql = "SELECT COALESCE(json_agg(json_build_object('id', CASE WHEN id ~ '^[0-9a-f]{8}-' THEN '<uuid>' ELSE id END, 'resourceId',\"resourceId\",'title',title,'metadata',metadata, 'createdAtIsZ', \"createdAt\" = \"createdAtZ\" AT TIME ZONE 'UTC', 'updatedAtIsZ', \"updatedAt\" = \"updatedAtZ\" AT TIME ZONE 'UTC') ORDER BY \"createdAtZ\", id),'[]'::json) FROM mastra_threads WHERE id LIKE 'thread-create-glm-%' OR \"resourceId\" IN ('local','foreign-synthetic','peer-user','thread-create-glm-self');";
+            let rows_sql = "SELECT COALESCE(json_agg(json_build_object('id', CASE WHEN id ~ '^[0-9a-f]{8}-' THEN '<uuid>' ELSE id END, 'resourceId',\"resourceId\",'title',title,'metadata',metadata, 'createdAtIsZ', \"createdAt\" = \"createdAtZ\" AT TIME ZONE 'UTC', 'updatedAtIsZ', \"updatedAt\" = \"updatedAtZ\" AT TIME ZONE 'UTC') ORDER BY \"createdAtZ\", id),'[]'::json) FROM scarlett_threads WHERE id LIKE 'thread-create-glm-%' OR \"resourceId\" IN ('local','foreign-synthetic','peer-user','thread-create-glm-self');";
             let ids_sql = "SELECT COALESCE(json_agg(json_build_object('session_id', session_id, 'user_id', user_id, 'org_id', org_id) ORDER BY session_id),'[]'::json) FROM source_control_sessions WHERE session_id LIKE 'thread-create-glm-%';";
 
             let mut srv =
@@ -1112,7 +1117,7 @@ pub fn cmd_capture_controller_thread_create_glm(args: &[String]) -> Result<(), S
             if !binary.is_empty() {
                 run_psql_sql(
                     &db,
-                    "DELETE FROM mastra_threads WHERE id NOT IN ('thread-create-glm-foreign','thread-create-glm-self','thread-create-glm-peer');",
+                    "DELETE FROM scarlett_threads WHERE id NOT IN ('thread-create-glm-foreign','thread-create-glm-self','thread-create-glm-peer');",
                 )?;
                 let mut nsrv = spawn_lab_server(
                     "native",
@@ -1147,15 +1152,16 @@ pub fn cmd_capture_controller_thread_create_glm(args: &[String]) -> Result<(), S
 
 pub fn cmd_capture_controller_tool_suspension_glm(args: &[String]) -> Result<(), String> {
     let native_only = env::var("NATIVE_ONLY").unwrap_or_default() == "yes";
-    let root = parity_root()?;
     if args.first().map(String::as_str) != Some("--inner") {
-        let app_manifest = root.join("../app/Cargo.toml");
+        let app_manifest = repo_root()?.join("Cargo.toml");
         let status = Command::new("cargo")
             .args([
                 "build",
                 "--locked",
                 "--manifest-path",
                 &app_manifest.to_string_lossy(),
+                "--package",
+                "scarlett-server",
                 "--bin",
                 "capture-controller-tool-suspension",
             ])
@@ -1182,7 +1188,9 @@ pub fn cmd_capture_controller_tool_suspension_glm(args: &[String]) -> Result<(),
                 env::var("CARGO_TARGET_DIR")
                     .map(|d| format!("{d}/debug/capture-controller-tool-suspension"))
                     .unwrap_or_else(|_| {
-                        "target/debug/capture-controller-tool-suspension".to_string()
+                        repo_root()
+                            .map(|repo| repo.join("target/debug/capture-controller-tool-suspension").display().to_string())
+                            .unwrap_or_else(|_| "target/debug/capture-controller-tool-suspension".to_string())
                     })
             });
             let mut pg = PgCluster::from_existing(lab, pg_port);
@@ -1271,19 +1279,19 @@ fn dump_tool_suspension_rows(db: &str, exclude_active: bool) -> Result<JsonValue
     let threads = parse_json(&run_psql_sql(
         db,
         &format!(
-            "SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\") ORDER BY id),'[]'::json) FROM mastra_threads WHERE id LIKE 'ts-glm-%' AND {t_e};"
+            "SELECT COALESCE(json_agg(json_build_object('id',id,'resourceId',\"resourceId\") ORDER BY id),'[]'::json) FROM scarlett_threads WHERE id LIKE 'ts-glm-%' AND {t_e};"
         ),
     )?)?;
     let messages = parse_json(&run_psql_sql(
         db,
         &format!(
-            "SELECT COALESCE(json_agg(json_build_object('id',id,'threadId',thread_id) ORDER BY id),'[]'::json) FROM mastra_messages WHERE thread_id LIKE 'ts-glm-%' AND {m_e};"
+            "SELECT COALESCE(json_agg(json_build_object('id',id,'threadId',thread_id) ORDER BY id),'[]'::json) FROM scarlett_messages WHERE thread_id LIKE 'ts-glm-%' AND {m_e};"
         ),
     )?)?;
     let states = parse_json(&run_psql_sql(
         db,
         &format!(
-            "SELECT COALESCE(json_agg(json_build_object('threadId',\"threadId\",'type',type) ORDER BY \"threadId\",type),'[]'::json) FROM mastra_thread_state WHERE \"threadId\" LIKE 'ts-glm-%' AND {s_e};"
+            "SELECT COALESCE(json_agg(json_build_object('threadId',\"threadId\",'type',type) ORDER BY \"threadId\",type),'[]'::json) FROM scarlett_thread_state WHERE \"threadId\" LIKE 'ts-glm-%' AND {s_e};"
         ),
     )?)?;
     let has_mem = run_psql_sql(db, "SELECT to_regclass('memory_messages') IS NOT NULL;")? == "t";
@@ -1306,15 +1314,16 @@ fn dump_tool_suspension_rows(db: &str, exclude_active: bool) -> Result<JsonValue
 }
 
 pub fn cmd_capture_live_controller_http(args: &[String]) -> Result<(), String> {
-    let root = parity_root()?;
     if args.first().map(String::as_str) != Some("--inner") {
-        let app_manifest = root.join("../app/Cargo.toml");
+        let app_manifest = repo_root()?.join("Cargo.toml");
         let status = Command::new("cargo")
             .args([
                 "build",
                 "--locked",
                 "--manifest-path",
                 &app_manifest.to_string_lossy(),
+                "--package",
+                "scarlett-server",
                 "--bin",
                 "capture-live-controller-http",
             ])
@@ -1371,7 +1380,7 @@ pub fn cmd_capture_live_controller_http(args: &[String]) -> Result<(), String> {
             let mut http_val = parse_json(&String::from_utf8_lossy(&out.stdout))?;
             let rows = parse_json(&run_psql_sql(
                 &db,
-                "SELECT COALESCE(json_agg(json_build_object('id', id, 'role', role, 'type', type, 'content', content::json, 'resourceId', \"resourceId\", 'threadId', thread_id) ORDER BY COALESCE(\"createdAtZ\", \"createdAt\" AT TIME ZONE 'UTC'), id), '[]'::json) FROM mastra_messages WHERE thread_id = 'live-http-thread';",
+                "SELECT COALESCE(json_agg(json_build_object('id', id, 'role', role, 'type', type, 'content', content::json, 'resourceId', \"resourceId\", 'threadId', thread_id) ORDER BY COALESCE(\"createdAtZ\", \"createdAt\" AT TIME ZONE 'UTC'), id), '[]'::json) FROM scarlett_messages WHERE thread_id = 'live-http-thread';",
             )?)?;
             let provider_raw = fs::read_to_string(lab.join("provider.jsonl")).unwrap_or_default();
             let provider_reqs: Vec<JsonValue> = parse_jsonl(&provider_raw)?
@@ -1479,12 +1488,12 @@ pub fn cmd_capture_thread_messages(args: &[String]) -> Result<(), String> {
     let lab = TempDir::new("pg")?;
     let lab_path = lab.path();
     fs::create_dir_all(lab_path.join("home")).map_err(|e| format!("mkdir home: {e}"))?;
-    fs::create_dir_all(lab_path.join("mastra")).map_err(|e| format!("mkdir mastra: {e}"))?;
+    fs::create_dir_all(lab_path.join("scarlett")).map_err(|e| format!("mkdir scarlett: {e}"))?;
     let _pg = PgCluster::init(lab_path, DEFAULT_PG_PORT)?;
 
     let path_env = env::var("PATH").unwrap_or_default();
-    let mastra_src = lab_path.join("mastra").to_string_lossy().into_owned();
-    let mastra_dst = app.join(".mastra").to_string_lossy().into_owned();
+    let scarlett_src = lab_path.join("scarlett").to_string_lossy().into_owned();
+    let scarlett_dst = app.join(".scarlett").to_string_lossy().into_owned();
     let home_str = lab_path.join("home").to_string_lossy().into_owned();
     let app_str = app.to_string_lossy().into_owned();
     let lab_str = lab_path.to_string_lossy().into_owned();
@@ -1492,7 +1501,7 @@ pub fn cmd_capture_thread_messages(args: &[String]) -> Result<(), String> {
 
     run_self_in_bwrap(
         lab_path,
-        &[(&mastra_src, &mastra_dst, false)],
+        &[(&scarlett_src, &scarlett_dst, false)],
         &[
             ("PATH", &path_env),
             ("HOME", &home_str),

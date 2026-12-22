@@ -149,7 +149,8 @@ pub fn serve_stream<R: Read, W: Write>(lab_dir: &Path, reader: R, mut writer: W)
         if let Some(len) = len_opt {
             let mut limited = buf_reader.take(len);
             let _ = io::copy(&mut limited, &mut stdin);
-        } else {
+        } else if method != "GET" {
+            // A bodyless GET on a persistent socket does not close its write half.
             let _ = io::copy(&mut buf_reader, &mut stdin);
         }
     }

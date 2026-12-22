@@ -1,12 +1,12 @@
 DO $$
 BEGIN
-  IF to_regclass('mastra_threads') IS NULL THEN
+  IF to_regclass('scarlett_threads') IS NULL THEN
     RAISE EXCEPTION 'start the server once so the Factory schema exists before loading fixtures';
   END IF;
 END
 $$;
-DELETE FROM mastra_threads WHERE id LIKE 'owner-glm-%';
-INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt") VALUES
+DELETE FROM scarlett_threads WHERE id LIKE 'owner-glm-%';
+INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt") VALUES
   ('owner-glm-t-same-org','local','Same org synthetic','{"ownerId":"code"}',now(),now()),
   ('owner-glm-t-other-org','local','Other org synthetic','{"ownerId":"team-alpha"}',now(),now()),
   ('owner-glm-t-no-meta','local','No metadata synthetic',NULL,now(),now()),

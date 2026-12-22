@@ -1,7 +1,0 @@
-{
-  "providers": {
-    "openai": {"models": ["gpt-y", "gpt-x"]},
-    "netlify": {"models": ["nl"]},
-    "anthropic": {"models": ["claude-x", "claude-a"]}
-  }
-}

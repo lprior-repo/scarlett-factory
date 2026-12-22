@@ -9,7 +9,6 @@ pub fn launch_native_release(
     build_only: bool,
     args: &[String],
 ) -> Result<Option<PathBuf>> {
-    let app_dir = repo_root.join("rust/app");
     let target_dir = match env::var_os("CARGO_TARGET_DIR") {
         Some(val) if !val.is_empty() => Some(realpath_m(Path::new(&val))?),
         _ => None,
@@ -17,8 +16,20 @@ pub fn launch_native_release(
 
     let mut build_cmd = Command::new("cargo");
     build_cmd
-        .args(["build", "--release", "--locked", "--bin", "dev"])
-        .current_dir(&app_dir)
+        .args([
+            "build",
+            "--release",
+            "--locked",
+            "--manifest-path",
+            repo_root.join("Cargo.toml").to_str().ok_or_else(|| {
+                SupportError::fail("repository Cargo manifest path is not valid UTF-8")
+            })?,
+            "--package",
+            "scarlett-server",
+            "--bin",
+            "dev",
+        ])
+        .current_dir(repo_root)
         .env("RUSTC_WRAPPER", "")
         .env("CARGO_NET_OFFLINE", "true");
     if let Some(ref td) = target_dir {
@@ -33,7 +44,7 @@ pub fn launch_native_release(
     }
 
     let binary = target_dir
-        .unwrap_or_else(|| app_dir.join("target"))
+        .unwrap_or_else(|| repo_root.join("target"))
         .join("release/dev");
     if build_only {
         return Ok(Some(binary));

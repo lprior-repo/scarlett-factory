@@ -10,7 +10,7 @@
 
 **Tech Stack:** Rust 1.97, edition 2024. serde, serde-saphyr, garde, schemars, strum, bon, thiserror, miette, sqlx (Postgres), jiff, jiff-sqlx, tokio, clap. Tests: cargo-nextest, proptest, insta, assert_cmd.
 
-**Spec:** `docs/superpowers/specs/2026-12-13-scarlett-factory-design.md` (Sections 16, 17, 18, 19, 20 and Phase 1 of Section 22). Live copy: https://claude.ai/artifact/SLcePhKxSKSNinaK5V4NEN. Roadmap and library map: `docs/superpowers/plans/2026-12-13-scarlett-rust-00-roadmap.md`.
+**Spec:** `docs/superpowers/specs/2026-12-13-scarlett-factory-design.md` (Sections 16, 17, 18, 19, 20 and Phase 1 of Section 22), revision 111. Roadmap and library map: `docs/superpowers/plans/2026-12-13-scarlett-rust-00-roadmap.md`.
 
 ## Global Constraints
 
@@ -21,7 +21,7 @@
 - No `unsafe`. No `unwrap`, `expect`, `panic!` or slice indexing outside tests.
 - SQL uses runtime `sqlx::query` and `sqlx::query_as`, not the `query!` macros, so the workspace builds without a database.
 - Every behaviour below has a clause id `SPEC-NNN`. Every test that proves a clause is named `spec_NNN_<what_it_proves>` (Section 17).
-- All tables live in the Postgres schema `scarlett`, so they cannot collide with the Mastra tables in the same database.
+- All tables live in the Postgres schema `scarlett`, so they cannot collide with tables from the reference implementation in the same database.
 - Wire codes are copied from the spec and must not change:
   - Stations, in pipeline order: `plan`, `contract`, `implement`, `gate`, `review`, `merge`, `outcome`
   - Event kinds: `enter`, `start`, `wait`, `done`, `fail`, `escalate`, `cancel`
@@ -1391,7 +1391,7 @@ git commit -m "Add scarlett CLI: config check, schema, db migrate, flow report"
 
 | Phase 1 item in the spec | Where it lands |
 |---|---|
-| Scheduler that replaces the Mastra dispatcher and feeder | Plan 5 |
+| Scheduler that replaces the reference dispatcher and feeder | Plan 5 |
 | First generator on `rig-core` with typed tools | Plan 3 |
 | Merger port | Plan 6 |
 | Pull requests and mid-tier review through `octocrab` | Plans 4 and 5 |

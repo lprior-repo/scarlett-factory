@@ -144,8 +144,8 @@ pub fn build_clean_env(
     map.insert("PGPORT".to_owned(), pg_port.to_string());
     map.insert("PGUSER".to_owned(), "factory".to_owned());
     map.insert("SCARLETT_PARITY_DISPOSABLE_DB".to_owned(), "yes".to_owned());
-    map.insert("MASTRA_TELEMETRY_DISABLED".to_owned(), "1".to_owned());
-    map.insert("MASTRA_OFFLINE".to_owned(), "1".to_owned());
+    map.insert("SCARLETT_TELEMETRY_DISABLED".to_owned(), "1".to_owned());
+    map.insert("SCARLETT_OFFLINE".to_owned(), "1".to_owned());
     for (k, v) in overrides {
         map.insert(k.clone(), v.clone());
     }

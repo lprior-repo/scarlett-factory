@@ -1,5 +1,5 @@
 \ir ../project-storage-fixtures.sql
-INSERT INTO mastra_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
+INSERT INTO scarlett_threads (id,"resourceId",title,metadata,"createdAt","updatedAt")
 VALUES
   ('res-view-cold','local','Cold session synthetic','{}',now(),now()),
   ('res-view-alpha','resource-alpha','Alpha resource synthetic','{}',now(),now()),

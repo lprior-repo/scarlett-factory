@@ -248,7 +248,7 @@ fn resolve_git_root() -> Option<PathBuf> {
     }
 }
 
-fn is_retired_node_factory_path(path: &[u8]) -> bool {
+fn is_retired_js_package_path(path: &[u8]) -> bool {
     if matches!(
         path,
         b"package.json"
@@ -258,11 +258,11 @@ fn is_retired_node_factory_path(path: &[u8]) -> bool {
             | b"yarn.lock"
             | b"bun.lock"
             | b"bun.lockb"
-            | b"src/mastra/index.ts"
+            | b"src/index.ts"
     ) {
         return true;
     }
-    path.strip_prefix(b"vendor/mastra-")
+    path.strip_prefix(b"vendor/")
         .is_some_and(|name| !name.contains(&b'/') && name.ends_with(b".tgz"))
 }
 
@@ -317,9 +317,9 @@ pub fn run_check_source_languages(args: &[String]) -> i32 {
             Some(stripped) => (stripped, true),
             None => (raw_rel, false),
         };
-        if is_retired_node_factory_path(rel_bytes) {
+        if is_retired_js_package_path(rel_bytes) {
             scanned += 1;
-            flagged.insert(format!("retired-node-factory\t{}", bash_quote(rel_bytes)));
+            flagged.insert(format!("retired-node-package\t{}", bash_quote(rel_bytes)));
             continue;
         }
         let rel_os = OsStr::from_bytes(rel_bytes);
@@ -448,7 +448,7 @@ pub fn run_check_source_languages(args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::is_retired_node_factory_path;
+    use super::is_retired_js_package_path;
 
     #[test]
     fn rejects_retired_root_package_and_entry_point() {
@@ -460,25 +460,28 @@ mod tests {
             "yarn.lock",
             "bun.lock",
             "bun.lockb",
-            "src/mastra/index.ts",
-            "vendor/mastra-core-1.87.0-alpha.12.tgz",
-            "vendor/mastra-factory-0.32.0-alpha.12.tgz",
+            "src/index.ts",
+            "vendor/package.tgz",
         ] {
-            assert!(is_retired_node_factory_path(path.as_bytes()), "{path}");
+            assert!(is_retired_js_package_path(path.as_bytes()), "{path}");
         }
     }
 
     #[test]
-    fn preserves_rust_crates_and_saved_evidence() {
+    fn preserves_new_workspace_crates_and_saved_evidence() {
         for path in [
-            "rust/mastra-settings-core/Cargo.toml",
-            "rust/app-cases/http/luna-mcp-public-url.toml",
+            "crates/scarlett-core/Cargo.toml",
+            "crates/scarlett-runtime/Cargo.toml",
+            "crates/scarlett-server/Cargo.toml",
+            "crates/scarlett-web/Cargo.toml",
+            "rust/outcome/types/Cargo.toml",
+            "rust/verified-factory/Cargo.toml",
             "rust/parity/archived-package.json",
             "rust/obligations-bindings.toml",
-            "vendor/mastra-not-an-archive.txt",
-            "vendor/mastra-evidence/nested.tgz",
+            "vendor/not-an-archive.txt",
+            "vendor/evidence/nested.tgz",
         ] {
-            assert!(!is_retired_node_factory_path(path.as_bytes()), "{path}");
+            assert!(!is_retired_js_package_path(path.as_bytes()), "{path}");
         }
     }
 }

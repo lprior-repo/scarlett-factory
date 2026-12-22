@@ -7,6 +7,5 @@ edition = "2021"
 verify = true
 
 [dependencies]
-# Pin `vstd` to the exact version shipped with your downloaded `cargo-verus` release.
-# Example: vstd = { path = "/path/to/verus/source/vstd" }
-vstd = "*"
+# Verus 0.2026.05.05.d03e906, Rust 1.95.
+vstd = "=0.0.0-2026-04-20-1748"

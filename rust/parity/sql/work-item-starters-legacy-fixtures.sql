@@ -87,7 +87,6 @@ INSERT INTO work_items (id,org_id,factory_project_id,board,external_source,sourc
 VALUES ('d5100000-0000-4000-8000-000000000017','local','d5000000-0000-4000-8000-000000000001','custom-x',
  '{"type":"issue","integrationId":"github","externalId":"starter:017"}','starter#017','Custom board array metadata',
  '["intake"]','[]','{}','["not","an","object"]',1,'local',now(),now());
--- Legacy-mode GET /work-items/starters coverage (MASTRA_FACTORY_WORK_ITEM_SPLIT=dry-run).
 -- Cards live in the legacy work_items table; the project is dedicated to this replay.
 DELETE FROM factory_deferred_decisions WHERE idempotency_key LIKE 'parity-legacy-starters-%';
 DELETE FROM work_items WHERE id::text LIKE 'd6100000-0000-4000-8000-%';

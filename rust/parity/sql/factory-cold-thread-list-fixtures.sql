@@ -6,7 +6,7 @@ BEGIN
     RAISE EXCEPTION 'use the disposable Scarlett parity database';
   END IF;
   IF to_regclass('source_control_sessions') IS NULL
-     OR to_regclass('mastra_threads') IS NULL
+     OR to_regclass('scarlett_threads') IS NULL
      OR to_regclass('factory_projects') IS NULL
      OR NOT EXISTS (SELECT 1 FROM factory_projects WHERE id = 'a1000000-0000-4000-8000-000000000001')
      OR NOT EXISTS (SELECT 1 FROM factory_projects WHERE id = 'a1000000-0000-4000-8000-000000000007')
@@ -15,11 +15,11 @@ BEGIN
   END IF;
 END $$;
 
-DELETE FROM mastra_messages WHERE thread_id LIKE 'ct-%';
-DELETE FROM mastra_threads WHERE id LIKE 'ct-%';
+DELETE FROM scarlett_messages WHERE thread_id LIKE 'ct-%';
+DELETE FROM scarlett_threads WHERE id LIKE 'ct-%';
 DELETE FROM source_control_sessions WHERE session_id LIKE 'ct-%';
 
-INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ") VALUES
+INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ") VALUES
   ('ct-t-03', 'a1000000-0000-4000-8000-000000000001', 'Third', '{"projectPath":"/a","kind":"planning"}', '2026-03-01 00:00:03+00', '2026-03-01 00:00:13+00', '2026-03-01 00:00:03+00', '2026-03-01 00:00:13+00'),
   ('ct-t-02', 'a1000000-0000-4000-8000-000000000001', 'Second', '{"currentModelId":"openai/gpt-x","ownerId":"local","thinkingLevel":"high","modeModelId_build":"openai/gpt-y","projectPath":"/b","rank":7,"forkedSubagent":false}', '2026-03-01 00:00:02+00', '2026-03-01 00:00:12+00', '2026-03-01 00:00:02+00', '2026-03-01 00:00:12+00'),
   ('ct-t-01', 'a1000000-0000-4000-8000-000000000001', 'First', '{"projectPath":"/a"}', '2026-03-01 00:00:01+00', '2026-03-01 00:00:11+00', '2026-03-01 00:00:01+00', '2026-03-01 00:00:11+00'),
@@ -29,26 +29,26 @@ INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "upd
   ('ct-owner', 'a1000000-0000-4000-8000-000000000001', 'Owner session thread', '{"projectPath":"/a"}', '2026-03-01 00:00:04+00', '2026-03-01 00:00:14+00', '2026-03-01 00:00:04+00', '2026-03-01 00:00:14+00'),
   ('ct-untitled', 'a1000000-0000-4000-8000-000000000001', '', '{"projectPath":"/a"}', '2026-03-01 00:00:05+00', '2026-03-01 00:00:15+00', '2026-03-01 00:00:05+00', '2026-03-01 00:00:15+00');
 
-INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
 SELECT 'ct-crowd-' || lpad(n::text, 2, '0'), 'a1000000-0000-4000-8000-000000000001', 'Crowd ' || n,
        '{"projectPath":"/other"}'::jsonb,
        '2026-03-04 00:00:00+00'::timestamptz, '2026-03-04 00:00:00+00'::timestamptz + make_interval(secs => n),
        '2026-03-04 00:00:00+00'::timestamptz, '2026-03-04 00:00:00+00'::timestamptz + make_interval(secs => n)
 FROM generate_series(1, 60) AS n;
 
-INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ") VALUES
+INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ") VALUES
   ('ct-fallback', 'a1000000-0000-4000-8000-000000000001', 'Fallback session thread', '{"projectPath":"/a"}', '2026-03-01 00:00:06+00', '2026-03-01 00:00:16+00', '2026-03-01 00:00:06+00', '2026-03-01 00:00:16+00');
 
-INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ") VALUES
+INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ") VALUES
   ('ct-other-org', 'a1000000-0000-4000-8000-000000000007', 'Other org thread', '{"projectPath":"/a"}', '2026-03-01 00:00:07+00', '2026-03-01 00:00:17+00', '2026-03-01 00:00:07+00', '2026-03-01 00:00:17+00'),
   ('ct-peer-only', 'peer-user', 'Peer resource thread', '{"projectPath":"/a"}', '2026-03-01 00:00:08+00', '2026-03-01 00:00:18+00', '2026-03-01 00:00:08+00', '2026-03-01 00:00:18+00'),
   ('ct-orphan', 'peer-user', 'Orphan fallback thread', '{}', '2026-03-01 00:00:09+00', '2026-03-01 00:00:19+00', '2026-03-01 00:00:09+00', '2026-03-01 00:00:19+00');
 
-INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
 VALUES ('ct-extra%ZZ', 'ct-extra%ZZ', 'Unforked thread past page one', '{}',
         '2026-03-01 00:00:00+00', '2026-03-01 00:00:00+00', '2026-03-01 00:00:00+00', '2026-03-01 00:00:00+00');
 
-INSERT INTO mastra_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
+INSERT INTO scarlett_threads (id, "resourceId", title, metadata, "createdAt", "updatedAt", "createdAtZ", "updatedAtZ")
 SELECT 'ct-extra-fork-' || n, 'ct-extra%ZZ', 'Fork ' || n, '{"forkedSubagent":true}',
        '2026-03-02 00:00:00+00', '2026-03-02 00:00:00+00', '2026-03-02 00:00:00+00', '2026-03-02 00:00:00+00'
 FROM generate_series(1, 60) AS n;
