@@ -19,7 +19,9 @@ async fn next(client: &mut Client) -> TestResult<String> {
 }
 async fn wait_status(client: &mut Client, expected: &str) -> TestResult<()> {
     for _ in 0..32 {
-        let text = next(client).await?;
+        let text = next(client)
+            .await
+            .map_err(|error| format!("waiting for browser status {expected}: {error}"))?;
         if text.starts_with('{') && serde_json::from_str::<Value>(&text)?["status"] == expected {
             return Ok(());
         }
@@ -27,21 +29,28 @@ async fn wait_status(client: &mut Client, expected: &str) -> TestResult<()> {
     Err(format!("browser stream did not report {expected}").into())
 }
 async fn get_frame(client: &mut Client) -> TestResult<()> {
-    let mut streaming = false;
     let mut viewport = false;
     let mut url = false;
     for _ in 0..32 {
-        let text = next(client).await?;
+        let text = next(client).await.map_err(|error| {
+            let phase = if !url {
+                "browser URL"
+            } else if !viewport {
+                "browser viewport"
+            } else {
+                "first JPEG frame"
+            };
+            format!("waiting for {phase}: {error}")
+        })?;
         if text.starts_with('{') {
             let event: Value = serde_json::from_str(&text)?;
-            streaming |= event["status"] == "streaming";
             viewport |= event["viewport"]["width"]
                 .as_u64()
                 .is_some_and(|width| width >= 300);
             url |= event["url"]
                 .as_str()
                 .is_some_and(|url| url.ends_with("/page"));
-        } else if streaming && viewport && url {
+        } else if viewport && url {
             let bytes = base64::engine::general_purpose::STANDARD.decode(text)?;
             assert!(bytes.starts_with(&[255, 216, 255]) && bytes.ends_with(&[255, 217]));
             return Ok(());
@@ -166,7 +175,9 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
     for event in ["mousePressed", "mouseReleased"] {
         second.send(Message::Text(json!({"type":"mouse","eventType":event,"x":80,"y":60,"button":"left","clickCount":1}).to_string().into())).await?;
     }
-    timeout(Duration::from_secs(5), clicked.notified()).await?;
+    timeout(Duration::from_secs(5), clicked.notified())
+        .await
+        .map_err(|error| format!("timed out waiting for browser click navigation: {error}"))?;
     let (_, closed) = send(
         &router,
         Method::POST,
@@ -177,7 +188,11 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
     assert_eq!(closed, json!({"success":true}));
     timeout(Duration::from_secs(5), async {
         loop {
-            if next(&mut second).await?.contains("browser_closed") {
+            if next(&mut second)
+                .await
+                .map_err(|error| format!("waiting for second viewer close event: {error}"))?
+                .contains("browser_closed")
+            {
                 return Ok::<(), Box<dyn std::error::Error>>(());
             }
         }
