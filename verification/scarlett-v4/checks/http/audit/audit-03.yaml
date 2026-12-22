@@ -1,0 +1,116 @@
+- id: get_api_agent_controller_controllerId_modes
+  verdict: agree
+  field_issues: []
+  note: "For controllerId 'code' the GET returns a static body with no store access (crates/scarlett-server/src/api/factory-legacy-api-agent-controller.rs:274-275, with the route match at 511-522)."
+- id: get_web_intake_config
+  verdict: disagree
+  field_issues:
+  - field: mutates
+    claimed: "false"
+    actual: "The first call in a process runs ensure_intake_ready, which creates or alters tables and migrates legacy rows, so a successful GET can change durable state."
+    evidence: "crates/scarlett-server/src/api/factory-intake-catalog.rs:38-41 calls ensure_intake_ready; factory-intake-init.rs:229-236 runs init."
+  - field: effects
+    claimed: "none"
+    actual: "CREATE TABLE IF NOT EXISTS, ALTER TABLE ADD COLUMN, DROP NOT NULL, unique index creation, and an INSERT into intake_org_settings from the legacy fold."
+    evidence: "crates/scarlett-server/src/api/factory-intake-init.rs:261-268 (ensure_collection DDL) and 403-417 (fold_legacy_selections INSERT)."
+  - field: idempotency
+    claimed: "safe"
+    actual: "Only the first call does the init work, since it is memoised per database key, but that first call is not free of side effects."
+    evidence: "crates/scarlett-server/src/api/factory-intake-init.rs:196-215 (initialize_once with OnceCell)."
+  note: "The config read in get_config was not opened, so the disagreement rests on the init step that runs before it."
+- id: get_api_workspaces_workspaceId_skills_search
+  verdict: unsure
+  field_issues: []
+  note: "Unsure: search_registered (crates/scarlett-server/src/api/factory-legacy-api-workspaces.rs:341) was read only to its signature, and the BM25 path beyond the first lines was not traced, so writes there are unverified."
+- id: post_api_auth_logout
+  verdict: agree
+  field_issues: []
+  note: "The handler returns 404 'Logout not configured' and destroys no session (crates/scarlett-server/src/api/factory-legacy-api-auth.rs:396), after a JSON body parse for POST (factory-legacy-api-auth.rs:372-384)."
+- id: post_api_observability_feedback_aggregate
+  verdict: agree
+  field_issues: []
+  note: "The query runs in BEGIN READ ONLY (crates/scarlett-server/src/api/factory-observability-numeric-aggregate-query.rs:352-355); the SCARLETT_LOCAL_OBSERVABILITY gate was not traced into the local flag."
+- id: post_web_factory_projects_id_intake_routes_reorder
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "store_create, store_update, audit_write"
+    actual: "UPDATEs of factory_intake_routes positions and an UPDATE clearing intake_order in factory_intake_route_locks, plus an audit record; no INSERT on this path."
+    evidence: "crates/scarlett-server/src/api/factory-intake-route-reorder.rs:286-306 (persist UPDATEs) and 222-236; factory-intake-order-store.rs:413-415."
+  - field: idempotency
+    claimed: "idempotent"
+    actual: "Route positions converge on repeat, but each successful call appends a new audit record, so durable state changes on every call."
+    evidence: "crates/scarlett-server/src/api/factory-intake-route-reorder.rs:236 (factory_audit_write::record on every successful call)."
+  - field: postconditions
+    claimed: "Derived intake order is cleared"
+    actual: "forget_derived_order clears intake_order only where intake_order_origin IS NULL."
+    evidence: "crates/scarlett-server/src/api/factory-intake-order-store.rs:413-415."
+  note: "Route positions are updated inside a transaction at lines 207-224 of the reorder handler."
+- id: get_api_workspaces
+  verdict: unsure
+  field_issues: []
+  note: "Unsure: the listing goes through read_entry and entry.try_read (crates/scarlett-server/src/api/factory-legacy-api-workspace-registrations.rs:25-37), and try_read is defined outside the api directory and was not opened, so writes inside it are untraced."
+- id: post_api_agents_agentId_runs_runId_abort
+  verdict: unsure
+  field_issues:
+  - field: effects
+    claimed: "store_update"
+    actual: "The handler signals an in-memory cancel and waits up to 5 seconds for acknowledgment; with no active run it only reads the journal status. No durable write is visible in this path."
+    evidence: "crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:481-496 (abort_active) and crates/scarlett-server/src/api/factory-agent-abort.rs:41-66 (journal status read)."
+  note: "Unsure: any store write would come from the cancelled run's own teardown, which was not traced, so mutates true holds only as an in-memory cancel."
+- id: post_api_observability_feedback_breakdown
+  verdict: agree
+  field_issues: []
+  note: "The query runs in BEGIN READ ONLY (crates/scarlett-server/src/api/factory-observability-feedback-breakdown.rs:227)."
+- id: post_api_agents_agentId_stream_legacy
+  verdict: disagree
+  field_issues:
+  - field: idempotency
+    claimed: "request_id"
+    actual: "runId is the run identity; a duplicate runId is rejected with 409 'Run ID is already in use' rather than deduplicated, and a missing runId gets a fresh UUID. That is a conflict on a client key, which is natural_key."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-agent-generate.rs:168-175 (request_run_id); factory-legacy-api-agent-generate/queue.rs:98 (409 mapping); factory-agent-thread-handoff.rs:184-231 (reserve_thread_work raises DuplicateRunId)."
+  note: "The dispatch reaches reserve_thread_work through work.start or queue::direct (factory-legacy-api-agent-generate.rs:614-618); model inference and memory writes were not traced in full, so the effects list is only partly verified."
+- id: get_api_tool_providers_providerId_tools
+  verdict: agree
+  field_issues: []
+  note: "The registry is read from a file (crates/scarlett-server/src/api/factory-legacy-api-providers.rs:117-129) and disabled providers return 404 (factory-legacy-api-providers.rs:586-588). The page and perPage check at lines 485-505 is a finite-number check, not the positive-integer check the precondition states."
+- id: get_api_workspaces_workspaceId_skills_sh_preview
+  verdict: disagree
+  field_issues:
+  - field: effects
+    claimed: "none"
+    actual: "An outbound GET to the skills registry content endpoint via fetch_skills_sh; it is read-only and leaves no durable change, so mutates false stands."
+    evidence: "crates/scarlett-server/src/api/factory-legacy-api-workspaces.rs:610-617."
+  note: "The caller-signed-in precondition is enforced outside this handler, so it was not checked here."
+- id: post_api_agents_agentId_network
+  verdict: unsure
+  field_issues: []
+  note: "Unsure: the handler delegates to run(), and this read did not confirm that the network path reaches the DuplicateRunId check in reserve_thread_work (crates/scarlett-server/src/api/factory-agent-thread-handoff.rs:231), so request_id versus natural_key is unresolved; effects inside run() were not traced."
+- id: patch_api_datasets_datasetId_items_itemId
+  verdict: agree
+  field_issues: []
+  note: "One transaction bumps legacy_datasets.version, closes the prior item row, inserts a new item row, and inserts a legacy_dataset_versions row (crates/scarlett-server/src/api/factory-legacy-api-datasets.rs:906-942), after the pinned-item check at 843-872."
+- id: get_web_factory_projects_id_attention
+  verdict: agree
+  field_issues: []
+  note: "The list path is read-only SQL. The 1-to-50 limit clamp was not located: bounded_limit is called at crates/scarlett-server/src/api/factory-attention-query.rs:62, but its definition was not found in this read."
+- id: post_api_observability_scores_breakdown
+  verdict: agree
+  field_issues: []
+  note: "The query runs in BEGIN READ ONLY (crates/scarlett-server/src/api/factory-observability-score-breakdown.rs:236)."
+- id: get_api_tool_providers_providerId_connection_fields
+  verdict: unsure
+  field_issues: []
+  note: "Unsure: the route is served by the same provider_read handler (crates/scarlett-server/src/api/factory-legacy-api-providers.rs:535), and the connection-fields branch past line 589 was not read, so whether the Composio call only reads is unverified; the query checks at 487-491 match the precondition."
+- id: post_api_agent_controller_controllerId_sessions_sessionId_tool_suspension
+  verdict: unsure
+  field_issues: []
+  note: "Unsure: the handler resolves in-memory approval state (crates/scarlett-server/src/api/factory-legacy-api-agent-controller-approval.rs:383-396, claim_suspension) and may call restore_suspension (426-470), which reads suspended-workflow metadata; no durable write was found in the code read, but the rest of restore_suspension after line 470 was not read, so store_update is unconfirmed."
+- id: post_api_memory_threads_threadId_transfer
+  verdict: agree
+  field_issues: []
+  note: "A single transaction updates legacy_threads.resourceId and then legacy_messages for the thread (crates/scarlett-server/src/api/factory-memory-threads.rs:156-175); the agentId query check was not traced."
+- id: post_api_agents_agentId_instructions_enhance
+  verdict: agree
+  field_issues: []
+  note: "The handler reads agent detail, calls a model through enhance::execute (crates/scarlett-server/src/api/factory-legacy-api-agents.rs:1000-1020), and writes nothing itself; enhance::execute was not opened."
