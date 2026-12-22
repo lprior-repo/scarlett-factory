@@ -12,6 +12,7 @@ use scarlett_runtime::dispatcher::slots::RunSlots;
 use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::Notify;
+use url::{Host, Url};
 
 use super::*;
 #[path = "factory-agent-objective.rs"]
@@ -966,10 +967,18 @@ pub(super) fn router_with_provider_registry(
     runtime: super::DispatchRuntime,
     provider_registry: factory_scarlett_api_providers::ProviderRegistryConfig,
 ) -> Router {
+    let skills_enabled = matches!(
+        crate::launch_environment::var("SCARLETT_SKILLS_SH_ENABLED").as_deref(),
+        Some("true" | "1")
+    );
+    let skills_base = skills_enabled
+        .then(|| configured_loopback_upstream("SCARLETT_SKILLS_SH_API_BASE"))
+        .flatten();
+    let github_api = configured_loopback_upstream("SCARLETT_SKILLS_SH_GITHUB_API_BASE");
+    let github_raw = configured_loopback_upstream("SCARLETT_SKILLS_SH_GITHUB_RAW_BASE");
     let boards = factory_board_routes::router(original.clone());
     let integration_readiness = Arc::clone(&projects.integrations_readiness);
-    let routes = Router::new();
-    routes
+    let routes = Router::new()
         .merge(verification::routes())
         .merge(api_root_routes::router())
         .merge(api_discovery_routes::router())
@@ -1017,5 +1026,51 @@ pub(super) fn router_with_provider_registry(
         .fallback(factory_route_registry::fallback)
         .layer(Extension(projects))
         .layer(from_fn(request_gate))
-        .with_state(original)
+        .with_state::<()>(original);
+    let routes = if let Some(base) = skills_base {
+        routes.layer(Extension(
+            super::factory_scarlett_api_workspaces::SkillsRegistry(base),
+        ))
+    } else {
+        routes
+    };
+    if github_api.is_some() || github_raw.is_some() {
+        routes.layer(Extension(
+            super::factory_scarlett_api_workspaces::SkillsRegistryGitHub {
+                api: github_api.unwrap_or_else(|| "https://api.github.com".to_owned()),
+                raw: github_raw
+                    .unwrap_or_else(|| "https://raw.githubusercontent.com".to_owned()),
+            },
+        ))
+    } else {
+        routes
+    }
+}
+
+fn configured_loopback_upstream(name: &str) -> Option<String> {
+    crate::launch_environment::var(name).map(|value| {
+        loopback_upstream(&value).unwrap_or_else(|| "http://127.0.0.1:0".to_owned())
+    })
+}
+
+fn loopback_upstream(value: &str) -> Option<String> {
+    let parsed = Url::parse(value).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https")
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || !parsed.host().is_some_and(|host| match host {
+            Host::Ipv4(address) => address.is_loopback(),
+            Host::Ipv6(address) => address.is_loopback(),
+            Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
+        })
+    {
+        return None;
+    }
+    let mut base = parsed.to_string();
+    while base.ends_with('/') {
+        base.pop();
+    }
+    Some(base)
 }

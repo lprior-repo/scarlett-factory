@@ -12,7 +12,33 @@ async fn mounted_skill_catalog_rejects_invalid_paging_before_upstream_fetch() ->
         let log = log.clone();
         async move {
             log.lock().unwrap().push(uri.to_string());
-            (StatusCode::OK, Json(json!({"total":1,"skills":[]})))
+            let (page, skills) = match uri.path() {
+                "/api/skills/all-time/0" => {
+                    let skills = (0..200)
+                        .map(|index| {
+                            let skill_id = match index {
+                                0 => "first-page-0".to_owned(),
+                                199 => "last-page-0".to_owned(),
+                                _ => format!("page-0-{index}"),
+                            };
+                            json!({"source":"demo/reviews","skillId":skill_id,"name":skill_id.clone(),"installs":200-index})
+                        })
+                        .collect::<Vec<_>>();
+                    (0, skills)
+                }
+                "/api/skills/all-time/1" => (
+                    1,
+                    ["first-page-1", "second-page-1"]
+                        .into_iter()
+                        .map(|skill_id| json!({"source":"demo/reviews","skillId":skill_id,"name":skill_id,"installs":1}))
+                        .collect(),
+                ),
+                path => panic!("unexpected skills.sh page request: {path}"),
+            };
+            (
+                StatusCode::OK,
+                Json(json!({"total":202,"hasMore":page == 0,"page":page,"skills":skills})),
+            )
         }
     }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -62,13 +88,13 @@ async fn mounted_skill_catalog_rejects_invalid_paging_before_upstream_fetch() ->
     for (path, expected, upstream) in [
         (
             "/api/workspaces/workspace-fixture/skills-sh/popular?limit=1&offset=0",
-            json!({"count":1,"limit":1,"offset":0,"skills":[]}),
-            "/api/skills/top?pageSize=1&page=1",
+            json!({"count":202,"limit":1,"offset":0,"skills":[{"id":"first-page-0","name":"first-page-0","installs":200,"topSource":"demo/reviews"}]}),
+            "/api/skills/all-time/0",
         ),
         (
-            "/api/workspaces/workspace-fixture/skills-sh/popular?limit=3&offset=5",
-            json!({"count":1,"limit":3,"offset":5,"skills":[]}),
-            "/api/skills/top?pageSize=3&page=2",
+            "/api/workspaces/workspace-fixture/skills-sh/popular?limit=3&offset=205",
+            json!({"count":202,"limit":3,"offset":205,"skills":[]}),
+            "/api/skills/all-time/1",
         ),
     ] {
         let (status, body) = send(&router, Method::GET, path, None).await?;
@@ -80,7 +106,38 @@ async fn mounted_skill_catalog_rejects_invalid_paging_before_upstream_fetch() ->
             "{path}"
         );
     }
-    assert_eq!(upstream_requests.lock().unwrap().len(), 2);
+    for (path, expected, upstream_pages) in [
+        (
+            "/api/workspaces/workspace-fixture/skills-sh/popular?limit=3&offset=199",
+            json!({"count":202,"limit":3,"offset":199,"skills":[
+                {"id":"last-page-0","name":"last-page-0","installs":1,"topSource":"demo/reviews"},
+                {"id":"first-page-1","name":"first-page-1","installs":1,"topSource":"demo/reviews"},
+                {"id":"second-page-1","name":"second-page-1","installs":1,"topSource":"demo/reviews"}
+            ]}),
+            ["/api/skills/all-time/0", "/api/skills/all-time/1"].as_slice(),
+        ),
+        (
+            "/api/workspaces/workspace-fixture/skills-sh/popular?limit=3&offset=-2.5",
+            json!({"count":202,"limit":3,"offset":-2.5,"skills":[
+                {"id":"first-page-0","name":"first-page-0","installs":200,"topSource":"demo/reviews"},
+                {"id":"page-0-1","name":"page-0-1","installs":199,"topSource":"demo/reviews"},
+                {"id":"page-0-2","name":"page-0-2","installs":198,"topSource":"demo/reviews"}
+            ]}),
+            ["/api/skills/all-time/0"].as_slice(),
+        ),
+    ] {
+        let start = upstream_requests.lock().unwrap().len();
+        let (status, body) = send(&router, Method::GET, path, None).await?;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert_eq!(body, expected, "{path}");
+        let requests = upstream_requests.lock().unwrap();
+        assert_eq!(
+            requests[start..].iter().map(String::as_str).collect::<Vec<_>>(),
+            upstream_pages,
+            "{path}"
+        );
+    }
+    assert_eq!(upstream_requests.lock().unwrap().len(), 5);
     server.abort();
     Ok(())
 }

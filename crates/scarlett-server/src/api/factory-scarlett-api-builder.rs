@@ -419,7 +419,7 @@ async fn editor_registry(
     match operation {
         "search" => workspaces::skills_sh_search(request).await,
         "popular" => workspaces::skills_sh_popular(request).await,
-        "preview" => workspaces::skills_sh_preview(request, true).await,
+        "preview" => workspaces::skills_sh_preview(request).await,
         _ => {
             super::factory_scarlett_api_stored_extra::import_registry_skill(
                 &storage.pool,
