@@ -224,8 +224,9 @@ fn normalized_max_runs(value: &Value) -> Option<u64> {
     if let Some(runs) = value.as_u64() {
         return (runs > 0).then_some(runs);
     }
+    const MAX_SAFE_FLOAT_INTEGER: f64 = (1_u64 << 53) as f64 - 1.0;
     let runs = value.as_f64()?;
-    if !runs.is_finite() || runs <= 0.0 || runs.fract() != 0.0 || runs >= u64::MAX as f64 {
+    if runs <= 0.0 || runs > MAX_SAFE_FLOAT_INTEGER || runs.fract() != 0.0 {
         return None;
     }
     Some(runs as u64)
@@ -524,12 +525,14 @@ mod tests {
         assert_eq!(goal["maxRuns"], json!(7));
         assert!(!apply_goal_update(&mut goal, &fields));
 
-        let normalized = super::normalized_max_runs(&json!(7.0));
-        assert_eq!(normalized, Some(7));
+        assert_eq!(super::normalized_max_runs(&json!(7.0)), Some(7));
         assert_eq!(
-            super::normalized_max_runs(&json!(u64::MAX)),
-            Some(u64::MAX)
+            super::normalized_max_runs(&json!(9_007_199_254_740_991.0)),
+            Some(9_007_199_254_740_991)
         );
+        let rounded = serde_json::from_str("9007199254740993.0").expect("JSON number");
+        assert_eq!(super::normalized_max_runs(&rounded), None);
+        assert_eq!(super::normalized_max_runs(&json!(u64::MAX)), Some(u64::MAX));
     }
 
     #[test]

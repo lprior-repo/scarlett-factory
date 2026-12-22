@@ -113,7 +113,7 @@ async fn mounted_controller_goal_crud_persists_options_and_rejects_invalid_input
         &router,
         Method::POST,
         &goal_path,
-        Some(json!({"objective":"Ship the release notes","judgeModelId":"openai/fixture-goal-judge","maxRuns":4})),
+        Some(json!({"objective":"Ship the release notes","judgeModelId":"openai/fixture-goal-judge","maxRuns":4.0})),
     )
     .await?;
     assert_eq!(status, StatusCode::OK, "{created}");
