@@ -217,7 +217,18 @@ fn validate_field(
 }
 
 fn valid_max_runs(value: &Value) -> bool {
-    value.as_u64().is_some_and(|runs| runs > 0)
+    normalized_max_runs(value).is_some()
+}
+
+fn normalized_max_runs(value: &Value) -> Option<u64> {
+    if let Some(runs) = value.as_u64() {
+        return (runs > 0).then_some(runs);
+    }
+    let runs = value.as_f64()?;
+    if !runs.is_finite() || runs <= 0.0 || runs.fract() != 0.0 || runs >= u64::MAX as f64 {
+        return None;
+    }
+    Some(runs as u64)
 }
 
 fn type_issue(field: &str, expected: &str, received: &str) -> Value {
@@ -264,9 +275,8 @@ pub(in crate::units) async fn set_goal(
     {
         goal.insert("judgeModelId".to_owned(), json!(model));
     }
-    if let Some(max_runs) = fields.get("maxRuns").filter(|value| valid_max_runs(value))
-    {
-        goal.insert("maxRuns".to_owned(), max_runs.clone());
+    if let Some(max_runs) = fields.get("maxRuns").and_then(normalized_max_runs) {
+        goal.insert("maxRuns".to_owned(), json!(max_runs));
     }
     sqlx::query_scalar::<_, Value>(WRITE_GOAL_SQL)
         .bind(thread)
@@ -320,10 +330,10 @@ fn apply_goal_update(goal: &mut Value, fields: &Value) -> bool {
         goal["judgeModelId"] = model.clone();
         changed = true;
     }
-    if let Some(max_runs) = fields.get("maxRuns").filter(|value| valid_max_runs(value))
-        && goal.get("maxRuns") != Some(max_runs)
+    if let Some(max_runs) = fields.get("maxRuns").and_then(normalized_max_runs)
+        && goal.get("maxRuns").and_then(Value::as_u64) != Some(max_runs)
     {
-        goal["maxRuns"] = max_runs.clone();
+        goal["maxRuns"] = json!(max_runs);
         changed = true;
     }
     if let Some(status) = fields.get("status").and_then(Value::as_str) {
@@ -470,14 +480,56 @@ mod tests {
     fn max_runs_must_be_positive_for_goal_set_and_update() {
         let headers = HeaderMap::new();
         for method in [Method::POST, Method::PUT] {
-            for max_runs in [json!(0), json!(-1), json!(0.5), json!(2.5)] {
-                let body = json!({"objective":"ship","maxRuns":max_runs});
+            for max_runs in [
+                json!(0),
+                json!(-1),
+                json!(0.5),
+                json!(2.5),
+                json!(18_446_744_073_709_551_616.0),
+            ] {
+                let body = if method == Method::POST {
+                    json!({"objective":"ship","maxRuns":max_runs})
+                } else {
+                    json!({"maxRuns":max_runs})
+                };
                 let response = validation_error(method.clone(), Some(&body), &headers);
                 assert!(response.is_some());
             }
-            let body = json!({"objective":"ship","maxRuns":1});
+            let body = if method == Method::POST {
+                json!({"objective":"ship","maxRuns":1})
+            } else {
+                json!({"maxRuns":1})
+            };
+            assert!(validation_error(method.clone(), Some(&body), &headers).is_none());
+            let body = if method == Method::POST {
+                json!({"objective":"ship","maxRuns":7.0})
+            } else {
+                json!({"maxRuns":7.0})
+            };
             assert!(validation_error(method, Some(&body), &headers).is_none());
         }
+    }
+
+    #[test]
+    fn integral_float_max_runs_normalize_before_storage_and_update() {
+        let mut goal = json!({
+            "objective":"ship",
+            "status":"active",
+            "runsUsed":0,
+            "startedAt":10,
+            "updatedAt":20
+        });
+        let fields = json!({"maxRuns":7.0});
+        assert!(apply_goal_update(&mut goal, &fields));
+        assert_eq!(goal["maxRuns"], json!(7));
+        assert!(!apply_goal_update(&mut goal, &fields));
+
+        let normalized = super::normalized_max_runs(&json!(7.0));
+        assert_eq!(normalized, Some(7));
+        assert_eq!(
+            super::normalized_max_runs(&json!(u64::MAX)),
+            Some(u64::MAX)
+        );
     }
 
     #[test]
