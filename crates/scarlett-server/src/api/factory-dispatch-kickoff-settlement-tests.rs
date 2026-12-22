@@ -979,3 +979,160 @@ async fn kickoff_settlement_distinguishes_current_provider_failure_from_next_att
     );
     Ok(())
 }
+
+/// Runs the production dispatcher, with every maintenance lane, over a finished
+/// run whose settlement was deferred, a fresh start, a failed start awaiting
+/// its retry, and one decision for each of a finished and a missing run.
+#[tokio::test]
+async fn paused_dispatcher_settles_a_deferred_run_and_starts_nothing() -> TestResult {
+    const BINDING: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde70";
+    const FRESH: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde71";
+    const RETRY: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde72";
+    const FINISHED: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde73";
+    const WAITING: &str = "0e392c0e-b9e6-44c1-aa91-98ca2e8cde74";
+    type Row = (String, String, i32, i64);
+
+    async fn rows(pool: &PgPool) -> Result<Vec<Row>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT id::text, status, attempts, claim_generation FROM factory_pending_starts
+             UNION ALL
+             SELECT id::text, status, attempts, claim_generation FROM factory_deferred_decisions
+             ORDER BY 1",
+        )
+        .fetch_all(pool)
+        .await
+    }
+    async fn until(pool: &PgPool, ready: impl Fn(&[Row]) -> bool) -> Result<Vec<Row>, String> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let found = rows(pool).await.map_err(|error| error.to_string())?;
+            if ready(&found) {
+                return Ok(found);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(format!("rows never settled: {found:?}"));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    let fixture = Fixture::start().await?;
+    fixture.stage(bare_end(RunOutcome::Complete)).await?;
+    let pool = &fixture.pool;
+    for sql in [
+        // What `settlement_failure` leaves behind: receipt stored, start deferred.
+        format!(
+            "UPDATE factory_pending_starts SET binding_id='{BINDING}', status='pending', attempts=0,
+                 kickoff_key='decision:{FINISHED}:0', lease_owner=NULL, lease_expires_at=NULL"
+        ),
+        format!("UPDATE factory_open_runs SET binding_id='{BINDING}'"),
+        format!(
+            "INSERT INTO factory_pending_starts SELECT (jsonb_populate_record(s, jsonb_build_object(
+                 'id', v.id, 'status', v.status, 'attempts', v.attempts, 'claim_generation', 0,
+                 'kickoff_key', v.id))).*
+             FROM factory_pending_starts s,
+                  (VALUES ('{FRESH}','pending',0), ('{RETRY}','retry',1)) v(id, status, attempts)"
+        ),
+        format!(
+            "INSERT INTO factory_open_runs SELECT (jsonb_populate_record(r, jsonb_build_object(
+                 'kickoff_id', 'factory-kickoff:{RETRY}:1', 'end_reason', 'error',
+                 'ended_at', {ENDED}, 'closed_at', {ENDED}))).*
+             FROM factory_open_runs r"
+        ),
+        format!(
+            "INSERT INTO factory_deferred_decisions
+                 (id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key,
+                  causal_chain, decision, status, attempts, available_at, approved_at, created_at, updated_at)
+             SELECT id::uuid, 'local', 'p1', 'eval', 'work1', id, '[]',
+                    '{{\"type\":\"sendMessage\",\"message\":\"go\"}}', 'pending', 0, now(), now(), now(), now()
+             FROM (VALUES ('{FINISHED}'), ('{WAITING}')) v(id)"
+        ),
+    ] {
+        sqlx::query(&sql).execute(pool).await?;
+    }
+
+    let pause_dir = tempfile::tempdir()?;
+    let pause_file = pause_dir.path().join("pause");
+    std::fs::write(&pause_file, b"")?;
+    let mut storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+        &fixture._database.url(),
+    );
+    storage.dispatch_pause =
+        scarlett_runtime::dispatcher::pause::DispatchPause::at(pause_file.clone());
+    let (stop, shutdown) = tokio::sync::watch::channel(false);
+    let dispatcher = tokio::spawn(Runtime::new(storage.pool.clone(), shutdown.clone()).run(
+        storage,
+        Default::default(),
+        shutdown,
+    ));
+
+    let status = |rows: &[Row], id: &str, expected: &str| {
+        rows.iter().any(|row| row.0 == id && row.1 == expected)
+    };
+    until(pool, |rows| {
+        status(rows, ID, "sent") && status(rows, FINISHED, "succeeded")
+    })
+    .await?;
+    // Give every lane further polls in which it could start something.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let held = rows(pool).await?;
+    for expected in [
+        (FRESH, "pending", 0),
+        (RETRY, "retry", 1),
+        (WAITING, "pending", 0),
+    ] {
+        let row = held.iter().find(|row| row.0 == expected.0).ok_or("row disappeared")?;
+        assert_eq!((row.0.as_str(), row.1.as_str(), row.2), expected);
+        assert_eq!(row.3, 0, "{} was claimed while paused", row.0);
+    }
+    let (run, ends, has_receipt) = fixture.stored().await?;
+    assert_eq!(run, json!([OWNER, "complete", ENDED, ENDED]));
+    assert_eq!(ends.len(), 1);
+    assert!(!has_receipt);
+    let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_open_runs")
+        .fetch_one(pool)
+        .await?;
+    assert_eq!(runs, 2, "a paused dispatcher opened a run");
+
+    // Only the switch held them: every one is claimed once the file is gone.
+    std::fs::remove_file(&pause_file)?;
+    until(pool, |rows| {
+        rows.iter().all(|row| row.3 > 0)
+    })
+    .await?;
+    stop.send(true)?;
+    tokio::time::timeout(Duration::from_secs(20), dispatcher).await??;
+    Ok(())
+}
+
+/// A claim made just before the pause must not go on to open a run.
+#[tokio::test]
+async fn a_start_claimed_before_the_pause_is_deferred_without_opening_a_run() -> TestResult {
+    let mut fixture = Fixture::start().await?;
+    sqlx::query("DELETE FROM factory_open_runs").execute(&fixture.pool).await?;
+    let owner = fixture.claim(1).await?;
+    let pause_dir = tempfile::tempdir()?;
+    let pause_file = pause_dir.path().join("pause");
+    std::fs::write(&pause_file, b"")?;
+    let mut storage = crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(
+        &fixture._database.url(),
+    );
+    storage.dispatch_pause = scarlett_runtime::dispatcher::pause::DispatchPause::at(pause_file);
+    let (_stop, shutdown) = tokio::sync::watch::channel(false);
+    let effects = Effects {
+        runtime: Runtime::new(fixture.pool.clone(), shutdown),
+        storage,
+        feed: Default::default(),
+        owner: owner.clone(),
+    };
+    let result = effects
+        .run(fixture.record.clone(), &owner)
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+    assert!(matches!(result, PendingStartDisposition::Defer { .. }), "{result:?}");
+    let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM factory_open_runs")
+        .fetch_one(&fixture.pool)
+        .await?;
+    assert_eq!(runs, 0);
+    Ok(())
+}

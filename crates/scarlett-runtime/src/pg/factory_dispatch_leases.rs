@@ -274,11 +274,44 @@ async fn claim_decisions<'e, E: PgExecutor<'e>>(
     rows.iter().map(decision_from_row).collect()
 }
 
-fn pending_start_claim_sql(org_scoped: bool) -> String {
+/// A start whose latest run still needs settling: it holds a completion
+/// receipt, was left open, or ended without its start being acknowledged. A
+/// failed run that was acknowledged leaves a retry, which would be a new run.
+/// The run is chosen as `factory_open_runs::lock_kickoff_run` chooses it for
+/// the attempt this claim is about to issue.
+const EXECUTED_START: &str = "message IS NOT NULL AND EXISTS (
+        SELECT 1 FROM (
+            SELECT r.end_reason, candidate.attempt
+            FROM factory_open_runs r
+            CROSS JOIN LATERAL (SELECT substr(r.kickoff_id,
+                length('factory-kickoff:' || factory_pending_starts.id::text) + 2) AS suffix) s
+            CROSS JOIN LATERAL (SELECT CASE WHEN suffix ~ '^[1-9][0-9]{0,9}$'
+                THEN suffix::bigint END AS attempt) candidate
+            WHERE starts_with(r.kickoff_id, 'factory-kickoff:' || factory_pending_starts.id::text || ':')
+              AND r.org_id = factory_pending_starts.org_id
+              AND r.factory_project_id = factory_pending_starts.factory_project_id
+              AND r.binding_id = factory_pending_starts.binding_id
+              AND candidate.attempt <= factory_pending_starts.attempts + 1
+            ORDER BY candidate.attempt DESC LIMIT 1
+        ) latest
+        WHERE latest.end_reason IS DISTINCT FROM 'error'
+           OR latest.attempt = factory_pending_starts.attempts + 1)";
+
+/// A decision whose registered start has finished, so only its own outcome
+/// remains to be written.
+const EXECUTED_DECISION: &str = "EXISTS (
+        SELECT 1 FROM factory_pending_starts s
+        WHERE s.org_id = factory_deferred_decisions.org_id
+          AND s.factory_project_id = factory_deferred_decisions.factory_project_id
+          AND s.kickoff_key = 'decision:' || factory_deferred_decisions.id::text
+              || ':' || factory_deferred_decisions.delivery_generation::text
+          AND s.status IN ('sent', 'failed'))";
+
+fn pending_start_claim_sql(filter: &str) -> String {
     format!(
         "WITH picked AS (
             SELECT id FROM factory_pending_starts
-            WHERE {CLAIMABLE} {org_filter}
+            WHERE {CLAIMABLE} AND {filter}
             ORDER BY created_at ASC
             LIMIT $2
             FOR UPDATE SKIP LOCKED
@@ -297,12 +330,27 @@ fn pending_start_claim_sql(org_scoped: bool) -> String {
         )
         SELECT {PENDING_START_COLUMNS} FROM updated ORDER BY created_at ASC",
         lease_owner = "$3::text || ':' || (p.attempts + 1)::text || ':' || (p.claim_generation + 1)::text || ':' || gen_random_uuid()::text",
-        org_filter = if org_scoped {
-            "AND org_id = $5 AND message IS NOT NULL"
-        } else {
-            ""
-        }
     )
+}
+
+async fn claim_starts<'e, E: PgExecutor<'e>>(
+    executor: E,
+    claim: LeaseClaim<'_>,
+    filter: &str,
+    org_id: Option<&str>,
+) -> Result<Vec<PendingStartRow>, sqlx::Error> {
+    let sql = pending_start_claim_sql(filter);
+    let query = sqlx::query(&sql)
+        .bind(claim.now_ms as f64)
+        .bind(claim.limit)
+        .bind(claim.owner_id)
+        .bind(claim.lease_expires_at_ms as f64);
+    let rows = if let Some(org_id) = org_id {
+        query.bind(org_id).fetch_all(executor).await?
+    } else {
+        query.fetch_all(executor).await?
+    };
+    rows.iter().map(pending_start_from_row).collect()
 }
 
 /// Claims run on any executor so a dispatch cycle can lease every stage inside one
@@ -314,21 +362,34 @@ pub async fn claim_deferred_decisions<'e, E: PgExecutor<'e>>(
     claim_decisions(executor, claim.lease, &lane_predicate(claim.lane), None).await
 }
 
+const SUPPORTED: &str = "org_id = $5 AND ((decision->>'type' = 'invokeSkill' AND work_item_id IS NOT NULL) \
+    OR (decision->>'type' = 'sendMessage' AND work_item_id IS NOT NULL \
+    AND idempotency_key NOT LIKE 'factory-stage:%' \
+    AND idempotency_key NOT LIKE 'intake-route-again:%' \
+    AND decision->>'idleBehavior' IS DISTINCT FROM 'persist' \
+    AND COALESCE(decision->>'prepareBinding', 'false') <> 'true'))";
+
 pub async fn claim_supported_decisions<'e, E: PgExecutor<'e>>(
     executor: E,
     claim: DecisionClaim<'_>,
     org_id: &str,
 ) -> Result<Vec<DeferredDecisionRow>, sqlx::Error> {
+    let filter = format!("{} AND {SUPPORTED}", lane_predicate(claim.lane));
+    claim_decisions(executor, claim.lease, &filter, Some(org_id)).await
+}
+
+/// Decisions that only need the outcome of a finished start written back.
+pub(crate) async fn claim_executed_decisions<'e, E: PgExecutor<'e>>(
+    executor: E,
+    claim: DecisionClaim<'_>,
+    org_id: Option<&str>,
+) -> Result<Vec<DeferredDecisionRow>, sqlx::Error> {
+    let supported = if org_id.is_some() { SUPPORTED } else { "TRUE" };
     let filter = format!(
-        "{} AND org_id = $5 AND ((decision->>'type' = 'invokeSkill' AND work_item_id IS NOT NULL) \
-         OR (decision->>'type' = 'sendMessage' AND work_item_id IS NOT NULL \
-         AND idempotency_key NOT LIKE 'factory-stage:%' \
-         AND idempotency_key NOT LIKE 'intake-route-again:%' \
-         AND decision->>'idleBehavior' IS DISTINCT FROM 'persist' \
-         AND COALESCE(decision->>'prepareBinding', 'false') <> 'true'))",
+        "{} AND {supported} AND {EXECUTED_DECISION}",
         lane_predicate(claim.lane)
     );
-    claim_decisions(executor, claim.lease, &filter, Some(org_id)).await
+    claim_decisions(executor, claim.lease, &filter, org_id).await
 }
 
 pub async fn claim_gitlab_authoring(
@@ -354,14 +415,7 @@ pub async fn claim_pending_starts<'e, E: PgExecutor<'e>>(
     executor: E,
     claim: LeaseClaim<'_>,
 ) -> Result<Vec<PendingStartRow>, sqlx::Error> {
-    let rows = sqlx::query(&pending_start_claim_sql(false))
-        .bind(claim.now_ms as f64)
-        .bind(claim.limit)
-        .bind(claim.owner_id)
-        .bind(claim.lease_expires_at_ms as f64)
-        .fetch_all(executor)
-        .await?;
-    rows.iter().map(pending_start_from_row).collect()
+    claim_starts(executor, claim, "TRUE", None).await
 }
 
 pub async fn claim_pending_starts_for_org<'e, E: PgExecutor<'e>>(
@@ -369,15 +423,18 @@ pub async fn claim_pending_starts_for_org<'e, E: PgExecutor<'e>>(
     claim: LeaseClaim<'_>,
     org_id: &str,
 ) -> Result<Vec<PendingStartRow>, sqlx::Error> {
-    let rows = sqlx::query(&pending_start_claim_sql(true))
-        .bind(claim.now_ms as f64)
-        .bind(claim.limit)
-        .bind(claim.owner_id)
-        .bind(claim.lease_expires_at_ms as f64)
-        .bind(org_id)
-        .fetch_all(executor)
-        .await?;
-    rows.iter().map(pending_start_from_row).collect()
+    let filter = "org_id = $5 AND message IS NOT NULL";
+    claim_starts(executor, claim, filter, Some(org_id)).await
+}
+
+/// Starts whose latest run already executed and still needs settling.
+pub(crate) async fn claim_executed_starts<'e, E: PgExecutor<'e>>(
+    executor: E,
+    claim: LeaseClaim<'_>,
+    org_id: Option<&str>,
+) -> Result<Vec<PendingStartRow>, sqlx::Error> {
+    let org = if org_id.is_some() { "org_id = $5" } else { "TRUE" };
+    claim_starts(executor, claim, &format!("{org} AND {EXECUTED_START}"), org_id).await
 }
 
 const RENEW_DECISION: &str = "UPDATE factory_deferred_decisions

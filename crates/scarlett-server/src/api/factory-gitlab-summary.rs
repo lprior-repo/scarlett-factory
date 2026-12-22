@@ -24,6 +24,9 @@ pub(crate) async fn run(storage: ProjectReads, mut shutdown: watch::Receiver<boo
 }
 
 async fn tick(storage: &ProjectReads) -> sqlx::Result<u64> {
+    if storage.dispatch_pause.refresh().await {
+        return Ok(0);
+    }
     let now = Utc::now().timestamp_millis();
     let claimed = sqlx::query(
         "UPDATE scarlett_schedules SET last_fire_at=next_fire_at, next_fire_at=($1::bigint/60000+1)*60000,updated_at=$1

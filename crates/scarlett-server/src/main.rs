@@ -557,10 +557,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return serve_health_only(address).await;
     }
     launch_environment::load(launch_root::root())?;
-    let pause = scarlett_runtime::dispatcher::pause::DispatchPause::from_config(
+    let dispatch_pause = scarlett_runtime::dispatcher::pause::DispatchPause::from_config(
         launch_environment::var(scarlett_runtime::dispatcher::pause::PAUSE_FILE_ENV).as_deref(),
     )?;
-    scarlett_runtime::dispatcher::pause::install_process_pause(pause)?;
     let port = match launch_environment::var("PORT") {
         Some(port) => port.parse()?,
         None => 8080,
@@ -879,6 +878,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .build()?,
         run_slots: dispatch_ledger,
         dispatch_limits,
+        dispatch_pause,
         vector_store,
     };
     let github_backlog = ((projects.github_app.is_some() || projects.github_token.is_some())

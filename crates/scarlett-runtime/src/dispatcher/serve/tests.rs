@@ -1255,6 +1255,27 @@ async fn pause_script(
     second: &str,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let poll = Duration::from_millis(POLL_MS.unsigned_abs());
+    // A start whose run already executed is claimed even while paused, which
+    // also shows that the paused claim query itself succeeds.
+    let executed = "00000000-0000-4000-8000-0000000000a3";
+    insert_pending_start(pool, executed, "executed start").await?;
+    sqlx::query(
+        "CREATE TEMP TABLE factory_open_runs AS
+         SELECT 'factory-kickoff:' || id::text || ':1' AS kickoff_id, org_id, factory_project_id,
+                binding_id, NULL::text AS end_reason
+         FROM factory_pending_starts WHERE id = $1::uuid",
+    )
+    .bind(executed)
+    .execute(pool)
+    .await?;
+    timeout(poll * 5, async {
+        while pending_status(pool, executed).await? != "leased" {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await
+    .map_err(|_| "a start with an executed run was not recovered while paused")??;
     tokio::time::sleep(poll * 3).await;
     if pending_status(pool, first).await? != "pending" {
         return Err("a claim ran while the pause file existed".into());

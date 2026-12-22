@@ -760,6 +760,7 @@ pub struct ProjectReads {
     pub(crate) integrations_readiness: Arc<IntegrationReadiness>,
     pub run_slots: SlotsLedger,
     pub dispatch_limits: DispatchLimits,
+    pub dispatch_pause: scarlett_runtime::dispatcher::pause::DispatchPause,
     pub vector_store: Option<Arc<factory_scarlett_api_vector_pg::VectorPgStore>>,
 }
 

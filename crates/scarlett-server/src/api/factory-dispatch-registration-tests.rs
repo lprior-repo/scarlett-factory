@@ -377,3 +377,54 @@ async fn rejected_generation_still_advances_after_a_reclaim_by_the_same_worker()
     assert!(fixture.children().await?.is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn authoring_and_route_again_lanes_claim_nothing_while_paused() -> Result<(), DispatchError> {
+    use super::super::factory_intake_route_again_queue as queue;
+    use scarlett_core::contracts::factory_dispatch_cycle::MaintenanceLane;
+    use scarlett_runtime::dispatcher::serve::MaintenanceHandler;
+
+    const COMMENT: &str = "gitlab:octo/repo:1:address-merge-request-comment";
+    const GONE: &str = "a1000000-0000-4000-8000-0000000000ff";
+    let mut fixture = Fixture::new(json!({
+        "type":"sendMessage", "role":"work", "message":"address it", "priority":"high",
+        "idempotencyKey":COMMENT
+    }))
+    .await?;
+    sqlx::query("UPDATE factory_deferred_decisions SET idempotency_key=$1, actor=$2")
+        .bind(COMMENT)
+        .bind(json!({"type":"gitlab","username":"alice","trusted":true,"factoryAuthored":false}))
+        .execute(fixture.pool())
+        .await?;
+    queue::enqueue(
+        &mut *fixture.pool().acquire().await?,
+        GONE,
+        ID,
+        &json!({
+            "type":"upsertLinkedWorkItem", "idempotencyKey":"paused-route", "board":"work",
+            "source":"github-issue", "sourceKey":"paused:route:issue:2", "title":"Paused route",
+            "url":null, "stage":"intake", "metadata":{"labels":[],"author":"local-fixture"}
+        }),
+    )
+    .await?;
+    let pause_dir = tempfile::tempdir()?;
+    let pause_file = pause_dir.path().join("pause");
+    std::fs::write(&pause_file, b"")?;
+    fixture.effects.storage.dispatch_pause =
+        scarlett_runtime::dispatcher::pause::DispatchPause::at(pause_file.clone());
+    let maintenance = Maintenance::new(fixture.effects.clone());
+
+    let outcome = fixture.effects.poll_authoring().await?;
+    assert!(matches!(outcome, PumpOutcome::Idle(None)));
+    assert_eq!(maintenance.step(MaintenanceLane::RouteAgain).await?, 0);
+    let claims = "SELECT array_agg(claim_generation ORDER BY idempotency_key)
+                  FROM factory_deferred_decisions WHERE status='pending'";
+    let held: Vec<i64> = sqlx::query_scalar(claims).fetch_one(fixture.pool()).await?;
+    assert_eq!(held, [0, 0], "a paused lane claimed a decision");
+
+    std::fs::remove_file(&pause_file)?;
+    let outcome = fixture.effects.poll_authoring().await?;
+    assert!(matches!(outcome, PumpOutcome::Settled));
+    assert_eq!(maintenance.step(MaintenanceLane::RouteAgain).await?, 1);
+    Ok(())
+}
