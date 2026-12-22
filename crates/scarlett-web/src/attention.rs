@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use crate::{
     ErrorNotice, Route,
     api::{self, ApiError},
-    board_route, feed, form_text,
+    board_route, feed,
 };
 
 const UNCURRENT: &str = "This attention item changed. Refresh the inbox and try again.";
@@ -155,9 +155,6 @@ impl Query {
             .into_iter()
             .filter(|candidate| self.selected(*candidate) != (*candidate == kind))
             .collect();
-        if kinds.is_empty() {
-            return self.clone();
-        }
         Self {
             kinds: if kinds.len() == Kind::ALL.len() {
                 Vec::new()
@@ -288,6 +285,7 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
     let mut generation = use_signal(|| 0u64);
     let mut pending = use_signal(|| false);
     let mut notice = use_signal(|| None::<String>);
+    let mut search_draft = use_signal(String::new);
 
     let feed::ProjectFeed {
         connected,
@@ -321,6 +319,9 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
 
     let more_project = project_id.clone();
     let show_more = move |_| {
+        if pending() {
+            return;
+        }
         let cursor = match &*inbox.peek() {
             Some(Ok(page)) => page.next_cursor.clone(),
             _ => None,
@@ -351,6 +352,9 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
 
     let action_project = project_id.clone();
     let on_action = EventHandler::new(move |(item, action): (AttentionItem, Action)| {
+        if pending() {
+            return;
+        }
         let project = action_project.clone();
         pending.set(true);
         notice.set(None);
@@ -365,6 +369,9 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
 
     let all_project = project_id.clone();
     let mark_all = move |_| {
+        if pending() {
+            return;
+        }
         let project = all_project.clone();
         pending.set(true);
         notice.set(None);
@@ -382,7 +389,9 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
     let read_all_disabled = pending() || view == View::Archived;
     let body = match &*inbox.read() {
         Some(Ok(page)) => rsx! {
-            if page.items.is_empty() { p { class: "muted", "{view.empty_message()}" } }
+            if page.items.is_empty() {
+                p { class: "muted", "{empty_message(&current)}" }
+            }
             ul { class: "attention-list",
                 for item in &page.items {
                     li { key: "{item.key}",
@@ -399,7 +408,17 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
                 button { r#type: "button", disabled: pending(), onclick: show_more, "Show more" }
             }
         },
-        Some(Err(message)) => rsx! { ErrorNotice { message: message.clone() } },
+        Some(Err(message)) => rsx! {
+            ErrorNotice { message: message.clone() }
+            button {
+                r#type: "button",
+                onclick: move |_| {
+                    inbox.set(None);
+                    *generation.write() += 1;
+                },
+                "Retry loading attention"
+            }
+        },
         None => rsx! { p { role: "status", "Loading attention…" } },
     };
     let summary = match &*inbox.read() {
@@ -416,13 +435,17 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
             form { class: "attention-toolbar",
                 onsubmit: move |event| {
                     event.prevent_default();
-                    let search = form_text(&event, "search").unwrap_or_default();
                     let mut next = query();
-                    next.search = search.trim().chars().take(200).collect::<String>().to_lowercase();
+                    next.search = search_draft()
+                        .trim()
+                        .chars()
+                        .take(200)
+                        .collect::<String>()
+                        .to_lowercase();
                     apply(next);
                 },
                 label { r#for: "attention-view", "View" }
-                select { id: "attention-view", value: "{view.wire()}",
+                select { id: "attention-view", value: "{view.wire()}", disabled: pending(),
                     onchange: move |event| {
                         if let Some(view) = View::parse(&event.value()) {
                             let mut next = query();
@@ -440,7 +463,7 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
                     legend { "Kinds" }
                     for kind in Kind::ALL {
                         label { key: "{kind.wire()}",
-                            input { r#type: "checkbox", checked: current.selected(kind),
+                            input { r#type: "checkbox", checked: current.selected(kind), disabled: pending(),
                                 onchange: move |_| apply(query().toggled(kind)),
                             }
                             " {kind.label()} "
@@ -450,13 +473,54 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
                 }
                 }
                 label { class: "visually-hidden", r#for: "attention-search", "Search attention" }
-                input { id: "attention-search", name: "search", r#type: "search", placeholder: "Search inbox", maxlength: 200 }
-                button { r#type: "submit", "Search" }
+                input {
+                    id: "attention-search",
+                    name: "search",
+                    r#type: "search",
+                    placeholder: "Search inbox",
+                    maxlength: 200,
+                    disabled: pending(),
+                    value: "{search_draft}",
+                    oninput: move |event| search_draft.set(event.value()),
+                }
+                button { r#type: "submit", disabled: pending(), "Search" }
+                if !search_draft().is_empty() {
+                    button {
+                        r#type: "button",
+                        disabled: pending(),
+                        onclick: move |_| {
+                            search_draft.set(String::new());
+                            let mut next = query();
+                            next.search.clear();
+                            apply(next);
+                        },
+                        "Clear search"
+                    }
+                }
                 button { r#type: "button", disabled: read_all_disabled, onclick: mark_all, "Mark all read" }
             }
-            if let Some(message) = notice() { ErrorNotice { message } }
+            if let Some(message) = notice() {
+                ErrorNotice { message }
+                button {
+                    r#type: "button",
+                    onclick: move |_| {
+                        notice.set(None);
+                        inbox.set(None);
+                        *generation.write() += 1;
+                    },
+                    "Refresh inbox"
+                }
+            }
             {body}
         }
+    }
+}
+
+fn empty_message(query: &Query) -> &'static str {
+    if !query.search.is_empty() || !query.kinds.is_empty() {
+        "No attention items match these filters."
+    } else {
+        query.view.empty_message()
     }
 }
 
@@ -466,6 +530,22 @@ fn summary_count(summary: Option<&BTreeMap<Kind, KindCounts>>, kind: Kind) -> St
         .map_or_else(String::new, |counts| {
             format!("{} open · {} unread", counts.open, counts.unread)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Kind, Query};
+
+    #[test]
+    fn removing_the_last_kind_filter_restores_all_kinds() {
+        let mut query = Query::default();
+        query.kinds = vec![Kind::AutomationFailed];
+
+        let query = query.toggled(Kind::AutomationFailed);
+
+        assert!(query.kinds.is_empty());
+        assert!(Kind::ALL.into_iter().all(|kind| query.selected(kind)));
+    }
 }
 
 #[component]
@@ -498,7 +578,15 @@ fn AttentionRow(
                 Target::WorkItem { work_item_id, board } => rsx! {
                     Link { class: "attention-open", to: board_route(&project_id, board, Some(work_item_id.clone())), "Open work item" }
                 },
-                Target::Rules => rsx! { span { class: "muted", "Review project rules" } },
+                Target::Rules => rsx! {
+                    Link {
+                        to: Route::RuleDecisions {
+                            project_id: project_id.clone(),
+                            group: None,
+                        },
+                        "Review project rules"
+                    }
+                },
                 Target::Thread { session_id, thread_id } => {
                     let thread = thread_id.clone().unwrap_or_else(|| session_id.clone());
                     rsx! {

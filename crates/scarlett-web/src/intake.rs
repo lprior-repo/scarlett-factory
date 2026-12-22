@@ -345,6 +345,7 @@ pub(super) fn IntakePage(
     let on_edit = {
         let project = project_id.clone();
         let test = test.clone();
+        let fragment = fragment.clone();
         EventHandler::new(move |(board, rule): (String, String)| {
             navigator.push(intake_focus(
                 &project,
@@ -355,11 +356,25 @@ pub(super) fn IntakePage(
             ));
         })
     };
+    let on_board_change = {
+        let project = project_id.clone();
+        let test = test.clone();
+        let fragment = fragment.clone();
+        EventHandler::new(move |board: String| {
+            navigator.push(intake_focus(
+                &project,
+                &board,
+                test.clone(),
+                None,
+                fragment.clone(),
+            ));
+        })
+    };
     rsx! {
         main { class: "intake", "data-testid": "intake-page",
             IntakeRules {
                 key: "{project_id}/{board_id}", project_id: project_id.clone(), board_id,
-                test, rule, navigate, on_edit,
+                test, rule, navigate, on_edit, on_board_change,
             }
             intake_history::IntakeHistory {
                 key: "{project_id}", project_id, show_not_routed,
@@ -379,32 +394,28 @@ fn IntakeRules(
     rule: Option<String>,
     navigate: EventHandler<Option<String>>,
     on_edit: EventHandler<(String, String)>,
+    on_board_change: EventHandler<String>,
 ) -> Element {
-    let mut selected = use_signal(|| board_id.clone());
     let mut drafting = use_signal(|| false);
     let mut notice = use_signal(|| None::<String>);
     let mut deleted = use_signal(|| None::<String>);
     let mut reordering = use_signal(|| false);
     let order_saved = use_signal(|| false);
     let mut boards = use_resource(use_reactive!(|project_id| load_boards(project_id)));
-    let focus_open = rule.is_some();
-    use_effect(use_reactive!(|(board_id, focus_open)| {
-        if focus_open && *selected.peek() != board_id {
-            selected.set(board_id);
-        }
-    }));
-    let mut routes = use_resource(use_reactive!(|project_id| {
-        let board = selected();
+    let routed_project = project_id.clone();
+    let routed_board = board_id.clone();
+    let mut routes = use_resource(use_reactive!(|(routed_project, routed_board)| {
+        let requested_board = routed_board.clone();
         async move {
-            load_routes(project_id, board.clone())
+            load_routes(routed_project, requested_board.clone())
                 .await
-                .map(|list| (board, list))
+                .map(|list| (requested_board, list))
         }
     }));
     let refresh = EventHandler::new(move |()| routes.restart());
     let refresh_boards = EventHandler::new(move |()| boards.restart());
 
-    let current = selected();
+    let current = board_id.clone();
     let (order, list) = match (&*boards.read(), &*routes.read()) {
         (Some(Ok(order)), Some(Ok((board, list)))) if *board == current => {
             (order.clone(), list.clone())
@@ -472,7 +483,8 @@ fn IntakeRules(
             }
             label { r#for: "intake-board", "Board" }
             select { id: "intake-board", "data-testid": "intake-board-filter",
-                onchange: move |event: Event<FormData>| selected.set(event.value()),
+                value: current.clone(),
+                onchange: move |event: Event<FormData>| on_board_change.call(event.value()),
                 for board in &order.boards {
                     option { key: "{board.board_key}", value: "{board.board_key}",
                         selected: current == board.board_key, "{board.name}" }
