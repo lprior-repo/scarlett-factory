@@ -414,13 +414,6 @@ pub(super) async fn create_experiment(
         )
         .await;
     }
-    if start_requested {
-        return native_json(
-            StatusCode::NOT_IMPLEMENTED,
-            json!({"error":"native_route_unavailable"}),
-            &headers,
-        );
-    }
     let mut missing = missing_scorer_ids(&value);
     let pins = match scoring_auth {
         Some(auth)
@@ -450,6 +443,13 @@ pub(super) async fn create_experiment(
         return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":format!("Experiment scorers not found: {}", missing.join(", "))}),
+            &headers,
+        );
+    }
+    if start_requested {
+        return native_json(
+            StatusCode::NOT_IMPLEMENTED,
+            json!({"error":"native_route_unavailable"}),
             &headers,
         );
     }
