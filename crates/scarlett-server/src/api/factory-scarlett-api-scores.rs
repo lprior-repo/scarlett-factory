@@ -31,6 +31,7 @@ const ENTITY_TYPES: &[&str] = &[
     "SCORER",
     "PROCESSOR",
     "EXTERNAL",
+    "CUSTOM",
     "agent_run",
     "scorer_run",
     "classifier_evaluation",
@@ -587,6 +588,19 @@ async fn list_entity(
         return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"Invalid query parameters","issues":issues}),
+            headers,
+        );
+    }
+    if !ENTITY_TYPES.contains(&entity_type) {
+        return native_json(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "Invalid query parameters",
+                "issues": [{
+                    "field": "entityType",
+                    "message": format!("Invalid option: expected one of {}", ENTITY_TYPES.join("|"))
+                }]
+            }),
             headers,
         );
     }
