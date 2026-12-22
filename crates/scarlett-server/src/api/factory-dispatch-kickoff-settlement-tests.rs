@@ -942,6 +942,141 @@ async fn flag_off_recovery_parks_original_telemetry_until_enabled_startup() -> T
     Ok(())
 }
 
+async fn card_movable(pool: &PgPool) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM factory_run_bindings rb \
+         WHERE rb.org_id='local' AND rb.factory_project_id='p1' AND rb.work_item_id='work1' \
+           AND rb.status='active' AND ( \
+             EXISTS (SELECT 1 FROM factory_open_runs r \
+                     WHERE r.binding_id=rb.id::text AND r.closed_at IS NULL) OR \
+             EXISTS (SELECT 1 FROM factory_pending_starts p \
+                     WHERE p.binding_id=rb.id::text AND p.status IN ('pending','retry','leased'))))",
+    )
+    .fetch_one(pool)
+    .await
+}
+
+#[tokio::test]
+async fn nonretryable_setup_failure_closes_open_run_exactly_once() -> TestResult {
+    let database = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let pool = PgPool::connect(&database.url()).await?;
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    scarlett_runtime::events::ensure_schema(&pool).await?;
+    let id = "2e392c0e-b9e6-44c1-aa91-98ca2e8cde78";
+    let binding = "3e392c0e-b9e6-44c1-aa91-98ca2e8cde78";
+    let run_id = kickoff_run_id(id, 1);
+    sqlx::query(
+        "INSERT INTO factory_pending_starts
+         (id, org_id, factory_project_id, binding_id, kickoff_key, message, status,
+          attempts, claim_generation, available_at, lease_owner, lease_expires_at, created_at, updated_at)
+         VALUES ($1::uuid, 'local', 'p1', $2, 'setup-failure-kickoff', 'execute', 'leased',
+                 1, 1, now(), $3, now() + interval '1 minute', now(), now())",
+    )
+    .bind(id)
+    .bind(binding)
+    .bind(OWNER)
+    .execute(&pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id,
+             role, thread_id, resource_id, session_id, branch, status, created_at)
+         VALUES ($1::uuid, 'local', 'p1', 'work1', 'work', 'test-thread', 'test-thread',
+                 'test-thread', 'fixture', 'active', now())",
+    )
+    .bind(binding)
+    .execute(&pool)
+    .await?;
+    let record = PendingStart {
+        id: id.into(),
+        org_id: "local".into(),
+        factory_project_id: "p1".into(),
+        binding_id: binding.into(),
+        message: Some("execute".into()),
+        kickoff_key: "setup-failure-kickoff".into(),
+        attempts: 1,
+    };
+    let attempt = Attempt {
+        record: &record,
+        owner: OWNER,
+    };
+    attempt
+        .open(
+            &pool,
+            &FactoryOpenRun {
+                kickoff_id: run_id.clone(),
+                binding_id: binding.into(),
+                role: "build".into(),
+                started_by: "local".into(),
+                org_id: "local".into(),
+                factory_project_id: "p1".into(),
+                work_item_id: "work1".into(),
+                work_item_name: None,
+                session_id: "session1".into(),
+                thread_id: "thread1".into(),
+                branch: "main".into(),
+                owner_id: Some(OWNER.into()),
+                heartbeat_at: Some(STARTED),
+                started_at: Some(STARTED),
+            },
+            STARTED,
+        )
+        .await?;
+    assert!(!card_movable(&pool).await?);
+
+    let disposition = super::super::reject_nonretryable_setup(&attempt, &pool).await;
+    assert!(matches!(disposition, Ok(PendingStartDisposition::Settled)));
+
+    let (end_reason, ended_at, closed_at) = sqlx::query_as::<
+        _,
+        (Option<String>, Option<i64>, Option<i64>),
+    >("SELECT end_reason, ended_at, closed_at FROM factory_open_runs WHERE kickoff_id=$1")
+    .bind(&run_id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(end_reason.as_deref(), Some(RunOutcome::Error.code()));
+    assert!(ended_at.is_some() && closed_at.is_some());
+    let (status, code) = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT status, failure_code FROM factory_pending_starts WHERE id=$1::uuid",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(status, "failed");
+    assert_eq!(code.as_deref(), Some(FailureCode::RunConfigurationInvalid.as_str()));
+    assert!(card_movable(&pool).await?);
+    let run_ends = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM scarlett.event WHERE run_id=$1 AND kind='run_end'",
+        )
+        .bind(&run_id)
+        .fetch_one(&pool)
+        .await
+    };
+    assert_eq!(run_ends().await?, 1);
+
+    assert!(super::super::reject_nonretryable_setup(&attempt, &pool).await.is_err());
+    if let Ok((tx, _)) = attempt.resume(&pool, RESUMED, false).await {
+        tx.commit().await?;
+    }
+    assert_eq!(run_ends().await?, 1);
+    let (end_reason, closed_at) = sqlx::query_as::<_, (Option<String>, Option<i64>)>(
+        "SELECT end_reason, closed_at FROM factory_open_runs WHERE kickoff_id=$1",
+    )
+    .bind(&run_id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(end_reason.as_deref(), Some(RunOutcome::Error.code()));
+    assert!(closed_at.is_some());
+    let status: String = sqlx::query_scalar(
+        "SELECT status FROM factory_pending_starts WHERE id=$1::uuid",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await?;
+    assert_eq!(status, "failed");
+    Ok(())
+}
+
 #[tokio::test]
 async fn kickoff_settlement_distinguishes_current_provider_failure_from_next_attempt() -> TestResult
 {

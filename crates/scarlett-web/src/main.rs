@@ -28,6 +28,7 @@ mod new_session;
 mod operations;
 mod overview;
 mod rule_decisions;
+mod schedules;
 mod sessions;
 mod settings;
 mod stored_agents;
@@ -146,6 +147,8 @@ enum Route {
     Overview { project_id: String },
     #[route("/factories/:project_id/attention")]
     Attention { project_id: String },
+    #[route("/factories/:project_id/schedules")]
+    Schedules { project_id: String },
     #[route("/factories/:project_id/knowledge")]
     Knowledge { project_id: String },
     #[route("/factories/:project_id/settings")]
@@ -627,6 +630,12 @@ fn Attention(project_id: String) -> Element {
 }
 
 #[component]
+fn Schedules(project_id: String) -> Element {
+    let child = rsx! { schedules::SchedulesScreen { key: "{project_id}", project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
+}
+
+#[component]
 fn Knowledge(project_id: String) -> Element {
     let features = use_context::<Resource<Result<api::Features, api::ApiError>>>();
     let child = match &*features.read() {
@@ -909,6 +918,7 @@ fn Sidebar(active: String) -> Element {
     let attention_selected = matches!(route, Route::Attention { .. });
     let metrics_selected = matches!(route, Route::Metrics { .. } | Route::Overview { .. });
     let audit_selected = matches!(route, Route::Audit { .. });
+    let schedules_selected = matches!(route, Route::Schedules { .. });
     let features = use_context::<Resource<Result<api::Features, api::ApiError>>>();
     let shell = use_context::<FactoryShellData>();
     let shell = shell.read();
@@ -929,6 +939,7 @@ fn Sidebar(active: String) -> Element {
                 Link { to: Route::Attention { project_id: project.id.clone() }, aria_current: if attention_selected { "page" } else { "false" }, "Needs Attention" }
                 Link { to: Route::Metrics { project_id: project.id.clone() }, aria_current: if metrics_selected { "page" } else { "false" }, "Operations" }
                 Link { to: Route::Audit { project_id: project.id.clone() }, aria_current: if audit_selected { "page" } else { "false" }, "Audit" }
+                Link { to: Route::Schedules { project_id: project.id.clone() }, aria_current: if schedules_selected { "page" } else { "false" }, "Schedules" }
                 Link { to: Route::Fleet { project_id: project.id.clone() }, aria_current: if matches!(route, Route::Fleet { .. }) { "page" } else { "false" }, "Fleet" }
             }
             nav { aria_label: "Boards",
@@ -963,6 +974,10 @@ fn Sidebar(active: String) -> Element {
 #[component]
 fn ErrorNotice(message: String) -> Element {
     rsx! { p { class: "error", role: "alert", "{message}" } }
+}
+
+fn parse_workflow_input(input: &str) -> Result<serde_json::Value, String> {
+    serde_json::from_str(input).map_err(|error| format!("Invalid JSON input: {error}"))
 }
 
 fn form_text(event: &FormEvent, name: &str) -> Option<String> {

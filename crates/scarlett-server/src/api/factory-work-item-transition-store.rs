@@ -27,12 +27,7 @@ macro_rules! card_query {
                    AND s.workspace_id IS NULL AND s.url IS NULL))
            AND NOT EXISTS (SELECT 1 FROM factory_run_bindings rb WHERE rb.org_id = b.org_id
                AND rb.factory_project_id = b.factory_project_id AND rb.work_item_id = b.id::text
-               AND rb.status = 'active' AND ($5::text IS NULL OR rb.id::text <> $5)
-               AND ($5::text IS NOT NULL OR $6
-                   OR EXISTS (SELECT 1 FROM factory_open_runs r WHERE r.binding_id = rb.id::text
-                       AND r.closed_at IS NULL)
-                   OR EXISTS (SELECT 1 FROM factory_pending_starts p WHERE p.binding_id = rb.id::text
-                       AND p.status IN ('pending', 'retry', 'leased'))))
+               AND rb.status = 'active' AND rb.id::text <> $5::text)
            AND NOT EXISTS (SELECT 1 FROM factory_work_item_subscriptions s WHERE s.org_id = b.org_id
                AND s.work_item_id = b.id::text)
            AND NOT coalesce(b.metadata ? 'phaseGoal', false)", $($lock)?)
@@ -75,6 +70,7 @@ pub(super) enum Outcome {
         title: Option<String>,
         changed: bool,
         queued: bool,
+        retired_bindings: Vec<RetiredBinding>,
     },
     ConflictingReplay,
 }
@@ -178,21 +174,46 @@ fn move_fingerprint(request: &Move<'_>) -> Value {
     )
 }
 
-pub(super) async fn commit(
-    pool: &PgPool,
-    request: &Move<'_>,
-    allows: impl Fn(&str) -> Option<Allowance>,
-) -> Result<Outcome, sqlx::Error> {
-    commit_with_binding(pool, request, None, allows).await
-}
-
 pub(super) async fn commit_with_binding(
     pool: &PgPool,
     request: &Move<'_>,
     binding_id: Option<&str>,
     allows: impl Fn(&str) -> Option<Allowance>,
 ) -> Result<Outcome, sqlx::Error> {
-    match commit_once(pool, request, binding_id, &allows).await {
+    commit_move(pool, request, binding_id, None, allows).await
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ManualMove {
+    Resting,
+    Working,
+    Terminal,
+}
+
+#[derive(FromRow)]
+pub(super) struct RetiredBinding {
+    pub(super) session_id: String,
+    pub(super) thread_id: String,
+    pub(super) has_open_run: bool,
+}
+
+pub(super) async fn commit_manual(
+    pool: &PgPool,
+    request: &Move<'_>,
+    mode: ManualMove,
+    allows: impl Fn(&str) -> Option<Allowance>,
+) -> Result<Outcome, sqlx::Error> {
+    commit_move(pool, request, None, Some(mode), allows).await
+}
+
+async fn commit_move(
+    pool: &PgPool,
+    request: &Move<'_>,
+    binding_id: Option<&str>,
+    manual: Option<ManualMove>,
+    allows: impl Fn(&str) -> Option<Allowance>,
+) -> Result<Outcome, sqlx::Error> {
+    match commit_once(pool, request, binding_id, manual, &allows).await {
         Err(failure @ sqlx::Error::Database(_))
             if failure
                 .as_database_error()
@@ -211,6 +232,7 @@ async fn commit_once(
     pool: &PgPool,
     request: &Move<'_>,
     binding_id: Option<&str>,
+    manual: Option<ManualMove>,
     allows: &impl Fn(&str) -> Option<Allowance>,
 ) -> Result<Outcome, sqlx::Error> {
     let phase_outcome = request.cause == "phase_outcome";
@@ -237,7 +259,6 @@ async fn commit_once(
             .bind(request.card)
             .bind(request.board)
             .bind(binding_id)
-            .bind(request.runner.is_some())
             .fetch_optional(&mut *tx)
             .await?;
     let Some((title, stages, snapshot_revision)) = snapshot else {
@@ -278,7 +299,6 @@ async fn commit_once(
     .bind(request.card)
     .bind(request.board)
     .bind(binding_id)
-    .bind(request.runner.is_some())
     .fetch_optional(&mut *tx)
     .await?;
     let Some(Card {
@@ -310,6 +330,20 @@ async fn commit_once(
     let Some(next_revision) = revision.checked_add(i32::from(moved)) else {
         return Ok(Outcome::OutsideContract);
     };
+    let entering = moved || request.reenter;
+    if matches!(manual, Some(ManualMove::Working))
+        && entering
+        && has_busy_binding(&mut tx, request).await?
+    {
+        return refuse_with_code(
+            tx,
+            request,
+            title,
+            Some(from),
+            "card_busy",
+            "Another run can't start while this card is busy.",
+        ).await;
+    }
     let changed = moved || armed;
     if moved {
         move_history(&mut stage_history, from, request, now);
@@ -337,7 +371,57 @@ async fn commit_once(
     if !request.revoke_binding(&mut tx, binding_id).await? {
         return Ok(Outcome::OutsideContract);
     }
-    settle(tx, request, from, title, result, now, changed).await
+    let retired_bindings = if matches!(manual, Some(ManualMove::Terminal)) && entering {
+        close_manual_bindings(&mut tx, request, now).await?
+    } else {
+        Vec::new()
+    };
+    settle(tx, request, from, title, result, now, changed, retired_bindings).await
+}
+
+async fn has_busy_binding(
+    tx: &mut Transaction<'_, Postgres>,
+    request: &Move<'_>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM factory_run_bindings b
+         WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.work_item_id = $3
+           AND b.status = 'active'
+           AND (EXISTS (SELECT 1 FROM factory_open_runs r
+                        WHERE r.binding_id = b.id::text AND r.ended_at IS NULL AND r.closed_at IS NULL)
+                OR EXISTS (SELECT 1 FROM factory_pending_starts p
+                           WHERE p.binding_id = b.id::text AND p.status IN ('pending', 'retry', 'leased'))))",
+    )
+    .bind(request.org)
+    .bind(request.project)
+    .bind(request.card)
+    .fetch_one(&mut **tx)
+    .await
+}
+
+async fn close_manual_bindings(
+    tx: &mut Transaction<'_, Postgres>,
+    request: &Move<'_>,
+    now: DateTime<Utc>,
+) -> Result<Vec<RetiredBinding>, sqlx::Error> {
+    sqlx::query_as(
+        "WITH revoked AS (
+             UPDATE factory_run_bindings b SET status = 'revoked', revoked_at = $4
+             WHERE b.org_id = $1 AND b.factory_project_id = $2 AND b.work_item_id = $3 AND b.status = 'active'
+             RETURNING b.id::text AS id, b.session_id, b.thread_id
+         ), retired AS (
+             UPDATE factory_pending_starts p SET status = 'failed', updated_at = $4,
+                 lease_owner = NULL, lease_expires_at = NULL,
+                 failure_code = 'binding_unavailable', last_error = 'Binding revoked by terminal card move'
+             FROM revoked b WHERE p.binding_id = b.id AND p.org_id = $1
+               AND p.factory_project_id = $2 AND p.status IN ('pending', 'retry')
+         )
+         SELECT b.session_id, b.thread_id, EXISTS (SELECT 1 FROM factory_open_runs r
+             WHERE r.binding_id = b.id AND r.ended_at IS NULL AND r.closed_at IS NULL) AS has_open_run
+         FROM revoked b",
+    )
+    .bind(request.org).bind(request.project).bind(request.card).bind(now)
+    .fetch_all(&mut **tx).await
 }
 
 impl Move<'_> {
@@ -514,6 +598,7 @@ async fn settle(
     result: Value,
     now: DateTime<Utc>,
     changed: bool,
+    retired_bindings: Vec<RetiredBinding>,
 ) -> Result<Outcome, sqlx::Error> {
     let queued = result["decisions"].get(0).is_some();
     let evaluation = record_evaluation(&mut tx, request, &result, now).await?;
@@ -545,6 +630,7 @@ async fn settle(
         title: Some(title),
         changed,
         queued,
+        retired_bindings,
     })
 }
 
@@ -572,6 +658,7 @@ async fn replay_or_stale(
         title: Some(title),
         changed: false,
         queued: false,
+        retired_bindings: Vec::new(),
     })
 }
 
@@ -582,13 +669,25 @@ async fn refuse(
     from: Option<&str>,
     reason: &str,
 ) -> Result<Outcome, sqlx::Error> {
-    let result = record_refusal(tx, request, reason).await?;
+    refuse_with_code(tx, request, title, from, "invalid_transition", reason).await
+}
+
+async fn refuse_with_code(
+    tx: Transaction<'_, Postgres>,
+    request: &Move<'_>,
+    title: String,
+    from: Option<&str>,
+    code: &str,
+    reason: &str,
+) -> Result<Outcome, sqlx::Error> {
+    let result = record_refusal(tx, request, code, reason).await?;
     Ok(Outcome::Evaluated {
         result,
         from: from.map(str::to_owned),
         title: Some(title),
         changed: false,
         queued: false,
+        retired_bindings: Vec::new(),
     })
 }
 
@@ -600,9 +699,9 @@ async fn refuse_absent(
     Ok(Outcome::Missing)
 }
 
-fn rejected(transition: &str, card: &str, reason: &str) -> Value {
+fn rejected(transition: &str, card: &str, code: &str, reason: &str) -> Value {
     json!({"status":"rejected", "transitionId":transition, "itemId":card,
-        "code":"invalid_transition", "reason":reason})
+        "code":code, "reason":reason})
 }
 
 async fn record_missing_card(
@@ -614,7 +713,7 @@ async fn record_missing_card(
     )
     .fetch_one(&mut *tx)
     .await?;
-    let result = rejected(&transition, request.card, "Work item not found.");
+    let result = rejected(&transition, request.card, "invalid_transition", "Work item not found.");
     record_receipt(&mut tx, request, &result, now, true).await?;
     tx.commit().await?;
     Ok(result)
@@ -623,6 +722,7 @@ async fn record_missing_card(
 async fn record_refusal(
     mut tx: Transaction<'_, Postgres>,
     request: &Move<'_>,
+    code: &str,
     reason: &str,
 ) -> Result<Value, sqlx::Error> {
     let (transition, now): (String, DateTime<Utc>) = sqlx::query_as(
@@ -630,7 +730,7 @@ async fn record_refusal(
     )
     .fetch_one(&mut *tx)
     .await?;
-    let result = rejected(&transition, request.card, reason);
+    let result = rejected(&transition, request.card, code, reason);
     record_evaluation(&mut tx, request, &result, now).await?;
     tx.commit().await?;
     Ok(result)
@@ -784,7 +884,7 @@ mod tests {
         request: &Move<'_>,
         allows: impl Fn(&str) -> Option<Allowance>,
     ) -> Result<(), Box<dyn Error>> {
-        let outcome = commit(&lab.pool, request, allows).await?;
+        let outcome = commit_manual(&lab.pool, request, ManualMove::Resting, allows).await?;
         assert!(matches!(outcome, Outcome::OutsideContract));
         let receipts: i64 =
             sqlx::query_scalar("SELECT count(*) FROM factory_rule_ingress WHERE identity = $1")
@@ -833,30 +933,58 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
-    async fn card_with_an_open_run_cannot_be_moved_by_hand() -> Result<(), Box<dyn Error>> {
+    async fn resting_move_leaves_an_open_run_bound() -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_open_run").await? else {
             return Ok(());
         };
         seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
         bind_run(&lab.pool, false, "sent").await?;
-        assert_outside(lab, &request("barrier-open-run", 1, 3), |_| {
-            Some(Allowance::Allowed)
-        })
-        .await
+        assert!(matches!(
+            commit_manual(&lab.pool, &request("open-run", 1, 3), ManualMove::Resting, |_| Some(Allowance::Allowed)).await?,
+            Outcome::Evaluated { changed: true, retired_bindings, .. } if retired_bindings.is_empty()
+        ));
+        let state: (Value, String, Option<i64>) = sqlx::query_as(
+            "SELECT b.stages, r.status, o.closed_at FROM factory_board_items b
+             JOIN factory_run_bindings r ON r.work_item_id = b.id::text
+             JOIN factory_open_runs o ON o.binding_id = r.id::text WHERE b.id = $1::uuid",
+        ).bind(CARD).fetch_one(&lab.pool).await?;
+        assert_eq!(state, (json!(["held"]), "active".into(), None));
+        lab.finish().await
     }
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
-    async fn card_with_a_queued_start_cannot_be_moved_by_hand() -> Result<(), Box<dyn Error>> {
+    async fn queued_starts_block_working_moves_but_are_retired_by_terminal_moves() -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_queued_start").await? else {
             return Ok(());
         };
         seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
-        bind_run(&lab.pool, true, "leased").await?;
-        assert_outside(lab, &request("barrier-queued-start", 1, 3), |_| {
-            Some(Allowance::Allowed)
-        })
-        .await
+        bind_run(&lab.pool, true, "pending").await?;
+        sqlx::query(
+            "INSERT INTO factory_pending_starts (id, org_id, factory_project_id, binding_id,
+                 kickoff_key, message, status, attempts, available_at, created_at, updated_at)
+             VALUES (gen_random_uuid(), 'local', $1, $2, 'retry', 'start', 'retry', 1, now(), now(), now())",
+        ).bind(PROJECT).bind(BINDING).execute(&lab.pool).await?;
+        assert!(matches!(
+            commit_manual(&lab.pool, &request("queued-working", 1, 3), ManualMove::Working, |_| Some(Allowance::Allowed)).await?,
+            Outcome::Evaluated { result, changed: false, .. } if result["code"] == "card_busy"
+        ));
+        let terminal = Move { stage: "done", ..request("queued-terminal", 1, 3) };
+        assert!(matches!(
+            commit_manual(&lab.pool, &terminal, ManualMove::Terminal, |_| Some(Allowance::Allowed)).await?,
+            Outcome::Evaluated { result, changed: true, retired_bindings, .. }
+                if result["stage"] == "done" && retired_bindings.len() == 1 && !retired_bindings[0].has_open_run
+        ));
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT kickoff_key, status FROM factory_pending_starts WHERE binding_id = $1 ORDER BY kickoff_key",
+        ).bind(BINDING).fetch_all(&lab.pool).await?;
+        assert_eq!(rows, vec![("kickoff".into(), "failed".into()), ("retry".into(), "failed".into())]);
+        use scarlett_runtime::pg::factory_dispatch_leases::{LeaseClaim, claim_pending_starts};
+        let now_ms = Utc::now().timestamp_millis() + 1_000;
+        assert!(claim_pending_starts(&lab.pool, LeaseClaim {
+            owner_id: "test-worker", now_ms, lease_expires_at_ms: now_ms + 60_000, limit: 2,
+        }).await?.is_empty());
+        lab.finish().await
     }
 
     #[tokio::test]
@@ -869,7 +997,7 @@ mod tests {
         seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
         bind_run(&lab.pool, true, "sent").await?;
         assert!(matches!(
-            commit(&lab.pool, &request("finished-run", 1, 3), |_| Some(Allowance::Allowed)).await?,
+            commit_manual(&lab.pool, &request("finished-run", 1, 3), ManualMove::Resting, |_| Some(Allowance::Allowed)).await?,
             Outcome::Evaluated { result, changed: true, .. } if result["status"] == "accepted"
         ));
         let (stages, binding): (Value, String) = sqlx::query_as(
@@ -886,7 +1014,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
-    async fn bound_card_cannot_be_moved_by_hand_into_a_stage_that_starts_a_run()
+    async fn finished_run_does_not_block_queueing_a_working_move()
     -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_bound_runner").await? else {
             return Ok(());
@@ -898,7 +1026,11 @@ mod tests {
             runner: Some(&runner),
             ..request("bound-runner", 1, 3)
         };
-        assert_outside(lab, &request, |_| Some(Allowance::Allowed)).await
+        assert!(matches!(
+            commit_manual(&lab.pool, &request, ManualMove::Working, |_| Some(Allowance::Allowed)).await?,
+            Outcome::Evaluated { result, changed: true, queued: true, .. } if result["status"] == "accepted"
+        ));
+        lab.finish().await
     }
 
     #[tokio::test]
@@ -972,7 +1104,7 @@ mod tests {
         .fetch_one(&lab.pool)
         .await?;
         let request = request(ingress, 1, 3);
-        let outcome = commit(&lab.pool, &request, |_| Some(Allowance::Allowed)).await?;
+        let outcome = commit_manual(&lab.pool, &request, ManualMove::Resting, |_| Some(Allowance::Allowed)).await?;
         let result = match outcome {
             Outcome::Evaluated {
                 result,
@@ -1008,12 +1140,12 @@ mod tests {
         assert_eq!(receipts, 1);
         assert_eq!(evaluations, 1);
         assert!(matches!(
-            commit(&lab.pool, &request, |_| Some(Allowance::Allowed)).await?,
+            commit_manual(&lab.pool, &request, ManualMove::Resting, |_| Some(Allowance::Allowed)).await?,
             Outcome::Replay(replayed) if replayed == result
         ));
         let conflicting = Move { stage: "done", ..request };
         assert!(matches!(
-            commit(&lab.pool, &conflicting, |_| Some(Allowance::Allowed)).await?,
+            commit_manual(&lab.pool, &conflicting, ManualMove::Resting, |_| Some(Allowance::Allowed)).await?,
             Outcome::ConflictingReplay
         ));
         assert_eq!(
@@ -1031,11 +1163,11 @@ mod tests {
         };
         let request = request("barrier-absent-card", 1, 3);
         assert!(matches!(
-            commit(&lab.pool, &request, |_| Some(Allowance::Allowed)).await?,
+            commit_manual(&lab.pool, &request, ManualMove::Resting, |_| Some(Allowance::Allowed)).await?,
             Outcome::Missing
         ));
         assert!(matches!(
-            commit(&lab.pool, &request, |_| Some(Allowance::Allowed)).await?,
+            commit_manual(&lab.pool, &request, ManualMove::Resting, |_| Some(Allowance::Allowed)).await?,
             Outcome::Missing
         ));
         let stored: Value = sqlx::query_scalar(
@@ -1071,7 +1203,7 @@ mod tests {
         ));
         let conflicting = Move { stage: "done", ..request };
         assert!(matches!(
-            commit(&lab.pool, &conflicting, |_| Some(Allowance::Allowed)).await?,
+            commit_manual(&lab.pool, &conflicting, ManualMove::Resting, |_| Some(Allowance::Allowed)).await?,
             Outcome::ConflictingReplay
         ));
         lab.finish().await
@@ -1079,14 +1211,20 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
-    async fn outside_allowance_on_the_snapshot_stage_is_outside_the_contract()
+    async fn bound_agent_move_outside_allowance_does_not_record_receipt()
     -> Result<(), Box<dyn Error>> {
         let Some(lab) = Lab::open("transition_outside_allowance").await? else {
             return Ok(());
         };
         seed(&lab.pool, r#"["queued"]"#, None, 3).await?;
-        let ingress = "barrier-outside-allowance";
-        assert_outside(lab, &request(ingress, 1, 3), |_| Some(Allowance::Outside)).await
+        bind_run(&lab.pool, false, "sent").await?;
+        let request = Move { cause: "phase_outcome", ..request("outside-agent-allowance", 1, 3) };
+        assert!(matches!(
+            commit_with_binding(&lab.pool, &request, Some(BINDING), |_| Some(Allowance::Outside)).await?,
+            Outcome::OutsideContract
+        ));
+        assert!(replay(&mut *lab.pool.acquire().await?, "local", PROJECT, request.ingress).await?.is_none());
+        lab.finish().await
     }
 
     #[tokio::test]
@@ -1156,7 +1294,7 @@ mod tests {
         .await?;
         let ingress = "transition-board-version-retry";
         let request = request(ingress, 1, 3);
-        assert!(commit(&lab.pool, &request, |_| Some(Allowance::Allowed))
+        assert!(commit_manual(&lab.pool, &request, ManualMove::Resting, |_| Some(Allowance::Allowed))
             .await
             .is_err());
         let after: (Value, Value, i32, DateTime<Utc>, DateTime<Utc>, Option<DateTime<Utc>>) = sqlx::query_as(
@@ -1198,7 +1336,7 @@ mod tests {
         )
         .execute(&lab.pool)
         .await?;
-        let outcome = commit(&lab.pool, &request, |_| Some(Allowance::Allowed)).await?;
+        let outcome = commit_manual(&lab.pool, &request, ManualMove::Resting, |_| Some(Allowance::Allowed)).await?;
         let result = match outcome {
             Outcome::Evaluated {
                 result,
@@ -1243,7 +1381,7 @@ mod tests {
         assert!(version.is_some());
         assert_ne!(version.as_deref(), initial_version.as_deref());
         assert!(matches!(
-            commit(&lab.pool, &request, |_| Some(Allowance::Allowed)).await?,
+            commit_manual(&lab.pool, &request, ManualMove::Resting, |_| Some(Allowance::Allowed)).await?,
             Outcome::Replay(replayed) if replayed == result
         ));
         lab.finish().await
