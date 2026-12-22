@@ -544,28 +544,33 @@ impl ArtifactStore {
     }
 
     fn pin(&self, digest: &str) -> io::Result<ArtifactPin> {
+        self.pin_with_lock(digest, false, false)
+    }
+
+    fn pin_with_lock(&self, digest: &str, exclusive: bool, nonblocking: bool) -> io::Result<ArtifactPin> {
         validate_digest(digest)?;
-        let reader = self.lock_shard(digest, false)?;
+        let reader = if nonblocking {
+            self.try_lock_shard(digest, exclusive)?
+        } else {
+            self.lock_shard(digest, exclusive)?
+        };
         let index_path = self.index_path(digest);
         let index = match read_artifact_index(&index_path) {
             Ok(index) => index,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                drop(reader);
-                self.quarantine_failed_pin(digest)?;
+                self.quarantine_after_failed_pin(digest, reader, exclusive)?;
                 return Err(error);
             }
             Err(error) if error.kind() != io::ErrorKind::InvalidData => {
                 return Err(error);
             }
             Err(error) => {
-                drop(reader);
-                self.quarantine_failed_pin(digest)?;
+                self.quarantine_after_failed_pin(digest, reader, exclusive)?;
                 return Err(error);
             }
         };
         if let Err(error) = validate_artifact_index(&index, digest) {
-            drop(reader);
-            self.quarantine_failed_pin(digest)?;
+            self.quarantine_after_failed_pin(digest, reader, exclusive)?;
             return Err(error);
         }
 
@@ -573,27 +578,23 @@ impl ArtifactStore {
         let bytes = match read_bounded(&object_path, MAX_ARTIFACT_BYTES) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                drop(reader);
-                self.quarantine_failed_pin(digest)?;
+                self.quarantine_after_failed_pin(digest, reader, exclusive)?;
                 return Err(error);
             }
             Err(error) if error.kind() != io::ErrorKind::InvalidData => return Err(error),
             Err(error) => {
-                drop(reader);
-                self.quarantine_failed_pin(digest)?;
+                self.quarantine_after_failed_pin(digest, reader, exclusive)?;
                 return Err(error);
             }
         };
         if blake3::hash(&bytes).to_hex().as_str() != digest {
-            drop(reader);
-            self.quarantine_failed_pin(digest)?;
+            self.quarantine_after_failed_pin(digest, reader, exclusive)?;
             return Err(invalid_data(
                 "artifact content failed integrity verification",
             ));
         }
         if u64::try_from(bytes.len()).ok() != Some(index.length) {
-            drop(reader);
-            self.quarantine_failed_pin(digest)?;
+            self.quarantine_after_failed_pin(digest, reader, exclusive)?;
             return Err(invalid_data("artifact index length mismatch"));
         }
         Ok(ArtifactPin {
@@ -601,6 +602,7 @@ impl ArtifactStore {
             digest: digest.to_owned(),
             bytes,
             reader: Some(reader),
+            exclusive,
             completed: false,
         })
     }
@@ -617,6 +619,25 @@ impl ArtifactStore {
             shard.lock()?;
         } else {
             shard.lock_shared()?;
+        }
+        Ok(shard)
+    }
+    fn try_lock_shard(&self, digest: &str, write: bool) -> io::Result<fs::File> {
+        let path = self.root.join("indexes").join(&digest[..2]);
+        if write {
+            fs::create_dir_all(&path)?;
+        }
+        let shard = fs::File::open(path)?;
+        if write {
+            shard.try_lock().map_err(|error| match error {
+                std::fs::TryLockError::WouldBlock => io::Error::from(io::ErrorKind::WouldBlock),
+                std::fs::TryLockError::Error(error) => error,
+            })?;
+        } else {
+            shard.try_lock_shared().map_err(|error| match error {
+                std::fs::TryLockError::WouldBlock => io::Error::from(io::ErrorKind::WouldBlock),
+                std::fs::TryLockError::Error(error) => error,
+            })?;
         }
         Ok(shard)
     }
@@ -677,27 +698,28 @@ impl ArtifactStore {
 
     /// Moves a corrupt index out of the live slot, preserving it as
     /// quarantine evidence under the same content address.
-    fn finish_pin(&self, digest: &str, reader: File) -> io::Result<()> {
-        drop(reader);
-        let _writer = self.lock_shard(digest, true)?;
+    fn finish_pin(&self, digest: &str, reader: File, exclusive: bool) -> io::Result<()> {
+        let _writer = if exclusive {
+            reader
+        } else {
+            drop(reader);
+            self.lock_shard(digest, true)?
+        };
         let index_path = self.index_path(digest);
         let index = match read_artifact_index(&index_path) {
             Ok(index) => index,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                drop(_writer);
-                self.quarantine_failed_pin(digest)?;
+                self.quarantine_failed_pin_locked(digest)?;
                 return Err(invalid_data("pinned artifact index disappeared"));
             }
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-                drop(_writer);
-                self.quarantine_failed_pin(digest)?;
+                self.quarantine_failed_pin_locked(digest)?;
                 return Err(error);
             }
             Err(error) => return Err(error),
         };
         if let Err(error) = validate_artifact_index(&index, digest) {
-            drop(_writer);
-            self.quarantine_failed_pin(digest)?;
+            self.quarantine_failed_pin_locked(digest)?;
             return Err(error);
         }
 
@@ -705,33 +727,44 @@ impl ArtifactStore {
         let bytes = match read_bounded(&object_path, MAX_ARTIFACT_BYTES) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                drop(_writer);
-                self.quarantine_failed_pin(digest)?;
+                self.quarantine_failed_pin_locked(digest)?;
                 return Err(invalid_data("pinned artifact object disappeared"));
             }
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-                drop(_writer);
-                self.quarantine_failed_pin(digest)?;
+                self.quarantine_failed_pin_locked(digest)?;
                 return Err(error);
             }
             Err(error) => return Err(error),
         };
         if blake3::hash(&bytes).to_hex().as_str() != digest {
-            drop(_writer);
-            self.quarantine_failed_pin(digest)?;
+            self.quarantine_failed_pin_locked(digest)?;
             return Err(invalid_data("pinned artifact changed during its lifetime"));
         }
         if u64::try_from(bytes.len()).ok() != Some(index.length) {
-            drop(_writer);
-            self.quarantine_failed_pin(digest)?;
+            self.quarantine_failed_pin_locked(digest)?;
             return Err(invalid_data("pinned artifact index changed during its lifetime"));
         }
         drop(_writer);
         Ok(())
     }
 
-    fn quarantine_failed_pin(&self, digest: &str) -> io::Result<()> {
-        let _writer = self.lock_shard(digest, true)?;
+    fn quarantine_after_failed_pin(
+        &self,
+        digest: &str,
+        reader: File,
+        exclusive: bool,
+    ) -> io::Result<()> {
+        if exclusive {
+            let result = self.quarantine_failed_pin_locked(digest);
+            drop(reader);
+            result
+        } else {
+            drop(reader);
+            self.quarantine_failed_pin(digest)
+        }
+    }
+
+    fn quarantine_failed_pin_locked(&self, digest: &str) -> io::Result<()> {
         let index_path = self.index_path(digest);
         let index = match read_artifact_index(&index_path) {
             Ok(index) => index,
@@ -746,10 +779,7 @@ impl ArtifactStore {
         }
         let bytes = match read_bounded(&self.object_path(digest), MAX_ARTIFACT_BYTES) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return self.quarantine_object(digest);
-            }
-            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            Err(error) if error.kind() == io::ErrorKind::NotFound || error.kind() == io::ErrorKind::InvalidData => {
                 return self.quarantine_object(digest);
             }
             Err(error) => return Err(error),
@@ -761,6 +791,10 @@ impl ArtifactStore {
             return self.quarantine_index(digest);
         }
         Ok(())
+    }
+    fn quarantine_failed_pin(&self, digest: &str) -> io::Result<()> {
+        let _writer = self.lock_shard(digest, true)?;
+        self.quarantine_failed_pin_locked(digest)
     }
 
     fn quarantine_index(&self, digest: &str) -> io::Result<()> {
@@ -780,6 +814,7 @@ pub struct ArtifactPin {
     digest: String,
     bytes: Vec<u8>,
     reader: Option<File>,
+    exclusive: bool,
     completed: bool,
 }
 
@@ -822,6 +857,15 @@ impl ArtifactPin {
         Ok(std::mem::take(&mut self.bytes))
     }
 
+    pub(crate) fn release_without_verifying(mut self) {
+        self.release_pin();
+    }
+
+    fn release_pin(&mut self) {
+        self.reader.take();
+        self.completed = true;
+    }
+
     fn verify_and_release(&mut self) -> io::Result<()> {
         if self.completed {
             return Ok(());
@@ -834,7 +878,7 @@ impl ArtifactPin {
         let result = ArtifactStore {
             root: self.root.clone(),
         }
-        .finish_pin(&self.digest, reader);
+        .finish_pin(&self.digest, reader, self.exclusive);
         self.completed = true;
         result
     }
@@ -842,7 +886,11 @@ impl ArtifactPin {
 
 impl Drop for ArtifactPin {
     fn drop(&mut self) {
-        let _ = self.verify_and_release();
+        if self.exclusive {
+            self.release_pin();
+        } else {
+            let _ = self.verify_and_release();
+        }
     }
 }
 

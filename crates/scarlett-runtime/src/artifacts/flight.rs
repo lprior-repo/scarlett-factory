@@ -27,6 +27,8 @@ const MAX_LEASE: Duration = Duration::from_secs(24 * 60 * 60);
 #[derive(Clone)]
 pub struct ActionFlightLedger {
     pool: PgPool,
+    #[cfg(test)]
+    blocked_observer: Option<tokio::sync::mpsc::Sender<()>>,
 }
 
 /// A worker's fenced right to publish for one action generation.
@@ -132,12 +134,27 @@ pub enum FlightError {
     /// ArtifactStore could not verify the referenced immutable object.
     #[error("action artifact verification failed: {0}")]
     ArtifactStore(#[from] io::Error),
+    #[error("artifact shard is busy; try again")]
+    ArtifactBusy,
 }
 
 impl ActionFlightLedger {
     /// Creates a ledger using this pool's connection configuration.
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            #[cfg(test)]
+            blocked_observer: None,
+        }
+    }
+
+    #[cfg(test)]
+    fn with_blocked_observer(
+        mut self,
+        observer: tokio::sync::mpsc::Sender<()>,
+    ) -> Self {
+        self.blocked_observer = Some(observer);
+        self
     }
 
     /// Creates the ledger tables in this pool's active `search_path` schema.
@@ -383,111 +400,65 @@ impl ActionFlightLedger {
         Fut: Future<Output = io::Result<()>>,
     {
         validate_artifact_digest(artifact_digest)?;
-        let verified_pin = match
-            Self::pin_scoped_off_runtime(store, artifact_digest, access).await
+        let mut tx = self.pool.begin().await?;
+        lock_action(&mut tx, &lease.action_key).await?;
+        let existing_digest = validate_publish_state(&mut tx, lease, artifact_digest).await?;
+        let pin = match self.pin_scoped_exclusive_until_available(
+            store,
+            artifact_digest,
+            access,
+        )
+        .await
         {
             Ok(pin) => pin,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                tx.rollback().await?;
+                return Err(FlightError::ArtifactBusy);
+            }
             Err(error) => {
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::InvalidData | io::ErrorKind::NotFound
-                ) {
-                    self.invalidate_lease(lease).await?;
+                if matches!(error.kind(), io::ErrorKind::InvalidData | io::ErrorKind::NotFound) {
+                    if let Some(existing_digest) = &existing_digest {
+                        invalidate_locked_result(&mut tx, &lease.action_key, lease.generation, existing_digest).await?;
+                    } else {
+                        invalidate_locked_lease(&mut tx, lease).await?;
+                    }
+                    tx.commit().await?;
                 }
                 return Err(FlightError::ArtifactStore(error));
             }
         };
-        let mut tx = self.pool.begin().await?;
-        lock_action(&mut tx, &lease.action_key).await?;
-        let row = sqlx::query(&format!(
-            "SELECT generation, owner_id, lease_expires_at, artifact_digest, \
-                    clock_timestamp() AS now \
-             FROM {FLIGHTS} WHERE action_key = $1 FOR UPDATE"
-        ))
-        .bind(lease.action_key.as_slice())
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(FlightError::ActionNotFound)?;
-        let actual_generation: i64 = row.try_get("generation")?;
-        if actual_generation != lease.generation {
-            return Err(FlightError::StaleGeneration {
-                action_key: lease.action_key,
-                expected_generation: lease.generation,
-                actual_generation,
-            });
-        }
-        if actual_generation < 0 {
-            return Err(FlightError::InvalidRecord);
-        }
-        if let Some(existing_digest) = row.try_get::<Option<String>, _>("artifact_digest")? {
-            if existing_digest != artifact_digest {
-                return Err(FlightError::ArtifactConflict {
-                    existing_digest,
-                    attempted_digest: artifact_digest.to_owned(),
-                });
+
+        if let Err(error) = before_pin_finish().await {
+            if existing_digest.is_none() {
+                invalidate_locked_lease(&mut tx, lease).await?;
+                tx.commit().await?;
             }
-            if let Err(error) = before_pin_finish().await {
-                tx.rollback().await?;
-                return Err(FlightError::ArtifactStore(error));
-            }
-            if let Err(error) = Self::finish_pin_off_runtime(verified_pin).await {
-                let result = invalidate_locked_result(
-                    &mut tx,
-                    &lease.action_key,
-                    lease.generation,
-                    artifact_digest,
-                )
-                .await?;
-                if !result {
+            pin.release_without_verifying();
+            return Err(FlightError::ArtifactStore(error));
+        }
+        let pin = match Self::verify_pin_off_runtime(pin).await {
+            Ok(pin) => pin,
+            Err(error) => {
+                if let Some(existing_digest) = &existing_digest {
+                    if !invalidate_locked_result(&mut tx, &lease.action_key, lease.generation, existing_digest).await? {
+                        tx.rollback().await?;
+                        return Err(FlightError::ArtifactStore(error));
+                    }
+                } else if !invalidate_locked_lease(&mut tx, lease).await? {
                     tx.rollback().await?;
                     return Err(FlightError::ArtifactStore(error));
                 }
                 tx.commit().await?;
                 return Err(FlightError::ArtifactStore(error));
             }
+        };
+        if existing_digest.is_some() {
             tx.commit().await?;
+            drop(pin);
             return Ok(false);
         }
-        let current_owner: Option<String> = row.try_get("owner_id")?;
-        let lease_expires_at: Option<DateTime<Utc>> = row.try_get("lease_expires_at")?;
-        let database_now: DateTime<Utc> = row.try_get("now")?;
-        let lease_expires_at = lease_expires_at.ok_or(FlightError::LeaseLost)?;
-        if current_owner.as_deref() != Some(lease.owner_id.as_str())
-            || lease_expires_at <= database_now
-        {
-            return Err(FlightError::LeaseLost);
-        }
-        if let Err(error) = before_pin_finish().await {
-            tx.rollback().await?;
-            self.invalidate_lease(lease).await?;
-            return Err(FlightError::ArtifactStore(error));
-        }
-        if let Err(error) = Self::finish_pin_off_runtime(verified_pin).await {
-            let invalidated = sqlx::query(&format!(
-                "UPDATE {FLIGHTS} SET generation = CASE WHEN generation < 9223372036854775807 THEN generation + 1 ELSE generation END, \
-                     artifact_digest = NULL, owner_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp() \
-                 WHERE action_key = $1 AND generation = $2 AND owner_id = $3 AND artifact_digest IS NULL"
-            ))
-            .bind(lease.action_key.as_slice())
-            .bind(lease.generation)
-            .bind(&lease.owner_id)
-            .execute(&mut *tx)
-            .await?;
-            if invalidated.rows_affected() != 1 {
-                tx.rollback().await?;
-                return Err(FlightError::ArtifactStore(error));
-            }
-            tx.commit().await?;
-            return Err(FlightError::ArtifactStore(error));
-        }
-
         let accepted = sqlx::query(&format!(
-            "UPDATE {FLIGHTS} \
-             SET artifact_digest = $4, owner_id = NULL, lease_expires_at = NULL, \
-                 updated_at = clock_timestamp() \
-             WHERE action_key = $1 AND generation = $2 AND owner_id = $3 \
-               AND artifact_digest IS NULL AND lease_expires_at > clock_timestamp() \
-             RETURNING true"
+            "UPDATE {FLIGHTS} SET artifact_digest = $4, owner_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp() WHERE action_key = $1 AND generation = $2 AND owner_id = $3 AND artifact_digest IS NULL AND lease_expires_at > clock_timestamp() RETURNING true"
         ))
         .bind(lease.action_key.as_slice())
         .bind(lease.generation)
@@ -500,52 +471,65 @@ impl ActionFlightLedger {
             return Err(FlightError::LeaseLost);
         }
         tx.commit().await?;
+        drop(pin);
         Ok(true)
     }
 
-    async fn invalidate_lease(&self, lease: &ActionLease) -> Result<(), FlightError> {
-        sqlx::query(&format!(
-            "UPDATE {FLIGHTS} SET generation = CASE WHEN generation < 9223372036854775807 THEN generation + 1 ELSE generation END, \
-                 owner_id = NULL, lease_expires_at = NULL, artifact_digest = NULL, updated_at = clock_timestamp() \
-             WHERE action_key = $1 AND generation = $2 AND owner_id = $3"
-        ))
-        .bind(lease.action_key.as_slice())
-        .bind(lease.generation)
-        .bind(&lease.owner_id)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+    async fn verify_pin_off_runtime(
+        mut pin: crate::artifacts::ArtifactPin,
+    ) -> io::Result<crate::artifacts::ArtifactPin> {
+        tokio::task::spawn_blocking(move || {
+            pin.verify()?;
+            Ok(pin)
+        })
+        .await
+        .map_err(io::Error::other)?
     }
 
-    async fn pin_scoped_off_runtime(
+    async fn pin_scoped_exclusive_until_available(
+        &self,
         store: &ArtifactStore,
         artifact_digest: &str,
         access: &AuthorizedAccess,
     ) -> io::Result<crate::artifacts::ArtifactPin> {
-        let store = ArtifactStore {
-            root: store.root.clone(),
-        };
-        let artifact_digest = artifact_digest.to_owned();
-        let access = access.clone();
-        tokio::task::spawn_blocking(move || store.pin_scoped(&artifact_digest, &access))
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mut attempt = 0_u8;
+        loop {
+            let store = ArtifactStore {
+                root: store.root.clone(),
+            };
+            let artifact_digest = artifact_digest.to_owned();
+            let access = access.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                store.pin_scoped_authorized(&artifact_digest, &access, true)
+            })
             .await
-            .map_err(io::Error::other)?
+            .map_err(io::Error::other)?;
+            match result {
+                Ok(pin) => return Ok(pin),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    #[cfg(test)]
+                    if let Some(observer) = &self.blocked_observer {
+                        let _ = observer.try_send(());
+                    }
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(io::Error::from(io::ErrorKind::WouldBlock));
+                    }
+                    attempt = attempt.wrapping_add(1);
+                    tokio::time::sleep(Duration::from_millis(2 + u64::from(attempt % 7))).await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
-
-    async fn finish_pin_off_runtime(
-        pin: crate::artifacts::ArtifactPin,
-    ) -> io::Result<()> {
-        tokio::task::spawn_blocking(move || pin.finish().map(drop))
-            .await
-            .map_err(io::Error::other)?
-    }
-
 
     async fn invalidate_action_result(
         &self,
         key: &[u8; 32],
         artifact_digest: &str,
     ) -> Result<(), FlightError> {
+        let mut tx = self.pool.begin().await?;
+        lock_action(&mut tx, key).await?;
         sqlx::query(&format!(
             "UPDATE {FLIGHTS} SET generation = CASE WHEN generation < 9223372036854775807 THEN generation + 1 ELSE generation END, \
                  artifact_digest = NULL, owner_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp() \
@@ -553,8 +537,9 @@ impl ActionFlightLedger {
         ))
         .bind(key.as_slice())
         .bind(artifact_digest)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -593,14 +578,11 @@ impl ActionFlightLedger {
                 self.invalidate_action_result(&key, &digest).await?;
                 return Err(error);
             }
-            match store.pin_scoped(&digest, access) {
-                Ok(pin) => match pin.finish() {
-                    Ok(_) => Ok(Some(digest)),
-                    Err(error) => {
-                        self.invalidate_action_result(&key, &digest).await?;
-                        Err(FlightError::ArtifactStore(error))
-                    }
-                },
+            let pin = match self.pin_scoped_exclusive_until_available(store, &digest, access).await {
+                Ok(pin) => pin,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    return Err(FlightError::ArtifactBusy);
+                }
                 Err(error) => {
                     if matches!(
                         error.kind(),
@@ -608,6 +590,16 @@ impl ActionFlightLedger {
                     ) {
                         self.invalidate_action_result(&key, &digest).await?;
                     }
+                    return Err(FlightError::ArtifactStore(error));
+                }
+            };
+            match Self::verify_pin_off_runtime(pin).await {
+                Ok(pin) => {
+                    drop(pin);
+                    Ok(Some(digest))
+                }
+                Err(error) => {
+                    self.invalidate_action_result(&key, &digest).await?;
                     Err(FlightError::ArtifactStore(error))
                 }
             }
@@ -671,6 +663,22 @@ async fn lock_action(
     Ok(())
 }
 
+async fn invalidate_locked_lease(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    lease: &ActionLease,
+) -> Result<bool, FlightError> {
+    let result = sqlx::query(&format!(
+        "UPDATE {FLIGHTS} SET generation = CASE WHEN generation < 9223372036854775807 THEN generation + 1 ELSE generation END, \
+             owner_id = NULL, lease_expires_at = NULL, artifact_digest = NULL, updated_at = clock_timestamp() \
+         WHERE action_key = $1 AND generation = $2 AND owner_id = $3 AND artifact_digest IS NULL"
+    ))
+    .bind(lease.action_key.as_slice())
+    .bind(lease.generation)
+    .bind(&lease.owner_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
 async fn invalidate_locked_result(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     key: &[u8; 32],
@@ -688,6 +696,52 @@ async fn invalidate_locked_result(
     .execute(&mut **tx)
     .await?;
     Ok(result.rows_affected() == 1)
+}
+
+async fn validate_publish_state(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    lease: &ActionLease,
+    artifact_digest: &str,
+) -> Result<Option<String>, FlightError> {
+    let row = sqlx::query(&format!(
+        "SELECT generation, owner_id, lease_expires_at, artifact_digest, \
+                clock_timestamp() AS now \
+         FROM {FLIGHTS} WHERE action_key = $1 FOR UPDATE"
+    ))
+    .bind(lease.action_key.as_slice())
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(FlightError::ActionNotFound)?;
+    let actual_generation: i64 = row.try_get("generation")?;
+    if actual_generation != lease.generation {
+        return Err(FlightError::StaleGeneration {
+            action_key: lease.action_key,
+            expected_generation: lease.generation,
+            actual_generation,
+        });
+    }
+    if actual_generation < 0 {
+        return Err(FlightError::InvalidRecord);
+    }
+    if let Some(existing_digest) = row.try_get::<Option<String>, _>("artifact_digest")? {
+        if existing_digest != artifact_digest {
+            return Err(FlightError::ArtifactConflict {
+                existing_digest,
+                attempted_digest: artifact_digest.to_owned(),
+            });
+        }
+        return Ok(Some(existing_digest));
+    }
+    let current_owner: Option<String> = row.try_get("owner_id")?;
+    let lease_expires_at: Option<DateTime<Utc>> = row.try_get("lease_expires_at")?;
+    let database_now: DateTime<Utc> = row.try_get("now")?;
+    let lease_expires_at = lease_expires_at.ok_or(FlightError::LeaseLost)?;
+    if current_owner.as_deref() != Some(lease.owner_id.as_str())
+        || lease_expires_at <= database_now
+    {
+        return Err(FlightError::LeaseLost);
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -1177,6 +1231,221 @@ mod tests {
                 "test failed ({error}); schema cleanup failed ({cleanup})"
             ))
             .into()),
+        }
+    }
+
+    #[test]
+    #[ignore = "requires disposable loopback SCARLETT_PG_TEST_URL"]
+    fn one_blocking_thread_makes_progress_for_contended_same_shard_publications()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()?;
+        let result = runtime.block_on(async {
+        let fixture = PgFixture::new().await?;
+        let result = async {
+            let inputs = test_inputs().candidate(ActionIdentity::immutable("same-key-holder"));
+            let other_inputs = test_inputs().candidate(ActionIdentity::immutable("same-shard-contender"));
+            let directory = tempfile::tempdir()?;
+            let store = test_store(directory.path())?;
+            let access = test_access(&store, "tenant-a", "repository-a")?;
+            let first_lease = match fixture.ledger.claim(&inputs, "first-worker", Duration::from_secs(30)).await? {
+                ClaimResult::Acquired(lease) => lease,
+                other => return Err(io::Error::other(format!("expected first lease, got {other:?}" )).into()),
+            };
+            let other_lease = match fixture.ledger.claim(&other_inputs, "other-worker", Duration::from_secs(30)).await? {
+                ClaimResult::Acquired(lease) => lease,
+                other => return Err(io::Error::other(format!("expected other lease, got {other:?}" )).into()),
+            };
+            let first_digest = store.put_scoped(&access, b"first same-shard artifact")?;
+            let other_bytes = (0..100_000)
+                .find_map(|index| {
+                    let bytes = format!("other same-shard artifact {index}").into_bytes();
+                    (blake3::hash(&bytes).to_hex().as_str()[..2] == first_digest[..2]).then_some(bytes)
+                })
+                .ok_or_else(|| io::Error::other("could not find same-shard artifact"))?;
+            let other_digest = store.put_scoped(&access, &other_bytes)?;
+            let first_ledger = fixture.ledger.clone();
+            let first_lease_for_publish = first_lease.clone();
+            let first_digest_for_publish = first_digest.clone();
+            let first_store = ArtifactStore { root: store.root.clone() };
+            let first_access = access.clone();
+            let (entered, entered_rx) = oneshot::channel();
+            let (release, release_rx) = oneshot::channel();
+            let first = tokio::spawn(async move {
+                first_ledger.publish_inner(&first_lease_for_publish, &first_digest_for_publish, &first_store, &first_access, move || async move {
+                    let _ = entered.send(());
+                    let _ = release_rx.await;
+                    Ok(())
+                }).await
+            });
+            tokio::time::timeout(Duration::from_secs(2), entered_rx).await??;
+            let same_ledger = fixture.ledger.clone();
+            let same_store = ArtifactStore { root: store.root.clone() };
+            let same_access = access.clone();
+            let same_lease = first_lease.clone();
+            let same_digest = first_digest.clone();
+            let same = tokio::spawn(async move {
+                same_ledger.publish(&same_lease, &same_digest, &same_store, &same_access).await
+            });
+            let (other_blocked, mut other_blocked_rx) = tokio::sync::mpsc::channel(1);
+            let other_ledger = fixture.ledger.clone().with_blocked_observer(other_blocked);
+            let other_store = ArtifactStore { root: store.root.clone() };
+            let other_access = access.clone();
+            let other_lease = other_lease.clone();
+            let other_digest = other_digest.clone();
+            let other = tokio::spawn(async move {
+                other_ledger.publish(&other_lease, &other_digest, &other_store, &other_access).await
+            });
+            let contention_observed = tokio::time::timeout(Duration::from_secs(2), other_blocked_rx.recv())
+                .await;
+            if !matches!(contention_observed, Ok(Some(()))) {
+                first.abort();
+                same.abort();
+                other.abort();
+                drop(release);
+                let _ = tokio::time::timeout(Duration::from_secs(2), first).await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), same).await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), other).await;
+                return Err(io::Error::other(format!("same-shard contention was not observed: {contention_observed:?}")).into());
+            }
+            release.send(()).map_err(|_| io::Error::other("first publication stopped"))?;
+            assert!(tokio::time::timeout(Duration::from_secs(10), first).await???);
+            assert!(!tokio::time::timeout(Duration::from_secs(10), same).await???);
+            assert!(tokio::time::timeout(Duration::from_secs(10), other).await???);
+            Ok::<(), Box<dyn std::error::Error>>(())
+        }.await;
+        let cleanup = fixture.cleanup().await;
+        match (result, cleanup) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) => Err(error),
+            (Ok(()), Err(error)) => Err(error.into()),
+            (Err(error), Err(cleanup)) => Err(io::Error::other(format!(
+                "test failed ({error}); schema cleanup failed ({cleanup})"
+            )).into()),
+        }
+        });
+        runtime.shutdown_timeout(Duration::from_secs(2));
+        result
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable loopback SCARLETT_PG_TEST_URL"]
+    async fn cancelled_publication_releases_database_and_artifact_locks()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = PgFixture::new().await?;
+        let result = async {
+            let inputs = test_inputs().candidate(ActionIdentity::immutable("cancelled-publication"));
+            let directory = tempfile::tempdir()?;
+            let store = test_store(directory.path())?;
+            let access = test_access(&store, "tenant-a", "repository-a")?;
+            let lease = match fixture
+                .ledger
+                .claim(&inputs, "cancel-worker", Duration::from_secs(30))
+                .await?
+            {
+                ClaimResult::Acquired(lease) => lease,
+                other => return Err(io::Error::other(format!("expected lease, got {other:?}" )).into()),
+            };
+            let digest = store.put_scoped(&access, b"cancelled publication")?;
+            let worker_ledger = fixture.ledger.clone();
+            let worker_lease = lease.clone();
+            let worker_digest = digest.clone();
+            let worker_store = ArtifactStore {
+                root: store.root.clone(),
+            };
+            let worker_access = access.clone();
+            let (entered, entered_rx) = oneshot::channel();
+            let worker = tokio::spawn(async move {
+                worker_ledger
+                    .publish_inner(
+                        &worker_lease,
+                        &worker_digest,
+                        &worker_store,
+                        &worker_access,
+                        move || async move {
+                            let _ = entered.send(());
+                            std::future::pending::<io::Result<()>>().await
+                        },
+                    )
+                    .await
+            });
+            entered_rx.await?;
+            worker.abort();
+            match worker.await {
+                Err(error) if error.is_cancelled() => {}
+                outcome => return Err(io::Error::other(format!("expected cancelled publication, got {outcome:?}" )).into()),
+            }
+
+            assert!(fixture.ledger.publish(&lease, &digest, &store, &access).await?);
+            assert_eq!(store.put_scoped(&access, b"cancelled publication")?, digest);
+            Ok::<(), Box<dyn std::error::Error>>(())
+        }
+        .await;
+        let cleanup = fixture.cleanup().await;
+        match (result, cleanup) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) => Err(error),
+            (Ok(()), Err(error)) => Err(error.into()),
+            (Err(error), Err(cleanup)) => Err(io::Error::other(format!(
+                "test failed ({error}); schema cleanup failed ({cleanup})"
+            ))
+            .into()),
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable loopback SCARLETT_PG_TEST_URL"]
+    async fn busy_duplicate_publication_and_lookup_preserve_existing_result()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = PgFixture::new().await?;
+        let result = async {
+            let inputs = test_inputs().candidate(ActionIdentity::immutable("busy-existing"));
+            let directory = tempfile::tempdir()?;
+            let store = test_store(directory.path())?;
+            let access = test_access(&store, "tenant-a", "repository-a")?;
+            let lease = match fixture.ledger.claim(&inputs, "busy-worker", Duration::from_secs(30)).await? {
+                ClaimResult::Acquired(lease) => lease,
+                other => return Err(io::Error::other(format!("expected lease, got {other:?}")).into()),
+            };
+            let digest = store.put_scoped(&access, b"existing result remains present")?;
+            assert!(fixture.ledger.publish(&lease, &digest, &store, &access).await?);
+
+            let pinned = store.pin_scoped_authorized(&digest, &access, true)?;
+            let query = tokio::time::timeout(Duration::from_secs(13), async {
+                tokio::join!(
+                    fixture.ledger.publish(&lease, &digest, &store, &access),
+                    fixture.ledger.lookup(&inputs, &store, &access),
+                )
+            })
+            .await
+            .map_err(|_| io::Error::other("busy duplicate/lookup operation exceeded the retry deadline"))?;
+            let (publish, lookup) = query;
+            assert!(matches!(publish, Err(super::FlightError::ArtifactBusy)));
+            assert!(matches!(lookup, Err(super::FlightError::ArtifactBusy)));
+            drop(pinned);
+
+            assert!(matches!(
+                fixture.ledger.claim(&inputs, "observer", Duration::from_secs(30)).await?,
+                ClaimResult::Published { ref artifact_digest } if artifact_digest == &digest
+            ));
+            assert_eq!(
+                fixture.ledger.lookup(&inputs, &store, &access).await?.as_deref(),
+                Some(digest.as_str())
+            );
+            assert_eq!(store.get_scoped(&digest, &access)?, b"existing result remains present");
+            Ok::<(), Box<dyn std::error::Error>>(())
+        }.await;
+        let cleanup = fixture.cleanup().await;
+        match (result, cleanup) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) => Err(error),
+            (Ok(()), Err(error)) => Err(error.into()),
+            (Err(error), Err(cleanup)) => Err(io::Error::other(format!(
+                "test failed ({error}); schema cleanup failed ({cleanup})"
+            )).into()),
         }
     }
 
