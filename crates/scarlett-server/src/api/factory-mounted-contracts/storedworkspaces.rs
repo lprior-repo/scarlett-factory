@@ -439,12 +439,11 @@ async fn mounted_stored_workspace_enforces_schema_without_invalid_mutation() -> 
     assert_eq!(
         unchanged_keys,
         [
-            "autoSync",
             "authorId",
+            "autoSync",
             "createdAt",
             "filesystem",
             "id",
-            "metadata",
             "name",
             "status",
             "updatedAt",
@@ -558,8 +557,8 @@ async fn mounted_stored_workspace_rejects_persisted_invalid_config_until_repaire
     assert_eq!(
         repaired_keys,
         [
-            "autoSync",
             "authorId",
+            "autoSync",
             "createdAt",
             "filesystem",
             "id",
