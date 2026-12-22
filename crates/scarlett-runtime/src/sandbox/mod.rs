@@ -84,6 +84,8 @@ pub enum SandboxError {
     Spawn { message: String },
     #[error("staging failed: {message}")]
     Staging { message: String },
+    #[error("compiler image changed during execution{quarantine_detail}")]
+    CompilerImageChanged { quarantine_detail: String },
     #[error("sandbox isolation check failed: {message}")]
     Isolation { message: String },
 }
