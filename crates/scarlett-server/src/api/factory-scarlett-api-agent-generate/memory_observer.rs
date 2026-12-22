@@ -22,6 +22,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::super::{RigHttp, observer_commit, observer_provider};
+use super::super::super::factory_agent_lifecycle_runtime::Claim;
 use super::Run;
 use scarlett_runtime::observation::observe::request::text_request_for_messages;
 use scarlett_runtime::turn::provider::WireRequest;
@@ -37,6 +38,8 @@ pub(in super::super) enum Error {
     Provider(#[from] scarlett_runtime::turn::FactoryError),
     #[error(transparent)]
     Commit(#[from] observer_commit::CommitError),
+    #[error("the agent run id could not be claimed")]
+    Claim(Box<axum::response::Response>),
     #[error("invalid Factory observational-memory configuration")]
     Config,
     #[error("observational memory record does not belong to the thread resource")]
@@ -187,6 +190,7 @@ pub(super) async fn prepare(
     now: DateTime<Utc>,
     http: &RigHttp,
     wire: &WireRequest,
+    claim: &mut Claim<'_>,
 ) -> Result<Prepared, Error> {
     let defaults = CONFIG.as_ref().map_err(|_| Error::Config)?;
     let config = run.observer_config.as_ref().unwrap_or(defaults);
@@ -224,6 +228,10 @@ pub(super) async fn prepare(
             Some(&record.active_observations),
         )
         .ok_or(Error::History)?;
+        claim
+            .take()
+            .await
+            .map_err(|response| Error::Claim(Box::new(response)))?;
         let started = Utc::now();
         let output =
             observer_provider::observe(http, wire, run.provider, &run.model_id, request).await?;

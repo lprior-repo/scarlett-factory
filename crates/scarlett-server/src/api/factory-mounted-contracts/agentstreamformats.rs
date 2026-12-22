@@ -329,3 +329,146 @@ async fn a_run_id_is_used_up_by_a_failed_model_call_but_not_by_an_invalid_reques
     server.abort();
     Ok(())
 }
+
+#[tokio::test]
+async fn simultaneous_requests_with_one_run_id_call_the_model_once() -> TestResult {
+    let fx = fixture().await?;
+    let (base, requests, server) = provider().await?;
+    let router = routed(router_for(&fx).await?, base);
+    let count = || requests.lock().expect("request capture lock").len();
+    for route in ["generate", "stream"] {
+        let run_id = format!("simultaneous-{route}");
+        let before = count();
+        // Reads pass and inserts wait, so both requests find the id unused and race for the claim.
+        let mut gate = fx.pool.begin().await?;
+        sqlx::query("LOCK TABLE public.scarlett_workflow_snapshot IN SHARE MODE")
+            .execute(&mut *gate)
+            .await?;
+        let start = |thread: &str| {
+            let router = router.clone();
+            let mut body = execution_body();
+            body["runId"] = json!(run_id);
+            body["memory"] = json!({"thread":format!("{run_id}-{thread}"),"resource":"local"});
+            tokio::spawn(async move {
+                raw(&router, Method::POST, &format!("/api/agents/code-agent/{route}"), Some(body))
+                    .await
+                    .map(|(status, _, body)| (status, String::from_utf8_lossy(&body).into_owned()))
+                    .map_err(|error| error.to_string())
+            })
+        };
+        let (first, second) = (start("a"), start("b"));
+        timeout(Duration::from_secs(8), async {
+            loop {
+                let waiting: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_locks
+                     WHERE relation = 'public.scarlett_workflow_snapshot'::regclass AND NOT granted",
+                )
+                .fetch_one(&mut *gate)
+                .await?;
+                if waiting == 2 {
+                    return Ok::<_, sqlx::Error>(());
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .map_err(|_| format!("{route}: both requests must wait for the claim"))??;
+        assert_eq!(count(), before, "{route}: no model call before the claim");
+        gate.rollback().await?;
+
+        let mut replies = [first.await??, second.await??];
+        replies.sort_by_key(|(status, _)| status.as_u16());
+        let [(won, winner), (lost, loser)] = replies;
+        assert_eq!((won, lost), (StatusCode::OK, StatusCode::CONFLICT), "{winner} {loser}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&loser)?,
+            json!({"error":"Agent run already exists"})
+        );
+        assert_eq!(count(), before + 1, "{route}: one run id is one model call");
+        let threads: i64 = sqlx::query_scalar(
+            "SELECT count(DISTINCT thread_id) FROM scarlett_messages WHERE starts_with(thread_id, $1)",
+        )
+        .bind(&run_id)
+        .fetch_one(&fx.pool)
+        .await?;
+        assert_eq!(threads, 1, "{route}: only the winner saves its turn");
+    }
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_storage_failure_before_any_model_call_leaves_the_run_id_free() -> TestResult {
+    let fx = fixture().await?;
+    let (base, requests, server) = provider().await?;
+    let router = routed(router_for(&fx).await?, base);
+    for (route, table) in [
+        ("stream", "scarlett_observational_memory"),
+        ("network", "scarlett_messages"),
+    ] {
+        let run_id = format!("storage-{route}");
+        let path = format!("/api/agents/code-agent/{route}");
+        let mut body = execution_body();
+        body["runId"] = json!(run_id);
+        body["memory"] = json!({"thread":format!("thread-{route}"),"resource":"local"});
+        sqlx::query(&format!(
+            "ALTER TABLE {table} ADD CONSTRAINT fixture_outage CHECK (false) NOT VALID"
+        ))
+        .execute(&fx.pool)
+        .await?;
+        let (status, failed) = send(&router, Method::POST, &path, Some(body.clone())).await?;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{failed}");
+        assert!(requests.lock().expect("request capture lock").is_empty());
+        assert_eq!(journal_status(&fx.pool, &run_id).await?, None);
+        sqlx::query(&format!("ALTER TABLE {table} DROP CONSTRAINT fixture_outage"))
+            .execute(&fx.pool)
+            .await?;
+
+        let (status, _, reply) = raw(&router, Method::POST, &path, Some(body)).await?;
+        assert_ne!(status, StatusCode::CONFLICT, "{}", String::from_utf8_lossy(&reply));
+        assert!(!requests.lock().expect("request capture lock").is_empty(), "{route}");
+        requests.lock().expect("request capture lock").clear();
+    }
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_model_call_made_while_preparing_memory_uses_up_the_run_id() -> TestResult {
+    let fx = fixture().await?;
+    let calls = Arc::new(Mutex::new(0_usize));
+    let counted = Arc::clone(&calls);
+    let refusing = Router::new().route(
+        "/v1/responses",
+        post(move || {
+            *counted.lock().expect("call count lock") += 1;
+            async { (StatusCode::BAD_REQUEST, "refused") }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, refusing).await;
+    });
+    sqlx::query(
+        "INSERT INTO memory_settings (id, org_id, user_id, observation_threshold, created_at, updated_at)
+         VALUES (gen_random_uuid(), 'local', 'local', 2001, now(), now())",
+    )
+    .execute(&fx.pool)
+    .await?;
+    let router = routed(router_for(&fx).await?, base);
+    let mut body = execution_body();
+    body["runId"] = json!("observed-run");
+    body["memory"] = json!({"thread":"observed-thread","resource":"local"});
+    body["messages"] = json!([{"role":"user","content":"observe this sentence ".repeat(4000)}]);
+    let path = "/api/agents/code-agent/stream";
+    let (status, failed) = send(&router, Method::POST, path, Some(body.clone())).await?;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{failed}");
+    let spent = *calls.lock().expect("call count lock");
+    assert!(spent > 0, "the observer must have called the model");
+    let (status, refused) = send(&router, Method::POST, path, Some(body)).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(*calls.lock().expect("call count lock"), spent);
+    server.abort();
+    Ok(())
+}

@@ -14,7 +14,7 @@ use scarlett_core::contracts::v8_json_diagnostic::json_parse_error;
 use super::browser;
 use super::factory_scarlett_api_agents::BuilderStore;
 use super::factory_scarlett_api_stored_agents::tool_policy::ToolPolicy;
-use super::factory_agent_lifecycle_runtime::Journal;
+use super::factory_agent_lifecycle_runtime::{Claim, Journal};
 use super::factory_request_auth::resolve_request_auth;
 use super::{ProjectReads, native_json, native_raw_json};
 
@@ -777,20 +777,15 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             Some(Ok(http)) => http,
             Some(Err(error)) => return provider_transport_error(&error, &headers),
         };
-        // Claim the run id for good before the run saves its turn or calls the model.
-        let mut journal = match Journal::open(
-            resume.is_some(),
-            &storage.pool,
+        let mut claim = Claim {
+            resume: resume.is_some(),
+            pool: &storage.pool,
             agent_id,
-            &run_id,
-            &auth.user_id,
-            thread_guard.scope(),
-            &headers,
-        )
-        .await
-        {
-            Ok(journal) => journal,
-            Err(response) => return response,
+            run_id: &run_id,
+            owner: &auth.user_id,
+            scope: thread_guard.scope(),
+            headers: &headers,
+            journal: None,
         };
         if is_stream {
             let memory = match stored {
@@ -802,10 +797,12 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                         &call,
                         &turns,
                         &mut wire,
+                        &mut claim,
                     )
                     .await
                     {
                         Ok(turn) => Some(turn),
+                        Err(memory::StreamStartError::Claim(response)) => return *response,
                         Err(error) => {
                             tracing::warn!(%error, "native agent stream memory preparation failed");
                             return memory::storage_failure(&headers);
@@ -813,6 +810,10 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                     }
                 }
                 None => None,
+            };
+            let mut journal = match claim.into_journal().await {
+                Ok(journal) => journal,
+                Err(response) => return response,
             };
             if let AgentProvider::Native(kind) = provider {
                 request::apply_cache(kind, &system, &mut wire.body);
@@ -864,6 +865,10 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             })
             .await;
         }
+        let mut journal = match claim.into_journal().await {
+            Ok(journal) => journal,
+            Err(response) => return response,
+        };
         if browser_only {
             task_wire::attach(&mut wire, &tools, WireKind::OpenAi);
         }

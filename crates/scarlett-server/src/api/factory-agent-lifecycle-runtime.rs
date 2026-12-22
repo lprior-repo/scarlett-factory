@@ -28,6 +28,48 @@ pub(super) struct Journal {
     truncated: bool,
 }
 
+/// The claim on a run id, taken at the last moment before the run's first model call. Work that
+/// fails earlier leaves the id free for a retry.
+pub(super) struct Claim<'a> {
+    pub(super) resume: bool,
+    pub(super) pool: &'a PgPool,
+    pub(super) agent_id: &'a str,
+    pub(super) run_id: &'a str,
+    pub(super) owner: &'a str,
+    pub(super) scope: Option<(&'a str, &'a str)>,
+    pub(super) headers: &'a HeaderMap,
+    pub(super) journal: Option<Journal>,
+}
+
+impl Claim<'_> {
+    pub(super) async fn take(&mut self) -> Result<(), Response> {
+        if self.journal.is_none() {
+            self.journal = Some(self.open().await?);
+        }
+        Ok(())
+    }
+
+    pub(super) async fn into_journal(mut self) -> Result<Journal, Response> {
+        match self.journal.take() {
+            Some(journal) => Ok(journal),
+            None => self.open().await,
+        }
+    }
+
+    async fn open(&self) -> Result<Journal, Response> {
+        Journal::open(
+            self.resume,
+            self.pool,
+            self.agent_id,
+            self.run_id,
+            self.owner,
+            self.scope,
+            self.headers,
+        )
+        .await
+    }
+}
+
 pub(super) struct AppendPlan {
     run_id: String,
     owner: String,
@@ -175,6 +217,27 @@ impl Journal {
                     headers,
                 ))
             }
+        }
+    }
+
+    /// Frees the id of a run that failed before any event or model call. When that fails too, the
+    /// run is closed like any other dropped one and its id stays used.
+    pub(super) async fn release(mut self) {
+        let released = sqlx::query(
+            "DELETE FROM public.scarlett_workflow_snapshot \
+             WHERE workflow_name=$1 AND run_id=$2 AND snapshot->>'owner'=$3 \
+               AND snapshot->>'agentId'=$4 AND snapshot->>'status'='running' \
+               AND (snapshot->>'count')::int=0",
+        )
+        .bind(WORKFLOW)
+        .bind(&self.run_id)
+        .bind(&self.owner)
+        .bind(&self.agent_id)
+        .execute(&self.pool)
+        .await;
+        match released {
+            Ok(_) => self.closed = true,
+            Err(error) => tracing::warn!(%error, "Could not release an unused agent run id"),
         }
     }
 

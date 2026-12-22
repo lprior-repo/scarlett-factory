@@ -458,6 +458,9 @@ async fn run(
             tracing::error!(%recovery_error, "Could not restore network approval after memory failure");
             return memory_error(&network.parts.headers);
         }
+        if let Some(journal) = network.journal.take() {
+            journal.release().await;
+        }
         return match error {
             scarlett_runtime::pg::scarlett_memory::MemoryError::ThreadNotFound(_) => native_json(
                 StatusCode::NOT_FOUND,
