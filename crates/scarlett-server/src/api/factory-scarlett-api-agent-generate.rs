@@ -71,7 +71,11 @@ pub(super) fn plain_memory(value: &Value) -> bool {
     fields.iter().all(|(key, value)| match key.as_str() {
         "options" => value.as_object().is_some_and(|options| {
             options.iter().all(|(key, value)| match key.as_str() {
-                "readOnly" | "generateTitle" | "semanticRecall" => value.as_bool() == Some(false),
+                "readOnly" => value.is_boolean(),
+                "generateTitle" => value.as_bool() == Some(false),
+                "semanticRecall" => {
+                    value.as_bool().is_some() || value.as_object().is_some()
+                },
                 "lastMessages" => value.as_bool() == Some(false) || value.as_u64().is_some(),
                 _ => false,
             })
@@ -355,6 +359,13 @@ pub(super) async fn dispatch(
             Err(error) => return stored::error_response(error, agent_id, &headers),
         },
     };
+    if memory::semantic_recall_requested(&agent["memory"])
+        || input
+            .get("memory")
+            .is_some_and(memory::semantic_recall_requested)
+    {
+        return memory::semantic_recall_error(&headers);
+    }
     let run_id = match request_run_id(&input) {
         Ok(run_id) => run_id,
         Err(message) => return invalid_request(&headers, "runId", &message),
@@ -632,6 +643,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 model_id,
                 instructions: &instructions,
                 stream: is_stream,
+                read_only: memory::read_only_requested(&input["memory"], &agent["memory"]),
             };
             match memory::prepare(
                 &storage.pool,

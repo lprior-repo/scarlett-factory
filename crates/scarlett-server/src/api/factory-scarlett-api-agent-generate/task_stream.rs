@@ -506,10 +506,11 @@ impl Relay {
                         turn.parts.push(json!({"type":"text","text":tail}));
                     }
                 }
-                memory
-                    .observation()
-                    .advance(status, &turn.parts)
-                    .map_err(|_| StreamFailure::Storage)?;
+                if let Some(observation) = memory.observation_mut() {
+                    observation
+                        .advance(status, &turn.parts)
+                        .map_err(|_| StreamFailure::Storage)?;
+                }
             }
             retry.pending = true;
             retry.remaining = 1;
