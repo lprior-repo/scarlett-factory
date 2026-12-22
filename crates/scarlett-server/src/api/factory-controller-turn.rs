@@ -63,6 +63,8 @@ struct Dispatch<'a> {
     run: &'a scarlett_runtime::pg::factory_open_runs::FactoryOpenRun,
     project: &'a str,
     role: Option<AgentRole>,
+    skill: Option<&'a str>,
+    cancel: &'a Arc<AtomicBool>,
     binding: &'a scarlett_runtime::run_start::session::RunBinding,
     claim: factory_run_outcome::OutcomeClaim,
     meter: Arc<Mutex<TurnMeter>>,
@@ -286,7 +288,7 @@ impl TurnMeter {
     }
 }
 
-fn completion_token_usage(usage: &Usage) -> Value {
+pub(in crate::units) fn completion_token_usage(usage: &Usage) -> Value {
     let mut fields = serde_json::Map::new();
     for (name, count) in [
         ("promptTokens", usage.input_tokens),
@@ -856,6 +858,28 @@ impl TurnRuntime {
         )
     }
 
+    pub(in crate::units) async fn register_kickoff_cancellation(
+        &self,
+        registry: &Registry,
+        storage: &ProjectReads,
+        run: &scarlett_runtime::pg::factory_open_runs::FactoryOpenRun,
+    ) -> Result<(Arc<AtomicBool>, CancellationRegistration), TurnStartError> {
+        let mut sessions = registry.shard(&run.session_id).lock().await;
+        let session = resume_session(&mut sessions, storage, &run.session_id)
+            .await
+            .map_err(|error| TurnStartError::Failed(error.to_string()))?
+            .ok_or(TurnStartError::MissingSession)?;
+        if session.thread != run.thread_id {
+            return Err(TurnStartError::ThreadChanged);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let registration = self.register_cancellation(
+            run.session_id.clone(), Arc::clone(&cancel), Arc::clone(&session.hub),
+            run.thread_id.clone(), run.kickoff_id.clone(),
+        );
+        Ok((cancel, registration))
+    }
+
     pub(in crate::units) fn enabled(&self) -> bool {
         !self.provider_url.is_empty() && !self.model.is_empty()
     }
@@ -1106,7 +1130,7 @@ impl TurnRuntime {
         ),
         binding: &'a scarlett_runtime::run_start::session::RunBinding,
         claim: factory_run_outcome::OutcomeClaim,
-        text: &'a str,
+        prompt: (&'a str, Option<&'a str>, &'a Arc<AtomicBool>),
         admission: FleetAdmission,
         kickoff: Option<FleetKickoff<FleetPrepareError>>,
     ) -> std::pin::Pin<
@@ -1117,7 +1141,7 @@ impl TurnRuntime {
         >,
     > {
         Box::pin(self.dispatch_inner(
-            registry, storage, feed, binding, claim, text, admission, kickoff,
+            registry, storage, feed, binding, claim, prompt, admission, kickoff,
         ))
     }
 
@@ -1131,7 +1155,7 @@ impl TurnRuntime {
         ),
         binding: &scarlett_runtime::run_start::session::RunBinding,
         claim: factory_run_outcome::OutcomeClaim,
-        text: &str,
+        (text, skill, cancel): (&str, Option<&str>, &Arc<AtomicBool>),
         admission: FleetAdmission,
         kickoff: Option<FleetKickoff<FleetPrepareError>>,
     ) -> Result<(TurnMeter, TurnDisposition), FleetPrepareError> {
@@ -1153,6 +1177,8 @@ impl TurnRuntime {
             project: &feed.1.factory_project_id,
             fleet_plan: fleet_plan.clone(),
             role: AgentRole::from_binding(&feed.1.role),
+            skill,
+            cancel,
             binding,
             claim,
             meter: Arc::clone(&meter),
@@ -1177,7 +1203,7 @@ impl TurnRuntime {
                         .map_err(FleetPrepareError::Ledger)?;
                     return Err(FleetPrepareError::Setup(error));
                 }
-                if matches!(error, TurnStartError::SpendingPolicyRequired(_) | TurnStartError::SandboxToolchainUnavailable(_)) {
+                if matches!(error, TurnStartError::SpendingPolicyRequired(_) | TurnStartError::SandboxToolchainUnavailable(_) | TurnStartError::BuildRepositoryRequired(_)) {
                     return Err(FleetPrepareError::Setup(error));
                 }
                 if error.environment() {
@@ -1676,14 +1702,17 @@ impl TurnRuntime {
                 .live_runs
                 .reserve(&session.thread)
                 .map_err(|blocking| TurnStartError::Conflict(blocking.run_id))?;
-            let cancel = Arc::new(AtomicBool::new(false));
-            let cancellation_registration = self.register_cancellation(
-                session_id.to_owned(),
-                Arc::clone(&cancel),
-                Arc::clone(&hub),
-                session.thread.clone(),
-                run_id.to_owned(),
-            );
+            let (cancel, cancellation_registration) = match &dispatch {
+                Some(job) => (Arc::clone(job.cancel), None),
+                None => {
+                    let cancel = Arc::new(AtomicBool::new(false));
+                    let registration = self.register_cancellation(
+                        session_id.to_owned(), Arc::clone(&cancel), Arc::clone(&hub),
+                        session.thread.clone(), run_id.to_owned(),
+                    );
+                    (cancel, Some(registration))
+                }
+            };
             (
                 session.thread.clone(),
                 session.resource.clone(),
@@ -1736,18 +1765,38 @@ impl TurnRuntime {
             Some(_) => resource != session_id,
             None => std::env::var_os("SCARLETT_LOCAL_REPOSITORY_MAP").is_none(),
         });
+        let dispatched_skill = dispatch.as_ref().and_then(|job| job.skill);
+        let repository_optional = dispatched_skill.is_some_and(|skill| {
+            scarlett_runtime::run_start::checkout::REPOSITORY_OPTIONAL_SKILLS.contains(&skill)
+        });
+        let is_build = dispatched_skill == Some(scarlett_runtime::run_start::checkout::BUILD_SKILL);
         let checkout = match (trusted, &dispatch) {
             (Some(roots), Some(job)) => {
                 let lease = job
                     .claim
                     .publication_lease(&self.pool)
                     .map_err(TurnStartError::Failed)?;
-                factory_turn_checkout::provision(&self.pool, job.binding, roots, Some(lease))
+                factory_turn_checkout::provision(
+                    &self.pool, job.binding, roots, Some(lease), repository_optional,
+                )
                     .await
-                    .map_err(TurnStartError::Failed)?
+                    .map_err(|reason| {
+                        if is_build {
+                            TurnStartError::BuildRepositoryRequired(format!(
+                                "Cannot start factory-build without a trusted repository checkout. {reason}"
+                            ))
+                        } else {
+                            TurnStartError::Failed(reason)
+                        }
+                    })?
             }
             _ => None,
         };
+        if is_build && checkout.is_none() {
+            return Err(TurnStartError::BuildRepositoryRequired(
+                "Cannot start factory-build without a trusted repository checkout.".to_owned(),
+            ));
+        }
         let server_attempt = dispatch.as_ref().map(|job| {
             job.claim.try_attempt_identity(job.run, job.binding)
                 .map_err(|error| TurnStartError::Failed(error.to_string()))
@@ -1889,6 +1938,7 @@ impl TurnRuntime {
                 self.pool.clone(),
                 run_id,
                 Arc::clone(&cancel),
+                repository_optional,
                 server_attempt,
                 funding_identity,
                 funding_authorization,
@@ -1896,12 +1946,6 @@ impl TurnRuntime {
             (Some(_), None) => return Err(TurnStartError::Failed("repository checkout requires a validated dispatch attempt".to_owned())),
             (None, _) => None,
         };
-        if let Some(repository) = &repository {
-            repository
-                .schemas(&mut schemas)
-                .await
-                .map_err(|error| TurnStartError::Failed(error.to_string()))?;
-        }
         let tools = TurnTools {
             sandbox,
             outcome,
@@ -1914,7 +1958,6 @@ impl TurnRuntime {
                 if local_default && !is_fleet_dispatch {
                     model = role.model;
                 }
-                retain_role_tools(&mut schemas, &role.allowed_tools);
                 (role.instructions, Some(role.allowed_tools))
             }
             None => (self.instructions.clone(), None),
@@ -1922,7 +1965,7 @@ impl TurnRuntime {
         metered(Some(&meter), |meter| {
             meter.model = Some(format!("{provider}/{model}"))
         });
-        let config = TurnConfig {
+        let mut config = TurnConfig {
             model,
             provider,
             instructions,
@@ -1996,6 +2039,17 @@ impl TurnRuntime {
         let cancellation_run = run_id.clone();
         Ok((async move {
             let _cancellation_registration = cancellation_registration;
+            if cancel.load(Ordering::Relaxed) {
+                return TurnDisposition::Cancelled;
+            }
+            if let Some(repository) = &tools.repository
+                && let Err(error) = repository.schemas(&mut config.tools).await
+            {
+                return TurnDisposition::Failed(error.to_string());
+            }
+            if let Some(allowed) = &allowed_tools {
+                retain_role_tools(&mut config.tools, allowed);
+            }
             let terminal = Arc::new(TurnTerminal::default());
             let worker_terminal = Arc::clone(&terminal);
             let worker_events = Arc::clone(&events);
@@ -2009,6 +2063,7 @@ impl TurnRuntime {
                 cancellation_run,
             );
             let settlement_pool = pool.clone();
+            let cancel_requested = Arc::clone(&cancel);
             let work = async move {
                 if signal.is_some() {
                     thread_run_guard.open_inbox();
@@ -2159,6 +2214,9 @@ impl TurnRuntime {
                     &turn_meter,
                 ).await {
                     tracing::error!(%error, thread = %config.thread_id, "controller token usage persistence failed");
+                }
+                if cancel_requested.load(Ordering::Acquire) {
+                    metered(Some(&turn_meter), |meter| meter.interrupted = true);
                 }
                 match outcome {
                     Err(error) => {
@@ -2535,6 +2593,8 @@ pub(in crate::units) enum TurnStartError {
     SpendingPolicyRequired(&'static str),
     #[error("{0}")]
     SandboxToolchainUnavailable(&'static str),
+    #[error("{0}")]
+    BuildRepositoryRequired(String),
     #[error("{0}")]
     Failed(String),
 }

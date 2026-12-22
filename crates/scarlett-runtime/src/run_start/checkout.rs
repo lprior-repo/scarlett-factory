@@ -21,6 +21,41 @@ mod source_overlay;
 pub use publication::PublishError;
 
 const MAP_ENV: &str = "SCARLETT_LOCAL_REPOSITORY_MAP";
+pub const BUILD_SKILL: &str = "factory-build";
+pub const REPOSITORY_OPTIONAL_SKILLS: [&str; 2] = ["factory-plan", "factory-triage"];
+
+pub async fn check_build_repository(
+    org: &str,
+    project: &str,
+    repository: Option<&str>,
+) -> Result<(), String> {
+    let org = org.to_owned();
+    let project = project.to_owned();
+    let repository = repository.map(str::to_owned);
+    tokio::task::spawn_blocking(move || {
+        for key in ["SCARLETT_SANDBOX_WORKTREE", "SCARLETT_SANDBOX_TEMP"] {
+            let path = std::env::var(key).map_err(|_| format!("Set {key} to a sandbox directory"))?;
+            if path.is_empty() || !Path::new(&path).is_dir() {
+                return Err(format!("Set {key} to an existing sandbox directory"));
+            }
+        }
+        let path = std::env::var_os(MAP_ENV)
+            .ok_or_else(|| format!("Set {MAP_ENV} to the trusted local repository map"))?;
+        let check = || {
+            let mapping = load_mapping(PathBuf::from(path), &org, &project, repository.as_deref())?;
+            validate_revision(&mapping.revision)?;
+            validate_mapping_source(&mapping)?;
+            if mapping.mirror_path.as_deref().is_some_and(|path| !path.is_dir()) {
+                return Err("trusted local repository mirror directory is unavailable".to_owned());
+            }
+            Ok(())
+        };
+        check().map_err(|error| format!("Check {MAP_ENV}: {error}"))
+    })
+    .await
+    .map_err(|error| format!("Repository setup check failed: {error}"))?
+    .map_err(|error| format!("Cannot start factory-build without repository setup. {error}."))
+}
 const GIT_ENV: &str = "SCARLETT_GIT";
 const GIT_CA_ENV: &str = "SCARLETT_GIT_CA_FILE";
 const RELEASE_AUTHORIZATIONS_ENV: &str = "SCARLETT_RELEASE_AUTHORIZATIONS";
@@ -903,6 +938,7 @@ pub async fn provision(
     binding: &RunBinding,
     roots: &AllowedRoots,
     publication_lease: Option<PublicationLease>,
+    repository_optional: bool,
 ) -> Result<Option<Checkout>, String> {
     let scope = sqlx::query_as::<_, (String, String, Value)>(
         "SELECT b.org_id, b.factory_project_id, COALESCE(t.metadata, '{}'::jsonb) \
@@ -966,7 +1002,7 @@ pub async fn provision(
     }
 
     let Some(map_path) = std::env::var_os(MAP_ENV) else {
-        return if repository_id.is_some() {
+        return if repository_id.is_some() && !repository_optional {
             Err(format!(
                 "{MAP_ENV} must point to the trusted local repository map"
             ))
@@ -985,7 +1021,12 @@ pub async fn provision(
         .map_err(|error| format!("configured worktree root is unavailable: {error}"))?;
     let repository_id = repository_id.map(str::to_owned);
     tokio::task::spawn_blocking(move || {
-        let mapping = load_mapping(map_path, &org_id, &project_id, repository_id.as_deref())?;
+        let mapping = find_mapping(map_path, &org_id, &project_id, repository_id.as_deref())?;
+        let mapping = match mapping {
+            Some(mapping) => mapping,
+            None if repository_optional => return Ok(None),
+            None => return Err(missing_mapping()),
+        };
         let artifact_store = match mapping.publish_branch.as_ref() {
             Some(_) => {
                 let path = std::env::var_os("SCARLETT_ARTIFACT_STORE")
@@ -1008,11 +1049,10 @@ pub async fn provision(
             }
             None => None,
         };
-        provision_workspace(mapping, temp_root, artifact_store, publication_lease)
+        provision_workspace(mapping, temp_root, artifact_store, publication_lease).map(Some)
     })
     .await
     .map_err(|error| format!("repository checkout worker failed: {error}"))?
-    .map(Some)
 }
 
 fn load_mapping(
@@ -1021,6 +1061,19 @@ fn load_mapping(
     project_id: &str,
     repository_id: Option<&str>,
 ) -> Result<Mapping, String> {
+    find_mapping(map_path, org_id, project_id, repository_id)?.ok_or_else(missing_mapping)
+}
+
+fn missing_mapping() -> String {
+    "no trusted local repository mirror is mapped for this exact project scope".to_owned()
+}
+
+fn find_mapping(
+    map_path: PathBuf,
+    org_id: &str,
+    project_id: &str,
+    repository_id: Option<&str>,
+) -> Result<Option<Mapping>, String> {
     if !map_path.is_absolute() {
         return Err(format!("{MAP_ENV} must be an absolute path"));
     }
@@ -1033,9 +1086,7 @@ fn load_mapping(
             && mapping.factory_project_id == project_id
             && mapping.project_repository_id.as_deref() == repository_id
     });
-    let mapping = matching.next().ok_or_else(|| {
-        "no trusted local repository mirror is mapped for this exact project scope".to_owned()
-    })?;
+    let mapping = matching.next();
     if matching.next().is_some() {
         return Err("repository map contains duplicate entries for this exact scope".to_owned());
     }

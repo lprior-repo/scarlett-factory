@@ -109,7 +109,7 @@ pub(in crate::units) use turn::{
     FleetAdmission, FleetAdmissionFailure, FleetKickoff, FleetPreflightError,
     FleetPrepareError, TurnStartError,
 };
-pub(super) use turn::{TurnDisposition, TurnMeter, TurnRuntime, submit_message};
+pub(super) use turn::{TurnDisposition, TurnMeter, TurnRuntime, completion_token_usage, submit_message};
 
 use std::sync::Arc;
 
