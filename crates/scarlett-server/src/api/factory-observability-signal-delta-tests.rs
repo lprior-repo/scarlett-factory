@@ -13,8 +13,9 @@
 //!
 //! Pinned response contract for `GET /api/observability/{logs|metrics|scores|
 //! feedback}?mode=delta`: exactly three top-level keys — the resource response
-//! key carrying the delivered payloads verbatim, `delta` ({limit, hasMore}),
-//! and `deltaCursor` ("{xact}:{cursor}"). The kind comes from the resource
+//! key carrying delivered payloads (feedback applies the same timestamp and
+//! review-status normalization as its collection route), `delta` ({limit,
+//! hasMore}), and `deltaCursor` ("{xact}:{cursor}"). The kind comes from the resource
 //! segment, never a query parameter.
 //! Numbered page responses pin the continuation contract too: their
 //! `deltaCursor` carries the list snapshot's own horizon as "{xmin}:0", so a
@@ -1070,7 +1071,67 @@ async fn local_observability_lists_records_and_advertises_feedback_and_query_sup
     assert_eq!(metric_status, StatusCode::OK);
     assert_eq!(metrics["metrics"], json!([metric]));
     assert_eq!(feedback_status, StatusCode::OK);
-    assert_eq!(reviews["feedback"], json!([feedback]));
+    assert_eq!(
+        reviews["feedback"],
+        json!([{
+            "feedbackType":"rating",
+            "value":4,
+            "timestamp":"2026-01-01T15:00:00.000Z",
+            "reviewStatus":"needs-review"
+        }])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn feedback_delta_normalizes_review_status_and_timestamp_without_changing_other_payload_fields()
+-> Result<(), Box<dyn Error>> {
+    let fx = fixture().await?;
+    let router = router_for(&fx).await?;
+    let baseline = bootstrap_cursor(&router, "feedback").await?;
+    let records = [
+        (
+            "fb-legacy",
+            json!({"feedbackType":"rating","reviewStatus":"archived","value":7,"timestamp":"1999-01-01T00:00:00Z"}),
+            json!({"feedbackType":"rating","reviewStatus":"needs-review","value":7}),
+        ),
+        (
+            "fb-null",
+            json!({"feedbackType":"comment","reviewStatus":null,"comment":"retain"}),
+            json!({"feedbackType":"comment","reviewStatus":"needs-review","comment":"retain"}),
+        ),
+        (
+            "fb-missing",
+            json!({"feedbackType":"rating","value":8,"extra":"preserve"}),
+            json!({"feedbackType":"rating","reviewStatus":"needs-review","value":8,"extra":"preserve"}),
+        ),
+        (
+            "fb-reviewed",
+            json!({"feedbackType":"rating","reviewStatus":"reviewed","value":9}),
+            json!({"feedbackType":"rating","reviewStatus":"reviewed","value":9}),
+        ),
+    ];
+    for (id, payload, _) in &records {
+        insert_signal(
+            &fx.pool,
+            "feedback",
+            id,
+            payload,
+            "2026-01-01T15:00:00.123456Z",
+        )
+        .await?;
+    }
+
+    let delta = get_delta(&router, "feedback", &format!("mode=delta&after={baseline}")).await?;
+    let expected: Vec<Value> = records
+        .iter()
+        .map(|(_, _, payload)| {
+            let mut expected = payload.clone();
+            expected["timestamp"] = json!("2026-01-01T15:00:00.123Z");
+            expected
+        })
+        .collect();
+    assert_eq!(delta["feedback"], json!(expected));
     Ok(())
 }
 
