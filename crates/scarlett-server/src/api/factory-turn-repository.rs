@@ -1,3 +1,4 @@
+#[cfg(not(target_os = "linux"))]
 use std::io::Read;
 use std::path::{Component, Path};
 use std::sync::Arc;
@@ -894,6 +895,25 @@ async fn active_write_binding(
     .await
 }
 
+#[cfg(target_os = "linux")]
+fn read_file(root: &Path, path: &str) -> Result<Value, FactoryError> {
+    use scarlett_runtime::session_runtime::workspace_fs::{WorkspacePath, read_checkout_file};
+    let invalid = || FactoryError::new("Expected a regular repository file up to 64 KiB");
+    if Path::new(path).components().any(|part| {
+        !matches!(part, Component::Normal(segment) if !segment.eq_ignore_ascii_case(".git"))
+    }) {
+        return Err(invalid());
+    }
+    let path_in_checkout = WorkspacePath::parse(path).map_err(|_| invalid())?;
+    let bytes = read_checkout_file(root, &path_in_checkout, 65536).map_err(|_| invalid())?;
+    let text = String::from_utf8(bytes).map_err(|_| invalid())?;
+    if text.contains('\0') {
+        return Err(invalid());
+    }
+    Ok(json!({"path":path,"content":text}))
+}
+
+#[cfg(not(target_os = "linux"))]
 fn read_file(root: &Path, path: &str) -> Result<Value, FactoryError> {
     let invalid = || FactoryError::new("Expected a regular repository file up to 64 KiB");
     let mut file = root.to_owned();
@@ -967,12 +987,14 @@ mod tests {
         std::fs::write(dir.join("large"), vec![b'x'; 65537])?;
         std::fs::write(dir.join("file"), "visible")?;
         std::os::unix::fs::symlink(".git", dir.join("alias"))?;
+        std::os::unix::fs::symlink(dir.join("file"), dir.join("same-file-link"))?;
         assert_eq!(read_file(dir, "file")?["content"], "visible");
         for path in [
             ".git/config",
             "../file",
             "/etc/passwd",
             "alias/config",
+            "same-file-link",
             "large",
             "",
         ] {

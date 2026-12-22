@@ -32,7 +32,7 @@ use scarlett_runtime::turn::approval_park::{ApprovalHub, Field, GateScope, Parki
 use scarlett_runtime::turn::controller_chat::{AsyncChatProvider, AsyncChatReply, CancelFlag};
 use scarlett_runtime::turn::controller_turn::{
     AsyncEventSink, AsyncRowSink, AsyncToolRunner, AsyncTurnDeps, Clock,
-    IdSource, RequestBudget, TurnConfig, TurnFuture as ControllerTurnFuture,
+    IdSource, RequestBudget, ToolPermission, TurnConfig, TurnFuture as ControllerTurnFuture,
     InitialSignal, send_role_async_streaming, send_async_streaming, send_signal_async_streaming,
 };
 use scarlett_runtime::turn::provider_endpoint::WireEndpoint;
@@ -1228,7 +1228,7 @@ impl TurnRuntime {
                         .map_err(FleetPrepareError::Ledger)?;
                     return Err(FleetPrepareError::Setup(error));
                 }
-                if matches!(error, TurnStartError::SpendingPolicyRequired(_) | TurnStartError::SandboxToolchainUnavailable(_) | TurnStartError::BuildRepositoryRequired(_)) {
+                if matches!(error, TurnStartError::SpendingPolicyRequired(_) | TurnStartError::RunConfigurationInvalid(_) | TurnStartError::BuildRepositoryRequired(_)) {
                     return Err(FleetPrepareError::Setup(error));
                 }
                 if error.environment() {
@@ -1864,6 +1864,7 @@ impl TurnRuntime {
             .or(trusted);
         let is_fleet_dispatch = fleet_route.is_some();
         let funding_logical_turn_id = dispatch.as_ref().map(|job| job.claim.logical_turn_id());
+        let dispatched = dispatch.is_some();
         let (outcome, feed) = match dispatch {
             Some(job) => {
                 let outcome = factory_run_outcome::prepare(storage, job.binding, run_id)
@@ -1896,7 +1897,7 @@ impl TurnRuntime {
                 .map_err(|error| TurnStartError::Failed(error.to_string()))?
                 .map_err(|error| {
                     if no_policy_manual_attempt.is_some() {
-                        TurnStartError::SandboxToolchainUnavailable(
+                        TurnStartError::RunConfigurationInvalid(
                             "Workspace toolchain is not configured: set SCARLETT_CARGO and SCARLETT_RUSTC on the server",
                         )
                     } else {
@@ -1978,6 +1979,40 @@ impl TurnRuntime {
         if funding_identity.is_some() != funding_authorization.is_some() {
             return Err(TurnStartError::Failed("funding identity and authorization must be paired".to_owned()));
         }
+        #[cfg(target_os = "linux")]
+        let workspace = if dispatched && (repository_optional || roots.is_some()) {
+            Some(interactive::PlanWorkspace::Draft(Arc::new(tempfile::tempdir()
+                .map_err(|error| TurnStartError::Failed(format!("Could not create the private plan workspace: {error}")))?)))
+        } else if let Some(entry) = storage.sessions.session_workspace(session_id) {
+            policy::resolve(&storage.pool, "local", Address {
+                resource: &resource, thread: &thread, session: session_id,
+            }, storage.integrations).await?.map(|authority| interactive::PlanWorkspace::Registered {
+                storage: storage.clone(), entry, user: authority.owner().to_owned(),
+            })
+        } else {
+            roots.map(|roots| interactive::PlanWorkspace::Root(roots.worktree.clone()))
+        };
+        #[cfg(not(target_os = "linux"))]
+        let workspace = None;
+        let policies = tool_permissions::Scoped {
+            pool: storage.pool.clone(),
+            hub: Arc::clone(&hub),
+            thread: thread.clone(),
+            resource: resource.clone(),
+            session: storage.sessions.get_session(session_id).filter(|session| session.resource_id() == resource),
+            dispatched,
+        };
+        let interactive_tools = interactive::InteractiveTools::new(
+            workspace, role.as_ref().map(|role| &role.allowed_tools),
+        );
+        if outcome.as_ref().is_some_and(|report| report.tool.plan_exit())
+            && (!interactive_tools.can_plan()
+                || matches!(policies.resolve("factory_write_plan").await, ToolPermission::Deny | ToolPermission::Unavailable)
+                || matches!(policies.resolve("submit_plan").await, ToolPermission::Deny | ToolPermission::Unavailable))
+        {
+            return Err(TurnStartError::RunConfigurationInvalid("Planning configuration requires a writable workspace and both factory_write_plan and submit_plan tools."));
+        }
+        schemas.extend(interactive_tools.schemas());
         let repository = match (checkout, server_attempt) {
             (Some(checkout), Some(server_attempt)) => Some(Repository::new(
                 checkout,
@@ -1993,6 +2028,9 @@ impl TurnRuntime {
             (None, _) => None,
         };
         let tools = TurnTools {
+            interactive: interactive_tools,
+            policies,
+            cancel: Arc::clone(&cancel),
             sandbox,
             outcome,
             repository,
@@ -2144,7 +2182,7 @@ impl TurnRuntime {
                     }
                     let changed = matches!(
                         event["type"].as_str(),
-                        Some("tool_approval_required" | "tool_end" | "agent_end")
+                        Some("tool_approval_required" | "tool_suspended" | "tool_end" | "agent_end")
                     );
                     let ended = event["type"] == "agent_end";
                     let suspended = event["reason"] == "suspend";
@@ -2653,7 +2691,7 @@ pub(in crate::units) enum TurnStartError {
     #[error("{0}")]
     SpendingPolicyRequired(&'static str),
     #[error("{0}")]
-    SandboxToolchainUnavailable(&'static str),
+    RunConfigurationInvalid(&'static str),
     #[error("{0}")]
     BuildRepositoryRequired(String),
     #[error("{0}")]
@@ -3130,19 +3168,53 @@ struct ReportOutcome {
     claim: factory_run_outcome::OutcomeClaim,
 }
 
+#[path = "factory-controller-interactive.rs"]
+mod interactive;
+#[path = "factory-controller-tool-permissions.rs"]
+mod tool_permissions;
+
 struct TurnTools {
+    interactive: interactive::InteractiveTools,
+    policies: tool_permissions::Scoped,
+    cancel: CancelFlag,
     sandbox: Option<SandboxToolRunner>,
     outcome: Option<ReportOutcome>,
     repository: Option<Repository>,
 }
 
 impl AsyncToolRunner for TurnTools {
+    fn tool_permission<'a>(&'a mut self, name: &'a str) -> ControllerTurnFuture<'a, ToolPermission> {
+        Box::pin(self.policies.resolve(name))
+    }
+
+    fn interactive<'a>(
+        &'a mut self, name: &'a str, args: &'a Value,
+    ) -> ControllerTurnFuture<'a, Option<scarlett_runtime::turn::controller_turn::InteractiveTool>> {
+        Box::pin(self.interactive.prepare(name, args))
+    }
+
+    fn resume_interactive<'a>(&'a mut self, name: &'a str, payload: Value, answer: Value) -> ControllerTurnFuture<'a, Value> {
+        Box::pin(async move {
+            if name == "submit_plan" && answer["action"] == "approved"
+                && let Some(report) = &mut self.outcome
+                && let Err(error) = report.tool.approve_plan(&report.storage, &report.feed, &report.claim).await
+            {
+                tracing::warn!(%error, "failed to save approved plan phase exit");
+                return json!({"toolId":name,"isError":true,"content":"The plan was approved, but the Factory phase exit could not be saved."});
+            }
+            interactive::result(name, payload, answer)
+        })
+    }
+
     fn run<'a>(
         &'a mut self,
         name: &'a str,
         args: &'a Value,
     ) -> ControllerTurnFuture<'a, Result<Value, FactoryError>> {
         Box::pin(async move {
+            if name == "factory_write_plan" {
+                return Ok(self.interactive.write(args, &self.cancel).await);
+            }
             if name == "factory_report_outcome"
                 && let Some(report) = &mut self.outcome
             {

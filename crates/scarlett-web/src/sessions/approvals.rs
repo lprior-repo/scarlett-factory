@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::{api, feed};
 
-const INTERRUPTED: &str = "The previous tool approval was interrupted by a server restart. If the turn did not finish, send your message again.";
+const INTERRUPTED: &str = "The previous tool request was interrupted by a server restart and cannot be resumed. Send your message again.";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -13,12 +13,17 @@ struct Request {
     tool_call_id: String,
     tool_name: String,
     args: Value,
+    #[serde(default)]
+    run_id: Option<String>,
+    #[serde(default)]
+    suspend_payload: Option<Value>,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Frame {
     ToolApprovalRequired(Request),
+    ToolSuspended(Request),
     ThreadChanged,
     ThreadCreated,
     ThreadDeleted {
@@ -137,7 +142,10 @@ pub(super) fn ToolApprovals(
     let mut submitted = use_signal(|| None::<(String, bool)>);
     let mut failure = use_signal(|| None::<String>);
     let mut approval_instance = use_signal(|| None::<String>);
+    let mut reply = use_signal(String::new);
+    let mut choices = use_signal(Vec::<String>::new);
 
+    let answer_thread = thread_id.clone();
     feed::use_events(&format!("{url}/stream?approvalInstance=true"), |events| {
         let mut opened = false;
         let key_on_instance = approval_key.clone();
@@ -193,11 +201,15 @@ pub(super) fn ToolApprovals(
                     message.update(&id, &event);
                 }
             }
-            Some(Frame::ToolApprovalRequired(request)) if request.thread_id == thread_id => {
+            Some(Frame::ToolApprovalRequired(request) | Frame::ToolSuspended(request)) if request.thread_id == thread_id => {
                 if let Some(instance) = approval_instance.peek().as_deref() {
                     remember_approval(&key_on_message, Some((instance, &request.tool_call_id)));
                 }
                 submitted.set(None);
+                if !matches_id(pending, &request.tool_call_id) {
+                    reply.set(String::new());
+                    choices.write().clear();
+                }
                 pending.set(Some(request));
                 failure.set(None);
             }
@@ -255,18 +267,26 @@ pub(super) fn ToolApprovals(
         })
     });
 
-    let answer = use_callback(move |(id, approved): (String, bool)| {
-        if *submitting.peek() || !matches_id(pending, &id) {
+    let answer = use_callback(move |(id, run, approved, resume): (String, Option<String>, bool, Option<Value>)| {
+        if *submitting.peek() || !matches_id(pending, &id)
+            || (resume.is_some() && (run.is_none() || pending.peek().as_ref().and_then(|call| call.run_id.as_ref()) != run.as_ref()))
+        {
             return;
         }
         submitting.set(true);
         failure.set(None);
         submitted.set(None);
-        let path = format!("{url}/tool-approval");
+        let (route, input) = match resume {
+            Some(data) => {
+                ("tool-suspension", json!({"toolCallId":id,"runId":run,"resumeData":data}))
+            }
+            None => ("tool-approval", json!({"toolCallId":id,"approved":approved})),
+        };
+        let path = format!("{url}/{route}");
         let approval_key = approval_key.clone();
+        let answer_thread = answer_thread.clone();
         spawn(async move {
-            let input = json!({"toolCallId": id, "approved": approved});
-            match api::post::<Answer>(&path, &input).await {
+            match api::thread_request::<Answer>(gloo_net::http::Request::post(&path), &answer_thread, Some(&input)).await {
                 Ok(response) if response.ok => {
                     let newer_pending = pending
                         .peek()
@@ -282,7 +302,7 @@ pub(super) fn ToolApprovals(
                     remember_approval(&approval_key, None);
                     clear_matching(pending, &id);
                     failure.set(Some(match response.reason.as_deref() {
-                        Some("not_pending") => "This approval is no longer pending. If the turn did not finish, send your message again.".into(),
+                        Some("not_pending" | "no_pending_suspension") => "This tool request is no longer pending and cannot be resumed. If the turn did not finish, send your message again.".into(),
                         _ => "The decision was not accepted. Refresh the session to check its status.".into(),
                     }));
                 }
@@ -310,24 +330,132 @@ pub(super) fn ToolApprovals(
                 "data-tool-name": "{call.tool_name}",
                 "data-tool-call-id": "{call.tool_call_id}",
                 "aria-labelledby": "approval-title",
-                h2 { id: "approval-title", "Review tool request" }
-                strong { "{call.tool_name}" }
-                if call.tool_name == "factory_publish" {
-                    p { "Approving will push the verified commit to the remote branch shown below." }
-                }
-                pre { "data-tool-args": "true", "{call.args:#}" }
-                div { class: "session-page-nav",
-                    for (approved, label) in [(false, "Deny"), (true, "Approve once")] {
-                        button {
-                            r#type: "button",
-                            disabled: submitting(),
-                            onclick: {
-                                let id = call.tool_call_id.clone();
-                                move |_| answer.call((id.clone(), approved))
-                            },
-                            "{label}"
+                if let Some(payload) = call.suspend_payload.as_ref() {
+                    h2 { id: "approval-title",
+                        match call.tool_name.as_str() {
+                            "ask_user" => "Question from the agent",
+                            _ => "Review submitted plan",
                         }
                     }
+                    match call.tool_name.as_str() {
+                        "ask_user" => rsx! {
+                            p { {payload["question"].as_str().unwrap_or_default()} }
+                            for option in payload["options"].as_array().into_iter().flatten() {
+                                if let Some(label) = option["label"].as_str() {
+                                    label { key: "{label}",
+                                        input {
+                                            r#type: if payload["selectionMode"] == "multi_select" { "checkbox" } else { "radio" },
+                                            name: "agent-question-option",
+                                            checked: choices.read().iter().any(|selected| selected == label),
+                                            onclick: {
+                                                let label = label.to_owned();
+                                                let multiple = payload["selectionMode"] == "multi_select";
+                                                move |_| {
+                                                    let mut current = choices.write();
+                                                    if multiple {
+                                                        if let Some(index) = current.iter().position(|value| value == &label) {
+                                                            current.remove(index);
+                                                        } else {
+                                                            current.push(label.clone());
+                                                        }
+                                                    } else if current.first() != Some(&label) {
+                                                        current.clear();
+                                                        current.push(label.clone());
+                                                    }
+                                                }
+                                            },
+                                        }
+                                        "{label}"
+                                        if let Some(description) = option["description"].as_str() {
+                                            small { "{description}" }
+                                        }
+                                    }
+                                }
+                            }
+                            label { "Your answer"
+                                textarea { value: "{reply}", oninput: move |event| reply.set(event.value()) }
+                            }
+                            button {
+                                r#type: "button",
+                                disabled: submitting() || (choices.read().is_empty() && reply.read().trim().is_empty()),
+                                onclick: {
+                                    let id = call.tool_call_id.clone();
+                                    let run = call.run_id.clone();
+                                    move |_| {
+                                        let typed = reply.read();
+                                        let selected = choices.read();
+                                        let data = if selected.is_empty() { json!(typed.trim()) } else if typed.trim().is_empty() {
+                                            json!(&*selected)
+                                        } else {
+                                            json!(selected.iter().map(String::as_str).chain(std::iter::once(typed.trim())).collect::<Vec<_>>())
+                                        };
+                                        answer.call((id.clone(), run.clone(), true, Some(data)));
+                                    }
+                                },
+                                "Answer"
+                            }
+                        },
+                        _ => rsx! {
+                            PlanMarkdown { content: payload["plan"].as_str().unwrap_or_default().to_owned() }
+                            label { "Revision feedback"
+                                textarea { value: "{reply}", oninput: move |event| reply.set(event.value()) }
+                            }
+                            for (approved, label) in [(true, "Approve plan"), (false, "Request changes")] {
+                                button {
+                                    r#type: "button",
+                                    disabled: submitting(),
+                                    onclick: {
+                                        let id = call.tool_call_id.clone();
+                                        let run = call.run_id.clone();
+                                        move |_| answer.call((id.clone(), run.clone(), approved, Some(json!({
+                                            "action":if approved {"approved"} else {"rejected"},
+                                            "feedback":reply.read().trim(),
+                                        }))))
+                                    },
+                                    "{label}"
+                                }
+                            }
+                        },
+                    }
+                } else {
+                    h2 { id: "approval-title", "Review tool request" }
+                    strong { "{call.tool_name}" }
+                    if call.tool_name == "factory_publish" {
+                        p { "Approving will push the verified commit to the remote branch shown below." }
+                    }
+                    pre { "data-tool-args": "true", "{call.args:#}" }
+                    div { class: "session-page-nav",
+                        for (approved, label) in [(false, "Deny"), (true, "Approve once")] {
+                            button {
+                                r#type: "button",
+                                disabled: submitting(),
+                                onclick: {
+                                    let id = call.tool_call_id.clone();
+                                    move |_| answer.call((id.clone(), None, approved, None))
+                                },
+                                "{label}"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn PlanMarkdown(content: String) -> Element {
+    rsx! {
+        article {
+            for line in content.lines().filter(|line| !line.trim().is_empty()) {
+                if let Some(text) = line.strip_prefix("# ") {
+                    h3 { "{text}" }
+                } else if let Some(text) = line.strip_prefix("## ") {
+                    h4 { "{text}" }
+                } else if let Some(text) = line.strip_prefix("- ") {
+                    p { "• {text}" }
+                } else {
+                    p { "{line}" }
                 }
             }
         }

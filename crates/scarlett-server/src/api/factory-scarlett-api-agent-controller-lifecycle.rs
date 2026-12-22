@@ -190,12 +190,18 @@ impl Registry {
             .and_then(|session| (!session.thread.is_empty()).then(|| session.thread.clone()))
     }
 
+    pub(in crate::units) async fn pending_run_tool(&self, session_id: &str, thread: &str, run: &str) -> Option<String> {
+        let sessions = self.shard(session_id).lock().await;
+        let session = sessions.get(session_id).filter(|session| session.thread == thread)?;
+        session.hub.with_state(|state| state.pending_tool_for(thread, run)).ok().flatten()
+    }
+
     pub(in crate::units) async fn waiting_for_approval(&self, session_id: &str) -> bool {
         let sessions = self.shard(session_id).lock().await;
         sessions.get(session_id).is_some_and(|session| {
             session
                 .hub
-                .with_state(|state| state.gate_count() > 0)
+                .with_state(|state| state.gate_count() > 0 || state.has_suspensions())
                 .unwrap_or(false)
         })
     }

@@ -5,6 +5,17 @@ pub const PROVIDER: &str = "openai";
 pub const SYSTEM_PROMPT: &str = "Be helpful";
 const BUILTIN_TOOLS: &str = include_str!(concat!(env!("OUT_DIR"), "/builtin-tools.json"));
 
+pub fn controller_tool_schema(name: &str) -> Option<Value> {
+    let mut tools: Vec<Value> = serde_json::from_str(BUILTIN_TOOLS).ok()?;
+    let mut tool = tools.drain(..).find(|tool| tool["name"] == name)?;
+    let tool = tool.as_object_mut()?;
+    Some(json!({"type":"function","function":{
+        "name":tool.remove("name")?,
+        "description":tool.remove("description")?,
+        "parameters":tool.remove("parameters")?,
+    }}))
+}
+
 pub fn turn_body(user_text: &str) -> Result<Value, serde_json::Error> {
     let tools: Value = serde_json::from_str(BUILTIN_TOOLS)?;
     Ok(json!({

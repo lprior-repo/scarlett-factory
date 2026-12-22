@@ -57,8 +57,44 @@ pub trait Clock: Sync {
     fn now(&self) -> String;
 }
 
+pub enum InteractiveTool {
+    Suspend(Value),
+    Result(Value),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolPermission {
+    Allow,
+    Ask,
+    Deny,
+    Default,
+    Unavailable,
+}
+
+impl ToolPermission {
+    fn blocked_reason(self) -> Option<&'static str> {
+        match self {
+            Self::Deny => Some("tool is denied by saved permission rules"),
+            Self::Unavailable => Some("saved tool permissions are unavailable; tool was not executed"),
+            _ => None,
+        }
+    }
+}
+
 pub trait AsyncToolRunner: Send {
+    fn tool_permission<'a>(&'a mut self, _name: &'a str) -> TurnFuture<'a, ToolPermission> {
+        Box::pin(async { ToolPermission::Default })
+    }
+
     fn run<'a>(&'a mut self, name: &'a str, args: &'a Value) -> TurnFuture<'a, Result<Value, FactoryError>>;
+
+    fn interactive<'a>(&'a mut self, _name: &'a str, _args: &'a Value) -> TurnFuture<'a, Option<InteractiveTool>> {
+        Box::pin(async { None })
+    }
+
+    fn resume_interactive<'a>(&'a mut self, _name: &'a str, _payload: Value, answer: Value) -> TurnFuture<'a, Value> {
+        Box::pin(async move { answer })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +105,14 @@ pub enum ApprovalDecision {
 }
 
 pub trait AsyncApprovalGate: Send {
+    fn arm_interactive(&mut self, _call: &str, _name: &str) -> Result<String, FactoryError> {
+        Err(FactoryError::new("interactive gate unavailable"))
+    }
+
+    fn await_interactive<'a>(&'a mut self, _call: &'a str) -> TurnFuture<'a, Result<Option<Value>, FactoryError>> {
+        Box::pin(async { Err(FactoryError::new("interactive gate unavailable")) })
+    }
+
     fn arm<'a>(&'a mut self, call_id: &'a str, name: &'a str, args: &'a Value) -> TurnFuture<'a, Result<(), FactoryError>>;
 
     fn decide<'a>(&'a mut self, call_id: &'a str, name: &'a str, args: &'a Value) -> TurnFuture<'a, Result<ApprovalDecision, FactoryError>>;
@@ -142,6 +186,7 @@ pub async fn send_async_streaming<'a>(
         output_bytes: 0,
         live: None,
         open: None,
+        call_ids: BTreeSet::new(),
         permitted_tools: None,
     }
     .run(text, None, None)
@@ -163,6 +208,7 @@ pub async fn send_role_async_streaming<'a>(
         output_bytes: 0,
         live: None,
         open: None,
+        call_ids: BTreeSet::new(),
         permitted_tools: Some(allowed_tools),
     }
     .run(text, None, None)
@@ -184,6 +230,7 @@ pub async fn send_authenticated_async_streaming<'a>(
         output_bytes: 0,
         live: None,
         open: None,
+        call_ids: BTreeSet::new(),
         permitted_tools: None,
     }
     .run(text, Some(authenticated), None)
@@ -218,6 +265,7 @@ pub async fn send_signal_async_streaming<'a>(
         output_bytes: 0,
         live: None,
         open: None,
+        call_ids: BTreeSet::new(),
         permitted_tools,
     }
     .run(text, None, Some(signal))
@@ -233,6 +281,7 @@ struct AsyncTurn<'a, 'sink> {
     output_bytes: usize,
     live: Option<String>,
     open: Option<Open>,
+    call_ids: BTreeSet<String>,
     permitted_tools: Option<&'a BTreeSet<String>>,
 }
 
@@ -548,16 +597,74 @@ impl AsyncTurn<'_, '_> {
                 let mut wire = Vec::new();
                 let mut tool_rows = Vec::new();
                 for (call_index, (call, args)) in parsed_calls.into_iter().enumerate() {
-                    let denied = self.permitted_tools.as_ref().is_some_and(|allowed| !allowed.contains(&call.name));
+                    let repeated_call = !self.call_ids.insert(call.id.clone());
+                    let role_denied = self.permitted_tools.as_ref().is_some_and(|allowed| !allowed.contains(&call.name));
+                    let permission = if role_denied { ToolPermission::Deny } else {
+                        self.deps.tools.tool_permission(&call.name).await
+                    };
+                    let denied_reason = if role_denied {
+                        Some("tool is not permitted for this role")
+                    } else {
+                        permission.blocked_reason()
+                    };
+                    let mut denied_reason = denied_reason;
                     self.emit(json!({"type":"tool_start","threadId":self.config.thread_id,"toolCallId":call.id,"toolName":call.name,"args":args})).await.map_err(ControllerRoundError::Direct)?;
-                    let decision = if denied {
-                        Ok(ApprovalDecision::Denied { reason: "tool is not permitted for this role".to_owned() })
-                    } else if self.config.yolo {
+                    let interactive = if denied_reason.is_some() || self.cancelled() {
+                        None
+                    } else {
+                        match self.deps.tools.interactive(&call.name, &args).await {
+                            Some(InteractiveTool::Result(value)) => Some(value),
+                            Some(InteractiveTool::Suspend(_)) if repeated_call => {
+                                Some(json!({"isError":true,"content":"This suspension tool call ID was already used in this run."}))
+                            }
+                            Some(InteractiveTool::Suspend(payload)) => {
+                                let run = self.deps.approval.arm_interactive(&call.id, &call.name)
+                                    .map_err(|error| ControllerRoundError::Persist(StepFailure::approval(error)))?;
+                                if !self.cancelled() {
+                                    self.emit(json!({
+                                        "type":"tool_suspended", "threadId":self.config.thread_id,
+                                        "runId":run, "toolCallId":call.id, "toolName":call.name,
+                                        "args":args, "suspendPayload":payload,
+                                    })).await.map_err(ControllerRoundError::Direct)?;
+                                }
+                                let answer = self.deps.approval.await_interactive(&call.id).await
+                                    .map_err(|error| ControllerRoundError::Persist(StepFailure::approval(error)))?;
+                                if let Some(answer) = answer.filter(|_| !self.cancelled()) {
+                                    if let Some(reason) = self.deps.tools.tool_permission(&call.name).await.blocked_reason() {
+                                        denied_reason = Some(reason);
+                                        None
+                                    } else if !self.cancelled() {
+                                        Some(self.deps.tools.resume_interactive(&call.name, payload, answer).await)
+                                    } else {
+                                        None
+                                    }
+                                } else {
+                                    None
+                                }
+                            }
+                            None => None,
+                        }
+                    };
+                    let decision = if interactive.is_some() || self.cancelled() {
+                        Ok(ApprovalDecision::Approved)
+                    } else if let Some(reason) = denied_reason {
+                        Ok(ApprovalDecision::Denied { reason: reason.to_owned() })
+                    } else if permission == ToolPermission::Allow ||
+                        (permission == ToolPermission::Default && self.config.yolo && call.name != "factory_publish") {
                         Ok(ApprovalDecision::Approved)
                     } else {
                         self.deps.approval.arm(&call.id,&call.name,&args).await.map_err(|error| ControllerRoundError::Persist(StepFailure::approval(error)))?;
                         self.emit(json!({"type":"tool_approval_required","threadId":self.config.thread_id,"toolCallId":call.id,"toolName":call.name,"args":args})).await.map_err(ControllerRoundError::Direct)?;
-                        self.deps.approval.decide(&call.id,&call.name,&args).await
+                        match self.deps.approval.decide(&call.id,&call.name,&args).await {
+                            Ok(ApprovalDecision::Approved) if !self.cancelled() => {
+                                if let Some(reason) = self.deps.tools.tool_permission(&call.name).await.blocked_reason() {
+                                    Ok(ApprovalDecision::Denied { reason: reason.to_owned() })
+                                } else {
+                                    Ok(ApprovalDecision::Approved)
+                                }
+                            }
+                            decision => decision,
+                        }
                     };
                     if self.cancelled() {
                         let mut parts = self.open.take().map(|open| open.parts).unwrap_or_default();
@@ -570,7 +677,9 @@ impl AsyncTurn<'_, '_> {
                         }
                         return Ok(RoundControl::Break(ControllerEnd::Finish("aborted")));
                     }
-                    let (result, is_denied) = match decision.map_err(|error| ControllerRoundError::Persist(StepFailure::approval(error)))? {
+                    let (result, is_denied) = if let Some(value) = interactive {
+                        (value, false)
+                    } else { match decision.map_err(|error| ControllerRoundError::Persist(StepFailure::approval(error)))? {
                         ApprovalDecision::Denied { reason } => (Value::String(reason), true),
                         ApprovalDecision::Detached => return Ok(RoundControl::Break(ControllerEnd::Detached)),
                         ApprovalDecision::Approved => {
@@ -587,14 +696,14 @@ impl AsyncTurn<'_, '_> {
                             };
                             (result, false)
                         }
-                    };
+                    }};
                     let part = if is_denied {
                         denied_call_part(&call.id,&call.name,&args,result.as_str().unwrap_or("tool denied"))
                     } else {
                         result_part(&call.id,&call.name,&args,&result)
                     };
                     self.emit(json!({"type":"message_update","id":mid,"event":{"type":"part","index":base+call_index,"part":part}})).await.map_err(ControllerRoundError::Direct)?;
-                    let mut tool_end = json!({"type":"tool_end","threadId":self.config.thread_id,"toolCallId":call.id,"result":result,"isError":false});
+                    let mut tool_end = json!({"type":"tool_end","threadId":self.config.thread_id,"toolCallId":call.id,"result":result,"isError":result["isError"] == true});
                     if is_denied { tool_end["denied"] = json!(true); }
                     self.emit(tool_end).await.map_err(ControllerRoundError::Direct)?;
                     if is_denied {

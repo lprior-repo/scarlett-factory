@@ -10,13 +10,6 @@ use super::{
 };
 use crate::units::hono_decode_component;
 use scarlett_core::contracts::v8_json_diagnostic::json_parse_error;
-use scarlett_runtime::pg::{
-    thread_session_store::suspended_workflow_names,
-    workflow_step_reads::{
-        SuspendedResource, SuspendedWorkflowFilter, SuspendedWorkflowRow,
-        load_suspended_workflow_metadata,
-    },
-};
 use scarlett_runtime::turn::approval_park::{ApprovalHub, Response as ApprovalResponse};
 use std::{borrow::Cow, sync::Arc};
 
@@ -211,6 +204,11 @@ pub(super) async fn handle(
         );
     }
     let session_id = hono_decode_component(session_id);
+    let _transition = if route == "tool-suspension" || headers.contains_key(super::THREAD_HEADER) {
+        Some(registry.transition_guard(&session_id).await)
+    } else {
+        None
+    };
     let hub = match registry.session_hub(storage, &session_id).await {
         Ok(Some(hub)) => hub,
         Ok(None) => {
@@ -248,7 +246,11 @@ pub(super) async fn handle(
             );
         }
     };
-    let Some(thread) = registry.thread_for_hub(&session_id, &hub).await else {
+    let thread = registry.thread_for_hub(&session_id, &hub).await;
+    if super::thread_header_mismatch(headers, thread.as_deref()) {
+        return super::thread_conflict(headers);
+    }
+    let Some(thread) = thread else {
         let reason = if route == "tool-approval" {
             "not_pending"
         } else {
@@ -273,22 +275,14 @@ pub(super) async fn handle(
         }
         (status, body, None)
     } else {
-        let parked = hub
-            .with_state(|state| {
-                state.has_pending_suspension(
-                    Some(parsed.tool_call_id.as_str()),
-                    Some(&thread),
-                    parsed.run_id.as_deref(),
-                )
-            })
-            .unwrap_or(false);
-        if !parked {
-            restore_suspension(registry, storage, &hub, &session_id, &thread, &parsed).await;
+        let response = suspension_response(&hub, &parsed, &thread);
+        if response.1["ok"] == true && let Some(events) = registry.stream_for(&session_id).await {
+            super::stream::clear_approval(&events, &thread, &parsed.tool_call_id);
         }
-        suspension_response(&hub, &parsed, &thread)
+        response
     };
     if let Some(message) = suspension_error {
-        emit_resume_error(registry, storage, &hub, &session_id, &thread, &parsed, message).await;
+        emit_resume_error(registry, storage, &hub, &session_id, &thread, message).await;
     }
     native_json(status, body, headers)
 }
@@ -417,177 +411,31 @@ fn suspension_response(
     parsed: &Parsed,
     thread: &str,
 ) -> (StatusCode, Value, Option<String>) {
-    let run_id = parsed.run_id.as_deref();
-    let claim = match hub
-        .with_state(|state| {
-            state.claim_suspension(
-                Some(parsed.tool_call_id.as_str()),
-                Some(thread),
-                run_id,
-            )
-        })
-    {
-        Ok(claim) => claim,
-        Err(error) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":error.to_string()}),
-                None,
-            );
-        }
-    };
-    if claim.get("accepted").and_then(Value::as_bool) != Some(true) {
-        let reason = claim.get("reason").cloned().unwrap_or(Value::Null);
-        return (StatusCode::OK, json!({"ok":false,"reason":reason}), None);
-    }
-    let tool_name = match hub.with_state(|state| {
-        state.suspension_tool_name(
-            Some(parsed.tool_call_id.as_str()),
-            Some(thread),
-            run_id,
-        )
-    }) {
-        Ok(Some(tool_name)) => tool_name,
-        Ok(None) => {
-            release_suspension_claim(hub, parsed, thread);
-            return (
-                StatusCode::OK,
-                json!({"ok":false,"reason":"not_pending"}),
-                None,
-            );
-        }
-        Err(error) => {
-            release_suspension_claim(hub, parsed, thread);
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":error.to_string()}),
-                None,
-            );
-        }
-    };
-    if tool_name == "ask_user" && !resume_valid(&parsed.resume_data) {
-        return (
-            StatusCode::BAD_REQUEST,
-            json!({"ok":false,"reason":"invalid_resume_data"}),
-            Some(resume_error_message(&parsed.resume_data)),
-        );
-    }
-    match hub.respond_to_suspension(
-        parsed.resume_data.clone(),
-        Some(parsed.tool_call_id.as_str()),
-        Some(thread),
-        run_id,
-    ) {
-        Ok(Some(_)) => (StatusCode::OK, json!({"ok":true}), None),
-        Ok(None) => {
-            release_suspension_claim(hub, parsed, thread);
-            (
-                StatusCode::OK,
-                json!({"ok":false,"reason":"not_pending"}),
-                None,
-            )
-        }
-        Err(error) => {
-            release_suspension_claim(hub, parsed, thread);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                json!({"error":error.to_string()}),
-                None,
-            )
-        }
-    }
-}
-
-async fn restore_suspension(
-    registry: &Registry,
-    storage: &ProjectReads,
-    hub: &Arc<ApprovalHub>,
-    session_id: &str,
-    thread: &str,
-    parsed: &Parsed,
-) {
-    let (thread, resource) = {
-        let sessions = registry.shard(session_id).lock().await;
-        let Some(session) = sessions
-            .get(session_id)
-            .filter(|session| Arc::ptr_eq(&session.hub, hub) && session.thread == thread)
-        else {
-            return;
+    let call = Some(parsed.tool_call_id.as_str());
+    let thread = Some(thread);
+    let run = parsed.run_id.as_deref();
+    match hub.with_state(|state| {
+        let Some(name) = state.suspension_tool_name(call, thread, run) else {
+            return (StatusCode::OK, json!({"ok":false,"reason":"no_pending_suspension"}), None);
         };
-        (thread.to_owned(), session.resource.clone())
-    };
-    let names = suspended_workflow_names(None);
-    let rows = load_suspended_workflow_metadata(
-        &storage.pool,
-        SuspendedWorkflowFilter {
-            workflow_names: &names,
-            run_id: parsed.run_id.as_deref(),
-            thread_id: Some(&thread),
-            resource: SuspendedResource::Exact(&resource),
-            ..Default::default()
-        },
-    )
-    .await;
-    let rows = match rows {
-        Ok(rows) => rows,
-        Err(error) => {
-            tracing::error!(%error, "controller suspension metadata read failed");
-            return;
+        let valid = match name.as_str() {
+            "ask_user" => resume_valid(&parsed.resume_data),
+            "submit_plan" => matches!(parsed.resume_data["action"].as_str(), Some("approved" | "rejected"))
+                && parsed.resume_data.get("feedback").is_none_or(Value::is_string),
+            _ => true,
+        };
+        if !valid {
+            let message = if name == "ask_user" { resume_error_message(&parsed.resume_data) } else { format!("Invalid answer for {name}.") };
+            return (StatusCode::BAD_REQUEST, json!({"ok":false,"reason":"invalid_resume_data"}), Some(message));
         }
-    };
-    let Some((run_id, tool_name)) = unique_suspended_call(&rows, &thread, &parsed.tool_call_id)
-    else {
-        return;
-    };
-    let sessions = registry.shard(session_id).lock().await;
-    if sessions.get(session_id).is_some_and(|session| {
-        Arc::ptr_eq(&session.hub, hub) && session.thread == thread && session.resource == resource
-    }) && let Err(error) = hub.with_state(|state| {
-        if !state
-            .resumes()
-            .iter()
-            .any(|resume| resume.call == parsed.tool_call_id && resume.run == run_id)
-        {
-            state.register_suspension_named(&parsed.tool_call_id, &thread, run_id, &tool_name);
+        match state.respond_to_suspension(parsed.resume_data.clone(), call, thread, run) {
+            Some(_) => (StatusCode::OK, json!({"ok":true}), None),
+            None => (StatusCode::OK, json!({"ok":false,"reason":"not_pending"}), None),
         }
     }) {
-        tracing::error!(%error, "controller suspension registration failed");
+        Ok(response) => response,
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, json!({"error":error.to_string()}), None),
     }
-}
-
-fn unique_suspended_call<'a>(
-    rows: &'a [SuspendedWorkflowRow],
-    thread: &str,
-    tool_call_id: &str,
-) -> Option<(&'a str, String)> {
-    let mut matched = None;
-    for row in rows {
-        if row.thread_id != thread || !matches_suspended_agent_thread(&row.snapshot, thread) {
-            continue;
-        }
-        let mut ambiguous = false;
-        collect_suspended_calls(&row.snapshot, |call, tool_name, requires_approval| {
-            if !requires_approval && !tool_name.is_empty() && call == Some(tool_call_id) {
-                if matched.is_some() {
-                    ambiguous = true;
-                } else {
-                    matched = Some((row.run_id.as_str(), tool_name.to_owned()));
-                }
-            }
-        });
-        if ambiguous {
-            return None;
-        }
-    }
-    matched
-}
-
-fn matches_suspended_agent_thread(snapshot: &Value, thread: &str) -> bool {
-    snapshot_agent_id(snapshot) == Some("code-agent")
-        && snapshot_memory_info(snapshot)
-            .and_then(|memory| memory.get("threadId"))
-            .and_then(Value::as_str)
-            == Some(thread)
 }
 
 async fn emit_resume_error(
@@ -596,7 +444,6 @@ async fn emit_resume_error(
     hub: &Arc<ApprovalHub>,
     session_id: &str,
     thread: &str,
-    parsed: &Parsed,
     message: String,
 ) {
     let scoped_events = {
@@ -608,159 +455,10 @@ async fn emit_resume_error(
             _ => None,
         }
     };
-    let Some((events, resource)) = scoped_events else {
-        release_suspension_claim(hub, parsed, thread);
-        return;
-    };
-    let event = json!({
-        "type": "error",
-        "error": {
-            "name": "Error",
-            "message": message
-        }
-    });
-    let hub = Arc::clone(hub);
-    let tool_call_id = parsed.tool_call_id.clone();
-    let thread = thread.to_owned();
-    let run_id = parsed.run_id.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        super::stream::publish_notice(&events, &resource, &thread, event);
-        release_suspension_claim_by_id(&hub, &tool_call_id, &thread, run_id.as_deref());
-    });
-}
-
-fn release_suspension_claim(hub: &ApprovalHub, parsed: &Parsed, thread: &str) {
-    release_suspension_claim_by_id(
-        hub,
-        &parsed.tool_call_id,
-        thread,
-        parsed.run_id.as_deref(),
-    );
-}
-
-fn release_suspension_claim_by_id(
-    hub: &ApprovalHub,
-    tool_call_id: &str,
-    thread: &str,
-    run_id: Option<&str>,
-) {
-    if let Err(error) = hub.with_state(|state| {
-        state.release_suspension_claim(Some(tool_call_id), Some(thread), run_id)
-    }) {
-        tracing::error!(%error, "controller suspension claim release failed");
-    }
-}
-
-fn snapshot_agent_id(snapshot: &Value) -> Option<&str> {
-    let context = snapshot.get("context")?;
-    if let Some(steps) = context.as_object() {
-        for step in steps.values() {
-            if step.get("status").and_then(Value::as_str) == Some("suspended") {
-                let agent_id = step
-                    .pointer("/suspendPayload/__agentId")
-                    .and_then(Value::as_str);
-                if agent_id.is_some() {
-                    return agent_id;
-                }
-            }
-        }
-    }
-    context.pointer("/input/agentId").and_then(Value::as_str)
-}
-
-fn snapshot_memory_info(snapshot: &Value) -> Option<&Value> {
-    let context = snapshot.get("context")?;
-    if let Some(steps) = context.as_object() {
-        for step in steps.values() {
-            if step.get("status").and_then(Value::as_str) == Some("suspended")
-                && step.pointer("/suspendPayload/__streamState").is_some()
-            {
-                return step.pointer("/suspendPayload/__streamState/messageList/memoryInfo");
-            }
-        }
-    }
-    context
-        .pointer("/input/messageListState/memoryInfo")
-        .filter(|memory| memory.is_object())
-}
-
-fn is_suspended_iteration(entry: &Value) -> bool {
-    entry.get("status").and_then(Value::as_str) == Some("suspended")
-        && entry.get("suspendPayload").is_some()
-}
-
-fn collect_suspended_calls(snapshot: &Value, mut emit: impl FnMut(Option<&str>, &str, bool)) {
-    let Some(context) = snapshot.get("context").and_then(Value::as_object) else {
-        return;
-    };
-    for step in context.values() {
-        if step.get("status").and_then(Value::as_str) != Some("suspended") {
-            continue;
-        }
-        let Some(payload) = step.get("suspendPayload") else {
-            continue;
-        };
-        let iterations: Vec<&Value> = match payload.pointer("/__workflow_meta/foreachOutput") {
-            Some(Value::Array(entries)) => entries
-                .iter()
-                .filter(|entry| is_suspended_iteration(entry))
-                .collect(),
-            Some(Value::Object(entries)) => entries
-                .values()
-                .filter(|entry| is_suspended_iteration(entry))
-                .collect(),
-            _ => Vec::new(),
-        };
-        if iterations.is_empty() {
-            collect_from_payload(payload, &mut emit);
-        } else {
-            for iteration in iterations {
-                if let Some(inner) = iteration.get("suspendPayload") {
-                    collect_from_payload(inner, &mut emit);
-                }
-            }
-        }
-    }
-}
-
-fn collect_from_payload(payload: &Value, emit: &mut impl FnMut(Option<&str>, &str, bool)) {
-    if let Some(approval) = payload.get("requireToolApproval") {
-        emit(
-            approval.get("toolCallId").and_then(Value::as_str),
-            approval
-                .get("toolName")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-            true,
-        );
-        return;
-    }
-    if payload.get("type").and_then(Value::as_str) == Some("approval")
-        && payload.get("toolCallId").is_some()
-    {
-        emit(
-            payload.get("toolCallId").and_then(Value::as_str),
-            payload
-                .get("toolName")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-            true,
-        );
-        return;
-    }
-    if payload.get("toolCallSuspended").is_some()
-        || payload.get("toolName").is_some()
-        || payload.get("toolCallId").is_some()
-    {
-        emit(
-            payload.get("toolCallId").and_then(Value::as_str),
-            payload
-                .get("toolName")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-            false,
-        );
+    if let Some((events, resource)) = scoped_events {
+        super::stream::publish_notice(&events, &resource, thread, json!({
+            "type":"error","error":{"name":"Error","message":message}
+        }));
     }
 }
 
@@ -800,6 +498,20 @@ mod tests {
     
 
     
+
+    #[tokio::test]
+    async fn saved_snapshot_without_a_running_waiter_does_not_acknowledge_resume() -> Result<(), Box<dyn std::error::Error>> {
+        let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+        let storage = storage_at(&db.url());
+        let mut connection = storage.pool.acquire().await?;
+        crate::fresh_schema::ensure_public_schema(&mut connection).await?;
+        drop(connection);
+        super::super::lifecycle::ensure_thread(&storage.pool, "ts-glm-r1", "local", "").await?;
+        seed_native_suspension(&storage.pool, "agent-loop").await?;
+        let body = submit_stored_response(&registry(), &storage).await?;
+        assert_eq!(body, json!({"ok":false,"reason":"no_pending_suspension"}));
+        Ok(())
+    }
 
     fn parked_hub() -> ApprovalHub {
         let hub = ApprovalHub::default();
@@ -901,7 +613,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_ask_user_resume_is_rejected_and_its_claim_can_be_released() {
+    fn invalid_ask_user_resume_does_not_block_a_valid_answer() {
         let hub = ApprovalHub::default();
         hub.with_state(|state| {
             state.register_suspension_named("ask", "session", "run", "ask_user");
@@ -920,24 +632,39 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(body, json!({"ok":false,"reason":"invalid_resume_data"}));
         assert!(error.is_some());
-        assert_eq!(
-            hub.with_state(|state| state.claim_suspension(Some("ask"), Some("session"), Some("run")))
-                .expect("claim state is readable")["reason"],
-            "not_pending"
-        );
-        assert!(hub
-            .with_state(|state| state.resumes().is_empty())
-            .expect("resume state is readable"));
-        release_suspension_claim(&hub, &parsed, "session");
-        assert_eq!(
-            hub.with_state(|state| state.claim_suspension(Some("ask"), Some("session"), Some("run")))
-                .expect("released claim is claimable")["accepted"],
-            true
-        );
+        let valid = Parsed { resume_data: json!("yes"), ..parsed };
+        assert_eq!(suspension_response(&hub, &valid, "session").1, json!({"ok":true}));
+        assert_eq!(suspension_response(&hub, &valid, "session").1["ok"], false);
+    }
+
+    #[test]
+    fn stale_run_cannot_answer_reused_call_and_legacy_answer_requires_a_unique_match() {
+        let hub = ApprovalHub::default();
+        hub.with_state(|state| {
+            state.register_suspension_named("x", "thread", "old", "ask_user");
+            state.cancel(&scarlett_runtime::turn::approval_park::GateScope {
+                call: None,
+                thread: scarlett_runtime::turn::approval_park::Field::Is("thread"),
+                run: scarlett_runtime::turn::approval_park::Field::Is("old"),
+            });
+            state.register_suspension_named("x", "thread", "new", "ask_user");
+        }).unwrap();
+        let mut request = parse_suspension(Some(&json!({"toolCallId":"x","runId":"old","resumeData":"yes"}))).unwrap();
+        assert_eq!(suspension_response(&hub, &request, "thread").1["ok"], false);
+        hub.with_state(|state| {
+            assert!(state.has_pending_suspension(Some("x"), Some("thread"), Some("new")));
+            state.register_suspension_named("x", "thread", "another", "ask_user");
+        }).unwrap();
+        request.run_id = None;
+        assert_eq!(suspension_response(&hub, &request, "thread").1["ok"], false);
+        request.run_id = Some("another".into());
+        assert_eq!(suspension_response(&hub, &request, "thread").1["ok"], true);
+        request.run_id = None;
+        assert_eq!(suspension_response(&hub, &request, "thread").1["ok"], true);
     }
 
     #[tokio::test]
-    async fn failed_resume_error_stream_open_releases_the_suspension_claim() {
+    async fn failed_resume_error_stream_open_does_not_block_the_suspension() {
         let registry = registry();
         let storage = storage_at(
             "postgres://factory:password@127.0.0.1:1/unavailable?connect_timeout=1",
@@ -962,7 +689,6 @@ mod tests {
             &hub,
             "missing-session",
             "thread",
-            &parsed,
             message.unwrap_or_default(),
         )
         .await;

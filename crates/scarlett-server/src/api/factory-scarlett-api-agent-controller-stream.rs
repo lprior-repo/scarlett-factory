@@ -166,7 +166,7 @@ pub(super) fn events(snapshot: Snapshot) -> Arc<Events> {
 
 fn apply_approval(current: &mut Option<PendingApproval>, event: &Value) {
     match (event["type"].as_str(), event["toolCallId"].as_str()) {
-        (Some("tool_approval_required"), Some(id)) => {
+        (Some("tool_approval_required" | "tool_suspended"), Some(id)) => {
             *current = Some(PendingApproval {
                 thread_id: event["threadId"].as_str().map(str::to_owned),
                 tool_call_id: id.to_owned(),

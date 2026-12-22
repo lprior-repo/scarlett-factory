@@ -656,9 +656,9 @@ impl Effects {
             }
             Err(FleetPrepareError::Setup(error @ (
                 super::factory_scarlett_api_agent_controller::TurnStartError::SpendingPolicyRequired(_)
-                | super::factory_scarlett_api_agent_controller::TurnStartError::SandboxToolchainUnavailable(_)
+                | super::factory_scarlett_api_agent_controller::TurnStartError::RunConfigurationInvalid(_)
             ))) => {
-                let (code, message) = if let super::factory_scarlett_api_agent_controller::TurnStartError::SandboxToolchainUnavailable(message) = error {
+                let (code, message) = if let super::factory_scarlett_api_agent_controller::TurnStartError::RunConfigurationInvalid(message) = error {
                     (FailureCode::RunConfigurationInvalid, message)
                 } else {
                     let code = FailureCode::ManualApprovalRequired;
