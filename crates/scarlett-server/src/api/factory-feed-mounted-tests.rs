@@ -325,6 +325,44 @@ async fn mounted_work_item_reads_do_not_touch_the_import_table() -> Result<(), B
 }
 
 #[tokio::test]
+async fn mounted_transition_missing_item_is_not_found_on_exact_replay() -> Result<(), Box<dyn Error>> {
+    let f = TransitionFixture::start(None).await?;
+    let card = uuid::Uuid::new_v4();
+    let path = format!(
+        "/web/factory/projects/{}/work-items/{card}/transition",
+        f.project
+    );
+    let id = uuid::Uuid::new_v4();
+    let body = json!({
+        "board":"move-test",
+        "stage":"done",
+        "expectedRevision":1,
+        "requestId":id.to_string(),
+        "cause":"Move from mounted fixture"
+    });
+    let before: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM factory_board_items WHERE org_id = 'local' AND factory_project_id = $1),
+                (SELECT count(*) FROM factory_work_items WHERE org_id = 'local' AND factory_project_id = $1)",
+    )
+    .bind(&f.project)
+    .fetch_one(&f.pool)
+    .await?;
+    for _ in 0..2 {
+        let response = request(&f.router, Method::POST, &path, Some(body.clone())).await?;
+        let payload = response_json(response, StatusCode::NOT_FOUND).await?;
+        assert_eq!(payload["error"], "Work item not found");
+    }
+    let after: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM factory_board_items WHERE org_id = 'local' AND factory_project_id = $1),
+                (SELECT count(*) FROM factory_work_items WHERE org_id = 'local' AND factory_project_id = $1)",
+    )
+    .bind(&f.project)
+    .fetch_one(&f.pool)
+    .await?;
+    assert_eq!(after, before);
+    Ok(())
+}
+#[tokio::test]
 async fn mounted_transition_only_changes_cards_normalized_at_boot() -> Result<(), Box<dyn Error>> {
     let f = TransitionFixture::start(None).await?;
     let legacy_id = uuid::Uuid::new_v4();

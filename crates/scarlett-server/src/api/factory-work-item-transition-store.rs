@@ -9,6 +9,7 @@ const INGRESS_CONSTRAINT: &str = "factory_rule_ingress_tenant_identity_unique";
 const RECEIPT: &str = "SELECT result FROM factory_rule_ingress
     WHERE org_id = $1 AND factory_project_id = $2 AND identity = $3";
 const REQUEST_FINGERPRINT: &str = "_requestFingerprint";
+const MISSING_ITEM: &str = "_missingItem";
 const CANONICAL_PHASE_REASON: &str =
     "The work item does not have one canonical phase on the requested board.";
 
@@ -61,6 +62,7 @@ struct Card {
 
 pub(super) enum Outcome {
     OutsideContract,
+    Missing,
     Replay(Value),
     Rejected {
         result: Value,
@@ -129,6 +131,9 @@ pub(super) async fn replay_fingerprint(
         if receipt.get(REQUEST_FINGERPRINT) != Some(fingerprint) {
             return Outcome::ConflictingReplay;
         }
+        if receipt.get(MISSING_ITEM) == Some(&Value::Bool(true)) {
+            return Outcome::Missing;
+        }
         Outcome::Replay(public_receipt(receipt))
     }))
 }
@@ -136,6 +141,7 @@ pub(super) async fn replay_fingerprint(
 fn public_receipt(mut receipt: Value) -> Value {
     if let Some(object) = receipt.as_object_mut() {
         object.remove(REQUEST_FINGERPRINT);
+        object.remove(MISSING_ITEM);
     }
     receipt
 }
@@ -556,7 +562,7 @@ async fn replay_or_stale(
     .fetch_one(&mut *tx)
     .await?;
     let result = stale(&transition, request.card, revision, from);
-    record_receipt(&mut tx, request, &result, now).await?;
+    record_receipt(&mut tx, request, &result, now, false).await?;
     tx.commit().await?;
     Ok(Outcome::Evaluated {
         result,
@@ -588,14 +594,8 @@ async fn refuse_absent(
     tx: Transaction<'_, Postgres>,
     request: &Move<'_>,
 ) -> Result<Outcome, sqlx::Error> {
-    let result = record_missing_card(tx, request).await?;
-    Ok(Outcome::Evaluated {
-        result,
-        from: None,
-        title: None,
-        changed: false,
-        queued: false,
-    })
+    record_missing_card(tx, request).await?;
+    Ok(Outcome::Missing)
 }
 
 fn rejected(transition: &str, card: &str, reason: &str) -> Value {
@@ -613,7 +613,7 @@ async fn record_missing_card(
     .fetch_one(&mut *tx)
     .await?;
     let result = rejected(&transition, request.card, "Work item not found.");
-    record_receipt(&mut tx, request, &result, now).await?;
+    record_receipt(&mut tx, request, &result, now, true).await?;
     tx.commit().await?;
     Ok(result)
 }
@@ -637,15 +637,11 @@ async fn record_refusal(
 async fn refuse_vanished(
     tx: Transaction<'_, Postgres>,
     request: &Move<'_>,
-    from: &str,
-    title: String,
+    _from: &str,
+    _title: String,
 ) -> Result<Outcome, sqlx::Error> {
-    let result = record_missing_card(tx, request).await?;
-    Ok(Outcome::Rejected {
-        result,
-        from: from.to_owned(),
-        title,
-    })
+    record_missing_card(tx, request).await?;
+    Ok(Outcome::Missing)
 }
 
 async fn record_receipt(
@@ -653,10 +649,14 @@ async fn record_receipt(
     request: &Move<'_>,
     result: &Value,
     now: DateTime<Utc>,
+    missing_item: bool,
 ) -> Result<String, sqlx::Error> {
     let mut stored_result = result.clone();
     if let Some(object) = stored_result.as_object_mut() {
         object.insert(REQUEST_FINGERPRINT.to_owned(), move_fingerprint(request));
+        if missing_item {
+            object.insert(MISSING_ITEM.to_owned(), Value::Bool(true));
+        }
     }
     sqlx::query_scalar(
         "INSERT INTO factory_rule_ingress (id, org_id, factory_project_id, identity, result, created_at)
@@ -677,7 +677,7 @@ async fn record_evaluation(
     result: &Value,
     now: DateTime<Utc>,
 ) -> Result<String, sqlx::Error> {
-    let ingress = record_receipt(connection, request, result, now).await?;
+    let ingress = record_receipt(connection, request, result, now, false).await?;
     sqlx::query_scalar(
         "INSERT INTO factory_rule_evaluations (id, ingress_id, created_at)
          VALUES (gen_random_uuid(), $1, $2) RETURNING id::text",
@@ -892,6 +892,60 @@ mod tests {
             replay(&mut *lab.pool.acquire().await?, "local", PROJECT, ingress).await?,
             Some(result)
         );
+        lab.finish().await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes for a fresh disposable database"]
+    async fn absent_card_has_typed_replay_without_public_marker() -> Result<(), Box<dyn Error>> {
+        let Some(lab) = Lab::open("transition_absent_card").await? else {
+            return Ok(());
+        };
+        let request = request("barrier-absent-card", 1, 3);
+        assert!(matches!(
+            commit(&lab.pool, &request, |_| Some(Allowance::Allowed)).await?,
+            Outcome::Missing
+        ));
+        assert!(matches!(
+            commit(&lab.pool, &request, |_| Some(Allowance::Allowed)).await?,
+            Outcome::Missing
+        ));
+        let stored: Value = sqlx::query_scalar(
+            "SELECT result FROM factory_rule_ingress WHERE org_id = 'local'
+             AND factory_project_id = $1 AND identity = $2",
+        )
+        .bind(PROJECT)
+        .bind(request.ingress)
+        .fetch_one(&lab.pool)
+        .await?;
+        assert_eq!(stored[MISSING_ITEM], true);
+        assert!(matches!(
+            replay_fingerprint(
+                &mut *lab.pool.acquire().await?,
+                "local",
+                PROJECT,
+                request.ingress,
+                &move_fingerprint(&request),
+            )
+            .await?,
+            Some(Outcome::Missing)
+        ));
+        assert!(matches!(
+            replay_fingerprint(
+                &mut *lab.pool.acquire().await?,
+                "local",
+                PROJECT,
+                request.ingress,
+                &request_fingerprint("local", CARD, "triage-lab", "done", 3, "move", false),
+            )
+            .await?,
+            Some(Outcome::ConflictingReplay)
+        ));
+        let conflicting = Move { stage: "done", ..request };
+        assert!(matches!(
+            commit(&lab.pool, &conflicting, |_| Some(Allowance::Allowed)).await?,
+            Outcome::ConflictingReplay
+        ));
         lab.finish().await
     }
 
