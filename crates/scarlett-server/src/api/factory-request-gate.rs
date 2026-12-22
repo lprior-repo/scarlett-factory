@@ -57,7 +57,7 @@ const ROUTES: &[Route] = &[
     },
     Route {
         path: "/web/user-sessions/{session_id}/title",
-        methods: &["PUT"],
+        methods: &["POST", "PUT"],
     },
     Route {
         path: "/web/factory/projects/{id}/intake-routes/reroute",
