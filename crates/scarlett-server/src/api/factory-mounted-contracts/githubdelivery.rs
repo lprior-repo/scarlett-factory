@@ -345,7 +345,7 @@ async fn merged_pull_request_delivery_tolerates_legacy_plaintext_and_deduplicate
         "sender":{"login":"alice","type":"User"},
         "pull_request":{"number":731,"merged":true,"draft":false}
     }))?;
-    for ignored in [false, true] {
+    for attempt in 1..=2 {
         let (status, reply) = deliver_event(
             &router,
             "pull_request",
@@ -356,7 +356,13 @@ async fn merged_pull_request_delivery_tolerates_legacy_plaintext_and_deduplicate
         .await?;
         assert_eq!(status, StatusCode::ACCEPTED, "{reply}");
         assert_eq!(reply["ok"], true);
-        assert_eq!(reply["ignored"], ignored);
+        let subscription_status: String = sqlx::query_scalar(
+            "SELECT status FROM integration_subscriptions WHERE id='7b600000-0000-4000-8000-000000000001'",
+        )
+        .fetch_one(&fx.pool)
+        .await?;
+        assert_eq!(subscription_status, "merged", "attempt {attempt}: {reply}");
+        assert_eq!(reply["ignored"], true, "attempt {attempt}: {reply}");
     }
     let legacy: String = sqlx::query_scalar(
         "SELECT content FROM scarlett_messages WHERE id='7b700000-0000-4000-8000-000000000001'",
