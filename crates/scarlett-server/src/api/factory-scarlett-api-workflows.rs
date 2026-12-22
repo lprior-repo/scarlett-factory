@@ -105,6 +105,29 @@ fn invalid_body(field: &str, message: &str, headers: &HeaderMap) -> Response {
     )
 }
 
+fn create_run_body(bytes: &[u8]) -> Result<Option<String>, ()> {
+    let body = serde_json::from_slice::<Value>(bytes).map_err(|_| ())?;
+    let object = body.as_object().ok_or(())?;
+    if object
+        .keys()
+        .any(|key| !matches!(key.as_str(), "resourceId" | "disableScorers"))
+    {
+        return Err(());
+    }
+    let resource_id = match object.get("resourceId") {
+        None => None,
+        Some(Value::String(value)) => Some(value.clone()),
+        Some(_) => return Err(()),
+    };
+    if object
+        .get("disableScorers")
+        .is_some_and(|value| !value.is_boolean())
+    {
+        return Err(());
+    }
+    Ok(resource_id)
+}
+
 fn time_travel_body(bytes: &[u8], is_json: bool, headers: &HeaderMap) -> Result<Value, Response> {
     let body = if is_json {
         serde_json::from_slice::<Value>(bytes).ok()
@@ -650,16 +673,18 @@ pub(super) async fn handle(
                         return error(StatusCode::BAD_REQUEST, "Invalid body", headers);
                     }
                 };
-                let body = match serde_json::from_slice::<Value>(&bytes) {
-                    Ok(body) => body,
-                    Err(_) => return error(StatusCode::BAD_REQUEST, "Invalid body", headers),
+                let resource_id = match create_run_body(&bytes) {
+                    Ok(resource_id) => resource_id,
+                    Err(()) => {
+                        return error(StatusCode::BAD_REQUEST, "Invalid body", headers);
+                    }
                 };
                 return create_run(
                     &storage.pool,
                     workflow_id,
                     workflow,
                     params.run_id.as_deref(),
-                    body.get("resourceId").and_then(Value::as_str),
+                    resource_id.as_deref(),
                     headers,
                 )
                 .await;

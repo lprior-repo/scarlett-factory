@@ -51,6 +51,28 @@ async fn mounted_saved_workflow_start_executes_persisted_mapping_and_journals_re
         detail["steps"]["format-greeting"]["output"],
         json!({"greeting":"Hello, Ada!"})
     );
+    for (run_id, body) in [
+        ("invalid-resource-type", json!({"resourceId":17})),
+        ("invalid-extra-field", json!({"unexpected":true})),
+        ("invalid-scorer-type", json!({"disableScorers":"yes"})),
+    ] {
+        let (status, invalid) = send(
+            &router,
+            Method::POST,
+            &format!("/api/workflows/mounted-dynamic-run-workflow/create-run?runId={run_id}"),
+            Some(body),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+        let (status, absent) = send(
+            &router,
+            Method::GET,
+            &format!("/api/workflows/mounted-dynamic-run-workflow/runs/{run_id}"),
+            None,
+        )
+        .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{absent}");
+    }
     let (status, invalid) = send(
         &router,
         Method::POST,
