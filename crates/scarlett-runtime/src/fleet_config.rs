@@ -175,6 +175,12 @@ struct RawRoute {
 struct RawPublication {
     target: String,
     base: String,
+    // The merge worker enforces these two. The server reads the same file, so it
+    // has to accept them.
+    #[serde(default, rename = "requireReviewerIdentity")]
+    _require_reviewer_identity: bool,
+    #[serde(default, rename = "requireSignedReceipt")]
+    _require_signed_receipt: bool,
 }
 
 fn deserialize_provider_funding_scope<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>

@@ -84,6 +84,12 @@ pub struct Resources {
 pub struct Publication {
     pub target: String,
     pub base: String,
+    /// Merge only approvals that identify a reviewer other than the author.
+    #[serde(default, rename = "requireReviewerIdentity")]
+    pub require_reviewer_identity: bool,
+    /// Merge only heads whose tree carries a receipt from the independent verifier.
+    #[serde(default, rename = "requireSignedReceipt")]
+    pub require_signed_receipt: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -282,6 +288,22 @@ mod tests {
         let config: FleetConfig = parse_json(VALID.as_bytes(), ValidationOptions::RUNTIME)?;
         assert_eq!(config.lanes[0].max_parked, 0);
         assert_eq!(config.policy.budgets.gpu_slots, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn publication_requirements_default_to_off_and_must_be_booleans() -> Result<(), Box<dyn std::error::Error>> {
+        let with = |options: &str| VALID.replace("\"routes\":", &format!("\"publication\":{{\"target\":\"owner/repo\",\"base\":\"main\"{options}}},\"routes\":"));
+        let flags = |options: &str| -> Result<_, super::ConfigError> {
+            let config = parse_json::<u16, u16>(with(options).as_bytes(), ValidationOptions::MERGE)?;
+            Ok(config.lanes[0].publication.as_ref().map(|publication| (publication.require_reviewer_identity, publication.require_signed_receipt)))
+        };
+        assert_eq!(flags("")?, Some((false, false)));
+        assert_eq!(flags(",\"requireReviewerIdentity\":true")?, Some((true, false)));
+        assert_eq!(flags(",\"requireSignedReceipt\":true")?, Some((false, true)));
+        for malformed in [",\"requireSignedReceipt\":\"true\"", ",\"requireReviewerIdentity\":null", ",\"requireReceipt\":true"] {
+            assert!(flags(malformed).is_err(), "{malformed}");
+        }
         Ok(())
     }
 
