@@ -1,0 +1,256 @@
+use std::rc::Rc;
+
+use dioxus::prelude::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::reads::{RunDetail, RunReadError, WORKFLOWS, WorkflowSegment, detail_path};
+use crate::ErrorNotice;
+use crate::api::{ApiError, post, post_bare};
+
+#[derive(Default)]
+pub(super) struct Action {
+    pending: Option<Rc<()>>,
+    pub(super) error: Option<String>,
+    unavailable: bool,
+}
+
+impl Action {
+    pub(super) fn pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub(super) fn available(&self) -> bool {
+        !self.unavailable
+    }
+
+    pub(super) fn begin(&mut self) -> Option<Rc<()>> {
+        if self.pending() || !self.available() {
+            return None;
+        }
+        let ticket = Rc::new(());
+        self.pending = Some(ticket.clone());
+        self.error = None;
+        Some(ticket)
+    }
+
+    pub(super) fn begin_start(&mut self, input: &str) -> Option<(Rc<()>, Value)> {
+        if self.pending() || !self.available() {
+            return None;
+        }
+        match crate::parse_workflow_input(input) {
+            Ok(input) => self.begin().map(|ticket| (ticket, input)),
+            Err(error) => {
+                self.error = Some(error);
+                None
+            }
+        }
+    }
+
+    pub(super) fn finish<T>(&mut self, ticket: &Rc<()>, result: Result<T, ApiError>) -> Option<T> {
+        if !self
+            .pending
+            .as_ref()
+            .is_some_and(|current| Rc::ptr_eq(current, ticket))
+        {
+            return None;
+        }
+        self.pending = None;
+        match result {
+            Ok(value) => Some(value),
+            Err(error) => {
+                self.unavailable = matches!(
+                    error,
+                    ApiError::Http {
+                        status: 405 | 501,
+                        ..
+                    } | ApiError::Http {
+                        status: 404,
+                        message: None
+                    }
+                );
+                self.error = Some(error.to_string());
+                None
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreatedRun {
+    run_id: WorkflowSegment,
+}
+
+#[derive(Deserialize)]
+struct Acknowledgment {
+    message: String,
+}
+
+pub(super) async fn prepare(workflow_id: &WorkflowSegment) -> Result<WorkflowSegment, ApiError> {
+    let response: CreatedRun =
+        post(&format!("{WORKFLOWS}/{workflow_id}/create-run"), &json!({})).await?;
+    Ok(response.run_id)
+}
+
+pub(super) async fn start(
+    workflow_id: &WorkflowSegment,
+    run_id: &WorkflowSegment,
+    input: Value,
+) -> Result<(), ApiError> {
+    let _: Acknowledgment = post(
+        &format!("{WORKFLOWS}/{workflow_id}/start?runId={run_id}"),
+        &json!({"inputData": input}),
+    )
+    .await?;
+    Ok(())
+}
+
+pub(super) fn active(status: Option<&str>) -> bool {
+    matches!(
+        status,
+        Some("pending" | "running" | "waiting" | "suspended")
+    )
+}
+
+pub(super) async fn poll_active_runs(mut run: Resource<Result<Option<RunDetail>, RunReadError>>) {
+    #[cfg(target_arch = "wasm32")]
+    while let Some(window) = web_sys::window() {
+        let timer = js_sys::Promise::new(&mut |resolve, reject| {
+            if let Err(error) =
+                window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 2000)
+            {
+                let _ = reject.call1(&wasm_bindgen::JsValue::UNDEFINED, &error);
+            }
+        });
+        if wasm_bindgen_futures::JsFuture::from(timer).await.is_err() {
+            return;
+        }
+        let should_refresh = run.finished()
+            && matches!(
+                &*run.peek(),
+                Some(Ok(Some(detail))) if active(detail.status.as_deref())
+            );
+        if should_refresh {
+            run.restart();
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = &mut run;
+}
+
+#[component]
+pub(super) fn CancelRun(
+    workflow_id: WorkflowSegment,
+    run_id: WorkflowSegment,
+    allowed: bool,
+    on_reload: EventHandler<()>,
+) -> Element {
+    let mut action = use_signal(Action::default);
+    let mut acknowledgment = use_signal(|| None::<String>);
+    let state = action.read();
+    rsx! {
+        if let Some(error) = &state.error {
+            ErrorNotice { message: format!("Could not cancel run: {error}") }
+        }
+        if let Some(message) = &*acknowledgment.read() {
+            p { role: "status", "{message}" }
+        }
+        if allowed && state.available() && acknowledgment.read().is_none() {
+            button {
+                r#type: "button",
+                disabled: state.pending(),
+                onclick: move |_| {
+                    let Some(ticket) = action.write().begin() else { return; };
+                    let path = format!("{}/cancel", detail_path(&workflow_id, &run_id));
+                    spawn(async move {
+                        let result = post_bare::<Acknowledgment>(&path).await;
+                        if let Some(reply) = action.write().finish(&ticket, result) {
+                            acknowledgment.set(Some(reply.message));
+                            on_reload.call(());
+                        }
+                    });
+                },
+                if state.pending() { "Canceling…" } else { "Cancel run" }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_json_keeps_the_form_idle_and_corrected_input_can_submit() {
+        let mut form = Action::default();
+        assert!(form.begin_start("{broken").is_none());
+        assert!(!form.pending());
+        assert!(
+            form.error
+                .as_deref()
+                .unwrap()
+                .contains("Invalid JSON input")
+        );
+        assert_eq!(
+            form.begin_start(r#"{"name":"Ada"}"#).unwrap().1,
+            json!({"name":"Ada"})
+        );
+        assert!(form.error.is_none());
+    }
+
+    #[test]
+    fn a_second_start_cannot_replace_the_in_flight_submission() {
+        let mut form = Action::default();
+        let first = form.begin_start("{}").unwrap().0;
+        assert!(form.begin_start("null").is_none());
+        assert_eq!(form.finish(&first, Ok("first run")), Some("first run"));
+        assert!(form.begin_start("null").is_some());
+    }
+
+    #[test]
+    fn previous_selection_cannot_navigate_or_clear_the_current_submission() {
+        let old = Action::default().begin().unwrap();
+        let mut selected = Action::default();
+        let current = selected.begin().unwrap();
+        assert_eq!(selected.finish(&old, Ok("old run")), None);
+        assert!(selected.pending());
+        assert_eq!(
+            selected.finish(&current, Ok("selected run")),
+            Some("selected run")
+        );
+    }
+
+    #[test]
+    fn server_rejection_is_not_success_and_an_unavailable_action_is_hidden() {
+        let mut form = Action::default();
+        let ticket = form.begin().unwrap();
+        assert_eq!(
+            form.finish::<()>(
+                &ticket,
+                Err(ApiError::Http {
+                    status: 400,
+                    message: Some("Workflow inputData does not match its schema".into()),
+                })
+            ),
+            None
+        );
+        assert_eq!(
+            form.error.as_deref(),
+            Some("Workflow inputData does not match its schema (400)")
+        );
+        let retry = form.begin().unwrap();
+        assert_eq!(
+            form.finish::<()>(
+                &retry,
+                Err(ApiError::Http {
+                    status: 501,
+                    message: None
+                })
+            ),
+            None
+        );
+        assert!(!form.available());
+        assert!(form.begin().is_none());
+    }
+}
