@@ -384,6 +384,13 @@ async fn mounted_stored_workspace_enforces_schema_without_invalid_mutation() -> 
         assert_eq!(versions, 0, "invalid create wrote a version for {id}");
     }
 
+    let original_version: Value = sqlx::query_scalar(
+        "SELECT to_jsonb(v) FROM scarlett_workspace_versions v WHERE v.\"workspaceId\"=$1",
+    )
+    .bind("mounted-ws-schema-check")
+    .fetch_one(&fx.pool)
+    .await?;
+
     for invalid_patch in [
         json!({"filesystem": {"provider": "local", "config": {}, "extra": true}}),
         json!({"autoSync": "yes"}),
@@ -405,6 +412,13 @@ async fn mounted_stored_workspace_enforces_schema_without_invalid_mutation() -> 
     .fetch_one(&fx.pool)
     .await?;
     assert_eq!(versions, 1);
+    let persisted_versions: Vec<Value> = sqlx::query_scalar(
+        "SELECT to_jsonb(v) FROM scarlett_workspace_versions v WHERE v.\"workspaceId\"=$1 ORDER BY v.\"versionNumber\"",
+    )
+    .bind("mounted-ws-schema-check")
+    .fetch_all(&fx.pool)
+    .await?;
+    assert_eq!(persisted_versions, vec![original_version]);
     let (status, unchanged) = send(
         &router,
         Method::GET,
@@ -415,6 +429,27 @@ async fn mounted_stored_workspace_enforces_schema_without_invalid_mutation() -> 
     assert_eq!(status, StatusCode::OK, "{unchanged}");
     assert_eq!(unchanged["autoSync"], false);
     assert_eq!(unchanged["filesystem"], json!({"provider":"local","config":{}}));
+    let mut unchanged_keys = unchanged
+        .as_object()
+        .ok_or("workspace response is not an object")?
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>();
+    unchanged_keys.sort();
+    assert_eq!(
+        unchanged_keys,
+        [
+            "autoSync",
+            "authorId",
+            "createdAt",
+            "filesystem",
+            "id",
+            "metadata",
+            "name",
+            "status",
+            "updatedAt",
+        ]
+    );
     assert_eq!(created.get("metadata"), unchanged.get("metadata"));
 
     for (timeout, expected_count) in [(json!(1.25), 2), (json!(2147483648_i64), 3)] {
@@ -486,6 +521,12 @@ async fn mounted_stored_workspace_rejects_persisted_invalid_config_until_repaire
     .bind(timestamp)
     .execute(&fx.pool)
     .await?;
+    let original_version: Value = sqlx::query_scalar(
+        "SELECT to_jsonb(v) FROM scarlett_workspace_versions v WHERE id=$1",
+    )
+    .bind(version_id)
+    .fetch_one(&fx.pool)
+    .await?;
 
     let (status, rejected_list) = send(&router, Method::GET, "/api/stored/workspaces", None).await?;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{rejected_list}");
@@ -507,6 +548,27 @@ async fn mounted_stored_workspace_rejects_persisted_invalid_config_until_repaire
     .await?;
     assert_eq!(status, StatusCode::OK, "{repaired}");
     assert_eq!(repaired["filesystem"], json!({"provider":"local","config":{}}));
+    let mut repaired_keys = repaired
+        .as_object()
+        .ok_or("repaired workspace response is not an object")?
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>();
+    repaired_keys.sort();
+    assert_eq!(
+        repaired_keys,
+        [
+            "autoSync",
+            "authorId",
+            "createdAt",
+            "filesystem",
+            "id",
+            "metadata",
+            "name",
+            "status",
+            "updatedAt",
+        ]
+    );
     assert_eq!(repaired["createdAt"], timestamp);
     let repaired_updated_at = repaired["updatedAt"]
         .as_str()
@@ -534,5 +596,16 @@ async fn mounted_stored_workspace_rejects_persisted_invalid_config_until_repaire
     assert_eq!(detail["filesystem"], repaired["filesystem"]);
     assert_eq!(detail["createdAt"], timestamp);
     assert_eq!(detail["updatedAt"], repaired["updatedAt"]);
+    let persisted_versions: Vec<Value> = sqlx::query_scalar(
+        "SELECT to_jsonb(v) FROM scarlett_workspace_versions v WHERE v.\"workspaceId\"=$1 ORDER BY v.\"versionNumber\"",
+    )
+    .bind(id)
+    .fetch_all(&fx.pool)
+    .await?;
+    assert_eq!(persisted_versions.len(), 2);
+    assert_eq!(persisted_versions[0], original_version);
+    assert_eq!(persisted_versions[1]["versionNumber"], 2);
+    assert_eq!(persisted_versions[1]["filesystem"], json!({"provider":"local","config":{}}));
+    assert_ne!(persisted_versions[1]["id"], version_id);
     Ok(())
 }
