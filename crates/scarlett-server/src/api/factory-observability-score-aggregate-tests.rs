@@ -377,6 +377,21 @@ async fn repeated_score_sources_bind_the_driver_text_without_widening_the_filter
 }
 
 #[tokio::test]
+async fn queued_admission_runs_after_capacity_is_released() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    use crate::units::observability_analytics::{OBSERVABILITY_ADMISSION, OBSERVABILITY_ADMISSION_LIMIT};
+    let permits = OBSERVABILITY_ADMISSION.acquire_many(OBSERVABILITY_ADMISSION_LIMIT as u32).await?;
+    let router = f.router(true);
+    let queued = send(&router, Body::from(r#"{"scorerId":"judge","aggregation":"count"}"#), None);
+    tokio::pin!(queued);
+    assert!(futures_util::poll!(&mut queued).is_pending());
+    drop(permits);
+    let (status, result) = queued.await?;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn text_plain_score_body_is_omitted_before_validation() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);

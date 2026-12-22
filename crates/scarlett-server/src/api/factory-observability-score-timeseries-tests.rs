@@ -903,7 +903,7 @@ async fn multipart_timeseries_uses_last_field() -> TestResult<()> {
 }
 
 #[tokio::test]
-async fn exhausting_admission_returns_503_busy() -> TestResult<()> {
+async fn queued_timeseries_completes_when_database_lock_releases() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router_with_pool(true, f.pool.clone());
     let mut blocker = f.pool.begin().await?;
@@ -921,15 +921,11 @@ async fn exhausting_admission_returns_503_busy() -> TestResult<()> {
         result = &mut second => return Err(format!("second timeseries finished before lock: {result:?}").into()),
         blocked = wait_for_score_block(&f.pool, blocker_pid, 2) => blocked?,
     }
-    let (status, result) = send(&router, Body::from(body), None).await?;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{result}");
-    assert_eq!(
-        result,
-        json!({"error":"Score time series is busy"}),
-        "{result}"
-    );
+    let mut third = std::pin::pin!(send(&router, Body::from(body), None));
+    assert!(futures_util::poll!(&mut third).is_pending());
     blocker.rollback().await?;
-    let (first, second) = tokio::try_join!(first, second)?;
+    let (first, second, third) = tokio::try_join!(first, second, third)?;
+    assert_eq!(third.0, StatusCode::OK, "{}", third.1);
     assert_eq!(first.0, StatusCode::OK, "{}", first.1);
     assert_eq!(second.0, StatusCode::OK, "{}", second.1);
     Ok(())

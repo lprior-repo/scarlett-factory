@@ -45,7 +45,7 @@ pub(super) async fn handle(
         ));
     }
     let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
-        return Ok(Reply::Json(
+        return Ok(Reply::AdmissionBusy(
             StatusCode::SERVICE_UNAVAILABLE,
             sql::resource_payload(),
         ));
