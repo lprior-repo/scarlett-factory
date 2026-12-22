@@ -266,7 +266,7 @@ impl Repository {
             json!({"path":{"type":"string"}}),
         ));
         if self.writable().await? {
-            tools.push(tool(APPLY,"Apply a unified diff to tracked files. It cannot change tests directories, Cargo manifests or configuration, build scripts or toolchain files. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
+            tools.push(tool(APPLY,"Apply a unified diff that adds, edits or deletes ordinary files. The independent verifier accepts only paths that its operator allows, by default the .rs files in the src directory of the verified package. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
             if self.checkout.publish_branch().is_some_and(is_candidate_branch) {
                 tools.push(tool(PUBLISH,"Publish to the configured scarlett/ candidate namespace after the independent verifier's trusted signed receipt is accepted, or integrate to a protected ref only with a separate trusted release-owner authorization.",json!({
                     "repository":{"type":"string","enum":[self.checkout.remote_url()]},
@@ -972,7 +972,8 @@ mod publication_wait_tests {
     const NAME: &str = "publishing_asks_the_independent_verifier_and_obeys_its_answer";
     const REMOTE: &str = "https://example.invalid/fixture.git";
     const BRANCH: &str = "scarlett/fixture";
-    const PATCH: &str = "--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-wrong\n+right\n";
+    const PATCH: &str =
+        "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-// wrong\n+// right\n";
 
     fn git(directory: &Path, args: &[&str]) -> TestResult<String> {
         let output = Command::new("/usr/bin/git")
@@ -990,14 +991,22 @@ mod publication_wait_tests {
     fn run_as_server() -> TestResult {
         let root = tempfile::tempdir()?;
         let dir = root.path().canonicalize()?;
-        for name in ["requests", "receipts", "artifacts", "sandbox", "seed", "seed/tests"] {
+        for name in ["requests", "receipts", "artifacts", "sandbox", "seed", "seed/src", "seed/tests"] {
             fs::create_dir(dir.join(name))?;
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o700))?;
         }
         let seed = dir.join("seed");
-        fs::write(seed.join("value.txt"), "wrong\n")?;
-        fs::write(seed.join("tests/value.txt"), "wrong\n")?;
+        fs::write(seed.join("src/lib.rs"), "// wrong\n")?;
+        fs::write(seed.join("tests/lib.rs"), "// wrong\n")?;
+        fs::write(
+            seed.join("Cargo.toml"),
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )?;
+        fs::write(
+            seed.join("Cargo.lock"),
+            "version = 4\n\n[[package]]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
+        )?;
         git(&seed, &["init", "-q", "-b", "main"])?;
         git(&seed, &["add", "."])?;
         git(&seed, &["commit", "-qm", "base"])?;
@@ -1011,6 +1020,19 @@ mod publication_wait_tests {
             }])
             .to_string(),
         )?;
+        fs::write(
+            dir.join("policy.json"),
+            json!({"repositories": [{
+                "org_id": "local", "factory_project_id": "project", "repository": REMOTE,
+                "mirror_path": dir.join("mirror.git"), "trusted_ref": "refs/heads/main",
+                "packages": [{"name": "fixture", "required_tests": ["example"]}]
+            }]})
+            .to_string(),
+        )?;
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(dir.join("policy.json"), fs::Permissions::from_mode(0o600))?;
+        }
         fs::write(dir.join("verifier.pub"), [7; 32])?;
         let test = format!("{}::{NAME}", module_path!());
         let test = test.split_once("::").ok_or("test path")?.1;
@@ -1024,6 +1046,9 @@ mod publication_wait_tests {
             .env("SCARLETT_ARTIFACT_STORE", dir.join("artifacts"))
             .env("SCARLETT_VERIFIER_PUBLIC_KEY", dir.join("verifier.pub"))
             .env("SCARLETT_VERIFIED_TOOLCHAIN", "fixture toolchain")
+            .env("SCARLETT_VERIFIER_POLICY", dir.join("policy.json"))
+            .env("SCARLETT_CARGO", env!("CARGO"))
+            .env("SCARLETT_RUSTC", Path::new(env!("CARGO")).with_file_name("rustc"))
             .status()?;
         assert!(status.success(), "publication failed as the server");
         Ok(())
@@ -1145,14 +1170,22 @@ mod publication_wait_tests {
             None,
             tokio::time::Instant::now() + Duration::from_secs(600),
         );
-        // The server refuses the same files as the verifier, tracked or not.
-        let protected = PATCH.replace("value.txt", "tests/value.txt");
-        let error = repository
-            .run(APPLY, &json!({"patch": protected}))
-            .await
-            .err()
-            .ok_or("a protected file was changed")?;
-        assert!(error.0.contains("tests/value.txt"), "{error}");
+        // With the policy at hand, the server gives the verifier's reasons early.
+        for (path, authority) in
+            [("tests/lib.rs", "Only the operator"), ("build.rs", "no verifier policy")]
+        {
+            let patch = if path == "build.rs" {
+                "--- /dev/null\n+++ b/build.rs\n@@ -0,0 +1 @@\n+fn main() {}\n".to_owned()
+            } else {
+                PATCH.replace("src/lib.rs", path)
+            };
+            let error = repository
+                .run(APPLY, &json!({"patch": patch}))
+                .await
+                .err()
+                .ok_or("a protected file was changed")?;
+            assert!(error.0.contains(path) && error.0.contains(authority), "{error}");
+        }
 
         let applied = repository.run(APPLY, &json!({"patch": PATCH})).await?;
         let tree = applied["tree"].as_str().ok_or("no tree")?.to_owned();
