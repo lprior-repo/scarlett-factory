@@ -3,6 +3,7 @@ mod catalog_environment;
 mod health_mode;
 mod launch_environment;
 mod launch_root;
+mod logging;
 
 #[path = "api/factory-spa.rs"]
 mod factory_spa;
@@ -477,78 +478,9 @@ mod fleet_catalog_startup_tests {
 
 }
 
-/// Directives applied when `SCARLETT_LOG` is unset or invalid. Dependency
-/// crates that log request details are held at `warn`.
-const DEFAULT_LOG_DIRECTIVE: &str = "info,hyper=warn,hyper_util=warn,h2=warn,reqwest=warn,rustls=warn,sqlx=warn,tungstenite=warn,tokio_tungstenite=warn";
-
-/// Returns the directive to install and, when `SCARLETT_LOG` is invalid, one
-/// line describing the problem. An invalid value never reaches the subscriber.
-fn log_directive(configured: Option<&str>) -> (String, Option<String>) {
-    let Some(value) = configured.map(str::trim).filter(|value| !value.is_empty()) else {
-        return (DEFAULT_LOG_DIRECTIVE.to_owned(), None);
-    };
-    match tracing_subscriber::EnvFilter::try_new(value) {
-        Ok(_) => (value.to_owned(), None),
-        Err(error) => (
-            DEFAULT_LOG_DIRECTIVE.to_owned(),
-            Some(format!(
-                "SCARLETT_LOG is not a valid log filter ({error}); using the default filter"
-            )),
-        ),
-    }
-}
-
-fn install_logging() {
-    let configured = std::env::var("SCARLETT_LOG").ok();
-    let (directive, problem) = log_directive(configured.as_deref());
-    let filter = tracing_subscriber::EnvFilter::new(directive);
-    let installed = tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_ansi(false)
-        .with_env_filter(filter)
-        .try_init();
-    if let Err(error) = installed {
-        eprintln!("could not install the log subscriber: {error}");
-    }
-    if let Some(problem) = problem {
-        eprintln!("{problem}");
-    }
-}
-
-#[cfg(test)]
-mod log_directive_tests {
-    use super::{DEFAULT_LOG_DIRECTIVE, log_directive};
-
-    #[test]
-    fn unset_or_blank_uses_the_default_directive() {
-        assert_eq!(log_directive(None), (DEFAULT_LOG_DIRECTIVE.to_owned(), None));
-        assert_eq!(
-            log_directive(Some("   ")),
-            (DEFAULT_LOG_DIRECTIVE.to_owned(), None)
-        );
-    }
-
-    #[test]
-    fn valid_directive_is_used_verbatim() {
-        assert_eq!(
-            log_directive(Some(" scarlett_runtime=debug,info ")),
-            ("scarlett_runtime=debug,info".to_owned(), None)
-        );
-    }
-
-    #[test]
-    fn invalid_directive_reports_one_line_and_falls_back() {
-        let (directive, problem) = log_directive(Some("scarlett=verbose"));
-        assert_eq!(directive, DEFAULT_LOG_DIRECTIVE);
-        let problem = problem.expect("an invalid filter must be reported");
-        assert!(problem.starts_with("SCARLETT_LOG is not a valid log filter"));
-        assert!(!problem.contains('\n'));
-    }
-}
-
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    install_logging();
+    logging::install();
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--build-mode")) {
         println!("{BUILD_MODE}");
         return Ok(());

@@ -301,7 +301,8 @@ pub(super) async fn handle(
             let parsed_media = match media::parse(&headers, body).await {
                 Ok(parsed_media) => parsed_media,
                 Err(reason) => {
-                    tracing::warn!(%reason, "Trace discovery body rejected");
+                    // The reason quotes the request body; it goes to the caller only.
+                    tracing::warn!("Trace discovery body rejected");
                     return native_json(
                         StatusCode::BAD_REQUEST,
                         json!({"error": "Invalid request body", "issues": [{"field": "body", "message": reason}]}),

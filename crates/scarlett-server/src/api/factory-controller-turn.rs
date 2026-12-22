@@ -2279,7 +2279,9 @@ pub(in crate::units) async fn submit_message(
                 match task.await {
                     TurnDisposition::Complete => {}
                     TurnDisposition::Failed(error) | TurnDisposition::Unknown(error) => {
-                        tracing::error!(%error, session = %session_id, run = %run_id, "controller turn failed");
+                        // The text can quote the provider's reply, so it is reduced to its kind.
+                        let (kind, status) = failure_kind(&error);
+                        tracing::error!(kind, status, session = %session_id, run = %run_id, "controller turn failed");
                     }
                     TurnDisposition::Cancelled => {
                         tracing::warn!(session = %session_id, run = %run_id, "controller turn cancelled");
@@ -2320,6 +2322,39 @@ pub(in crate::units) async fn submit_message(
             )
         }
     }
+}
+
+/// Openings of the turn errors this server and Rig write themselves.
+const FAILURE_KINDS: [&str; 14] = [
+    "controller turn budget exhausted",
+    "controller turn timed out",
+    "controller turn cancelled",
+    "controller turn did not confirm completion",
+    "controller response exceeds",
+    "chat stream cancelled",
+    "provider turn failed",
+    "session model authorization",
+    "invalid authentication",
+    "ProviderResponseError",
+    "ResponseError",
+    "ProviderError",
+    "HttpError",
+    "TimeoutError",
+];
+
+/// What a turn error may say in the log: one of [`FAILURE_KINDS`] and the HTTP
+/// status from Rig's `status NNN` prefix. No other part of the text is used,
+/// because it can quote a provider's reply.
+fn failure_kind(error: &str) -> (&'static str, Option<u16>) {
+    let kind = FAILURE_KINDS
+        .into_iter()
+        .find(|kind| error.starts_with(kind))
+        .unwrap_or("other");
+    let status = error
+        .split_once("status ")
+        .and_then(|(_, rest)| rest.get(..3)?.parse().ok())
+        .filter(|status| (100..600).contains(status));
+    (kind, status)
 }
 
 #[derive(Debug, thiserror::Error)]

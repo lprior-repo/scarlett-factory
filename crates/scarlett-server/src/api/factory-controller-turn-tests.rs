@@ -1483,3 +1483,126 @@ fn role_fixture_git(
     }
     Ok(output)
 }
+
+/// A provider that rejects the key, and one that fails inside the stream, both
+/// quoting a key. Neither quote may reach the operator's log.
+#[tokio::test]
+async fn provider_error_text_never_reaches_the_log() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::logging::capture::Capture;
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::response::IntoResponse;
+    use std::ffi::OsStr;
+
+    const PROJECT: &str = "00000000-0000-4000-8000-0000000000a4";
+    const LEAK: &str = "sk-fake-0123456789";
+    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
+    let storage = storage_at(&db.url());
+    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
+    crate::fresh_schema::reconcile_scarlett_tables(&storage.pool).await?;
+    crate::units::factory_custom_provider_readiness::ensure_schema(&storage.pool).await?;
+
+    let error = json!({"error":{"message":format!("Incorrect API key provided: {LEAK}")}}).to_string();
+    let (rejected, streamed) = (error.clone(), format!("data: {error}\n\n"));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let router = axum::Router::new()
+        .route(
+            "/rejected/chat/completions",
+            axum::routing::post(async move || (StatusCode::UNAUTHORIZED, rejected.clone())),
+        )
+        .route(
+            "/streamed/chat/completions",
+            axum::routing::post(async move || {
+                ([("content-type", "text/event-stream")], streamed.clone()).into_response()
+            }),
+        );
+    let provider = tokio::spawn(async move { axum::serve(listener, router).await });
+    let key = storage.sandbox_env_key.encrypt("synthetic-turn-key")?;
+    for name in ["rejected", "streamed"] {
+        sqlx::query(
+            "INSERT INTO custom_providers (id, org_id, created_by, provider_id, name, url, api_key,
+                 auth_scheme, models, created_at, updated_at)
+             VALUES (gen_random_uuid(), 'local', 'local', $1, $1, $2, $3, 'bearer', '[\"alpha\"]', now(), now())",
+        )
+        .bind(name)
+        .bind(format!("{endpoint}/{name}"))
+        .bind(&key)
+        .execute(&storage.pool)
+        .await?;
+    }
+    sqlx::query(
+        "INSERT INTO factory_projects (id, org_id, created_by, name, model_scope, default_model_id, created_at, updated_at)
+         VALUES ($1::uuid, 'local', 'local', 'Log fixture', 'factory', 'rejected/alpha', now(), now())",
+    )
+    .bind(PROJECT)
+    .execute(&storage.pool)
+    .await?;
+    ensure_thread(&storage.pool, PROJECT, PROJECT, "").await?;
+    let (_stop, shutdown) = tokio::sync::watch::channel(false);
+    let registry = super::Registry::new(shutdown);
+    let runtime = fixture_runtime(&storage, false);
+    let logged = async |filter: Option<&str>, name: &str| -> Result<String, Box<dyn std::error::Error>> {
+        sqlx::query(r#"UPDATE scarlett_threads SET metadata=metadata || $2::jsonb WHERE id=$1"#)
+            .bind(PROJECT)
+            .bind(json!({"currentModelId":format!("{name}/alpha"),"factoryModelSelection":{"kind":"model"}}))
+            .execute(&storage.pool)
+            .await?;
+        let capture = Capture::default();
+        let (subscriber, problem) =
+            crate::logging::subscriber(filter.map(OsStr::new), capture.clone());
+        assert_eq!(problem, None);
+        // The runtime is single-threaded, so the spawned turn logs here too.
+        let _logging = tracing::subscriber::set_default(subscriber);
+        let response = super::submit_message(
+            &runtime, &registry, &storage, PROJECT.to_owned(), None, "hello", &HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK, "{name}: {}", capture.text());
+        for _ in 0..600 {
+            if capture.text().contains("controller turn failed") {
+                return Ok(capture.text());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Err(format!("{name}: the failed turn was not logged: {}", capture.text()).into())
+    };
+
+    for filter in [
+        None,
+        Some("dev=debug,scarlett_runtime=debug,scarlett_core=debug,info"),
+        Some("trace"),
+    ] {
+        let output = logged(filter, "rejected").await?;
+        assert!(
+            output.contains(r#"kind="ProviderResponseError" status=401"#),
+            "{filter:?}: {output}"
+        );
+        assert!(!output.contains(LEAK), "{filter:?}: {output}");
+        let output = logged(filter, "streamed").await?;
+        assert!(output.contains(r#"kind="ProviderResponseError""#), "{filter:?}: {output}");
+        assert!(!output.contains(LEAK), "{filter:?}: {output}");
+    }
+    // The dependency does log the stream error once its target is named, so the
+    // checks above are not passing for want of an event.
+    let output = logged(Some("info,rig_core=warn"), "streamed").await?;
+    assert!(output.contains(LEAK), "{output}");
+    provider.abort();
+    let _ = provider.await;
+    Ok(())
+}
+
+#[test]
+fn failure_kind_repeats_only_its_own_words() {
+    use super::failure_kind;
+
+    assert_eq!(
+        failure_kind("invalid authentication: status 401 Unauthorized: sk-secret"),
+        ("invalid authentication", Some(401))
+    );
+    assert_eq!(
+        failure_kind("controller turn timed out"),
+        ("controller turn timed out", None)
+    );
+    assert_eq!(failure_kind("sk-secret: status sk-secret"), ("other", None));
+    assert_eq!(failure_kind("status \u{e9}\u{e9}"), ("other", None));
+}
