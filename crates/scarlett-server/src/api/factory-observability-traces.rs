@@ -419,6 +419,9 @@ fn span(mut v: Value, projection: SpanProjection) -> Value {
         "error"
     };
     if let Some(o) = v.as_object_mut() {
+        if matches!(projection, SpanProjection::FullSpan | SpanProjection::FullTrace) {
+            normalize_tags(o.entry("tags").or_insert_with(|| json!([])));
+        }
         if matches!(projection, SpanProjection::LightList) {
             let null = Value::Null;
             for (preview, payload) in [
@@ -473,6 +476,60 @@ fn span(mut v: Value, projection: SpanProjection) -> Value {
     }
     v
 }
+
+fn normalize_tags(value: &mut Value) {
+    let Value::Array(tags) = value else {
+        *value = Value::Array(Vec::new());
+        return;
+    };
+
+    for tag in tags.iter_mut() {
+        let Value::String(tag) = tag else {
+            continue;
+        };
+        let start = tag
+            .char_indices()
+            .find(|(_, character)| !super::factory_js_text::is_whitespace(*character))
+            .map_or(tag.len(), |(index, _)| index);
+        let end = tag
+            .char_indices()
+            .rev()
+            .find(|(_, character)| !super::factory_js_text::is_whitespace(*character))
+            .map_or(start, |(index, character)| index + character.len_utf8());
+        tag.truncate(end);
+        tag.drain(..start);
+    }
+
+    if tags.len() <= 1 {
+        if tags
+            .first()
+            .is_none_or(|tag| tag.as_str().is_none_or(str::is_empty))
+        {
+            tags.clear();
+        }
+        return;
+    }
+
+    let mut keep = vec![false; tags.len()];
+    {
+        let mut seen = HashSet::with_capacity(tags.len());
+        for (index, tag) in tags.iter().enumerate() {
+            if let Some(tag) = tag.as_str()
+                && !tag.is_empty()
+                && seen.insert(tag)
+            {
+                keep[index] = true;
+            }
+        }
+    }
+    let mut index = 0;
+    tags.retain(|_| {
+        let retain = keep[index];
+        index += 1;
+        retain
+    });
+}
+
 fn db(e: sqlx::Error) -> String {
     e.to_string()
 }
