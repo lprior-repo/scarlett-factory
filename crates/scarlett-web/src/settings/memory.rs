@@ -48,7 +48,8 @@ struct SaveResponse {
 #[serde(rename_all = "camelCase")]
 struct CatalogModel {
     id: String,
-    model_name: String,
+    #[serde(default, rename = "modelName")]
+    model_name: Option<String>,
     has_api_key: Option<bool>,
 }
 
@@ -195,7 +196,12 @@ fn attachment_key(value: &Value) -> String {
 
 fn model_choices(current: &str, models: &[CatalogModel]) -> Vec<Choice> {
     let mut choices = vec![Choice::new("auto", "Auto (factory default)")];
-    choices.extend(models.iter().map(|model| Choice::new(&model.id, &model.model_name)));
+    choices.extend(models.iter().map(|model| {
+        Choice::new(
+            &model.id,
+            model.model_name.as_deref().unwrap_or(&model.id),
+        )
+    }));
     if current != "auto" && !models.iter().any(|model| model.id == current) {
         choices.push(Choice::new(current, current));
     }
@@ -627,7 +633,7 @@ mod tests {
     fn model(id: &str, name: &str, key: bool) -> CatalogModel {
         CatalogModel {
             id: id.to_owned(),
-            model_name: name.to_owned(),
+            model_name: Some(name.to_owned()),
             has_api_key: Some(key),
         }
     }

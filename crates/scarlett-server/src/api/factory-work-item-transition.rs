@@ -18,7 +18,7 @@ use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::factory_work_item_transition_store::supported_runner;
 use super::factory_work_item_transition_store::{
-    Allowance, Move, Outcome, commit, replay_fingerprint, request_fingerprint,
+    Allowance, ManualMove, Move, Outcome, commit_manual, replay_fingerprint, request_fingerprint,
 };
 use super::{Feed, ProjectReads, native_json};
 
@@ -186,40 +186,44 @@ pub(super) async fn handle(
             .iter()
             .find_map(|(phase, kind)| (phase == stage).then_some(kind.as_str()))
     };
-    let is_resting = |stage: &str| phase_kind(stage) == Some("resting");
-    let runner = match phase_kind(input.stage) {
-        Some("working") if input.board == "work" => {
-            let Some(runner) = board.definition["phases"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|phase| phase["key"] == input.stage)
-                .map(|phase| &phase["runner"])
-                .filter(|runner| supported_runner(runner))
-            else {
-                return unavailable();
-            };
-            match turns
-                .project_has_model_configuration(&storage, &project)
-                .await
-            {
-                Ok(true) => Some(runner),
-                Ok(false) => {
-                    return native_json(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        json!({
-                            "error": "factory_transition_unavailable",
-                            "message": "This stage needs a model. Set up a factory model pack in Settings → Models, then try the move again."
-                        }),
-                        headers,
-                    );
-                }
-                Err(failure) => return internal(failure, headers),
-            }
-        }
-        Some("resting" | "terminal") | None => None,
-        _ => return unavailable(),
+    let mode = match phase_kind(input.stage) {
+        Some("working") => ManualMove::Working,
+        Some("terminal") => ManualMove::Terminal,
+        _ => ManualMove::Resting,
     };
+    let runner = if matches!(mode, ManualMove::Working) {
+        board.definition["phases"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|phase| phase["key"] == input.stage)
+            .and_then(|phase| phase.get("runner"))
+            .filter(|runner| !runner.is_null())
+    } else {
+        None
+    };
+    if let Some(runner) = runner {
+        if !supported_runner(runner) {
+            return unavailable();
+        }
+        match turns
+            .project_has_model_configuration(&storage, &project)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                return native_json(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    json!({
+                        "error": "factory_transition_unavailable",
+                        "message": "This stage needs a model. Set up a factory model pack in Settings → Models, then try the move again."
+                    }),
+                    headers,
+                );
+            }
+            Err(failure) => return internal(failure, headers),
+        }
+    }
     let request = Move {
         org: LOCAL,
         project: &project,
@@ -235,11 +239,9 @@ pub(super) async fn handle(
         reenter: input.reenter,
         runner,
     };
-    match commit(pool, &request, |from| {
+    match commit_manual(pool, &request, mode, |from| {
         phase_kind(from).map(|_| {
-            if !is_resting(from) {
-                Allowance::Outside
-            } else if allowed(&compiled, from, input.stage) {
+            if allowed(&compiled, from, input.stage) {
                 Allowance::Allowed
             } else {
                 Allowance::Refused(refusal(&compiled, &board.definition, from, input.stage))
@@ -264,7 +266,16 @@ pub(super) async fn handle(
             title,
             changed,
             queued,
+            retired_bindings,
         }) => {
+            for binding in retired_bindings {
+                if !turns.abort_session_thread(&binding.session_id, &binding.thread_id)
+                    && binding.has_open_run
+                {
+                    tracing::warn!(work_item_id = %card, session_id = %binding.session_id,
+                        "Terminal move revoked the binding but could not abort its open run");
+                }
+            }
             if queued {
                 wake.notify_one();
             }

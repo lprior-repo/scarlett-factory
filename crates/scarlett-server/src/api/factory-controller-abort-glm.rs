@@ -39,13 +39,28 @@ pub(super) async fn handle(
             headers,
         );
     }
+    let _transition = registry.transition_guard(&session_id).await;
     match resumable(registry, &storage.pool, &session_id).await {
         Ok(true) => {
-            if let Some(thread_id) = registry.thread_for(&session_id).await {
-                if let Some(runtime) = runtime {
-                    runtime.abort_session_thread(&session_id, &thread_id);
+            let target = {
+                let mut sessions = registry.shard(&session_id).lock().await;
+                if headers.contains_key(super::THREAD_HEADER)
+                    && let Err(error) = super::lifecycle::resume_session(&mut sessions, storage, &session_id).await
+                {
+                    return error.stream_response(headers);
                 }
-                if let Some(resource) = registry.resource_for(&session_id).await {
+                let session = sessions.get(&*session_id);
+                if super::thread_header_mismatch(headers, session.map(|session| session.thread.as_str())) {
+                    return super::thread_conflict(headers);
+                }
+                session.filter(|session| !session.thread.is_empty()).map(|session| {
+                    if let Some(runtime) = runtime {
+                        runtime.abort_session_thread(&session_id, &session.thread);
+                    }
+                    (session.thread.clone(), session.resource.clone())
+                })
+            };
+            if let Some((thread_id, resource)) = target {
                     use crate::units::factory_scarlett_api_agent_subscribe as runs;
                     if let Err(error) = runs::abort_thread(
                         runs::storage_instance_id(storage), "code", Some(&resource), &thread_id, None, true
@@ -53,7 +68,6 @@ pub(super) async fn handle(
                         tracing::error!(?error, "controller inbox abort failed");
                         return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"error aborting controller session"}), headers);
                     }
-                }
             }
             native_json(StatusCode::OK, json!({"ok": true}), headers)
         }

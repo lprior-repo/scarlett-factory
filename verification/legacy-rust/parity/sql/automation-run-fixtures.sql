@@ -65,7 +65,7 @@ VALUES ('8d000000-0000-4000-8000-000000000006','local','@PROJECT@','oracle',NULL
 -- The legacy-only card is copied on lookup only while the work-item split is pending; clear the shared marker.
 DO $$ BEGIN
   IF to_regclass('factory_work_item_split_state') IS NOT NULL THEN
-    DELETE FROM factory_work_item_split_state WHERE id='work_item_split';
+    DELETE FROM factory_work_item_split_state WHERE id IN ('work_item_split', 'work_item_split_v2');
   END IF;
 END $$;
 CREATE FUNCTION parity_hold_automation_run_claim() RETURNS trigger LANGUAGE plpgsql AS $$

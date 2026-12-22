@@ -94,6 +94,15 @@ struct Cli {
 enum Operation {
     Verify(Verification),
     Keygen(Keygen),
+    TrustCaller(TrustCaller),
+}
+
+#[derive(Args)]
+struct TrustCaller {
+    #[arg(long, env = "SCARLETT_ARTIFACT_STORE")]
+    store: PathBuf,
+    #[arg(long, env = "SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY")]
+    public_key: PathBuf,
 }
 
 #[derive(Args)]
@@ -295,7 +304,7 @@ fn parse_cli() -> Result<Cli> {
     let first = args.next();
     let mut normalized = vec![program.clone()];
     match first.as_deref() {
-        Some(value) if value == "keygen" || value == "verify" => {
+        Some(value) if value == "keygen" || value == "verify" || value == "trust-caller" => {
             normalized.push(first.ok_or("missing verifier operation")?);
         }
         Some(value) if value == "--help" || value == "-h" || value == "--version" || value == "-V" => {
@@ -309,6 +318,31 @@ fn parse_cli() -> Result<Cli> {
     }
     normalized.extend(args);
     Ok(Cli::parse_from(normalized))
+}
+
+fn read_caller_public_key(path: &Path) -> Result<Vec<u8>> {
+    if !path.is_absolute() {
+        return Err("trusted artifact caller public key path must be absolute".into());
+    }
+    let mut public_key = Vec::with_capacity(33);
+    fs::File::open(path)
+        .and_then(|file| file.take(33).read_to_end(&mut public_key))
+        .map_err(|error| {
+            format!("could not read trusted artifact caller public key {}: {error}", path.display())
+        })?;
+    if public_key.len() != 32 {
+        return Err("trusted artifact caller public key must contain exactly 32 raw bytes".into());
+    }
+    Ok(public_key)
+}
+
+fn trust_caller(trust: TrustCaller) -> Result<()> {
+    if !trust.store.is_absolute() {
+        return Err("artifact store path must be absolute".into());
+    }
+    let public_key = read_caller_public_key(&trust.public_key)?;
+    ArtifactStore::initialize_with_trusted_caller_authority(&trust.store, &public_key)?;
+    Ok(())
 }
 
 fn generate_key(keygen: Keygen) -> Result<()> {
@@ -529,16 +563,25 @@ async fn main() -> Result<()> {
     let mut v = match parse_cli()?.command {
         Operation::Verify(verification) => verification,
         Operation::Keygen(keygen) => return generate_key(keygen),
+        Operation::TrustCaller(trust) => return trust_caller(trust),
     };
     let public_key_path = std::env::var_os("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .ok_or("trusted artifact caller public key is unavailable")?;
-    let public_key = fs::read(public_key_path)?;
-    if public_key.len() != 32 {
-        return Err("trusted artifact caller public key must contain exactly 32 raw bytes".into());
-    }
-    let store = ArtifactStore::open_with_trusted_caller_authority(&v.store, &public_key)?;
+    let public_key = read_caller_public_key(&public_key_path)?;
+    let store = ArtifactStore::open_with_trusted_caller_authority(&v.store, &public_key)
+        .map_err(|error| -> Box<dyn Error> {
+            if error.kind() == io::ErrorKind::NotFound {
+                format!(
+                    "artifact store {} has no trusted caller key; run scarlett-verify trust-caller --store <absolute store path> --public-key <absolute caller public key path>",
+                    v.store.display()
+                )
+                .into()
+            } else {
+                error.into()
+            }
+        })?;
     let binding = read_caller_binding(&mut io::stdin().lock())?;
     let access = store.authorize_signed_binding(&binding)?;
     validate_required_tests(&v.require_tests).map_err(|code| {

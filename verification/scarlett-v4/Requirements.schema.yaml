@@ -2249,6 +2249,9 @@ properties:
           module_sha256:
             type: string
             pattern: ^[a-f0-9]{64}$
+          module_revision:
+            type: string
+            pattern: ^[a-f0-9]{40}$
           families:
             type: integer
             minimum: 1

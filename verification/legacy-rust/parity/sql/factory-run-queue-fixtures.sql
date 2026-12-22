@@ -96,6 +96,112 @@ INSERT INTO factory_deferred_decisions (
     '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z'
 );
 
+-- Legacy-only queue projection: project ...0008 mixes one normalized card, one legacy card
+-- the split migration never copied (its source triple github:issue:842 is occupied by the
+-- normalized card's source row), one legacy card the backfill never reached, and one
+-- tombstoned legacy card. Native serves 200 with every card projected from its authority:
+-- the review-board conflict card aliases to work/pr-review, the tombstoned card is excluded.
+DELETE FROM factory_deferred_decisions WHERE idempotency_key LIKE 'parity-run-queue-legacy-%';
+DELETE FROM factory_board_item_tombstones WHERE id IN ('73000000-0000-4000-8000-000000000804');
+DELETE FROM factory_board_items WHERE id IN ('72000000-0000-4000-8000-000000000801');
+DELETE FROM factory_work_item_sources WHERE factory_project_id = 'a1000000-0000-4000-8000-000000000008';
+DELETE FROM factory_work_items WHERE factory_project_id = 'a1000000-0000-4000-8000-000000000008';
+DELETE FROM work_items WHERE factory_project_id = 'a1000000-0000-4000-8000-000000000008';
+DELETE FROM factory_projects WHERE id = 'a1000000-0000-4000-8000-000000000008';
+
+INSERT INTO factory_projects (
+  id, org_id, created_by, name, description, default_model_id, model_scope, default_thinking_level,
+  model_packs, default_model_pack_id, sandbox_working_directory, sandbox_settings,
+  workspace_setup_command, active_template_id, active_template_heads, last_build_id,
+  last_build_heads, last_build_inputs, last_build_attempted_at, last_push_build_at,
+  build_start_uncertain, build_start_uncertain_since, build_on_push_enabled,
+  build_push_debounce_minutes, self_review_enabled, auto_run_enabled,
+  environment_backfilled_at, created_at, updated_at
+) VALUES (
+  'a1000000-0000-4000-8000-000000000008', 'local', 'local', 'Legacy mixed queue', NULL,
+  'anthropic/claude-x', 'hybrid', 'high',
+  NULL, NULL, '/workspace/legacy-mixed', '{}',
+  'make setup', NULL, NULL, NULL,
+  NULL, NULL, NULL, NULL,
+  false, NULL, false, 30, false, false,
+  '2026-01-01 00:00:00+00', '2026-01-01 00:00:07+00', '2026-01-10 09:00:00+00'
+);
+
+INSERT INTO factory_work_items (id, org_id, factory_project_id, title, created_at, updated_at) VALUES
+  ('71000000-0000-4000-8000-000000000801', 'local',
+   'a1000000-0000-4000-8000-000000000008', 'Normalized mixed card',
+   '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z');
+
+INSERT INTO factory_board_items (
+  id, org_id, factory_project_id, work_item_id, board, stages,
+  stage_history, sessions, created_by, created_at, updated_at
+) VALUES (
+  '72000000-0000-4000-8000-000000000801', 'local',
+  'a1000000-0000-4000-8000-000000000008', '71000000-0000-4000-8000-000000000801',
+  'work', '["planning"]', '[]', '{}', 'parity-legacy-queue',
+  '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z'
+);
+
+INSERT INTO factory_work_item_sources (
+  id, org_id, factory_project_id, work_item_id, provider, integration_id,
+  source_type, external_id, key, labels, created_at, updated_at
+) VALUES (
+  gen_random_uuid(), 'local', 'a1000000-0000-4000-8000-000000000008',
+  '71000000-0000-4000-8000-000000000801', 'github', 'github',
+  'issue', 'issue:842', '#842', '[]',
+  '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z'
+);
+
+INSERT INTO work_items (
+  id, org_id, factory_project_id, board, external_source, title,
+  stages, stage_history, sessions, metadata, created_by, created_at, updated_at
+) VALUES
+  ('73000000-0000-4000-8000-000000000802', 'local',
+   'a1000000-0000-4000-8000-000000000008', 'work',
+   '{"type":"issue","integrationId":"github","externalId":"843"}',
+   'Legacy mixed card', '["building"]', '[]', '{}',
+   '{"githubIssueNumber":843}', 'parity-legacy-queue',
+   '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z'),
+  ('73000000-0000-4000-8000-000000000803', 'local',
+   'a1000000-0000-4000-8000-000000000008', 'review',
+   '{"type":"issue","integrationId":"github","externalId":"842"}',
+   'Legacy review conflict card', '["review"]', '[]', '{}',
+   '{"githubIssueNumber":842}', 'parity-legacy-queue',
+   '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z'),
+  ('73000000-0000-4000-8000-000000000804', 'local',
+   'a1000000-0000-4000-8000-000000000008', 'work', NULL,
+   'Tombstoned legacy card', '["done"]', '[]', '{}', NULL,
+   'parity-legacy-queue', '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z');
+
+INSERT INTO factory_board_item_tombstones (id, org_id, factory_project_id, deleted_at) VALUES
+  ('73000000-0000-4000-8000-000000000804', 'local',
+   'a1000000-0000-4000-8000-000000000008', '2024-02-01T00:00:00Z');
+
+INSERT INTO factory_deferred_decisions (
+  id, org_id, factory_project_id, evaluation_id, work_item_id, idempotency_key,
+  causal_chain, decision, status, attempts, available_at, created_at, updated_at
+) VALUES
+  ('76000000-0000-4000-8000-000000008001', 'local',
+   'a1000000-0000-4000-8000-000000000008', 'parity-legacy-evaluation',
+   '72000000-0000-4000-8000-000000000801', 'parity-run-queue-legacy-normalized',
+   '[]', '{"type":"invokeSkill","skillName":"qa-mixed-normalized"}',
+   'pending', 0, '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z', '2024-02-01T00:00:00Z'),
+  ('76000000-0000-4000-8000-000000008002', 'local',
+   'a1000000-0000-4000-8000-000000000008', 'parity-legacy-evaluation',
+   '73000000-0000-4000-8000-000000000802', 'parity-run-queue-legacy-only',
+   '[]', '{"type":"invokeSkill","skillName":"qa-mixed-legacy"}',
+   'pending', 0, '2024-02-01T00:00:01Z', '2024-02-01T00:00:01Z', '2024-02-01T00:00:01Z'),
+  ('76000000-0000-4000-8000-000000008003', 'local',
+   'a1000000-0000-4000-8000-000000000008', 'parity-legacy-evaluation',
+   '73000000-0000-4000-8000-000000000803', 'parity-run-queue-legacy-conflict',
+   '[]', '{"type":"invokeSkill","skillName":"qa-mixed-conflict"}',
+   'pending', 0, '2024-02-01T00:00:02Z', '2024-02-01T00:00:02Z', '2024-02-01T00:00:02Z'),
+  ('76000000-0000-4000-8000-000000008004', 'local',
+   'a1000000-0000-4000-8000-000000000008', 'parity-legacy-evaluation',
+   '73000000-0000-4000-8000-000000000804', 'parity-run-queue-legacy-tombstoned',
+   '[]', '{"type":"invokeSkill","skillName":"qa-mixed-tombstoned"}',
+   'pending', 0, '2024-02-01T00:00:03Z', '2024-02-01T00:00:03Z', '2024-02-01T00:00:03Z');
+
 -- Suppress the legacy dispatcher's changes to only these synthetic decisions.
 -- The real HTTP server still boots and reads the real scoped work-item store.
 CREATE OR REPLACE FUNCTION parity_hold_run_queue() RETURNS trigger LANGUAGE plpgsql

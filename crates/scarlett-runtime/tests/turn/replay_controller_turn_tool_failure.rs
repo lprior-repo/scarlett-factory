@@ -8,7 +8,8 @@ use scarlett_runtime::turn::controller_chat::{
 };
 use scarlett_runtime::turn::controller_turn::{
     ApprovalDecision, AsyncApprovalGate, AsyncEventSink, AsyncRowSink, AsyncToolRunner, AsyncTurnDeps,
-    Clock, IdSource, RequestBudget, TurnCompletion, TurnConfig, send_async_streaming,
+    Clock, IdSource, RequestBudget, TurnCompletion, TurnConfig, TurnTerminalReason,
+    send_async_streaming,
 };
 use scarlett_runtime::turn::thread_history::ThreadHistory;
 use serde_json::{Value, json};
@@ -450,7 +451,7 @@ async fn failing_sink_on_tool_failure_propagates_sink_error() -> TestResult {
 }
 
 #[tokio::test]
-async fn cancellation_mid_tool_skips_persistence_entirely() -> TestResult {
+async fn cancellation_at_approval_saves_only_the_finished_tool() -> TestResult {
     for released in [
         ApprovalDecision::Approved,
         ApprovalDecision::Denied {
@@ -480,12 +481,34 @@ async fn check_cancelled_gate(released: ApprovalDecision) -> TestResult {
         released,
     };
     let outcome = send_case(chunks, &mut tools, &mut gate, &mut sink, cancel).await;
-    let error = outcome
-        .result
-        .err()
-        .ok_or("cancellation reported as success")?;
-    assert_eq!(error.to_string(), "controller turn cancelled");
-    assert!(sink.0.is_empty(), "cancelled turn must persist nothing");
+    assert_eq!(outcome.result?.terminal, TurnTerminalReason::Aborted);
+    let [user, assistant] = sink.0.as_slice() else {
+        return Err(format!("expected user and assistant rows, got {:?}", sink.0).into());
+    };
+    assert_eq!(user["content"]["parts"][0]["text"], PROMPT);
+    let saved_calls: Vec<_> = assistant["content"]["parts"]
+        .as_array()
+        .ok_or("assistant parts missing")?
+        .iter()
+        .filter(|part| part["type"] == "tool-invocation")
+        .map(|part| {
+            (
+                part["toolInvocation"]["toolCallId"].as_str(),
+                part["toolInvocation"]["state"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(saved_calls, [(Some("call_0"), Some("result"))]);
+    assert!(!assistant.to_string().contains("not approved"));
+    let ends: Vec<_> = outcome
+        .events
+        .iter()
+        .filter(|event| event["type"] == "agent_end")
+        .map(|event| event["reason"].as_str())
+        .collect();
+    assert_eq!(ends, [Some("aborted")]);
+    let ids = assistant_message_ids(&outcome.events);
+    assert_live_closed_once(&outcome.events, &ids[0])?;
     assert_eq!(tools.runs, 1, "only the pre-cancellation call ran");
     assert_eq!(count_events(&outcome.events, "tool_end"), 1);
     assert_eq!(outcome.provider_calls, 1);

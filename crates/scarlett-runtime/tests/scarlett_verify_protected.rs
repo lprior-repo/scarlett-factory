@@ -192,6 +192,44 @@ fn evaluator_rejects_candidate_patch_that_changes_a_protected_test() -> TestResu
 }
 
 #[test]
+fn operator_pins_one_caller_key_and_cannot_replace_it() -> TestResult {
+    let temporary = tempfile::tempdir()?;
+    let store = temporary.path().join("store");
+    fs::create_dir(&store)?;
+    let first = temporary.path().join("first.pub");
+    let second = temporary.path().join("second.pub");
+    let short = temporary.path().join("short.pub");
+    fs::write(&first, [1; 32])?;
+    fs::write(&second, [2; 32])?;
+    fs::write(&short, [3; 31])?;
+    let trust = |key: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_scarlett-verify"))
+            .arg("trust-caller")
+            .arg("--store")
+            .arg(&store)
+            .arg("--public-key")
+            .arg(key)
+            .output()
+    };
+
+    let missing = run_verifier(
+        temporary.path(), "base", "tree", b"", &store, temporary.path(), "tenant", "resource", false,
+    )?;
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("scarlett-verify trust-caller"));
+
+    assert!(!trust(&short)?.status.success());
+    assert!(!store.join("trusted-caller.pub").exists());
+    assert!(trust(&first)?.status.success());
+    assert!(trust(&first)?.status.success());
+    let replaced = trust(&second)?;
+    assert!(!replaced.status.success());
+    assert!(String::from_utf8_lossy(&replaced.stderr).contains("already pinned to another key"));
+    assert_eq!(fs::read(store.join("trusted-caller.pub"))?, [1; 32]);
+    Ok(())
+}
+
+#[test]
 fn verifier_rejects_cross_tenant_artifact_before_checkout_or_cache_effects() -> TestResult {
     let root = tempdir()?;
     let repository = root.path().join("candidate");

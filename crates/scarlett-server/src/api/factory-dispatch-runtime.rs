@@ -431,16 +431,50 @@ impl Effects {
         let pool = &self.storage.pool;
         let record = attempt.record;
         let binding = &active.run;
-        let branch: String = sqlx::query_scalar(
-            "SELECT branch FROM factory_run_bindings WHERE id=$1::uuid AND status='active' AND org_id=$2 AND factory_project_id=$3 AND stop_requested_at IS NULL"
-        ).bind(&binding.id).bind(&record.org_id).bind(&record.factory_project_id)
-            .fetch_one(pool).await.map_err(storage_error)?;
+        let (branch, approved_by, skill): (String, Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT b.branch, d.approved_by, d.decision->>'skillName' FROM factory_run_bindings b
+             LEFT JOIN factory_deferred_decisions d ON d.org_id=b.org_id
+               AND d.factory_project_id=b.factory_project_id
+               AND d.work_item_id=b.work_item_id
+               AND $4='decision:' || d.id::text || ':' || d.delivery_generation::text
+             WHERE b.id=$1::uuid AND b.status='active' AND b.org_id=$2
+               AND b.factory_project_id=$3 AND b.stop_requested_at IS NULL",
+        )
+        .bind(&binding.id)
+        .bind(&record.org_id)
+        .bind(&record.factory_project_id)
+        .bind(&record.kickoff_key)
+        .fetch_one(pool)
+        .await
+        .map_err(storage_error)?;
+        use scarlett_runtime::run_start::checkout::{BUILD_SKILL, check_build_repository};
+        if skill.as_deref() == Some(BUILD_SKILL) {
+            let admission = if binding.resource_id != record.factory_project_id {
+                Err("Cannot start factory-build without a trusted Factory project repository.".to_owned())
+            } else {
+                let repository: Option<String> = sqlx::query_scalar(
+                    "SELECT NULLIF(metadata->>'factoryProjectRepositoryId', '') FROM scarlett_threads
+                     WHERE id=$1 AND \"resourceId\"=$2",
+                )
+                .bind(&binding.thread_id)
+                .bind(&binding.resource_id)
+                .fetch_one(pool)
+                .await
+                .map_err(storage_error)?;
+                check_build_repository(&record.org_id, &record.factory_project_id, repository.as_deref()).await
+            };
+            if let Err(reason) = admission {
+                return refuse_build_repository(attempt, pool, &reason).await;
+            }
+        }
         let now = SystemClock::now_ms();
         let run = FactoryOpenRun {
             kickoff_id: attempt.run_id(),
             binding_id: binding.id.clone(),
             role: active.role,
-            started_by: "local".into(),
+            started_by: approved_by
+                .filter(|actor| super::factory_audit_read::is_human_actor_id(actor))
+                .unwrap_or_else(|| "factory-rule-dispatcher".to_owned()),
             org_id: active.org_id,
             factory_project_id: active.factory_project_id,
             work_item_id: active.work_item_id,
@@ -496,6 +530,10 @@ impl Effects {
                 return Err(StartError::unknown("Controller model preflight failed"));
             }
         }
+        let (cancel, _registration) = self.runtime.turns
+            .register_kickoff_cancellation(&self.runtime.registry, &self.storage, &run)
+            .await
+            .map_err(|error| StartError::failed(FailureCode::SessionUnavailable, error.to_string()))?;
         let admission = match self
             .runtime
             .turns
@@ -561,7 +599,7 @@ impl Effects {
                 (FleetAdmission::Unconfigured, None)
             }
         };
-        self.run_provider(attempt, binding, &run, message, (admission, kickoff), &opened)
+        self.run_provider(attempt, binding, &run, (message, skill.as_deref(), &cancel), (admission, kickoff), &opened)
             .await
     }
 
@@ -570,7 +608,7 @@ impl Effects {
         attempt: &Attempt<'_>,
         binding: &RunBinding,
         run: &FactoryOpenRun,
-        message: &str,
+        prompt: (&str, Option<&str>, &Arc<std::sync::atomic::AtomicBool>),
         (admission, kickoff): (FleetAdmission, Option<FleetKickoff<FleetPrepareError>>),
         opened: &Notify,
     ) -> Result<PendingStartDisposition, StartError> {
@@ -581,7 +619,7 @@ impl Effects {
             (&self.feed, run),
             binding,
             super::factory_run_outcome::OutcomeClaim::new(attempt.record, attempt.owner),
-            message,
+            prompt,
             admission,
             kickoff,
         );
@@ -607,6 +645,9 @@ impl Effects {
         let (meter, result) = match turn_result {
             Ok(result) => result,
             Err(FleetPrepareError::Kickoff(error)) => return settlement_failure(attempt.record, error),
+            Err(FleetPrepareError::Setup(super::factory_scarlett_api_agent_controller::TurnStartError::BuildRepositoryRequired(reason))) => {
+                return refuse_build_repository(attempt, pool, &reason).await;
+            }
             Err(FleetPrepareError::Setup(super::factory_scarlett_api_agent_controller::TurnStartError::Storage(_))) => {
                 return Ok(defer_kickoff(attempt.record, "setup_storage_failure"));
             }
@@ -639,10 +680,7 @@ impl Effects {
                     reason = "nonretryable_setup_failure",
                     "Factory kickoff dispatch rejected"
                 );
-                return Err(StartError::failed(
-                    FailureCode::RunConfigurationInvalid,
-                    "controller turn configuration unavailable",
-                ));
+                return reject_nonretryable_setup(&attempt, pool).await;
             }
             Err(FleetPrepareError::Provider(disposition)) => (TurnMeter::default(), disposition),
             Err(FleetPrepareError::Workspace(error)) => {
@@ -675,9 +713,11 @@ impl Effects {
             }
             TurnDisposition::Unknown(_) => {
                 tracing::warn!(kickoff = %run.kickoff_id, "Factory provider outcome is unknown");
-                return match self.resume_kickoff(attempt).await {
-                    Ok(Recovery::Settled) => Ok(PendingStartDisposition::Settled),
-                    Ok(_) => Err(StartError::unknown("Unexpected kickoff reconciliation")),
+                return match attempt
+                    .settle_unconfirmed_provider(pool, at, meter.interrupted)
+                    .await
+                {
+                    Ok(()) => Ok(PendingStartDisposition::Settled),
                     Err(error) => settlement_failure(attempt.record, error),
                 };
             }
@@ -692,6 +732,42 @@ impl Effects {
             Ok(Recovery::Start) => Err(StartError::unknown("Kickoff receipt not found")),
             Err(error) => settlement_failure(attempt.record, error),
         }
+    }
+}
+
+async fn reject_nonretryable_setup(
+    attempt: &Attempt<'_>,
+    pool: &PgPool,
+) -> Result<PendingStartDisposition, StartError> {
+    let meter = TurnMeter::default();
+    let end = metered_end(&meter, RunOutcome::Error);
+    match attempt
+        .refuse_before_provider(
+            pool,
+            SystemClock::now_ms(),
+            &end,
+            FailureCode::RunConfigurationInvalid,
+            "controller turn configuration unavailable",
+        )
+        .await
+    {
+        Ok(()) => Ok(PendingStartDisposition::Settled),
+        Err(error) => settlement_failure(attempt.record, error),
+    }
+}
+
+async fn refuse_build_repository(
+    attempt: &Attempt<'_>,
+    pool: &PgPool,
+    reason: &str,
+) -> Result<PendingStartDisposition, StartError> {
+    let meter = TurnMeter::default();
+    let end = metered_end(&meter, RunOutcome::Error);
+    match attempt.refuse_before_provider(
+        pool, SystemClock::now_ms(), &end, FailureCode::RunConfigurationInvalid, reason,
+    ).await {
+        Ok(()) => Ok(PendingStartDisposition::Settled),
+        Err(error) => settlement_failure(attempt.record, error),
     }
 }
 

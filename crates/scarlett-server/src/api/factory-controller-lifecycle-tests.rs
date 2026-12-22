@@ -81,13 +81,16 @@ async fn set_resource_clears_live_thread_and_ignores_unknown_sessions() {
     let (shutdown, receiver) = watch::channel(false);
     drop(shutdown);
     let registry = Registry::new(receiver);
+    let mut snapshot = stream::Snapshot::new(None);
+    snapshot.binding = Some(("old".to_owned(), "thread".to_owned()));
+    let events = stream::events(snapshot);
     registry.shard("session").lock().await.insert(
         "session".to_owned(),
         Session {
             resource: "old".to_owned(),
             thread: "thread".to_owned(),
             tags: Map::<String, Value>::new(),
-            stream: None,
+            stream: Some(events.clone()),
             hub: Arc::new(ApprovalHub::default()),
         },
     );
@@ -97,6 +100,8 @@ async fn set_resource_clears_live_thread_and_ignores_unknown_sessions() {
         Some("new")
     );
     assert_eq!(registry.thread_for("session").await, None);
+    assert!(registry.stream_for("session").await.is_none());
+    assert!(events.subscribe(scarlett_runtime::stream::session_sse::SseView::Lean, std::time::Instant::now()).is_err());
     assert!(!registry.set_resource("missing", "new".to_owned()).await);
 }
 
