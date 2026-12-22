@@ -1,0 +1,3 @@
+{
+  "raw": "{\n  \"models\": {\n    \"activeModelPackId\": \"varied\"\n  },\n  \"customModelPacks\": [\n    {\n      \"name\": \"varied\",\n      \"models\": {\n        \"plan\": \"x\"\n      },\n      \"createdAt\": \"2020-01-01T00:00:00.000Z\"\n    }\n  ]\n}"
+}
