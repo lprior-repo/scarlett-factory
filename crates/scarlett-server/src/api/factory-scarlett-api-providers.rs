@@ -481,6 +481,85 @@ fn positive_integer_query_issues(field: &str, value: &str, max: Option<f64>) -> 
     issues
 }
 
+fn safe_positive_integer_query(field: &str, value: &str) -> Result<usize, Vec<Value>> {
+    let Some(number) = query_number_value(value).filter(|number| number.is_finite()) else {
+        return Err(vec![numeric_query_issue(field, value)]);
+    };
+    if number.fract() != 0.0 {
+        return Err(vec![field_issue(
+            field,
+            "Invalid input: expected int, received number",
+        )]);
+    }
+    if number <= 0.0 {
+        return Err(vec![field_issue(field, "Too small: expected number to be >0")]);
+    }
+    let max = 9_007_199_254_740_991_f64.min(usize::MAX as f64);
+    if number > max {
+        return Err(vec![field_issue(
+            field,
+            format!("Too big: expected number to be <={max}"),
+        )]);
+    }
+    Ok(number as usize)
+}
+
+fn catalog_tools(provider: &Value, request: &Request) -> Option<Value> {
+    let mut value = provider.get("tools")?.clone();
+    let requested_toolkit = query_value(request, "toolkit");
+    let search = query_value(request, "search").map(|needle| needle.to_lowercase());
+    let requested_page = query_value(request, "page");
+    let requested_per_page = query_value(request, "perPage");
+    if requested_toolkit.is_none()
+        && search.is_none()
+        && requested_page.is_none()
+        && requested_per_page.is_none()
+    {
+        return Some(value);
+    }
+    let page = match requested_page.as_deref() {
+        Some(value) => safe_positive_integer_query("page", value).ok()?,
+        None => 1,
+    };
+    let per_page = match requested_per_page.as_deref() {
+        Some(value) => safe_positive_integer_query("perPage", value).ok()?,
+        None => 50,
+    };
+    let items = value.get_mut("data")?.as_array_mut()?;
+    items.retain(|item| {
+        let toolkit_matches = requested_toolkit.as_deref().is_none_or(|requested| {
+            item.get("toolkit").and_then(Value::as_str) == Some(requested)
+        });
+        let search_matches = search.as_deref().is_none_or(|needle| {
+            item.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| name.to_lowercase().contains(needle))
+                || item
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .is_some_and(|description| description.to_lowercase().contains(needle))
+        });
+        toolkit_matches && search_matches
+    });
+    let total = items.len();
+    let offset = page.saturating_sub(1).saturating_mul(per_page);
+    let page_items = items
+        .drain(offset.min(total)..)
+        .take(per_page)
+        .collect::<Vec<_>>();
+    let has_more = offset
+        .checked_add(page_items.len())
+        .is_some_and(|end| end < total);
+    *items = page_items;
+    value["pagination"] = json!({
+        "total": total,
+        "page": page,
+        "perPage": per_page,
+        "hasMore": has_more
+    });
+    Some(value)
+}
+
 fn tool_provider_query_issues(request: &Request, path: &str) -> Vec<Value> {
     let mut issues = Vec::new();
     if request.method() == Method::GET
@@ -495,9 +574,9 @@ fn tool_provider_query_issues(request: &Request, path: &str) -> Vec<Value> {
     if request.method() == Method::GET && path.ends_with("/tools") {
         for name in ["page", "perPage"] {
             if let Some(value) = query_value(request, name)
-                && query_number_value(&value).is_none_or(|number| !number.is_finite())
+                && let Err(mut parameter_issues) = safe_positive_integer_query(name, &value)
             {
-                issues.push(numeric_query_issue(name, &value));
+                issues.append(&mut parameter_issues);
             }
         }
     }
@@ -639,6 +718,11 @@ async fn provider_read(
             } else {
                 (route, "")
             };
+            if route == "tools" {
+                if let Some(value) = catalog_tools(provider, &request) {
+                    return native_json(StatusCode::OK, value, headers);
+                }
+            }
             let value = provider.get(field).and_then(|v| {
                 if subroute.is_empty() {
                     Some(v.clone())

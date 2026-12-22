@@ -8,6 +8,88 @@ async fn catalog() -> Result<(ReplayDb, Router), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test]
+async fn mounted_tool_provider_catalog_filters_raw_fixture_and_validates_indices() -> TestResult {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let source = std::path::PathBuf::from(concat!(
+        env!("OUT_DIR"),
+        "/provider-registry-test-fixture.json"
+    ));
+    let mut registry: Value = serde_json::from_slice(&tokio::fs::read(source).await?)?;
+    let tools = json!({
+        "data": [
+            {"id":"one","name":"Alpha","description":"First note","toolkit":"kit","extra":{"retained":true}},
+            {"id":"two","name":"Beta","description":"Needle detail","toolkit":"other","extra":{"retained":true}},
+            {"id":"three","name":"Gamma","description":"NEEDLE final","toolkit":"kit","extra":{"retained":true}}
+        ],
+        "metadata": {"revision":"fixture-v2","opaque":[1,true,null]}
+    });
+    registry["toolProviders"]["sample-tools"]["tools"] = tools.clone();
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("provider-registry.json");
+    tokio::fs::write(&path, serde_json::to_vec(&registry)?).await?;
+    let router = mounted(&db.url(), ProviderRegistryConfig::new(Some(path)));
+
+    let (status, unqueried) = get(&router, "/api/tool-providers/sample-tools/tools").await;
+    assert_eq!(status, StatusCode::OK, "{unqueried}");
+    assert_eq!(unqueried, tools);
+
+    let (status, filtered) = get(
+        &router,
+        "/api/tool-providers/sample-tools/tools?toolkit=kit&search=needle&page=1&perPage=1",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{filtered}");
+    assert_eq!(filtered["data"], json!([tools["data"][2]]));
+    assert_eq!(
+        filtered["pagination"],
+        json!({"total":1,"page":1,"perPage":1,"hasMore":false})
+    );
+    assert_eq!(filtered["metadata"], tools["metadata"]);
+
+    let (status, name_search) = get(
+        &router,
+        "/api/tool-providers/sample-tools/tools?search=ALPHA&toolkit=kit",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{name_search}");
+    assert_eq!(name_search["data"], json!([tools["data"][0]]));
+
+    let (status, second_page) = get(
+        &router,
+        "/api/tool-providers/sample-tools/tools?toolkit=kit&page=0x2&perPage=1",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{second_page}");
+    assert_eq!(second_page["data"], json!([tools["data"][2]]));
+    assert_eq!(second_page["pagination"]["page"], 2);
+
+    let (status, radix_per_page) = get(
+        &router,
+        "/api/tool-providers/sample-tools/tools?toolkit=kit&page=1&perPage=0b10",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{radix_per_page}");
+    assert_eq!(radix_per_page["data"], json!([tools["data"][0], tools["data"][2]]));
+    assert_eq!(radix_per_page["pagination"]["perPage"], 2);
+
+    for query in [
+        "page=0",
+        "page=1.5",
+        "page=9007199254740992",
+        "perPage=0",
+        "perPage=9007199254740992",
+    ] {
+        let (status, body) = get(
+            &router,
+            &format!("/api/tool-providers/sample-tools/tools?{query}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_tool_provider_catalog_returns_registry_data() -> TestResult {
     let (_db, router) = catalog().await?;
 
