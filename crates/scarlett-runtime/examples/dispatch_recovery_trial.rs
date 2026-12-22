@@ -36,7 +36,7 @@ use sqlx::{
 };
 use uuid::Uuid;
 
-#[path = "trial_safety.rs"]
+#[path = "support/trial_safety.rs"]
 mod trial_safety;
 
 const DDL: &str = "

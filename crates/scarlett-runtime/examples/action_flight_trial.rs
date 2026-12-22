@@ -12,7 +12,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
-#[path = "trial_safety.rs"]
+#[path = "support/trial_safety.rs"]
 mod trial_safety;
 
 use ring::signature::KeyPair;
