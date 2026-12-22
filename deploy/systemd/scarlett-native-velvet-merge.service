@@ -3,6 +3,8 @@ Description=Scarlett native Velvet merge worker
 After=network-online.target scarlett-native.service
 Requires=scarlett-native.service
 PartOf=scarlett-native.service
+StartLimitIntervalSec=900
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -15,6 +17,20 @@ ExecStart=%h/.local/lib/scarlett-native/current/scarlett-velvet-merge merge
 Restart=on-failure
 RestartSec=60
 TimeoutStopSec=30
+# Seccomp-based directives imply NoNewPrivileges in a user manager. Never add
+# RestrictNamespaces, PrivateUsers or the Protect*/Private* mount directives
+# here: they break or change the user namespaces that bubblewrap needs.
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+LimitCORE=0
+# The merge gate is a full Rust build. An out-of-memory kill fails that gate,
+# not the worker.
+MemoryHigh=60%
+MemoryMax=70%
+TasksMax=4096
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target

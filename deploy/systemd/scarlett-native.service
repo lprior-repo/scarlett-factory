@@ -1,6 +1,9 @@
 [Unit]
 Description=Scarlett native Rust server on 127.0.0.1:4112
 After=network-online.target
+# A start that never becomes ready takes about 140 s, so five fit in this window.
+StartLimitIntervalSec=900
+StartLimitBurst=5
 
 [Service]
 Type=exec
@@ -23,6 +26,21 @@ TimeoutStartSec=130
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=60
+# Seccomp-based directives imply NoNewPrivileges in a user manager. Never add
+# RestrictNamespaces, PrivateUsers or the Protect*/Private* mount directives
+# here: they break or change the user namespaces that bubblewrap needs.
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+LimitCORE=0
+# The sandbox limits each process; these cap the server and all jobs together.
+# Four concurrent jobs at the default 1024 tasks fit under TasksMax. An
+# out-of-memory kill hits the job, and must not stop the server with it.
+MemoryHigh=70%
+MemoryMax=80%
+TasksMax=6144
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target
