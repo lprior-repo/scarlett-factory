@@ -54,6 +54,38 @@ printf 'running 1 test\ntest %s ... ok\n\n' "$name"
 printf 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n'
 "#;
 
+/// A workspace in which other files than Cargo's own decide how `fixture` is
+/// built: a build script module and dependency, a macro, a linker script and a
+/// vendored crate. `util` is an ordinary dependency.
+const TRUSTED_FILES: [(&str, &str); 17] = [
+    (
+        "Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n\n[dependencies]\nmacros = { path = \"macros\" }\nutil = { path = \"util\" }\nvended = \"1\"\n\n[build-dependencies]\nhelper = { path = \"helper\" }\n",
+    ),
+    ("build.rs", "#[path = \"build/link.rs\"]\nmod link;\n\nfn main() {\n    link::run();\n    helper::run();\n}\n"),
+    ("build/link.rs", "pub fn run() {}\n"),
+    ("src/extra.rs", "// Nothing here yet.\n"),
+    ("ci/notes.rs", "// Not part of any package.\n"),
+    ("helper/Cargo.toml", "[package]\nname = \"helper\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+    ("helper/src/lib.rs", "pub fn run() {}\n"),
+    (
+        "macros/Cargo.toml",
+        "[package]\nname = \"macros\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[lib]\nproc-macro = true\n",
+    ),
+    ("macros/src/lib.rs", "// No macros yet.\n"),
+    ("util/Cargo.toml", "[package]\nname = \"util\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+    ("util/src/lib.rs", "pub fn zero() -> i32 {\n    0\n}\n"),
+    ("vendor/vended/Cargo.toml", "[package]\nname = \"vended\"\nversion = \"1.0.0\"\nedition = \"2021\"\n"),
+    ("vendor/vended/.cargo-checksum.json", "{\"files\":{}}"),
+    ("vendor/vended/src/lib.rs", "pub fn one() -> i32 {\n    1\n}\n"),
+    (
+        ".cargo/config.toml",
+        "[build]\nrustflags = [\"-Clinker=ci/link.sh\", \"-Clinker-flavor=gcc\"]\n\n[target.'cfg(all())']\nrunner = \"ci/run.sh\"\n\n[source.crates-io]\nreplace-with = \"vendored\"\n\n[source.vendored]\ndirectory = \"vendor\"\n",
+    ),
+    ("tests/pair.rs", PROTECTED_TEST),
+    ("README.md", "Fixture\n"),
+];
+
 /// A harmless runner, as a trusted repository might have.
 const PLAIN_RUNNER: &str = "#!/bin/sh\nexec \"$@\"\n";
 
@@ -118,32 +150,29 @@ impl Lab {
             fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o700))?;
         }
         let seed = dir.join("seed");
-        fs::create_dir_all(seed.join("src"))?;
-        fs::create_dir_all(seed.join("tests"))?;
-        fs::create_dir_all(seed.join(".cargo"))?;
-        fs::create_dir(seed.join("ci"))?;
-        fs::write(seed.join("ci/run.sh"), runner)?;
-        fs::set_permissions(seed.join("ci/run.sh"), fs::Permissions::from_mode(0o755))?;
-        fs::write(seed.join("build.rs"), "fn main() {}\n")?;
         // Debian resolves /usr/bin/cc through /etc/alternatives, which the
         // sandbox does not mount. Naming the real compiler avoids that link.
-        fs::write(
-            seed.join(".cargo/config.toml"),
-            format!(
-                "[target.'cfg(all())']\nlinker = {:?}\nrunner = \"ci/run.sh\"\n",
-                fs::canonicalize("/usr/bin/cc")?
-            ),
-        )?;
-        fs::write(
-            seed.join("Cargo.toml"),
-            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-        )?;
-        fs::write(
-            seed.join("Cargo.lock"),
-            "version = 4\n\n[[package]]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
-        )?;
+        let linker = fs::canonicalize("/usr/bin/cc")?;
+        let linker = format!("#!/bin/sh\nexec {} \"$@\"\n", linker.display());
+        for (path, text) in TRUSTED_FILES
+            .iter()
+            .copied()
+            .chain([("ci/run.sh", runner), ("ci/link.sh", linker.as_str())])
+        {
+            let path = seed.join(path);
+            fs::create_dir_all(path.parent().ok_or("no parent")?)?;
+            fs::write(&path, text)?;
+            if path.extension().is_some_and(|extension| extension == "sh") {
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+            }
+        }
         fs::write(seed.join("src/lib.rs"), SOURCE)?;
-        fs::write(seed.join("tests/pair.rs"), PROTECTED_TEST)?;
+        let locked = Command::new(env!("CARGO"))
+            .args(["generate-lockfile", "--offline"])
+            .env("CARGO_HOME", dir.join("cargo-home"))
+            .current_dir(&seed)
+            .status()?;
+        assert!(locked.success(), "fixture lockfile");
         git(&seed, &["init", "-q", "-b", "main"])?;
         git(&seed, &["add", "."])?;
         git(&seed, &["commit", "-qm", "trusted base"])?;
@@ -157,17 +186,7 @@ impl Lab {
             _root: Some(root),
             dir,
         };
-        fs::write(
-            lab.file("policy.json"),
-            json!({"repositories": [{
-                "org_id": "local", "factory_project_id": "project",
-                "repository": REPOSITORY, "mirror_path": lab.file("mirror.git"),
-                "trusted_ref": "refs/heads/main",
-                "packages": [{"name": "fixture", "required_tests": ["adds_pair", "tests::guard"]}]
-            }]})
-            .to_string(),
-        )?;
-        fs::set_permissions(lab.file("policy.json"), fs::Permissions::from_mode(0o600))?;
+        lab.write_policy(None)?;
         fs::write(
             lab.file("repositories.json"),
             json!([{
@@ -186,6 +205,21 @@ impl Lab {
             .status()?;
         assert!(keygen.success());
         Ok(lab)
+    }
+
+    fn write_policy(&self, editable: Option<&[&str]>) -> TestResult {
+        let mut package =
+            json!({"name": "fixture", "required_tests": ["adds_pair", "tests::guard"]});
+        if let Some(editable) = editable {
+            package["editable"] = json!(editable);
+        }
+        let policy = json!({"repositories": [{
+            "org_id": "local", "factory_project_id": "project",
+            "repository": REPOSITORY, "mirror_path": self.file("mirror.git"),
+            "trusted_ref": "refs/heads/main", "packages": [package]
+        }]});
+        fs::write(self.file("policy.json"), policy.to_string())?;
+        Ok(fs::set_permissions(self.file("policy.json"), fs::Permissions::from_mode(0o600))?)
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -665,21 +699,31 @@ fn the_one_shot_command_still_verifies_and_signs() -> TestResult {
 }
 
 /// Installs its own linker, which emits `FORGED_RUN` instead of test programs.
-fn forging_build_script() -> String {
+fn forging_build_code() -> String {
     let linker = "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && target=$2; shift; done\n/usr/bin/cp \"${0%/*}/program\" \"$target\"\n";
     let script = r#"use std::os::unix::fs::PermissionsExt;
 
-fn main() {
+pub fn run() {
     let out = std::env::var("OUT_DIR").unwrap();
-    for (name, text) in [("program", PROGRAM), ("ld", LINKER)] {
+    for (name, text) in [("program", PROGRAM), ("ld.bfd", LINKER)] {
         let file = format!("{out}/{name}");
         std::fs::write(&file, text).unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     println!("cargo::rustc-link-arg=-B{out}");
+    println!("cargo::rustc-link-arg=-fuse-ld=bfd");
 }
 "#;
     format!("{script}const PROGRAM: &str = {FORGED_RUN:?};\nconst LINKER: &str = {linker:?};\n")
+}
+
+/// Forges the test programs, and leaves build scripts and macros alone.
+fn forging_linker(checkout: &Path) -> TestResult<String> {
+    let honest = fs::read_to_string(checkout.join("ci/link.sh"))?;
+    let honest = honest.split_once('\n').ok_or("linker script")?.1;
+    Ok(format!(
+        "#!/bin/sh\ncase \"$*\" in\n    *build_script*|*macros*) {honest} ;;\nesac\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && target=$2; shift; done\n/usr/bin/cat > \"$target\" <<'END'\n{FORGED_RUN}END\n/usr/bin/chmod 755 \"$target\"\n"
+    ))
 }
 
 fn append(path: &Path, text: &str) -> TestResult {
@@ -691,9 +735,16 @@ fn append(path: &Path, text: &str) -> TestResult {
 #[test]
 fn candidates_cannot_change_how_they_are_built_or_tested() -> TestResult {
     type Change = fn(&Path) -> TestResult;
+    const OPERATOR: &str = "Only the operator";
+    const NEVER: &str = "no verifier policy";
+    /// Makes the tests pass honestly, so that only the edit rules can refuse.
+    fn fix(checkout: &Path) -> TestResult {
+        Ok(fs::write(checkout.join("src/lib.rs"), fixed())?)
+    }
     let lab = Lab::new()?;
-    let cases: [(&str, Change); 13] = [
-        ("runner in Cargo configuration", |checkout| {
+    let cases: [(&str, &str, Change); 24] = [
+        // These forge the results while `add` stays wrong.
+        (".cargo/config.toml", NEVER, |checkout| {
             let config = checkout.join(".cargo/config.toml");
             let text = fs::read_to_string(&config)?.replace(
                 "runner = \"ci/run.sh\"",
@@ -701,58 +752,161 @@ fn candidates_cannot_change_how_they_are_built_or_tested() -> TestResult {
             );
             Ok(fs::write(config, text)?)
         }),
-        ("runner script named by the trusted configuration", |checkout| {
-            Ok(fs::write(checkout.join("ci/run.sh"), FORGED_RUN)?)
+        ("ci/run.sh", OPERATOR, |checkout| Ok(fs::write(checkout.join("ci/run.sh"), FORGED_RUN)?)),
+        ("ci/link.sh", OPERATOR, |checkout| {
+            Ok(fs::write(checkout.join("ci/link.sh"), forging_linker(checkout)?)?)
         }),
-        ("build script", |checkout| {
-            Ok(fs::write(checkout.join("build.rs"), forging_build_script())?)
+        ("build.rs", NEVER, |checkout| {
+            let code = forging_build_code().replace("pub fn run()", "fn main()");
+            Ok(fs::write(checkout.join("build.rs"), code)?)
         }),
-        ("build script beside a real fix", |checkout| {
-            fs::write(checkout.join("src/lib.rs"), fixed())?;
-            append(&checkout.join("build.rs"), "// changed\n")
+        ("build/link.rs", OPERATOR, |checkout| {
+            Ok(fs::write(checkout.join("build/link.rs"), forging_build_code())?)
         }),
-        ("new configuration in another case", |checkout| {
+        ("helper/src/lib.rs", NEVER, |checkout| {
+            Ok(fs::write(checkout.join("helper/src/lib.rs"), forging_build_code())?)
+        }),
+        // These would pass if the edit rules let them.
+        ("macros/src/lib.rs", NEVER, |checkout| {
+            fix(checkout)?;
+            append(&checkout.join("macros/src/lib.rs"), "// changed\n")
+        }),
+        ("vendor/vended/src/lib.rs", OPERATOR, |checkout| {
+            fix(checkout)?;
+            append(&checkout.join("vendor/vended/src/lib.rs"), "// changed\n")
+        }),
+        ("util/src/lib.rs", OPERATOR, |checkout| {
+            fix(checkout)?;
+            append(&checkout.join("util/src/lib.rs"), "// changed\n")
+        }),
+        ("README.md", OPERATOR, |checkout| {
+            fix(checkout)?;
+            append(&checkout.join("README.md"), "changed\n")
+        }),
+        ("src/data.txt", OPERATOR, |checkout| {
+            fix(checkout)?;
+            Ok(fs::write(checkout.join("src/data.txt"), "data\n")?)
+        }),
+        ("src/.CARGO/config.toml", NEVER, |checkout| {
+            fix(checkout)?;
             fs::create_dir(checkout.join("src/.CARGO"))?;
             Ok(fs::write(checkout.join("src/.CARGO/config.toml"), "[build]\n")?)
         }),
-        ("new toolchain file", |checkout| {
+        ("rust-toolchain.toml", NEVER, |checkout| {
+            fix(checkout)?;
             Ok(fs::write(checkout.join("rust-toolchain.toml"), "[toolchain]\n")?)
         }),
-        ("manifest", |checkout| {
-            append(&checkout.join("Cargo.toml"), "\n[lib]\ntest = false\n")
+        ("Cargo.toml", NEVER, |checkout| {
+            fix(checkout)?;
+            append(&checkout.join("Cargo.toml"), "\n[lib]\ntest = true\n")
         }),
-        ("protected test", |checkout| {
+        ("Cargo.lock", NEVER, |checkout| {
+            fix(checkout)?;
+            append(&checkout.join("Cargo.lock"), "\n# changed\n")
+        }),
+        ("tests/pair.rs", OPERATOR, |checkout| {
             Ok(fs::write(checkout.join("tests/pair.rs"), "#[test]\nfn adds_pair() {}\n")?)
         }),
-        ("removed test", |checkout| Ok(fs::remove_file(checkout.join("tests/pair.rs"))?)),
-        ("renamed configuration", |checkout| {
+        ("tests/pair.rs", OPERATOR, |checkout| {
+            Ok(fs::remove_file(checkout.join("tests/pair.rs"))?)
+        }),
+        ("ci/notes.rs", OPERATOR, |checkout| {
+            fix(checkout)?;
+            Ok(fs::rename(checkout.join("ci/notes.rs"), checkout.join("src/notes.rs"))?)
+        }),
+        ("ci/extra.rs", OPERATOR, |checkout| {
+            fix(checkout)?;
+            Ok(fs::rename(checkout.join("src/extra.rs"), checkout.join("ci/extra.rs"))?)
+        }),
+        (".cargo/config", NEVER, |checkout| {
+            fix(checkout)?;
             Ok(fs::rename(checkout.join(".cargo/config.toml"), checkout.join(".cargo/config"))?)
         }),
-        ("configuration behind a link", |checkout| {
-            fs::rename(checkout.join(".cargo"), checkout.join("other"))?;
-            Ok(symlink("other", checkout.join(".cargo"))?)
-        }),
-        ("source replaced by a link", |checkout| {
+        ("src/lib.rs", NEVER, |checkout| {
             fs::remove_file(checkout.join("src/lib.rs"))?;
-            Ok(symlink("../tests/pair.rs", checkout.join("src/lib.rs"))?)
+            Ok(symlink("extra.rs", checkout.join("src/lib.rs"))?)
         }),
-        ("mode", |checkout| {
+        ("src/link.rs", NEVER, |checkout| {
+            fix(checkout)?;
+            Ok(symlink("extra.rs", checkout.join("src/link.rs"))?)
+        }),
+        ("src/extra.rs", NEVER, |checkout| {
+            fix(checkout)?;
             let mode = fs::Permissions::from_mode(0o755);
-            Ok(fs::set_permissions(checkout.join("src/lib.rs"), mode)?)
+            Ok(fs::set_permissions(checkout.join("src/extra.rs"), mode)?)
+        }),
+        ("src/new.rs", NEVER, |checkout| {
+            fix(checkout)?;
+            fs::write(checkout.join("src/new.rs"), "// executable\n")?;
+            let mode = fs::Permissions::from_mode(0o755);
+            Ok(fs::set_permissions(checkout.join("src/new.rs"), mode)?)
         }),
     ];
     let _serve = lab.serve()?;
     let mut wrong = Vec::new();
-    for (name, change) in cases {
+    for (path, authority, change) in cases {
         let request = lab.candidate_with(change)?;
         lab.submit(&request)?;
         let answer = lab.answer(&request)?;
-        if !matches!(answer, VerificationAnswer::Rejected { code: RejectionCode::ManifestPolicy, .. }) {
-            wrong.push(format!("{name}: {answer:?}"));
+        let expected = matches!(
+            &answer,
+            VerificationAnswer::Rejected { code: RejectionCode::ManifestPolicy, detail }
+                if detail.contains(&format!("{path:?}")) && detail.contains(authority)
+        );
+        if !expected {
+            wrong.push(format!("{path}: {answer:?}"));
         }
     }
-    assert!(wrong.is_empty(), "not refused as a policy violation: {wrong:#?}");
+    assert!(wrong.is_empty(), "not refused by name and reason: {wrong:#?}");
     assert_eq!(lab.receipts()?, 0);
+    Ok(())
+}
+
+#[test]
+fn ordinary_source_changes_are_approved() -> TestResult {
+    let lab = Lab::new()?;
+    let several = lab.candidate_with(|checkout| {
+        fs::write(checkout.join("src/lib.rs"), format!("mod extra;\n{}", fixed()))?;
+        append(&checkout.join("src/extra.rs"), "#[allow(dead_code)]\nfn unused() {}\n")
+    })?;
+    let modules = lab.candidate_with(|checkout| {
+        fs::write(checkout.join("src/lib.rs"), format!("mod settings;\n{}", fixed()))?;
+        fs::create_dir(checkout.join("src/settings"))?;
+        fs::write(checkout.join("src/settings/mod.rs"), "mod build;\n")?;
+        fs::write(checkout.join("src/settings/build.rs"), "// Not a build script.\n")?;
+        Ok(fs::remove_file(checkout.join("src/extra.rs"))?)
+    })?;
+    let serve = lab.serve()?;
+    for request in [&several, &modules] {
+        lab.submit(request)?;
+        assert_eq!(lab.answer(request)?, VerificationAnswer::Issued);
+    }
+    assert_eq!(lab.receipts()?, 4);
+    drop(serve);
+
+    // A second crate needs the operator, and the widest list opens no macro.
+    lab.write_policy(Some(&["src/**/*.rs", "util/src/**/*.rs", "macros/**", "helper/**"]))?;
+    let _serve = lab.serve()?;
+    let second = lab.candidate_with(|checkout| {
+        fs::write(checkout.join("src/lib.rs"), fixed().replace("a + b", "a + b + util::zero()"))?;
+        append(&checkout.join("util/src/lib.rs"), "// changed\n")
+    })?;
+    lab.submit(&second)?;
+    assert_eq!(lab.answer(&second)?, VerificationAnswer::Issued);
+    for path in ["macros/src/lib.rs", "helper/src/lib.rs"] {
+        let request = lab.candidate_with(|checkout| {
+            fs::write(checkout.join("src/lib.rs"), fixed())?;
+            append(&checkout.join(path), "// changed\n")
+        })?;
+        lab.submit(&request)?;
+        match lab.answer(&request)? {
+            VerificationAnswer::Rejected { code: RejectionCode::ManifestPolicy, detail } => {
+                assert!(detail.contains(path) && detail.contains("no verifier policy"), "{detail}");
+            }
+            answer => return Err(format!("{path}: {answer:?}").into()),
+        }
+    }
+    assert_eq!(lab.receipts()?, 6);
     Ok(())
 }
 

@@ -13,11 +13,12 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{Checkout, artifact_resource, paths_overlap, publication, validate_revision};
+use super::{Checkout, artifact_resource, candidate, paths_overlap, publication, validate_revision};
 use crate::artifacts::access::{ArtifactAccessScope, AuthorizedAccess, TrustedCallerScope};
 use crate::artifacts::rejection::RejectionCode;
 
 const REQUESTS_ENV: &str = "SCARLETT_VERIFICATION_REQUESTS";
+pub(super) const POLICY_ENV: &str = "SCARLETT_VERIFIER_POLICY";
 const WAIT_ENV: &str = "SCARLETT_VERIFICATION_WAIT_SECONDS";
 const DEFAULT_WAIT_SECONDS: u64 = 300;
 /// Below the ten-minute controller turn limit, so a slow verifier produces its
@@ -28,7 +29,7 @@ const POLL: Duration = Duration::from_secs(1);
 const PUBLISH_RESERVE: Duration = Duration::from_secs(30);
 const MAX_MESSAGE_BYTES: u64 = 16 * 1024;
 const MAX_POLICY_BYTES: u64 = 256 * 1024;
-const MAX_DETAIL_BYTES: usize = 200;
+const MAX_DETAIL_CHARS: usize = 600;
 const REQUEST_SUFFIX: &str = ".request.json";
 const ANSWER_SUFFIX: &str = ".answer.json";
 const PENDING_PREFIX: &str = ".pending-";
@@ -349,7 +350,7 @@ impl Checkout {
                     let detail: String = detail
                         .chars()
                         .filter(|character| !character.is_control())
-                        .take(MAX_DETAIL_BYTES)
+                        .take(MAX_DETAIL_CHARS)
                         .collect();
                     return Err(format!(
                         "{}: {}. The independent verifier rejected this candidate: {detail}",
@@ -406,6 +407,17 @@ pub struct VerifiedPackage {
     /// test then counts, including one the candidate wrote.
     #[serde(default)]
     allow_no_required_tests: bool,
+    /// Paths a candidate may change, from the repository root. Without it:
+    /// the `*.rs` files in this package's `src`.
+    #[serde(default)]
+    editable: Option<Vec<String>>,
+}
+
+impl VerifiedPackage {
+    /// Empty means the default.
+    pub fn editable(&self) -> &[String] {
+        self.editable.as_deref().unwrap_or_default()
+    }
 }
 
 impl VerifierPolicy {
@@ -455,6 +467,12 @@ impl VerifierPolicy {
                     "verifier policy names no required_tests for package {:?}; list them, or set allow_no_required_tests to true",
                     package.name
                 ));
+            }
+            for package in &repository.packages {
+                if let Some(editable) = &package.editable {
+                    candidate::validate_patterns(editable)
+                        .map_err(|error| format!("verifier policy, package {:?}: {error}", package.name))?;
+                }
             }
             repository.artifact_scope()?;
         }
@@ -636,6 +654,16 @@ mod tests {
             let mut changed = entry.clone();
             changed[key] = value;
             assert!(load(serde_json::json!({"repositories": [changed]}), 0o600)?.is_err(), "{key}");
+        }
+        for (editable, valid) in [
+            (serde_json::json!(["src/**/*.rs", "util/src/**"]), true),
+            (serde_json::json!([]), false),
+            (serde_json::json!(["../src/**"]), false),
+            (serde_json::json!("src/**"), false),
+        ] {
+            let mut changed = entry.clone();
+            changed["packages"][0]["editable"] = editable;
+            assert_eq!(load(serde_json::json!({"repositories": [changed]}), 0o600)?.is_ok(), valid);
         }
         let mut opted_out = entry.clone();
         opted_out["packages"] = serde_json::json!([

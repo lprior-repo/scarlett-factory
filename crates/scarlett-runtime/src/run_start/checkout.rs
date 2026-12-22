@@ -258,9 +258,12 @@ impl Checkout {
         let input = input.to_str().ok_or("patch path is not UTF-8")?;
         git.index = Some(scratch.path().join("index"));
         git.local(&["read-tree", base])?;
+        let tracked = git.local(&["ls-files", "-s", "-z"])?;
         git.local(&["apply", "--cached", "--whitespace=error", "--", input])?;
-        candidate::ProtectedInputs::read(&self.roots.worktree, &git.local(&["ls-files", "-z"])?)?
-            .check(&git.local(&["diff", "--cached", "--raw", "-z", base, "--"])?)?;
+        let changes = git.local(&[
+            "diff", "--cached", "--raw", "-z", "--no-renames", base, "--",
+        ])?;
+        self.check_edits(&tracked, &changes, scratch.path())?;
         let tree = git.local(&["write-tree"])?;
         let combined;
         let artifact = if self.applied_tree.is_some() {
@@ -294,6 +297,44 @@ impl Checkout {
         self.applied_artifact = artifact_id;
         self.applied_tree = Some(tree.clone());
         Ok(tree)
+    }
+
+    /// Tells an agent early what the independent verifier would refuse. The
+    /// verifier decides with its own policy; what this server cannot know, it
+    /// lets pass.
+    fn check_edits(&self, tracked: &str, changes: &str, scratch: &Path) -> Result<(), String> {
+        let fixed = candidate::FixedPaths::read(&self.roots.worktree, tracked)?;
+        fixed.check(changes)?;
+        let environment = |name| std::env::var_os(name).map(PathBuf::from);
+        let (Some(policy), Some(cargo), Some(rustc)) = (
+            environment(exchange::POLICY_ENV),
+            environment("SCARLETT_CARGO"),
+            environment("SCARLETT_RUSTC"),
+        ) else {
+            return Ok(());
+        };
+        let Ok(policy) = exchange::VerifierPolicy::load(&policy) else {
+            return Ok(());
+        };
+        let Some(repository) = self.remote_url().and_then(|url| policy.repository(url)) else {
+            return Ok(());
+        };
+        let Ok(build) =
+            candidate::TrustedBuild::read(&self.roots.worktree, fixed, &cargo, &rustc, scratch)
+        else {
+            return Ok(());
+        };
+        let mut refusal = Ok(());
+        for package in repository.packages() {
+            let Ok(rules) = build.rules(&package.name, package.editable()) else {
+                return Ok(());
+            };
+            match rules.check(changes) {
+                Ok(()) => return Ok(()),
+                error => refusal = refusal.and(error),
+            }
+        }
+        refusal
     }
 
     pub async fn authorize_protected_integration(
@@ -1329,30 +1370,6 @@ fn make_git_auth(remote_url: &str, secret: String) -> GitAuth {
     }
 }
 
-fn validate_staged_edits(raw: &str) -> Result<Vec<&str>, String> {
-    let mut fields = raw.split('\0');
-    let mut changes = Vec::new();
-    while let Some(record) = fields.next().filter(|record| !record.is_empty()) {
-        let columns: Vec<_> = record.split_whitespace().collect();
-        if columns.len() != 5 || !columns[0].starts_with(':') {
-            return Err("patch staged an unsupported Git change".to_owned());
-        }
-        let old_mode = columns[0].trim_start_matches(':');
-        let new_mode = columns[1];
-        let path = fields.next().filter(|path| !path.is_empty());
-        let Some(path) = path.filter(|_| {
-            columns[4] == "M" && old_mode == new_mode && matches!(old_mode, "100644" | "100755")
-        }) else {
-            return Err("patch may modify tracked regular files only".to_owned());
-        };
-        changes.push(path);
-    }
-    if changes.is_empty() {
-        return Err("patch did not modify tracked files".to_owned());
-    }
-    Ok(changes)
-}
-
 pub(super) fn paths_overlap(a: &Path, b: &Path) -> bool {
     a.starts_with(b) || b.starts_with(a)
 }
@@ -1719,15 +1736,6 @@ mod tests {
     }
 
     #[test]
-    fn patch_can_only_stage_tracked_regular_file_edits() {
-        assert!(validate_staged_edits(":100644 100644 aaaaaaa bbbbbbb M\0src/lib.rs\0").is_ok());
-        assert!(validate_staged_edits(":000000 100644 0000000 bbbbbbb A\0new.rs\0").is_err());
-        assert!(validate_staged_edits(":100644 000000 aaaaaaa 0000000 D\0gone.rs\0").is_err());
-        assert!(validate_staged_edits(":100644 120000 aaaaaaa bbbbbbb M\0link\0").is_err());
-        assert!(validate_staged_edits(":100644 100755 aaaaaaa bbbbbbb M\0mode.rs\0").is_err());
-    }
-
-    #[test]
     fn only_one_exact_repository_scope_can_match() -> Result<(), Box<dyn Error>> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("map.json");
@@ -1808,11 +1816,17 @@ mod tests {
             fs::read_to_string(checkout.roots.worktree.join("value.txt"))?,
             "pinned\n"
         );
-        let rejected_patch = "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 100644\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+throwaway\n";
-        assert_eq!(
-            checkout.apply_patch(rejected_patch),
-            Err("patch may modify tracked regular files only".into())
-        );
+        for rejected_patch in [
+            "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 100755\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+throwaway\n",
+            "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 120000\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+value.txt\n\\ No newline at end of file\n",
+        ] {
+            let error = checkout.apply_patch(rejected_patch).err().ok_or("accepted")?;
+            assert!(error.contains("throwaway.txt") && error.contains("ordinary files"), "{error}");
+        }
+        // Without a verifier policy the server names only what no policy allows.
+        let configuration = "diff --git a/.cargo/config.toml b/.cargo/config.toml\nnew file mode 100644\n--- /dev/null\n+++ b/.cargo/config.toml\n@@ -0,0 +1 @@\n+[build]\n";
+        let error = checkout.apply_patch(configuration).err().ok_or("accepted")?;
+        assert!(error.contains(".cargo/config.toml") && error.contains("no verifier policy"), "{error}");
         assert!(!checkout.roots.worktree.join("throwaway.txt").exists());
         let git = Git::new(temp.path(), &checkout.roots.worktree)?;
         assert!(

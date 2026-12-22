@@ -76,11 +76,14 @@ struct Verifier {
 /// A request that was refused before or during verification.
 struct Refusal {
     code: RejectionCode,
-    detail: &'static str,
+    detail: String,
 }
 
-fn refuse<T>(code: RejectionCode, detail: &'static str) -> Result<T, Refusal> {
-    Err(Refusal { code, detail })
+fn refuse<T>(code: RejectionCode, detail: impl Into<String>) -> Result<T, Refusal> {
+    Err(Refusal {
+        code,
+        detail: detail.into(),
+    })
 }
 
 /// Sources, tests and artifact scope, all taken from the operator's policy.
@@ -219,10 +222,10 @@ impl Verifier {
             {
                 self.answer(
                     &newest,
-                    Err(Refusal {
-                        code: RejectionCode::VerificationFailed,
-                        detail: "the verification queue is full",
-                    }),
+                    refuse(
+                        RejectionCode::VerificationFailed,
+                        "the verification queue is full",
+                    ),
                 )?;
             }
         }
@@ -237,10 +240,7 @@ impl Verifier {
             }
             Err(Refusal { code, detail }) => {
                 eprintln!("Request {id}: {}: {detail}", code.as_str());
-                VerificationAnswer::Rejected {
-                    code,
-                    detail: detail.to_owned(),
-                }
+                VerificationAnswer::Rejected { code, detail }
             }
         };
         // Repeating a request that cannot be retired would never end.
@@ -303,7 +303,13 @@ impl Verifier {
         match self.run_candidate(&request, &approved, patch, cancel).await {
             Ok(()) => Ok(()),
             Err(error) => match error.downcast_ref::<Rejected>() {
-                Some(rejected) => refuse(rejected.code(), "independent verification did not pass"),
+                Some(rejected) => refuse(
+                    rejected.code(),
+                    rejected
+                        .detail
+                        .as_deref()
+                        .unwrap_or("independent verification did not pass"),
+                ),
                 None => {
                     eprintln!("Request {id}: {error}");
                     refuse(
@@ -393,6 +399,7 @@ impl Verifier {
                 cargo: self.options.cargo.clone(),
                 rustc: self.options.rustc.clone(),
                 require_tests: approved.package.required_tests.clone(),
+                editable: approved.package.editable().to_vec(),
                 signing_key: Some(self.options.signing_key.clone()),
                 receipt_dir: Some(self.receipts.clone()),
                 task_id: Some(request.task_id.clone()),

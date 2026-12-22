@@ -19,7 +19,7 @@ use scarlett_runtime::artifacts::{
     access::AuthorizedAccess,
     rejection::{RejectionCode, RejectionHistory, VerificationRejection},
 };
-use scarlett_runtime::run_start::checkout::candidate::ProtectedInputs;
+use scarlett_runtime::run_start::checkout::candidate::{EditRules, FixedPaths, TrustedBuild};
 use scarlett_runtime::sandbox::{
     AllowedRoots, DEFAULT_STAGING_LIMIT_BYTES, JobRequest, JobSpec, JobStatus, Toolchain,
     supervisor,
@@ -64,6 +64,10 @@ struct Verification {
     /// unfiltered Cargo output. Repeatable. Absent keeps generic verification.
     #[arg(long = "require-test")]
     require_tests: Vec<String>,
+    /// Path pattern that the candidate may change. Repeatable. Without it: the
+    /// `*.rs` files in the `src` directory of the package.
+    #[arg(long)]
+    editable: Vec<String>,
     #[arg(long, env = "SCARLETT_VERIFIER_SIGNING_KEY")]
     signing_key: Option<PathBuf>,
     #[arg(long)]
@@ -217,9 +221,15 @@ impl Verification {
         Ok(())
     }
 
-    /// Checks the applied candidate against the edit rules shared with the
-    /// server before any candidate code is built or run.
-    fn policy_review(&self, protected: &ProtectedInputs) -> Result<(), RejectionCode> {
+    /// Reads the edit rules from the trusted base, before the patch is applied.
+    fn edit_rules(&self, scratch: &Path) -> Result<EditRules> {
+        let fixed = FixedPaths::read(&self.checkout, &self.git(&["ls-files", "-s", "-z"])?)?;
+        let build = TrustedBuild::read(&self.checkout, fixed, &self.cargo, &self.rustc, scratch)?;
+        Ok(build.rules(&self.package, &self.editable)?)
+    }
+
+    /// Checks the applied candidate before any of its code is built or run.
+    fn policy_review(&self, rules: &EditRules) -> Result<(), (RejectionCode, Option<String>)> {
         let changes = self
             .git(&[
                 "diff",
@@ -231,12 +241,14 @@ impl Verification {
                 &self.tree,
                 "--",
             ])
-            .map_err(|_| RejectionCode::ManifestPolicy)?;
-        if let Err(error) = protected.check(&changes) {
-            eprintln!("{error}");
-            return Err(RejectionCode::ManifestPolicy);
-        }
+            .map_err(|_| (RejectionCode::ManifestPolicy, None))?;
+        rules
+            .check(&changes)
+            .map_err(|error| (RejectionCode::ManifestPolicy, Some(error)))?;
+        self.repository_policy().map_err(|code| (code, None))
+    }
 
+    fn repository_policy(&self) -> Result<(), RejectionCode> {
         let names = self
             .git(&[
                 "ls-tree",
@@ -357,6 +369,8 @@ fn generate_key(keygen: Keygen) -> Result<()> {
 struct Rejected {
     code: RejectionCode,
     message: String,
+    /// What the server may pass on to the agent.
+    detail: Option<String>,
 }
 
 impl Rejected {
@@ -366,12 +380,23 @@ impl Rejected {
 }
 
 fn report_rejection(store: &Path, code: RejectionCode) -> Box<dyn Error> {
+    report_detailed_rejection(store, code, None)
+}
+
+fn report_detailed_rejection(
+    store: &Path,
+    code: RejectionCode,
+    detail: Option<String>,
+) -> Box<dyn Error> {
     let rejection = VerificationRejection::new(code);
     let mut message = format!("{}: {}", rejection.code(), rejection.message());
+    if let Some(detail) = &detail {
+        message = format!("{message}: {detail}");
+    }
     if let Err(error) = RejectionHistory::open(store).and_then(|history| history.record(rejection)) {
         message = format!("{message}; could not persist rejection: {error}");
     }
-    Rejected { code, message }.into()
+    Rejected { code, message, detail }.into()
 }
 
 fn reject<T>(store: &Path, code: RejectionCode) -> Result<T> {
@@ -628,7 +653,17 @@ async fn verify_patch(
     let base = v.base.clone();
     v.git(&["checkout", "--detach", &base])?;
     v.check(&v.git(&["rev-parse", "HEAD^{tree}"])?)?;
-    let protected = ProtectedInputs::read(&v.checkout, &v.git(&["ls-files", "-z"])?)?;
+    let rules = match v.edit_rules(temp) {
+        Ok(rules) => rules,
+        Err(error) => {
+            eprintln!("Could not work out what the candidate may change: {error}");
+            return Err(report_detailed_rejection(
+                &v.store,
+                RejectionCode::ManifestPolicy,
+                Some("the packages of the trusted base could not be read, so nothing can be approved; the operator finds the reason in the verifier log".into()),
+            ));
+        }
+    };
     let patch = temp.join("change.patch");
     let mut file = std::fs::File::create_new(&patch)?;
     file.write_all(&approved)?;
@@ -647,9 +682,8 @@ async fn verify_patch(
         return reject(&v.store, RejectionCode::Tree);
     }
     v.check(&v.tree)?;
-    v.policy_review(&protected).map_err(|code| {
-        report_rejection(&v.store, code)
-    })?;
+    v.policy_review(&rules)
+        .map_err(|(code, detail)| report_detailed_rejection(&v.store, code, detail))?;
     let version = Command::new(&v.rustc).arg("-Vv").output()?;
     if !version.status.success() {
         return Err("could not identify compiler".into());
@@ -913,6 +947,7 @@ mod tests {
             cargo: "/usr/bin/cargo".into(),
             rustc: "/usr/bin/rustc".into(),
             require_tests: Vec::new(),
+            editable: Vec::new(),
             signing_key: Some(private_key),
             receipt_dir: Some(receipts),
             task_id: Some("task".into()),
