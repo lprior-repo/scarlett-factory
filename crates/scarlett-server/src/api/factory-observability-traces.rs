@@ -94,14 +94,25 @@ async fn get_trace(c: &PgPool, id: &str, light: bool) -> Result<(StatusCode, Val
             json!({"error":format!("Trace with ID '{id}' not found")}),
         ));
     }
-    let spans: Vec<Value> = rows.into_iter().map(|r| span(r, light, true)).collect();
+    let projection = if light {
+        SpanProjection::LightDetail
+    } else {
+        SpanProjection::FullTrace
+    };
+    let spans: Vec<Value> = rows
+        .into_iter()
+        .map(|r| span(r, projection))
+        .collect();
     Ok((StatusCode::OK, json!({"traceId":id,"spans":spans})))
 }
 async fn get_span(c: &PgPool, t: &str, s: &str) -> Result<(StatusCode, Value), String> {
     let row = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM scarlett_ai_spans s WHERE \"traceId\"=$1 AND \"spanId\"=$2 AND {SCOPE}"))
         .bind(t).bind(s).fetch_optional(c).await.map_err(db)?;
     match row {
-        Some(r) => Ok((StatusCode::OK, json!({"span": span(r, false, false)}))),
+        Some(r) => Ok((
+            StatusCode::OK,
+            json!({"span": span(r, SpanProjection::FullSpan)}),
+        )),
         None => Ok((StatusCode::NOT_FOUND, json!({"error":"Span not found"}))),
     }
 }
@@ -160,7 +171,10 @@ async fn get_branch(
     };
     let all = sqlx::query_scalar::<_, Value>(&format!("SELECT {FIELDS} AS span FROM scarlett_ai_spans s WHERE \"traceId\"=$1 AND {SCOPE} ORDER BY \"startedAt\",\"spanId\""))
         .bind(t).fetch_all(c).await.map_err(db)?;
-    let spans: Vec<Value> = all.into_iter().map(|v| span(v, false, false)).collect();
+    let spans: Vec<Value> = all
+        .into_iter()
+        .map(|v| span(v, SpanProjection::FullSpan))
+        .collect();
     if !spans.iter().any(|s| s["spanId"] == anchor) {
         return Ok((
             StatusCode::NOT_FOUND,
@@ -339,9 +353,16 @@ async fn list(
             Value::Array(rows) => rows,
             _ => return Err("invalid trace page".into()),
         };
+        let projection = if branches {
+            SpanProjection::FullSpan
+        } else if light {
+            SpanProjection::LightList
+        } else {
+            SpanProjection::FullTrace
+        };
         let spans: Vec<_> = rows
             .into_iter()
-            .map(|v| span(v, light && !branches, !branches))
+            .map(|v| span(v, projection))
             .collect();
         let pagination = json!({"page":page,"perPage":per_page,"total":total,"hasMore":offset.saturating_add(per_page)<total});
         Ok(match delta_cursor {
@@ -379,7 +400,15 @@ async fn list(
     };
     Ok((StatusCode::OK, body))
 }
-fn span(mut v: Value, light: bool, include_status: bool) -> Value {
+#[derive(Clone, Copy)]
+enum SpanProjection {
+    FullSpan,
+    FullTrace,
+    LightDetail,
+    LightList,
+}
+
+fn span(mut v: Value, projection: SpanProjection) -> Value {
     let status = if v["error"].is_null() {
         if v["endedAt"].is_null() {
             "running"
@@ -390,7 +419,10 @@ fn span(mut v: Value, light: bool, include_status: bool) -> Value {
         "error"
     };
     if let Some(o) = v.as_object_mut() {
-        if light {
+        if matches!(
+            projection,
+            SpanProjection::LightDetail | SpanProjection::LightList
+        ) {
             const LIGHT_FIELDS: &[&str] = &[
                 "traceId",
                 "spanId",
@@ -413,9 +445,15 @@ fn span(mut v: Value, light: bool, include_status: bool) -> Value {
                 "createdAt",
                 "updatedAt",
             ];
-            o.retain(|key, _| LIGHT_FIELDS.contains(&key.as_str()));
+            o.retain(|key, _| {
+                LIGHT_FIELDS.contains(&key.as_str())
+                    || (matches!(projection, SpanProjection::LightList) && key == "metadata")
+            });
         }
-        if include_status {
+        if matches!(
+            projection,
+            SpanProjection::FullTrace | SpanProjection::LightDetail | SpanProjection::LightList
+        ) {
             o.insert("status".into(), json!(status));
         }
     }

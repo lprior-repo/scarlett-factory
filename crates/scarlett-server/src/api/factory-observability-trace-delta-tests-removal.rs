@@ -63,19 +63,49 @@ async fn delta_full_and_light_projections_differ_by_payload_privacy() -> Result<
     let light = response_json(light_response, StatusCode::OK).await?;
     let light_span = &light["spans"][0];
     assert_eq!(light_span["traceId"], json!("TP2"));
+    assert_eq!(light_span["metadata"]["k"], json!(2));
+    assert_eq!(light_span["error"]["message"], json!("boom-2"));
+    assert_eq!(light_span["status"], json!("error"));
     for key in [
         "input",
         "output",
         "attributes",
-        "metadata",
         "tags",
         "links",
-        "error",
         "requestContext",
     ] {
         assert!(
             light_span.get(key).is_none(),
             "light projection must drop {key}"
+        );
+
+    }
+
+    let (full_page_status, full_page) =
+        get_json(&router, &format!("{TRACES}?perPage=10")).await?;
+    assert_eq!(full_page_status, StatusCode::OK);
+    let full_page_span = full_page["spans"]
+        .as_array()
+        .and_then(|spans| spans.iter().find(|span| span["traceId"] == json!("TP2")))
+        .ok_or("TP2 full page span missing")?;
+    assert_eq!(full_page_span["metadata"]["k"], json!(2));
+    assert_eq!(full_page_span["error"]["message"], json!("boom-2"));
+    assert_eq!(full_page_span["status"], json!("error"));
+
+    let (light_page_status, light_page) =
+        get_json(&router, &format!("{TRACES_LIGHT}?perPage=10")).await?;
+    assert_eq!(light_page_status, StatusCode::OK);
+    let light_page_span = light_page["spans"]
+        .as_array()
+        .and_then(|spans| spans.iter().find(|span| span["traceId"] == json!("TP2")))
+        .ok_or("TP2 light page span missing")?;
+    assert_eq!(light_page_span["metadata"]["k"], json!(2));
+    assert_eq!(light_page_span["error"]["message"], json!("boom-2"));
+    assert_eq!(light_page_span["status"], json!("error"));
+    for key in ["input", "output", "attributes", "tags", "links", "requestContext"] {
+        assert!(
+            light_page_span.get(key).is_none(),
+            "light page projection must drop {key}"
         );
     }
     Ok(())
