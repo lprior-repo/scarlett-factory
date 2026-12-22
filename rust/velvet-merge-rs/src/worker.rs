@@ -10,9 +10,9 @@ use tokio::fs;
 
 use crate::cli::{FetchFailure, pass_failure};
 use crate::config::{FleetConfig, Lane, Publication};
-use crate::model::{Board, Candidate, MainHealth, PendingMerge, PullRequest, Reviewer, State, agreed_candidates};
+use crate::model::{Board, Candidate, MainHealth, PendingMerge, PullRequest, Reviewer, State, Wait, agreed_candidates};
 use crate::pause::PauseSwitch;
-use crate::process::{self, Failed};
+use crate::process::{self, Failed, GateNotRun, gate_verdict};
 use crate::receipt::{Binding, Receipts};
 
 const FACTORY_DEFAULT: &str = "http://127.0.0.1:4111";
@@ -343,6 +343,8 @@ impl Worker {
         // Only this worker and its gates write here. Whatever they left, whether
         // they finished or were cut short, is not part of any approved head.
         self.git_target(target, &target.workspace, &["reset", "--hard"]).await?;
+        // A reset leaves submodules alone. A gate that needs them checks them out.
+        self.git_target(target, &target.workspace, &["submodule", "--quiet", "deinit", "--all", "--force"]).await?;
         let status = self.git_target(
             target,
             &target.workspace,
@@ -354,19 +356,14 @@ impl Worker {
         Ok(())
     }
 
-    async fn gate_target(&self, target: &Target) -> Result<String, Failed> {
-        process::run(
-            "moon",
-            &["ci"],
-            &target.workspace,
-            &target.scratch,
-            GATE_TIMEOUT,
-        )
-        .await
+    /// `None` when the gate passes, the end of its output when it rejects the
+    /// change, and an error when it could not run.
+    async fn gate_target(&self, target: &Target) -> Result<Option<String>, GateNotRun> {
+        gate_verdict(process::run("moon", &["ci"], &target.workspace, &target.scratch, GATE_TIMEOUT).await)
     }
 
-    async fn gate(&self) -> Result<String, Failed> {
-        process::run("moon", &["ci"], &self.workspace, &self.scratch, GATE_TIMEOUT).await
+    async fn gate(&self) -> Result<Option<String>, GateNotRun> {
+        gate_verdict(process::run("moon", &["ci"], &self.workspace, &self.scratch, GATE_TIMEOUT).await)
     }
 
 
@@ -380,7 +377,8 @@ impl Worker {
         let base_ref = format!("refs/remotes/origin/{}", target.base);
         self.git_target(target, &target.workspace, &["checkout", "--detach", "--force", &base_ref])
             .await?;
-        self.git_target(target, &target.workspace, &["clean", "-fdq", "-e", "target/"])
+        // Twice forced, so that submodules of another head go too.
+        self.git_target(target, &target.workspace, &["clean", "-ffdq", "-e", "target/"])
             .await?;
         Ok(self
             .git_target(target, &target.workspace, &["rev-parse", "HEAD"])
@@ -456,8 +454,9 @@ impl Worker {
             state.save(&target.state_file).await?;
             return Ok(MergeOutcome::Held(format!("skipped, {} already contains this head", target.base)));
         }
-        if let Err(error) = self.gate_target(target).await {
-            let reason = format!("fails `moon ci` merged onto {}:\n{}", target.base, error.report_tail());
+        // A gate that could not run keeps its attempt, like a failed push.
+        if let Some(output) = self.gate_target(target).await? {
+            let reason = format!("fails `moon ci` merged onto {}:\n{output}", target.base);
             state.settle(key);
             state.save(&target.state_file).await?;
             return Ok(MergeOutcome::GateFailed { reason, main });
@@ -631,8 +630,8 @@ impl Worker {
         if tested_merge == main {
             return Ok(MergeOutcome::Held("skipped, main already contains this head".to_owned()));
         }
-        if let Err(error) = self.gate().await {
-            let reason = format!("fails `moon ci` merged onto main:\n{}", error.report_tail());
+        if let Some(output) = self.gate().await? {
+            let reason = format!("fails `moon ci` merged onto main:\n{output}");
             return Ok(MergeOutcome::GateFailed { reason, main });
         }
         let gated_head = self.git(&self.workspace, &["rev-parse", "--verify", "HEAD^{commit}"]).await?.to_lowercase();
@@ -705,7 +704,7 @@ impl Worker {
             "main {}: running moon ci on main alone to judge the failure",
             short_sha(sha)
         ));
-        let green = self.gate().await.is_ok();
+        let green = self.gate().await?.is_none();
         state.main = Some(MainHealth {
             sha: sha.to_owned(),
             green,
@@ -784,8 +783,11 @@ impl Worker {
             }
             let key = approval_key(target, &number, &candidate.head);
             if state.refused.get(&key).is_some_and(|reason| !reason.is_empty())
-                || state.deferred.get(&key) == Some(&live_base)
             {
+                continue;
+            }
+            if state.deferred.get(&key) == Some(&live_base) {
+                log(format_args!("{key}: waiting, `moon ci` failed on {} {}; retried once {} moves", target.base, short_sha(&live_base), target.base));
                 continue;
             }
             if let Some(wait) = state.retry_wait(&key, &live_base, Utc::now()) {
@@ -793,10 +795,7 @@ impl Worker {
                     state.pending = None;
                     state.save(&target.state_file).await?;
                 }
-                log(format_args!(
-                    "{key}: not published after {} attempts on {} {}; next attempt after {}, or once {} moves. The failed passes above say why, for example rejected push credentials or branch protection",
-                    wait.attempts, target.base, short_sha(&live_base), wait.until, target.base
-                ));
+                log_wait(&key, &wait, &target.base, &live_base);
                 continue;
             }
             let pr: PullRequest = serde_json::from_str(&self.gh_target(target, &target.coordination, &["pr", "view", &number, "-R", &target.repository, "--json", "state,headRefOid,headRefName,baseRefName"]).await?)
@@ -886,6 +885,18 @@ impl Worker {
         Ok(())
     }
 
+    /// Merges one approved head of the legacy target. Returns whether that ends
+    /// the pass.
+    async fn merge_approved(&self, state: &mut State, key: &str, number: &str, head: &str, branch: &str) -> Result<bool> {
+        let outcome = self.merge_one(number, head, branch).await?;
+        if let MergeOutcome::Held(reason) = outcome {
+            log(format_args!("{key}: {reason}"));
+            return Ok(false);
+        }
+        self.handle_outcome(state, key.to_owned(), number, head, outcome).await?;
+        Ok(true)
+    }
+
     async fn handle_outcome(
         &self,
         state: &mut State,
@@ -950,6 +961,7 @@ impl Worker {
             .split_whitespace()
             .next()
             .map_or_else(String::new, str::to_lowercase);
+        state.retries.retain(|_, retry| retry.base_sha == live_main);
         for candidate in approved {
             let number = candidate.number.to_string();
             if self.pause.engaged() {
@@ -962,6 +974,13 @@ impl Worker {
                 .is_some_and(|reason| !reason.is_empty())
                 || state.deferred.get(&key) == Some(&live_main)
             {
+                continue;
+            }
+            if let Some(wait) = state.retry_wait(&key, &live_main, Utc::now()) {
+                if wait.scheduled {
+                    state.save(&self.state_file).await?;
+                }
+                log_wait(&key, &wait, "main", &live_main);
                 continue;
             }
             let pr: PullRequest = serde_json::from_str(
@@ -993,19 +1012,30 @@ impl Worker {
             log(format_args!(
                 "{key}: approved, merging onto main and running moon ci"
             ));
-            let outcome = self
-                .merge_one(&number, &candidate.head, &pr.head_ref_name)
-                .await?;
-            if let MergeOutcome::Held(reason) = outcome {
-                log(format_args!("{key}: {reason}"));
-                continue;
+            let result = self.merge_approved(state, &key, &number, &candidate.head, &pr.head_ref_name).await;
+            match &result {
+                // Only this failure is counted here; the legacy target saves
+                // nothing about a merge in progress.
+                Err(error) if error.is::<GateNotRun>() => {
+                    state.begin_attempt(&key, &live_main);
+                    state.save(&self.state_file).await?;
+                }
+                Ok(_) if state.retries.shift_remove(&key).is_some() => state.save(&self.state_file).await?,
+                _ => {}
             }
-            return self
-                .handle_outcome(state, key, &number, &candidate.head, outcome)
-                .await;
+            if result? {
+                return Ok(());
+            }
         }
         Ok(())
     }
+}
+
+fn log_wait(key: &str, wait: &Wait, base: &str, base_sha: &str) {
+    log(format_args!(
+        "{key}: not published after {} attempts on {base} {}; next attempt after {}, or once {base} moves. The failed passes above say why, for example a gate that could not run, rejected push credentials or branch protection",
+        wait.attempts, short_sha(base_sha), wait.until
+    ));
 }
 
 fn approval_key(target: &Target, number: &str, head: &str) -> String {

@@ -101,6 +101,23 @@ fn main() {
                 "swap-board-in-gate" => { fs::rename(root().join("board-next.json"), root().join("board.json")).expect("swap"); }
                 "edit-in-gate" => fs::write("base.txt", "edited by the gate\n").expect("edit"),
                 "edit-and-fail-gate" => { fs::write("base.txt", "edited by the gate\n").expect("edit"); exit(1) }
+                "gate-fails" => exit(1),
+                "gate-is-killed" => { Command::new("kill").args(["-9", &std::process::id().to_string()]).status().expect("kill"); }
+                // What a shell or shim reports when the command itself cannot run.
+                "gate-command-missing" => exit(127),
+                "gate-disk-full" => { eprintln!("error: failed to write: No space left on device (os error 28)"); exit(1) }
+                // The head fails its gate, and the run on main alone is killed.
+                "main-gate-is-killed" => {
+                    if fs::read_to_string(root().join("gates.log")).expect("gates").lines().count() == 1 { exit(1) }
+                    Command::new("kill").args(["-9", &std::process::id().to_string()]).status().expect("kill");
+                }
+                "edit-submodule-in-gate" => {
+                    let real = env::var_os("GIT_REAL").expect("real git");
+                    let update = ["-c", "protocol.file.allow=always", "submodule", "update", "--init"];
+                    assert!(Command::new(real).args(update).stdout(Stdio::null()).stderr(Stdio::null()).status().expect("submodule").success());
+                    fs::write("sub/other.txt", "edited by the gate\n").expect("edit");
+                    exit(1)
+                }
                 "drop-pr-in-gate" => fs::remove_file(root().join("pr.json")).expect("drop"),
                 "drop-board-in-gate" => fs::remove_file(root().join("board.json")).expect("drop"),
                 "drop-receipts-in-gate" => { fs::remove_dir_all(root().join("receipts")).expect("drop"); }
@@ -368,11 +385,28 @@ impl Lab {
 
     /// Makes the scheduled retry of the approved head due now.
     fn retry_is_due(&self) -> TestResult {
-        let mut state = self.state()?;
-        let retry = &mut state["retries"][format!("{TARGET}#7@{}", self.head)];
+        self.make_due("lane.merge.json", &format!("{TARGET}#7@{}", self.head))
+    }
+
+    fn make_due(&self, file: &str, key: &str) -> TestResult {
+        let mut state: Value = serde_json::from_slice(&fs::read(self.path(file))?)?;
+        let retry = &mut state["retries"][key];
         assert!(retry["not_before"].is_string(), "a retry must be scheduled: {retry}");
         retry["not_before"] = json!("2026-01-01T00:00:00.000Z");
-        Ok(fs::write(self.path("lane.merge.json"), state.to_string())?)
+        Ok(fs::write(self.path(file), state.to_string())?)
+    }
+
+    /// Takes `moon` away. The rest of the search path is cut down to the system
+    /// directories, so that a developer's own `moon` is not found instead.
+    fn uninstall_moon(&mut self) -> TestResult {
+        fs::remove_file(self.path("bin/moon"))?;
+        self.set("PATH", format!("{}:/usr/bin:/bin", self.path("bin").display()));
+        Ok(())
+    }
+
+    fn install_moon(&mut self) -> TestResult {
+        fs::copy(stub_tool()?, self.path("bin/moon"))?;
+        Ok(())
     }
 
     fn state(&self) -> TestResult<Value> {
@@ -758,9 +792,22 @@ fn duplicate_cards_must_agree_before_the_head_merges() -> TestResult {
     let own = Lab::card(&lab.head, reviewed_by(&lab.head, json!({"sessionId": "builder-session"}))?, build_session())?["workItems"][0].take();
     let mut rejection = approval.clone();
     rejection["metadata"]["reviewVerdict"] = json!("request changes");
+    let without = |fields: &[&str]| {
+        let mut card = rejection.clone();
+        for field in fields {
+            card["metadata"][*field] = Value::Null;
+        }
+        card
+    };
+    let disputed = "another card for this pull request";
     let cases = [
         (own, "recorded by a session that worked on the change"),
-        (rejection.clone(), "another card for this pull request"),
+        (rejection.clone(), disputed),
+        // A rejection that does not say what it is about concerns the card's own pull request.
+        (without(&["reviewedHeadSha"]), disputed),
+        (without(&["reviewedPullRequestNumber"]), disputed),
+        (without(&["reviewedPullRequestNumber", "reviewedHeadSha"]), disputed),
+        (without(&["openPullRequestNumber", "pullRequestHeadSha", "reviewedHeadSha"]), disputed),
     ];
     for (other, reason) in cases {
         for cards in [json!([approval, other]), json!([other, approval])] {
@@ -1244,4 +1291,117 @@ fn legacy_target_skips_a_head_that_main_already_contains() -> TestResult {
     assert_eq!(lab.count("gates.log"), 1, "a landed head must not run the gate again");
     assert_eq!(lab.main()?, landed);
     Ok(())
+}
+
+// 6. A gate that could not run says nothing about the pull request.
+
+const GATES_THAT_CANNOT_RUN: [(&str, &str); 4] = [
+    ("moon-missing", "could not be started"),
+    ("gate-is-killed", "killed"),
+    ("gate-command-missing", "127"),
+    ("gate-disk-full", "disk is full"),
+];
+
+#[test]
+fn gate_that_cannot_run_is_retried_and_never_judges_the_head() -> TestResult {
+    for (mode, reason) in GATES_THAT_CANNOT_RUN {
+        let mut lab = Lab::new()?;
+        if mode == "moon-missing" {
+            lab.uninstall_moon()?;
+        }
+        for attempt in 1..=3 {
+            let run = lab.run(mode)?;
+            assert_eq!(run.code, Some(1), "{mode} {attempt}: {run:?}");
+            assert!(run.stdout.contains("`moon ci` could not run") && run.stdout.contains(reason), "{mode} {attempt}: {run:?}");
+        }
+        let gates = lab.count("gates.log");
+        for _ in 0..2 {
+            let run = lab.run(mode)?;
+            assert_eq!(run.code, Some(0), "{mode}: {run:?}");
+            assert!(run.stdout.contains("3 attempts") && run.stdout.contains("next attempt"), "{mode}: {run:?}");
+        }
+        assert_eq!(lab.count("gates.log"), gates, "{mode}: a waiting pass runs no gate");
+        let state = lab.state()?;
+        assert_eq!((&state["refused"], &state["deferred"]), (&json!({}), &json!({})), "{mode}: no verdict is stored");
+        assert_eq!(lab.count("comments.log") + lab.count("pushes.log"), 0, "{mode}");
+        lab.install_moon()?;
+        lab.retry_is_due()?;
+        let run = lab.run("")?;
+        assert_eq!(run.code, Some(0), "{mode}: {run:?}");
+        lab.assert_merged_once_on(&lab.base)?;
+        lab.assert_recorded_once()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn legacy_gate_that_cannot_run_is_retried_and_never_judges_the_head() -> TestResult {
+    const STATE: &str = ".local/state/scarlett/velvet-merge.json";
+    for (mode, reason) in GATES_THAT_CANNOT_RUN.into_iter().chain([("main-gate-is-killed", "killed")]) {
+        let mut lab = Lab::new()?;
+        lab.set("SCARLETT_VELVET_LEGACY_TARGET", "1");
+        if mode == "moon-missing" {
+            lab.uninstall_moon()?;
+        }
+        for attempt in 1..=3 {
+            let run = lab.run_unconfigured(mode)?;
+            assert_eq!(run.code, Some(1), "{mode} {attempt}: {run:?}");
+            assert!(run.stdout.contains("`moon ci` could not run") && run.stdout.contains(reason), "{mode} {attempt}: {run:?}");
+        }
+        let gates = lab.count("gates.log");
+        let run = lab.run_unconfigured(mode)?;
+        assert_eq!(run.code, Some(0), "{mode}: {run:?}");
+        assert!(run.stdout.contains("3 attempts") && run.stdout.contains("next attempt"), "{mode}: {run:?}");
+        assert_eq!(lab.count("gates.log"), gates, "{mode}: a waiting pass runs no gate");
+        let state: Value = serde_json::from_slice(&fs::read(lab.path(STATE))?)?;
+        assert_eq!((&state["refused"], &state["deferred"]), (&json!({}), &json!({})), "{mode}: no verdict is stored");
+        assert!(state.get("main").is_none(), "{mode}: main is not judged either: {state}");
+        lab.assert_untouched(&run)?;
+        lab.install_moon()?;
+        lab.make_due(STATE, &format!("#7@{}", lab.head))?;
+        let run = lab.run_unconfigured("")?;
+        assert_eq!(run.code, Some(0), "{mode}: {run:?}");
+        lab.assert_merged_once_on(&lab.base)?;
+        let state: Value = serde_json::from_slice(&fs::read(lab.path(STATE))?)?;
+        assert!(state.get("retries").is_none(), "{mode}: {state}");
+    }
+    Ok(())
+}
+
+#[test]
+fn gate_that_ran_and_failed_parks_the_head_and_says_so() -> TestResult {
+    let lab = Lab::new()?;
+    for _ in 0..3 {
+        let run = lab.run("gate-fails")?;
+        assert_eq!(run.code, Some(0), "{run:?}");
+        assert!(run.stdout.contains("moon ci"), "every pass says why the head waits: {run:?}");
+    }
+    assert_eq!(lab.count("gates.log"), 1);
+    assert_eq!(lab.state()?["deferred"][format!("{TARGET}#7@{}", lab.head)], lab.base);
+    Ok(())
+}
+
+#[test]
+fn submodule_edits_left_by_a_gate_do_not_block_the_target() -> TestResult {
+    let lab = Lab::new()?;
+    let seed = lab.path("seed");
+    let origin = lab.path("origin.git");
+    let origin = origin.to_str().ok_or("origin path is not UTF-8")?;
+    command_git(&seed, &["checkout", "main"])?;
+    // Any repository will do as the submodule; this one is at hand.
+    command_git(&seed, &["-c", "protocol.file.allow=always", "submodule", "add", origin, "sub"])?;
+    command_git(&seed.join("sub"), &["fetch", "origin", "refs/fixture/other"])?;
+    command_git(&seed.join("sub"), &["checkout", "--detach", "FETCH_HEAD"])?;
+    command_git(&seed, &["add", "."])?;
+    command_git(&seed, &["commit", "-m", "add a submodule"])?;
+    command_git(&seed, &["push", "origin", "main"])?;
+    let run = lab.run("edit-submodule-in-gate")?;
+    assert_eq!(run.code, Some(0), "{run:?}");
+    assert_eq!(fs::read_to_string(lab.merge_workspace().join("sub/other.txt"))?, "edited by the gate\n");
+    command_git(&seed, &["commit", "--allow-empty", "-m", "main moves"])?;
+    command_git(&seed, &["push", "origin", "main"])?;
+    let run = lab.run("")?;
+    assert_eq!(run.code, Some(0), "{run:?}");
+    lab.assert_merged_once_on(&command_git(&seed, &["rev-parse", "main"])?)?;
+    lab.assert_recorded_once()
 }

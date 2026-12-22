@@ -73,6 +73,57 @@ impl Failed {
     }
 }
 
+/// A gate that did not run to its end. That says nothing about the change under
+/// test: the cause is on this machine, and the same head can pass later.
+#[derive(Debug, thiserror::Error)]
+#[error("`moon ci` could not run, so nothing was judged: {0}")]
+pub struct GateNotRun(String);
+
+const DISK_FULL: [&str; 2] = ["No space left on device", "Disk quota exceeded"];
+
+/// Reads the outcome of a gate: `None` when it passed, and the end of its
+/// output when it ran and rejected the change.
+pub fn gate_verdict(result: Result<String, Failed>) -> Result<Option<String>, GateNotRun> {
+    let Err(failed) = result else {
+        return Ok(None);
+    };
+    let Some(reason) = failed.not_run() else {
+        return Ok(Some(failed.report_tail()));
+    };
+    let output = if failed.stdout.is_empty() && failed.stderr.is_empty() {
+        String::new()
+    } else {
+        format!("\n{}", failed.report_tail())
+    };
+    Err(GateNotRun(format!("{reason}{output}")))
+}
+
+impl Failed {
+    /// Why the command did not run to an end of its own, if it did not. A gate
+    /// that hits a full disk still exits like a failed one, so its output counts.
+    fn not_run(&self) -> Option<String> {
+        let status = match &self.reason {
+            Failure::Status(status) => status,
+            Failure::Io(error) => return Some(format!("it could not be started or read: {error}")),
+            reason => return Some(format!("it {reason}")),
+        };
+        // Shells report a missing command as 126 or 127, and a signal as 128 plus its number.
+        match status.code() {
+            None => return Some(format!("it was killed ({status})")),
+            Some(126 | 127) => return Some(format!("it ended with {status}, so a command is missing or not executable")),
+            Some(129..=192) => return Some(format!("it ended with {status}, so it was killed by a signal")),
+            Some(_) => {}
+        }
+        [&self.stdout, &self.stderr]
+            .iter()
+            .any(|output| {
+                let output = String::from_utf8_lossy(output);
+                DISK_FULL.iter().any(|message| output.contains(message))
+            })
+            .then(|| format!("the disk is full ({status})"))
+    }
+}
+
 async fn capture(reader: impl AsyncRead + Unpin, out: &mut Vec<u8>) -> io::Result<()> {
     let size = reader.take(MAX_OUTPUT + 1).read_to_end(out).await?;
     if u64::try_from(size).map_or(true, |size| size > MAX_OUTPUT) {
@@ -164,4 +215,40 @@ pub fn git_running_in(directory: &Path) -> io::Result<bool> {
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod gate_verdict_tests {
+    use super::{gate_verdict, run};
+    use std::time::Duration;
+
+    async fn shell(script: &str, limit: Duration) -> Result<Option<String>, String> {
+        let directory = std::env::temp_dir();
+        gate_verdict(run("sh", &["-c", script], &directory, &directory, limit).await).map_err(|error| error.to_string())
+    }
+
+    #[tokio::test]
+    async fn only_a_gate_that_ran_to_its_end_gives_a_verdict() {
+        let long = Duration::from_secs(60);
+        assert_eq!(shell("exit 0", long).await, Ok(None));
+        for code in [1, 2, 101, 128, 255] {
+            assert_eq!(shell(&format!("echo broken; exit {code}"), long).await, Ok(Some("broken".to_owned())), "{code}");
+        }
+        for (script, reason) in [
+            ("exit 126", "126"),
+            ("exit 127", "127"),
+            ("exit 137", "137"),
+            ("kill -9 $$", "killed"),
+            ("echo 'No space left on device (os error 28)' >&2; exit 1", "disk is full"),
+            ("echo 'Disk quota exceeded'; exit 1", "disk is full"),
+        ] {
+            assert!(shell(script, long).await.is_err_and(|error| error.contains(reason)), "{script}");
+        }
+    }
+
+    #[tokio::test]
+    async fn gate_that_runs_out_of_time_gives_no_verdict() {
+        let result = shell("echo still busy; exec sleep 60", Duration::from_millis(300)).await;
+        assert!(result.is_err_and(|error| error.contains("timed out")));
+    }
 }

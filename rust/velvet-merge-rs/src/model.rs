@@ -130,7 +130,8 @@ fn classify_reviewer(reviewer: &Value, number: f64, head: &str, sessions: &Value
 /// What one card says about one pull request head.
 pub enum Verdict {
     Approves(Candidate),
-    Disagrees { number: f64, head: String },
+    /// Without a head, the card disagrees with every head of the pull request.
+    Disagrees { number: f64, head: Option<String> },
 }
 
 impl Card {
@@ -138,13 +139,20 @@ impl Card {
         let Some(review) = self.metadata else {
             return Ok(None);
         };
-        if let (Some(verdict), Some(number), Some(head)) =
-            (&review.review_verdict, review.reviewed_pull_request_number, &review.reviewed_head_sha)
+        // A rejection that does not say what it is about concerns the card's own
+        // pull request.
+        if let (Some(verdict), Some(number)) =
+            (&review.review_verdict, review.reviewed_pull_request_number.or(review.open_pull_request_number))
             && !verdict.is_empty()
             && verdict != APPROVE
         {
             let closed = self.stages.iter().any(|stage| matches!(stage.as_str(), "done" | "canceled"));
-            return Ok((!closed).then(|| Verdict::Disagrees { number, head: head.to_lowercase() }));
+            let head = [review.reviewed_head_sha, review.pull_request_head_sha]
+                .into_iter()
+                .flatten()
+                .find(|head| !head.is_empty())
+                .map(|head| head.to_lowercase());
+            return Ok((!closed).then_some(Verdict::Disagrees { number, head }));
         }
         let (Some(number), Some(head)) = (
             review.open_pull_request_number,
@@ -187,7 +195,7 @@ pub fn agreed_candidates(verdicts: Vec<Verdict>) -> Vec<Candidate> {
         }
     }
     for candidate in &mut candidates {
-        if disagreements.iter().any(|(number, head)| *number == candidate.number && *head == candidate.head) {
+        if disagreements.iter().any(|(number, head)| *number == candidate.number && head.as_ref().is_none_or(|head| *head == candidate.head)) {
             candidate.reviewer = Reviewer::Disputed;
         }
     }
