@@ -44,8 +44,7 @@ pub(super) async fn handle(
         Ok(true) => {
             let target = {
                 let mut sessions = registry.shard(&session_id).lock().await;
-                if headers.contains_key(super::THREAD_HEADER)
-                    && let Err(error) = super::lifecycle::resume_session(&mut sessions, storage, &session_id).await
+                if let Err(error) = super::lifecycle::resume_session(&mut sessions, storage, &session_id).await
                 {
                     return error.stream_response(headers);
                 }
@@ -61,6 +60,13 @@ pub(super) async fn handle(
                 })
             };
             if let Some((thread_id, resource)) = target {
+                    if let Err(error) = super::pending::close(&storage.pool, &session_id, &thread_id, None).await {
+                        tracing::error!(%error, "controller durable abort failed");
+                        return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"error aborting controller session"}), headers);
+                    }
+                    if let Some(events) = registry.stream_for(&session_id).await {
+                        super::stream::clear_wait(&events, &thread_id);
+                    }
                     use crate::units::factory_scarlett_api_agent_subscribe as runs;
                     if let Err(error) = runs::abort_thread(
                         runs::storage_instance_id(storage), "code", Some(&resource), &thread_id, None, true

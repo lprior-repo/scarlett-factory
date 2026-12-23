@@ -366,9 +366,9 @@ impl AsyncToolRunner for PolicyChanges {
         Box::pin(async { Ok(Value::Null) })
     }
 
-    fn resume_interactive<'a>(&'a mut self, _name: &'a str, _payload: Value, answer: Value) -> TurnFuture<'a, Value> {
+    fn resume_interactive<'a>(&'a mut self, _name: &'a str, _payload: Value, answer: Value) -> TurnFuture<'a, Result<Value, FactoryError>> {
         self.executions += 1;
-        Box::pin(async move { answer })
+        Box::pin(async move { Ok(answer) })
     }
 }
 

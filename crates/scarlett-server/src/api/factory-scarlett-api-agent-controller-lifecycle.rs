@@ -48,6 +48,7 @@ pub(in crate::units) struct Registry {
     shards: [Arc<Mutex<HashMap<String, Session>>>; LOCK_STRIPES],
     transitions: [Arc<Mutex<()>>; LOCK_STRIPES],
     hash: RandomState,
+    pub(in crate::units) wait_owner: String,
     pub(in crate::units) build_model: String,
     shutdown: watch::Receiver<bool>,
     shutdown_sender: Option<watch::Sender<bool>>,
@@ -122,14 +123,16 @@ impl Session {
         Ok(())
     }
 
-    pub(super) async fn events(&mut self, pool: &PgPool) -> Result<Arc<Events>, CreateError> {
+    pub(super) async fn events(&mut self, pool: &PgPool, session: &str, owner: &str) -> Result<Arc<Events>, CreateError> {
         if let Some(events) = &self.stream {
             return Ok(Arc::clone(events));
         }
         let snapshot = Snapshot::load(pool, &self.resource, &self.thread)
             .await?
             .ok_or(CreateError::Denied)?;
-        let events = stream::events(snapshot);
+        let wait = super::pending::Wait::load(pool, &self.resource, &self.thread).await?
+            .filter(|wait| wait.session_id == session);
+        let events = stream::restored_events(snapshot, wait, owner);
         self.stream = Some(Arc::clone(&events));
         Ok(events)
     }
@@ -162,6 +165,7 @@ impl Registry {
             shards: std::array::from_fn(|_| Arc::new(Mutex::new(HashMap::new()))),
             transitions: std::array::from_fn(|_| Arc::new(Mutex::new(()))),
             hash: RandomState::new(),
+            wait_owner: uuid::Uuid::new_v4().to_string(),
             build_model,
             shutdown,
             shutdown_sender,
@@ -286,7 +290,7 @@ impl Registry {
         let Some(session) = resume_session(&mut sessions, storage, session_id).await? else {
             return Ok(None);
         };
-        session.events(&storage.pool).await.map(Some)
+        session.events(&storage.pool, session_id, &self.wait_owner).await.map(Some)
     }
 
     pub(super) async fn session_hub(
@@ -545,6 +549,10 @@ impl Registry {
         Ok(session.map(|s| (s.resource.clone(), s.thread.clone())))
     }
 
+    pub(super) fn wait_binding(&self, session_id: &str) -> Arc<Mutex<HashMap<String, Session>>> {
+        Arc::clone(&self.shards[self.shard_index(session_id)])
+    }
+
     pub(super) fn shard(&self, session_id: &str) -> &Mutex<HashMap<String, Session>> {
         &self.shards[self.shard_index(session_id)]
     }
@@ -611,11 +619,14 @@ pub(super) async fn prepare_signal_binding(
     if expected.is_some_and(|expected| expected != &binding) {
         return Ok(SignalBindingState::Changed);
     }
-    let snapshot = if has_events {
+    let events = if has_events {
         None
     } else {
-        Some(Snapshot::load(&storage.pool, &binding.resource, &binding.thread)
-            .await?.ok_or(CreateError::Denied)?)
+        let snapshot = Snapshot::load(&storage.pool, &binding.resource, &binding.thread)
+            .await?.ok_or(CreateError::Denied)?;
+        let wait = super::pending::Wait::load(&storage.pool, &binding.resource, &binding.thread).await?
+            .filter(|wait| wait.session_id == session_id);
+        Some(stream::restored_events(snapshot, wait, &registry.wait_owner))
     };
     let mut sessions = registry.shard(session_id).lock().await;
     if let Some(session) = sessions.get_mut(session_id) {
@@ -623,14 +634,14 @@ pub(super) async fn prepare_signal_binding(
             return Ok(SignalBindingState::Changed);
         }
         if session.stream.is_none() {
-            session.stream = snapshot.map(stream::events);
+            session.stream = events;
         }
-    } else if let Some(snapshot) = snapshot.filter(|_| recovering) {
+    } else if let Some(events) = events.filter(|_| recovering) {
         sessions.insert(session_id.to_owned(), Session {
             resource: binding.resource.clone(),
             thread: binding.thread.clone(),
             tags: Map::new(),
-            stream: Some(stream::events(snapshot)),
+            stream: Some(events),
             hub: Arc::new(ApprovalHub::default()),
         });
     } else {
@@ -853,13 +864,17 @@ impl PreparedBinding {
 
     pub(super) async fn commit_with<F>(
         self,
-        transaction: sqlx::Transaction<'static, sqlx::Postgres>,
+        mut transaction: sqlx::Transaction<'static, sqlx::Postgres>,
         after_finalize: F,
     ) -> Result<(), sqlx::Error>
     where
         F: FnOnce(BindOutcome) + Send + 'static,
     {
         let task = tokio::spawn(async move {
+            if let Some(previous) = self.previous_thread.as_deref().filter(|thread| *thread != self.target_thread) {
+                sqlx::query("DELETE FROM public.controller_pending_invocations WHERE session_id=$1 AND thread_id=$2")
+                    .bind(&self.session_id).bind(previous).execute(&mut *transaction).await?;
+            }
             transaction.commit().await?;
             after_finalize(self.finalize());
             Ok::<_, sqlx::Error>(())
@@ -896,6 +911,12 @@ impl PreparedBinding {
             stream::rebind(events, snapshot);
         }
         if let Some(session) = self.sessions.get_mut(&self.session_id) {
+            if let Err(error) = session.hub.cancel(&scarlett_runtime::turn::approval_park::GateScope {
+                thread: scarlett_runtime::turn::approval_park::Field::Is(&previous),
+                ..Default::default()
+            }) {
+                tracing::error!(%error, "closing switched controller wait failed");
+            }
             session.thread.clone_from(&self.target_thread);
         }
         BindOutcome::Switched {
@@ -1028,6 +1049,17 @@ pub(in crate::units) async fn handle(
             },
         );
     } else if let Some(session) = sessions.get_mut(id) {
+        if session.thread != thread {
+            if let Err(error) = super::pending::close(&storage.pool, id, &session.thread, None).await {
+                return error_response(error.into(), headers);
+            }
+            if let Err(error) = session.hub.cancel(&scarlett_runtime::turn::approval_park::GateScope {
+                thread: scarlett_runtime::turn::approval_park::Field::Is(&session.thread),
+                ..Default::default()
+            }) {
+                tracing::error!(%error, "closing switched controller wait failed");
+            }
+        }
         if session.thread != thread
             && let Some(events) = &session.stream
         {

@@ -78,6 +78,12 @@ fn parse_approval(body: Option<&Value>) -> Result<Parsed, Vec<Value>> {
     if !tool_call_id.is_some_and(Value::is_string) {
         issues.push(type_issue("toolCallId", "string", tool_call_id));
     }
+    let run_id = body.get("runId");
+    if run_id.is_some_and(|value| !value.is_string()) {
+        issues.push(type_issue("runId", "string", run_id));
+    } else if run_id.is_some_and(|value| value.as_str().is_some_and(str::is_empty)) {
+        issues.push(json!({"field":"runId","message":"Too small: expected string to have >=1 characters"}));
+    }
     let approved = body.get("approved");
     if !approved.is_some_and(Value::is_boolean) {
         issues.push(type_issue("approved", "boolean", approved));
@@ -105,7 +111,7 @@ fn parse_approval(body: Option<&Value>) -> Result<Parsed, Vec<Value>> {
             .map_or_else(String::new, str::to_owned),
         approved: approved.and_then(Value::as_bool).unwrap_or(false),
         always_allow: always_allow.and_then(Value::as_bool).unwrap_or(false),
-        run_id: None,
+        run_id: run_id.and_then(Value::as_str).map(str::to_owned),
         resume_data: Value::Null,
     })
 }
@@ -156,6 +162,7 @@ fn parse_suspension(body: Option<&Value>) -> Result<Parsed, Vec<Value>> {
 }
 
 pub(super) async fn handle(
+    runtime: Option<&super::turn::TurnRuntime>,
     registry: &Registry,
     storage: &ProjectReads,
     controller: &str,
@@ -204,11 +211,7 @@ pub(super) async fn handle(
         );
     }
     let session_id = hono_decode_component(session_id);
-    let _transition = if route == "tool-suspension" || headers.contains_key(super::THREAD_HEADER) {
-        Some(registry.transition_guard(&session_id).await)
-    } else {
-        None
-    };
+    let _transition = registry.transition_guard(&session_id).await;
     let hub = match registry.session_hub(storage, &session_id).await {
         Ok(Some(hub)) => hub,
         Ok(None) => {
@@ -262,6 +265,25 @@ pub(super) async fn handle(
             headers,
         );
     };
+    if let Some(runtime) = runtime && let Some(resource) = registry.resource_for(&session_id).await {
+        let response = durable_response(runtime, registry, storage, &session_id, &resource, &thread, route, &parsed, &hub).await;
+        match response {
+            Ok(Some((status, body, message))) => {
+                if let Some(message) = message {
+                    emit_resume_error(registry, storage, &hub, &session_id, &thread, message).await;
+                }
+                if body["ok"] == true && let Some(events) = registry.stream_for(&session_id).await {
+                    super::stream::clear_approval(&events, &thread, &parsed.tool_call_id);
+                }
+                return native_json(status, body, headers);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::error!(%error, "controller wait response failed");
+                return native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":"controller wait response failed"}), headers);
+            }
+        }
+    }
     let (status, body, suspension_error) = if route == "tool-approval" {
         let (status, body) = approval_response(&hub, &parsed, &thread);
         if body["ok"].as_bool() == Some(true) {
@@ -287,6 +309,56 @@ pub(super) async fn handle(
     native_json(status, body, headers)
 }
 
+async fn durable_response(
+    runtime: &super::turn::TurnRuntime, registry: &Registry, storage: &ProjectReads,
+    session: &str, resource: &str, thread: &str, route: &str, parsed: &Parsed, hub: &ApprovalHub,
+) -> Result<Option<(StatusCode, Value, Option<String>)>, sqlx::Error> {
+    use scarlett_runtime::turn::{approval_park::DEFAULT_DECLINE_REASON, controller_turn::{WaitAnswer, WaitKind}};
+    let Some(wait) = super::pending::Wait::load(&storage.pool, resource, thread).await? else { return Ok(None); };
+    let interactive = matches!(wait.kind.0, WaitKind::Interactive(_));
+    let not_pending = || Some((StatusCode::OK, json!({"ok":false,"reason":if route == "tool-approval" { "not_pending" } else { "no_pending_suspension" }}), None));
+    if wait.session_id != session || wait.call_id != parsed.tool_call_id
+        || parsed.run_id.as_ref().is_some_and(|run| run != &wait.run_id)
+        || interactive != (route == "tool-suspension")
+    {
+        return Ok(not_pending());
+    }
+    let live = hub.with_state(|state| {
+        if interactive {
+            state.suspension_tool_name(Some(&wait.call_id), Some(thread), Some(&wait.run_id)).is_some()
+        } else {
+            state.is_armed(Some(&wait.call_id), Some(thread), Some(&wait.run_id))
+        }
+    }).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    if !live && (wait.phase == "interrupted" || (wait.dispatched || wait.phase == "executing") && wait.owner_id != registry.wait_owner) {
+        return Ok(Some((StatusCode::OK, json!({"ok":false,"reason":"interrupted"}), None)));
+    }
+    if !live && wait.owner_id == registry.wait_owner { return Ok(not_pending()); }
+    let answer = if interactive {
+        if let Some(message) = invalid_resume(&wait.tool_name, &parsed.resume_data) {
+            return Ok(Some((StatusCode::BAD_REQUEST, json!({"ok":false,"reason":"invalid_resume_data"}), Some(message))));
+        }
+        WaitAnswer::Interactive(parsed.resume_data.clone())
+    } else if parsed.approved {
+        if parsed.always_allow { WaitAnswer::AlwaysApproved } else { WaitAnswer::Approved }
+    } else {
+        WaitAnswer::Denied(DEFAULT_DECLINE_REASON.to_owned())
+    };
+    if !(wait.answer(&storage.pool, &answer).await?
+        || !live && wait.phase == "answered" && wait.answer.as_ref() == serde_json::to_value(&answer).ok().as_ref())
+    {
+        return Ok(not_pending());
+    }
+    if live { return Ok(None); }
+    match runtime.resume_wait(registry, storage, wait, answer).await {
+        Ok(()) => Ok(Some((StatusCode::OK, json!({"ok":true}), None))),
+        Err(error) => {
+            tracing::warn!(%error, "durable controller wait could not resume");
+            Ok(Some((StatusCode::CONFLICT, json!({"ok":false,"reason":"resume_unavailable"}), None)))
+        }
+    }
+}
+
 impl Registry {
     async fn thread_for_hub(&self, id: &str, hub: &Arc<ApprovalHub>) -> Option<String> {
         self.shard(id)
@@ -306,12 +378,59 @@ impl Registry {
             .map(|session| Arc::clone(&session.hub))
     }
 
+    async fn durable_parked_answer(
+        &self, storage: &ProjectReads, runtime: &super::turn::TurnRuntime,
+        id: &str, requested: Option<&str>, decline: Option<&str>,
+    ) -> Result<Option<Option<(String, String)>>, Box<dyn std::error::Error + Send + Sync>> {
+        use scarlett_runtime::turn::{approval_park::DEFAULT_DECLINE_REASON, controller_turn::{WaitAnswer, WaitKind}};
+        let Some(hub) = self.session_hub(storage, id).await? else { return Ok(Some(None)); };
+        let Some(thread) = self.thread_for_hub(id, &hub).await else { return Ok(Some(None)); };
+        let Some(resource) = self.resource_for(id).await else { return Ok(Some(None)); };
+        let Some(wait) = super::pending::Wait::load(&storage.pool, &resource, &thread).await? else { return Ok(None); };
+        if wait.session_id != id || !matches!(wait.kind.0, WaitKind::Approval)
+            || requested.is_some_and(|call| call != wait.call_id) {
+            return Ok(Some(None));
+        }
+        let live = hub.with_state(|state| state.is_armed(Some(&wait.call_id), Some(&thread), Some(&wait.run_id)))?;
+        if !live && (wait.dispatched || wait.phase == "executing" || wait.owner_id == self.wait_owner) {
+            return Ok(Some(None));
+        }
+        let answer = match decline {
+            Some(reason) => WaitAnswer::Denied(if reason.trim().is_empty() { DEFAULT_DECLINE_REASON } else { reason }.to_owned()),
+            None => WaitAnswer::Approved,
+        };
+        if !(wait.answer(&storage.pool, &answer).await?
+            || !live && wait.phase == "answered" && wait.answer.as_ref() == Some(&serde_json::to_value(&answer)?)) {
+            return Ok(Some(None));
+        }
+        if live { return Ok(None); }
+        let result = (wait.call_id.clone(), wait.tool_name.clone());
+        if let Err(error) = runtime.resume_wait(self, storage, wait, answer).await {
+            tracing::warn!(%error, "parked controller approval cannot resume");
+            return Ok(Some(None));
+        }
+        Ok(Some(Some(result)))
+    }
+
     pub(in crate::units) async fn answer_parked(
         &self,
+        storage: &ProjectReads,
+        runtime: Option<&super::turn::TurnRuntime>,
         id: &str,
         requested: Option<&str>,
         decline: Option<&str>,
     ) -> Result<Option<(String, String)>, (StatusCode, String)> {
+        let _transition = self.transition_guard(id).await;
+        if let Some(runtime) = runtime {
+            match self.durable_parked_answer(storage, runtime, id, requested, decline).await {
+                Ok(Some(result)) => return Ok(result),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::error!(%error, "parked controller approval recovery failed");
+                    return Err((StatusCode::INTERNAL_SERVER_ERROR, "internal_error".to_owned()));
+                }
+            }
+        }
         let sessions = self.shard(id).lock().await;
         let Some(session) = sessions.get(id).filter(|s| !s.thread.is_empty()) else {
             return Ok(None);
@@ -367,7 +486,7 @@ fn approval_response(hub: &ApprovalHub, parsed: &Parsed, thread: &str) -> (Statu
             state.is_armed(
                 Some(parsed.tool_call_id.as_str()),
                 Some(thread),
-                None,
+                parsed.run_id.as_deref(),
             )
         })
     {
@@ -384,7 +503,7 @@ fn approval_response(hub: &ApprovalHub, parsed: &Parsed, thread: &str) -> (Statu
             decision: Some(decision),
             call: Some(parsed.tool_call_id.as_str()),
             thread: Some(thread),
-            run: None,
+            run: parsed.run_id.as_deref(),
             decline_reason: None,
         };
         match hub.respond_to_approval(response) {
@@ -418,14 +537,7 @@ fn suspension_response(
         let Some(name) = state.suspension_tool_name(call, thread, run) else {
             return (StatusCode::OK, json!({"ok":false,"reason":"no_pending_suspension"}), None);
         };
-        let valid = match name.as_str() {
-            "ask_user" => resume_valid(&parsed.resume_data),
-            "submit_plan" => matches!(parsed.resume_data["action"].as_str(), Some("approved" | "rejected"))
-                && parsed.resume_data.get("feedback").is_none_or(Value::is_string),
-            _ => true,
-        };
-        if !valid {
-            let message = if name == "ask_user" { resume_error_message(&parsed.resume_data) } else { format!("Invalid answer for {name}.") };
+        if let Some(message) = invalid_resume(&name, &parsed.resume_data) {
             return (StatusCode::BAD_REQUEST, json!({"ok":false,"reason":"invalid_resume_data"}), Some(message));
         }
         match state.respond_to_suspension(parsed.resume_data.clone(), call, thread, run) {
@@ -450,7 +562,7 @@ async fn emit_resume_error(
         let mut sessions = registry.shard(session_id).lock().await;
         match super::lifecycle::resume_session(&mut sessions, storage, session_id).await {
             Ok(Some(session)) if Arc::ptr_eq(&session.hub, hub) && session.thread == thread => {
-                session.events(&storage.pool).await.ok().map(|events| (events, session.resource.clone()))
+                session.events(&storage.pool, session_id, &registry.wait_owner).await.ok().map(|events| (events, session.resource.clone()))
             }
             _ => None,
         }
@@ -459,6 +571,15 @@ async fn emit_resume_error(
         super::stream::publish_notice(&events, &resource, thread, json!({
             "type":"error","error":{"name":"Error","message":message}
         }));
+    }
+}
+
+fn invalid_resume(name: &str, data: &Value) -> Option<String> {
+    match name {
+        "ask_user" if !resume_valid(data) => Some(resume_error_message(data)),
+        "submit_plan" if !matches!(data["action"].as_str(), Some("approved" | "rejected"))
+            || data.get("feedback").is_some_and(|value| !value.is_string()) => Some(format!("Invalid answer for {name}.")),
+        _ => None,
     }
 }
 
@@ -536,6 +657,7 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(header::CONTENT_TYPE, "application/json".parse()?);
         let response = handle(
+            None,
             registry,
             storage,
             "code",

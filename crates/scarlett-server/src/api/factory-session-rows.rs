@@ -284,6 +284,12 @@ pub(super) async fn get(
             }
         }
     }
+    let session_ids: Vec<&str> = sessions.iter().map(|session| session.session_id.as_str()).collect();
+    let saved: Vec<String> = sqlx::query_scalar(
+        "SELECT session_id FROM public.controller_pending_invocations
+         WHERE session_id=ANY($1) AND (phase='waiting' OR (phase='answered' AND owner_id<>$2)) AND (NOT dispatched OR owner_id=$2)",
+    ).bind(session_ids).bind(&registry.wait_owner).fetch_all(&mut *tx).await?;
+    parked.extend(saved.iter().map(String::as_str));
     let Some(entries) = session_entries(&sessions, &cards, &awaiting, &running, &parked) else {
         return Ok(Read::ServerError("Failed to build session rows"));
     };

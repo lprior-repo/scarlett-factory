@@ -37,6 +37,14 @@ impl PgTurnRowSink {
             .map_err(translation)
     }
 
+    pub async fn stage_terminal(&self, rows: &[serde_json::Value]) -> Result<Transaction<'static, Postgres>, FactoryError> {
+        let scope = self.scope.turn_scope();
+        let messages = parse_turn_rows(scope, rows).map_err(translation)?;
+        let fence = self.fence.as_ref().map(RunFence::run_write_fence);
+        stage_turn_messages(&self.pool, scope, &messages, fence, &self.persisted_ids)
+            .await.map(|(tx, _)| tx).map_err(translation)
+    }
+
     #[must_use]
     pub fn with_fence(mut self, fence: RunFence) -> Self {
         self.fence = Some(fence);

@@ -4,7 +4,7 @@ use axum::Extension;
 use axum::body::to_bytes;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, Request};
-use axum::http::{Method, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
 use scarlett_runtime::turn::FactoryError;
@@ -67,6 +67,21 @@ async fn find_session(
         .bind(LOCAL)
         .fetch_optional(pool)
         .await
+}
+
+#[cfg(target_os = "linux")]
+pub(super) async fn restore_controller_workspace(
+    storage: &ProjectReads, session_id: &str, resource: &str, expected: &Value,
+) -> Result<(), FactoryError> {
+    let missing = || FactoryError::new("controller workspace authorization is unavailable");
+    let session = find_session(&storage.pool, storage.integrations, session_id).await
+        .map_err(|error| FactoryError::new(error.to_string()))?.ok_or_else(missing)?;
+    sandbox::permit_start(&session, &HeaderMap::new()).map_err(|_| missing())?;
+    let mapping = storage.session_workspace_map.as_ref().and_then(|map| map.find(
+        session_id, &session.id, &session.org_id, &session.user_id,
+        session.factory_project_id.as_deref()?, session.value["projectRepositoryId"].as_str()?,
+    )).filter(|mapping| mapping.resume_scope() == *expected).ok_or_else(missing)?;
+    sandbox::restore_workspace(storage, session_id, resource, &session, mapping).await
 }
 
 async fn run_bound(

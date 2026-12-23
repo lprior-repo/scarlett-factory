@@ -100,6 +100,8 @@ mod steer;
 mod active_run;
 #[path = "factory-scarlett-api-agent-controller-approval.rs"]
 pub(super) mod approval;
+#[path = "factory-controller-pending-invocations.rs"]
+pub(super) mod pending;
 #[path = "factory-controller-turn.rs"]
 mod turn;
 
@@ -946,6 +948,7 @@ pub(super) async fn handle(
         && matches!(*route, "tool-approval" | "tool-suspension")
     {
         return approval::handle(
+            parts.extensions.get::<Arc<turn::TurnRuntime>>().map(Arc::as_ref),
             &registry,
             &storage,
             controller,

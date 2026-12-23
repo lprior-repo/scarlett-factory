@@ -78,6 +78,7 @@ pub(super) async fn handle(
     let scope = Scope {
         pool: &storage.pool,
         project: &project,
+        integrations: storage.integrations,
         registry: request.extensions().get::<std::sync::Arc<super::factory_scarlett_api_agent_controller::Registry>>().map(std::sync::Arc::as_ref),
     };
     match scope.read(query).await {
@@ -111,6 +112,7 @@ pub(super) async fn handle(
 struct Scope<'a> {
     pool: &'a PgPool,
     project: &'a str,
+    integrations: &'a [&'a str],
     registry: Option<&'a super::factory_scarlett_api_agent_controller::Registry>,
 }
 
@@ -277,9 +279,25 @@ impl Scope<'_> {
              WHERE org_id=$1 AND factory_project_id=$2 AND closed_at IS NULL AND started_at IS NOT NULL \
              ORDER BY started_at DESC, kickoff_id DESC LIMIT 200",
         ).bind(ORG).bind(self.project).fetch_all(self.pool).await?;
-        let mut waiting = Vec::new();
+        let saved = sqlx::query_as::<_, (String, String, String, Option<String>, i64, String)>(
+            "SELECT w.run_id, w.session_id, w.thread_id, s.title, (extract(epoch FROM w.updated_at)*1000)::bigint, w.tool_name
+             FROM public.controller_pending_invocations w JOIN source_control_sessions s ON s.session_id=w.session_id
+             JOIN factory_project_repositories pr ON pr.id::text=s.project_repository_id
+             JOIN factory_project_source_control_connections c ON c.id::text=pr.connection_id
+             WHERE (w.phase='waiting' OR (w.phase='answered' AND w.owner_id<>$4)) AND NOT w.dispatched AND s.org_id=$1 AND s.factory_project_id=$2
+             AND c.factory_project_id=$2 AND c.integration_id=ANY($3)
+             AND (s.visibility IS DISTINCT FROM 'private' OR s.user_id=$1)
+             ORDER BY w.updated_at DESC, w.run_id DESC LIMIT 200",
+        ).bind(ORG).bind(self.project).bind(self.integrations).bind(&registry.wait_owner).fetch_all(self.pool).await?;
+        let mut pending = saved;
         for (run, session, thread, title, started) in runs {
             if let Some(tool) = registry.pending_run_tool(&session, &thread, &run).await {
+                pending.push((run, session, thread, title, started, tool));
+            }
+        }
+        pending.sort_unstable_by(|a, b| (b.4, &b.0).cmp(&(a.4, &a.0)));
+        let mut waiting = Vec::new();
+        for (run, session, thread, title, started, tool) in pending.into_iter().take(200) {
                 let detail = match tool.as_str() {
                     "ask_user" => "Agent is waiting for an answer",
                     "submit_plan" => "Plan waiting for review",
@@ -293,7 +311,6 @@ impl Scope<'_> {
                     "read":false,"archived":false,"occurrence":0,
                     "target":{"kind":"thread","sessionId":session,"threadId":thread},"sessionId":session,
                 }));
-            }
         }
         Ok(waiting)
     }

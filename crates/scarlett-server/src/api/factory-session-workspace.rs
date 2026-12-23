@@ -124,7 +124,29 @@ impl Mappings {
     }
 }
 
+pub(super) fn registered_scope(binding: &WorkspaceBinding, user: &str) -> serde_json::Value {
+    json!({"binding":binding.key(),"repository":binding.repository_id.to_string(),
+        "revision":binding.pinned_revision,"principal":user})
+}
+
 impl Mapping {
+    pub(super) fn resume_scope(&self) -> serde_json::Value {
+        registered_scope(&self.binding(), &self.owner_id)
+    }
+
+    fn binding(&self) -> WorkspaceBinding {
+        WorkspaceBinding {
+            row_id: self.session_row_id,
+            link_id: self.project_repository_id,
+            project_id: self.factory_project_id,
+            repository_id: self.repository_id,
+            repository_slug: self.repository_slug.clone(),
+            org_id: self.org_id.clone(),
+            owner_id: self.owner_id.clone(),
+            pinned_revision: Some(self.revision.clone()),
+        }
+    }
+
     fn snapshot_scope(&self) -> [u8; 32] {
         let mut hash = Sha256::new();
         hash.update(b"scarlett-session-workspace-v1\0");
@@ -155,16 +177,7 @@ impl Mapping {
         storage: &ProjectReads,
         session: &str,
     ) -> Result<(), PublishError> {
-        let binding = WorkspaceBinding {
-            row_id: self.session_row_id,
-            link_id: self.project_repository_id,
-            project_id: self.factory_project_id,
-            repository_id: self.repository_id,
-            repository_slug: self.repository_slug.clone(),
-            org_id: self.org_id.clone(),
-            owner_id: self.owner_id.clone(),
-            pinned_revision: Some(self.revision.clone()),
-        };
+        let binding = self.binding();
         let mirror = self.mirror_path.clone();
         let revision = self.revision.clone();
         let scope = self.snapshot_scope();

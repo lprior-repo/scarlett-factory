@@ -294,6 +294,12 @@ impl ApprovalRegistry {
         Some(self.resolved.remove(index).1)
     }
 
+    pub fn grant_category(&mut self, tool: &str, thread: &str) {
+        if !self.always_allow.iter().any(|(name, scoped)| name == tool && scoped.as_deref() == Some(thread)) {
+            self.always_allow.push((tool.to_owned(), Some(thread.to_owned())));
+        }
+    }
+
     pub fn always_allowed(&self) -> &[(String, Option<String>)] {
         &self.always_allow
     }
@@ -627,6 +633,10 @@ impl ParkingApprovalGate {
 }
 
 impl ParkingApprovalGate {
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
+    }
+
     fn register_gate(&self, call_id: &str, name: &str, args: &Value) -> Result<(), FactoryError> {
         let mut state = self.hub.lock()?;
         if state.closed {
@@ -712,6 +722,10 @@ impl AsyncApprovalGate for ParkingApprovalGate {
                     if let Some(answer) = state.take_resume(call, &self.run) {
                         self.interactive = None;
                         return Ok(Some(answer.data));
+                    }
+                    let key = owner(call, Some(&self.thread), Some(&self.run));
+                    if !state.suspensions.iter().any(|pending| pending.owner == key) {
+                        return Err(FactoryError::new("interactive gate was closed"));
                     }
                 }
                 tokio::select! {

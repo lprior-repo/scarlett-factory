@@ -88,6 +88,7 @@ pub(super) enum Update {
     Rebind(Arc<Snapshot>),
     Refresh(Arc<Snapshot>),
     ApprovalCleared(Option<String>, String),
+    WaitAborted(String),
     ModelEvents(Vec<Value>),
     Start(TurnScope),
     Turn(TurnScope, Value),
@@ -102,9 +103,29 @@ pub(super) type Events = SessionSseFanout<
     fn(&Bootstrap, SseView) -> Vec<SseMessage>,
 >;
 
+#[cfg(test)]
 pub(super) fn events(snapshot: Snapshot) -> Arc<Events> {
+    restored_events(snapshot, None, "")
+}
+
+pub(super) fn restored_events(snapshot: Snapshot, wait: Option<super::pending::Wait>, owner: &str) -> Arc<Events> {
+    let mut approval = None;
+    let mut live = None;
+    if let Some(wait) = wait {
+        if wait.phase == "interrupted" || wait.owner_id != owner && (wait.dispatched || wait.phase == "executing") {
+            let event = json!({"type":"error","threadId":wait.thread_id,"error":{
+                "name":"ControllerTurnInterrupted","message":"The previous controller turn was interrupted and cannot be resumed."}});
+            approval = Some(PendingApproval {
+                thread_id: Some(wait.thread_id), tool_call_id: wait.call_id,
+                frame: SseFrame::new(format!("data: {event}\n\n")),
+            });
+        } else if wait.phase == "waiting" || (wait.phase == "answered" && wait.owner_id != owner) {
+            apply_approval(&mut approval, &wait.event());
+            live = Some(LiveTurn { id: Arc::from(wait.run_id), messages: Vec::new(), running: true });
+        }
+    }
     Arc::new(Events::new(
-        (Arc::new(snapshot), None, None),
+        (Arc::new(snapshot), approval, live),
         |current, next| match next {
             Update::Rebind(snapshot) => {
                 if current.0.binding != snapshot.binding {
@@ -139,6 +160,12 @@ pub(super) fn events(snapshot: Snapshot) -> Arc<Events> {
                 })
                 {
                     current.1 = None;
+                }
+            }
+            Update::WaitAborted(thread) => {
+                if current.0.binding.as_ref().is_some_and(|(_, bound)| bound == thread) {
+                    current.1 = None;
+                    current.2 = None;
                 }
             }
             Update::ModelEvents(events) => {
@@ -302,6 +329,15 @@ pub(super) fn publish_model_events<const N: usize>(events: &Events, raw: [Value;
     ) {
         tracing::debug!(%error, "controller model events not delivered");
     }
+}
+
+pub(super) fn clear_wait(events: &Events, thread: &str) {
+    let event = json!({"type":"agent_end","reason":"aborted","threadId":thread});
+    let _ = events.publish_with(&Update::WaitAborted(thread.to_owned()), |state| {
+        state.1.as_ref().is_some_and(|approval| approval.thread_id.as_deref() == Some(thread))
+            .then(|| EventFrames::shared(SseFrame::new(format!("data: {event}\n\n"))))
+            .into_iter().collect::<Vec<_>>()
+    }, Instant::now());
 }
 
 pub(super) fn clear_approval(events: &Events, thread_id: &str, tool_call_id: &str) {

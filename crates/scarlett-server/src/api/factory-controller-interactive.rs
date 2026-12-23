@@ -20,6 +20,16 @@ pub(super) enum PlanWorkspace {}
 
 #[cfg(target_os = "linux")]
 impl PlanWorkspace {
+    pub(super) fn resume_scope(&self) -> Value {
+        match self {
+            Self::Root(root) => json!({"root":root}),
+            Self::Draft(_) => Value::Null,
+            Self::Registered { entry, user, .. } => {
+                super::super::super::factory_session_workspace::registered_scope(entry.binding(), user)
+            }
+        }
+    }
+
     fn root(&self) -> Option<std::path::PathBuf> {
         match self {
             Self::Root(root) => Some(root.clone()),
