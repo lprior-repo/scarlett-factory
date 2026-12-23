@@ -2014,6 +2014,13 @@ mod tests {
             fs::read_to_string(checkout.roots.worktree.join("value.txt"))?,
             "pinned\n"
         );
+        for rejected_patch in [
+            "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 100755\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+throwaway\n",
+            "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 120000\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+value.txt\n\\ No newline at end of file\n",
+        ] {
+            let error = checkout.apply_patch(rejected_patch).await.err().ok_or("accepted")?;
+            assert!(error.contains("throwaway.txt") && error.contains("ordinary files"), "{error}");
+        }
         // Without a verifier policy the server names only what no policy allows.
         let configuration = "diff --git a/.cargo/config.toml b/.cargo/config.toml\nnew file mode 100644\n--- /dev/null\n+++ b/.cargo/config.toml\n@@ -0,0 +1 @@\n+[build]\n";
         let error = checkout.apply_patch(configuration).await.err().ok_or("accepted")?;
