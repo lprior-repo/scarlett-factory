@@ -183,10 +183,10 @@ fn evaluator_rejects_candidate_patch_that_changes_a_protected_test() -> TestResu
 
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("manifest_policy"), "unexpected verifier result: {stderr}");
+    assert!(stderr.contains("separate_policy_review"), "unexpected verifier result: {stderr}");
     let records = RejectionHistory::open(&store_path)?.records()?;
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].code(), "manifest_policy");
+    assert_eq!(records[0].code(), "separate_policy_review");
     assert!(!root.path().join("cache").exists());
     Ok(())
 }

@@ -2635,10 +2635,10 @@ pub(super) async fn submit_signal(
                     }
                     Err(error) => return Err(TurnStartError::Signal(error)),
                 }
-                match runtime.start_input(
+                match Box::pin(runtime.start_input(
                     registry, storage, session_id, Some(&binding.thread), None, &run_id,
                     (&message.text, Some((binding, &mut message.signal))), None,
-                ).await {
+                )).await {
                     Ok(turn) => return Ok(Some(turn)),
                     Err(TurnStartError::Conflict(_)) => {
                         #[cfg(test)]
