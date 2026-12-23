@@ -10,7 +10,7 @@ use super::observability_analytics::{
     json_type_name, root_issue, static_member, string_issue, string_issue_message,
 };
 use super::observability_feedback_percentiles::{
-    Bind, FeedbackFilters as Filters, feedback_conditions, validate_feedback_filters,
+    Bind, FEEDBACK_MEASURE, FeedbackFilters as Filters, feedback_conditions, validate_feedback_filters,
 };
 use super::observability_numeric_aggregate::{AggregateError, STATEMENT_TIMEOUT_SQL};
 
@@ -207,7 +207,7 @@ pub(super) fn resolve_group_by(keys: &[String], columns: &[&str]) -> Result<Vec<
 fn dimension_expression(key: &str) -> String {
     match key {
         "feedbackId" => "id".to_owned(),
-        "valueNumber" => "(payload->>'value')::double precision".to_owned(),
+        "valueNumber" => "measure".to_owned(),
         "timestamp" => "\"timestamp\"::text".to_owned(),
         "feedbackSource" => FEEDBACK_SOURCE.to_owned(),
         "executionSource" => EXECUTION_SOURCE.to_owned(),
@@ -303,11 +303,11 @@ async fn fetch(
     }
     let grouped = format!(
         "SELECT {selection}, {} AS \"value\" \
-         FROM {TABLE} WHERE {where_clause} \
+         FROM (SELECT id, payload, timestamp, {FEEDBACK_MEASURE} AS measure FROM {TABLE} WHERE {where_clause}) AS samples WHERE measure IS NOT NULL \
          GROUP BY {grouping} ORDER BY \"value\" DESC NULLS LAST {limit}",
         super::observability_analytics::aggregate_numeric_expression(
             request.aggregation,
-            "feedback"
+            "measure"
         )
     );
     let sql = format!(
