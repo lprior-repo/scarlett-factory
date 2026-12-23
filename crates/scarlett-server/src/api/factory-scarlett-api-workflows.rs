@@ -243,6 +243,14 @@ pub(super) fn run_state_conflict(
     headers: &HeaderMap,
 ) -> Option<Response> {
     match (route, status) {
+        ("time-travel" | "time-travel-stream", Some("running" | "waiting")) => Some(native_json(
+            StatusCode::CONFLICT,
+            json!({
+                "code":"WORKFLOW_TIME_TRAVEL_RUN_RUNNING",
+                "error":"This workflow run is still running, cannot time travel"
+            }),
+            headers,
+        )),
         ("restart", Some("suspended" | "canceled" | "bailed")) => Some(native_json(
             StatusCode::OK,
             json!({"message":"Workflow run restarted"}),
@@ -276,7 +284,10 @@ async fn bulk_restart(
     if background && spawn_bulk_restart_sweep(pool, workflow_id, workflow).await {
         return native_json(StatusCode::OK, json!({"message": BULK_RESTART_MESSAGE}), headers);
     }
-    execution::bulk_restart_sweep(pool, workflow_id, workflow).await;
+    if let Err(cause) = execution::bulk_restart_sweep(pool, workflow_id, workflow).await {
+        tracing::warn!(%cause, workflow_id, "Could not list active workflow runs for bulk restart");
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "Error restarting workflow", headers);
+    }
     native_json(StatusCode::OK, json!({"message": BULK_RESTART_MESSAGE}), headers)
 }
 
@@ -294,7 +305,9 @@ async fn spawn_bulk_restart_sweep(pool: &PgPool, workflow_id: &str, workflow: &V
     let workflow = workflow.clone();
     tasks.spawn(async move {
         let _permit = permit;
-        execution::bulk_restart_sweep(&pool, &workflow_id, &workflow).await;
+        if let Err(cause) = execution::bulk_restart_sweep(&pool, &workflow_id, &workflow).await {
+            tracing::warn!(%cause, workflow_id, "Could not list active workflow runs for bulk restart");
+        }
     });
     true
 }
@@ -374,13 +387,6 @@ pub(super) const PROCESSORS: [(&str, &[&str]); 2] = [
 
 pub(super) fn is_processor_workflow(workflow_id: &str) -> bool {
     PROCESSORS.iter().any(|(id, _)| *id == workflow_id)
-}
-
-pub(super) fn processor_step_ids(workflow_id: &str) -> Option<&'static [&'static str]> {
-    PROCESSORS
-        .iter()
-        .find(|(id, _)| *id == workflow_id)
-        .map(|(_, steps)| *steps)
 }
 
 fn js_truthy(value: Option<&Value>) -> bool {

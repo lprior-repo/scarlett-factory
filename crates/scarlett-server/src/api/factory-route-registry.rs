@@ -30,7 +30,10 @@ pub(super) fn is_registered(method: &Method, path: &str) -> bool {
             || path_matches("/api/agents/:agentId/decline-tool-call", path)
             || path_matches("/api/agents/:agentId/approve-tool-call-generate", path)
             || path_matches("/api/agents/:agentId/decline-tool-call-generate", path)
-            || path_matches("/api/agents/:agentId/stream/ui", path)))
+            || path_matches("/api/agents/:agentId/stream/ui", path)
+            || path_matches("/api/workflows/:workflowId/restart-all-active-workflow-runs", path)
+            || path_matches("/api/workflows/:workflowId/restart-all-active-workflow-runs-async", path)
+            || path_matches("/api/workflows/:workflowId/time-travel-stream", path)))
         || registered_in(ROUTES, &[], false, method, path)
 }
 

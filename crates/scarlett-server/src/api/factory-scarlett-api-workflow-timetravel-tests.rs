@@ -5,36 +5,26 @@ use axum::{
 };
 use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
-use std::error::Error;
+use sqlx::PgPool;
+use std::{error::Error, time::Duration};
 use tower::ServiceExt;
 
-const INPUT_WORKFLOW: &str = "code-agent-input-processor";
-const OUTPUT_WORKFLOW: &str = "code-agent-output-processor";
-const RECORD_SEPARATOR: char = '\u{1e}';
+type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
-const INPUT_STEPS: [&str; 9] = [
-    "processor:task-state",
-    "processor:goal-state",
-    "processor:factory-environment",
-    "processor:factory-sessions",
-    "processor:factory-phase",
-    "processor:factory-work-item",
-    "processor:plan-rejection-abort",
-    "processor:agents-md-injector",
-    "processor:scarlettcode-account-start-notice",
-];
-const OUTPUT_STEPS: [&str; 2] = [
-    "processor:cyber-refusal-handler",
-    "processor:factory-reply-credential",
-];
+const INPUT: &str = "code-agent-input-processor";
+const OUTPUT: &str = "code-agent-output-processor";
+const TASK: &str = "processor:task-state";
+const GOAL: &str = "processor:goal-state";
+const CYBER: &str = "processor:cyber-refusal-handler";
+const REPLY: &str = "processor:factory-reply-credential";
 
-async fn mounted_router() -> Result<(ReplayDb, Router), Box<dyn Error>> {
+async fn mounted() -> TestResult<(ReplayDb, PgPool, Router)> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
     let storage =
         crate::units::factory_scarlett_api_agent_controller::test_support::storage_at(&db.url());
-    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-    let router = crate::units::test_app(storage);
-    Ok((db, router))
+    let pool = storage.pool.clone();
+    crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
+    Ok((db, pool, crate::units::test_app(storage)))
 }
 
 async fn request(
@@ -42,425 +32,222 @@ async fn request(
     method: Method,
     path: &str,
     body: Option<Value>,
-) -> Result<(StatusCode, Value, String), Box<dyn Error>> {
-    let mut builder = axum::http::Request::builder()
+) -> TestResult<(StatusCode, String)> {
+    let request = axum::http::Request::builder()
         .method(method)
         .uri(path)
         .header("host", "localhost")
-        .header("origin", "http://localhost");
-    if body.is_some() {
-        builder = builder.header("content-type", "application/json");
-    }
-    let request =
-        builder.body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))?;
+        .header("origin", "http://localhost")
+        .header("content-type", "application/json")
+        .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))?;
     let response = router.clone().oneshot(request).await?;
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 1_048_576).await?;
-    let body_text = String::from_utf8_lossy(&bytes).to_string();
-    let json_body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    Ok((status, json_body, body_text))
+    Ok((status, String::from_utf8(bytes.to_vec())?))
 }
 
-fn messages(content: &str) -> Value {
-    json!([{"role": "user", "content": content}])
-}
-
-fn step_record(phase: &str, content: &str, started_at: i64) -> Value {
-    json!({
-        "status": "success",
-        "startedAt": started_at,
-        "endedAt": started_at + 1,
-        "payload": {"phase": phase, "messages": messages(content)},
-        "output": {"phase": phase, "messages": messages(content)}
-    })
-}
-
-async fn seed_completed_run(
-    pool: &sqlx::PgPool,
+async fn post(
+    router: &Router,
     workflow: &str,
     run_id: &str,
-    status: &str,
-) -> Result<(), Box<dyn Error>> {
-    let phase = if workflow == INPUT_WORKFLOW {
-        "input"
-    } else {
-        "outputStep"
-    };
-    let steps = if workflow == INPUT_WORKFLOW {
-        INPUT_STEPS.to_vec()
-    } else {
-        OUTPUT_STEPS.to_vec()
-    };
-    let mut context = serde_json::Map::new();
-    context.insert(
-        "input".to_owned(),
-        json!({"phase": phase, "messages": messages("seeded-input")}),
-    );
-    for (index, id) in steps.iter().enumerate() {
-        context.insert(
-            id.to_string(),
-            step_record(phase, &format!("{id}-out"), 100 + index as i64 * 2),
-        );
-    }
-    let snapshot = json!({
-        "runId": run_id,
-        "status": status,
-        "timestamp": 0,
-        "value": {},
-        "context": Value::Object(context)
-    });
-    sqlx::query(
-        "INSERT INTO scarlett_workflow_snapshot (workflow_name, run_id, snapshot, \"createdAt\", \"updatedAt\", \"updatedAtZ\") VALUES ($1, $2, $3, now(), now(), now())",
+    action: &str,
+    body: Value,
+) -> TestResult<(StatusCode, String)> {
+    request(
+        router,
+        Method::POST,
+        &format!("/api/workflows/{workflow}/{action}?runId={run_id}"),
+        Some(body),
     )
-    .bind(workflow)
+    .await
+}
+
+async fn completed(router: &Router, workflow: &str, run_id: &str) -> TestResult {
+    let phase = if workflow == INPUT { "input" } else { "outputStep" };
+    for (action, body) in [
+        ("create-run", json!({})),
+        ("start", json!({"inputData":{"phase":phase,"messages":[],"stepNumber":37}})),
+    ] {
+        let (status, body) = post(router, workflow, run_id, action, body).await?;
+        assert_eq!(status, StatusCode::OK, "{action}: {body}");
+    }
+    assert_eq!(detail(router, workflow, run_id).await?["status"], "success");
+    Ok(())
+}
+
+async fn detail(router: &Router, workflow: &str, run_id: &str) -> TestResult<Value> {
+    let (status, body) = request(
+        router,
+        Method::GET,
+        &format!("/api/workflows/{workflow}/runs/{run_id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    Ok(serde_json::from_str(&body)?)
+}
+
+#[tokio::test]
+async fn completed_run_time_travel_stream_emits_executed_steps() -> TestResult {
+    let (_db, _pool, router) = mounted().await?;
+    let run_id = "run-tt-stream";
+    completed(&router, OUTPUT, run_id).await?;
+    let before = detail(&router, OUTPUT, run_id).await?;
+    let (status, body) = post(&router, OUTPUT, run_id, "time-travel-stream", json!({"step":REPLY})).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let frames = body.strip_suffix('\u{1e}').ok_or("missing final record separator")?;
+    let events = frames.split('\u{1e}').map(serde_json::from_str).collect::<Result<Vec<Value>, _>>()?;
+    let [start, step_start, step_result, finish] = events.as_slice() else {
+        panic!("expected only the replayed suffix: {events:?}");
+    };
+    assert_eq!(start["type"], "workflow-start");
+    assert_eq!(step_start["type"], "workflow-step-start");
+    assert_eq!(step_start["payload"]["id"], REPLY);
+    assert_eq!(step_result["type"], "workflow-step-result");
+    assert_eq!(step_result["payload"]["id"], REPLY);
+    assert_eq!(finish["type"], "workflow-finish");
+    assert_eq!(finish["payload"]["workflowStatus"], "success");
+    assert_eq!(finish["payload"]["finalWorkflowResult"]["stepNumber"], 37);
+    let after = detail(&router, OUTPUT, run_id).await?;
+    assert_eq!(after["result"], finish["payload"]["finalWorkflowResult"]);
+    assert_eq!(after["steps"][CYBER], before["steps"][CYBER]);
+    assert_eq!(after["steps"][REPLY]["output"], step_result["payload"]["output"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn running_run_time_travel_conflicts_on_both_routes() -> TestResult {
+    let (_db, pool, router) = mounted().await?;
+    let run_id = "run-tt-running";
+    completed(&router, INPUT, run_id).await?;
+    sqlx::query(
+        r#"UPDATE public.scarlett_workflow_runs
+           SET status = 'running', header = jsonb_set(header, '{status}', '"running"')
+           WHERE workflow_name = $1 AND run_id = $2"#,
+    )
+    .bind(INPUT)
     .bind(run_id)
-    .bind(snapshot)
+    .execute(&pool)
+    .await?;
+    let before = detail(&router, INPUT, run_id).await?;
+    for route in ["time-travel", "time-travel-stream"] {
+        let (status, body) = post(&router, INPUT, run_id, route, json!({"step":TASK})).await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        let body: Value = serde_json::from_str(&body)?;
+        assert_eq!(body["code"], "WORKFLOW_TIME_TRAVEL_RUN_RUNNING");
+    }
+    assert_eq!(detail(&router, INPUT, run_id).await?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn unknown_or_nested_time_travel_step_leaves_checkpoint_intact() -> TestResult {
+    let (_db, _pool, router) = mounted().await?;
+    let run_id = "run-tt-invalid";
+    completed(&router, INPUT, run_id).await?;
+    let before = detail(&router, INPUT, run_id).await?;
+    for step in [json!("processor:does-not-exist"), json!([TASK, "processor:not-real"])] {
+        let (status, body) = post(&router, INPUT, run_id, "time-travel", json!({"step":step})).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    assert_eq!(detail(&router, INPUT, run_id).await?, before);
+    Ok(())
+}
+
+async fn distinguish_checkpoint_steps(pool: &PgPool, run_id: &str) -> TestResult {
+    sqlx::query(
+        "UPDATE public.scarlett_workflow_run_entries
+         SET payload = jsonb_set(payload, '{output,stepNumber}',
+             CASE WHEN step_id = $3 THEN '91'::jsonb ELSE '92'::jsonb END)
+         WHERE workflow_name = $1 AND run_id = $2 AND step_id IN ($3, $4) AND kind = 'step'",
+    )
+    .bind(INPUT)
+    .bind(run_id)
+    .bind(TASK)
+    .bind(GOAL)
     .execute(pool)
     .await?;
     Ok(())
 }
 
-async fn stored_snapshot(
-    pool: &sqlx::PgPool,
-    workflow: &str,
-    run_id: &str,
-) -> Result<Value, Box<dyn Error>> {
-    let snapshot = sqlx::query_scalar::<_, Value>(
-        "SELECT snapshot FROM scarlett_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2",
-    )
-    .bind(workflow)
-    .bind(run_id)
-    .fetch_one(pool)
-    .await?;
-    Ok(snapshot)
-}
-
-fn time_travel_path(workflow: &str, route: &str, run_id: &str) -> String {
-    format!("/api/workflows/{workflow}/{route}?runId={run_id}")
-}
-
 #[tokio::test]
-async fn completed_run_time_travel_async_replays_and_persists() -> Result<(), Box<dyn Error>> {
-    let (db, router) = mounted_router().await?;
-    let pool = sqlx::PgPool::connect(&db.url()).await?;
-    let run_id = "run-tt-async";
-    seed_completed_run(&pool, INPUT_WORKFLOW, run_id, "success").await?;
-
-    let (status, body, _) = request(
-        &router,
-        Method::POST,
-        &time_travel_path(INPUT_WORKFLOW, "time-travel", run_id),
-        Some(json!({"step": "processor:task-state"})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["status"], json!("success"));
-    assert_eq!(body["runId"], json!(run_id));
-    assert_eq!(body["steps"]["input"]["phase"], json!("input"));
-    for id in INPUT_STEPS {
-        assert!(
-            body["steps"].get(id).is_some(),
-            "missing replayed step {id}"
-        );
-    }
-    let path = body["stepExecutionPath"].as_array().unwrap();
-    assert_eq!(path.len(), INPUT_STEPS.len());
-    assert_eq!(path[0], json!("processor:task-state"));
-    assert_eq!(
-        path[INPUT_STEPS.len() - 1],
-        json!("processor:scarlettcode-account-start-notice")
-    );
-    assert!(body.get("result").is_some());
-
-    let stored = stored_snapshot(&pool, INPUT_WORKFLOW, run_id).await?;
-    assert_eq!(stored["status"], json!("success"));
-    assert_eq!(stored["steps"]["input"]["phase"], json!("input"));
-    for id in INPUT_STEPS {
-        assert!(stored["steps"].get(id).is_some(), "persisted missing {id}");
-    }
-    assert_eq!(
-        stored["context"]["input"]["phase"],
-        json!("input"),
-        "persisted context input should be the replay envelope input"
-    );
-    assert!(stored.get("result").is_some());
-    Ok(())
-}
-
-#[tokio::test]
-async fn completed_run_time_travel_async_merges_stored_prefix() -> Result<(), Box<dyn Error>> {
-    let (db, router) = mounted_router().await?;
-    let pool = sqlx::PgPool::connect(&db.url()).await?;
-    let run_id = "run-tt-prefix";
-    seed_completed_run(&pool, INPUT_WORKFLOW, run_id, "success").await?;
-
-    // Travel to the third step: the two stored prefix records must survive the merge.
-    let (status, body, _) = request(
-        &router,
-        Method::POST,
-        &time_travel_path(INPUT_WORKFLOW, "time-travel", run_id),
-        Some(json!({"step": "processor:factory-environment"})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["status"], json!("success"));
-    let steps = body["steps"].as_object().unwrap();
-    assert!(steps.contains_key("processor:task-state"));
-    assert!(steps.contains_key("processor:goal-state"));
-    assert!(steps.contains_key("processor:factory-environment"));
-    assert!(steps.contains_key("processor:scarlettcode-account-start-notice"));
-    // stepExecutionPath carries the executed steps from the target onward; the prefix survives in steps.
-    let path = body["stepExecutionPath"].as_array().unwrap();
-    assert_eq!(path.len(), INPUT_STEPS.len() - 2);
-    assert_eq!(path[0], json!("processor:factory-environment"));
-    assert_eq!(path[1], json!("processor:factory-sessions"));
-    assert_eq!(
-        path[INPUT_STEPS.len() - 3],
-        json!("processor:scarlettcode-account-start-notice")
-    );
-    assert_eq!(body["steps"]["input"]["phase"], json!("input"));
-    Ok(())
-}
-
-#[tokio::test]
-async fn completed_run_time_travel_stream_emits_executed_steps() -> Result<(), Box<dyn Error>> {
-    let (db, router) = mounted_router().await?;
-    let pool = sqlx::PgPool::connect(&db.url()).await?;
-    let run_id = "run-tt-stream";
-    seed_completed_run(&pool, OUTPUT_WORKFLOW, run_id, "success").await?;
-
-    let (status, _, body_text) = request(
-        &router,
-        Method::POST,
-        &time_travel_path(OUTPUT_WORKFLOW, "time-travel-stream", run_id),
-        Some(json!({"step": "processor:cyber-refusal-handler"})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK);
-
-    let events: Vec<Value> = body_text
-        .split(RECORD_SEPARATOR)
-        .filter(|frame| !frame.trim().is_empty())
-        .filter_map(|frame| serde_json::from_str(frame).ok())
-        .collect();
-    assert_eq!(events.len(), 1 + OUTPUT_STEPS.len() * 2 + 1);
-    assert_eq!(events[0]["type"], json!("workflow-start"));
-    let starts = events
-        .iter()
-        .filter(|event| event["type"] == json!("workflow-step-start"))
-        .count();
-    let results = events
-        .iter()
-        .filter(|event| event["type"] == json!("workflow-step-result"))
-        .count();
-    assert_eq!(starts, OUTPUT_STEPS.len());
-    assert_eq!(results, OUTPUT_STEPS.len());
-    let last = events.last().unwrap();
-    assert_eq!(last["type"], json!("workflow-finish"));
-    assert_eq!(last["payload"]["workflowStatus"], json!("success"));
-    assert!(last["payload"]["finalWorkflowResult"].is_object());
-    Ok(())
-}
-
-#[tokio::test]
-async fn running_run_time_travel_conflicts_on_both_routes() -> Result<(), Box<dyn Error>> {
-    let (db, router) = mounted_router().await?;
-    let pool = sqlx::PgPool::connect(&db.url()).await?;
-    let run_id = "run-tt-running";
-    seed_completed_run(&pool, INPUT_WORKFLOW, run_id, "running").await?;
-
-    let (status, body, _) = request(
-        &router,
-        Method::POST,
-        &time_travel_path(INPUT_WORKFLOW, "time-travel", run_id),
-        Some(json!({"step": "processor:task-state"})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(body["code"], json!("WORKFLOW_TIME_TRAVEL_RUN_RUNNING"));
-
-    let (status, body, _) = request(
-        &router,
-        Method::POST,
-        &time_travel_path(INPUT_WORKFLOW, "time-travel-stream", run_id),
-        Some(json!({"step": "processor:task-state"})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(body["code"], json!("WORKFLOW_TIME_TRAVEL_RUN_RUNNING"));
-    Ok(())
-}
-
-#[tokio::test]
-async fn unknown_time_travel_step_returns_graph_error() -> Result<(), Box<dyn Error>> {
-    let (db, router) = mounted_router().await?;
-    let pool = sqlx::PgPool::connect(&db.url()).await?;
-    let run_id = "run-tt-unknown";
-    seed_completed_run(&pool, INPUT_WORKFLOW, run_id, "success").await?;
-
-    let (status, body, _) = request(
-        &router,
-        Method::POST,
-        &time_travel_path(INPUT_WORKFLOW, "time-travel", run_id),
-        Some(json!({"step": "processor:does-not-exist"})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert!(
-        body["error"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("the step does not exist in the current execution graph"),
-        "unexpected error body: {body}"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn completed_output_processor_run_time_travel_replays() -> Result<(), Box<dyn Error>> {
-    let (db, router) = mounted_router().await?;
-    let pool = sqlx::PgPool::connect(&db.url()).await?;
-    let run_id = "run-tt-output";
-    seed_completed_run(&pool, OUTPUT_WORKFLOW, run_id, "success").await?;
-
-    let (status, body, _) = request(
-        &router,
-        Method::POST,
-        &time_travel_path(OUTPUT_WORKFLOW, "time-travel", run_id),
-        Some(json!({"step": "processor:cyber-refusal-handler"})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["status"], json!("success"));
-    assert_eq!(body["runId"], json!(run_id));
-    let path = body["stepExecutionPath"].as_array().unwrap();
-    assert_eq!(path.len(), OUTPUT_STEPS.len());
-    assert_eq!(path[0], json!("processor:cyber-refusal-handler"));
-    let stored = stored_snapshot(&pool, OUTPUT_WORKFLOW, run_id).await?;
-    assert_eq!(stored["status"], json!("success"));
-    Ok(())
-}
-
-#[tokio::test]
-async fn nested_bogus_time_travel_path_is_rejected() -> Result<(), Box<dyn Error>> {
-    let (db, router) = mounted_router().await?;
-    let pool = sqlx::PgPool::connect(&db.url()).await?;
-    let run_id = "run-tt-nested-bogus";
-    seed_completed_run(&pool, INPUT_WORKFLOW, run_id, "success").await?;
-
-    // A valid first segment must not mask a bogus nested tail.
-    let (status, body, _) = request(
-        &router,
-        Method::POST,
-        &time_travel_path(INPUT_WORKFLOW, "time-travel", run_id),
-        Some(json!({"step": "processor:task-state.processor:not-real"})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert!(
-        body["error"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("nested path segment"),
-        "unexpected error body: {body}"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn consecutive_time_travel_replays_from_persisted_context() -> Result<(), Box<dyn Error>> {
-    let (db, router) = mounted_router().await?;
-    let pool = sqlx::PgPool::connect(&db.url()).await?;
+async fn consecutive_time_travel_replays_from_persisted_context() -> TestResult {
+    let (_db, pool, router) = mounted().await?;
     let run_id = "run-tt-consecutive";
-    seed_completed_run(&pool, INPUT_WORKFLOW, run_id, "success").await?;
-
-    // First travel to step index 0 settles and persists context.input + context[task-state].
-    let (status, body, _) = request(
-        &router,
-        Method::POST,
-        &time_travel_path(INPUT_WORKFLOW, "time-travel", run_id),
-        Some(json!({"step": "processor:task-state"})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK);
-    let stored_first = stored_snapshot(&pool, INPUT_WORKFLOW, run_id).await?;
-    let task_state_output = stored_first["context"]["processor:task-state"]["output"].clone();
-    assert!(
-        task_state_output.is_object(),
-        "first travel must persist the task-state output into context"
-    );
-
-    // Second travel to step index 1 must consume the first travel's persisted task-state output.
-    let (status, body, _) = request(
-        &router,
-        Method::POST,
-        &time_travel_path(INPUT_WORKFLOW, "time-travel", run_id),
-        Some(json!({"step": "processor:goal-state"})),
-    )
-    .await?;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        body["input"], task_state_output,
-        "second travel execution input must be the prior step's persisted output"
-    );
-
-    let stored_second = stored_snapshot(&pool, INPUT_WORKFLOW, run_id).await?;
-    assert_eq!(stored_second["status"], json!("success"));
-    assert!(
-        stored_second["context"]["processor:goal-state"].is_object(),
-        "second travel must persist the goal-state record into context"
-    );
+    completed(&router, INPUT, run_id).await?;
+    distinguish_checkpoint_steps(&pool, run_id).await?;
+    let (status, body) = post(&router, INPUT, run_id, "time-travel", json!({"step":TASK})).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ack: Value = serde_json::from_str(&body)?;
+    assert_eq!(ack, json!({"message":"Workflow run time travel started"}));
+    let before = detail(&router, INPUT, run_id).await?;
+    assert_eq!(before["steps"][TASK]["output"]["stepNumber"], 37);
+    assert_eq!(before["steps"][GOAL]["output"]["stepNumber"], 37);
+    distinguish_checkpoint_steps(&pool, run_id).await?;
+    let first = detail(&router, INPUT, run_id).await?;
+    assert_eq!(first["steps"][TASK]["output"]["stepNumber"], 91);
+    assert_eq!(first["steps"][GOAL]["output"]["stepNumber"], 92);
+    let (status, body) = post(&router, INPUT, run_id, "time-travel", json!({"step":GOAL})).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ack: Value = serde_json::from_str(&body)?;
+    assert_eq!(ack, json!({"message":"Workflow run time travel started"}));
+    let second = detail(&router, INPUT, run_id).await?;
+    assert_eq!(second["status"], "success");
+    assert_eq!(second["steps"][TASK], first["steps"][TASK]);
+    assert_eq!(second["steps"][GOAL]["output"]["stepNumber"], 37);
+    assert_eq!(second["result"]["stepNumber"], 37);
     Ok(())
 }
 
 #[tokio::test]
-async fn concurrent_cancel_exact_snapshot_cas_conflicts() -> Result<(), Box<dyn Error>> {
-    let (db, router) = mounted_router().await?;
-    let pool = sqlx::PgPool::connect(&db.url()).await?;
+async fn concurrent_cancel_exact_snapshot_cas_conflicts() -> TestResult {
+    let (_db, pool, router) = mounted().await?;
     let run_id = "run-tt-cas-conflict";
-    seed_completed_run(&pool, INPUT_WORKFLOW, run_id, "success").await?;
-
-    // Lock the row and hold it: time-travel reads the committed success snapshot, computes its
-    // settle payload, then blocks on its UPDATE. We cancel underneath it, so the exact
-    // `snapshot = prior` compare-and-replace misses and the settle must surface as a conflict.
+    completed(&router, INPUT, run_id).await?;
     let mut tx = pool.begin().await?;
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *tx).await?;
     sqlx::query(
-        "SELECT snapshot FROM scarlett_workflow_snapshot WHERE workflow_name = $1 AND run_id = $2 FOR NO KEY UPDATE",
+        "SELECT 1 FROM public.scarlett_workflow_runs WHERE workflow_name = $1 AND run_id = $2 FOR NO KEY UPDATE",
     )
-    .bind(INPUT_WORKFLOW)
+    .bind(INPUT)
     .bind(run_id)
     .fetch_one(&mut *tx)
     .await?;
-
-    let tt_router = router.clone();
-    let tt_path = time_travel_path(INPUT_WORKFLOW, "time-travel", run_id);
-    let handle = tokio::spawn(async move {
-        request(
-            &tt_router,
-            Method::POST,
-            &tt_path,
-            Some(json!({"step": "processor:task-state"})),
-        )
-        .await
-        .map_err(|e| e.to_string())
+    let replay_router = router.clone();
+    let replay = tokio::spawn(async move {
+        post(&replay_router, INPUT, run_id, "time-travel", json!({"step":TASK}))
+            .await
+            .map_err(|error| error.to_string())
     });
-    // Let the request reach its blocked UPDATE before the cancel commits.
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(blocker)
+            .fetch_one(&pool)
+            .await?;
+            if blocked {
+                return Ok::<_, sqlx::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
     sqlx::query(
-        "UPDATE scarlett_workflow_snapshot SET snapshot = jsonb_set(snapshot, '{status}', '\"canceled\"'), \"updatedAt\" = now() AT TIME ZONE 'UTC', \"updatedAtZ\" = now() WHERE workflow_name = $1 AND run_id = $2",
+        r#"UPDATE public.scarlett_workflow_runs
+           SET status = 'canceled', header = jsonb_set(header - 'result', '{status}', '"canceled"')
+           WHERE workflow_name = $1 AND run_id = $2"#,
     )
-    .bind(INPUT_WORKFLOW)
+    .bind(INPUT)
     .bind(run_id)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-
-    let (status, body, _) = handle.await??;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(
-        body["code"],
-        json!("WORKFLOW_TIME_TRAVEL_ALREADY_CLAIMED"),
-        "exact snapshot CAS miss must surface the claimed conflict: {body}"
-    );
+    let (status, body) = replay.await??;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let body: Value = serde_json::from_str(&body)?;
+    assert_eq!(body["code"], "WORKFLOW_TIME_TRAVEL_ALREADY_CLAIMED");
+    assert_eq!(detail(&router, INPUT, run_id).await?["status"], "canceled");
     Ok(())
 }
