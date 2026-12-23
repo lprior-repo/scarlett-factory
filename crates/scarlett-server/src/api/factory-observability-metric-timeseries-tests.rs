@@ -189,6 +189,44 @@ async fn mixed_cost_unit_buckets_nullify_the_series_cost_unit() -> TestResult<()
 }
 
 #[tokio::test]
+async fn priced_unknown_unit_only_nullifies_its_series() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.metric("unknown", "2026-02-10T10:00:00Z", json!({"name":"latency","value":2,"estimatedCost":0,"labels":{"tier":"ambiguous"}})).await?;
+    f.metric("known", "2026-02-10T11:00:00Z", json!({"name":"latency","value":1,"estimatedCost":1,"costUnit":"USD","labels":{"tier":"ambiguous"}})).await?;
+    f.metric("clean", "2026-02-10T10:00:00Z", json!({"name":"latency","value":3,"estimatedCost":1,"costUnit":"USD","labels":{"tier":"clean"}})).await?;
+    f.metric("unpriced", "2026-02-10T11:00:00Z", json!({"name":"latency","value":4,"costUnit":"EUR","labels":{"tier":"clean"}})).await?;
+    let result = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum","groupBy":["tier"]}),
+    )
+    .await?;
+    assert_eq!(
+        result,
+        json!({"series":[
+            {"name":"ambiguous","costUnit":null,"points":[
+                {"timestamp":"2026-02-10T10:00:00.000Z","value":2,"estimatedCost":0},
+                {"timestamp":"2026-02-10T11:00:00.000Z","value":1,"estimatedCost":1}
+            ]},
+            {"name":"clean","costUnit":"USD","points":[
+                {"timestamp":"2026-02-10T10:00:00.000Z","value":3,"estimatedCost":1},
+                {"timestamp":"2026-02-10T11:00:00.000Z","value":4,"estimatedCost":null}
+            ]}
+        ]})
+    );
+    let result = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum"}),
+    )
+    .await?;
+    assert_eq!(result, json!({"series":[{"name":"latency","costUnit":null,"points":[
+        {"timestamp":"2026-02-10T10:00:00.000Z","value":5,"estimatedCost":1},
+        {"timestamp":"2026-02-10T11:00:00.000Z","value":5,"estimatedCost":1}
+    ]}]}));
+    Ok(())
+}
+
+#[tokio::test]
 async fn grouped_by_label_names_series_and_applies_label_exclusions() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
