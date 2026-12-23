@@ -95,7 +95,7 @@ pub(super) fn verify(
         &lab.file("artifacts"), &fs::read(lab.file("caller.pub"))?,
     )?;
     fs::write(lab.file("caller-binding"), &binding)?;
-    let mut verify = lab.bin_cmd("scarlett-verify");
+    let mut verify = lab.bin_cmd("dev");
     verify
         .env("SCARLETT_COMPILER_IMAGE_DIR", lab.file("verifier-images"))
         .env("SCARLETT_ARTIFACT_STORE", lab.file("artifacts"))

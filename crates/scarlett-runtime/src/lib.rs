@@ -9,6 +9,10 @@ pub mod agents;
 pub mod artifacts;
 pub mod auth;
 pub mod boards;
+pub mod cli {
+    pub mod fleet_control;
+    pub mod verify;
+}
 pub mod dispatcher;
 pub mod embed;
 pub mod events;

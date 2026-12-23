@@ -266,7 +266,7 @@ DocOverview ==
         scope |-> "Warm p99 from eligible work to worker acceptance in one region when capacity is available"]>>]
 DocBaseline ==
   [title |-> "What Scarlett owns today",
-    notes |-> <<"Present. The implementation baseline is [Scarlett Factory upstream archive at 42db5275](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832). The repository holds 3,547 tracked files, including 2,375 Rust files and 41 Cargo manifests. One Cargo workspace with four members owns the application: scarlett-core holds deterministic decisions, scarlett-runtime holds adapters and workers, scarlett-server serves HTTP and scarlett-web builds the Dioxus interface. rust/ keeps tools, replay, Velvet workloads and the Verified Factory workspace.",
+    notes |-> <<"Present. The implementation baseline is [Scarlett Factory upstream archive at 42db5275](historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832). The repository holds 3,547 tracked files, including 2,375 Rust files and 41 Cargo manifests. One Cargo workspace with four members owns the application: scarlett-core holds deterministic decisions, scarlett-runtime holds adapters and workers, scarlett-server serves HTTP and scarlett-web builds the Dioxus interface. rust/ keeps tools, replay and the Verified Factory workspace.",
       "This is a repository-wide inventory and a focused review of execution, verification and storage paths. It does not establish line-by-line review, successful execution of every endpoint or passing tests for this revision.">>,
     changes_since_the_previous_integration |-> [notes |-> <<"The [44-commit change set](historical-revisions://f84e2533-42db5275) touched 2,997 files, adding 61,005 lines and removing 98,900. Most of the churn is the consolidation into four crates. Preserve these behaviors when moving ownership.">>,
       migration_guards |-> <<[area |-> "Model assignment",
@@ -329,7 +329,7 @@ DocBaseline ==
           source |-> "scarlett-runtime/src/github, scarlett-runtime/src/gitlab, scarlett-runtime/src/linear, scarlett-runtime/src/slack, scarlett-runtime/src/auth",
           decision |-> "Retain provider-specific adapters. Resolve credentials in the active scope immediately before use. Jira is retired."],
         [responsibility |-> "Specialized workloads",
-          source |-> "rust/velvet-feeder-rs, rust/velvet-merge-rs, scarlett-runtime/src/reconcile, scarlett-runtime/src/reconcile_attach",
+          source |-> "scarlett-runtime/src/reconcile, scarlett-runtime/src/reconcile_attach",
           decision |-> "Preserve workload policies without creating a second writer for the same target reference."]>>]]
 DocArchitecture ==
   [title |-> "A small core with explicit effects",
@@ -1746,7 +1746,7 @@ DocProvenance ==
           url |-> "historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/verification/tla/Scheduler.tla"],
         [path |-> "scripts/verified-one.sh",
           url |-> "historical-revision://42db5275b5b7662dad856f82d5b56b9e70ce7832/scripts/verified-one.sh"]>>],
-    all_cargo_manifest_locations |-> [notes |-> <<"41 manifests at 42db5275: the workspace root, its four members, a web proof crate, tools and the excluded rust/ and verification/ packages. This count is different from the number of independently deployed services.">>,
+    all_cargo_manifest_locations |-> [notes |-> <<"39 of the 41 manifests at 42db5275, omitting two retired worker crates: the workspace root, its four members, a web proof crate, tools and the excluded rust/ and verification/ packages. This count is different from the number of independently deployed services.">>,
       paths |-> <<"Cargo.toml",
         "crates/scarlett-core/Cargo.toml",
         "crates/scarlett-runtime/Cargo.toml",
@@ -1778,8 +1778,6 @@ DocProvenance ==
         "rust/tools/parity-support/Cargo.toml",
         "rust/tools/replay-suite/Cargo.toml",
         "rust/tools/sql-fixture-loader/Cargo.toml",
-        "rust/velvet-feeder-rs/Cargo.toml",
-        "rust/velvet-merge-rs/Cargo.toml",
         "rust/verified-factory/Cargo.toml",
         "rust/verified-factory/crates/conformance/Cargo.toml",
         "rust/verified-factory/crates/engine/Cargo.toml",
@@ -1887,7 +1885,7 @@ CatalogOK ==
     /\ Cardinality(Rows(Routes.base)) = 548
     /\ Cardinality(Rows(Routes.gitlab)) = 7
     /\ Cardinality(AllRoutes) = 559
-    /\ Cardinality(Values(DocProvenance.all_cargo_manifest_locations.paths)) = 41
+    /\ Cardinality(Values(DocProvenance.all_cargo_manifest_locations.paths)) = 39
     /\ Cardinality(Cases) = 20 /\ Cardinality(DOMAIN Roadmap) = 9
     /\ Cardinality(IDs) = Len(RequirementIndex)
     /\ UNION {Values(RequirementIndex[i].acceptance) :

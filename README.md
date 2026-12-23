@@ -1,6 +1,6 @@
 # Scarlett — native Rust Factory candidate
 
-Scarlett is a self-hosted Rust software factory for velvet-ballistics beads. The native server and workers are installed from `install-native-user-service`. The implementation is incomplete; review the [web route gaps](verification/legacy-rust/parity/web-route-native-gaps.md) and [native UI gaps](verification/legacy-rust/parity/ui-native-only-gaps.md) before using it for a workload.
+Scarlett is a self-hosted Rust software factory. One binary, `dev`, runs the server and its operator commands. Install it as a user service with `scripts/install-service.sh`. The implementation is incomplete; review the [web route gaps](verification/legacy-rust/parity/web-route-native-gaps.md) and [native UI gaps](verification/legacy-rust/parity/ui-native-only-gaps.md) before using it for a workload.
 
 The application shares a root Cargo.lock. `scarlett-core` owns deterministic
 decisions, `scarlett-runtime` runs adapters and workers, `scarlett-server`
@@ -133,41 +133,31 @@ SCARLETT_DISPOSABLE_DB=1 "$smoke" review-telemetry
 "$smoke" provider-registry
 ```
 
-## Velvet feeder
-
-`velvet-feed` launches the native Rust feeder in `verification/legacy-rust/velvet-feeder-rs`:
-
-- **Lanes** are Factory projects, one per model. The feeder limits each lane to three cards in Planning or Execute and eight active cards overall. Three parked cards pause new intake.
-- **Dispatch** picks ready, non-epic, open beads that are unassigned or assigned to Lewis, in priority order. It marks each bead in progress as `scarlett-factory` (`bd --actor scarlett-factory`), creates a card titled `[vb-id] title`, and moves it to Planning. Beads held by other agents are skipped.
-- **Settle:** a card whose pull request merged closes its bead. A canceled card releases the bead. A card that finished without a merge gets a comment asking a person to decide.
-- **Sync:** every pass that changes a bead pushes the beads database to DoltHub. A failed push is retried on the next pass.
-- **State** lives in `~/.local/state/scarlett/velvet-feeder.json`.
-
-`velvet-merge` launches the native Rust merger in `verification/legacy-rust/velvet-merge-rs`. Run one pass with `velvet-merge merge --once`; without `--once` it repeats every 5 minutes.
-
-Run one pass by hand with `velvet-feed feed --once`; without `--once` it repeats every 2 minutes. The wrapper builds and runs the locked Rust crate.
+## Services and logs
 
 Agent sessions run under `~/src/isoloated/scarlett/<session-id>/`, each with its own `TMPDIR` in `.tmp/`.
 
-## Services and logs
-
-The Velvet feeder runs as a systemd user service and reads `~/.config/scarlett/env`, which holds `PATH` entries for tools such as `bd`, `jj`, `gh`, and `cargo`. Its unit is in `deploy/systemd/scarlett-velvet-feeder.service`.
-
-The Rust server listens on `127.0.0.1:4112` and reads `~/.config/scarlett/native.env`. The `install-native-user-service` installer stages the server, Dioxus UI and both native worker units. It leaves service state unchanged. Use a private database copy during evaluation. Keep the original encryption key when restoring existing credentials. Stop the old writers before switching databases so the two runtimes cannot overwrite each other's changes.
+The Rust server listens on `127.0.0.1:4112` and reads `~/.config/scarlett/native.env`. `scripts/install-service.sh` installs the server, Dioxus UI and service unit. It leaves service state unchanged. Use a private database copy during evaluation. Keep the original encryption key when restoring existing credentials.
 
 [Repository configuration and approval tests](verification/legacy-rust/parity/README.md#working-phases-and-repository-checkouts) cover pinned checkouts, private HTTPS certificate authorities, and new-branch publication. Git transport uses the token named in the repository mapping. The GitHub personal tokens on the Connections page are separate integration credentials.
 
-Check the native units after installation with the following commands.
+Check the service after installation with the following commands.
 
 ```bash
-systemctl --user status scarlett-native scarlett-native-velvet-feeder scarlett-native-velvet-merge
+systemctl --user status scarlett-native
 journalctl --user -u scarlett-native -f
 curl --fail http://127.0.0.1:4112/ready
 ```
 
-The legacy feeder may still be installed separately and reads `FACTORY_URL` from `~/.config/scarlett/env` (default `http://127.0.0.1:4111`). It is not part of the native installer.
+### Operator commands
 
-The velvet beads database server logs to `~/src/velvet-ballistics/.beads/dolt-server.log`.
+The server binary also carries the operator commands. An installed release names it `~/.local/lib/scarlett-native/current/scarlett-native`.
+
+| Command | Purpose |
+| --- | --- |
+| `dev` | Run the server |
+| `dev verify` | Check an approved patch in a sandbox and issue a signed receipt. See [the verification walkthrough](docs/verified-one.md). |
+| `dev fleet-control` | Pause, resume, inspect or reconcile fleet intake |
 
 ## Configuration
 
@@ -192,7 +182,7 @@ Coverage and known gaps are tracked in the [route gap ledger](verification/legac
 
 ## Native service entrypoints
 
-The native candidate is installed and managed through `install-native-user-service` and the user units in `deploy/systemd/`. It requires `DATABASE_URL` and `FACTORY_CREDENTIAL_ENCRYPTION_KEY`; configure these in `~/.config/scarlett/native.env`. The server binds to loopback on port 4112. Unported routes may return `501 native_route_unavailable`.
+The native candidate is installed and managed through `scripts/install-service.sh` and the user unit in `deploy/systemd/`. It requires `DATABASE_URL` and `FACTORY_CREDENTIAL_ENCRYPTION_KEY`; configure these in `~/.config/scarlett/native.env`. The server binds to loopback on port 4112. Unported routes may return `501 native_route_unavailable`.
 
 ## Run your first issue
 
@@ -224,14 +214,14 @@ chmod 600 ~/.config/scarlett/native.env
 
 Point `DATABASE_URL` at the evaluation database. For a copy that includes encrypted credentials, set `FACTORY_CREDENTIAL_ENCRYPTION_KEY` to the key that encrypted those records. For a fresh database, generate a key with `openssl rand -base64 32`. Keep the key stable across restarts and back it up securely. See [working phases and repository checkouts](verification/legacy-rust/parity/README.md#working-phases-and-repository-checkouts) for optional provider, sandbox and Git settings.
 
-Install the Rust `wasm32-unknown-unknown` target, Dioxus CLI 0.7.12, `jq`, `flock` and `curl`. Keep port 4112 reserved for the service. The unit waits for `/ready` before starting dependent workers. The installer builds the locked server, Dioxus UI and both Velvet workers under `~/.local/lib/scarlett-native`, then switches the `current` link. It preserves previous releases and leaves service state unchanged.
+Install the Rust `wasm32-unknown-unknown` target, Dioxus CLI 0.7.12, `jq`, `flock` and `curl`. Keep port 4112 reserved for the service. The unit reports started once `/ready` answers. The installer builds the locked server and Dioxus UI under `~/.local/lib/scarlett-native`, then switches the `current` link. It preserves previous releases and leaves service state unchanged.
 
 ```bash
-cargo run --release --locked --manifest-path verification/legacy-rust/deploy-native-rs/Cargo.toml --bin install-native-user-service
+scripts/install-service.sh
 systemctl --user daemon-reload
 ```
 
-To build a release before configuring the service, run `cargo run --release --locked --manifest-path verification/legacy-rust/deploy-native-rs/Cargo.toml --bin install-native-user-service -- --stage`. This prints the release path and leaves the active release and units alone. After preparing `native.env`, pass the printed path to `cargo run --release --locked --manifest-path verification/legacy-rust/deploy-native-rs/Cargo.toml --bin install-native-user-service -- --activate /absolute/path/to/release.XXXXXXXX` and run `systemctl --user daemon-reload`. Activation updates three unit links and switches `current` without starting or restarting processes.
+To build a release before configuring the service, run `scripts/install-service.sh --stage`. This prints the release path and leaves the active release and units alone. After preparing `native.env`, pass the printed path to `scripts/install-service.sh --activate /absolute/path/to/release.XXXXXXXX` and run `systemctl --user daemon-reload`. Activation updates the unit link and switches `current` without starting or restarting processes.
 
 Enable it only for the isolated evaluation database. Check the model catalog separately because it can fail even when readiness succeeds.
 
@@ -246,16 +236,16 @@ Stop and disable the candidate with `systemctl --user disable --now scarlett-nat
 
 ### Reverting a native evaluation release
 
-Back up the evaluation database before upgrading. A readiness failure retries the selected release automatically. To revert, stop the native workers and server and switch back to the last active release.
+Back up the evaluation database before upgrading. A readiness failure retries the selected release automatically. To revert, stop the service and switch back to the last active release.
 
 ```bash
-cargo run --release --locked --manifest-path verification/legacy-rust/deploy-native-rs/Cargo.toml --bin install-native-user-service -- --rollback
+scripts/install-service.sh --rollback
 systemctl --user daemon-reload
 ```
 
 Rollback swaps `current` and `previous`. It requires two installed releases and an existing `native.env`.
 
-Switching files leaves the database and environment unchanged. Confirm schema compatibility or restore the matching backup into a separate evaluation database before starting the server. Repeat the health, readiness and catalog checks before restarting any workers.
+Switching files leaves the database and environment unchanged. Confirm schema compatibility or restore the matching backup into a separate evaluation database before starting the server. Repeat the health, readiness and catalog checks afterwards.
 
 The sample environment starts the HTTP server with dispatch disabled. A successful readiness check only verifies the server. To enable dispatch against a disposable database and loopback provider, add both the provider URL and model to `~/.config/scarlett/native.env`. The unit disables dotenv loading and supplies its own private scratch directory.
 
@@ -278,18 +268,6 @@ SCARLETT_GIT_DISPOSABLE_TOKEN=synthetic-loopback-only
 Use the [repository configuration guide](verification/legacy-rust/parity/README.md#working-phases-and-repository-checkouts) to bind the project and repository link to a pinned revision. For [approved publishing](verification/legacy-rust/parity/README.md#approved-remote-publishing), set `token_env` to `SCARLETT_GIT_DISPOSABLE_TOKEN` in the map and choose a fresh branch for each run. The example assumes a disposable HTTPS Git server with a private CA. Omit the CA setting for a publicly trusted certificate. Restart the evaluation service after changing its environment.
 
 Automated dispatch accepts optional JSON profiles in `SCARLETT_ROLE_PLANNER`, `SCARLETT_ROLE_CODER`, `SCARLETT_ROLE_REVIEWER` and `SCARLETT_ROLE_REPAIR`. For example, `{"model":"qwen4-35b-a3b","instructions":"Review the change and report findings.","allowed_tools":["factory_read_file"]}` restricts a reviewer to reading files. Profiles can only remove available tools. An explicit session model selection takes precedence over the profile's local model.
-
-### Native Velvet workers
-
-The optional `scarlett-native-velvet-feeder.service` and `scarlett-native-velvet-merge.service` units start the native server as a dependency and target `http://127.0.0.1:4112`. Each runs a compiled binary directly. The worker PATH includes mise shims, Cargo and local binaries. Check availability of `bd`, Git, `gh`, JJ and the repository's build tools in the service account.
-
-The workers can modify tickets, publish changes and merge approved work. A separate database alone does not isolate them. Test under a separate account with a matching disposable `~/src/velvet-ballistics` checkout, fixture tickets, test remotes and no production credentials. Keep the legacy workers stopped for the same queue.
-
-```bash
-systemctl --user start scarlett-native-velvet-{feeder,merge}.service
-journalctl --user -u scarlett-native-velvet-feeder -u scarlett-native-velvet-merge
-systemctl --user stop scarlett-native-velvet-{feeder,merge}.service
-```
 
 ## Troubleshooting
 

@@ -126,9 +126,7 @@ At `1729f8a83`, a fresh `rust-anything app lift . --json` passed all 148 cases w
 
 At `931da61fe`, 167 invocations passed on the first attempt and the aggregate runner exited 123. The six retried replays covered attention receipts, board reset, build history, intake rule reordering, legacy starters and null session activity references. The original server missed its startup deadline under parallel load. Attention receipts required two retries. The reruns preserved the assertions and the candidate checksum.
 
-The restored [one-shot worker runners](README.md#merge-worker) passed 20 merge cases and 15 feeder cases against the reference from Git. All six bounded service modes passed after sharing reference staging between both runners.
-
-The independent release build and tests ran without Node, npm, installed Node packages or vendored JavaScript. On a disposable restore of existing Factory data, the installed binary, previous binary (`a89f5b88c532`) and new binary again passed readiness, health, UI and project identity checks. Counts stayed at 3, 45 and 7,186. Each process exited 0 on SIGTERM. All six isolated Velvet service modes matched the original on startup, restart, duplicate suppression and SIGTERM cleanup. The merge tests also checked that stopping active work left refs and state unchanged. The two-second feeder observation does not establish full production cadence.
+The independent release build and tests ran without Node, npm, installed Node packages or vendored JavaScript. On a disposable restore of existing Factory data, the installed binary, previous binary (`a89f5b88c532`) and new binary again passed readiness, health, UI and project identity checks. Counts stayed at 3, 45 and 7,186. Each process exited 0 on SIGTERM.
 
 A separate transient systemd user service started the staged server on loopback with a synthetic key, a private home and a disposable PostgreSQL database. The readiness hook completed on both starts. After restart, a different server PID returned the same project ID. Health and UI requests passed before and after restart. Stopping the service removed its runtime directory and process. The production unit was neither installed nor enabled.
 
@@ -158,7 +156,7 @@ Measured on local `main` `a4083ef8` — `463a87fb` (the locked-build-sandbox sta
 
 **Native app replay: PASS, 134/134 cases, fallback rate 0.0.** The factory UI shell, welcome page, native 404s, preflight, health/models/projects, missing-resource JSON, and all four Luna cases match their recorded TOMLs.
 
-**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched.** The wire shim `index.cjs` and original `eligibility.ts`, removed by `049d691d` when the Velvet workers cut over to Rust, were restored by the config-providers slice (`202f05b0`), so `behavior` and `rust-anything report` resolve the unit's JS bridge and the original-vs-port comparison runs again.
+**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched.** The wire shim `index.cjs` and original `eligibility.ts`, removed by `049d691d`, were restored by the config-providers slice (`202f05b0`), so `behavior` and `rust-anything report` resolve the unit's JS bridge and the original-vs-port comparison runs again.
 
 ## Acceptance boundary
 
@@ -176,7 +174,7 @@ Measured on branch `gap/web-paths` (slice: dynamic web paths) off `origin/main` 
 
 **Native app replay: PASS — 134/134 cases; 0 failures; 0% original-server fallback.**
 
-**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched** (measured at `4adc15bb`; `review-approval-rs` sources are unchanged since — `049d691d` only removed the deleted Velvet TypeScript/CJS entry points).
+**Unit gate: PASS, 20/20 checks; 289/289 recorded behavior cases and 50 fresh + 50 perturbed held-out inputs matched** (measured at `4adc15bb`; `review-approval-rs` sources are unchanged since — `049d691d` only removed TypeScript/CJS entry points).
 
 This slice verifies the dynamic web-path families natively: `/web/{slug}/projects[/uuid[/boards/work]]`, `/web/{slug}/models`, `/web/factory/{slug}[/uuid[/boards/work]]`, `/web/config/{slug}`, and the `/web/factory/projects/{id}` detail/board/work trap shapes. Known slugs serve their recorded 200s; unknown slugs serve their recorded 404 trap contracts with no 501 fallback. At the last recorded gate (`4adc15bb`, Rust Anything 5.1.1) 107 of 128 cases failed with `501 native_route_unavailable`; those native contracts landed through the merged project/config/intake slices, and this slice records the verified state, the canonical before/after, and the replay-namespace fix that makes the canonical harness runnable on a clean environment.
 
@@ -835,7 +833,7 @@ The installer was run under a temporary home. The installed service configuratio
 
 `rust-anything obligations . --check` passed. The source-language gate still fails with 681 findings, down from 693. Of these, 473 are under `scarlett-settings`, including the patched QuickJS dependency and embedded modules used by plugin execution. No exceptions or waivers were added.
 
-The locked default suites passed 487 app tests with 36 ignored, 229 turn tests, 34 stream tests and 33 sandbox tests. All four crates passed all-target Clippy with warnings denied and formatting checks. Both direct controller slices passed. The six bounded Velvet service scenarios matched the reference for merge, merge-default, merge-active, merge-group-active, feeder and feeder-default. Those scenarios exercise the loops against fixtures. They do not establish unattended live production compatibility.
+The locked default suites passed 487 app tests with 36 ignored, 229 turn tests, 34 stream tests and 33 sandbox tests. All four crates passed all-target Clippy with warnings denied and formatting checks. Both direct controller slices passed.
 
 The [native-only browser smoke](ui-native-only-gaps.md) passed on the installed package. Full Chromium acceptance also passed with zero fallback calls, including live card updates, persisted stage history, board deletion, session filters, transcript pagination, Preferences theme persistence, models and factory details. All 16 web tests passed. The browser harness compiled its binary targets and has no unit tests. Both crates passed locked all-target Clippy with warnings denied and formatting checks.
 
@@ -959,7 +957,7 @@ The regular agent comparison matched 181 HTTP cases and 88 provider calls on loo
 
 Locked suites passed for app (502 passed, 38 ignored), web (18), factory-turn (230), scarlett-memory (81), scarlett-embed (20 passed, 1 ignored), scarlett-pg (58 passed, 104 ignored) and scarlett-om (115). Formatting and Clippy with warnings denied passed, including Wasm Clippy for web. Chromium exercised the browser driver on desktop and at 320×640, 390×844 and 768×1024 with zero fallback. Tests included a blocked save, a stale revision, a failed reload followed by a successful retry, and reordering while editing.
 
-The installed release served the browser with Node unavailable and passed readiness, model catalog, SIGTERM and restart after a PostgreSQL dump and restore of one disposable project with three cards. Both Velvet workers passed bounded checks, including interruption and restart scenarios. Full service cadence was not tested. A separate temporary home verified switching files and unit definitions back to a prior release. No host services were activated.
+The installed release served the browser with Node unavailable and passed readiness, model catalog, SIGTERM and restart after a PostgreSQL dump and restore of one disposable project with three cards. A separate temporary home verified switching files and unit definitions back to a prior release. No host services were activated.
 
 Live local Qwen completed a pinned checkout and progressed a card to Done. Browser runs exercised both approval and denial of publication against an authenticated disposable HTTPS Git remote, including verification after restart. Hosted repository publication and existing production data remain unverified.
 
@@ -981,7 +979,7 @@ GitHub token mode matched eight original HTTP responses and the normalized datab
 
 Qwen read pinned GitHub revision `e3e2ecdef`, checked a nested Cargo package, and moved a card to Done. Chromium and live Qwen exercised publication and denial on authenticated disposable HTTPS Git. The hosted publication used a scripted model and the approved account. The Rust release fetched `880d61f2a`, applied a README change, ran locked tests in `rust/scarlett-health-rs`, and pushed new branch `codex/native-service-setup-880d61f2`. The exact parent, approved tree, changed path and restart transcript were checked before fast-forwarding main to `efee411d5`.
 
-Locked suites passed for app (505 passed, 38 ignored), web (20), turn (231), sandbox (35), browser-parity and scarlett-harness. Formatting and all-target Clippy with warnings denied passed for each. Both Velvet worker service comparisons passed bounded startup, restart and shutdown checks in isolation.
+Locked suites passed for app (505 passed, 38 ignored), web (20), turn (231), sandbox (35), browser-parity and scarlett-harness. Formatting and all-target Clippy with warnings denied passed for each.
 
 A read-only snapshot of the existing local Factory public schema was restored into temporary PostgreSQL with external networking disabled. Two native boots passed readiness, health, UI and exact project ID checks. Both SIGTERM exits returned zero. Counts stayed at three projects, 45 board items and 7,186 messages. The source database was never used as the native server’s target.
 

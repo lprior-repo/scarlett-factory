@@ -49,7 +49,7 @@ const TEST_MANIFEST: &[u8] =
     b"suite=verification-reuse-trial-v1\nrequired=artifact_inputs_are_integrity_checked\n";
 const PACKAGE_MANIFEST: &[u8] = include_bytes!("../Cargo.toml");
 const WORKSPACE_LOCKFILE: &[u8] = include_bytes!("../../../Cargo.lock");
-const VERIFIER_SOURCE: &[u8] = include_bytes!("../src/bin/scarlett-verify.rs");
+const VERIFIER_SOURCE: &[u8] = include_bytes!("../src/cli/verify.rs");
 const CACHE_SOURCE: &[u8] = include_bytes!("../src/artifacts/verification.rs");
 
 type TrialResult<T> = Result<T, Box<dyn Error + Send + Sync>>;

@@ -36,7 +36,6 @@
 | WIP limits | Dispatcher lanes with caps (interactive, automated, bookkeeping) | Dispatcher policy and `rust/factory-dispatcher/src/slots.rs` |
 | Model choice | Per project and per mode pack (build, plan, fast roles) with a pack fallback chain | Model-selection contracts and settings packs |
 | Sandbox for Cargo | Bubblewrap, started as a program | `rust/factory-sandbox` |
-| Feeder and merger | Native workers | `rust/velvet-feeder-rs`, `rust/velvet-merge-rs` |
 | Audit trail | `audit_events`, append-only, human moves only | `rust/parity/factory-audit-write.rs` |
 
 ## What does not exist (this roadmap)
@@ -82,8 +81,6 @@ Inventory of `Command::new` in production code, and the library that replaces ea
 | Where | Starts | Replace with | Status |
 |---|---|---|---|
 | `rust/parity/factory-turn-checkout.rs` | `git` clone, checkout, apply, push | `gix` for clone, checkout and commit | **Blocked on push:** gix 0.91.0 has no push. See open decisions. |
-| `rust/velvet-merge-rs` | `git`, `gh`, `jj`, `moon` | `gix` (fetch, worktree, merge); GitHub REST over the existing `reqwest` for comments; drop `jj` | `moon` has no library. See open decisions. |
-| `rust/velvet-feeder-rs` | `bd` | Read the beads store directly | Needs the beads storage format. See open decisions. |
 | `rust/app` | `gh auth token` | The stored GitHub credential already managed by the Rust implementation | Small |
 | `rust/factory-sandbox` | `bwrap`, `prlimit`, `pkill`, then `cargo test` or `cargo check` | `hakoniwa` (namespaces, Landlock, seccomp, limits as a library); the `cargo` crate for build and test | The sandboxed side is still a separate process: our own binary re-executed inside the sandbox. The `cargo` library itself starts `rustc` and the test binaries. |
 | Shell compatibility tools | `/bin/sh -c`, `bash -c` | Nothing: these tools provide command execution | Under the no-shell rule they are not wired into agents. See open decisions. |

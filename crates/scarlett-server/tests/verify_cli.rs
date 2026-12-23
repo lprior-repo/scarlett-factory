@@ -37,7 +37,8 @@ fn run_verifier(
         &caller_key_path,
         if forged_key { forged.public_key().as_ref() } else { private.public_key().as_ref() },
     )?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_scarlett-verify"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dev"))
+        .arg("verify")
         .env("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY", &caller_key_path)
         .env("SCARLETT_AUTHENTICATED_TENANT", "worker-forged-tenant")
         .env("SCARLETT_AUTHENTICATED_RESOURCE", "worker-forged-resource")
@@ -203,7 +204,8 @@ fn operator_pins_one_caller_key_and_cannot_replace_it() -> TestResult {
     fs::write(&second, [2; 32])?;
     fs::write(&short, [3; 31])?;
     let trust = |key: &std::path::Path| {
-        Command::new(env!("CARGO_BIN_EXE_scarlett-verify"))
+        Command::new(env!("CARGO_BIN_EXE_dev"))
+            .arg("verify")
             .arg("trust-caller")
             .arg("--store")
             .arg(&store)
@@ -216,7 +218,7 @@ fn operator_pins_one_caller_key_and_cannot_replace_it() -> TestResult {
         temporary.path(), "base", "tree", b"", &store, temporary.path(), "tenant", "resource", false,
     )?;
     assert!(!missing.status.success());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("scarlett-verify trust-caller"));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("dev verify trust-caller"));
 
     assert!(!trust(&short)?.status.success());
     assert!(!store.join("trusted-caller.pub").exists());

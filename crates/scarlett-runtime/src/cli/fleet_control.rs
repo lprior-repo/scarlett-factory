@@ -1,10 +1,11 @@
+//! The `fleet-control` subcommand: operator control for Fleet400 intake.
 use std::error::Error;
+use std::ffi::OsString;
 use std::io::Read;
-use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use scarlett_core::fleet::{FleetPolicy, ModelTier, ResourceCharge};
-use scarlett_runtime::pg::fleet::{
+use crate::pg::fleet::{
     intake_pause, policy, reconcile, set_intake_paused, set_policy, ObservedWorker,
     ReconcileRequest,
 };
@@ -15,7 +16,7 @@ const REASON_MAX_BYTES: usize = 1024;
 const CENSUS_MAX_BYTES: usize = 1_048_576;
 
 #[derive(Parser)]
-#[command(name = "scarlett-fleet-control", about = "Operator control for Fleet400 intake")]
+#[command(name = "dev fleet-control", about = "Operator control for Fleet400 intake")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -152,17 +153,15 @@ struct ControlArgs {
     confirm: String,
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    match run(Cli::parse()).await {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("fleet control failed: {error}");
-            ExitCode::FAILURE
-        }
-    }
+/// Runs the subcommand with the arguments that follow its name.
+pub async fn run(
+    arguments: impl Iterator<Item = OsString>,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    execute(Cli::parse_from(
+        std::iter::once("dev fleet-control".into()).chain(arguments),
+    ))
+    .await
 }
-
 
 enum Operation {
     Pause(ControlArgs),
@@ -278,7 +277,7 @@ fn validate_policy_args(args: &SetPolicyArgs) -> Result<(), &'static str> {
     Ok(())
 }
 
-async fn run(cli: Cli) -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn execute(cli: Cli) -> Result<(), Box<dyn Error + Send + Sync>> {
     let operation = match cli.command {
         Command::Pause(args) => {
             validate(&args, "PAUSE FLEET400 GLOBAL")?;
@@ -432,7 +431,7 @@ fn validate(args: &ControlArgs, confirmation: &str) -> Result<(), &'static str> 
 }
 
 fn validate_schema(schema: &str) -> Result<(), &'static str> {
-    scarlett_runtime::fleet_schema::is_valid_schema_identifier(schema)
+    crate::fleet_schema::is_valid_schema_identifier(schema)
         .then_some(())
         .ok_or("schema must be a PostgreSQL identifier")
 }

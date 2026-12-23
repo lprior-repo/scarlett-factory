@@ -486,6 +486,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         println!("{BUILD_MODE}");
         return Ok(());
     }
+    match std::env::args_os().nth(1).as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("verify") => return scarlett_runtime::cli::verify::run(std::env::args_os().skip(2)).await,
+        Some("fleet-control") => {
+            if let Err(error) = scarlett_runtime::cli::fleet_control::run(std::env::args_os().skip(2)).await {
+                eprintln!("fleet control failed: {error}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        _ => {}
+    }
     launch_environment::load(launch_root::root())?;
     let port = match launch_environment::var("PORT") {
         Some(port) => port.parse()?,

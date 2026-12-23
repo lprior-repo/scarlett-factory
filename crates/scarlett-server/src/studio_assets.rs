@@ -6,7 +6,7 @@ const PACKAGED_BUNDLE: &str = "share/scarlett/studio";
 ///
 /// Linux reports the executable behind the `bin/dev` and `current` links as its
 /// release path, so both release layouts resolve from that one path:
-/// - `install-native-user-service`: `release.*/ui` beside `release.*/scarlett-native`.
+/// - `scripts/install-service.sh`: `release.*/ui` beside `release.*/scarlett-native`.
 /// - `package-native`: `releases/<id>/share/scarlett/studio` beside `releases/<id>/bin/dev`.
 pub(crate) fn installed_dioxus_dist() -> Option<PathBuf> {
     installed_dioxus_dist_at(&std::env::current_exe().ok()?)

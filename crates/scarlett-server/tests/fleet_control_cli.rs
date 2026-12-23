@@ -1,5 +1,5 @@
 #[allow(dead_code)]
-#[path = "pg/support/factory_schema.rs"]
+#[path = "../../scarlett-runtime/tests/pg/support/factory_schema.rs"]
 mod factory_schema;
 
 use assert_cmd::Command;
@@ -19,13 +19,15 @@ fn policy() -> Result<FleetPolicy, scarlett_core::fleet::FleetError> {
 }
 
 fn fleet_control(args: &[&str]) -> Result<Output, Box<dyn Error>> {
-    Ok(Command::cargo_bin("scarlett-fleet-control")?
+    Ok(Command::new(env!("CARGO_BIN_EXE_dev"))
+        .arg("fleet-control")
         .args(args)
         .output()?)
 }
 
 fn fleet_control_with_stdin(args: &[&str], input: &str) -> Result<Output, Box<dyn Error>> {
-    Ok(Command::cargo_bin("scarlett-fleet-control")?
+    Ok(Command::new(env!("CARGO_BIN_EXE_dev"))
+        .arg("fleet-control")
         .args(args)
         .write_stdin(input)
         .output()?)
