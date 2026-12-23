@@ -1312,6 +1312,10 @@ mod publication_wait_tests {
                  started_by text, role text, ended_at bigint, closed_at bigint);
              CREATE TABLE factory_pending_starts (id uuid, claim_generation bigint,
                  lease_owner text, status text, lease_expires_at timestamptz);
+             CREATE TABLE factory_verification_rejections (
+                 id uuid PRIMARY KEY, category text NOT NULL, code text NOT NULL,
+                 message text NOT NULL, task_id uuid, generation bigint,
+                 worker_id text, tree text, created_at timestamptz NOT NULL);
              INSERT INTO factory_run_bindings VALUES ('{binding}', 'local', 'project', 'session',
                  'project', 'thread', 'active', 'work', 'item', NULL);
              INSERT INTO scarlett_threads VALUES ('thread', 'project', '{{}}');
@@ -1437,8 +1441,10 @@ mod publication_wait_tests {
             code: RejectionCode::RequiredTestMissing,
             detail: "fixture detail".into(),
         };
-        let (published, answered) =
-            tokio::join!(repository.run(PUBLISH, &publish, 1), answer(&requests, &tree, rejected));
+        let (published, answered) = tokio::join!(
+            repository.run(PUBLISH, &publish, 1),
+            answer(&requests, &tree, rejected)
+        );
         answered?;
         let error = published.err().ok_or("a rejected candidate was published")?;
         assert!(error.0.contains("required_test_missing") && error.0.contains("fixture detail"), "{error}");
@@ -1449,8 +1455,10 @@ mod publication_wait_tests {
             answer(&requests, &tree, exchange::VerificationAnswer::Issued)
         );
         answered?;
-        let error = published.err().ok_or("published without a receipt")?;
-        assert!(error.0.starts_with("invalid_receipt: Missing independent tree receipt"), "{error}");
+        assert_eq!(
+            published,
+            Err(FactoryError::new("invalid_receipt: Missing independent tree receipt"))
+        );
 
         repository.turn_ends = tokio::time::Instant::now();
         let error = repository.run(PUBLISH, &publish, 1).await.err().ok_or("published late")?;

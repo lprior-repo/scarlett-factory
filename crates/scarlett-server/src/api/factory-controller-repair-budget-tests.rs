@@ -95,8 +95,7 @@ async fn exercise(root: &Path) -> RoleTestResult {
         binding_id:BINDING.into(), work_item_id:"fixture".into(), role:"work".into(), session_id:binding.session_id,
         thread_id:THREAD.into(), resource_id:PROJECT.into(), logical_turn_id:RUN.into(), lease_owner:OWNER.into(), attempt_ordinal:1, claim_generation:1,
     };
-    let repository = repository::Repository::new(checkout, pool.clone(), RUN, Arc::clone(&cancel), false, attempt, None, None,
-        tokio::time::Instant::now() + std::time::Duration::from_secs(600));
+    let repository = repository::Repository::new(checkout, pool.clone(), RUN, Arc::clone(&cancel), false, attempt, None, None, tokio::time::Instant::now() + std::time::Duration::from_secs(600));
     let mut schemas = Vec::new();
     repository.schemas(&mut schemas).await?;
     assert!(schemas.iter().any(|schema| schema["function"]["name"] == repository::APPLY));

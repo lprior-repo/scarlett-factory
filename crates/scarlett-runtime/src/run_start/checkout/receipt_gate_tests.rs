@@ -22,11 +22,14 @@ impl Fixture {
     async fn new() -> TestResult<Self> {
         let options: PgConnectOptions = std::env::var("SCARLETT_PG_TEST_URL")?.parse()?;
         assert_eq!(std::env::var("SCARLETT_PARITY_DISPOSABLE_DB")?.as_str(), "yes");
-        assert_eq!(options.get_host(), "127.0.0.1");
+        assert!(matches!(options.get_host(), "127.0.0.1" | "localhost" | "::1"));
         assert_ne!(options.get_port(), 5432);
         let pool = PgPool::connect_with(options).await?;
+        static DDL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _guard = DDL_LOCK.lock().await;
         sqlx::raw_sql(include_str!("../../../../../migrations/verification-rejections.sql"))
             .execute(&pool).await?;
+        drop(_guard);
         let root = tempfile::tempdir()?;
         let seed = root.path().join("seed");
         let remote = root.path().join("remote.git");

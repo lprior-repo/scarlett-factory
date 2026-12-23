@@ -706,7 +706,7 @@ impl Checkout {
         let toolchain = toolchain_policy()
             .filter(|value| !value.trim().is_empty())
             .ok_or("Missing SCARLETT_VERIFIED_TOOLCHAIN policy")?;
-        let verified = publication::verify_receipt(
+        match publication::verify_receipt(
             &receipt_bytes,
             publication::ReceiptBinding {
                 task_id: &lease.task_id,
@@ -726,12 +726,13 @@ impl Checkout {
                 signature: &signature,
                 now: chrono::Utc::now().timestamp(),
             },
-        );
-        match verified {
+        ) {
             Ok(()) => Ok(Ok(())),
-            Err(rejection) => RejectionCode::parse(rejection.code())
-                .map(|code| Err((code, rejection.message())))
-                .ok_or_else(|| "Receipt rejection code is not registered".to_owned()),
+            Err(rejection) => {
+                let code = RejectionCode::parse(rejection.code())
+                    .ok_or_else(|| "Receipt rejection code is not registered".to_owned())?;
+                Ok(Err((code, rejection.message())))
+            }
         }
     }
 

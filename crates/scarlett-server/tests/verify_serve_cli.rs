@@ -391,6 +391,10 @@ async fn leased_checkout(
              factory_project_id text, project_repository_id text);
          CREATE TABLE factory_pending_starts (id uuid, claim_generation bigint,
              lease_owner text, status text, lease_expires_at timestamptz);
+         CREATE TABLE factory_verification_rejections (
+             id uuid PRIMARY KEY, category text NOT NULL, code text NOT NULL,
+             message text NOT NULL, task_id uuid, generation bigint,
+             worker_id text, tree text, created_at timestamptz NOT NULL);
          INSERT INTO factory_run_bindings VALUES
              ('{binding}', 'local', 'project', 'session', 'project', 'thread', 'active');
          INSERT INTO scarlett_threads VALUES ('thread', 'project', '{{}}');
@@ -448,14 +452,14 @@ async fn publication_waits_for_a_receipt_that_the_real_gate_accepts() -> TestRes
         let serve = lab.serve()?;
         lab.as_server(NAME, "500")?;
         assert_eq!(lab.receipts()?, 2, "one receipt and one signature");
-        assert_eq!(fs::read_dir(lab.file("requests"))?.count(), 0);
         assert!(serve.terminate()?.success(), "SIGTERM must be a clean stop");
+        assert_eq!(fs::read_dir(lab.file("requests"))?.count(), 0);
         assert_eq!(fs::read_dir(lab.file("scratch"))?.count(), 0);
         return Ok(());
     };
     let (checkout, tree, pool, schema) = leased_checkout(&lab).await?;
     let missing = checkout.require_receipt(&tree, BRANCH, "fixture", 2).await;
-    assert!(missing.is_err_and(|error| error.starts_with("invalid_receipt: Missing independent tree receipt")));
+    assert_eq!(missing, Err("invalid_receipt: Missing independent tree receipt".into()));
     checkout
         .await_independent_receipt(&tree, BRANCH, "fixture", 2, turn_end(600), || async {
             checkout.publication_lease_current().await == Ok(true)
@@ -509,8 +513,10 @@ async fn an_absent_verifier_or_cancelled_run_ends_the_wait() -> TestResult {
         result = wait => panic!("expected request to remain pending before cancellation: {result:?}"),
     }
     assert_eq!(fs::read_dir(lab.file("requests"))?.count(), 0);
-    let missing = checkout.require_receipt(&tree, BRANCH, "fixture", 2).await;
-    assert!(missing.is_err_and(|error| error.starts_with("invalid_receipt: Missing independent tree receipt")));
+    assert_eq!(
+        checkout.require_receipt(&tree, BRANCH, "fixture", 2).await,
+        Err("invalid_receipt: Missing independent tree receipt".into())
+    );
     drop_schema(pool, &schema).await
 }
 
