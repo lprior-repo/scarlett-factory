@@ -239,11 +239,13 @@ pub(super) fn FlowSnapshot() -> Element {
     rsx! {
         section { class: "flow-snapshot", aria_labelledby: "flow-snapshot-heading",
             h2 { id: "flow-snapshot-heading", "Flow report" }
-            p { class: "muted", "Open a Scarlett flow JSON export. The file stays in this tab; it is not uploaded or associated with this factory." }
+            p { id: "flow-export-help", class: "muted", "Open a Scarlett flow JSON export. The file stays in this tab; it is not uploaded or associated with this factory." }
             div { class: "flow-snapshot-controls",
                 label { r#for: "flow-export", "Flow report JSON" }
                 input {
                     id: "flow-export", r#type: "file", accept: ".json,application/json",
+                    aria_describedby: if matches!(&*current, ImportState::Failed(_)) { "flow-export-help flow-export-error" } else { "flow-export-help" },
+                    "aria-invalid": if matches!(&*current, ImportState::Failed(_)) { "true" } else { "false" },
                     disabled: matches!(&*current, ImportState::Reading),
                     onchange: move |event: FormEvent| async move {
                         let file = event.files().into_iter().next();
@@ -257,7 +259,7 @@ pub(super) fn FlowSnapshot() -> Element {
             }
             match &*current {
                 ImportState::Reading => rsx! { p { role: "status", "Reading report…" } },
-                ImportState::Failed(message) => rsx! { p { role: "alert", class: "error", "{message}" } },
+                ImportState::Failed(message) => rsx! { p { id: "flow-export-error", role: "alert", class: "error", "{message}" } },
                 ImportState::Loaded(value) => render_export(value),
                 ImportState::Empty => rsx! { p { class: "muted", "No snapshot loaded. Delivery metrics above are still available." } },
             }
