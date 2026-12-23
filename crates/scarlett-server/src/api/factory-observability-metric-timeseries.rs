@@ -41,7 +41,6 @@ const DIMENSION_BUDGET: &str = "Metric time series dimension exceeds the maximum
 /// Sentinel emitted by the series cost-unit expression when a bucket groups
 /// rows with more than one distinct `costUnit`; surfaces as a null series
 /// `costUnit` instead of silently adopting one bucket's unit.
-const MIXED_COST_UNIT: &str = "__mixed_cost_unit__";
 const TRANSFER_BUDGET: &str = "Metric time series result exceeds the database transfer budget";
 const POINT_BUDGET: &str = "Metric time series result exceeds the point limit";
 const DATE_DOMAIN: &str = "Metric time series date is outside the supported range";
@@ -409,12 +408,13 @@ async fn fetch(
                 json!({"error": RESPONSE_BUDGET}),
             ));
         }
-        if cost_unit.as_deref() == Some(MIXED_COST_UNIT) {
-            overall_cost_mixed = true;
-        } else if let Some(unit) = cost_unit.as_ref().filter(|unit| !unit.is_empty()) {
-            overall_cost_units.insert(unit.clone());
-        }
         if resolved.is_empty() {
+            record_cost_unit(
+                &mut overall_cost_units,
+                &mut overall_cost_mixed,
+                estimated_cost,
+                cost_unit.as_deref(),
+            );
             points.push(point);
             continue;
         }
@@ -484,12 +484,14 @@ async fn fetch(
                 *entry.insert(index)
             }
         };
-        if cost_unit.as_deref() == Some(MIXED_COST_UNIT) {
-            series[index].mixed = true;
-        } else if let Some(unit) = cost_unit.filter(|unit| !unit.is_empty()) {
-            series[index].cost_units.insert(unit);
-        }
-        series[index].points.push(point);
+        let acc = &mut series[index];
+        record_cost_unit(
+            &mut acc.cost_units,
+            &mut acc.mixed,
+            estimated_cost,
+            cost_unit.as_deref(),
+        );
+        acc.points.push(point);
     }
     let series = if resolved.is_empty() {
         let name = validated.names.join("|");
@@ -512,6 +514,23 @@ async fn fetch(
             .collect::<Vec<_>>()
     };
     Ok((StatusCode::OK, json!({"series": series})))
+}
+
+fn record_cost_unit(
+    units: &mut HashSet<String>,
+    mixed: &mut bool,
+    amount: Option<f64>,
+    unit: Option<&str>,
+) {
+    if amount.is_none() {
+        return;
+    }
+    match unit.filter(|unit| !unit.trim().is_empty()) {
+        Some(unit) => {
+            units.insert(unit.to_owned());
+        }
+        None => *mixed = true,
+    }
 }
 
 fn single_cost_unit(units: &HashSet<String>, mixed: bool) -> Value {
@@ -539,11 +558,7 @@ fn grouped_query(
     });
     let extra_select = [
         format!("{COST_SUM_EXPRESSION} AS agg_estimatedcost"),
-        format!(
-            "CASE WHEN COUNT(DISTINCT payload->>'costUnit') FILTER (WHERE payload->>'costUnit' IS NOT NULL) > 1 \
-             THEN '{MIXED_COST_UNIT}' \
-             ELSE {COST_UNIT_EXPRESSION} END AS agg_costunit"
-        ),
+        format!("{COST_UNIT_EXPRESSION} AS agg_costunit"),
     ];
     let extra_projection = [
         "agg_estimatedcost".to_owned(),
