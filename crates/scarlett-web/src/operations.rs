@@ -572,21 +572,39 @@ fn cost_label(cost: Option<f64>, evidence: Option<&CostEvidence>) -> String {
     let Some(cost) = valid_cost(cost) else {
         return match coverage {
             Some(0.0) => "Usage seen · no pricing".into(),
-            Some(coverage) => format!("Not reported · {:.0}% priced", coverage * 100.0),
+            Some(coverage) => format!("Not reported · {} priced", priced_percentage(coverage)),
             None => "No usage telemetry".into(),
         };
     };
     let Some(unit) = unit else {
         return format!("Unit unavailable{}", priced_suffix(coverage));
     };
-    format!("{cost:.4} {unit}{}", priced_suffix(coverage))
+    if cost > 0.0 && cost < 0.0001 {
+        format!("<0.0001 {unit}{}", priced_suffix(coverage))
+    } else {
+        format!("{cost:.4} {unit}{}", priced_suffix(coverage))
+    }
 }
 
 fn priced_suffix(coverage: Option<f64>) -> String {
     coverage
         .filter(|coverage| *coverage < 1.0)
-        .map(|coverage| format!(" · {:.0}% priced", coverage * 100.0))
+        .map(|coverage| format!(" · {} priced", priced_percentage(coverage)))
         .unwrap_or_default()
+}
+
+fn priced_percentage(coverage: f64) -> String {
+    if coverage == 0.0 {
+        return "0%".into();
+    }
+    let percent = (coverage * 100.0).round_ties_even();
+    if percent == 0.0 {
+        "<1%".into()
+    } else if coverage < 1.0 && percent == 100.0 {
+        ">99%".into()
+    } else {
+        format!("{percent:.0}%")
+    }
 }
 
 #[cfg(test)]
@@ -740,6 +758,40 @@ mod tests {
             unit: Some("USD".into()),
         };
         assert_eq!(cost_label(Some(2.5), Some(&fully_priced)), "2.5000 USD");
+    }
+
+    #[test]
+    fn cost_labels_distinguish_nonzero_amounts_and_partial_pricing() {
+        let full = CostEvidence {
+            coverage: Some(1.0),
+            unit: Some("USD".into()),
+        };
+        let low = CostEvidence {
+            coverage: Some(0.001),
+            unit: Some("USD".into()),
+        };
+        let high = CostEvidence {
+            coverage: Some(0.999),
+            unit: Some("USD".into()),
+        };
+        assert_eq!(cost_label(Some(0.0), Some(&full)), "0.0000 USD");
+        assert_eq!(cost_label(Some(0.0001), Some(&full)), "0.0001 USD");
+        assert_eq!(cost_label(Some(f64::MIN_POSITIVE), Some(&full)), "<0.0001 USD");
+        assert_eq!(
+            cost_label(Some(0.00001), Some(&high)),
+            "<0.0001 USD · >99% priced"
+        );
+        assert_eq!(cost_label(Some(1.25), Some(&low)), "1.2500 USD · <1% priced");
+        assert_eq!(cost_label(None, Some(&low)), "Not reported · <1% priced");
+        assert_eq!(cost_label(None, Some(&high)), "Not reported · >99% priced");
+        let unknown = CostEvidence {
+            coverage: Some(0.001),
+            unit: None,
+        };
+        assert_eq!(
+            cost_label(Some(0.00001), Some(&unknown)),
+            "Unit unavailable · <1% priced"
+        );
     }
 
     #[test]
