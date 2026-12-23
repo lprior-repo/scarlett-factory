@@ -220,12 +220,9 @@ pub(super) async fn handle(
         return workspace_skills::handle(&storage, &auth, &workspace_id, &workspace_rest, request)
             .await;
     }
-    match (request.method().as_str(), rest) {
-        ("GET", "search") => {
-            let workspace_id = workspace_id.to_owned();
-            return workspace_search(&storage, &auth, &workspace_id, request).await;
-        }
-        _ => {}
+    if let ("GET", "search") = (request.method().as_str(), rest) {
+        let workspace_id = workspace_id.to_owned();
+        return workspace_search(&storage, &auth, &workspace_id, request).await;
     }
     let rest = rest.to_owned();
     if request.method() == axum::http::Method::POST
@@ -357,6 +354,7 @@ async fn workspace_search(
 }
 
 #[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
 async fn search_registered(
     storage: &ProjectReads,
     auth: &RequestAuth,

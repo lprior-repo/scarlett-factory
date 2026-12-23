@@ -204,6 +204,7 @@ impl CompilerImageStore {
         Err(SandboxError::CompilerImageChanged { quarantine_detail })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn prepare_target(
         &self,
         worktree: &Path,
@@ -697,6 +698,7 @@ fn copy_workspace_entry(
     depth: usize,
 ) -> Result<(), SandboxError> {
     validate_workspace_entry(root, source, budget, depth)?;
+    #[expect(clippy::disallowed_methods, reason = "the sandbox stages files with reflink copies")]
     let result = Command::new(CP)
         .arg("--archive")
         .arg("--reflink=auto")
@@ -803,6 +805,7 @@ pub(crate) fn copy_on_write(source: &Path, destination: &Path) -> Result<(), San
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent).map_err(|error| staging_error(parent, error))?;
     }
+    #[expect(clippy::disallowed_methods, reason = "the sandbox stages files with reflink copies")]
     let output = Command::new(CP)
         .arg("--archive")
         .arg("--reflink=auto")
@@ -1225,6 +1228,7 @@ struct HashBudget {
     entries: usize,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_tree(
     writer: &mut (impl Write + ?Sized),
     root: &Path,

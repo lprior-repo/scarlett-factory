@@ -580,12 +580,11 @@ pub(super) fn StoredAgents() -> Element {
                                     spawn(async move {
                                         let result = load_draft(&agent_id).await;
                                         if selected.read().as_deref() == Some(agent_id.as_str()) {
-                                            if let Ok(config) = &result {
-                                                if let Ok((saved_instructions, saved_model)) = config.editable_fields() {
+                                            if let Ok(config) = &result
+                                                && let Ok((saved_instructions, saved_model)) = config.editable_fields() {
                                                     instructions.set(saved_instructions.to_owned());
                                                     model.set(saved_model.to_owned());
                                                 }
-                                            }
                                             editor_state.set(Some(result));
                                         }
                                     });
@@ -610,12 +609,11 @@ pub(super) fn StoredAgents() -> Element {
                                             spawn(async move {
                                                 let result = load_draft(&agent_id).await;
                                                 if selected.read().as_deref() == Some(agent_id.as_str()) {
-                                                    if let Ok(config) = &result {
-                                                        if let Ok((saved_instructions, saved_model)) = config.editable_fields() {
+                                                    if let Ok(config) = &result
+                                                        && let Ok((saved_instructions, saved_model)) = config.editable_fields() {
                                                             instructions.set(saved_instructions.to_owned());
                                                             model.set(saved_model.to_owned());
                                                         }
-                                                    }
                                                     editor_state.set(Some(result));
                                                 }
                                             });

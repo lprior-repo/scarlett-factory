@@ -79,6 +79,7 @@ pub enum ReservationState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant, reason = "moved once per call; boxing would add an allocation")]
 pub enum ReserveOutcome {
     Granted(FleetReservation),
     Waiting(AdmissionQueuePosition),
@@ -86,6 +87,7 @@ pub enum ReserveOutcome {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant, reason = "moved once per call; boxing would add an allocation")]
 pub enum PromotionOutcome {
     Promoted(FleetReservation),
     Rejected(BlockReason),

@@ -12,7 +12,7 @@ use axum::{
     response::Response,
 };
 use serde_json::{Value, json};
-use std::{collections::VecDeque, convert::Infallible, future::Future};
+use std::{collections::VecDeque, convert::Infallible};
 const MEMORY_REQUIRED: &str = "Memory is required for the agent network to function properly. Please configure memory for the agent.";
 const RESOURCE_REQUIRED: &str = "A resource ID is required when using memory. Provide memory.resource in the request body, or configure server auth with mapUserToResourceId to derive it from the authenticated user.";
 const MAX_ITERATIONS: usize = 10;
@@ -766,51 +766,49 @@ async fn persist_frame(
     }
     Ok(saved_frame)
 }
-fn next_event(
+async fn next_event(
     mut network: Network,
-) -> impl Future<Output = Option<(Result<String, Infallible>, Option<Network>)>> + Send {
-    async move {
-        if let Some(frame) = network.prefetched.take() {
-            return Some((Ok(frame), Some(network)));
-        }
-        if network.events.is_empty()
-            && !network.finished
-            && let Err((_, error)) = network.advance().await
-        {
-            network.finished = true;
-            network.event("error", error);
-        }
-        if network.events.is_empty() {
-            return Some((Ok("data: [DONE]\n\n".to_owned()), None));
-        }
-        let mut chunk = String::new();
-        let mut terminal = None;
-        for event in &network.events {
-            terminal = match event["type"].as_str() {
-                Some("error") => Some("failed"),
-                Some("finish") if event["payload"]["finishReason"] == "suspended" => {
-                    Some("suspended")
-                }
-                Some("finish") => Some("success"),
-                _ => terminal,
-            };
-            stream::event(&mut chunk, event.clone());
-        }
-        match persist_frame(&mut network, &chunk, terminal.unwrap_or("running")).await {
-            Ok(frame) => chunk = frame,
-            Err(error) => {
-                tracing::error!(%error, "Network event journal append failed");
-                let mut failed = String::new();
-                stream::event(
-                    &mut failed,
-                    json!({"type":"error","runId":network.run_id,"from":"NETWORK","payload":{"error":"Agent run could not be saved"}}),
-                );
-                failed.push_str("data: [DONE]\n\n");
-                return Some((Ok(failed), None));
-            }
-        }
-        Some((Ok(chunk), Some(network)))
+) -> Option<(Result<String, Infallible>, Option<Network>)> {
+    if let Some(frame) = network.prefetched.take() {
+        return Some((Ok(frame), Some(network)));
     }
+    if network.events.is_empty()
+        && !network.finished
+        && let Err((_, error)) = network.advance().await
+    {
+        network.finished = true;
+        network.event("error", error);
+    }
+    if network.events.is_empty() {
+        return Some((Ok("data: [DONE]\n\n".to_owned()), None));
+    }
+    let mut chunk = String::new();
+    let mut terminal = None;
+    for event in &network.events {
+        terminal = match event["type"].as_str() {
+            Some("error") => Some("failed"),
+            Some("finish") if event["payload"]["finishReason"] == "suspended" => {
+                Some("suspended")
+            }
+            Some("finish") => Some("success"),
+            _ => terminal,
+        };
+        stream::event(&mut chunk, event.clone());
+    }
+    match persist_frame(&mut network, &chunk, terminal.unwrap_or("running")).await {
+        Ok(frame) => chunk = frame,
+        Err(error) => {
+            tracing::error!(%error, "Network event journal append failed");
+            let mut failed = String::new();
+            stream::event(
+                &mut failed,
+                json!({"type":"error","runId":network.run_id,"from":"NETWORK","payload":{"error":"Agent run could not be saved"}}),
+            );
+            failed.push_str("data: [DONE]\n\n");
+            return Some((Ok(failed), None));
+        }
+    }
+    Some((Ok(chunk), Some(network)))
 }
 fn failed_resume_stream(mut body: String, headers: &HeaderMap) -> Response {
     body.push_str("data: [DONE]\n\n");
@@ -980,9 +978,7 @@ impl Network {
             .map_err(|error| failure(error.to_string()))?;
             self.execution_unresolved = true;
             let result = self.dispatch(primitive, prompt).await;
-            let saved = result
-                .as_ref()
-                .map(Clone::clone)
+            let saved = result.clone()
                 .map_err(|error| error.1["error"].as_str().unwrap_or("Tool execution failed").to_owned());
             super::approval::persist_network_executed(
                 &self.storage.pool,

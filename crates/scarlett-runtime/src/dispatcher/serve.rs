@@ -369,7 +369,8 @@ fn spawn_settlements<DE, H>(
                 clock: &SystemClock,
                 lease_ms: LEASE_MS,
             };
-            let worked = match dispatch_decision(&store, &effects, &claimed.row, attempt).await {
+
+            match dispatch_decision(&store, &effects, &claimed.row, attempt).await {
                 Ok(Outcome::Completed | Outcome::Proposed | Outcome::Settled(_)) => {
                     handler.changed(&claimed.row.factory_project_id);
                     true
@@ -378,8 +379,7 @@ fn spawn_settlements<DE, H>(
                     eprintln!("{SETTLE_WARNING} {}", claimed.row.id);
                     false
                 }
-            };
-            worked
+            }
         }));
     }
     for row in claims.pending_starts {
@@ -446,7 +446,8 @@ fn spawn_settlements<DE, H>(
                 }),
             )
             .await;
-            let worked = match outcome {
+
+            match outcome {
                 Some(Ok(PendingStartDisposition::Settled)) => {
                     handler.changed(&record.factory_project_id);
                     true
@@ -498,8 +499,7 @@ fn spawn_settlements<DE, H>(
                     }
                 },
                 None => false,
-            };
-            worked
+            }
         }));
     }
 }

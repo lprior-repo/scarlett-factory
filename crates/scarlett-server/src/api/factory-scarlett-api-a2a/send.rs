@@ -1,4 +1,5 @@
 use super::*;
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn message_send(
     storage: &ProjectReads,
     parts: Parts,
@@ -78,14 +79,14 @@ pub(super) async fn message_send(
             ),
         );
     }
-    if let Some(message_metadata) = message_value.get("metadata") {
-        if !message_metadata.is_object() {
-            return rpc_error(
-                headers,
-                rpc.id,
-                RpcError::new(-32602, "Invalid params: message metadata must be an object"),
-            );
-        }
+    if let Some(message_metadata) = message_value.get("metadata")
+        && !message_metadata.is_object()
+    {
+        return rpc_error(
+            headers,
+            rpc.id,
+            RpcError::new(-32602, "Invalid params: message metadata must be an object"),
+        );
     }
     if message_value.get("extensions").is_some_and(|extensions| {
         !extensions

@@ -964,7 +964,7 @@ impl QueueWrite<'_> {
 
     /// Short reborrow of the transaction's connection for the write body.
     pub fn conn(&mut self) -> &mut PgConnection {
-        &mut *self.tx
+        &mut self.tx
     }
 
     pub fn pinned_isolation(&self) -> &str {

@@ -432,7 +432,7 @@ async fn fetch(
         .await
         .map_err(|error| signal.db_error(error))?;
     let cur: Option<Value> = row.try_get("cur").map_err(|error| signal.db_error(error))?;
-    let cur = cur.map_or_else(|| json!({}), |value| value);
+    let cur = cur.unwrap_or_else(|| json!({}));
     let value = cur.get("value").and_then(Value::as_f64);
     let payload = match signal {
         Signal::Metric => {
@@ -447,7 +447,7 @@ async fn fetch(
                 let prev: Option<Value> = row
                     .try_get("prev")
                     .map_err(|error| signal.db_error(error))?;
-                let prev = prev.map_or_else(|| json!({}), |value| value);
+                let prev = prev.unwrap_or_else(|| json!({}));
                 let previous_value = prev.get("value").and_then(Value::as_f64);
                 let previous_estimated_cost = prev.get("estimated_cost").and_then(Value::as_f64);
                 payload["previousValue"] = finite_or_null(previous_value);
@@ -465,7 +465,7 @@ async fn fetch(
                     .try_get("prev")
                     .map_err(|error| signal.db_error(error))?;
                 let previous_value = prev
-                    .map_or_else(|| json!({}), |value| value)
+                    .unwrap_or_else(|| json!({}))
                     .get("value")
                     .and_then(Value::as_f64);
                 payload["previousValue"] = finite_or_null(previous_value);

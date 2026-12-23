@@ -67,7 +67,6 @@ static ADMISSION: &tokio::sync::Semaphore = &super::observability_analytics::OBS
 /// Resource caps surface as deterministic 503 failures after valid schema.
 /// Bounded output is capped by bucket rows times requested percentiles; excess
 /// returns an explicit 503 instead of silently truncating the series.
-
 pub(super) async fn handle(
     pool: &PgPool,
     query: Option<&str>,
@@ -100,7 +99,7 @@ pub(super) async fn handle(
             ),
         )));
     }
-    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
+    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await else {
         return Ok(super::observability_analytics::AdmissionReply::Busy((
             StatusCode::SERVICE_UNAVAILABLE,
             encode(&json!({"error":"Score percentiles is busy"})),
@@ -198,7 +197,6 @@ fn validate_body(root: &serde_json::Map<String, Value>) -> Result<Validated, (St
 /// Pinned INTERVAL_SECONDS (pg index.js:19939) with the `?? 3600` default arm;
 /// zod guarantees a valid enum member before this runs.
 /// Pinned bucketSql (pg index.js:19956): UTC floor to the interval boundary.
-
 async fn percentiles(
     pool: &PgPool,
     request: &Validated,
@@ -317,8 +315,6 @@ fn percentile_select(request: &Validated, binds: &mut Vec<Bind>) -> Result<Strin
         max_buckets + 1
     ))
 }
-
-/// Encodes with the same JavaScript number encoder as the landed scalar route.
 
 fn db_error(source: sqlx::Error) -> AggregateError {
     AggregateError::Database {

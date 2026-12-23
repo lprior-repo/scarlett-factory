@@ -62,7 +62,7 @@ pub(super) async fn handle(
             ),
         )));
     }
-    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
+    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await else {
         return Ok(super::observability_analytics::AdmissionReply::Busy((
             StatusCode::SERVICE_UNAVAILABLE,
             encode(&json!({"error":"Metric percentiles is busy"})),

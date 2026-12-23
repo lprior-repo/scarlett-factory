@@ -16,6 +16,10 @@ pub(in super::super) struct ExperimentScore<'a> {
 
 pub(in super::super) struct ExperimentJudgment(Option<Vec<Outcome>>);
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "moved once per call; boxing would add an allocation"
+)]
 enum Outcome {
     Rejected(String, &'static str),
     Judged(

@@ -1013,7 +1013,7 @@ async fn update_item(pool: &PgPool, request: Request, dataset_id: &str, item_id:
             &headers,
         );
     }
-    if matches!(active_run, Err(_)) {
+    if active_run.is_err() {
         transaction.rollback().await.ok();
         return native_json(
             StatusCode::CONFLICT,

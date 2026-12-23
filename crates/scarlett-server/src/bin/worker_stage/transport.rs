@@ -64,6 +64,7 @@ impl Client {
         ensure!(!certificates.is_empty(), "gateway client certificate file contains no certificates");
         let private_key = PrivateKeyDer::from_pem_slice(&key_bytes)
             .context("parsing gateway client private key")?;
+        #[expect(deprecated, reason = "the worker TLS link is built on ring only")]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()

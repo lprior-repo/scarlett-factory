@@ -39,10 +39,13 @@ pub struct FundedControllerProvider {
     logical_turn_id: String,
     provider: String,
     model: String,
-    observe_settlement: Option<Arc<dyn Fn(&str, &CompletedUsage) + Send + Sync>>,
+    observe_settlement: Option<SettlementObserver>,
 }
 
+type SettlementObserver = Arc<dyn Fn(&str, &CompletedUsage) + Send + Sync>;
+
 impl FundedControllerProvider {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         inner: Arc<dyn FundableAsyncChatProvider>,
         pool: PgPool,
@@ -169,7 +172,7 @@ struct FundedStream {
     ended: bool,
     finalizing: Option<TurnFuture<'static, bool>>,
     pending_error: Option<FactoryError>,
-    settle_observer: Option<Arc<dyn Fn(&str, &CompletedUsage) + Send + Sync>>,
+    settle_observer: Option<SettlementObserver>,
 }
 
 impl FundedStream {
@@ -178,7 +181,7 @@ impl FundedStream {
         usage: UsageHandle,
         pool: PgPool,
         ticket: CallTicket,
-        settle_observer: Option<Arc<dyn Fn(&str, &CompletedUsage) + Send + Sync>>,
+        settle_observer: Option<SettlementObserver>,
     ) -> Self {
         Self {
             inner,

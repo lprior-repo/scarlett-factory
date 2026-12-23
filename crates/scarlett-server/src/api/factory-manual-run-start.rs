@@ -703,7 +703,8 @@ async fn pending_start_replay(
     resource: &str,
     fingerprint: Option<&str>,
 ) -> Result<Result<Option<Prepared>, Rejection>, sqlx::Error> {
-    let prior: Option<(String, Option<String>, Option<String>, Option<Value>)> = sqlx::query_as(
+    type PriorStart = (String, Option<String>, Option<String>, Option<Value>);
+    let prior: Option<PriorStart> = sqlx::query_as(
         r#"SELECT binding_id, message, request_fingerprint, prepared_response FROM factory_pending_starts
             WHERE org_id = $1 AND factory_project_id = $2 AND kickoff_key = $3
             LIMIT 1 FOR UPDATE"#,

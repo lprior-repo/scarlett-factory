@@ -545,7 +545,7 @@ async fn list_scoped(
         page_query = page_query.bind(value);
     }
     let rows: Vec<ScoreRow> = match page_query
-        .bind(per_page as i64)
+        .bind(per_page)
         .bind(offset)
         .fetch_all(&mut *transaction)
         .await

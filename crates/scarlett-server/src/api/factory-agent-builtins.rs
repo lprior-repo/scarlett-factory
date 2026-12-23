@@ -317,7 +317,7 @@ pub(super) fn registry() -> Value {
         }));
     }
     let mut registry_tools = Map::new();
-    for (id, agent) in &agents {
+    for (_id, agent) in &agents {
         if let Some(assigned) = agent.get("tools").and_then(Value::as_object) {
             registry_tools.extend(
                 assigned

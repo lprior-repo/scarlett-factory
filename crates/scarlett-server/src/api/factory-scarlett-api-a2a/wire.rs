@@ -24,10 +24,8 @@ pub(super) fn v1_task(
             .saturating_sub(history_length.unwrap_or(history.len()));
         result["history"] = Value::Array(history[start..].iter().map(v1_message).collect());
     }
-    if include_artifacts {
-        if let Some(artifacts) = task.get("artifacts").and_then(Value::as_array) {
-            result["artifacts"] = Value::Array(artifacts.iter().map(v1_artifact).collect());
-        }
+    if include_artifacts && let Some(artifacts) = task.get("artifacts").and_then(Value::as_array) {
+        result["artifacts"] = Value::Array(artifacts.iter().map(v1_artifact).collect());
     }
     if let Some(metadata) = task.get("metadata") {
         result["metadata"] = metadata.clone();
@@ -52,11 +50,10 @@ pub(super) fn v1_or_v03_task(
         if let (Some(length), Some(history)) = (
             history_length,
             result.get_mut("history").and_then(Value::as_array_mut),
-        ) {
-            if length < history.len() {
-                let start = history.len() - length;
-                history.drain(..start);
-            }
+        ) && length < history.len()
+        {
+            let start = history.len() - length;
+            history.drain(..start);
         }
         result
     }
@@ -91,7 +88,7 @@ pub(super) fn generator_message(message: &Value) -> Option<Value> {
                 }
                 Some(normalized)
             }
-            "data" => return None,
+            "data" => None,
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;

@@ -210,15 +210,15 @@ impl Client {
             #[serde(skip_serializing_if = "Option::is_none")]
             experimental: Option<Value>,
         }
-        if let Some(fields) = auth.fields {
-            if fields.keys().any(|name| {
+        if let Some(fields) = auth.fields
+            && fields.keys().any(|name| {
                 !config
                     .expected_input_fields
                     .iter()
                     .any(|f| f.user_visible && &f.name == name)
-            }) {
-                return Err(Failure::Invalid("Unknown Composio connection field"));
-            }
+            })
+        {
+            return Err(Failure::Invalid("Unknown Composio connection field"));
         }
         let body = Payload {
             auth_config_id: &config.id,

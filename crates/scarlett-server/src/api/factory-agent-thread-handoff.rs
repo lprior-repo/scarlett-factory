@@ -107,6 +107,7 @@ impl RunPermit {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn begin_thread_run(
     storage_instance: usize,
     agent_id: &str,
@@ -189,6 +190,7 @@ fn activate_run(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn reserve_thread_work(
     storage_instance: usize,
     agent_id: &str,
@@ -328,7 +330,7 @@ pub(super) fn complete(key: &ThreadKey, run_id: &str, epoch: u64) {
     let mut channels = hub()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some(channel) = channels.get_mut(&key) else {
+    let Some(channel) = channels.get_mut(key) else {
         return;
     };
     channel.idle_pending.clear();

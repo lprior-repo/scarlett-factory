@@ -464,7 +464,7 @@ pub fn format_js_date_string_in_zone(
     zone: ObserverZone,
 ) -> Result<String, ObserverDateError> {
     let utc_year = civil_from_days(epoch_ms.div_euclid(DAY_MS)).0;
-    if utc_year < DOMAIN_MIN_YEAR || utc_year > DOMAIN_MAX_YEAR {
+    if !(DOMAIN_MIN_YEAR..=DOMAIN_MAX_YEAR).contains(&utc_year) {
         return Err(ObserverDateError::Domain(epoch_ms));
     }
     let offset = zone.offset_seconds(epoch_ms);

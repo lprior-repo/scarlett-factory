@@ -162,7 +162,7 @@ pub async fn summary(
         .ok_or(FleetError::AccountingOverflow)?;
     let sol_low_ratio_drift = i32::try_from(active_sol_low)
         .ok()
-        .and_then(|active| i32::try_from(sol_low_target_max).ok().and_then(|target| active.checked_sub(target)))
+        .and_then(|active| active.checked_sub(i32::from(sol_low_target_max)))
         .ok_or(FleetError::AccountingOverflow)?;
     let drift = if observation_complete {
         i64::from(actual_running) - i64::from(ledger_running)

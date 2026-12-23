@@ -166,6 +166,7 @@ impl MaintenanceHandler for Maintenance {
         }
     }
 
+    #[allow(clippy::manual_async_fn, reason = "the trait promises a Send future")]
     fn step(&self, lane: MaintenanceLane) -> impl Future<Output = Result<u64, String>> + Send {
         async move {
             match lane {

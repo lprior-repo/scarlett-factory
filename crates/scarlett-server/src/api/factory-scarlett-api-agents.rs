@@ -137,17 +137,6 @@ pub(super) fn agent_is_registered(agent_id: &str) -> bool {
         .is_some()
 }
 
-pub(super) fn agent_memory_resolution(agent_id: &str) -> Option<&'static str> {
-    registry()
-        .get("memoryResolution")
-        .and_then(|map| map.get(agent_id))
-        .and_then(Value::as_str)
-}
-
-pub(super) fn agent_memory_resolution_threw(agent_id: &str) -> bool {
-    agent_memory_resolution(agent_id) == Some("threw")
-}
-
 fn not_found(message: String, request: &Request) -> Response {
     not_found_response(message, request.headers())
 }
@@ -1559,8 +1548,8 @@ pub(super) async fn execute_agent_tool(
             request.headers(),
         );
     };
-    if let Some(context) = object.get("requestContext") {
-        if !context.is_object() {
+    if let Some(context) = object.get("requestContext")
+        && !context.is_object() {
             return native_json(
                 StatusCode::BAD_REQUEST,
                 json!({
@@ -1576,7 +1565,6 @@ pub(super) async fn execute_agent_tool(
                 request.headers(),
             );
         }
-    }
     let registry = registry();
     let Some(agent) = registry
         .get("agentDetails")

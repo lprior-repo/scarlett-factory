@@ -372,13 +372,12 @@ fn validate_node(
 pub(super) fn validate_predicate(predicate: &Value, issues: &mut Vec<Issue>) {
     let mut path = vec!["where".into()];
     let mut state = ValidateState::default();
-    if let Err(issue) = validate_node(predicate, &mut path, 1, &mut state, "trace") {
-        if !issues
+    if let Err(issue) = validate_node(predicate, &mut path, 1, &mut state, "trace")
+        && !issues
             .iter()
             .any(|existing| existing.code == issue.code && existing.message == issue.message)
-        {
-            issues.push(issue);
-        }
+    {
+        issues.push(issue);
     }
 }
 
@@ -448,22 +447,22 @@ fn push_op_issue(op: &str, field: &str, path: &mut Vec<Value>, issues: &mut Vec<
 
 fn get_rule(
     field: &str,
-    path: &mut Vec<Value>,
+    path: &[Value],
     issues: &mut Vec<Issue>,
     context: &str,
 ) -> Option<FieldKind> {
-    if context == "trace" {
-        if let Some(rest) = field.strip_prefix("metadata.") {
-            if rest.is_empty() || rest.contains('.') {
-                issues.push(Issue {
-                    code: "invalid_metadata_key",
-                    path: path.clone(),
-                    message: METADATA_KEY.to_owned(),
-                });
-                return None;
-            }
-            return Some(FieldKind::Metadata);
+    if context == "trace"
+        && let Some(rest) = field.strip_prefix("metadata.")
+    {
+        if rest.is_empty() || rest.contains('.') {
+            issues.push(Issue {
+                code: "invalid_metadata_key",
+                path: path.to_owned(),
+                message: METADATA_KEY.to_owned(),
+            });
+            return None;
         }
+        return Some(FieldKind::Metadata);
     }
     let kind = match context {
         "trace" => trace_field_kind(field),
@@ -477,7 +476,7 @@ fn get_rule(
         None => {
             issues.push(Issue {
                 code: "field_not_allowed",
-                path: path.clone(),
+                path: path.to_owned(),
                 message: FIELD_NOT_ALLOWED.to_owned(),
             });
             None

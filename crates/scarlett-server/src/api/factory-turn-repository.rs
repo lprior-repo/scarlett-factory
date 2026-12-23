@@ -80,6 +80,7 @@ const ACTIVE_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const ACTIVE_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
 impl Repository {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         checkout: Checkout,
         pool: PgPool,

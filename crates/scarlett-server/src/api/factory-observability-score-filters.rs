@@ -307,7 +307,7 @@ pub(super) fn boolean_field(
     }
 }
 
-pub(super) fn static_member<'a>(members: &'a [&'static str], name: &str) -> Option<&'static str> {
+pub(super) fn static_member(members: &[&'static str], name: &str) -> Option<&'static str> {
     members.iter().copied().find(|candidate| *candidate == name)
 }
 

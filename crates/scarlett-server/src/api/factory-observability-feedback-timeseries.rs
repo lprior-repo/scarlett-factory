@@ -98,24 +98,24 @@ pub(super) async fn handle(
 
 fn apply_query_fallbacks(validated: &mut Validated, query: Option<&str>) {
     let projection = project(query, &["feedbackSource", "groupBy"]);
-    if validated.feedback_source.is_none() {
-        if let Some(values) = projection.get("feedbackSource") {
-            match values.as_slice() {
-                [single] => validated.feedback_source = Some(single.clone()),
-                _ => {
-                    validated.source_display = Some(values.join(","));
-                    validated.feedback_source = Some(pg_array_text(values));
-                }
+    if validated.feedback_source.is_none()
+        && let Some(values) = projection.get("feedbackSource")
+    {
+        match values.as_slice() {
+            [single] => validated.feedback_source = Some(single.clone()),
+            _ => {
+                validated.source_display = Some(values.join(","));
+                validated.feedback_source = Some(pg_array_text(values));
             }
         }
     }
-    if validated.group_by.is_empty() {
-        if let Some(values) = projection.get("groupBy") {
-            match values.as_slice() {
-                [single] if single.is_empty() => {}
-                [_] => validated.group_by_string = true,
-                _ => validated.group_by = values.clone(),
-            }
+    if validated.group_by.is_empty()
+        && let Some(values) = projection.get("groupBy")
+    {
+        match values.as_slice() {
+            [single] if single.is_empty() => {}
+            [_] => validated.group_by_string = true,
+            _ => validated.group_by = values.clone(),
         }
     }
 }

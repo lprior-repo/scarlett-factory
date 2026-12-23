@@ -67,8 +67,14 @@ impl SlotBatch {
     pub fn into_vec(self) -> Vec<Slot> {
         self.into_iter().collect()
     }
+}
 
-    pub fn into_iter(self) -> impl Iterator<Item = Slot> {
+impl IntoIterator for SlotBatch {
+    type Item = Slot;
+    type IntoIter =
+        std::iter::Flatten<std::iter::Take<std::array::IntoIter<Option<Slot>, BATCH_SIZE>>>;
+
+    fn into_iter(self) -> Self::IntoIter {
         self.slots.into_iter().take(self.len).flatten()
     }
 }

@@ -108,7 +108,7 @@ pub async fn retire_moved_parent_attempt(
         lease_owner: input.identity.lease_owner.clone(),
         claim_generation: input.identity.claim_generation,
     };
-    let Some(lineage) = lock_pending_attempt(&mut **tx, &lineage_identity).await? else {
+    let Some(lineage) = lock_pending_attempt(tx, &lineage_identity).await? else {
         return Ok(RetirementOutcome::Stale);
     };
     if lineage.work_item_generation != input.identity.work_item_generation
@@ -170,7 +170,7 @@ pub async fn retire_moved_parent_attempt(
     }
     let mut retry = (&mut **tx).begin().await?;
     let advanced = advance_pending_attempt(
-        &mut *retry,
+        &mut retry,
         &lineage_identity,
         input.identity.work_item_generation,
         pinned_parent,

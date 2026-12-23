@@ -614,7 +614,7 @@ impl Attempt<'_> {
             return false;
         };
         native_owner(&run.run, run.attempt, claim_generation)
-            && native_generation(&run.run).map_or(true, |generation| {
+            && native_generation(&run.run).is_none_or(|generation| {
                 generation < claim_generation || run.run.owner_id.as_deref() == Some(self.owner)
             })
     }

@@ -113,6 +113,7 @@ pub(super) fn active(status: Option<&str>) -> bool {
     )
 }
 
+#[cfg_attr(not(target_arch = "wasm32"), expect(unused_mut, unused_variables))]
 pub(super) async fn poll_active_runs(mut run: Resource<Result<Option<RunDetail>, RunReadError>>) {
     #[cfg(target_arch = "wasm32")]
     while let Some(window) = web_sys::window() {
@@ -135,8 +136,6 @@ pub(super) async fn poll_active_runs(mut run: Resource<Result<Option<RunDetail>,
             run.restart();
         }
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    let _ = &mut run;
 }
 
 #[component]

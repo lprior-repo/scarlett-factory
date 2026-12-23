@@ -310,7 +310,7 @@ fn repair_tool_pairing(chat: &[Value]) -> Vec<Value> {
     }
     let mut dangling: Vec<(usize, String)> =
         open.into_iter().map(|(id, index)| (index, id)).collect();
-    dangling.sort_by(|left, right| right.0.cmp(&left.0));
+    dangling.sort_by_key(|&(index, _)| std::cmp::Reverse(index));
     for (index, id) in dangling {
         repaired.insert(
             index + 1,

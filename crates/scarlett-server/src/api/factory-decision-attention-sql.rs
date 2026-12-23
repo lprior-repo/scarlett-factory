@@ -277,7 +277,7 @@ fn was_overtaken(
         card.alias_review,
         decided_at,
         carries,
-        |entry, key| date_field(entry, key),
+        date_field,
         |stage| siblings.is_some_and(|stages| stages.contains(stage)),
     )
 }

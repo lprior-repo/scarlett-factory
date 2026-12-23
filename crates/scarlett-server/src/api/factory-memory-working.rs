@@ -302,7 +302,8 @@ pub(super) async fn update_working_memory(
         .execute(&mut *transaction)
         .await
     } else {
-        let result = async {
+
+        async {
             sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
                 .bind(format!("scarlett-working-memory:{resource_id}"))
                 .execute(&mut *transaction)
@@ -322,8 +323,7 @@ pub(super) async fn update_working_memory(
             .execute(&mut *transaction)
             .await
         }
-        .await;
-        result
+        .await
     };
     match result {
         Ok(_) => match transaction.commit().await {

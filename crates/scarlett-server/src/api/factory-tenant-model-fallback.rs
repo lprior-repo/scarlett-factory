@@ -51,6 +51,10 @@ pub fn resolve_tenant_provider_default_model(
     credential_state: CredentialState<'_>,
     current_model_id: Option<&str>,
 ) -> Resolution<'static> {
+    #[cfg_attr(
+        not(test),
+        expect(clippy::infallible_destructuring_match, reason = "test builds have more states")
+    )]
     let credentials = match credential_state {
         #[cfg(test)]
         CredentialState::Unregistered => return Resolution::Unregistered,

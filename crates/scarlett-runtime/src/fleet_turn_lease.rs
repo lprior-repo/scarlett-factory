@@ -76,6 +76,7 @@ pub enum TurnLeaseError {
 }
 
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant, reason = "moved once per call; boxing would add an allocation")]
 pub enum ReserveTurnOutcome {
     Granted(ReservedTurn),
     Waiting { available_at_ms: i64 },
@@ -202,6 +203,7 @@ pub async fn reserve_turn(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn execute_turn<G, Prep, PrepFut, Kickoff, KickoffFut, Provider, ProviderFut, T, E>(
     pool: &PgPool,
     schema: &str,
@@ -237,6 +239,7 @@ where
     ).await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn execute_reserved_turn<G, Prep, PrepFut, Kickoff, KickoffFut, Provider, ProviderFut, T, E>(
     pool: &PgPool,
     schema: &str,
@@ -278,6 +281,7 @@ where
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_supervised<G, Prep, PrepFut, Kickoff, KickoffFut, Provider, ProviderFut, T, E>(
     pool: &PgPool,
     schema: &str,
@@ -511,10 +515,7 @@ fn current_time_ms() -> i64 {
     let Ok(duration) = SystemTime::now().duration_since(UNIX_EPOCH) else {
         return 0;
     };
-    match i64::try_from(duration.as_millis()) {
-        Ok(timestamp) => timestamp,
-        Err(_) => i64::MAX,
-    }
+    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
 #[cfg(test)]

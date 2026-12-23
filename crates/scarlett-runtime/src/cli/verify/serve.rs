@@ -128,7 +128,7 @@ impl Verifier {
         let receipts = private_directory(&options.receipt_dir, "SCARLETT_VERIFIED_RECEIPTS")?;
         let scratch = private_directory(&options.scratch, "SCARLETT_VERIFIER_SCRATCH")?;
         let store = private_directory(&options.store, "SCARLETT_ARTIFACT_STORE")?;
-        drop(load_signing_key(&options.signing_key)?);
+        load_signing_key(&options.signing_key)?;
         let key = options.signing_key.canonicalize()?;
         let roots = [&requests, &receipts, &scratch, &store];
         for (index, root) in roots.iter().enumerate() {

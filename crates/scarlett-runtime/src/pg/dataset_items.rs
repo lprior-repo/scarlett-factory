@@ -30,7 +30,7 @@ pub async fn list_items_at_version(
     limit: NonZeroUsize,
 ) -> Result<PinnedItemPage, sqlx::Error> {
     let mut connection = pool.acquire().await?;
-    list_items_at_version_on(&mut *connection, dataset_id, version, after_item_id, limit).await
+    list_items_at_version_on(&mut connection, dataset_id, version, after_item_id, limit).await
 }
 
 pub async fn list_items_at_version_in_transaction(
@@ -40,14 +40,7 @@ pub async fn list_items_at_version_in_transaction(
     after_item_id: Option<&str>,
     limit: NonZeroUsize,
 ) -> Result<PinnedItemPage, sqlx::Error> {
-    list_items_at_version_on(
-        &mut **transaction,
-        dataset_id,
-        version,
-        after_item_id,
-        limit,
-    )
-    .await
+    list_items_at_version_on(transaction, dataset_id, version, after_item_id, limit).await
 }
 
 pub async fn list_items_at_version_on(

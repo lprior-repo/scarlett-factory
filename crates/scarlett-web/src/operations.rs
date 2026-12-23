@@ -571,7 +571,7 @@ fn cost_label(cost: Option<f64>, evidence: Option<&CostEvidence>) -> String {
     let coverage = valid_coverage(evidence);
     let Some(cost) = valid_cost(cost) else {
         return match coverage {
-            Some(coverage) if coverage == 0.0 => "Usage seen · no pricing".into(),
+            Some(0.0) => "Usage seen · no pricing".into(),
             Some(coverage) => format!("Not reported · {:.0}% priced", coverage * 100.0),
             None => "No usage telemetry".into(),
         };

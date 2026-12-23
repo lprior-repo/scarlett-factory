@@ -117,11 +117,10 @@ fn valid_bracketed_order(uri: &axum::http::Uri, fields: &[&str]) -> bool {
                     return false;
                 }
             }
-            "orderBy[direction]" => {
-                if direction.replace(value.into_owned()).is_some() {
+            "orderBy[direction]"
+                if direction.replace(value.into_owned()).is_some() => {
                     return false;
                 }
-            }
             _ => {}
         }
     }
@@ -612,15 +611,13 @@ async fn mcp_versions(
         && segments[1] == "versions"
         && segments[2] == "compare"
         && method == Method::GET
-    {
-        if let Some(body) =
+        && let Some(body) =
             crate::units::factory_scarlett_api_stored_resources::compare_query_validation(
                 request.uri().query(),
             )
         {
             return native_json(StatusCode::BAD_REQUEST, body, headers);
         }
-    }
     match sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM scarlett_mcp_clients WHERE id=$1)",
     )

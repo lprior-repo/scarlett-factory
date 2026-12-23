@@ -159,7 +159,7 @@ pub(super) async fn read_delta(
             );
             let after_xact = after.xact.to_string();
             let mut items_query = sqlx::query_as::<_, (Value, String)>(&sql);
-            items_query = items_query.bind(kind).bind(&after_xact).bind(&after.cursor);
+            items_query = items_query.bind(kind).bind(&after_xact).bind(after.cursor);
             apply_binds!(items_query, shared_binds);
             items_query = items_query.bind(limit + 1);
 

@@ -421,8 +421,8 @@ fn parse_cgroup_mount(contents: &str, version: CgroupVersion) -> Option<CgroupMo
         let (mount_fields, filesystem_fields) = line.split_once(" - ")?;
         let mount_fields: Vec<&str> = mount_fields.split_whitespace().collect();
         let filesystem_fields: Vec<&str> = filesystem_fields.split_whitespace().collect();
-        let root = PathBuf::from(unescape_mount_path(*mount_fields.get(3)?));
-        let mountpoint = PathBuf::from(unescape_mount_path(*mount_fields.get(4)?));
+        let root = PathBuf::from(unescape_mount_path(mount_fields.get(3)?));
+        let mountpoint = PathBuf::from(unescape_mount_path(mount_fields.get(4)?));
         let filesystem = *filesystem_fields.first()?;
         let controllers = filesystem_fields.get(2).copied().unwrap_or("");
         let matches = match version {

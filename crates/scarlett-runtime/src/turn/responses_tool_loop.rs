@@ -133,6 +133,7 @@ struct ResponseRounds<'a, F, S, R> {
     _future: std::marker::PhantomData<fn() -> F>,
 }
 
+#[expect(clippy::manual_async_fn, reason = "callers need the explicit `Send` bound, which `async fn` cannot state")]
 pub fn run_classified<'a, F>(
     send: impl Fn(WireRequest) -> F + Send + 'a,
     wire: &'a WireRequest,

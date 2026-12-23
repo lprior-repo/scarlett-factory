@@ -10,7 +10,7 @@ use rig_core::providers::openai::responses_api::streaming::{
 };
 use rig_core::wire::WireEvent;
 use scarlett_core::contracts::js_json::write_js_value;
-use scarlett_runtime::turn::anthropic_stream::{self, Message as AnthropicState};
+use scarlett_runtime::turn::anthropic_stream::Message as AnthropicState;
 use scarlett_runtime::turn::{
     provider::WireRequest,
     rig_http::{BodyStream, RigHttp, StreamReply},

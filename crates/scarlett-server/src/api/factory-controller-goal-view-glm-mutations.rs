@@ -71,23 +71,23 @@ pub(in crate::units::factory_scarlett_api_agent_controller) async fn handle(
             return native_json(
                 StatusCode::NOT_FOUND,
                 session_not_started(&session),
-                &headers,
+                headers,
             );
         }
         Err(CreateError::Denied | CreateError::Policy(_)) => {
             return native_json(
                 StatusCode::NOT_FOUND,
                 json!({"error":"Session not found"}),
-                &headers,
+                headers,
             );
         }
-        Err(CreateError::Database(error)) => return failed(error, &method, &headers),
+        Err(CreateError::Database(error)) => return failed(error, &method, headers),
         Err(error) => {
             tracing::error!(%error, "controller goal session resolution failed");
             return native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 json!({"error":operation_error(&method)}),
-                &headers,
+                headers,
             );
         }
     };
@@ -95,7 +95,7 @@ pub(in crate::units::factory_scarlett_api_agent_controller) async fn handle(
         return native_json(
             StatusCode::BAD_REQUEST,
             json!({"error":"session has no active thread"}),
-            &headers,
+            headers,
         );
     }
     match method.clone() {

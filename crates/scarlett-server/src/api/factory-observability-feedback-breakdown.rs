@@ -13,9 +13,7 @@ use super::observability_feedback_percentiles::{
     Bind, FeedbackFilters as Filters, feedback_conditions, validate_feedback_filters,
 };
 use super::observability_numeric_aggregate::{AggregateError, STATEMENT_TIMEOUT_SQL};
-
-#[path = "factory-observability-score-breakdown/date.rs"]
-pub mod date;
+use super::observability_score_breakdown::date;
 
 const QUERY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 static ADMISSION: &tokio::sync::Semaphore = &super::observability_analytics::OBSERVABILITY_ADMISSION;
@@ -61,7 +59,7 @@ pub(super) async fn handle(
             )));
         }
     };
-    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
+    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await else {
         return Ok(super::observability_analytics::AdmissionReply::Busy(respond(
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"error":"Feedback breakdown is busy"}),
@@ -364,8 +362,8 @@ fn encode_groups(
         RESPONSE_BYTE_BUDGET,
         OVERFLOW_ISSUE,
         db_error,
-        |group, body| scarlett_core::contracts::js_json::write_js_value(group, body),
-        |row, keys, zone| encode_group(row, keys, zone),
+        scarlett_core::contracts::js_json::write_js_value,
+        encode_group,
     )?;
     Ok((status, body))
 }

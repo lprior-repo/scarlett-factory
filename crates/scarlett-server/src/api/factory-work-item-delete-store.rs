@@ -154,7 +154,7 @@ pub(super) async fn delete(
         targets: json!([{"type":"work_item", "id":id, "name":title}]),
         metadata: json!({}),
     };
-    factory_audit_write::record_tx(&mut *tx, event, headers).await?;
+    factory_audit_write::record_tx(&mut tx, event, headers).await?;
     tx.commit().await?;
     bump_board_version(pool, org, &project).await?;
     for child_project in &other_projects {

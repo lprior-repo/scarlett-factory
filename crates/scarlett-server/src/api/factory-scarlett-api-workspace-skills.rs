@@ -161,7 +161,7 @@ async fn skill_detail(
         Ok(Some(Ok(SkillLookup::MissingSkill | SkillLookup::MissingContent))) => error_parts(
             &parts,
             StatusCode::NOT_FOUND,
-            &format!("Skill \"{identifier}\" not found"),
+            format!("Skill \"{identifier}\" not found"),
         ),
         Ok(Some(Err(cause))) => failure(cause, SKILLS_ROOT, &parts.headers),
         Ok(None) => error_parts(
@@ -239,12 +239,12 @@ async fn reference_read(
         Ok(Some(Ok(SkillLookup::MissingContent))) => error_parts(
             &parts,
             StatusCode::NOT_FOUND,
-            &format!("Reference \"{reference}\" not found in skill \"{name}\""),
+            format!("Reference \"{reference}\" not found in skill \"{name}\""),
         ),
         Ok(Some(Ok(SkillLookup::MissingSkill))) => error_parts(
             &parts,
             StatusCode::NOT_FOUND,
-            &format!("Skill \"{identifier}\" not found"),
+            format!("Skill \"{identifier}\" not found"),
         ),
         Ok(Some(Ok(SkillLookup::Unconfigured))) => error_parts(
             &parts,

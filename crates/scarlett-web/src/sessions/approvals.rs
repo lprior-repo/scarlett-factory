@@ -96,22 +96,20 @@ impl LiveMessage {
         let mut text = String::new();
         if let Some(parts) = message["content"]["parts"].as_array() {
             for part in parts {
-                if part["type"].as_str() == Some("text") {
-                    if let Some(delta) = part["text"].as_str() {
+                if part["type"].as_str() == Some("text")
+                    && let Some(delta) = part["text"].as_str() {
                         text.push_str(delta);
                     }
-                }
             }
         }
         Some(Self { id, text, settled: false, user: false })
     }
 
     fn update(&mut self, id: &str, event: &Value) {
-        if self.id == id && event["type"].as_str() == Some("text-delta") {
-            if let Some(delta) = event["delta"].as_str() {
+        if self.id == id && event["type"].as_str() == Some("text-delta")
+            && let Some(delta) = event["delta"].as_str() {
                 self.text.push_str(delta);
             }
-        }
     }
 }
 

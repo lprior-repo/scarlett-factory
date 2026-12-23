@@ -4,7 +4,6 @@ use sqlx::{PgPool, Row};
 use std::collections::HashSet;
 use thiserror::Error;
 
-use crate::pg::memory_threads::{MESSAGES, THREADS};
 
 pub const MAX_SELECTED_MESSAGES: usize = 100;
 pub const MAX_CONTEXT_MESSAGES: usize = 20;

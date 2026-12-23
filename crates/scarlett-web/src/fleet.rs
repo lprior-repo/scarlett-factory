@@ -5,6 +5,7 @@ use crate::{ErrorNotice, api};
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(untagged)]
+#[allow(clippy::large_enum_variant, reason = "moved once per call; boxing would add an allocation")]
 enum FleetResponse {
     On(FleetStatus),
     Off(FleetOff),

@@ -1539,6 +1539,7 @@ fn text_parts(parts: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn complete(
     pool: &PgPool,
     run: Run,

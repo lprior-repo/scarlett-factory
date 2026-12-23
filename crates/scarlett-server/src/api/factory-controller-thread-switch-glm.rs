@@ -99,7 +99,7 @@ pub(in crate::units) async fn handle(
             &session_id,
             &authorized_resource,
             thread_id,
-            &mut *target_guard,
+            &mut target_guard,
         )
         .await
     {

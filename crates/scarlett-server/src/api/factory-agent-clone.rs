@@ -97,9 +97,7 @@ fn supported_model_list(source: &Value) -> Option<Value> {
                             .or_else(|| model.get("name"))
                             .and_then(Value::as_str)?;
                         let mut selected = entry.clone();
-                        let Some(selected) = selected.as_object_mut() else {
-                            return None;
-                        };
+                        let selected = selected.as_object_mut()?;
                         selected.remove("model");
                         if let Some(model_version) = model
                             .get("modelVersion")

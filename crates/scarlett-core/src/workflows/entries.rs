@@ -339,15 +339,14 @@ pub(super) fn validate_entry(entry: &Value, path: &str, top_level: bool, issues:
                 }
             }
             check_strings(object, path, &["id", "date"], issues);
-            if let Some(date) = object.get("date") {
-                if date.as_str().is_none_or(str::is_empty) {
+            if let Some(date) = object.get("date")
+                && date.as_str().is_none_or(str::is_empty) {
                     issues.push(issue(
                         "invalid-entry",
                         &format!("{path}.date"),
                         "Sleep-until date must be a valid string.",
                     ));
                 }
-            }
         }
         _ => issues.push(issue(
             "invalid-entry",

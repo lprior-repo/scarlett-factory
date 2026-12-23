@@ -75,9 +75,7 @@ impl Record {
             .and_then(Value::as_array)
             .and_then(|items| {
                 items
-                    .iter()
-                    .filter(|item| item["type"] != "reasoning")
-                    .next()
+                    .iter().find(|item| item["type"] != "reasoning")
             })
             .and_then(|message| Status::from_wire(&message["status"]))
             .unwrap_or(status);

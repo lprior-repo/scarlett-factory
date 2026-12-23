@@ -298,19 +298,6 @@ pub(super) async fn work_board_ready(
     }
 }
 
-pub(super) async fn work_board_ready_for_create(
-    connection: &mut PgConnection,
-    org: &str,
-    project: &str,
-) -> Result<bool, ReadError> {
-    match require_seeded_work_among_boards(&mut *connection, org, project).await {
-        Ok(()) => Ok(true),
-        Err(MetricsStorageError::UnsupportedBoard) => Ok(false),
-        Err(error) => Err(ReadError::Board(error)),
-    }
-}
-
-
 pub(super) async fn work_roles(
     connection: &mut PgConnection,
     org: &str,

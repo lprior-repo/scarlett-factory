@@ -126,6 +126,7 @@ pub(super) async fn handle(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn move_card(
     storage: ProjectReads,
     feed: Arc<Feed>,
@@ -354,10 +355,7 @@ fn refusal(compiled: &CompiledBoard, board: &Value, from: &str, to: &str) -> Str
     } else {
         format!("Next stages declared from {from}: {}.", declared.join(", "))
     };
-    let name = match board.get("name").and_then(Value::as_str) {
-        Some(name) => name,
-        None => "",
-    };
+    let name = board.get("name").and_then(Value::as_str).unwrap_or_default();
     format!("The {name} board does not allow moving from {from} to {to}. {stages}")
 }
 

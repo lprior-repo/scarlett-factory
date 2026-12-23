@@ -72,7 +72,7 @@ pub(super) async fn handle(
             )));
         }
     };
-    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
+    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await else {
         return Ok(super::observability_analytics::AdmissionReply::Busy(respond(
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"error":"Score breakdown is busy"}),
@@ -382,7 +382,7 @@ fn encode_groups(
             scarlett_core::contracts::js_json::write_js_value(&group["value"], body);
             body.push('}');
         },
-        |row, keys, zone| encode_group(row, keys, zone),
+        encode_group,
     )?;
     Ok((status, body))
 }

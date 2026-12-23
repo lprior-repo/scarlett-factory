@@ -2,7 +2,7 @@ use super::*;
 use crate::units::{
     factory_scarlett_api_agent_generate as generate, factory_scarlett_api_agent_subscribe as runs,
 };
-use std::{future::Future, time::Duration};
+use std::time::Duration;
 pub(super) async fn execute(
     storage: &ProjectReads,
     agent_id: &str,
@@ -46,79 +46,74 @@ pub(super) async fn execute(
             .ok_or(sqlx::Error::RowNotFound),
     }
 }
-fn wait_for_cancel<'a>(
+async fn wait_for_cancel<'a>(
     pool: &'a PgPool,
     agent_id: &'a str,
     task_id: &'a str,
-) -> impl Future<Output = Result<Value, sqlx::Error>> + Send + 'a {
-    async move {
-        loop {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let task = load_task(pool, agent_id, task_id)
-                .await?
-                .ok_or(sqlx::Error::RowNotFound)?;
-            if task["status"]["state"] == "canceled" {
-                return Ok(task);
-            }
+) -> Result<Value, sqlx::Error> {
+    loop {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let task = load_task(pool, agent_id, task_id)
+            .await?
+            .ok_or(sqlx::Error::RowNotFound)?;
+        if task["status"]["state"] == "canceled" {
+            return Ok(task);
         }
     }
 }
-fn dispatch<'a>(
+async fn dispatch<'a>(
     storage: &'a ProjectReads,
     agent_id: &'a str,
     mut parts: Parts,
     mut input: Value,
     streaming: bool,
-) -> impl Future<Output = Result<String, String>> + Send + 'a {
-    async move {
-        if agent_id == "code-agent"
-            && input.get("model").is_none()
-            && let Some(model) =
-                crate::units::factory_personal_models::get(&storage.pool, "local", "local")
-                    .await
-                    .map_err(|_| "Default model storage is unavailable")?
-                    .model_id
-        {
-            input["model"] = Value::String(model);
-        }
-        let action = if streaming || agent_id == "code-agent" {
-            "stream"
-        } else {
-            "generate"
-        };
-        let encoded = encode_path_segment(agent_id);
-        parts.uri = format!("/api/agents/{encoded}/{action}")
-            .parse::<Uri>()
-            .map_err(|_| "Invalid agent id")?;
-        parts.headers.remove(header::CONTENT_LENGTH);
-        parts.headers.remove(header::TRANSFER_ENCODING);
-        let request = Request::from_parts(parts, axum::body::Body::from(input.to_string()));
-        let response = generate::handle(
-            Extension(storage.clone()),
-            request.extensions().get().cloned().map(Extension),
-            #[cfg(test)]
-            request.extensions().get().cloned().map(Extension),
-            request,
-        )
-        .await;
-        let status = response.status();
-        let bytes = to_bytes(response.into_body(), STREAM_RESPONSE_LIMIT)
-            .await
-            .map_err(|_| "Agent execution response could not be read")?;
-        if !status.is_success() {
-            return Err(generation_error(&bytes).unwrap_or_else(|| {
-                format!("Agent execution failed with HTTP {}", status.as_u16())
-            }));
-        }
-        if action == "stream" {
-            return stream_output(&bytes);
-        }
-        let mut output: Value =
-            serde_json::from_slice(&bytes).map_err(|_| "Agent execution returned invalid JSON")?;
-        match output.get_mut("text").map(Value::take) {
-            Some(Value::String(text)) => Ok(text),
-            _ => Err("Agent execution did not return text output".into()),
-        }
+) -> Result<String, String> {
+    if agent_id == "code-agent"
+        && input.get("model").is_none()
+        && let Some(model) =
+            crate::units::factory_personal_models::get(&storage.pool, "local", "local")
+                .await
+                .map_err(|_| "Default model storage is unavailable")?
+                .model_id
+    {
+        input["model"] = Value::String(model);
+    }
+    let action = if streaming || agent_id == "code-agent" {
+        "stream"
+    } else {
+        "generate"
+    };
+    let encoded = encode_path_segment(agent_id);
+    parts.uri = format!("/api/agents/{encoded}/{action}")
+        .parse::<Uri>()
+        .map_err(|_| "Invalid agent id")?;
+    parts.headers.remove(header::CONTENT_LENGTH);
+    parts.headers.remove(header::TRANSFER_ENCODING);
+    let request = Request::from_parts(parts, axum::body::Body::from(input.to_string()));
+    let response = generate::handle(
+        Extension(storage.clone()),
+        request.extensions().get().cloned().map(Extension),
+        #[cfg(test)]
+        request.extensions().get().cloned().map(Extension),
+        request,
+    )
+    .await;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), STREAM_RESPONSE_LIMIT)
+        .await
+        .map_err(|_| "Agent execution response could not be read")?;
+    if !status.is_success() {
+        return Err(generation_error(&bytes)
+            .unwrap_or_else(|| format!("Agent execution failed with HTTP {}", status.as_u16())));
+    }
+    if action == "stream" {
+        return stream_output(&bytes);
+    }
+    let mut output: Value =
+        serde_json::from_slice(&bytes).map_err(|_| "Agent execution returned invalid JSON")?;
+    match output.get_mut("text").map(Value::take) {
+        Some(Value::String(text)) => Ok(text),
+        _ => Err("Agent execution did not return text output".into()),
     }
 }
 fn encode_path_segment(value: &str) -> String {
@@ -211,13 +206,12 @@ fn consume_stream_event(
         }
         Some("finish") => {
             *finished = true;
-            if output.is_empty() {
-                if let Some(text) = event
+            if output.is_empty()
+                && let Some(text) = event
                     .pointer("/payload/output/text")
                     .and_then(Value::as_str)
-                {
-                    output.push_str(text);
-                }
+            {
+                output.push_str(text);
             }
             if event
                 .pointer("/payload/stepResult/reason")

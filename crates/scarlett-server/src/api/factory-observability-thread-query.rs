@@ -206,7 +206,7 @@ async fn execute_thread_page(
     pool: &PgPool,
     build: impl FnOnce() -> (String, Vec<Value>),
 ) -> Result<ThreadPage, String> {
-    let Ok((permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
+    let Ok((permit, deadline)) = super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await else {
         return Ok(ThreadPage::Rejected((
             StatusCode::SERVICE_UNAVAILABLE,
             json!({"code":"TRACE_QUERY_RESOURCE_LIMIT","message":"The query exceeded its resource limits"}),

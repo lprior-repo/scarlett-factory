@@ -46,7 +46,9 @@ fn decision(value: &Value) -> Option<ToolPermission> {
     }
 }
 
-fn parse_rules(value: Option<&Value>) -> Result<(Option<&Map<String, Value>>, Option<&Map<String, Value>>), ()> {
+type RuleMap<'a> = Option<&'a Map<String, Value>>;
+
+fn parse_rules(value: Option<&Value>) -> Result<(RuleMap<'_>, RuleMap<'_>), ()> {
     let Some(value) = value else { return Ok((None, None)) };
     let map = value.as_object().ok_or(())?;
     if map.keys().any(|key| !matches!(key.as_str(), "categories" | "tools")) {

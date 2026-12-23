@@ -290,6 +290,7 @@ fn granted_review_phase<'a>(
     Ok(stage)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn record_pull_request_review(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     request: ReviewVerdictRequest<'_>,
@@ -344,6 +345,7 @@ async fn record_pull_request_review(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn record_self_review(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     request: ReviewVerdictRequest<'_>,

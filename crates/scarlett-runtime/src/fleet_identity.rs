@@ -115,8 +115,8 @@ impl<'a> FleetJobConfig<'a> {
     fn verify_identity(&self, actual: ProviderIdentity) -> Result<(), FleetIdentityError> {
         if actual != *self.identity {
             return Err(FleetIdentityError::IdentityMismatch {
-                expected: self.identity.clone(),
-                actual,
+                expected: Box::new(self.identity.clone()),
+                actual: Box::new(actual),
             });
         }
         Ok(())
@@ -170,8 +170,8 @@ pub enum FleetIdentityError {
     },
     #[error("runtime or receipt identity differs from the trusted job configuration")]
     IdentityMismatch {
-        expected: ProviderIdentity,
-        actual: ProviderIdentity,
+        expected: Box<ProviderIdentity>,
+        actual: Box<ProviderIdentity>,
     },
 }
 

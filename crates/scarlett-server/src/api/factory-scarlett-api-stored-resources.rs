@@ -503,6 +503,7 @@ async fn create_version_in(
         .map(|row| response_config(kind, &row.get(0)))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn list_versions(
     pool: &PgPool,
     kind: Kind,
@@ -1350,11 +1351,10 @@ pub(super) async fn handle(
     // Route query schemas are validated before the upstream handler loads the
     // parent resource. Keep that ordering for compare requests so missing
     // `from`/`to` remains a 400 even when the resource ID is unknown.
-    if method == Method::GET && segments.get(2) == Some(&"compare") {
-        if let Some(body) = compare_query_validation(request.uri().query()) {
+    if method == Method::GET && segments.get(2) == Some(&"compare")
+        && let Some(body) = compare_query_validation(request.uri().query()) {
             return native_json(StatusCode::BAD_REQUEST, body, &headers);
         }
-    }
     let scorer_org = if matches!(kind, Kind::Scorer) {
         match resolve_request_auth(&request) {
             Ok(auth) => Some(auth.org_id),

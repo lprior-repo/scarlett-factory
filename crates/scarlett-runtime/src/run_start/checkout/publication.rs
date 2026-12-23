@@ -563,6 +563,7 @@ pub(super) fn protected_target(branch: &str) -> Option<&str> {
     protected.then_some(target)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn verify_protected_authorization(
     bytes: &[u8],
     signature: &[u8],
@@ -612,6 +613,7 @@ pub(super) fn verify_protected_authorization(
         && authorization.expires <= now.saturating_add(3600)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn deliver_protected_effect<F, Fut>(
     probe: Command,
     push: Command,
@@ -743,6 +745,7 @@ pub(super) fn is_candidate_target(target: &str) -> bool {
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn push_verified<F, Fut>(
     command: Command,
     probe: Command,
@@ -795,6 +798,7 @@ where
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn publish_push<F, Fut>(
     command: &mut AsyncCommand,
     probe: &mut AsyncCommand,
@@ -845,11 +849,9 @@ where
                     };
                     if let (true, Some(candidate), Ok(observed)) =
                         (protected, protected_candidate_commit, &observed)
-                    {
-                        if observed == candidate {
+                        && observed == candidate {
                             return Ok(());
                         }
-                    }
                     return match observed {
                         Ok(_) => Err(PublishError::PushFailed),
                         Err(PublishError::InactiveBinding | PublishError::Interrupted) => {

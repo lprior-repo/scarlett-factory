@@ -102,7 +102,7 @@ fn parse_pattern(input: &str) -> Result<(), String> {
         month.clone()
     };
     let mut dow = if dow.len() >= 3 {
-        super::schedule_pattern::replace_alpha_days(&dow)
+        super::schedule_pattern::replace_alpha_days(dow)
     } else {
         dow.clone()
     };

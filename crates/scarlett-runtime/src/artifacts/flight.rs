@@ -642,7 +642,7 @@ fn lease_millis(duration: Duration) -> Result<i64, FlightError> {
         return Err(FlightError::InvalidLeaseDuration);
     }
     let millis = duration.as_millis();
-    let rounded_millis = if duration.subsec_nanos() % 1_000_000 == 0 {
+    let rounded_millis = if duration.subsec_nanos().is_multiple_of(1_000_000) {
         millis
     } else {
         millis

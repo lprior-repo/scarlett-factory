@@ -157,7 +157,7 @@ async fn handle_inner(
         Err(error) => return failed(error, headers),
     };
     let prepared = match registry
-        .prepare_thread_binding(storage, &session, &ctx.resource, &new_id, &mut *tx)
+        .prepare_thread_binding(storage, &session, &ctx.resource, &new_id, &mut tx)
         .await
     {
         Ok(prepared) => prepared,
@@ -166,8 +166,7 @@ async fn handle_inner(
     if let Some(previous_thread) = prepared
         .previous_thread()
         .filter(|previous| *previous != new_id.as_str())
-    {
-        if let Err(error) = sqlx::query(
+        && let Err(error) = sqlx::query(
             r#"UPDATE scarlett_threads SET metadata =
                 (CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END)
                 - 'factorySessionId'
@@ -181,7 +180,6 @@ async fn handle_inner(
         {
             return failed(error, headers);
         }
-    }
     let Persisted {
         title: clone_title,
         created_at,

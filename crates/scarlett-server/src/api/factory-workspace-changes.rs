@@ -58,7 +58,7 @@ fn parse_status(output: &[u8]) -> Option<BTreeMap<String, Change>> {
         let path = std::str::from_utf8(&record[3..]).ok()?.to_owned();
         let rename = status == "renamed" || status == "copied";
         let previous_path = if rename {
-            let previous = std::str::from_utf8(*records.get(index)?).ok()?.to_owned();
+            let previous = std::str::from_utf8(records.get(index)?).ok()?.to_owned();
             index += 1;
             Some(previous)
         } else {
@@ -94,10 +94,10 @@ fn parse_name_status(output: &[u8]) -> Option<Vec<Change>> {
         }
         let status = git_status(record);
         let rename = status == "renamed" || status == "copied";
-        let first = std::str::from_utf8(*records.get(index)?).ok()?.to_owned();
+        let first = std::str::from_utf8(records.get(index)?).ok()?.to_owned();
         index += 1;
         let (path, previous_path) = if rename {
-            let second = std::str::from_utf8(*records.get(index)?).ok()?.to_owned();
+            let second = std::str::from_utf8(records.get(index)?).ok()?.to_owned();
             index += 1;
             (second, Some(first))
         } else {
@@ -149,7 +149,7 @@ fn parse_numstat(output: &[u8]) -> HashMap<String, (Option<u64>, Option<u64>, bo
             };
             index += 2;
             let _ = old;
-            let Ok(path) = std::str::from_utf8(*new) else {
+            let Ok(path) = std::str::from_utf8(new) else {
                 continue;
             };
             path

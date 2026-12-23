@@ -348,7 +348,7 @@ pub(super) async fn patch(
         targets: json!([{"type":"work_item", "id":item["id"], "name":item["title"]}]),
         metadata: json!({"fields":fields}),
     };
-    factory_audit_write::record_tx(&mut *tx, event, headers).await?;
+    factory_audit_write::record_tx(&mut tx, event, headers).await?;
     if changed {
         bump_board_version(&mut *tx, org, &project).await?;
     }

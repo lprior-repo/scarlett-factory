@@ -1,3 +1,4 @@
+#[allow(clippy::module_inception)]
 pub mod dispatcher;
 pub mod effects;
 pub mod pause;

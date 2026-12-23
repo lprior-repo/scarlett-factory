@@ -350,6 +350,7 @@ async fn lock_and_count_legacy_rows(
     Ok(i64::try_from(rows.len()).unwrap_or(i64::MAX))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn retain_legacy_snapshot(
     tx: &mut Transaction<'_, Postgres>,
     table: &str,
@@ -469,17 +470,15 @@ async fn import_one_in_transaction(
         legacy.created_at_zoned,
     )
     .await?;
-    if retire_source {
-        if let Some(native_run) = &native {
-            if native_run.legacy_wins && !is_terminal_status(&native_run.status) {
+    if retire_source
+        && let Some(native_run) = &native
+            && native_run.legacy_wins && !is_terminal_status(&native_run.status) {
                 return Err(WorkflowHistoryImportError::NonTerminalStatus {
                     workflow_name: workflow_name.to_owned(),
                     run_id: run_id.to_owned(),
                     status: native_run.status.clone(),
                 });
             }
-        }
-    }
     if let Some(native) = &native {
         if !native.legacy_wins {
             retain_legacy_snapshot(
@@ -542,7 +541,7 @@ async fn read_legacy_snapshot(
     workflow_name: &str,
     run_id: &str,
 ) -> Result<Option<LegacySnapshot>, WorkflowHistoryImportError> {
-    let columns: (
+    type SnapshotColumns = (
         bool,
         Option<bool>,
         Option<bool>,
@@ -554,7 +553,8 @@ async fn read_legacy_snapshot(
         Option<String>,
         Option<String>,
         Option<String>,
-    ) = sqlx::query_as(
+    );
+    let columns: SnapshotColumns = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = $1 \
          AND table_name = 'scarlett_workflow_snapshot'), \
          bool_or(column_name = 'snapshot'), \
@@ -797,7 +797,7 @@ async fn has_state_base_refs(
     workflow_name: &str,
     run_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    Ok(sqlx::query_scalar(&format!(
+    sqlx::query_scalar(&format!(
         "SELECT EXISTS (SELECT 1 FROM {ENTRIES} WHERE kind = 'state-base' \
          AND ((payload ->> 'workflowName' = $1 AND payload ->> 'runId' = $2) \
            OR (workflow_name = $1 AND run_id = $2)))"
@@ -805,7 +805,7 @@ async fn has_state_base_refs(
     .bind(workflow_name)
     .bind(run_id)
     .fetch_one(&mut **tx)
-    .await?)
+    .await
 }
 
 async fn archive_native(
@@ -860,16 +860,16 @@ async fn archive_native(
     archive.ok_or(WorkflowHistoryImportError::ReadBudget)
 }
 
+/// The run header, its journal entries and the state columns to write.
+type EncodedHistory = (
+    Map<String, Value>,
+    Value,
+    Option<scarlett_core::contracts::workflow_checkpoint::StateColumnsWrite>,
+);
+
 fn encode_legacy_history(
     legacy: &LegacySnapshot,
-) -> Result<
-    (
-        Map<String, Value>,
-        Value,
-        Option<scarlett_core::contracts::workflow_checkpoint::StateColumnsWrite>,
-    ),
-    WorkflowHistoryImportError,
-> {
+) -> Result<EncodedHistory, WorkflowHistoryImportError> {
     let snapshot = legacy
         .snapshot
         .as_object()
@@ -942,6 +942,7 @@ fn encode_legacy_history(
     Ok((header, entries, state_write))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn persist_import(
     tx: &mut Transaction<'_, Postgres>,
     workflow_name: &str,

@@ -280,6 +280,7 @@ pub(super) fn begin_controller_signal_run(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn reserve_thread_work(
     storage_instance: usize,
     agent_id: &str,

@@ -137,11 +137,10 @@ impl LiveRunRegistry {
 
     fn finish_run_if(&self, run_id: &str, token: u64) {
         let mut runs = self.runs();
-        if runs.get(run_id).is_some_and(|run| run.token == token) {
-            if runs.remove(run_id).is_some_and(|run| run.blocking) {
+        if runs.get(run_id).is_some_and(|run| run.token == token)
+            && runs.remove(run_id).is_some_and(|run| run.blocking) {
                 self.released.notify_waiters();
             }
-        }
     }
 
     pub fn finish_thread(&self, thread_id: &str) {

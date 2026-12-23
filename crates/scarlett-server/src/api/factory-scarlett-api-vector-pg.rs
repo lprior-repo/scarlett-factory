@@ -631,6 +631,13 @@ impl VectorPgStore {
         self.delete_index_checked(index_name, None).await
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "semantic recall does not use the vector store yet"
+        )
+    )]
     pub async fn delete_semantic_index(
         &self,
         request: SemanticIndexRequest<'_>,
@@ -693,6 +700,13 @@ impl VectorPgStore {
         }).await
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "semantic recall does not use the vector store yet"
+        )
+    )]
     pub async fn bind_semantic_index(
         &self,
         request: SemanticIndexRequest<'_>,
@@ -785,6 +799,13 @@ impl VectorPgStore {
         self.upsert_checked(body, None).await
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "semantic recall does not use the vector store yet"
+        )
+    )]
     pub async fn upsert_semantic(
         &self,
         body: &Value,
@@ -910,6 +931,13 @@ impl VectorPgStore {
         self.query_checked(body, None).await
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "semantic recall does not use the vector store yet"
+        )
+    )]
     pub async fn query_semantic(
         &self,
         body: &Value,

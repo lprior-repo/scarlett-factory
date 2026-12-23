@@ -101,14 +101,14 @@ async fn rename_and_publish(
         Ok(tx) => tx,
         Err(error) => return failed(error, headers),
     };
-    match rename_session_started(registry, &mut *tx, session, resource).await {
+    match rename_session_started(registry, &mut tx, session, resource).await {
         Ok(true) => {}
         Ok(false) => {
             return native_json(StatusCode::NOT_FOUND, session_not_started(session), headers);
         }
         Err(error) => return failed(error, headers),
     }
-    match rename_thread(&mut *tx, thread, resource, title).await {
+    match rename_thread(&mut tx, thread, resource, title).await {
         Ok(true) => {}
         Ok(false) => {
             return native_json(
@@ -120,7 +120,7 @@ async fn rename_and_publish(
         Err(error) => return failed(error, headers),
     }
     let prepared = match registry
-        .prepare_thread_binding(storage, session, resource, thread, &mut *tx)
+        .prepare_thread_binding(storage, session, resource, thread, &mut tx)
         .await
     {
         Ok(prepared) => prepared,

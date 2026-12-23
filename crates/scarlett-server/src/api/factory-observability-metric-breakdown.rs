@@ -85,7 +85,7 @@ pub(super) async fn handle(
             json!({"error": LIMIT_MESSAGE}),
         )));
     }
-    let (admission, deadline) = match super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await {
+    let (admission, deadline) = match super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await {
         Ok(admission) => admission,
         Err(_) => {
             return Ok(super::observability_analytics::AdmissionReply::Busy(respond(
@@ -209,7 +209,7 @@ fn validate_body(root: &serde_json::Map<String, Value>) -> Result<Validated, (St
                     "Invalid input: expected int, received number".to_owned(),
                 ));
                 None
-            } else if !(value > 0.0) {
+            } else if value <= 0.0 {
                 issues.push((
                     "limit".to_owned(),
                     "Too small: expected number to be >0".to_owned(),

@@ -45,7 +45,7 @@ struct Gateway {
 
 impl StoredJudgeConfig {
     pub fn from_process_env() -> Self {
-        Self::from_launch(|name| crate::launch_environment::var(name))
+        Self::from_launch(crate::launch_environment::var)
     }
 
     fn from_launch(get: impl Fn(&str) -> Option<String>) -> Self {

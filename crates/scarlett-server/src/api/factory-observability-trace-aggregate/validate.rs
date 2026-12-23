@@ -290,10 +290,7 @@ pub(super) fn validate_request(parsed: Option<Value>) -> Result<Plan, Rejection>
                     return finish(Err(Rejection::Schema(schema)));
                 }
             };
-            if from >= to {
-                schema.push(generic(vec!["timeRange".into()]));
-                None
-            } else if to - from > YEAR_MS {
+            if from >= to || to - from > YEAR_MS {
                 schema.push(generic(vec!["timeRange".into()]));
                 None
             } else {
@@ -503,7 +500,7 @@ pub(super) fn validate_request(parsed: Option<Value>) -> Result<Plan, Rejection>
                 .iter()
                 .find(|(_, w)| {
                     let wm = w * 1000;
-                    (to_ms - 1).div_euclid(wm) - from_ms.div_euclid(wm) + 1 <= 1000
+                    (to_ms - 1).div_euclid(wm) - from_ms.div_euclid(wm) < 1000
                 })
                 .map(|(name, _)| *name)
                 .unwrap_or("1d");

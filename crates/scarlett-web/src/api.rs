@@ -450,7 +450,6 @@ pub(super) async fn board_view(
 #[serde(rename_all = "camelCase")]
 pub(super) struct AutomationRunResult {
     pub status: String,
-    pub request_id: String,
     pub code: Option<String>,
 }
 
@@ -513,12 +512,9 @@ pub(super) struct DecisionStatus {
     pub work_item_id: Option<String>,
     #[serde(rename = "type")]
     pub kind: String,
-    pub role: Option<String>,
     pub status: String,
     pub failure_code: Option<String>,
     pub last_error: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
 }
 
 #[derive(Deserialize)]

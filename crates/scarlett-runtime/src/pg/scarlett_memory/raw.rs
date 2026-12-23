@@ -198,11 +198,10 @@ fn verify_sources_match_destinations(
     discovered: &BTreeMap<String, Discovered>,
 ) -> Result<(), MemoryError> {
     for message in messages {
-        if let Some((_id, thread_id, resource)) = discovered.get(message.id) {
-            if thread_id != message.thread_id || resource.as_deref() != Some(message.resource_id) {
+        if let Some((_id, thread_id, resource)) = discovered.get(message.id)
+            && (thread_id != message.thread_id || resource.as_deref() != Some(message.resource_id)) {
                 return Err(MemoryError::MessageScope);
             }
-        }
     }
     Ok(())
 }

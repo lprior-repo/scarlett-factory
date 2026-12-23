@@ -44,7 +44,7 @@ pub(super) async fn handle(
             json!({"code":"TRACE_AGGREGATE_UNSUPPORTED","message":message}),
         ));
     }
-    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
+    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await else {
         return Ok(Reply::AdmissionBusy(
             StatusCode::SERVICE_UNAVAILABLE,
             sql::resource_payload(),

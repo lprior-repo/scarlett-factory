@@ -160,7 +160,7 @@ async fn create(
     let created = insert(
         pool,
         storage.integrations,
-        &resource,
+        resource,
         title,
         &metadata(registry, &tags, session_id),
     )
@@ -168,7 +168,7 @@ async fn create(
     if let Some(session) = sessions.get_mut(session_id) {
         session.thread = created.id.clone();
         if had_stream && let Some(events) = &session.stream {
-            match Snapshot::load(pool, &resource, &created.id).await {
+            match Snapshot::load(pool, resource, &created.id).await {
                 Ok(Some(snapshot)) => rebind(events, snapshot),
                 Ok(None) => {}
                 Err(error) => tracing::error!(%error, "controller stream thread rebind failed"),
@@ -213,7 +213,7 @@ async fn insert(
     let mut tx = pool.begin().await?;
     if crate::units::factory_projects::is_uuid(resource)
         && !crate::units::factory_session_reads::reaches_resource_for_create_on(
-            &mut *tx,
+            &mut tx,
             resource,
             integrations,
         )

@@ -218,6 +218,7 @@ impl FundingPolicy {
         self.authorize(logical_turn_id, provider_funding_scope)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn authorize_route_with_scope(
         &self,
         logical_turn_id: &str,

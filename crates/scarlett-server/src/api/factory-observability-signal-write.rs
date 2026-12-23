@@ -362,15 +362,14 @@ fn validate_signal(
             ));
         }
     }
-    if kind == Kind::Feedback {
-        if let Some(status) = source.get("reviewStatus")
-            && !matches!(status.as_str(), Some("needs-review" | "reviewed"))
-        {
-            return Err(field_issue(
-                "reviewStatus",
-                "Invalid option: expected \"needs-review\"|\"reviewed\"",
-            ));
-        }
+    if kind == Kind::Feedback
+        && let Some(status) = source.get("reviewStatus")
+        && !matches!(status.as_str(), Some("needs-review" | "reviewed"))
+    {
+        return Err(field_issue(
+            "reviewStatus",
+            "Invalid option: expected \"needs-review\"|\"reviewed\"",
+        ));
     }
     for field in kind.fields() {
         if *field == id_field || *field == "timestamp" || *field == "traceId" {
@@ -390,10 +389,6 @@ fn validate_signal(
                     return Err(field_issue(field, &invalid_type("array", value)));
                 }
             } else if matches!(*field, "scope" | "metadata") {
-                if !value.is_null() && !value.is_object() {
-                    return Err(field_issue(field, &invalid_type("object", value)));
-                }
-            } else if *field == "metadata" {
                 if !value.is_null() && !value.is_object() {
                     return Err(field_issue(field, &invalid_type("object", value)));
                 }

@@ -139,8 +139,8 @@ pub(super) struct FileFingerprint {
 impl From<&Stat> for FileFingerprint {
     fn from(stat: &Stat) -> Self {
         Self {
-            device: stat.st_dev as u64,
-            inode: stat.st_ino as u64,
+            device: stat.st_dev,
+            inode: stat.st_ino,
             size: stat.st_size,
             modified_seconds: stat.st_mtime,
             modified_nanoseconds: stat.st_mtime_nsec,

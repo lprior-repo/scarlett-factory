@@ -114,6 +114,7 @@ fn tls_acceptor(
     key: PrivateKeyDer<'static>,
 ) -> Result<TlsAcceptor> {
     ensure!(!roots.is_empty(), "gateway CA file contains no certificates");
+    #[expect(deprecated, reason = "the worker TLS link is built on ring only")]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
         Arc::new(roots),

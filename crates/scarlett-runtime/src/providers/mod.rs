@@ -996,7 +996,7 @@ struct RigAsyncChatStream {
     error_redactor: Option<ErrorRedactor>,
     stream_redactor: Option<Box<dyn StreamingTextRedactor>>,
     pending_output: std::collections::VecDeque<Value>,
-    finishing: Option<std::pin::Pin<Box<dyn Future<Output = Result<CompletionResponse, ProviderError>> + Send>>>,
+    finishing: Option<crate::turn::controller_chat::TurnFuture<'static, Result<CompletionResponse, ProviderError>>>,
     pending_partial: Option<CompletionResponse>,
     cancel_wake: std::pin::Pin<Box<tokio::time::Sleep>>,
     usage: UsageHandle,
@@ -1004,6 +1004,7 @@ struct RigAsyncChatStream {
 }
 
 impl RigAsyncChatStream {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         streamed: CompletionStream,
         cancel: CancelFlag,
@@ -1312,6 +1313,7 @@ struct RigChatStream {
 }
 
 impl RigChatStream {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         runtime: tokio::runtime::Handle,
         streamed: CompletionStream,

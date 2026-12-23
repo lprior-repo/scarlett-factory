@@ -130,6 +130,7 @@ impl Checkpoint {
         }
     }
 }
+#[allow(clippy::large_enum_variant, reason = "moved once per call; boxing would add an allocation")]
 pub(super) enum Transition {
     Suspended(Checkpoint),
     Completed(Value),

@@ -118,7 +118,6 @@ pub(crate) fn StartWork(
                     thread_id: session.thread_id.to_owned(),
                 }
                 StopRun {
-                    key: "stop/{session.role}/{session.session_id}/{session.thread_id}",
                     session_id: session.session_id.to_owned(),
                     thread_id: session.thread_id.to_owned(),
                     refresh,

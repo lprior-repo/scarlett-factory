@@ -238,6 +238,7 @@ impl OverviewInputs {
 pub(crate) struct SplitWindow(Arc<AtomicBool>);
 
 impl SplitWindow {
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests read the split window so far"))]
     pub(super) fn pending(&self) -> bool {
         self.0.load(Ordering::Acquire)
     }

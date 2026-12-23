@@ -1216,6 +1216,7 @@ fn plain_not_found(headers: &HeaderMap) -> Response {
     response
 }
 
+#[allow(clippy::too_many_arguments)]
 fn missing_key_response(
     provider: &str,
     model: &str,

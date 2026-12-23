@@ -938,7 +938,7 @@ fn validate_deferred_owner(row: &PgRow, generation: u64) -> Result<(), sqlx::Err
         let supplied_claim = u64::try_from(supplied_claim)
             .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
         if !guards::current(generation, supplied_claim)
-            || i64::from(supplied_delivery) != stored_delivery
+            || supplied_delivery != stored_delivery
         {
             return Err(sqlx::Error::Protocol(
                 "deferred lease token does not match stored generations".to_owned(),

@@ -24,6 +24,13 @@ pub(in crate::units) async fn read<T: Send + 'static>(
     read_entry(storage, auth, entry, operation).await
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "workspace publication does not use pinned reads yet"
+    )
+)]
 pub(in crate::units) async fn publication_lease(
     storage: &ProjectReads,
     auth: &RequestAuth,
@@ -66,6 +73,13 @@ pub(in crate::units) async fn read_entry<T: Send + 'static>(
     escrow.run(operation).await
 }
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "workspace publication does not use pinned reads yet"
+    )
+)]
 pub(in crate::units) async fn read_with_identity<T: Send + 'static>(
     storage: &ProjectReads,
     auth: &RequestAuth,

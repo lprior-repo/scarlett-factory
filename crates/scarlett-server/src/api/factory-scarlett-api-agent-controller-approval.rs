@@ -161,6 +161,7 @@ fn parse_suspension(body: Option<&Value>) -> Result<Parsed, Vec<Value>> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn handle(
     runtime: Option<&super::turn::TurnRuntime>,
     registry: &Registry,
@@ -309,6 +310,7 @@ pub(super) async fn handle(
     native_json(status, body, headers)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn durable_response(
     runtime: &super::turn::TurnRuntime, registry: &Registry, storage: &ProjectReads,
     session: &str, resource: &str, thread: &str, route: &str, parsed: &Parsed, hub: &ApprovalHub,

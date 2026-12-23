@@ -153,7 +153,8 @@ fn circular_workflow_ids(graphs: &HashMap<String, Vec<String>>) -> Option<Vec<St
     (visited < indegrees.len()).then(|| {
         indegrees
             .into_iter()
-            .filter_map(|(id, indegree)| (indegree > 0).then(|| id.to_owned()))
+            .filter(|&(_, indegree)| indegree > 0)
+            .map(|(id, _)| id.to_owned())
             .collect()
     })
 }

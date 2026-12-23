@@ -25,7 +25,7 @@ pub fn parse_timestamp_text(text: &str) -> TimestampGroup {
                 Some(true) => -(parsed.year - 1),
                 _ => parsed.year,
             };
-            let constructed = if adjusted >= 0 && adjusted < 100 {
+            let constructed = if (0..100).contains(&adjusted) {
                 1900 + adjusted
             } else {
                 adjusted
@@ -41,7 +41,7 @@ pub fn parse_timestamp_text(text: &str) -> TimestampGroup {
         None => match parse_date_only(text) {
             Some((year, month, day, bc)) => {
                 let adjusted = if bc { -(year - 1) } else { year };
-                let constructed = if adjusted >= 0 && adjusted < 100 {
+                let constructed = if (0..100).contains(&adjusted) {
                     1900 + adjusted
                 } else {
                     adjusted

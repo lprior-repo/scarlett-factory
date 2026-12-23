@@ -324,11 +324,10 @@ pub(super) fn parse_query(
 
     let mode_values = collect(pairs, "mode");
     let delta = matches!(mode_values.as_slice(), ["delta"]);
-    if let [single] = mode_values.as_slice() {
-        if !matches!(*single, "page" | "delta") {
+    if let [single] = mode_values.as_slice()
+        && !matches!(*single, "page" | "delta") {
             issues.push(("mode".to_owned(), MODE_ENUM.to_owned()));
         }
-    }
     let order_dir = parse_direction(pairs, issues);
     // Primary logs-query semantics: an empty cursor fails the length rule AND,
     // when delta is not active, the delta-gating rule; both issues are emitted.
@@ -423,9 +422,11 @@ fn parse_direction(pairs: &[(String, String)], issues: &mut Vec<(String, String)
     }
 }
 
+type TimestampRange = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
 pub(super) fn parse_timestamps(
     pairs: &[(String, String)],
-) -> Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>), (StatusCode, Value)> {
+) -> Result<TimestampRange, (StatusCode, Value)> {
     let parse = |key: &str| -> Result<Option<DateTime<Utc>>, (StatusCode, Value)> {
         match get(pairs, key)
             .map(chrono::DateTime::parse_from_rfc3339)
@@ -541,11 +542,9 @@ fn build_detail_sql(kind: &str, id: &str, parsed: &ParsedQuery) -> (String, Vec<
         "COALESCE(payload->>'userId','local')='local'".to_owned(),
     ];
     let mut binds: Vec<Bind> = vec![Bind::Text(kind.to_owned()), Bind::Text(id.to_owned())];
-    let mut next: i32 = 3;
-    for (key, value) in &parsed.scope {
+    for (next, (key, value)) in (3_i32..).zip(&parsed.scope) {
         conditions.push(format!("payload->>'{key}' = ${next}::text"));
         binds.push(Bind::Text(value.clone()));
-        next += 1;
     }
     let projection = if kind == "feedback" {
         feedback_projection("payload", "timestamp")

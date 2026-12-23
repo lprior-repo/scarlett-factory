@@ -323,11 +323,3 @@ async fn insert_schedule(
     }
 }
 
-fn invalid_local(headers: &HeaderMap, field: &str, message: &str) -> Response {
-    native_json(
-        StatusCode::BAD_REQUEST,
-        json!({"error":"Invalid request body","issues":[{"field":field,"message":message}]}),
-        headers,
-    )
-}
-

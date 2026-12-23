@@ -60,6 +60,7 @@ pub(super) fn anthropic_provider_metadata(response: &Value) -> Value {
     }})
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn generate_body(
     provider: AgentProvider,
     model_id: &str,

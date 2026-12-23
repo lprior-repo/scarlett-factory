@@ -110,6 +110,7 @@ pub(in crate::units) struct Gate {
     decisions: Vec<Value>,
 }
 impl Gate {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         pool: &PgPool,
         owner: &str,

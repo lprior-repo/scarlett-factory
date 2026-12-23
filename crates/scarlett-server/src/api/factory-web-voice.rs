@@ -804,12 +804,11 @@ async fn voice_slot_retry_after(
 impl RateReservation {
     fn commit(mut self) {
         let mut hits = rate_hits().lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entries) = hits.get_mut(&self.key) {
-            if let Some(hit) = entries.iter_mut().find(|hit| hit.reservation == Some(self.id)) {
+        if let Some(entries) = hits.get_mut(&self.key)
+            && let Some(hit) = entries.iter_mut().find(|hit| hit.reservation == Some(self.id)) {
                 hit.at = Instant::now();
                 hit.reservation = None;
             }
-        }
         self.committed = true;
     }
 }

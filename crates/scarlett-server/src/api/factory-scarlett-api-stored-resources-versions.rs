@@ -1,4 +1,5 @@
 use super::*;
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn versions(
     pool: &PgPool,
     kind: Kind,

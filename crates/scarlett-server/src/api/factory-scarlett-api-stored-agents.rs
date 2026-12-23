@@ -425,7 +425,7 @@ async fn collection_agent_page(
         "WITH eligible AS (SELECT a.id,a.\"createdAt\" AS created_at FROM scarlett_agents a WHERE a.status=$3 AND a.\"authorId\"=$1 AND NOT (a.id = ANY($2))), total AS (SELECT COUNT(*) AS total FROM eligible), page AS (SELECT a.id,e.created_at,to_jsonb(a) AS parent,to_jsonb(v) AS version FROM eligible e JOIN scarlett_agents a ON a.id=e.id LEFT JOIN scarlett_agent_versions v ON v.id=CASE WHEN $3='draft' THEN (SELECT latest.id FROM scarlett_agent_versions latest WHERE latest.\"agentId\"=a.id ORDER BY latest.\"versionNumber\" DESC LIMIT 1) ELSE a.\"activeVersionId\" END AND v.\"agentId\"=a.id ORDER BY e.created_at DESC,e.id DESC LIMIT $4 OFFSET $5) SELECT page.parent,page.version,total.total FROM total LEFT JOIN page ON TRUE ORDER BY page.created_at DESC NULLS LAST,page.id DESC NULLS LAST",
     )
     .bind(LOCAL_USER_ID)
-    .bind(registered_ids.iter().cloned().collect::<Vec<_>>())
+    .bind(registered_ids.to_vec())
     .bind(status)
     .bind(limit)
     .bind(offset)

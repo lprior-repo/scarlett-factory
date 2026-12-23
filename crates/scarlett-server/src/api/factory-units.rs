@@ -764,6 +764,7 @@ pub struct ProjectReads {
     pub dispatch_limits: DispatchLimits,
     pub dispatch_pause: scarlett_runtime::dispatcher::pause::DispatchPause,
     pub vector_store: Option<Arc<factory_scarlett_api_vector_pg::VectorPgStore>>,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests observe the legacy copy window"))]
     pub(crate) split_window: SplitWindow,
 }
 

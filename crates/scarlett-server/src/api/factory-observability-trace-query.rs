@@ -348,7 +348,7 @@ pub(super) async fn handle(
                     json!({"error": DOMAIN_UNAVAILABLE}),
                 ));
             }
-            let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
+            let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await else {
                 return Ok(Reply::AdmissionBusy(
                     StatusCode::SERVICE_UNAVAILABLE,
                     json!({"error":"Trace query is busy"}),
@@ -424,7 +424,7 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
                 path: vec![],
                 message: format!(
                     "Invalid input: expected object, received {}",
-                    json_type_name(&other)
+                    json_type_name(other)
                 ),
             }]));
         }
@@ -506,7 +506,7 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
     };
 
     // orderBy [{field,direction}]
-    require_type(&root, "orderBy", "array", &mut issues);
+    require_type(root, "orderBy", "array", &mut issues);
     let mut order_field = "startedAt".to_owned();
     let mut order_direction = "desc".to_owned();
     let mut order_present = false;
@@ -561,7 +561,7 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
     }
 
     // page {limit?,after?}
-    require_type(&root, "page", "object", &mut issues);
+    require_type(root, "page", "object", &mut issues);
     let mut limit: i64 = 100;
     let mut after_cursor: Option<String> = None;
     if let Some(Value::Object(page)) = root.get("page") {
@@ -594,7 +594,7 @@ fn parse_query(parsed: Option<&Value>) -> Result<Plan, Rejection> {
         }
     }
 
-    require_type(&root, "pagination", "object", &mut issues);
+    require_type(root, "pagination", "object", &mut issues);
     let mut pagination_present = false;
     let mut offset_page: i64 = 0;
     let mut offset_per_page: i64 = 10;

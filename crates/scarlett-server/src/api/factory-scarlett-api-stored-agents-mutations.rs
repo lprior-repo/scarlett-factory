@@ -259,11 +259,10 @@ impl<'a> AgentWrite<'a> {
             .map(|field| json!(field))
             .collect();
         let mut config = parsed_version(config);
-        if let Some(record) = config.as_object_mut() {
-            if record.get("description").is_some_and(Value::is_null) {
+        if let Some(record) = config.as_object_mut()
+            && record.get("description").is_some_and(Value::is_null) {
                 record.remove("description");
             }
-        }
         if config
             .as_object()
             .is_none_or(|config| !super::snapshot_config_issues(config).is_empty())

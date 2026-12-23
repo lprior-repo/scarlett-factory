@@ -1776,6 +1776,7 @@ impl<'a> Git<'a> {
     }
 
     fn command(&self, remote: Option<(&Mapping, &str)>) -> Result<Command, String> {
+        #[expect(clippy::disallowed_methods, reason = "Git runs here with a cleared environment")]
         let mut command = Command::new("/usr/bin/timeout");
         command
             .current_dir(self.cwd)

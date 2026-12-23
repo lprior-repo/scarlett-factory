@@ -348,16 +348,11 @@ where
     type Output = TurnOutput<W::Transcript>;
     type Error = TurnFailure;
 
-    fn before_round(
-        &mut self,
-        _index: usize,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
-        async move {
-            if self.lifecycle.is_cancelled() {
-                Err(cancelled_error())
-            } else {
-                Ok(())
-            }
+    async fn before_round(&mut self, _index: usize) -> Result<(), Self::Error> {
+        if self.lifecycle.is_cancelled() {
+            Err(cancelled_error())
+        } else {
+            Ok(())
         }
     }
 

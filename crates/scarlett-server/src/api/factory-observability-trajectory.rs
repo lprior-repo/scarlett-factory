@@ -99,10 +99,10 @@ fn convert(
     ) {
         base.insert("durationMs".into(), json!(end - start));
     }
-    if let Some(meta) = span.get("metadata") {
-        if !meta.is_null() {
-            base.insert("metadata".into(), meta.clone());
-        }
+    if let Some(meta) = span.get("metadata")
+        && !meta.is_null()
+    {
+        base.insert("metadata".into(), meta.clone());
     }
     if !child_steps.is_empty() {
         base.insert("children".into(), json!(child_steps));
@@ -130,13 +130,12 @@ fn convert(
             if let Some(v) = as_record(span.get("output")) {
                 m.insert("toolResult".into(), v);
             }
-            if ty == "mcp_tool_call" {
-                if let Some(v) = attrs
+            if ty == "mcp_tool_call"
+                && let Some(v) = attrs
                     .and_then(|a| a.get("mcpServer"))
                     .filter(|v| v.is_string())
-                {
-                    m.insert("mcpServer".into(), v.clone());
-                }
+            {
+                m.insert("mcpServer".into(), v.clone());
             }
             if let Some(v) = attrs
                 .and_then(|a| a.get("success"))

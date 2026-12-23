@@ -239,7 +239,7 @@ impl PeriodSource {
     pub(super) fn named(&self) -> Option<&'static str> {
         match self {
             Self::Body(period) => Some(*period),
-            Self::QueryStr(text) => static_member(&COMPARE_PERIODS, &text),
+            Self::QueryStr(text) => static_member(&COMPARE_PERIODS, text),
             Self::QueryArr => None,
         }
     }

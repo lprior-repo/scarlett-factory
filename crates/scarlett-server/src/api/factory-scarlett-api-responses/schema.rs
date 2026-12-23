@@ -54,10 +54,10 @@ fn has_free_form_object(schema: &Value, depth: usize) -> Result<bool, String> {
     let Some(node) = schema.as_object() else {
         return Ok(false);
     };
-    if let Some(additional) = node.get("additionalProperties") {
-        if additional.as_bool() == Some(true) || additional.is_object() || additional.is_array() {
-            return Ok(true);
-        }
+    if let Some(additional) = node.get("additionalProperties")
+        && (additional.as_bool() == Some(true) || additional.is_object() || additional.is_array())
+    {
+        return Ok(true);
     }
     if node.contains_key("patternProperties") || node.contains_key("propertyNames") {
         return Ok(true);
@@ -122,19 +122,19 @@ fn ensure_all_properties_required(schema: &Value, depth: usize) -> Result<Value,
         return Ok(schema.clone());
     };
     let mut result = node.clone();
-    if result.get("type").and_then(Value::as_str) == Some("object") {
-        if let Some(Value::Object(properties)) = result.get("properties").cloned() {
-            let required: Vec<Value> = properties.keys().map(|key| json!(key)).collect();
-            result.insert("required".to_string(), json!(required));
-            let mut new_properties: Map<String, Value> = Map::new();
-            for (key, value) in properties {
-                new_properties.insert(
-                    key.clone(),
-                    ensure_all_properties_required(&value, depth + 1)?,
-                );
-            }
-            result.insert("properties".to_string(), json!(new_properties));
+    if result.get("type").and_then(Value::as_str) == Some("object")
+        && let Some(Value::Object(properties)) = result.get("properties").cloned()
+    {
+        let required: Vec<Value> = properties.keys().map(|key| json!(key)).collect();
+        result.insert("required".to_string(), json!(required));
+        let mut new_properties: Map<String, Value> = Map::new();
+        for (key, value) in properties {
+            new_properties.insert(
+                key.clone(),
+                ensure_all_properties_required(&value, depth + 1)?,
+            );
         }
+        result.insert("properties".to_string(), json!(new_properties));
     }
     if let Some(items) = result.get("items").cloned() {
         if let Value::Array(list) = &items {
@@ -264,10 +264,10 @@ fn merge_all_of(target: &mut Map<String, Value>, subschemas: &[Value]) -> Result
         }
     }
     let mut descriptions: Vec<String> = Vec::new();
-    if let Some(Value::String(desc)) = target.get("description") {
-        if !desc.is_empty() {
-            descriptions.push(desc.clone());
-        }
+    if let Some(Value::String(desc)) = target.get("description")
+        && !desc.is_empty()
+    {
+        descriptions.push(desc.clone());
     }
     for sub in subschemas {
         let Some(sub_node) = sub.as_object() else {
@@ -278,12 +278,12 @@ fn merge_all_of(target: &mut Map<String, Value>, subschemas: &[Value]) -> Result
                 "properties" => {
                     if let Value::Object(props) = value {
                         for (prop_name, prop_schema) in props {
-                            if let Some(existing) = merged_props.get(prop_name) {
-                                if !is_deep_equal(existing, prop_schema) {
-                                    return Err(format!(
-                                        "Cannot flatten allOf for OpenAI strict mode: property \"{prop_name}\" is defined differently in multiple branches"
-                                    ));
-                                }
+                            if let Some(existing) = merged_props.get(prop_name)
+                                && !is_deep_equal(existing, prop_schema)
+                            {
+                                return Err(format!(
+                                    "Cannot flatten allOf for OpenAI strict mode: property \"{prop_name}\" is defined differently in multiple branches"
+                                ));
                             }
                             merged_props.insert(prop_name.clone(), prop_schema.clone());
                         }
@@ -304,10 +304,10 @@ fn merge_all_of(target: &mut Map<String, Value>, subschemas: &[Value]) -> Result
                     }
                 }
                 "description" => {
-                    if let Some(desc) = value.as_str() {
-                        if !desc.is_empty() {
-                            descriptions.push(desc.to_string());
-                        }
+                    if let Some(desc) = value.as_str()
+                        && !desc.is_empty()
+                    {
+                        descriptions.push(desc.to_string());
                     }
                 }
                 _ => match target.get(key) {

@@ -148,13 +148,12 @@ fn validate_entries(entries: &[TreeEntry]) -> io::Result<()> {
     let mut resolution_budget = MAX_TREE_SYMLINK_RESOLUTION_STEPS;
     for (entry_index, entry) in entries.iter().enumerate() {
         validate_path(&entry.path)?;
-        if let Some(previous_path) = previous {
-            if previous_path.cmp(entry.path.as_slice()).is_ge() {
+        if let Some(previous_path) = previous
+            && previous_path.cmp(entry.path.as_slice()).is_ge() {
                 return Err(invalid_input(
                     "tree paths must be unique and ordered by raw bytes",
                 ));
             }
-        }
         previous = Some(&entry.path);
         validate_parent_directories(entries, entry_index, &entry.path)?;
         let valid_mode = match &entry.kind {

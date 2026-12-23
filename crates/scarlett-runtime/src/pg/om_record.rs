@@ -177,7 +177,7 @@ pub async fn insert_observational_memory_record<'e, E: PgExecutor<'e>>(
         )
         .bind(&record.active_observations)
         .bind(&record.buffered_observations)
-        .bind(&record.buffered_observation_tokens)
+        .bind(record.buffered_observation_tokens)
         .bind(&record.origin_type)
         .bind(config)
         .bind(record.generation_count)

@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use scarlett_runtime::session_runtime::workspace_fs::{PLAN_LIMIT, WorkspacePath, read_checkout_file, write_checkout_plan};
 
 #[cfg(target_os = "linux")]
+#[allow(clippy::large_enum_variant, reason = "moved once per call; boxing would add an allocation")]
 pub(super) enum PlanWorkspace {
     Root(std::path::PathBuf),
     Draft(std::sync::Arc<tempfile::TempDir>),

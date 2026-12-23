@@ -86,6 +86,7 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant, reason = "moved once per call; boxing would add an allocation")]
 enum Operation {
     Verify(Verification),
     Keygen(Keygen),
@@ -123,6 +124,7 @@ fn validate_manifest(
 }
 
 fn run_git(directory: &Path, args: &[&str]) -> Result<String> {
+    #[expect(clippy::disallowed_methods, reason = "the verifier runs pinned Git and Cargo binaries itself")]
     let output = Command::new("/usr/bin/setpriv")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -210,6 +212,7 @@ impl Verification {
         let source = self.checkout.canonicalize()?;
         let parent = destination.parent().ok_or("private checkout has no parent")?;
         let target = destination.file_name().ok_or("private checkout has no name")?;
+        #[expect(clippy::disallowed_methods, reason = "the verifier runs pinned Git and Cargo binaries itself")]
         let output = Command::new("/usr/bin/setpriv")
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
@@ -499,7 +502,6 @@ fn issue_receipt(v: &Verification, source_checkout: &Path, temp_root: &Path, evi
     evidence["expires"] = serde_json::Value::from(expires);
     let bytes = serde_json::to_vec(evidence)?;
     let signature = pair.sign(&bytes);
-    drop(pair);
     let tree = evidence["tree"].as_str().ok_or("missing verified tree")?;
     let receipt_path = receipt_root.join(format!("{tree}.json"));
     let signature_path = receipt_root.join(format!("{tree}.sig"));
@@ -692,12 +694,14 @@ async fn verify_patch(
     v.check(&v.tree)?;
     v.policy_review(&rules)
         .map_err(|(code, detail)| report_detailed_rejection(&v.store, code, detail))?;
+    #[expect(clippy::disallowed_methods, reason = "the verifier runs pinned Git and Cargo binaries itself")]
     let version = Command::new(&v.rustc).arg("-Vv").output()?;
     if !version.status.success() {
         return Err("could not identify compiler".into());
     }
     let toolchain = String::from_utf8(version.stdout)?;
     let toolchain = toolchain.trim();
+    #[expect(clippy::disallowed_methods, reason = "the verifier runs pinned Git and Cargo binaries itself")]
     let cargo_version = Command::new(&v.cargo).arg("-V").output()?;
     if !cargo_version.status.success() {
         return Err("could not identify Cargo version".into());

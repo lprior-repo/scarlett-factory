@@ -113,6 +113,7 @@ pub(in crate::units) enum TurnDisposition {
     Deferred { available_at_ms: i64 },
 }
 
+#[allow(clippy::large_enum_variant, reason = "moved once per call; boxing would add an allocation")]
 pub(in crate::units) enum FleetAdmission {
     Unconfigured,
     Deferred { available_at_ms: i64 },
@@ -728,14 +729,16 @@ impl<N: FnMut() + Send> AsyncRowSink for AsyncTurnRowSink<'_, N> {
     }
 }
 
+type DispatchFuture<'a> = std::pin::Pin<
+    Box<dyn Future<Output = Result<(TurnMeter, TurnDisposition), FleetPrepareError>> + Send + 'a>,
+>;
+
+type ThreadCancellations =
+    std::collections::HashMap<String, std::collections::BTreeMap<u64, TurnCancellation>>;
+
 #[derive(Default)]
 struct TurnCancellationRegistry {
-    sessions: Mutex<
-        std::collections::HashMap<
-            String,
-            std::collections::HashMap<String, std::collections::BTreeMap<u64, TurnCancellation>>,
-        >,
-    >,
+    sessions: Mutex<std::collections::HashMap<String, ThreadCancellations>>,
     next_id: AtomicU64,
 }
 
@@ -1197,6 +1200,7 @@ impl TurnRuntime {
     }
 
 
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::units) fn dispatch<'a>(
         &'a self,
         registry: &'a Registry,
@@ -1210,18 +1214,13 @@ impl TurnRuntime {
         prompt: (&'a str, Option<&'a str>, &'a Arc<AtomicBool>),
         admission: FleetAdmission,
         kickoff: Option<FleetKickoff<FleetPrepareError>>,
-    ) -> std::pin::Pin<
-        Box<
-            dyn Future<Output = Result<(TurnMeter, TurnDisposition), FleetPrepareError>>
-                + Send
-                + 'a,
-        >,
-    > {
+    ) -> DispatchFuture<'a> {
         Box::pin(self.dispatch_inner(
             registry, storage, feed, binding, claim, prompt, admission, kickoff,
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn dispatch_inner(
         &self,
         registry: &Registry,
@@ -1325,7 +1324,7 @@ impl TurnRuntime {
                     feed.1.owner_id.as_deref().unwrap_or(&feed.1.kickoff_id),
                     &feed.1.kickoff_id,
                     workspace_prepare,
-                    move |fence, context| kickoff(fence, context),
+                    kickoff,
                     move |fence, mut cancel| async move {
                         let _fence = fence;
                         let mut turn = Box::pin(turn);
@@ -1711,6 +1710,7 @@ impl TurnRuntime {
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn start(
         &self,
         registry: &Registry,
@@ -1741,6 +1741,7 @@ impl TurnRuntime {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn start_input(
         &self,
         registry: &Registry,
@@ -2034,9 +2035,8 @@ impl TurnRuntime {
         let funding_route = match (funding_logical_turn_id.as_deref(), self.funding_policy.as_ref(), funding_identity.as_ref()) {
             (Some(logical_turn_id), Some(policy), Some(identity)) => {
                 let mut model = route.1.clone();
-                if route.4 && !is_fleet_dispatch {
-                    if let Some(role) = &role { model = role.model.clone(); }
-                }
+                if route.4 && !is_fleet_dispatch
+                    && let Some(role) = &role { model = role.model.clone(); }
                 let mut authorized_route = route.5.clone();
                 authorized_route.model = model.clone();
                 let authorization = funding_authorization(
@@ -2519,11 +2519,10 @@ impl TurnRuntime {
                 }
             };
             drop(cancellation);
-            if !*shutdown.borrow() {
-                if let Err(error) = super::pending::timeout(&settlement_pool, &thread, &cancellation_run_id, &wait_owner).await {
+            if !*shutdown.borrow()
+                && let Err(error) = super::pending::timeout(&settlement_pool, &thread, &cancellation_run_id, &wait_owner).await {
                     tracing::error!(%error, "controller wait timeout persistence failed");
                 }
-            }
             if let Err(error) = settle_token_usage(&settlement_pool, &resource, &thread, &events, &meter).await {
                 tracing::error!(%error, thread = %thread, "controller token usage persistence failed");
             }
@@ -3020,13 +3019,6 @@ impl TurnStartError {
             Self::Storage(error) => FactoryError::database(error).0,
             error => error.to_string(),
         }
-    }
-
-    pub(in crate::units) fn retryable(&self) -> bool {
-        matches!(
-            self,
-            TurnStartError::Storage(_) | TurnStartError::Conflict(_)
-        )
     }
 
     fn environment(&self) -> bool {

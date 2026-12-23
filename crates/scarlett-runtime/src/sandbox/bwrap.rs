@@ -440,6 +440,7 @@ fn run_probe(
     directory: Option<fs::File>,
     script: &str,
 ) -> Result<std::process::Output, SandboxError> {
+    #[expect(clippy::disallowed_methods, reason = "this is the sandbox launcher")]
     let mut command = std::process::Command::new(BWRAP);
     command
         .arg("--unshare-all")

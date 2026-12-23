@@ -1102,6 +1102,7 @@ fn stale(transition: &str, card: &str, revision: i32, current: &str) -> Value {
         "code":"stale", "reason":format!("The card changed (now revision {revision}, in {current}). Retry with expectedRevision {revision} if the move still applies.")})
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn settle(
     mut tx: Transaction<'_, Postgres>,
     request: &Move<'_>,

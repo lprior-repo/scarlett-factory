@@ -380,13 +380,13 @@ fn valid_identifier(value: &str) -> bool {
 }
 
 fn valid_outcome(kind: FleetMetricKind, outcome: Option<FleetMetricOutcome>) -> bool {
-    match (kind, outcome) {
+    matches!(
+        (kind, outcome),
         (FleetMetricKind::WorkerSettled, Some(FleetMetricOutcome::Succeeded | FleetMetricOutcome::Failed))
         | (FleetMetricKind::WorkerCancelled, Some(FleetMetricOutcome::Cancelled))
         | (FleetMetricKind::LeaseExpired, Some(FleetMetricOutcome::Expired))
-        | (FleetMetricKind::AdmissionStarted | FleetMetricKind::WorkerStarted | FleetMetricKind::ShipmentVerified, None) => true,
-        _ => false,
-    }
+        | (FleetMetricKind::AdmissionStarted | FleetMetricKind::WorkerStarted | FleetMetricKind::ShipmentVerified, None)
+    )
 }
 
 const fn model_tier_as_str(model_tier: ModelTier) -> &'static str {

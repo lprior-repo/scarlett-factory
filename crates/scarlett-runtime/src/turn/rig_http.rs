@@ -85,11 +85,10 @@ impl ClientPool {
         }
 
         let client = Arc::new(build()?);
-        if self.clients.len() == MAX_SCOPED_CLIENTS {
-            if let Some(oldest) = self.insertion_order.pop_front() {
+        if self.clients.len() == MAX_SCOPED_CLIENTS
+            && let Some(oldest) = self.insertion_order.pop_front() {
                 self.clients.remove(&oldest);
             }
-        }
         self.clients.insert(key, Arc::clone(&client));
         self.insertion_order.push_back(key);
         Ok(client)
@@ -229,6 +228,7 @@ impl RigHttp {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn with_scoped_stage_timeouts(
         base_url: impl Into<String>,
         tenant: &str,

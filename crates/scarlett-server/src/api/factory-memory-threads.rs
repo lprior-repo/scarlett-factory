@@ -20,7 +20,7 @@ pub(super) async fn create_thread(
         pool,
         NewThread {
             id: &thread_id,
-            resource_id: &resource_id,
+            resource_id,
             title,
             metadata,
         },

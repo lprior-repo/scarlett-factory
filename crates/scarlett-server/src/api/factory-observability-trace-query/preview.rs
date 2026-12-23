@@ -137,10 +137,10 @@ fn signal_text(value: &Value) -> Option<String> {
 /// Pins Scarlett `textField` (constants-CFWgIaqA.js:849-855).
 fn text_field(value: &Value) -> Option<String> {
     for key in ["text", "message"] {
-        if let Some(field) = value.get(key).and_then(Value::as_str) {
-            if !js_trim(field).is_empty() {
-                return Some(field.to_owned());
-            }
+        if let Some(field) = value.get(key).and_then(Value::as_str)
+            && !js_trim(field).is_empty()
+        {
+            return Some(field.to_owned());
         }
     }
     None
@@ -159,10 +159,10 @@ pub(super) fn build_preview(payload: &Value) -> Option<String> {
             .or_else(|| last_message_text(messages, |role| role != "system"));
         return text.and_then(|text| truncate_preview(&text, PREVIEW_MAX_LENGTH));
     }
-    if payload.is_object() {
-        if let Some(text) = signal_text(payload).or_else(|| text_field(payload)) {
-            return truncate_preview(&text, PREVIEW_MAX_LENGTH);
-        }
+    if payload.is_object()
+        && let Some(text) = signal_text(payload).or_else(|| text_field(payload))
+    {
+        return truncate_preview(&text, PREVIEW_MAX_LENGTH);
     }
     let json = serde_json::to_vec(payload).ok()?;
     let value = json_value(&json).ok()?;

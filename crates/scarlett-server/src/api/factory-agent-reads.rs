@@ -231,6 +231,7 @@ pub(super) async fn suspended_runs(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn read_suspended(
     pool: &PgPool,
     owner: &str,

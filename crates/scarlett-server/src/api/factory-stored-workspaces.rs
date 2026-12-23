@@ -571,9 +571,8 @@ async fn update_workspace(
     } else {
         false
     };
-    if metadata_changed {
-        if sqlx::query("UPDATE scarlett_workspaces SET metadata=$2,\"updatedAt\"=now() AT TIME ZONE 'UTC' WHERE id=$1").bind(id).bind(resolved_metadata.as_ref()).execute(&mut *transaction).await.is_err(){return err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers)}
-    }
+    if metadata_changed
+        && sqlx::query("UPDATE scarlett_workspaces SET metadata=$2,\"updatedAt\"=now() AT TIME ZONE 'UTC' WHERE id=$1").bind(id).bind(resolved_metadata.as_ref()).execute(&mut *transaction).await.is_err(){return err(StatusCode::INTERNAL_SERVER_ERROR,"Internal Server Error",headers)}
     let workspace = match resolved_workspace(&mut *transaction, id).await {
         Ok(Some(workspace)) => match project_workspace(workspace, false) {
             Ok(workspace) => workspace,

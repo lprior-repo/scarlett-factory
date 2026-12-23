@@ -702,7 +702,7 @@ impl Effects {
                     reason = "nonretryable_setup_failure",
                     "Factory kickoff dispatch rejected"
                 );
-                return reject_nonretryable_setup(&attempt, pool).await;
+                return reject_nonretryable_setup(attempt, pool).await;
             }
             Err(FleetPrepareError::Provider(disposition)) => (TurnMeter::default(), disposition),
             Err(FleetPrepareError::Workspace(error)) => {

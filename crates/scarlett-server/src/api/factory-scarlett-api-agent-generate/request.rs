@@ -472,10 +472,7 @@ fn replace_chat_images(body: &mut Value, images: &[(String, Value)]) {
             Value::String(text) => {
                 let mut parts = Vec::new();
                 let mut remainder = std::mem::take(text);
-                loop {
-                    let Some((marker, image)) = images.get(image_index) else {
-                        break;
-                    };
+                while let Some((marker, image)) = images.get(image_index) {
                     let Some((before, after)) = remainder.split_once(marker) else {
                         break;
                     };

@@ -78,15 +78,6 @@ pub(super) enum AdmissionReply<T> {
     Busy(T),
 }
 
-impl<T> AdmissionReply<T> {
-    pub(super) fn map<U>(self, f: impl FnOnce(T) -> U) -> AdmissionReply<U> {
-        match self {
-            Self::Complete(value) => AdmissionReply::Complete(f(value)),
-            Self::Busy(value) => AdmissionReply::Busy(f(value)),
-        }
-    }
-}
-
 pub(super) const OBSERVABILITY_ADMISSION_LIMIT: usize = 2;
 pub(super) const OBSERVABILITY_ADMISSION_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 pub(super) static OBSERVABILITY_ADMISSION: tokio::sync::Semaphore =
@@ -370,10 +361,13 @@ pub(super) const TYPED_METRIC_COLUMNS: [&str; 33] = [
 pub(super) fn max_buckets(percentiles: usize) -> usize {
     MAX_PERCENTILE_POINTS / percentiles.max(1)
 }
+/// A bucket's start time and its value for each requested percentile.
+pub(super) type PercentileBucket = (String, Vec<Option<f64>>);
+
 pub(super) fn percentile_buckets<E>(
     rows: &[sqlx::postgres::PgRow],
     mut map_error: impl FnMut(sqlx::Error) -> E,
-) -> Result<Vec<(String, Vec<Option<f64>>)>, E> {
+) -> Result<Vec<PercentileBucket>, E> {
     use chrono::{DateTime, Utc};
     use sqlx::Row;
 
@@ -385,6 +379,7 @@ pub(super) fn percentile_buckets<E>(
     }
     Ok(buckets)
 }
+#[allow(clippy::too_many_arguments)]
 pub(super) fn encode_breakdown_groups<E>(
     rows: &[sqlx::postgres::PgRow],
     resolved: &[String],
@@ -547,6 +542,7 @@ pub(super) fn grouped_timeseries_query<'a>(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn grouped_query<'a>(
     table: &str,
     bucket: &str,

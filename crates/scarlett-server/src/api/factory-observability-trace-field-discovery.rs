@@ -860,7 +860,7 @@ pub(super) async fn handle(
             json!({"code": "TRACE_QUERY_DISCOVERY_UNSUPPORTED", "message": DOMAIN_UNAVAILABLE}),
         )));
     }
-    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(&ADMISSION, QUERY_DEADLINE).await else {
+    let Ok((_permit, deadline)) = super::observability_analytics::wait_for_admission(ADMISSION, QUERY_DEADLINE).await else {
         return Ok(super::observability_analytics::AdmissionReply::Busy((StatusCode::SERVICE_UNAVAILABLE, resource_payload())));
     };
     let outcome = tokio::time::timeout_at(deadline, async {

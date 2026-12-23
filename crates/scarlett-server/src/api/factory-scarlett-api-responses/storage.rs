@@ -233,7 +233,7 @@ async fn lookup(
     let Some(row) = get_in(tx, id).await? else {
         return Ok(None);
     };
-    if !visible_agent(&mut **tx, &row.agent_id, caller, false).await? {
+    if !visible_agent(tx, &row.agent_id, caller, false).await? {
         return Ok(None);
     }
     if caller != row.resource_id {
@@ -303,7 +303,7 @@ pub(super) async fn delete(pool: &PgPool, id: &str, caller: &str) -> Result<Opti
                 Error::Lineage(source)
             }
         })?;
-    if !visible_agent(&mut *transaction, &row.agent_id, caller, true).await? {
+    if !visible_agent(&mut transaction, &row.agent_id, caller, true).await? {
         return Ok(None);
     }
     transaction.commit().await?;

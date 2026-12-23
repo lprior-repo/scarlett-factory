@@ -7,6 +7,10 @@ use super::{Checkout, FsError};
 pub struct SessionGit<'a>(pub(in crate::session_runtime) &'a Checkout);
 
 fn git(dir: &Path) -> Command {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Git runs here with a cleared environment"
+    )]
     let mut process = Command::new("/usr/bin/timeout");
     process
         .current_dir(dir)

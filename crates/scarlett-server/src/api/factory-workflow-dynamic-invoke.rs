@@ -20,6 +20,7 @@ pub(super) enum InvokeError {
     Json(String),
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn invoke_agent<'a>(
     services: &'a Services<'_>,
 
@@ -245,8 +246,8 @@ pub(super) fn matches_schema(value: &Value, schema: &Value) -> bool {
             return false;
         }
     }
-    if let Some(number) = value.as_f64() {
-        if schema
+    if let Some(number) = value.as_f64()
+        && (schema
             .get("minimum")
             .and_then(Value::as_f64)
             .is_some_and(|minimum| number < minimum)
@@ -267,10 +268,9 @@ pub(super) fn matches_schema(value: &Value, schema: &Value) -> bool {
                 .and_then(Value::as_f64)
                 .is_some_and(|multiple| {
                     multiple <= 0.0 || (number / multiple).fract().abs() > f64::EPSILON
-                })
-        {
-            return false;
-        }
+                }))
+    {
+        return false;
     }
     if let Some(object) = value.as_object() {
         if schema

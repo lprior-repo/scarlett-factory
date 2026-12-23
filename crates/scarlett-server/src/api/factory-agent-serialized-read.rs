@@ -90,7 +90,7 @@ fn fields(value: &Value, keys: &[&str], valid: fn(&Value) -> bool) -> Map<String
 }
 
 fn tools(config: &Value) -> Map<String, Value> {
-    assigned(config).filter_map(|(key, entry)| {
+    assigned(config).map(|(key, entry)| {
         let id = entry["id"].as_str().unwrap_or(key);
         let native = registry()["tools"].get(id).or_else(|| registry()["toolDetails"].get(id));
         let tool = native.unwrap_or(&Value::Null);
@@ -104,7 +104,7 @@ fn tools(config: &Value) -> Map<String, Value> {
         if let Some(required) = tool["requireApproval"].as_bool() {
             details.insert("requireApproval".into(), json!(required));
         }
-        Some((key.to_owned(), Value::Object(details)))
+        (key.to_owned(), Value::Object(details))
     }).collect()
 }
 

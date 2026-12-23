@@ -219,6 +219,10 @@ pub fn spawn(
     let env = build_env(host_path, &spec.env, options.env);
     let script = full_command(command, args);
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the local workspace sandbox runs agent commands here"
+    )]
     let mut process = Command::new("/bin/sh");
     process
         .arg("-c")

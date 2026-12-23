@@ -412,6 +412,7 @@ where
         Ok((generation, document_count))
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn embed_and_stage(
         &self,
         index: &CheckoutIndex,

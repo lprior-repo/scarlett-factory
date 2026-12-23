@@ -1,5 +1,6 @@
 pub mod live_runs;
 pub mod live_session_controller;
+#[allow(clippy::module_inception)]
 pub mod live_sessions;
 pub mod org_seed;
 pub mod project_routes;
