@@ -259,6 +259,38 @@ async fn count_distinct_without_distinct_column_reports_the_refine_issue() -> Te
 }
 
 #[tokio::test]
+async fn tied_groups_have_stable_membership_and_order_at_limit() -> TestResult<()> {
+    let _serial = SERIAL.lock().await;
+    let f = Fixture::start().await?;
+    let router = f.router();
+    let time = "2026-02-10T12:00:00Z";
+    let names = [
+        "zulu", "charlie", "yankee", "beta", "delta", "alpha", "echo", "foxtrot",
+    ];
+    for name in names {
+        let mut event = metric(1.0, time);
+        event["name"] = json!(name);
+        f.event(name, time, event).await?;
+    }
+    for direction in ["ASC", "DESC"] {
+        let result = breakdown(
+            &router,
+            json!({"name":names,"groupBy":["name"],"aggregation":"sum","orderDirection":direction,"limit":2}),
+        )
+        .await?;
+        assert_eq!(
+            result["groups"].as_array().map(|groups| groups.len()),
+            Some(2)
+        );
+        assert_eq!(group(&result, 0)["dimensions"], json!({"name":"alpha"}));
+        assert_eq!(group(&result, 1)["dimensions"], json!({"name":"beta"}));
+        assert_eq!(group(&result, 0)["value"], json!(1));
+        assert_eq!(group(&result, 1)["value"], json!(1));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn order_direction_asc_and_limit_truncate_the_top_groups() -> TestResult<()> {
     let _serial = SERIAL.lock().await;
     let f = Fixture::start().await?;
