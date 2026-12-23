@@ -32,7 +32,8 @@ use scarlett_runtime::turn::approval_park::{ApprovalHub, Field, GateScope, Parki
 use scarlett_runtime::turn::controller_chat::{AsyncChatProvider, AsyncChatReply, CancelFlag};
 use scarlett_runtime::turn::controller_turn::{
     AsyncEventSink, AsyncRowSink, AsyncToolRunner, AsyncTurnDeps, Clock,
-    IdSource, RequestBudget, ToolPermission, TurnCheckpoint, TurnConfig, TurnFuture as ControllerTurnFuture,
+    FailedRepairEvidence, IdSource, RequestBudget, ToolPermission, TurnCheckpoint, TurnConfig,
+    TurnFuture as ControllerTurnFuture, TurnTerminalReason,
     WaitAnswer, WaitKind, resume_async_streaming,
     InitialSignal, send_role_async_streaming, send_async_streaming, send_signal_async_streaming,
 };
@@ -2414,10 +2415,11 @@ impl TurnRuntime {
                         emit(json!({"type": "agent_end", "reason": "error"}));
                         TurnDisposition::Unknown(error.to_string())
                     }
-                    Ok(()) if durable && (aborted || !finished) => TurnDisposition::Unknown(
+                    Ok(TurnTerminalReason::FailedRepair(evidence)) => TurnDisposition::Failed(evidence.to_string()),
+                    Ok(_) if durable && (aborted || !finished) => TurnDisposition::Unknown(
                         "controller turn did not confirm completion".to_owned(),
                     ),
-                    Ok(()) => failure.map_or(TurnDisposition::Complete, TurnDisposition::Failed),
+                    Ok(_) => failure.map_or(TurnDisposition::Complete, TurnDisposition::Failed),
                 }
             };
             let result = tokio::select! {
@@ -2868,6 +2870,10 @@ mod budget_tests;
 
 #[cfg(test)]
 mod role_policy_tests {
+    #[cfg(target_os = "linux")]
+    mod repair_budget {
+        include!("factory-controller-repair-budget-tests.rs");
+    }
     use super::{OsStr, RoleModelConfig, parse_role_config, retain_role_tools};
     use scarlett_runtime::turn::FactoryError;
     use scarlett_runtime::turn::controller_chat::{AsyncChatProvider, AsyncChatReply, CancelFlag, TurnFuture};
@@ -3147,7 +3153,7 @@ async fn run_turn(
     emit: &mut dyn AsyncEventSink,
     saved_error: Arc<SavedError>,
     notify: impl FnMut() + Send,
-) -> Result<(), FactoryError> {
+) -> Result<TurnTerminalReason, FactoryError> {
     let mut ids = UuidIds;
     let clock = WallClock;
     let mut approval = super::pending::Gate {
@@ -3219,7 +3225,7 @@ async fn run_turn(
     };
     thread_run_guard.finish(if result.is_ok() { "complete" } else { "aborted" });
     match result {
-        Ok(_) => Ok(()),
+        Ok(completion) => Ok(completion.terminal),
         Err(error) => match redactor {
             Some(redactor) => Err(FactoryError::new(redactor.message(&error.to_string()))),
             None => Err(error),
@@ -3332,10 +3338,18 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
         })
     }
 
+    fn take_failed_repair(&mut self) -> Option<FailedRepairEvidence> {
+        self.tools.repository.as_mut().and_then(Repository::take_failed_repair)
+    }
+
     fn run<'a>(
-        &'a mut self,
-        name: &'a str,
-        args: &'a Value,
+        &'a mut self, name: &'a str, args: &'a Value,
+    ) -> ControllerTurnFuture<'a, Result<Value, FactoryError>> {
+        self.run_in_round(name, args, 0)
+    }
+
+    fn run_in_round<'a>(
+        &'a mut self, name: &'a str, args: &'a Value, remaining_rounds: usize,
     ) -> ControllerTurnFuture<'a, Result<Value, FactoryError>> {
         Box::pin(async move {
             self.provider.authorized_client().await?;
@@ -3355,7 +3369,7 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
             if matches!(name, repository::READ | repository::APPLY | repository::PUBLISH)
                 && let Some(repository) = &mut tools.repository
             {
-                return repository.run(name, args).await;
+                return repository.run(name, args, remaining_rounds).await;
             }
             let result = tools
                 .sandbox

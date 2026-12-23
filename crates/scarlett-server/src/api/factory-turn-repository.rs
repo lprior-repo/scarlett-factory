@@ -15,6 +15,7 @@ use scarlett_runtime::pg::factory_attempt_archive::{
 };
 use scarlett_runtime::pg::work_item_funding::AttemptIdentity as FundingAttemptIdentity;
 use scarlett_runtime::turn::FactoryError;
+use scarlett_runtime::turn::controller_turn::FailedRepairEvidence;
 use scarlett_runtime::turn::sandbox_tool_runner::{RUN_CARGO_CHECK, RUN_CARGO_TEST};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -57,7 +58,7 @@ struct TrustedPublicationAuthorization {
 #[derive(Debug, PartialEq, Eq)]
 enum CheckedResult {
     Passed { package: String, tests: u64 },
-    Failed { package: String, exit_code: i64 },
+    Failed { package: String, exit_code: i64, stdout_tail: String, stderr_tail: String },
 }
 
 #[derive(Deserialize)]
@@ -295,7 +296,15 @@ impl Repository {
         command.count_with_required(stdout, &required)
     }
 
-    pub(super) async fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
+    pub(super) fn take_failed_repair(&mut self) -> Option<FailedRepairEvidence> {
+        let checked = self.checked_tree.take()?;
+        let CheckedResult::Failed { package, exit_code, stdout_tail, stderr_tail } = checked.result else { return None; };
+        Some(FailedRepairEvidence { tree: checked.tree, package, exit_code, stdout_tail, stderr_tail })
+    }
+
+    pub(super) async fn run(
+        &mut self, name: &str, args: &Value, remaining_rounds: usize,
+    ) -> Result<Value, FactoryError> {
         let argument = |key: &str| {
             args[key]
                 .as_str()
@@ -335,6 +344,10 @@ impl Repository {
                 return Err(FactoryError::new(
                     "An existing tree may be repaired only after a completed failed unfiltered test run",
                 ));
+            }
+            if remaining_rounds == 0 && self.checked_tree.is_some() {
+                return Ok(json!({"status":"failed_repair","isError":true,
+                    "content":"Repair refused: no model round remains for a full recheck."}));
             }
             let tree = self
                 .checkout
@@ -486,7 +499,7 @@ impl Repository {
 impl CheckedTree {
 
     fn publish_rejection(&self) -> Option<String> {
-        let CheckedResult::Failed { package, exit_code } = &self.result else {
+        let CheckedResult::Failed { package, exit_code, .. } = &self.result else {
             return None;
         };
         Some(format!(
@@ -537,13 +550,23 @@ fn checked_tree(
         CheckedResult::Passed { package, tests }
     } else if result["status"] == "failed" {
         let exit_code = result["exit_code"].as_i64().filter(|code| *code != 0)?;
-        CheckedResult::Failed { package, exit_code }
+        CheckedResult::Failed {
+            package, exit_code,
+            stdout_tail: diagnostic_tail(&result["stdout"]), stderr_tail: diagnostic_tail(&result["stderr"]),
+        }
     } else {
         return None;
     };
     Some(CheckedTree {
         tree: tree.to_owned(),
         result,
+    })
+}
+
+fn diagnostic_tail(output: &Value) -> String {
+    const DIAGNOSTIC_BYTES: usize = 4096;
+    output.as_str().map_or_else(String::new, |output| {
+        output[output.ceil_char_boundary(output.len().saturating_sub(DIAGNOSTIC_BYTES))..].to_owned()
     })
 }
 
