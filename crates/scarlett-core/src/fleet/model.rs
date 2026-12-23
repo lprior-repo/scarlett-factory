@@ -56,7 +56,7 @@ impl ResourceBudget {
         disk_bytes: u64::MAX,
     };
 
-    pub(crate) fn contains(self, usage: ResourceCharge) -> bool {
+    pub fn contains(self, usage: ResourceCharge) -> bool {
         usage.builds <= self.builds
             && usage.gpu_slots <= self.gpu_slots
             && usage.memory_bytes <= self.memory_bytes

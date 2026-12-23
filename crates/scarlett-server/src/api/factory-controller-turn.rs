@@ -12,6 +12,7 @@ use axum::response::Response;
 use rig_core::completion::Usage;
 use scarlett_core::contracts::model_selection::CredentialScope;
 use scarlett_core::failure::FailureClass;
+use scarlett_core::fleet::BlockReason;
 use scarlett_runtime::fleet_config::{FleetConfig, FleetLaneConfig, FleetRoute};
 use scarlett_runtime::fleet_identity::FleetJobConfig;
 use scarlett_runtime::fleet_pressure::{PressureMonitor, PressureSnapshot};
@@ -24,7 +25,7 @@ use scarlett_runtime::funding_policy::{
 };
 use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
 use scarlett_runtime::pg::controller_turn_messages::TurnScope;
-use scarlett_runtime::pg::fleet::{DEFAULT_LEASE_MS, ReserveRequest};
+use scarlett_runtime::pg::fleet::{self, DEFAULT_LEASE_MS, ReserveRequest};
 use scarlett_runtime::pg::memory_threads::MemoryThreadError;
 use scarlett_runtime::pg::work_item_funding::{self, AttemptIdentity as FundingAttemptIdentity};
 use scarlett_runtime::providers::RigChatProvider;
@@ -1135,9 +1136,32 @@ impl TurnRuntime {
             ReserveTurnOutcome::Waiting { available_at_ms } => {
                 Ok(FleetAdmission::Deferred { available_at_ms })
             }
-            ReserveTurnOutcome::Rejected(reason) => Err(FleetAdmissionFailure::Ledger(
-                TurnLeaseError::Rejected(reason),
-            )),
+            ReserveTurnOutcome::Rejected(reason) => {
+                let waits = match reason {
+                    BlockReason::Capacity | BlockReason::SolLowRatio => true,
+                    BlockReason::ResourceBudget => fleet::policy(&self.pool, "public")
+                        .await
+                        .map_err(|error| FleetAdmissionFailure::Ledger(error.into()))?
+                        .policy
+                        .budgets
+                        .contains(plan.route.resources()),
+                    BlockReason::IntakeFrozen
+                    | BlockReason::NotReady
+                    | BlockReason::DuplicateOwner
+                    | BlockReason::DuplicateWork
+                    | BlockReason::UnsupportedModel => false,
+                };
+                tracing::warn!(%kickoff_id, block_reason = ?reason, waits, "Fleet refused turn admission");
+                if waits {
+                    Ok(FleetAdmission::Deferred {
+                        available_at_ms: retry_at_ms(current_time_ms()),
+                    })
+                } else {
+                    Err(FleetAdmissionFailure::Ledger(TurnLeaseError::Rejected(
+                        reason,
+                    )))
+                }
+            }
         }
     }
     pub(in crate::units) async fn project_has_model_configuration(
