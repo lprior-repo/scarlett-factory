@@ -17,7 +17,7 @@ usage() { echo 'Usage: install-service.sh [--stage | --activate RELEASE | --roll
 present() { [[ -e $1 || -L $1 ]]; }
 
 # Prints the real path of a release directly under the install root.
-resolve() {
+release_path() {
   local path
   path=$(realpath -e -- "$1" 2>/dev/null) || return 1
   [[ -d $path && ${path%/*} == "$root" && ${path##*/} =~ ^release\.[A-Za-z0-9]{8}$ ]] || return 1
@@ -82,10 +82,10 @@ activate() {
   [[ -s $release/ui/index.html ]] || fail 'release has no web UI'
   [[ -s $release/systemd/$unit ]] || fail "release has no $unit"
   if present "$root/current"; then
-    old=$(resolve "$root/current") || fail 'invalid current release'
+    old=$(release_path "$root/current") || fail 'invalid current release'
   fi
   if present "$root/previous"; then
-    previous=$(resolve "$root/previous") || fail 'invalid previous release'
+    previous=$(release_path "$root/previous") || fail 'invalid previous release'
   fi
   [[ ! -s $release/systemd/$verifier_unit ]] || prepare_verifier
   mkdir -p -- "$units"
@@ -124,7 +124,7 @@ root=$(cd -- "$root" && pwd -P)
 release=''
 case $action in
   install | --stage) stage ;;
-  --activate) release=$(resolve "$2") || fail 'invalid release path' ;;
+  --activate) release=$(release_path "$2") || fail 'invalid release path' ;;
 esac
 [[ $action != --stage ]] || exit 0
 
@@ -132,6 +132,6 @@ exec 9<"$root"
 flock 9
 if [[ $action == --rollback ]]; then
   [[ -L $root/current && -L $root/previous ]] || fail 'no previous release to restore'
-  release=$(resolve "$root/previous") || fail 'invalid previous release'
+  release=$(release_path "$root/previous") || fail 'invalid previous release'
 fi
 activate
