@@ -401,10 +401,69 @@ fn MetricsBody(metrics: Metrics) -> Element {
 }
 
 fn coverage(by_agent: u64, passes: u64) -> String {
-    if passes == 0 {
+    if passes == 0 || by_agent > passes {
         return NOT_AVAILABLE.to_owned();
     }
-    format!("{:.0}%", by_agent as f64 / passes as f64 * 100.0)
+    let passes_wide = u128::from(passes);
+    let scaled = u128::from(by_agent) * 100;
+    let whole = scaled / passes_wide;
+    let twice_remainder = (scaled % passes_wide) * 2;
+    let round_up = twice_remainder > passes_wide
+        || (twice_remainder == passes_wide && whole % 2 != 0);
+    let percent = whole + u128::from(round_up);
+    match percent {
+        0 if by_agent != 0 => "<1%".to_owned(),
+        100 if by_agent != passes => ">99%".to_owned(),
+        _ => format!("{percent}%"),
+    }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::{NOT_AVAILABLE, coverage};
+
+    #[test]
+    fn rejects_unmeasured_or_inconsistent_counts() {
+        assert_eq!(coverage(0, 0), NOT_AVAILABLE);
+        assert_eq!(coverage(1, 0), NOT_AVAILABLE);
+        assert_eq!(coverage(2, 1), NOT_AVAILABLE);
+    }
+
+    #[test]
+    fn distinguishes_partial_from_exact_endpoints() {
+        assert_eq!(coverage(0, 1), "0%");
+        assert_eq!(coverage(1, 1), "100%");
+        assert_eq!(coverage(1, 1000), "<1%");
+        assert_eq!(coverage(999, 1000), ">99%");
+        assert_eq!(coverage(1, 2), "50%");
+    }
+
+    #[test]
+    fn preserves_nearest_even_ties() {
+        assert_eq!(coverage(1, 8), "12%");
+        assert_eq!(coverage(3, 8), "38%");
+        assert_eq!(coverage(5, 8), "62%");
+        assert_eq!(coverage(7, 8), "88%");
+    }
+
+    #[test]
+    fn handles_maximum_counts() {
+        assert_eq!(coverage(1, u64::MAX), "<1%");
+        assert_eq!(coverage(u64::MAX - 1, u64::MAX), ">99%");
+        assert_eq!(coverage(u64::MAX, u64::MAX), "100%");
+    }
+
+    #[test]
+    fn endpoint_labels_are_exact_for_bounded_ratios() {
+        for denominator in 1..=1000 {
+            for numerator in 0..=denominator {
+                let display = coverage(numerator, denominator);
+                assert_eq!(display == "0%", numerator == 0);
+                assert_eq!(display == "100%", numerator == denominator);
+                assert_ne!(display, NOT_AVAILABLE);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
