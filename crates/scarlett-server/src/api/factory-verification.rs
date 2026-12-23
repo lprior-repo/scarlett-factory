@@ -571,11 +571,14 @@ mod tests {
 
     #[cfg(unix)]
     fn script_runner(body: &str, timeout: Duration) -> (tempfile::TempDir, Runner) {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("verification-cli");
-        std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let written = std::process::Command::new("/bin/sh")
+            .args(["-c", "printf '#!/bin/sh\\n%s\\n' \"$1\" > \"$2\" && chmod 700 \"$2\"", "sh", body])
+            .arg(&script)
+            .status()
+            .unwrap();
+        assert!(written.success());
         let runner = Runner {
             binary: script,
             workspace: dir.path().to_path_buf(),
