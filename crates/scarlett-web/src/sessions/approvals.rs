@@ -73,10 +73,20 @@ pub(super) struct LiveMessage {
     pub id: String,
     pub text: String,
     pub settled: bool,
+    pub user: bool,
 }
 
 impl LiveMessage {
-    fn from_start(message: &Value, thread_id: &str) -> Option<Self> {
+    fn from_start(message: &Value, thread_id: &str, own_turn: bool) -> Option<Self> {
+        let signal = &message["content"]["metadata"]["signal"];
+        if own_turn && message["role"] == "signal" && signal["type"] == "user" {
+            return Some(Self {
+                id: message["id"].as_str()?.to_owned(),
+                text: signal["contents"].as_str()?.to_owned(),
+                settled: false,
+                user: true,
+            });
+        }
         if message["role"].as_str() != Some("assistant")
             || message["threadId"].as_str() != Some(thread_id)
         {
@@ -93,7 +103,7 @@ impl LiveMessage {
                 }
             }
         }
-        Some(Self { id, text, settled: false })
+        Some(Self { id, text, settled: false, user: false })
     }
 
     fn update(&mut self, id: &str, event: &Value) {
@@ -150,6 +160,7 @@ pub(super) fn ToolApprovals(
         let mut opened = false;
         let key_on_instance = approval_key.clone();
         let key_on_message = approval_key.clone();
+        let mut own_turn = false;
         events.listen("open", move |_| {
             pending.set(None);
             approval_instance.set(None);
@@ -186,7 +197,7 @@ pub(super) fn ToolApprovals(
                 on_binding.call(());
             }
             Some(Frame::MessageStart { message }) => {
-                if let Some(message) = LiveMessage::from_start(&message, &thread_id) {
+                if let Some(message) = LiveMessage::from_start(&message, &thread_id, own_turn) {
                     let mut current = live.write();
                     if let Some(previous) = current.iter_mut().find(|previous| previous.id == message.id) {
                         *previous = message;
@@ -197,7 +208,7 @@ pub(super) fn ToolApprovals(
                 }
             }
             Some(Frame::MessageUpdate { thread_id: source, id, event }) if source == thread_id => {
-                if let Some(message) = live.write().last_mut() {
+                if let Some(message) = live.write().iter_mut().rfind(|message| message.id == id) {
                     message.update(&id, &event);
                 }
             }
@@ -225,12 +236,15 @@ pub(super) fn ToolApprovals(
             }
             Some(Frame::AgentStart {
                 thread_id: event_thread,
-            }) if event_thread.as_deref() == Some(thread_id.as_str()) => {
-                remember_approval(&key_on_message, None);
-                failure.set(None);
-                settle_live(live);
-                running.set(true);
-                on_failure.call(None);
+            }) => {
+                own_turn = event_thread.as_deref() == Some(thread_id.as_str());
+                if own_turn {
+                    remember_approval(&key_on_message, None);
+                    failure.set(None);
+                    settle_live(live);
+                    running.set(true);
+                    on_failure.call(None);
+                }
             }
             Some(Frame::TranscriptCommitted {
                 thread_id: event_thread,
@@ -497,6 +511,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn live_message_shows_the_users_own_text_only_during_this_threads_turn() {
+        let start = |kind: &str| json!({
+            "id": "user-1",
+            "role": "signal",
+            "content": {"metadata": {"signal": {"type": kind, "contents": "Fix the build"}}}
+        });
+        let message = LiveMessage::from_start(&start("user"), "thread-1", true).expect("own message");
+        assert_eq!((message.id.as_str(), message.text.as_str(), message.user), ("user-1", "Fix the build", true));
+        assert!(LiveMessage::from_start(&start("user"), "thread-1", false).is_none());
+        assert!(LiveMessage::from_start(&start("factory-phase"), "thread-1", true).is_none());
+    }
+
+    #[test]
     fn live_message_accepts_only_matching_assistant_and_appends_its_text_deltas() {
         let start = json!({
             "id": "assistant-1",
@@ -508,12 +535,12 @@ mod tests {
                 {"type": "text", "text": "second"}
             ]}
         });
-        let mut message = LiveMessage::from_start(&start, "thread-1").expect("assistant starts");
+        let mut message = LiveMessage::from_start(&start, "thread-1", true).expect("assistant starts");
         assert_eq!(message.text, "first second");
-        assert!(LiveMessage::from_start(&start, "other-thread").is_none());
+        assert!(LiveMessage::from_start(&start, "other-thread", true).is_none());
         let mut user_message = start.clone();
         user_message["role"] = json!("user");
-        assert!(LiveMessage::from_start(&user_message, "thread-1").is_none());
+        assert!(LiveMessage::from_start(&user_message, "thread-1", true).is_none());
 
         message.update("stale-message", &json!({"type":"text-delta","delta":" ignored"}));
         message.update("assistant-1", &json!({"type":"part","part":{"type":"text","text":"ignored"}}));

@@ -5,6 +5,7 @@ mod composer;
 mod model_picker;
 mod thread_actions;
 mod title;
+mod workspace;
 #[cfg(test)]
 mod transcript_tests;
 
@@ -1031,6 +1032,14 @@ pub(super) fn SessionPage(
                 }
             }
             title::SessionTitle { key: "{controller}", id: controller.clone() }
+            workspace::WakeWorkspace {
+                key: "workspace-{controller}",
+                session_id: controller.clone(),
+                on_started: move |()| {
+                    models.restart();
+                    threads_revision += 1;
+                },
+            }
             model_picker::SessionModelPicker {
                 key: "{controller}-{thread_id}",
                 data: models,
@@ -1059,10 +1068,10 @@ pub(super) fn SessionPage(
             }) {
                 article {
                     key: "live-{message.id}",
-                    class: "message message-assistant",
+                    class: if message.user { "message message-user" } else { "message message-assistant" },
                     "data-live-message": "true",
                     header { class: "message-header",
-                        span { class: "message-role", "Assistant" }
+                        span { class: "message-role", if message.user { "You" } else { "Assistant" } }
                     }
                     div { class: "message-text", "{message.text}" }
                 }

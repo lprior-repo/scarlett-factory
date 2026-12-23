@@ -72,6 +72,7 @@ fn a_refresh_drops_saved_and_settled_live_messages_but_keeps_the_new_turn() {
         id: id.to_owned(),
         text: "partial text".to_owned(),
         settled,
+        user: false,
     };
     let mut messages = vec![live("saved", false), live("phantom", true), live("new", false)];
     reconcile_live(&mut messages, &page(&["saved"], false));
