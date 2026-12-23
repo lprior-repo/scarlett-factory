@@ -502,11 +502,12 @@ fn PreferenceSettings() -> Element {
     rsx! {
         section { class: "settings-group", "aria-labelledby": "settings-preferences",
             h1 { id: "settings-preferences", "Preferences" }
-            p { class: "muted", "Stored in this browser." }
+            p { id: "settings-theme-storage", class: "muted", "Saved in this browser when local storage is available." }
             label { r#for: "settings-theme", "Theme" }
-            p { class: "muted", "Color scheme for the interface." }
+            p { id: "settings-theme-help", class: "muted", "Color scheme for the interface. System uses your device’s current color preference." }
             select {
                 id: "settings-theme",
+                aria_describedby: "settings-theme-storage settings-theme-help",
                 onchange: move |event| {
                     if let Some(choice) = Theme::parse(&event.value()) {
                         store_theme(choice);
