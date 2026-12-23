@@ -20,6 +20,7 @@ use tempfile::TempDir;
 
 pub mod candidate;
 pub mod exchange;
+pub mod patch_format;
 mod publication;
 mod source_overlay;
 pub use publication::PublishError;
@@ -77,6 +78,26 @@ pub struct ProtectedIntegrationAuthorization {
     pub(crate) author_id: String,
     pub(crate) approver_id: String,
     pub(crate) effect_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PatchError {
+    #[error("{0}")]
+    Rejected(String),
+    #[error("{0}")]
+    Failed(String),
+}
+
+impl From<String> for PatchError {
+    fn from(error: String) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl From<&str> for PatchError {
+    fn from(error: &str) -> Self {
+        Self::Failed(error.to_owned())
+    }
 }
 
 #[derive(Clone)]
@@ -312,11 +333,11 @@ impl Checkout {
         Ok(active == Some(true))
     }
 
-    pub async fn apply_patch(&mut self, patch: &str) -> Result<String, String> {
+    pub async fn apply_patch(&mut self, patch: &str) -> Result<String, PatchError> {
         if patch.is_empty() || patch.len() > 2 * 1024 * 1024 || patch.contains('\0') {
-            return Err(
+            return Err(PatchError::Rejected(
                 "patch must be nonempty, at most 2 MiB, and contain no NUL bytes".to_owned(),
-            );
+            ));
         }
         let mut git = Git::new(self.workspace.path(), &self.roots.worktree)?;
         let base = self.applied_tree.as_deref().unwrap_or("HEAD");
@@ -330,24 +351,30 @@ impl Checkout {
         {
             return Err("checkout changed before patch application".into());
         }
+        let patch = patch_format::unified(patch, |path| {
+            read_patched_file(&self.roots.worktree, path).map_err(|error| format!("{path}: {error}"))
+        })
+        .map_err(PatchError::Rejected)?;
         let scratch = tempfile::tempdir_in(self.workspace.path()).map_err(|e| e.to_string())?;
         let input = scratch.path().join("change.patch");
         fs::write(
             &input,
-            format!("{}\n", patch.strip_suffix('\n').unwrap_or(patch)),
+            format!("{}\n", patch.strip_suffix('\n').unwrap_or(&patch)),
         )
         .map_err(|e| e.to_string())?;
         let input = input.to_str().ok_or("patch path is not UTF-8")?;
         git.index = Some(scratch.path().join("index"));
         git.local(&["read-tree", base])?;
-        git.local(&["apply", "--cached", "--whitespace=error", "--", input])?;
+        git.check_patch(input)?;
         // The verifier judges everything since the pinned base, so repairs are
         // compared with that as well and not with the tree before them.
         let tracked = git.local(&["ls-tree", "-r", "-z", "HEAD"])?;
         let changes = git.local(&[
             "diff", "--cached", "--raw", "-z", "--no-renames", "--ignore-submodules=none", "HEAD", "--",
         ])?;
-        self.check_edits(&tracked, &changes, scratch.path()).await?;
+        self.check_edits(&tracked, &changes, scratch.path())
+            .await
+            .map_err(PatchError::Rejected)?;
         let tree = git.local(&["write-tree"])?;
         let combined;
         let artifact = if self.applied_tree.is_some() {
@@ -1617,6 +1644,23 @@ fn remove_receipt_pair(root: &Path, tree: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn read_patched_file(root: &Path, path: &str) -> Result<String, String> {
+    use crate::session_runtime::workspace_fs::{WorkspacePath, read_checkout_file};
+    let file = WorkspacePath::parse(path).map_err(|error| error.to_string())?;
+    let bytes = read_checkout_file(root, &file, 2 * 1024 * 1024).map_err(|error| error.to_string())?;
+    String::from_utf8(bytes).map_err(|_| "the file is not UTF-8 text".to_owned())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn read_patched_file(root: &Path, path: &str) -> Result<String, String> {
+    let file = root.join(path);
+    if !fs::symlink_metadata(&file).is_ok_and(|entry| entry.is_file() && entry.len() <= 2 * 1024 * 1024) {
+        return Err("Expected an ordinary file up to 2 MiB".to_owned());
+    }
+    fs::read_to_string(file).map_err(|error| error.to_string())
+}
+
 pub fn validate_revision(revision: &str) -> Result<(), String> {
     if matches!(revision.len(), 40 | 64)
         && revision
@@ -1684,6 +1728,22 @@ impl<'a> Git<'a> {
     }
     fn local(&self, args: &[&str]) -> Result<String, String> {
         self.run(args, None)
+    }
+    fn check_patch(&self, input: &str) -> Result<(), PatchError> {
+        let output = self
+            .command(None)?
+            .args(["apply", "--cached", "--whitespace=error", "--", input])
+            .output()
+            .map_err(|error| format!("Git failed to start: {error}"))?;
+        if output.status.success() {
+            return Ok(());
+        }
+        if output.status.code().is_none_or(|code| code >= 124) {
+            return Err(PatchError::Failed(format!("Git apply failed ({})", output.status)));
+        }
+        let detail = String::from_utf8_lossy(&output.stderr).replace(input, "patch");
+        let detail: String = detail.trim().chars().take(2000).collect();
+        Err(PatchError::Rejected(format!("The patch does not apply: {detail}")))
     }
     #[cfg(target_os = "linux")]
     fn snapshot(&self, args: &[&str], lock: &fs::File) -> Result<String, String> {
@@ -2020,11 +2080,12 @@ mod tests {
             "diff --git a/throwaway.txt b/throwaway.txt\nnew file mode 120000\n--- /dev/null\n+++ b/throwaway.txt\n@@ -0,0 +1 @@\n+value.txt\n\\ No newline at end of file\n",
         ] {
             let error = checkout.apply_patch(rejected_patch).await.err().ok_or("accepted")?;
+            let PatchError::Rejected(error) = error else { return Err(error.into()) };
             assert!(error.contains("throwaway.txt") && error.contains("ordinary files"), "{error}");
         }
         // Without a verifier policy the server names only what no policy allows.
         let configuration = "diff --git a/.cargo/config.toml b/.cargo/config.toml\nnew file mode 100644\n--- /dev/null\n+++ b/.cargo/config.toml\n@@ -0,0 +1 @@\n+[build]\n";
-        let error = checkout.apply_patch(configuration).await.err().ok_or("accepted")?;
+        let error = checkout.apply_patch(configuration).await.err().ok_or("accepted")?.to_string();
         assert!(error.contains(".cargo/config.toml") && error.contains("no verifier policy"), "{error}");
         assert!(!checkout.roots.worktree.join("throwaway.txt").exists());
         let git = Git::new(temp.path(), &checkout.roots.worktree)?;
@@ -2044,11 +2105,15 @@ mod tests {
             fs::read_to_string(checkout.roots.worktree.join("value.txt"))?,
             "patched\n"
         );
-        assert!(checkout.apply_patch(patch).await.is_err());
+        let error = checkout.apply_patch(patch).await.err().ok_or("accepted")?;
+        assert!(
+            matches!(&error, PatchError::Rejected(reason) if reason.contains("value.txt") && !reason.contains("change.patch")),
+            "{error}"
+        );
         let repair = "--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-patched\n+fixed\n--- a/second.txt\n+++ b/second.txt\n@@ -1 +1 @@\n-original\n+updated\n";
         let second = checkout.roots.worktree.join("second.txt");
         fs::write(&second, "externally changed\n")?;
-        assert!(checkout.apply_patch(repair).await.is_err());
+        assert!(matches!(checkout.apply_patch(repair).await, Err(PatchError::Failed(_))));
         assert_eq!(fs::read_to_string(&second)?, "externally changed\n");
         fs::write(&second, "original\n")?;
         let repaired = checkout.apply_patch(repair).await?;
@@ -2065,6 +2130,19 @@ mod tests {
         let mut fresh = provision_workspace(mapping.clone(), workspaces.clone(), None, None)?;
         assert_eq!(fresh.apply_patch(std::str::from_utf8(&stored)?).await?, repaired);
         drop(fresh);
+        let envelope = "*** Begin Patch\n*** Update File: value.txt\n@@\n-pinned\n+fixed\n*** Update File: second.txt\n@@\n-original\n+updated\n*** End Patch";
+        let mut enveloped = provision_workspace(
+            mapping.clone(), workspaces.clone(), Some(ArtifactStore::open(&artifact_root)?), None,
+        )?;
+        assert_eq!(enveloped.apply_patch(envelope).await?, repaired);
+        let stored = ArtifactStore::open(&artifact_root)?.get_scoped(
+            enveloped.artifact_id().ok_or("missing envelope artifact")?,
+            &enveloped.artifact_access,
+        )?;
+        drop(enveloped);
+        let mut replayed = provision_workspace(mapping.clone(), workspaces.clone(), None, None)?;
+        assert_eq!(replayed.apply_patch(std::str::from_utf8(&stored)?).await?, repaired);
+        drop(replayed);
         drop(checkout);
         assert_eq!(fs::read_dir(&workspaces)?.count(), 0);
         for invalid in [tag.trim().to_owned(), "0".repeat(40)] {

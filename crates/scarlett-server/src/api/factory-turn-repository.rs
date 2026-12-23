@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::factory_turn_checkout::{Checkout, PublishError};
+use super::factory_turn_checkout::{Checkout, PatchError, PublishError};
 
 pub(super) const READ: &str = "factory_read_file";
 pub(super) const APPLY: &str = "factory_apply_patch";
@@ -296,7 +296,7 @@ impl Repository {
             json!({"path":{"type":"string"}}),
         ));
         if self.writable().await? {
-            tools.push(tool(APPLY,"Apply a unified diff that adds, edits or deletes ordinary files. The independent verifier accepts only paths that its operator allows, by default the .rs files in the src directory of the verified package. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
+            tools.push(tool(APPLY,"Add, edit or delete ordinary files. Send either *** Begin Patch with *** Add File, *** Update File and *** Delete File sections, closed by *** End Patch, or a unified diff. A refused patch changes nothing and returns the reason. The independent verifier accepts only paths that its operator allows, by default the .rs files in the src directory of the verified package. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
             if self.checkout.publish_branch().is_some_and(is_candidate_branch) {
                 tools.push(tool(PUBLISH,"Publish to the configured scarlett/ candidate namespace after the independent verifier's trusted signed receipt is accepted, or integrate to a protected ref only with a separate trusted release-owner authorization.",json!({
                     "repository":{"type":"string","enum":[self.checkout.remote_url()]},
@@ -368,7 +368,9 @@ impl Repository {
                 .ok_or_else(|| FactoryError::new(format!("Expected only {key}")))
         };
         if name == READ {
-            return read_file(&self.checkout.roots.worktree, argument("path")?);
+            return Ok(argument("path")
+                .and_then(|path| read_file(&self.checkout.roots.worktree, path))
+                .unwrap_or_else(|error| refused(&error)));
         }
         if !self.writable().await? {
             return Err(FactoryError::new("No active writable repository binding"));
@@ -387,8 +389,8 @@ impl Repository {
                 .as_ref()
                 .is_some_and(|checked| matches!(&checked.result, CheckedResult::Passed { .. }))
             {
-                return Err(FactoryError::new(
-                    "This checkout already has successful terminal test evidence and cannot be patched again",
+                return Ok(refused(
+                    &"This checkout already has successful terminal test evidence and cannot be patched again",
                 ));
             }
             if self.checkout.applied_tree().is_some()
@@ -397,19 +399,23 @@ impl Repository {
                     .as_ref()
                     .is_some_and(|checked| matches!(&checked.result, CheckedResult::Failed { .. }))
             {
-                return Err(FactoryError::new(
-                    "An existing tree may be repaired only after a completed failed unfiltered test run",
+                return Ok(refused(
+                    &"An existing tree may be repaired only after a completed failed unfiltered test run",
                 ));
             }
             if remaining_rounds == 0 && self.checked_tree.is_some() {
                 return Ok(json!({"status":"failed_repair","isError":true,
                     "content":"Repair refused: no model round remains for a full recheck."}));
             }
-            let tree = self
-                .checkout
-                .apply_patch(argument("patch")?)
-                .await
-                .map_err(FactoryError::new)?;
+            let patch = match argument("patch") {
+                Ok(patch) => patch,
+                Err(error) => return Ok(refused(&error)),
+            };
+            let tree = match self.checkout.apply_patch(patch).await {
+                Ok(tree) => tree,
+                Err(PatchError::Rejected(reason)) => return Ok(refused(&reason)),
+                Err(PatchError::Failed(error)) => return Err(FactoryError::new(error)),
+            };
             self.checked_tree = None;
             self.build_rejection = None;
             return Ok(
@@ -554,6 +560,10 @@ impl Repository {
             .map(|authorization| authorization.approver_id());
         Ok(json!({"status":"published","publication_kind":publication_kind,"repository":authorization.repository,"branch":authorization.branch,"commit":commit,"tree":authorization.tree,"release_owner":release_owner}))
     }
+}
+
+fn refused(reason: &dyn std::fmt::Display) -> Value {
+    json!({"isError":true,"content":reason.to_string()})
 }
 
 impl CheckedTree {
@@ -1424,12 +1434,20 @@ mod publication_wait_tests {
             } else {
                 PATCH.replace("src/lib.rs", path)
             };
-            let error = repository
-                .run(APPLY, &json!({"patch": patch}), 1)
-                .await
-                .err()
-                .ok_or("a protected file was changed")?;
-            assert!(error.0.contains(path) && error.0.contains(authority), "{error}");
+            let refusal = repository.run(APPLY, &json!({"patch": patch}), 1).await?;
+            assert_eq!(refusal["isError"], true, "a protected file was changed");
+            let reason = refusal["content"].as_str().ok_or("no reason")?;
+            assert!(reason.contains(path) && reason.contains(authority), "{reason}");
+        }
+        for (tool, args, reason) in [
+            (READ, json!({"path": "src/missing.rs"}), "regular repository file"),
+            (READ, json!({"file": "src/lib.rs"}), "Expected only path"),
+            (APPLY, json!({"patch": PATCH, "path": "x"}), "Expected only patch"),
+            (APPLY, json!({"patch": "*** Begin Patch\n*** Update File: src/lib.rs\n@@\n-absent line\n+x\n*** End Patch"}), "not in the file"),
+        ] {
+            let refusal = repository.run(tool, &args, 1).await?;
+            assert_eq!(refusal["isError"], true, "{refusal}");
+            assert!(refusal["content"].as_str().is_some_and(|text| text.contains(reason)), "{refusal}");
         }
 
         let applied = repository.run(APPLY, &json!({"patch": PATCH}), 1).await?;
