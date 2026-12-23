@@ -189,6 +189,26 @@ async fn mixed_cost_unit_buckets_nullify_the_series_cost_unit() -> TestResult<()
 }
 
 #[tokio::test]
+async fn aggregate_cost_unit_rejects_unicode_whitespace() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let expression = crate::units::observability_numeric_aggregate::COST_UNIT_EXPRESSION;
+    let sql = format!("SELECT {expression} FROM (SELECT $1::jsonb AS payload) fixture");
+    for (label, expected) in [
+        ("\t", None),
+        ("\u{a0}", None),
+        ("\t \u{2003}\u{85}", None),
+        ("USD", Some("USD")),
+    ] {
+        let actual = sqlx::query_scalar::<_, Option<String>>(&sql)
+            .bind(json!({"estimatedCost":1,"costUnit":label}))
+            .fetch_one(&f.pool)
+            .await?;
+        assert_eq!(actual.as_deref(), expected, "label {label:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn priced_unknown_unit_only_nullifies_its_series() -> TestResult<()> {
     let f = Fixture::start().await?;
     let router = f.router(true);
