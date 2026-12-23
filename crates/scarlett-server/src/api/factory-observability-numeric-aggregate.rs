@@ -23,7 +23,8 @@ pub(super) const BASELINE_CONDITION: &str = "COALESCE(payload->>'organizationId'
 pub(super) const MEASURE_GATE_VALUE: &str = "jsonb_typeof(payload->'value')='number'";
 pub(super) const MEASURE_GATE_FEEDBACK: &str = "jsonb_typeof(payload->'value')='number'";
 pub(super) const COST_SUM_EXPRESSION: &str = "SUM((payload->>'estimatedCost')::double precision) FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number')";
-pub(super) const COST_UNIT_EXPRESSION: &str = "CASE WHEN COUNT(*) FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number') = COUNT(*) FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number' AND jsonb_typeof(payload->'costUnit')='string' AND length(btrim(payload->>'costUnit'))>0) AND COUNT(DISTINCT payload->>'costUnit') FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number')=1 THEN MIN(payload->>'costUnit') FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number') ELSE NULL END";
+// Match Rust str::trim's Unicode White_Space set; PostgreSQL btrim defaults to spaces.
+pub(super) const COST_UNIT_EXPRESSION: &str = r"CASE WHEN COUNT(*) FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number') = COUNT(*) FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number' AND jsonb_typeof(payload->'costUnit')='string' AND length(btrim(payload->>'costUnit', U&'\0009\000a\000b\000c\000d\0020\0085\00a0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200a\2028\2029\202f\205f\3000'))>0) AND COUNT(DISTINCT payload->>'costUnit') FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number')=1 THEN MIN(payload->>'costUnit') FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number') ELSE NULL END";
 
 const AGGREGATIONS: [&str; 7] = [
     "sum",
