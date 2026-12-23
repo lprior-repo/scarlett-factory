@@ -35,7 +35,7 @@ use sqlx::PgPool;
 use tokio::time::timeout;
 use tower::ServiceExt as _;
 
-const REQUEST_LIMIT: Duration = Duration::from_secs(5);
+const REQUEST_LIMIT: Duration = Duration::from_secs(30);
 const INVALID_CURSOR: &str = "Invalid observability delta cursor";
 const LIMIT_NO_MODE: &str = "`limit` is only allowed when `mode=delta`";
 

@@ -1102,7 +1102,7 @@ mod tests {
         group_has_live_member, lock_packages, parse_legacy_staging_selection,
         select_job_toolchain, stage_vendor_from, terminate_process_tree,
     };
-    use crate::sandbox::compiler_image::toolchain_root;
+    use crate::sandbox::compiler_image::{make_removable, toolchain_root};
     use crate::sandbox::{JobSpec, SandboxError, Toolchain};
     use std::error::Error;
     use std::fs;
@@ -1113,6 +1113,24 @@ mod tests {
     use std::time::Duration;
     use tempfile::TempDir;
     use tokio::io::AsyncReadExt;
+
+    struct RemovableTempDir(TempDir);
+
+    impl RemovableTempDir {
+        fn new() -> std::io::Result<Self> {
+            TempDir::new().map(Self)
+        }
+
+        fn path(&self) -> &Path {
+            self.0.path()
+        }
+    }
+
+    impl Drop for RemovableTempDir {
+        fn drop(&mut self) {
+            make_removable(self.0.path());
+        }
+    }
 
     #[test]
     fn legacy_staging_selector_is_explicit_and_rejects_other_values() {
@@ -1132,7 +1150,7 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let source = TempDir::new()?;
-        let cache = TempDir::new()?;
+        let cache = RemovableTempDir::new()?;
         let job = TempDir::new()?;
         let bindir = source.path().join("bin");
         fs::create_dir_all(&bindir)?;
@@ -1223,7 +1241,7 @@ mod tests {
     async fn check_live_image_mutation(mutation: ImageMutation) -> Result<(), Box<dyn Error>> {
         use std::os::unix::fs::PermissionsExt;
 
-        let lab = TempDir::new()?;
+        let lab = RemovableTempDir::new()?;
         let worktree = lab.path().join("worktree");
         let jobs = lab.path().join("jobs");
         let images = lab.path().join("cache");

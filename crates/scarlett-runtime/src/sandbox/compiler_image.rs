@@ -1406,7 +1406,25 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
-    use super::{CompilerImageStore, copy_on_write, tree_digest};
+    use super::{CompilerImageStore, copy_on_write, make_removable, tree_digest};
+
+    struct RemovableTempDir(tempfile::TempDir);
+
+    impl RemovableTempDir {
+        fn new() -> std::io::Result<Self> {
+            tempfile::tempdir().map(Self)
+        }
+
+        fn path(&self) -> &Path {
+            self.0.path()
+        }
+    }
+
+    impl Drop for RemovableTempDir {
+        fn drop(&mut self) {
+            make_removable(self.0.path());
+        }
+    }
 
     #[tokio::test]
     async fn target_cache_only_reuses_verified_successful_builds() -> Result<(), Box<dyn Error>> {
@@ -1584,7 +1602,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let source = tempfile::tempdir()?;
-        let cache = tempfile::tempdir()?;
+        let cache = RemovableTempDir::new()?;
         let bindir = source.path().join("bin");
         let rustlib = source.path().join("lib/rustlib");
         fs::create_dir_all(&bindir)?;
@@ -1678,7 +1696,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let source = tempfile::tempdir()?;
-        let cache = tempfile::tempdir()?;
+        let cache = RemovableTempDir::new()?;
         let bindir = source.path().join("bin");
         let rustlib = source.path().join("lib/rustlib");
         fs::create_dir_all(&bindir)?;
@@ -1814,7 +1832,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let source = tempfile::tempdir()?;
-        let cache = tempfile::tempdir()?;
+        let cache = RemovableTempDir::new()?;
         let bindir = source.path().join("bin");
         fs::create_dir_all(&bindir)?;
         fs::create_dir_all(source.path().join("lib/rustlib"))?;
@@ -1877,7 +1895,7 @@ mod tests {
         }
 
         let source = tempfile::tempdir()?;
-        let cache = tempfile::tempdir()?;
+        let cache = RemovableTempDir::new()?;
         let bindir = source.path().join("bin");
         fs::create_dir_all(&bindir)?;
         fs::create_dir_all(source.path().join("lib/rustlib"))?;
@@ -2185,7 +2203,7 @@ mod tests {
         use std::cell::Cell;
         use std::os::unix::fs::PermissionsExt;
 
-        let source = tempfile::tempdir()?;
+        let source = RemovableTempDir::new()?;
         let source_file = source.path().join("input");
         fs::write(&source_file, b"source")?;
         fs::set_permissions(source.path(), fs::Permissions::from_mode(0o555))?;
@@ -2237,7 +2255,7 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let source = tempfile::tempdir()?;
-        let cache = tempfile::tempdir()?;
+        let cache = RemovableTempDir::new()?;
         let bindir = source.path().join("bin");
         let rustlib = source.path().join("lib/rustlib");
         fs::create_dir_all(&bindir)?;

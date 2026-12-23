@@ -23,6 +23,7 @@ async fn submit(app: &axum::Router, body: Value, status: StatusCode) -> Result<V
         .header(header::HOST, "localhost")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))?;
+    let _saturation = super::super::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION.read().await;
     let _request = REQUESTS.lock().await;
     let reply = timeout(Duration::from_secs(15), app.clone().oneshot(req)).await??;
     let actual = reply.status();

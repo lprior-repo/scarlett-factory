@@ -9,7 +9,7 @@ use replay_db_rs::{ReplayDb, ToolPaths};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::{
-    sync::{Mutex, MutexGuard},
+    sync::{Mutex, MutexGuard, RwLock},
     time::timeout,
 };
 use tower::ServiceExt as _;
@@ -21,7 +21,7 @@ type TestResult<T> = Result<T, Box<dyn Error>>;
 // The endpoint has two process-wide admission permits; independently seeded
 // fixtures must not consume another test's permit while it holds database locks.
 static SCORE_FIXTURE: Mutex<()> = Mutex::const_new(());
-pub(super) static DELIBERATE_ADMISSION_SATURATION: Mutex<()> = Mutex::const_new(());
+pub(super) static DELIBERATE_ADMISSION_SATURATION: RwLock<()> = RwLock::const_new(());
 
 struct Fixture {
     db: ReplayDb,
@@ -380,7 +380,7 @@ async fn repeated_score_sources_bind_the_driver_text_without_widening_the_filter
 #[tokio::test]
 async fn queued_admission_runs_after_capacity_is_released() -> TestResult<()> {
     let f = Fixture::start().await?;
-    let _saturation = DELIBERATE_ADMISSION_SATURATION.lock().await;
+    let _saturation = DELIBERATE_ADMISSION_SATURATION.write().await;
     use crate::units::observability_analytics::{OBSERVABILITY_ADMISSION, OBSERVABILITY_ADMISSION_LIMIT};
     let permits = OBSERVABILITY_ADMISSION.acquire_many(OBSERVABILITY_ADMISSION_LIMIT as u32).await?;
     let router = f.router(true);
@@ -514,6 +514,7 @@ async fn score_timestamp_domain_and_legacy_source_match_storage() -> TestResult<
 async fn cancelling_a_blocked_aggregate_leaves_shared_pool_usable_for_writes_and_reads()
 -> TestResult<()> {
     let f = Fixture::start().await?;
+    let _saturation = DELIBERATE_ADMISSION_SATURATION.write().await;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect(&f.db.url())

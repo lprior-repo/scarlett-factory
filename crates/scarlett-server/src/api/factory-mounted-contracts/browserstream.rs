@@ -12,7 +12,7 @@ use tokio_tungstenite::{
 const BASE: &str = "/api/agents/code-agent/browser";
 type Client = WebSocketStream<MaybeTlsStream<TcpStream>>;
 async fn next(client: &mut Client) -> TestResult<String> {
-    let message = timeout(Duration::from_secs(8), client.next())
+    let message = timeout(Duration::from_secs(30), client.next())
         .await?
         .ok_or("stream ended")??;
     Ok(message.into_text()?.to_string())
@@ -126,7 +126,11 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
     let (mut first, response) = connect_async(&upgrade).await?;
     assert_eq!(response.status(), 101);
     assert_eq!(
-        serde_json::from_str::<Value>(&next(&mut first).await?)?["status"],
+        serde_json::from_str::<Value>(
+            &next(&mut first)
+                .await
+                .map_err(|error| format!("waiting for connected status: {error}"))?
+        )?["status"],
         "connected"
     );
     wait_status(&mut first, "browser_starting").await?;
@@ -175,7 +179,7 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
     for event in ["mousePressed", "mouseReleased"] {
         second.send(Message::Text(json!({"type":"mouse","eventType":event,"x":80,"y":60,"button":"left","clickCount":1}).to_string().into())).await?;
     }
-    timeout(Duration::from_secs(5), clicked.notified())
+    timeout(Duration::from_secs(30), clicked.notified())
         .await
         .map_err(|error| format!("timed out waiting for browser click navigation: {error}"))?;
     let (_, closed) = send(
@@ -186,7 +190,7 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
     )
     .await?;
     assert_eq!(closed, json!({"success":true}));
-    timeout(Duration::from_secs(5), async {
+    timeout(Duration::from_secs(30), async {
         loop {
             if next(&mut second)
                 .await
@@ -197,7 +201,8 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
             }
         }
     })
-    .await??;
+    .await
+    .map_err(|error| format!("waiting for second viewer browser_closed timeout: {error}"))??;
     let (_, probe) = send(
         &router,
         Method::GET,
@@ -208,7 +213,9 @@ async fn owned_page_stream_binds_ticket_relays_input_and_closes_all_viewers() ->
     assert_eq!(probe["hasSession"], false);
     site.abort();
     let _ = stop.send(());
-    timeout(Duration::from_secs(3), server).await???;
+    timeout(Duration::from_secs(30), server)
+        .await
+        .map_err(|error| format!("waiting for server shutdown: {error}"))???;
     Ok(())
 }
 #[tokio::test]

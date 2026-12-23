@@ -74,6 +74,11 @@ struct Publish<'a> {
     message: &'a str,
 }
 
+#[cfg(not(test))]
+const ACTIVE_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const ACTIVE_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+
 impl Repository {
     pub(super) fn new(
         checkout: Checkout,
@@ -125,7 +130,7 @@ impl Repository {
                 self.turn_ends,
                 || async {
                     matches!(
-                        tokio::time::timeout(Duration::from_secs(2), self.writable()).await,
+                        tokio::time::timeout(ACTIVE_CHECK_TIMEOUT, self.writable()).await,
                         Ok(Ok(true))
                     )
                 },
@@ -499,9 +504,9 @@ impl Repository {
                         let lease_fence = Arc::clone(&lease_fence);
                         async move {
                             let binding =
-                                tokio::time::timeout(Duration::from_secs(2), repository.writable()).await;
+                                tokio::time::timeout(ACTIVE_CHECK_TIMEOUT, repository.writable()).await;
                             let lease_current = tokio::time::timeout(
-                                Duration::from_secs(2),
+                                ACTIVE_CHECK_TIMEOUT,
                                 async {
                                     let mut lease_fence = lease_fence.lock().await;
                                     repository

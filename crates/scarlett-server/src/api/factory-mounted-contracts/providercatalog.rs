@@ -1,20 +1,23 @@
 use super::*;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
-async fn catalog() -> Result<(ReplayDb, Router), Box<dyn std::error::Error>> {
+const FIXTURE_JSON: &str = include_str!(concat!(
+    env!("OUT_DIR"),
+    "/provider-registry-test-fixture.json"
+));
+
+async fn catalog() -> Result<(ReplayDb, tempfile::TempDir, Router), Box<dyn std::error::Error>> {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let path = std::path::PathBuf::from(concat!(env!("OUT_DIR"), "/provider-registry-test-fixture.json"));
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("provider-registry.json");
+    tokio::fs::write(&path, FIXTURE_JSON).await?;
     let router = mounted(&db.url(), ProviderRegistryConfig::new(Some(path)));
-    Ok((db, router))
+    Ok((db, directory, router))
 }
 
 #[tokio::test]
 async fn mounted_tool_provider_catalog_filters_raw_fixture_and_validates_indices() -> TestResult {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let source = std::path::PathBuf::from(concat!(
-        env!("OUT_DIR"),
-        "/provider-registry-test-fixture.json"
-    ));
-    let mut registry: Value = serde_json::from_slice(&tokio::fs::read(source).await?)?;
+    let mut registry: Value = serde_json::from_str(FIXTURE_JSON)?;
     let tools = json!({
         "data": [
             {"slug":"one","name":"Alpha","description":"First note","toolkit":"kit","extra":{"retained":true}},
@@ -184,7 +187,7 @@ async fn mounted_tool_provider_catalog_filters_raw_fixture_and_validates_indices
 
 #[tokio::test]
 async fn mounted_tool_provider_catalog_returns_registry_data() -> TestResult {
-    let (_db, router) = catalog().await?;
+    let (_db, _dir, router) = catalog().await?;
 
     let (status, toolkits) = get(&router, "/api/tool-providers/sample%2Dtools/toolkits").await;
     assert_eq!(status, StatusCode::OK, "{toolkits}");
@@ -230,7 +233,7 @@ async fn mounted_tool_provider_catalog_returns_registry_data() -> TestResult {
 
 #[tokio::test]
 async fn mounted_tool_provider_catalog_rejects_nonnumeric_page() -> TestResult {
-    let (_db, router) = catalog().await?;
+    let (_db, _dir, router) = catalog().await?;
 
     let (status, body) = get(
         &router,
@@ -253,7 +256,7 @@ async fn mounted_tool_provider_catalog_rejects_nonnumeric_page() -> TestResult {
 
 #[tokio::test]
 async fn mounted_tool_provider_catalog_rejects_missing_toolkit_and_schema() -> TestResult {
-    let (_db, router) = catalog().await?;
+    let (_db, _dir, router) = catalog().await?;
 
     let (status, missing_toolkit) = get(
         &router,
@@ -276,11 +279,7 @@ async fn mounted_tool_provider_catalog_rejects_missing_toolkit_and_schema() -> T
 #[tokio::test]
 async fn mounted_tool_provider_catalog_rejects_rows_without_names() -> TestResult {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let source = std::path::PathBuf::from(concat!(
-        env!("OUT_DIR"),
-        "/provider-registry-test-fixture.json"
-    ));
-    let mut registry: Value = serde_json::from_slice(&tokio::fs::read(source).await?)?;
+    let mut registry: Value = serde_json::from_str(FIXTURE_JSON)?;
     registry["toolProviders"]["sample-tools"]["toolkits"]["data"][0]
         .as_object_mut()
         .ok_or("toolkit must be an object")?
@@ -314,11 +313,7 @@ async fn mounted_tool_provider_catalog_rejects_rows_without_names() -> TestResul
 #[tokio::test]
 async fn mounted_tool_provider_catalog_preserves_canonical_capabilities_and_normalizes_legacy_toolkit_id() -> TestResult {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
-    let source = std::path::PathBuf::from(concat!(
-        env!("OUT_DIR"),
-        "/provider-registry-test-fixture.json"
-    ));
-    let mut registry: Value = serde_json::from_slice(&tokio::fs::read(source).await?)?;
+    let mut registry: Value = serde_json::from_str(FIXTURE_JSON)?;
     registry["toolProviders"]["sample-tools"]["toolkits"]["data"][0] =
         json!({"id":"legacy-sample","name":"Legacy sample"});
     registry["toolProviders"]["sample-tools"]["tools"]["data"][0] =
