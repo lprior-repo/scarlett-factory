@@ -121,7 +121,10 @@ enum Part {
         #[serde(rename = "toolInvocation")]
         invocation: Option<Invocation>,
     },
-    Error,
+    Error {
+        #[serde(default)]
+        error: Value,
+    },
     #[serde(other)]
     Other,
 }
@@ -140,7 +143,7 @@ struct Invocation {
 enum PartView<'a> {
     Text(&'a str),
     Reasoning(&'a str),
-    Error,
+    Error(&'static str),
     File {
         name: &'a str,
         mime: Option<&'a str>,
@@ -492,11 +495,22 @@ fn tool_view(invocation: &Invocation) -> PartView<'_> {
     }
 }
 
+fn failure_text(error: &Value) -> &'static str {
+    match error["name"].as_str() {
+        Some("ToolRunError") => "A tool failed, so the run stopped before its next step.",
+        Some("ToolArgumentsError") => "The model called a tool with invalid arguments.",
+        Some("ApprovalGateError") => "The approval could not be completed, so the run stopped.",
+        Some("RequestBudgetError") => "The run reached its model request limit.",
+        Some("TurnCancelledError") => "The run was cancelled.",
+        _ => "The model provider could not return a reply.",
+    }
+}
+
 fn part_view(part: &Part) -> Option<PartView<'_>> {
     match part {
         Part::Text { text } => non_blank(text).map(PartView::Text),
         Part::Reasoning { reasoning } => non_blank(reasoning).map(PartView::Reasoning),
-        Part::Error => Some(PartView::Error),
+        Part::Error { error } => Some(PartView::Error(failure_text(error))),
         Part::File {
             filename,
             mime_type,
@@ -514,9 +528,7 @@ fn part_view(part: &Part) -> Option<PartView<'_>> {
 fn part_element(part: PartView<'_>) -> Element {
     match part {
         PartView::Text(text) => rsx! { div { class: "message-text", "{text}" } },
-        PartView::Error => {
-            rsx! { p { class: "error", "The model provider could not return a reply." } }
-        }
+        PartView::Error(text) => rsx! { p { class: "error", "{text}" } },
         PartView::Reasoning(text) => rsx! {
             details { class: "message-reasoning",
                 summary { "Reasoning" }
@@ -680,7 +692,7 @@ fn show_turn_failure(failure: Option<&approvals::TurnFailure>, feed: Option<&Fee
                         .content
                         .parts
                         .iter()
-                        .any(|part| matches!(part, Part::Error))
+                        .any(|part| matches!(part, Part::Error { .. }))
             })
         }),
     }

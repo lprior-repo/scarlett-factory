@@ -52,6 +52,21 @@ fn state_signals_become_labelled_rows_and_internal_signals_stay_hidden() {
 }
 
 #[test]
+fn a_stored_failure_names_its_cause_instead_of_blaming_the_model() {
+    let text = |part: Value| {
+        let part: Part = serde_json::from_value(part).unwrap();
+        match part_view(&part) {
+            Some(PartView::Error(text)) => text,
+            other => panic!("unexpected view {other:?}"),
+        }
+    };
+    let provider = text(json!({"type": "error", "error": {"name": "ProviderStreamError"}}));
+    assert!(provider.contains("model provider"));
+    assert_eq!(text(json!({"type": "error"})), provider);
+    assert!(text(json!({"type": "error", "error": {"name": "ToolRunError"}})).contains("tool failed"));
+}
+
+#[test]
 fn a_refresh_drops_saved_and_settled_live_messages_but_keeps_the_new_turn() {
     let live = |id: &str, settled| approvals::LiveMessage {
         id: id.to_owned(),

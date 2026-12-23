@@ -610,10 +610,13 @@ impl Checkout {
             .get_scoped(artifact_id, &self.artifact_access)
             .map_err(|error| format!("applied patch artifact could not be fetched: {error}"))?;
         let receipt_path = root.join(format!("{tree}.json"));
-        let metadata =
-            fs::symlink_metadata(&receipt_path).map_err(|_| "Missing independent tree receipt")?;
-        if !metadata.is_file() || metadata.len() > 16_384 {
-            return Err("Invalid receipt file".into());
+        let unusable = match fs::symlink_metadata(&receipt_path) {
+            Err(_) => Some("Missing independent tree receipt"),
+            Ok(metadata) if !metadata.is_file() || metadata.len() > 16_384 => Some("Invalid receipt file"),
+            Ok(_) => None,
+        };
+        if let Some(message) = unusable {
+            return Err(Self::record_receipt_rejection(lease, tree, RejectionCode::InvalidReceipt, message).await);
         }
         let receipt_bytes = fs::read(receipt_path).map_err(|_| "Receipt read failed")?;
         let key_path = key()
@@ -634,10 +637,13 @@ impl Checkout {
             return Err("Independent verifier public key must contain exactly 32 raw bytes".into());
         }
         let signature_path = root.join(format!("{tree}.sig"));
-        let signature_meta = fs::symlink_metadata(&signature_path)
-            .map_err(|_| "Missing independent receipt signature")?;
-        if !signature_meta.is_file() || signature_meta.len() != 64 {
-            return Err("Invalid independent receipt signature".into());
+        let unusable = match fs::symlink_metadata(&signature_path) {
+            Err(_) => Some("Missing independent receipt signature"),
+            Ok(metadata) if !metadata.is_file() || metadata.len() != 64 => Some("Invalid independent receipt signature"),
+            Ok(_) => None,
+        };
+        if let Some(message) = unusable {
+            return Err(Self::record_receipt_rejection(lease, tree, RejectionCode::InvalidSignature, message).await);
         }
         let signature = fs::read(signature_path).map_err(|_| "Receipt signature read failed")?;
         let toolchain = toolchain_policy()
@@ -677,6 +683,7 @@ impl Checkout {
         code: RejectionCode,
         message: &str,
     ) -> String {
+        tracing::warn!(task_id = lease.task_id, tree, code = code.as_str(), "publication refused: {message}");
         let result = VerificationRejection::new(code)
             .record_pg(
                 &lease.pool,
