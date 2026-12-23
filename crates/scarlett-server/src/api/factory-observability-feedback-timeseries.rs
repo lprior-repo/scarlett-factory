@@ -18,7 +18,7 @@ use super::observability_analytics::{
     json_type_name, millisecond_bucket_expression, root_issue, string_issue,
 };
 use super::observability_feedback_percentiles::{
-    FeedbackFilters, feedback_conditions, validate_feedback_filters,
+    FEEDBACK_MEASURE, FeedbackFilters, feedback_conditions, validate_feedback_filters,
 };
 use super::observability_numeric_aggregate::{AggregateError, finite_or_null};
 use super::observability_score_filters::{Bind, EXECUTION_SOURCE_PROJECTION};
@@ -37,7 +37,6 @@ const DATE_LABEL_UNAVAILABLE: &str =
 #[derive(Clone)]
 pub(super) struct FeedbackTimeSeriesZone(pub &'static str);
 
-const FEEDBACK_MEASURE: &str = "CASE WHEN jsonb_typeof(payload->'value')='number' AND abs((payload->'value')::numeric) <= 1.7976931348623157e308 THEN (payload->>'value')::double precision END";
 const FEEDBACK_SOURCE_PROJECTION: &str = "COALESCE(payload->>'feedbackSource', payload->>'source')";
 
 static LIMITS: super::observability_analytics::TimeSeriesLimits =
