@@ -226,6 +226,120 @@ async fn cancellation_while_queued_never_starts_the_child() -> TestResult {
 }
 
 #[tokio::test]
+#[ignore = "requires an isolated SCARLETT_COMPILER_IMAGE_DIR and a usable bubblewrap"]
+async fn cancel_during_post_exit_drain_reaps_and_releases_admission_and_pin() -> TestResult {
+    struct Cancel(tokio::sync::watch::Sender<bool>);
+    impl Drop for Cancel {
+        fn drop(&mut self) {
+            let _ = self.0.send(true);
+        }
+    }
+
+    async fn until<T>(mut observe: impl FnMut() -> Option<T>) -> Result<T, tokio::time::error::Elapsed> {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                if let Some(value) = observe() {
+                    return value;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await
+    }
+
+    fn supervisor_child(root: &Path) -> Option<(u32, std::fs::File)> {
+        for thread in std::fs::read_dir("/proc/self/task").ok()?.flatten() {
+            let Ok(children) = std::fs::read_to_string(thread.path().join("children")) else {
+                continue;
+            };
+            for pid in children.split_whitespace().filter_map(|value| value.parse::<u32>().ok()) {
+                let proc = PathBuf::from(format!("/proc/{pid}"));
+                let Ok(cwd) = std::fs::read_link(proc.join("cwd")) else {
+                    continue;
+                };
+                if cwd.starts_with(root) && cwd.ends_with("scratch")
+                    && let Ok(writer) = std::fs::OpenOptions::new().write(true).open(proc.join("fd/1"))
+                {
+                    return Some((pid, writer));
+                }
+            }
+        }
+        None
+    }
+
+    fn pinned_images(cache: &Path) -> usize {
+        std::fs::read_dir("/proc/self/fd")
+            .expect("fixture requires procfs")
+            .flatten()
+            .filter_map(|entry| std::fs::read_link(entry.path()).ok())
+            .filter(|path| path.starts_with(cache) && path.ends_with("toolchain"))
+            .count()
+    }
+
+    let cache = PathBuf::from(std::env::var_os("SCARLETT_COMPILER_IMAGE_DIR").ok_or("isolated compiler cache is required")?);
+    let workspace = tempfile::tempdir()?;
+    let scratch = tempfile::tempdir()?;
+    assert_eq!(pinned_images(&cache), 0);
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let cancel = Cancel(tx);
+    let job = tokio::spawn(supervisor::run(spec(workspace.path(), scratch.path(), JobRequest::Probe(Probe::Sleep { millis: 1500 }))?, rx));
+    let (pgid, held_stdout) = until(|| supervisor_child(scratch.path())).await
+        .map_err(|_| "sandbox child did not start with observable stdout")?;
+    until(|| (!Path::new(&format!("/proc/{pgid}")).exists()).then_some(())).await
+        .map_err(|_| "sandbox child did not exit before stdout drain")?;
+    assert!(!job.is_finished(), "the child exited but the held-open stdout must keep the supervisor draining");
+    let draining_pins = pinned_images(&cache);
+    assert!(draining_pins > 0, "draining must still own its compiler image pin");
+
+    let mut blockers = Vec::new();
+    for _ in 0..3 {
+        let root = tempfile::tempdir()?;
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let task = tokio::spawn(supervisor::run(spec(workspace.path(), root.path(), JobRequest::Probe(Probe::Sleep { millis: 25_000 }))?, rx));
+        blockers.push((Cancel(tx), root, task));
+    }
+    for (_, root, _) in &blockers {
+        let (_, writer) = until(|| supervisor_child(root.path())).await
+            .map_err(|_| "the three blocking jobs did not take their slots")?;
+        drop(writer);
+    }
+    let saturated_pins = pinned_images(&cache);
+    assert!(saturated_pins > draining_pins);
+    let queued_root = tempfile::tempdir()?;
+    let (queued_tx, queued_rx) = tokio::sync::watch::channel(false);
+    let mut queued = tokio::spawn(supervisor::run(spec(workspace.path(), queued_root.path(), JobRequest::Probe(Probe::Sleep { millis: 25_000 }))?, queued_rx));
+    assert!(tokio::time::timeout(Duration::from_millis(25), &mut queued).await.is_err());
+    queued_tx.send(true)?;
+    let queued = tokio::time::timeout(Duration::from_secs(2), queued).await???;
+    assert_eq!(queued.status, JobStatus::Cancelled);
+    assert_eq!(queued.process_group, None);
+    assert_eq!(std::fs::read_dir(queued_root.path())?.count(), 0);
+
+    cancel.0.send(true)?;
+    let outcome = tokio::time::timeout(Duration::from_secs(3), job).await
+        .map_err(|_| "cancellation did not interrupt the confirmed post-exit stdout drain")???;
+    assert_eq!(outcome.status, JobStatus::Cancelled);
+    assert_eq!(outcome.process_group, Some(pgid));
+    assert!(!has_process_group_member(pgid));
+    drop(held_stdout);
+    assert_eq!(pinned_images(&cache), saturated_pins - draining_pins, "cancel must release the drained job's image pin");
+
+    let replacement_root = tempfile::tempdir()?;
+    let (_replacement_tx, replacement_rx) = tokio::sync::watch::channel(false);
+    let replacement = tokio::time::timeout(Duration::from_secs(5), supervisor::run(
+        spec(workspace.path(), replacement_root.path(), JobRequest::Probe(Probe::Sleep { millis: 1 }))?,
+        replacement_rx,
+    )).await??;
+    assert_eq!(replacement.status, JobStatus::Succeeded);
+    assert!(replacement.process_group.is_some());
+    for (blocker_cancel, _root, task) in blockers {
+        blocker_cancel.0.send(true)?;
+        assert_eq!(tokio::time::timeout(Duration::from_secs(3), task).await???.status, JobStatus::Cancelled);
+    }
+    assert_eq!(pinned_images(&cache), 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn locked_cargo_test_runs_in_the_sandbox() -> TestResult {
     let worktree = tempfile::tempdir()?;
     let temp = tempfile::tempdir()?;
