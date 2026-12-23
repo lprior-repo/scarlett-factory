@@ -23,7 +23,7 @@ pub(super) const BASELINE_CONDITION: &str = "COALESCE(payload->>'organizationId'
 pub(super) const MEASURE_GATE_VALUE: &str = "jsonb_typeof(payload->'value')='number'";
 pub(super) const MEASURE_GATE_FEEDBACK: &str = "jsonb_typeof(payload->'value')='number'";
 pub(super) const COST_SUM_EXPRESSION: &str = "SUM((payload->>'estimatedCost')::double precision) FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number')";
-pub(super) const COST_UNIT_EXPRESSION: &str = "CASE WHEN COUNT(DISTINCT payload->>'costUnit') FILTER (WHERE payload->>'costUnit' IS NOT NULL)=1 THEN MIN(payload->>'costUnit') FILTER (WHERE payload->>'costUnit' IS NOT NULL) ELSE NULL END";
+pub(super) const COST_UNIT_EXPRESSION: &str = "CASE WHEN COUNT(*) FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number') = COUNT(*) FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number' AND jsonb_typeof(payload->'costUnit')='string' AND length(btrim(payload->>'costUnit'))>0) AND COUNT(DISTINCT payload->>'costUnit') FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number')=1 THEN MIN(payload->>'costUnit') FILTER (WHERE jsonb_typeof(payload->'estimatedCost')='number') ELSE NULL END";
 
 const AGGREGATIONS: [&str; 7] = [
     "sum",
