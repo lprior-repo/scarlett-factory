@@ -450,12 +450,12 @@ async fn fetch(
                 }
                 DimKind::Numeric => {
                     let number: Option<f64> = row.try_get(alias.as_str()).map_err(classify)?;
-                    name_parts.push(number.map_or_else(String::new, js_number_string));
+                    name_parts.push(number.map_or_else(|| "\\N".to_owned(), js_number_string));
                     raw_tuple.push(finite_or_null(number));
                 }
                 DimKind::Text | DimKind::Label => {
                     let text: Option<String> = row.try_get(alias.as_str()).map_err(classify)?;
-                    name_parts.push(text.clone().unwrap_or_default());
+                    name_parts.push(text.as_deref().map_or_else(|| "\\N".to_owned(), escape_series_label));
                     raw_tuple.push(text.map_or(Value::Null, |text| json!(text)));
                 }
             }
@@ -512,6 +512,23 @@ async fn fetch(
             .collect::<Vec<_>>()
     };
     Ok((StatusCode::OK, json!({"series": series})))
+}
+
+fn escape_series_label(label: &str) -> String {
+    label.replace('\\', "\\\\").replace('|', "\\|")
+}
+
+#[cfg(test)]
+mod series_label_tests {
+    use super::escape_series_label;
+
+    #[test]
+    fn escapes_reserved_label_characters() {
+        assert_eq!(escape_series_label("gold"), "gold");
+        assert_eq!(escape_series_label(""), "");
+        assert_eq!(escape_series_label("east|blue"), r"east\|blue");
+        assert_eq!(escape_series_label(r"\N"), r"\\N");
+    }
 }
 
 fn single_cost_unit(units: &HashSet<String>, mixed: bool) -> Value {
