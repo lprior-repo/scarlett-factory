@@ -225,6 +225,11 @@ async fn admitted_fleet_dispatch_uses_loopback_and_settles_ledger_terminal() -> 
         .env("SCARLETT_LOCAL_REPOSITORY_MAP", workspace.path().join("repository-map.json"))
         .env("SCARLETT_SANDBOX_WORKTREE", workspace.path().join("roots/worktree"))
         .env("SCARLETT_SANDBOX_TEMP", workspace.path().join("roots/temp"))
+        .env("SCARLETT_ARTIFACT_STORE", workspace.path().join("artifacts"))
+        .env("SCARLETT_VERIFICATION_REQUESTS", workspace.path().join("requests"))
+        .env("SCARLETT_VERIFIED_RECEIPTS", workspace.path().join("receipts"))
+        .env("SCARLETT_VERIFIER_PUBLIC_KEY", workspace.path().join("verifier.pub"))
+        .env("SCARLETT_VERIFIER_POLICY", workspace.path().join("verifier-policy.json"))
         .env("SCARLETT_TURN_PROVIDER_URL", provider.base())
         .env("SCARLETT_TURN_PROVIDER_KEY", provider.key())
         .kill_on_drop(true)
@@ -238,6 +243,18 @@ async fn admitted_fleet_dispatch_uses_loopback_and_settles_ledger_terminal() -> 
     let requests = provider.requests();
     assert_eq!(requests.len(), 1, "{stdout}\\n{stderr}");
     assert_eq!(requests[0]["model"], ROUTE_MODEL);
+    let tool_names: Vec<&str> = requests[0]["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .collect();
+    for expected in ["factory_read_file", "factory_apply_patch", "factory_publish"] {
+        assert!(
+            tool_names.contains(&expected),
+            "expected {expected} in fleet dispatch tools: {tool_names:?}"
+        );
+    }
     assert!(requests[0]["messages"].as_array().is_some_and(|messages| {
         messages.iter().any(|message| {
             message["role"] == "user"
@@ -360,8 +377,31 @@ async fn admitted_fleet_dispatch_child() -> TestResult {
     let repository_map = std::path::PathBuf::from(repository_map_path);
     std::fs::write(&repository_map, serde_json::to_vec(&json!([{
         "org_id": "local", "factory_project_id": PROJECT, "project_repository_id": super::ROLE_REPOSITORY,
-        "mirror_path": mirror, "remote_url": null, "publish_branch": null, "token_env": null, "revision": revision
+        "mirror_path": mirror, "remote_url": "https://example.invalid/repo.git",
+        "publish_branch": "scarlett/fixture", "token_env": null, "revision": revision
     }]))?)?;
+    for dir in [
+        workspace.join("artifacts"),
+        workspace.join("requests"),
+        workspace.join("receipts"),
+    ] {
+        std::fs::create_dir_all(&dir)?;
+    }
+    std::fs::write(workspace.join("verifier.pub"), [7_u8; 32])?;
+    let policy_path = workspace.join("verifier-policy.json");
+    std::fs::write(
+        &policy_path,
+        serde_json::to_vec(&json!({"repositories": [{
+            "org_id": "local", "factory_project_id": PROJECT,
+            "repository": "https://example.invalid/repo.git",
+            "mirror_path": mirror, "trusted_ref": "refs/heads/main",
+            "packages": [{"name": "fixture", "required_tests": ["example"]}]
+        }]}))?,
+    )?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&policy_path, std::fs::Permissions::from_mode(0o600))?;
+    }
     let worktree = std::path::PathBuf::from(worktree_root);
     let temp = std::path::PathBuf::from(sandbox_temp_root);
     std::fs::create_dir_all(&worktree)?;
@@ -430,8 +470,32 @@ async fn admitted_fleet_dispatch_child() -> TestResult {
         run.owner_id.as_deref().ok_or("missing owner")?,
     );
     let feed = Arc::new(crate::units::Feed::default());
+    let open_pool = storage.pool.clone();
+    let open_run = run.clone();
     let prepare: Option<super::super::FleetKickoff<super::super::FleetPrepareError>> =
-        Some(Box::new(|fence, _| Box::pin(async { Ok(fence) })));
+        Some(Box::new(move |fence, _| {
+            Box::pin(async move {
+                sqlx::query(
+                    "INSERT INTO factory_open_runs (kickoff_id, binding_id, role, started_by, org_id, factory_project_id, work_item_id, session_id, thread_id, branch, owner_id, created_at) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())",
+                )
+                .bind(&open_run.kickoff_id)
+                .bind(&open_run.binding_id)
+                .bind(&open_run.role)
+                .bind(&open_run.started_by)
+                .bind(&open_run.org_id)
+                .bind(&open_run.factory_project_id)
+                .bind(&open_run.work_item_id)
+                .bind(&open_run.session_id)
+                .bind(&open_run.thread_id)
+                .bind(&open_run.branch)
+                .bind(&open_run.owner_id)
+                .execute(&open_pool)
+                .await
+                .map_err(|_| super::super::FleetPrepareError::Ledger(scarlett_runtime::fleet_turn_lease::TurnLeaseError::SupervisorFailed))?;
+                Ok(fence)
+            })
+        }));
     let dispatch_result = turn_runtime
         .dispatch(
             &registry,

@@ -1923,12 +1923,6 @@ impl TurnRuntime {
             (Some(_), None) => return Err(TurnStartError::Failed("repository checkout requires a validated dispatch attempt".to_owned())),
             (None, _) => None,
         };
-        if let Some(repository) = &repository {
-            repository
-                .schemas(&mut schemas)
-                .await
-                .map_err(|error| TurnStartError::Failed(error.to_string()))?;
-        }
         let published = repository.as_ref().map(Repository::published).unwrap_or_default();
         let tools = TurnTools {
             sandbox,
@@ -2011,6 +2005,21 @@ impl TurnRuntime {
             let settlement_pool = pool.clone();
             let work = async move {
                 drop(reservation);
+                let mut config = config;
+                // Populate repository tool schemas once execution begins so
+                // Fleet-reserved kickoffs have already opened `factory_open_runs`.
+                let schema_result = match &tools.repository {
+                    Some(repository) => match repository.schemas(&mut config.tools).await {
+                        Ok(()) => {
+                            if let Some(allowed) = allowed_tools.as_ref() {
+                                retain_role_tools(&mut config.tools, allowed);
+                            }
+                            Ok(())
+                        }
+                        Err(error) => Err(error),
+                    },
+                    None => Ok(()),
+                };
                 let mut run_guard = run_guard;
                 let mut failure = None;
                 let mut finished = false;
@@ -2128,23 +2137,29 @@ impl TurnRuntime {
                     pool.clone(),
                 );
                 let mut event_sink = TurnEventSink { emit: &mut emit };
-                let outcome = Box::pin(run_turn(
-                    &config,
-                    allowed_tools.as_ref(),
-                    &text,
-                    &guarded,
-                    tools,
-                    &pool,
-                    hub,
-                    history,
-                    thread_run_guard,
-                    &run_id,
-                    turn_cancel,
-                    redactor,
-                    &mut event_sink,
-                    Arc::clone(&worker_saved_error),
-                    notify,
-                )).await;
+                let outcome = match schema_result {
+                    Ok(()) => Box::pin(run_turn(
+                        &config,
+                        allowed_tools.as_ref(),
+                        &text,
+                        &guarded,
+                        tools,
+                        &pool,
+                        hub,
+                        history,
+                        thread_run_guard,
+                        &run_id,
+                        turn_cancel,
+                        redactor,
+                        &mut event_sink,
+                        Arc::clone(&worker_saved_error),
+                        notify,
+                    )).await,
+                    Err(error) => {
+                        thread_run_guard.finish("aborted");
+                        Err(error)
+                    }
+                };
                 if let Err(error) = settle_token_usage(
                     &pool,
                     &config.resource_id,

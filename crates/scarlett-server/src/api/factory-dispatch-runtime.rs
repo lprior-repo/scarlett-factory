@@ -732,7 +732,12 @@ fn settlement_failure(
             tracing::warn!(%error, "Could not settle audited kickoff");
             Ok(defer_kickoff(record, "kickoff_settlement_failure"))
         }
-        error => Err(storage_error(error)),
+        error => {
+            // A kickoff that fails here used to settle in silence; name the
+            // error so an operator can see why dispatch never reached the model.
+            tracing::warn!(%error, "Kickoff settlement failed before the provider turn");
+            Err(storage_error(error))
+        }
     }
 }
 
