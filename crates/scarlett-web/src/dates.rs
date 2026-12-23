@@ -73,7 +73,7 @@ pub(super) fn queue_time(iso: &str, now: &Date) -> String {
     if days < 7.0 {
         return format!("{days:.0}d");
     }
-    calendar_date(&then, false)
+    calendar_date(&then, then.get_full_year() != now.get_full_year())
 }
 
 pub(super) fn updated_time(iso: &str, now: &Date) -> String {
