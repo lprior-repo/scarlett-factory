@@ -290,7 +290,7 @@ async fn mounted_session_model_selection_persists_the_selected_synthetic_model()
     const THREAD: &str = "mounted-providermodels-session-thread";
 
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = catalog_router(&fx);
     let packs: Value = serde_json::from_str(DEFAULT_PACKS)?;
     let endpoint = format!("http://{}/v1", tokio::net::TcpListener::bind("127.0.0.1:0").await?.local_addr()?);
     sqlx::query(
@@ -319,6 +319,19 @@ async fn mounted_session_model_selection_persists_the_selected_synthetic_model()
     assert_eq!(status, StatusCode::OK, "{started}");
     assert_eq!(started["sessionId"], PROJECT);
     assert_eq!(started["threadId"], THREAD);
+
+    let (status, fresh_catalog) = send(
+        &router,
+        Method::GET,
+        &format!("/web/config/models?resourceId={PROJECT}&threadId={THREAD}&sessionId={PROJECT}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{fresh_catalog}");
+    assert_eq!(fresh_catalog["modelSelection"], json!({"kind":"pack","packId":"synthetic-fast"}));
+    assert_eq!(fresh_catalog["defaultModelId"], "offline-fixture/synthetic-model");
+    assert_eq!(fresh_catalog["defaultModelPackId"], "synthetic-fast");
+    assert_eq!(fresh_catalog["modelPacks"][0]["models"][0]["modelId"], "offline-fixture/synthetic-model");
 
     let (status, selection) = send(
         &router,
@@ -359,7 +372,7 @@ async fn mounted_session_model_selection_rejects_unsupported_chat_route_without_
     const THREAD: &str = "mounted-providermodels-unsupported-thread";
 
     let fx = fixture().await?;
-    let router = router_for(&fx).await?;
+    let router = catalog_router(&fx);
     let packs: Value = serde_json::from_str(DEFAULT_PACKS)?;
     let endpoint = format!("http://{}/v1", tokio::net::TcpListener::bind("127.0.0.1:0").await?.local_addr()?);
     sqlx::query(
@@ -395,6 +408,15 @@ async fn mounted_session_model_selection_rejects_unsupported_chat_route_without_
     .await?;
     assert_eq!(status, StatusCode::OK, "{configured}");
     assert_eq!(configured["modelSelection"], json!({"kind":"model"}));
+    let (status, catalog) = send(
+        &router,
+        Method::GET,
+        &format!("/web/config/models?resourceId={PROJECT}&threadId={THREAD}&sessionId={PROJECT}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    assert_eq!(catalog["modelSelection"], json!({"kind":"model"}));
 
     let initial: Value = sqlx::query_scalar(
         "SELECT metadata FROM scarlett_threads WHERE id = $1 AND \"resourceId\" = $2",

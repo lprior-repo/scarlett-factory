@@ -140,7 +140,22 @@ fn spawn_if_active(
 
 pub async fn run(
     spec: JobSpec,
+    cancel: watch::Receiver<bool>,
+) -> Result<JobOutcome, SandboxError> {
+    run_with_toolchain_store(
+        spec,
+        cancel,
+        std::env::var_os(LEGACY_TOOLCHAIN_STAGING_ENV).as_deref(),
+        CompilerImageStore::from_environment,
+    )
+    .await
+}
+
+async fn run_with_toolchain_store(
+    spec: JobSpec,
     mut cancel: watch::Receiver<bool>,
+    legacy_selection: Option<&OsStr>,
+    image_store: impl FnOnce() -> Result<CompilerImageStore, SandboxError> + Send,
 ) -> Result<JobOutcome, SandboxError> {
     let started = Instant::now();
     let Some(_slot) = admit(&JOB_SLOTS, &mut cancel).await? else {
@@ -182,12 +197,7 @@ pub async fn run(
     isolated_roots.worktree = workspace;
     isolated_roots.temp = temp_root.clone();
     let scope = Scope::new(isolated_roots)?;
-    let toolchain = select_job_toolchain(
-        &spec,
-        job.path(),
-        std::env::var_os(LEGACY_TOOLCHAIN_STAGING_ENV).as_deref(),
-        CompilerImageStore::from_environment,
-    )?;
+    let toolchain = select_job_toolchain(&spec, job.path(), legacy_selection, image_store)?;
     if *cancel.borrow() {
         return Ok(cancelled_outcome(started));
     }
@@ -349,7 +359,7 @@ pub async fn run(
             }
         }
     };
-    let (status, exit_code, stdout, mut stderr) = match completion {
+    let finished = match completion {
         Completion::Normal(status, exit_code, stdout, stderr) => {
             if overflow.load(Ordering::Relaxed) {
                 // The pumps already killed the tree on overflow; sweep again
@@ -357,14 +367,14 @@ pub async fn run(
                 let process_groups = terminate_process_tree(pgid).await;
                 wait_for_process_groups_reap(&process_groups, REAP_ROUNDS).await;
             }
-            (status, exit_code, stdout, stderr)
+            Ok((status, exit_code, stdout, stderr))
         }
         Completion::WaitFailed(message) => {
             let process_groups = terminate_process_tree(pgid).await;
             let _ = child.wait().await;
             let _ = drain_readers(&mut readers, &mut joined, abort).await;
             wait_for_process_groups_reap(&process_groups, REAP_ROUNDS).await;
-            return Err(SandboxError::Spawn { message });
+            Err(SandboxError::Spawn { message })
         }
         Completion::Killed(status) => {
             let process_groups = terminate_process_tree(pgid).await;
@@ -374,9 +384,15 @@ pub async fn run(
             };
             let (stdout, stderr) = drain_readers(&mut readers, &mut joined, abort).await;
             wait_for_process_groups_reap(&process_groups, REAP_ROUNDS).await;
-            (status, exit_code, stdout, stderr)
+            Ok((status, exit_code, stdout, stderr))
         }
     };
+    if let JobToolchain::Cached { store, pinned } = toolchain {
+        tokio::task::spawn_blocking(move || store.verify_completed_toolchain(&pinned))
+            .await
+            .map_err(|error| SandboxError::Staging { message: error.to_string() })??;
+    }
+    let (status, exit_code, stdout, mut stderr) = finished?;
     let (status, note) = match status {
         JobStatus::ResourceLimit => (
             status,
@@ -1180,6 +1196,134 @@ mod tests {
         });
         assert!(matches!(result, Err(SandboxError::Staging { .. })));
         assert_eq!(spawned.load(Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+    enum ImageMutation {
+        PreservePath,
+        ReplacePath,
+        CancelJob,
+    }
+
+    #[tokio::test]
+    async fn compiler_image_mutated_in_place_during_job_rejects_result() -> Result<(), Box<dyn Error>> {
+        check_live_image_mutation(ImageMutation::PreservePath).await
+    }
+
+    #[tokio::test]
+    async fn changed_pin_never_quarantines_a_replacement_directory() -> Result<(), Box<dyn Error>> {
+        check_live_image_mutation(ImageMutation::ReplacePath).await
+    }
+
+    #[tokio::test]
+    async fn cancelled_job_checks_the_changed_compiler_image() -> Result<(), Box<dyn Error>> {
+        check_live_image_mutation(ImageMutation::CancelJob).await
+    }
+
+    async fn check_live_image_mutation(mutation: ImageMutation) -> Result<(), Box<dyn Error>> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let lab = TempDir::new()?;
+        let worktree = lab.path().join("worktree");
+        let jobs = lab.path().join("jobs");
+        let images = lab.path().join("cache");
+        let toolchain = lab.path().join("source");
+        fs::create_dir(&worktree)?;
+        fs::write(worktree.join("Cargo.toml"), "[package]\nname = \"fixture\"\n")?;
+        fs::write(worktree.join("Cargo.lock"), "version = 4\n")?;
+        fs::create_dir(&jobs)?;
+        fs::create_dir_all(toolchain.join("bin"))?;
+        fs::create_dir_all(toolchain.join("lib/rustlib"))?;
+        fs::write(toolchain.join("lib/librustc_driver-fixture.so"), b"driver")?;
+        fs::write(toolchain.join("lib/libLLVM-fixture.so"), b"llvm")?;
+        for (name, contents) in [
+            ("cargo", "#!/bin/sh\nset -eu\n: > /target/started\nwhile [ ! -f /target/release ]; do sleep 0.01; done\n"),
+            ("rustc", "#!/bin/sh\nexit 0\n"),
+            ("rustdoc", "#!/bin/sh\nexit 0\n"),
+        ] {
+            let file = toolchain.join("bin").join(name);
+            fs::write(&file, contents)?;
+            fs::set_permissions(file, fs::Permissions::from_mode(0o755))?;
+        }
+        let spec = JobSpec {
+            roots: crate::sandbox::AllowedRoots { worktree, temp: jobs.clone() },
+            toolchain: Toolchain {
+                cargo: toolchain.join("bin/cargo"),
+                rustc: toolchain.join("bin/rustc"),
+            },
+            request: crate::sandbox::JobRequest::CargoCheck { package: "fixture".into() },
+            directory: None,
+            timeout: Duration::from_secs(5),
+            output_limit_bytes: 1024,
+            staging_limit_bytes: 8192,
+            cpu_seconds: None,
+            resources: crate::sandbox::ResourceLimits::default(),
+        };
+        let store = super::CompilerImageStore::new(&images)?;
+        let (cancel, rx) = tokio::sync::watch::channel(false);
+        let run = super::run_with_toolchain_store(spec, rx, None, || Ok(store));
+        tokio::pin!(run);
+        let target = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                for entry in fs::read_dir(&jobs)? {
+                    let target = entry?.path().join("scratch/target");
+                    if target.join("started").is_file() {
+                        return Ok::<_, std::io::Error>(target);
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        let target = tokio::select! {
+            early = &mut run => return Err(format!("job did not reach barrier: {early:?}").into()),
+            target = target => target??,
+        };
+        let image = fs::read_dir(images.join("images"))?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .find(|entry| entry.path().join("toolchain/bin/rustc").is_file())
+            .ok_or("no pinned image")?;
+        let replaced = matches!(mutation, ImageMutation::ReplacePath);
+        let pinned_path = if replaced {
+            let moved = lab.path().join("displaced");
+            fs::rename(image.path(), &moved)?;
+            fs::create_dir_all(image.path().join("toolchain/bin"))?;
+            fs::write(image.path().join("toolchain/bin/rustc"), b"replacement")?;
+            moved
+        } else {
+            image.path()
+        };
+        let rustc = pinned_path.join("toolchain/bin/rustc");
+        fs::set_permissions(&rustc, fs::Permissions::from_mode(0o755))?;
+        fs::write(&rustc, b"changed after pin")?;
+        if matches!(mutation, ImageMutation::CancelJob) {
+            cancel.send(true)?;
+        } else {
+            fs::write(target.join("release"), [])?;
+        }
+
+        let result = run.await;
+        assert!(
+            matches!(result, Err(SandboxError::CompilerImageChanged { .. })),
+            "modified compiler image was accepted: {result:?}"
+        );
+        if replaced {
+            assert_eq!(fs::read(image.path().join("toolchain/bin/rustc"))?, b"replacement");
+        } else {
+            assert!(!image.path().exists());
+            let quarantine = fs::read_dir(images.join("images"))?
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .find(|entry| entry.file_name().as_encoded_bytes().starts_with(b"quarantine-"))
+                .ok_or("invalid image not quarantined")?;
+            assert_eq!(
+                fs::read(quarantine.path().join(image.file_name()).join("toolchain/bin/rustc"))?,
+                b"changed after pin"
+            );
+        }
+        for entry in fs::read_dir(images.join("targets"))? {
+            assert!(!entry?.path().join("integrity").exists(), "invalid result was cached");
+        }
         Ok(())
     }
 

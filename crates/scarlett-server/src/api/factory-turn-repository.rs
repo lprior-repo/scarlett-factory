@@ -1,3 +1,4 @@
+#[cfg(not(target_os = "linux"))]
 use std::io::Read;
 use std::path::{Component, Path};
 use std::sync::Arc;
@@ -5,6 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::factory_run_outcome::AttemptIdentity;
+use scarlett_runtime::artifacts::rejection::{
+    CargoVerificationCommand, RejectionCode, RejectionContext, VerificationRejection,
+};
 use scarlett_runtime::funding_policy::FundingAuthorization;
 use super::factory_dispatch_runtime::kickoff_settlement::end_retired_run;
 use scarlett_runtime::pg::factory_attempt_archive::{
@@ -14,7 +18,7 @@ use scarlett_runtime::pg::work_item_funding::{
     AttemptIdentity as FundingAttemptIdentity, FundingError,
 };
 use scarlett_runtime::turn::FactoryError;
-use scarlett_runtime::turn::sandbox_tool_runner::RUN_CARGO_TEST;
+use scarlett_runtime::turn::sandbox_tool_runner::{RUN_CARGO_CHECK, RUN_CARGO_TEST};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -31,8 +35,10 @@ pub(super) struct Repository {
     pool: PgPool,
     run: String,
     checked_tree: Option<CheckedTree>,
+    build_rejection: Option<RejectionCode>,
     published: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
+    read_only: bool,
     attempt: AttemptIdentity,
     funding_identity: Option<FundingAttemptIdentity>,
     funding_authorization: Option<FundingAuthorization>,
@@ -73,6 +79,7 @@ impl Repository {
         pool: PgPool,
         run: &str,
         cancel: Arc<AtomicBool>,
+        read_only: bool,
         attempt: AttemptIdentity,
         funding_identity: Option<FundingAttemptIdentity>,
         funding_authorization: Option<FundingAuthorization>,
@@ -83,8 +90,10 @@ impl Repository {
             pool,
             run: run.into(),
             checked_tree: None,
+            build_rejection: None,
             published: Arc::default(),
             cancel,
+            read_only,
             attempt,
             funding_identity,
             funding_authorization,
@@ -248,7 +257,8 @@ impl Repository {
     }
 
     async fn writable(&self) -> Result<bool, FactoryError> {
-        if self.published.load(Ordering::Relaxed)
+        if self.read_only
+            || self.published.load(Ordering::Relaxed)
             || self.cancel.load(Ordering::Relaxed)
             || self.checkout.publish_branch().is_none()
             || !self
@@ -259,27 +269,9 @@ impl Repository {
         {
             return Ok(false);
         }
-        sqlx::query_scalar(
-            "SELECT EXISTS (
-             SELECT 1 FROM factory_open_runs r
-             JOIN factory_run_bindings b ON b.id::text=r.binding_id AND b.org_id=r.org_id
-                AND b.factory_project_id=r.factory_project_id AND b.work_item_id=r.work_item_id
-                AND b.thread_id=r.thread_id AND b.session_id=r.session_id
-             JOIN scarlett_threads t ON t.id=b.thread_id AND t.\"resourceId\"=b.resource_id
-             WHERE r.kickoff_id=$1 AND r.org_id='local' AND r.started_by='local'
-               AND r.ended_at IS NULL AND r.closed_at IS NULL AND r.role='work' AND b.role='work'
-               AND b.status='active' AND b.stop_requested_at IS NULL AND b.resource_id=b.factory_project_id
-               AND t.metadata->>'factoryProjectRepositoryId' IS NOT DISTINCT FROM $2::text
-               AND ($2 IS NULL OR EXISTS (
-                 SELECT 1 FROM factory_project_repositories p
-                 JOIN factory_project_source_control_connections c ON c.id::text=p.connection_id
-                 WHERE p.id::text=$2 AND c.factory_project_id=b.factory_project_id)))"
-        )
-        .bind(&self.run)
-        .bind(self.checkout.repository_id())
-        .fetch_one(&self.pool)
-        .await
-        .map_err(|_| FactoryError::new("Cannot verify the active repository binding"))
+        active_write_binding(&self.pool, &self.run, self.checkout.repository_id(), &self.attempt.binding_id)
+            .await
+            .map_err(|_| FactoryError::new("Cannot verify the active repository binding"))
     }
 
     pub(super) async fn schemas(&self, tools: &mut Vec<Value>) -> Result<(), FactoryError> {
@@ -317,6 +309,13 @@ impl Repository {
         args: &Value,
         result: &Result<Value, FactoryError>,
     ) {
+        if matches!(name, RUN_CARGO_TEST | RUN_CARGO_CHECK) {
+            self.build_rejection = result
+                .as_ref()
+                .ok()
+                .and_then(|output| self.build_evidence_for_publish(name, args, output).err())
+                .filter(|code| *code != RejectionCode::VerificationFailed);
+        }
         self.checked_tree = next_checked_tree(
             self.checked_tree.take(),
             self.checkout.applied_tree(),
@@ -324,6 +323,27 @@ impl Repository {
             args,
             result,
         );
+        if name == RUN_CARGO_TEST && self.build_rejection.is_some()
+            && self.checked_tree.as_ref().is_some_and(|tree| tree.publish_evidence().is_some())
+        {
+            self.checked_tree = None;
+        }
+    }
+
+    fn build_evidence_for_publish(
+        &self,
+        name: &str,
+        args: &Value,
+        output: &Value,
+    ) -> Result<u64, RejectionCode> {
+        let command = evidence_command(name, args, output)?;
+        if !matches!(command, CargoVerificationCommand::UnfilteredTest) {
+            return command.count("");
+        }
+        let stdout = output["stdout"].as_str().ok_or(RejectionCode::VerificationFailed)?;
+        let package = args["package"].as_str().ok_or(RejectionCode::VerificationFailed)?;
+        let required = self.checkout.required_verification_tests(package)?;
+        command.count_with_required(stdout, &required)
     }
 
     pub(super) async fn run(&mut self, name: &str, args: &Value) -> Result<Value, FactoryError> {
@@ -373,6 +393,7 @@ impl Repository {
                 .await
                 .map_err(FactoryError::new)?;
             self.checked_tree = None;
+            self.build_rejection = None;
             return Ok(
                 json!({"status":"applied","tree":tree,"artifact_id":self.checkout.artifact_id(),"repository":self.checkout.remote_url(),"branch":self.checkout.publish_branch()}),
             );
@@ -387,6 +408,29 @@ impl Repository {
             .as_ref()
             .and_then(CheckedTree::publish_evidence)
         else {
+            if let (Some(code), Some(tree)) = (self.build_rejection, self.checkout.applied_tree()) {
+                let rejection = VerificationRejection::new(code);
+                if let Some(lease) = self.checkout.publication_lease() {
+                    rejection
+                        .record_pg(
+                            &lease.pool,
+                            RejectionContext {
+                                task_id: &lease.task_id,
+                                generation: lease.generation,
+                                worker_id: &lease.worker_id,
+                                tree,
+                            },
+                        )
+                        .await
+                        .map_err(|_| FactoryError::new(format!(
+                            "{}: {}; could not persist verification rejection",
+                            rejection.code(), rejection.message()
+                        )))?;
+                }
+                return Err(FactoryError::new(format!(
+                    "{}: {}", rejection.code(), rejection.message()
+                )));
+            }
             let message = self
                 .checked_tree
                 .as_ref()
@@ -557,15 +601,30 @@ fn checked_tree(
 
 // Tool output is an additional signal. An independent operator receipt is mandatory.
 fn test_count(name: &str, args: &Value, result: &Value) -> Option<u64> {
-    if name != RUN_CARGO_TEST
-        || !args["filter"].is_null()
-        || !args["directory"].is_null()
-        || result["status"] != "succeeded"
-        || result["exit_code"] != 0
-    {
-        return None;
-    }
-    scarlett_core::verification::passed_tests(result["stdout"].as_str()?)
+    build_evidence(name, args, result).ok()
+}
+
+fn build_evidence(name: &str, args: &Value, result: &Value) -> Result<u64, RejectionCode> {
+    let command = evidence_command(name, args, result)?;
+    command.count(result["stdout"].as_str().ok_or(RejectionCode::VerificationFailed)?)
+}
+
+fn evidence_command(
+    name: &str,
+    args: &Value,
+    result: &Value,
+) -> Result<CargoVerificationCommand, RejectionCode> {
+    let command = match name {
+        RUN_CARGO_CHECK => CargoVerificationCommand::Check,
+        RUN_CARGO_TEST if !args["filter"].is_null() || !args["directory"].is_null() => {
+            CargoVerificationCommand::FilteredTest
+        }
+        RUN_CARGO_TEST if result["status"] == "succeeded" && result["exit_code"] == 0 => {
+            CargoVerificationCommand::UnfilteredTest
+        }
+        _ => return Err(RejectionCode::VerificationFailed),
+    };
+    Ok(command)
 }
 
 #[test]
@@ -573,18 +632,24 @@ fn publication_requires_real_test_counts() {
     let ok = json!({"status":"succeeded","exit_code":0,"stdout":"test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"});
     assert_eq!(test_count(RUN_CARGO_TEST, &json!({}), &ok), Some(1));
     assert_eq!(test_count("run_cargo_check", &json!({}), &ok), None);
+    assert_eq!(build_evidence(RUN_CARGO_CHECK, &json!({}), &ok), Err(RejectionCode::CompileOnly));
+    assert_eq!(
+        build_evidence(RUN_CARGO_TEST, &json!({"filter":"x"}), &ok),
+        Err(RejectionCode::TestsFiltered)
+    );
     assert_eq!(
         test_count("run_cargo_test", &json!({"filter":"x"}), &ok),
         None
     );
-    for n in [
-        "0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
-        "1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s",
-        "1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s",
+    for (summary, code) in [
+        ("0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s", RejectionCode::TestsEmpty),
+        ("1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s", RejectionCode::TestsIgnored),
+        ("1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s", RejectionCode::TestsFiltered),
     ] {
         let mut result = ok.clone();
-        result["stdout"] = json!(format!("test result: ok. {n}"));
-        assert_eq!(test_count("run_cargo_test", &json!({}), &result), None);
+        result["stdout"] = json!(format!("test result: ok. {summary}"));
+        assert_eq!(test_count(RUN_CARGO_TEST, &json!({}), &result), None);
+        assert_eq!(build_evidence(RUN_CARGO_TEST, &json!({}), &result), Err(code));
     }
 }
 
@@ -931,6 +996,54 @@ mod checked_tree_tests {
     }
 }
 
+async fn active_write_binding(
+    pool: &PgPool,
+    run: &str,
+    repository: Option<&str>,
+    binding: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+         SELECT 1 FROM factory_open_runs r
+         JOIN factory_run_bindings b ON b.id::text=r.binding_id AND b.org_id=r.org_id
+            AND b.factory_project_id=r.factory_project_id AND b.work_item_id=r.work_item_id
+            AND b.thread_id=r.thread_id AND b.session_id=r.session_id
+         JOIN scarlett_threads t ON t.id=b.thread_id AND t.\"resourceId\"=b.resource_id
+         WHERE r.kickoff_id=$1 AND r.org_id='local' AND b.id::text=$3
+           AND r.ended_at IS NULL AND r.closed_at IS NULL AND r.role='work' AND b.role='work'
+           AND b.status='active' AND b.stop_requested_at IS NULL AND b.resource_id=b.factory_project_id
+           AND t.metadata->>'factoryProjectRepositoryId' IS NOT DISTINCT FROM $2::text
+           AND ($2 IS NULL OR EXISTS (
+             SELECT 1 FROM factory_project_repositories p
+             JOIN factory_project_source_control_connections c ON c.id::text=p.connection_id
+             WHERE p.id::text=$2 AND c.factory_project_id=b.factory_project_id)))",
+    )
+    .bind(run)
+    .bind(repository)
+    .bind(binding)
+    .fetch_one(pool)
+    .await
+}
+
+#[cfg(target_os = "linux")]
+fn read_file(root: &Path, path: &str) -> Result<Value, FactoryError> {
+    use scarlett_runtime::session_runtime::workspace_fs::{WorkspacePath, read_checkout_file};
+    let invalid = || FactoryError::new("Expected a regular repository file up to 64 KiB");
+    if Path::new(path).components().any(|part| {
+        !matches!(part, Component::Normal(segment) if !segment.eq_ignore_ascii_case(".git"))
+    }) {
+        return Err(invalid());
+    }
+    let path_in_checkout = WorkspacePath::parse(path).map_err(|_| invalid())?;
+    let bytes = read_checkout_file(root, &path_in_checkout, 65536).map_err(|_| invalid())?;
+    let text = String::from_utf8(bytes).map_err(|_| invalid())?;
+    if text.contains('\0') {
+        return Err(invalid());
+    }
+    Ok(json!({"path":path,"content":text}))
+}
+
+#[cfg(not(target_os = "linux"))]
 fn read_file(root: &Path, path: &str) -> Result<Value, FactoryError> {
     let invalid = || FactoryError::new("Expected a regular repository file up to 64 KiB");
     let mut file = root.to_owned();
@@ -965,6 +1078,36 @@ fn read_file(root: &Path, path: &str) -> Result<Value, FactoryError> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    #[ignore = "requires a disposable PostgreSQL database"]
+    async fn automatic_repository_write_authority_follows_only_the_active_work_binding() -> Result<(), Box<dyn std::error::Error>> {
+        let lab = crate::fresh_schema::tests::Lab::open("repository_write_scope").await?
+            .ok_or("requires DATABASE_URL and SCARLETT_PARITY_DISPOSABLE_DB=yes")?;
+        let binding = "7e210000-0000-4000-8000-000000000001";
+        sqlx::query(
+            "INSERT INTO scarlett_threads (id, \"resourceId\", title, \"createdAt\", \"updatedAt\")
+             VALUES ('thread', 'project', 'Work', now(), now())",
+        ).execute(&lab.pool).await?;
+        sqlx::query(
+            "INSERT INTO factory_run_bindings (id, org_id, factory_project_id, work_item_id, role,
+                 thread_id, resource_id, session_id, branch, status, created_at)
+             VALUES ($1::uuid, 'local', 'project', 'card', 'work', 'thread', 'project',
+                     'session', 'branch', 'active', now())",
+        ).bind(binding).execute(&lab.pool).await?;
+        sqlx::query(
+            "INSERT INTO factory_open_runs (kickoff_id, binding_id, role, started_by, org_id,
+                 factory_project_id, work_item_id, session_id, thread_id, branch, created_at)
+             VALUES ('run', $1, 'work', 'factory-rule-dispatcher', 'local', 'project', 'card',
+                     'session', 'thread', 'branch', now())",
+        ).bind(binding).execute(&lab.pool).await?;
+        assert!(active_write_binding(&lab.pool, "run", None, binding).await?);
+        assert!(!active_write_binding(&lab.pool, "run", None, "another-binding").await?);
+        sqlx::query("UPDATE factory_run_bindings SET status = 'revoked', revoked_at = now() WHERE id = $1::uuid")
+            .bind(binding).execute(&lab.pool).await?;
+        assert!(!active_write_binding(&lab.pool, "run", None, binding).await?);
+        lab.finish().await
+    }
+
     #[test]
     fn reading_is_limited_to_small_checkout_files() -> Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
@@ -974,12 +1117,14 @@ mod tests {
         std::fs::write(dir.join("large"), vec![b'x'; 65537])?;
         std::fs::write(dir.join("file"), "visible")?;
         std::os::unix::fs::symlink(".git", dir.join("alias"))?;
+        std::os::unix::fs::symlink(dir.join("file"), dir.join("same-file-link"))?;
         assert_eq!(read_file(dir, "file")?["content"], "visible");
         for path in [
             ".git/config",
             "../file",
             "/etc/passwd",
             "alias/config",
+            "same-file-link",
             "large",
             "",
         ] {
@@ -1176,6 +1321,7 @@ mod publication_wait_tests {
                 pool: pool.clone(),
             }),
             None,
+            false,
         )
         .await?
         .ok_or("no checkout was provisioned")?;
@@ -1184,6 +1330,7 @@ mod publication_wait_tests {
             pool.clone(),
             "run",
             Arc::new(AtomicBool::new(false)),
+            false,
             AttemptIdentity {
                 pending_start_id: task,
                 run_id: "run".into(),

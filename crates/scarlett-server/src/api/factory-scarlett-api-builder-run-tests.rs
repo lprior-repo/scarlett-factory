@@ -740,3 +740,95 @@ async fn builder_cancel_rejects_an_active_v2_owner_without_changing_the_run()
     assert_eq!(detail["resourceId"], "builder-resource");
     Ok(())
 }
+
+#[tokio::test]
+async fn create_run_persists_pending_snapshot_and_cancel_persists_canceled()
+-> Result<(), Box<dyn Error>> {
+    let (db, router) = mounted_router().await?;
+    let pool = sqlx::PgPool::connect(&db.url()).await?;
+
+    let (status, body) = request(
+        &router,
+        Method::POST,
+        &format!("/api/agent-builder/{TEMPLATE_ACTION}/create-run"),
+        Some(json!({})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    let run_id = body["runId"].as_str().expect("runId string");
+    assert!(!run_id.is_empty());
+
+    assert_eq!(
+        stored_status(&pool, TEMPLATE_WORKFLOW, run_id).await?,
+        Some("pending".to_owned())
+    );
+
+    let (status, body) = request(
+        &router,
+        Method::GET,
+        &format!("/api/agent-builder/{TEMPLATE_ACTION}/runs/{run_id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], json!("pending"));
+    assert_eq!(body["workflowName"], json!(TEMPLATE_WORKFLOW));
+    assert_eq!(body["runId"], json!(run_id));
+    assert_eq!(body["suspendedPaths"], json!({}));
+    assert_eq!(body["resumeLabels"], json!({}));
+    assert_eq!(body["waitingPaths"], json!({}));
+    assert_eq!(
+        body["serializedStepGraph"][0]["step"]["id"],
+        "clone-template"
+    );
+
+    let (status, body) = request(
+        &router,
+        Method::POST,
+        &format!("/api/agent-builder/{TEMPLATE_ACTION}/runs/{run_id}/cancel"),
+        Some(json!({})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["message"], json!("Workflow run cancelled"));
+
+    assert_eq!(
+        stored_status(&pool, TEMPLATE_WORKFLOW, run_id).await?,
+        Some("canceled".to_owned())
+    );
+    assert_eq!(run_count(&pool, TEMPLATE_WORKFLOW).await?, 1);
+
+    let (status, body) = request(
+        &router,
+        Method::GET,
+        &format!("/api/agent-builder/{TEMPLATE_ACTION}/runs/{run_id}"),
+        None,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], json!("canceled"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_create_run_converges_on_the_same_snapshot() -> Result<(), Box<dyn Error>> {
+    let (db, router) = mounted_router().await?;
+    let pool = sqlx::PgPool::connect(&db.url()).await?;
+    const PATH: &str = "/api/agent-builder/merge-template/create-run?runId=shared";
+    let (first, second) = tokio::join!(
+        request(&router, Method::POST, PATH, None),
+        request(&router, Method::POST, PATH, None)
+    );
+    let expected = (StatusCode::OK, json!({"runId":"shared"}));
+    assert_eq!(first?, expected);
+    assert_eq!(second?, expected);
+    assert_eq!(run_count(&pool, TEMPLATE_WORKFLOW).await?, 1);
+    assert_eq!(
+        stored_status(&pool, TEMPLATE_WORKFLOW, "shared")
+            .await?
+            .as_deref(),
+        Some("pending")
+    );
+    Ok(())
+}
+

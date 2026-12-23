@@ -12,7 +12,7 @@ use std::pin::Pin;
 use scarlett_core::contracts::v8_json_diagnostic::json_parse_error;
 
 use super::browser;
-use super::factory_scarlett_api_agents::BuilderStore;
+use super::factory_scarlett_api_agents::{BuilderResolver, BuilderStore};
 use super::factory_scarlett_api_stored_agents::tool_policy::ToolPolicy;
 use super::factory_agent_lifecycle_runtime::{Claim, Journal};
 use super::factory_request_auth::resolve_request_auth;
@@ -211,6 +211,7 @@ pub(super) async fn handle(
         endpoint_override,
         request,
         None,
+        None,
     )
     .await
 }
@@ -221,6 +222,7 @@ pub(super) async fn dispatch(
     #[cfg(test)] endpoint_override: Option<Extension<ProviderEndpointOverride>>,
     request: Request,
     mut resume: Option<approval::Cursor>,
+    reservation: Option<approval::Reservation>,
 ) -> Response {
     let path = request.uri().path().to_owned();
     let judge = judge.map_or_else(Default::default, |Extension(config)| config);
@@ -363,6 +365,8 @@ pub(super) async fn dispatch(
             Err(error) => return stored::error_response(error, agent_id, &headers),
         },
     };
+    #[cfg(test)]
+    let tool_policy = parts.extensions.get::<ToolPolicy>().copied().unwrap_or(tool_policy);
     if memory::semantic_recall_requested(&agent["memory"])
         || input
             .get("memory")
@@ -396,11 +400,15 @@ pub(super) async fn dispatch(
     }
     match pending {
         Some(pending) => queue::submit(job, pending).await,
-        None => execute(job, None).await,
+        None => execute(job, None, reservation).await,
     }
 }
 
-async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) -> Response {
+async fn execute(
+    job: queue::Generation,
+    scheduled: Option<queue::Scheduled>,
+    reservation: Option<approval::Reservation>,
+) -> Response {
     let queue::Generation {
         storage,
         browser,
@@ -591,9 +599,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             .iter()
             .all(|tool| tool["name"].as_str().and_then(browser::tool_name).is_some())
         && provider == AgentProvider::Native(WireKind::OpenAi);
-    let task_stream = is_stream
-        && agent_id == "code-agent"
-        && input.get("memory").is_some()
+    let code_agent_task_tools = agent_id == "code-agent"
         && !tools.is_empty()
         && tools.iter().all(|tool| {
             tool["name"].as_str().is_some_and(|name| {
@@ -601,6 +607,13 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                     || (browser.is_some() && browser::tool_name(name).is_some())
             })
         });
+    let task_stream = is_stream
+        && code_agent_task_tools
+        && input.get("memory").is_some()
+        && matches!(provider, AgentProvider::Native(_));
+    let code_agent_generate = !is_stream
+        && code_agent_task_tools
+        && provider == AgentProvider::Native(WireKind::OpenAi);
     let builder_stream = is_stream
         && agent_id == "workflow-builder"
         && input.get("memory").is_none()
@@ -613,6 +626,8 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 .is_some()
         });
     if !task_stream
+        && !code_agent_generate
+        && !(is_stream && code_agent_task_tools)
         && !builder_stream
         && !browser_only
         && !tools.is_empty()
@@ -630,12 +645,13 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
     {
         return response;
     }
-    let (thread_guard, queued_signal) = match scheduled {
-        Some(work) => match work.start(&headers, &run_id).await {
+    let (thread_guard, queued_signal) = match (reservation, scheduled) {
+        (Some(reservation), _) => (reservation.start(), None),
+        (None, Some(work)) => match work.start(&headers, &run_id).await {
             Ok((guard, signal)) => (guard, Some(signal)),
             Err(response) => return response,
         },
-        None => match queue::direct(&storage, agent_id, &input, &run_id, model, &headers) {
+        (None, None) => match queue::direct(&storage, agent_id, &input, &run_id, model, &headers) {
             Ok(guard) => (guard, None),
             Err(response) => return response,
         },
@@ -685,6 +701,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 &headers,
             );
         }
+        let attach_generate_tools = !is_stream && (browser_only || code_agent_generate);
         let request_wire = || {
             provider_request(
                 provider,
@@ -692,7 +709,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                 &instructions,
                 &turns,
                 is_stream,
-                &tools,
+                if attach_generate_tools { &[] } else { &tools },
                 key_override,
             )
         };
@@ -869,7 +886,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
             Ok(journal) => journal,
             Err(response) => return response,
         };
-        if browser_only {
+        if attach_generate_tools {
             task_wire::attach(&mut wire, &tools, WireKind::OpenAi);
         }
         let warnings = match provider {
@@ -938,6 +955,7 @@ async fn execute(job: queue::Generation, scheduled: Option<queue::Scheduled>) ->
                     browser,
                 },
                 approval.as_ref(),
+                code_agent_generate,
                 stored.map(|run| (&storage.pool, run)),
                 &headers,
                 &run_id,
@@ -1082,11 +1100,12 @@ async fn tool_run_result(
     registered: &[&str],
     builder: &BuilderStore,
     approval: Option<&approval::Gate>,
+    code_agent_generate: bool,
     memory: Option<(&sqlx::PgPool, memory::Run)>,
     headers: &HeaderMap,
     run_id: &str,
 ) -> Result<Value, Response> {
-    let mut steps = match responses_tool_loop::run_classified(
+    let (mut steps, continuation_error) = match responses_tool_loop::run_classified(
         |request| async move {
             let reply = http.send_raw(&request).await?;
             if !(200..300).contains(&reply.status) {
@@ -1102,16 +1121,22 @@ async fn tool_run_result(
         },
         wire,
         (first, completion::provider_headers(response_headers)),
-        &super::factory_scarlett_api_agents::BuilderResolver {
+        &BuilderResolver {
             registered,
             builder,
             approval,
+            task_tools: code_agent_generate,
+            task_thread: memory.as_ref().and_then(|(_, run)| run.task_thread()),
+            task_read_only: memory.as_ref().is_some_and(|(_, run)| run.read_only()),
         },
         active,
     )
     .await
     {
-        Ok(steps) => steps,
+        Ok(steps) => (steps, None),
+        Err(responses_tool_loop::Error::Continuation { error, completed }) => {
+            (*completed, Some(error))
+        }
         Err(responses_tool_loop::Error::Suspended { step, round }) => {
             return approval
                 .ok_or_else(|| unavailable(headers))?
@@ -1151,10 +1176,25 @@ async fn tool_run_result(
         Ok(body) => body,
         Err(error) => return Err(provider_transport_error(&error, headers)),
     };
-    match memory {
+    let result = match memory {
         Some((pool, run)) => run.complete_tools(pool, user_at, &ctx, body, headers).await,
         None => Ok(body),
+    };
+    if let Some(error) = continuation_error {
+        if result.is_err() {
+            tracing::error!("Could not save tool history after a provider continuation failed");
+        } else if let Some(gate) = approval
+            && let Err(error) = gate.release_checkpoint().await
+        {
+            tracing::error!(%error, "Could not settle approval after provider failure");
+        }
+        return Err(provider_transport_error(&error, headers));
     }
+    let body = result?;
+    if let Some(gate) = approval {
+        gate.release_checkpoint().await.map_err(|error| approval::storage_error(error, headers))?;
+    }
+    Ok(body)
 }
 
 fn parse_path(path: &str) -> Option<(&str, &str)> {

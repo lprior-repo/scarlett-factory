@@ -1,13 +1,15 @@
 use std::collections::HashSet;
 
 use crate::pg::controller_turn_budget::{TurnBudget, TurnBudgetError, reserve_turn_request};
-use crate::pg::controller_turn_messages::{TurnStoreError, save_turn_messages_with_updates};
+use crate::pg::controller_turn_messages::{
+    TurnScope, TurnStoreError, save_turn_messages_with_updates, stage_turn_messages,
+};
 use crate::pg::memory_threads::MemoryThreadError;
 use crate::turn::FactoryError;
 use crate::turn::controller_turn::{AsyncRowSink, RequestBudget, TurnFuture};
 use crate::turn_pg::rows::parse_turn_rows;
 use crate::turn_pg::scope::{RunFence, TurnStoreScope};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 
 pub struct PgTurnRowSink {
     pool: PgPool,
@@ -24,6 +26,26 @@ impl PgTurnRowSink {
             fence: None,
             persisted_ids: HashSet::new(),
         }
+    }
+
+    pub async fn stage_initial(
+        pool: &PgPool,
+        scope: TurnScope<'_>,
+        row: &serde_json::Value,
+    ) -> Result<Transaction<'static, Postgres>, FactoryError> {
+        let messages = parse_turn_rows(scope, std::slice::from_ref(row)).map_err(translation)?;
+        stage_turn_messages(pool, scope, &messages, None, &HashSet::new())
+            .await
+            .map(|(transaction, _)| transaction)
+            .map_err(translation)
+    }
+
+    pub async fn stage_terminal(&self, rows: &[serde_json::Value]) -> Result<Transaction<'static, Postgres>, FactoryError> {
+        let scope = self.scope.turn_scope();
+        let messages = parse_turn_rows(scope, rows).map_err(translation)?;
+        let fence = self.fence.as_ref().map(RunFence::run_write_fence);
+        stage_turn_messages(&self.pool, scope, &messages, fence, &self.persisted_ids)
+            .await.map(|(tx, _)| tx).map_err(translation)
     }
 
     #[must_use]

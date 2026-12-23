@@ -125,7 +125,9 @@ async fn submitted_plan_uses_the_selected_version_and_registered_checkout() -> T
         )
         .await?;
     assert_eq!(status, StatusCode::OK, "{detail}");
-    assert_eq!(detail["resolvedVersionId"], first);
+    assert!(detail.get("resolvedVersionId").is_none());
+    assert_eq!(detail["activeVersionId"], updated["resolvedVersionId"]);
+    assert_eq!(detail["hasDraft"], true);
     assert!(detail["workspace"].is_null());
     sqlx::query("UPDATE source_control_sessions SET user_id='another' WHERE id=$1::uuid")
         .bind(ROW)

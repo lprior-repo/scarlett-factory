@@ -13,6 +13,7 @@ mod card_timeline;
 mod command_palette;
 mod create_board;
 mod dates;
+mod datasets;
 mod factory_switcher;
 mod feed;
 mod fleet;
@@ -28,6 +29,7 @@ mod new_session;
 mod operations;
 mod overview;
 mod rule_decisions;
+mod schedules;
 mod sessions;
 mod settings;
 mod stored_agents;
@@ -146,6 +148,10 @@ enum Route {
     Overview { project_id: String },
     #[route("/factories/:project_id/attention")]
     Attention { project_id: String },
+    #[route("/factories/:project_id/datasets?:dataset_id")]
+    Datasets { project_id: String, dataset_id: Option<String> },
+    #[route("/factories/:project_id/schedules")]
+    Schedules { project_id: String },
     #[route("/factories/:project_id/knowledge")]
     Knowledge { project_id: String },
     #[route("/factories/:project_id/settings")]
@@ -190,11 +196,12 @@ enum Route {
     SettingsEnvironment { project_id: String },
     #[route("/factories/:project_id/settings/:section")]
     Settings { project_id: String, section: String },
-    #[route("/factories/:project_id/workspaces/:workspace_id/threads/:thread_id")]
+    #[route("/factories/:project_id/workspaces/:workspace_id/threads/:thread_id?:sessionId")]
     WorkspaceSession {
         project_id: String,
         workspace_id: String,
         thread_id: String,
+        sessionId: Option<String>,
     },
     #[route("/factories/:project_id/user/threads/:thread_id")]
     UserSession {
@@ -215,8 +222,11 @@ enum Route {
         #[allow(non_snake_case)]
         returnTo: Option<String>,
     },
-    #[route("/threads/:thread_id")]
-    ChannelThread { thread_id: String },
+    #[route("/threads/:thread_id?:sessionId")]
+    ChannelThread {
+        thread_id: String,
+        sessionId: Option<String>,
+    },
     #[route("/factories/:project_id/new")]
     NewSession { project_id: String },
     #[route("/factories/:project_id/user/new/:draft_session_id")]
@@ -623,6 +633,17 @@ fn Attention(project_id: String) -> Element {
 }
 
 #[component]
+fn Datasets(project_id: String, dataset_id: Option<String>) -> Element {
+    rsx! { datasets::DatasetsPage { project_id, dataset_id } }
+}
+
+#[component]
+fn Schedules(project_id: String) -> Element {
+    let child = rsx! { schedules::SchedulesScreen { key: "{project_id}", project_id: project_id.clone() } };
+    rsx! { FactoryShell { project_id, active: "schedules".to_string(), child } }
+}
+
+#[component]
 fn Knowledge(project_id: String) -> Element {
     let features = use_context::<Resource<Result<api::Features, api::ApiError>>>();
     let child = match &*features.read() {
@@ -647,7 +668,7 @@ fn RuleDecisions(project_id: String, group: Option<String>, fragment: String) ->
 
 #[component]
 fn Activity(project_id: String) -> Element {
-    rsx! { FactoryHome { project_id } }
+    rsx! { Redirect { to: Route::FactoryHome { project_id } } }
 }
 
 #[component]
@@ -830,7 +851,7 @@ fn FirstFactoryConnections() -> Element {
 }
 
 #[component]
-fn ChannelThread(thread_id: String) -> Element {
+fn ChannelThread(thread_id: String, sessionId: Option<String>) -> Element {
     let projects = use_resource(api::projects);
     match &*projects.read() {
         Some(Ok(list)) => match list.first() {
@@ -838,6 +859,7 @@ fn ChannelThread(thread_id: String) -> Element {
                 project_id: project.id.clone(),
                 workspace_id: "channel".into(),
                 thread_id,
+                sessionId,
             } } },
             None => rsx! { Redirect { to: Route::Onboarding {} } },
         },
@@ -852,8 +874,8 @@ fn Settings(project_id: String, section: String) -> Element {
 }
 
 #[component]
-fn WorkspaceSession(project_id: String, workspace_id: String, thread_id: String) -> Element {
-    let child = rsx! { sessions::SessionPage { key: "{project_id}/{workspace_id}/{thread_id}", project_id: project_id.clone(), workspace_id: Some(workspace_id), thread_id } };
+fn WorkspaceSession(project_id: String, workspace_id: String, thread_id: String, sessionId: Option<String>) -> Element {
+    let child = rsx! { sessions::SessionPage { key: "{project_id}/{workspace_id}/{thread_id}/{sessionId:?}", project_id: project_id.clone(), workspace_id: Some(workspace_id), session_id_override: sessionId, thread_id } };
     rsx! { FactoryShell { project_id, active: "work".to_string(), child } }
 }
 
@@ -904,6 +926,7 @@ fn Sidebar(active: String) -> Element {
     let attention_selected = matches!(route, Route::Attention { .. });
     let metrics_selected = matches!(route, Route::Metrics { .. } | Route::Overview { .. });
     let audit_selected = matches!(route, Route::Audit { .. });
+    let schedules_selected = matches!(route, Route::Schedules { .. });
     let features = use_context::<Resource<Result<api::Features, api::ApiError>>>();
     let shell = use_context::<FactoryShellData>();
     let shell = shell.read();
@@ -924,6 +947,7 @@ fn Sidebar(active: String) -> Element {
                 Link { to: Route::Attention { project_id: project.id.clone() }, aria_current: if attention_selected { "page" } else { "false" }, "Needs Attention" }
                 Link { to: Route::Metrics { project_id: project.id.clone() }, aria_current: if metrics_selected { "page" } else { "false" }, "Operations" }
                 Link { to: Route::Audit { project_id: project.id.clone() }, aria_current: if audit_selected { "page" } else { "false" }, "Audit" }
+                Link { to: Route::Schedules { project_id: project.id.clone() }, aria_current: if schedules_selected { "page" } else { "false" }, "Schedules" }
                 Link { to: Route::Fleet { project_id: project.id.clone() }, aria_current: if matches!(route, Route::Fleet { .. }) { "page" } else { "false" }, "Fleet" }
             }
             nav { aria_label: "Boards",
@@ -946,6 +970,7 @@ fn Sidebar(active: String) -> Element {
                 if knowledge_enabled {
                     Link { to: Route::Knowledge { project_id: project.id.clone() }, "Knowledge" }
                 }
+                Link { to: Route::Datasets { project_id: project.id.clone(), dataset_id: None }, "Datasets" }
                 Link { to: Route::Workflows {}, "Workflows" }
                 Link { to: Route::StoredAgents {}, "Stored agents" }
                 Link { to: Route::Settings { project_id: project.id.clone(), section: "preferences".into() }, "Settings" }
@@ -958,6 +983,10 @@ fn Sidebar(active: String) -> Element {
 #[component]
 fn ErrorNotice(message: String) -> Element {
     rsx! { p { class: "error", role: "alert", "{message}" } }
+}
+
+fn parse_workflow_input(input: &str) -> Result<serde_json::Value, String> {
+    serde_json::from_str(input).map_err(|error| format!("Invalid JSON input: {error}"))
 }
 
 fn form_text(event: &FormEvent, name: &str) -> Option<String> {
@@ -1062,7 +1091,15 @@ mod tests {
         ));
         assert!(matches!(
             route("/threads/abc"),
-            Route::ChannelThread { thread_id } if thread_id == "abc"
+            Route::ChannelThread { thread_id, sessionId: None } if thread_id == "abc"
+        ));
+        assert!(matches!(
+            route("/threads/abc?sessionId=session-1"),
+            Route::ChannelThread { thread_id, sessionId } if thread_id == "abc" && sessionId.as_deref() == Some("session-1")
+        ));
+        assert!(matches!(
+            route("/factories/f1/workspaces/ws/threads/thread?sessionId=session-1"),
+            Route::WorkspaceSession { sessionId, .. } if sessionId.as_deref() == Some("session-1")
         ));
         assert_eq!(route("/stored-agents"), Route::StoredAgents {});
         for page in ["activity", "metrics", "audit"] {

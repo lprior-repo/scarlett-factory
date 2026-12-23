@@ -13,8 +13,8 @@ parser.add_argument("--output-dir", type=Path, default=HTTP)
 output_dir = parser.parse_args().output_dir
 T = yaml.safe_load(open(HTTP / "ops_table.yaml"))
 ops, parent = T["ops"], T["parent"]
+handler_revisions = {o["id"]: o["handler_revision"] for o in ops if "handler_revision" in o}
 NEW = "42db5275b5b7662dad856f82d5b56b9e70ce7832"
-GH = f"historical-revision://{NEW}/"
 natural_nodes = {o["node"] for o in ops if o["creates"] and o["idem"] == "natural_key" and o["node"] != "/"}
 pub_mut = {o["id"] for o in ops if o["mutates"] and o["gate"] == "public" and o["contract_gate"] == "local"}
 no_cascade = {"delete_web_config_providers_provider_oauth"}
@@ -176,7 +176,8 @@ for a, cs in groups.items():
     w(f"### `{a}`\n")
     for c in cs:
         h = c["handler"]
-        hl = f"[`{h}`]({GH}{h.split(':')[0]}#L{h.split(':')[1]})" if h else "none (retired)"
+        revision = handler_revisions.get(c["id"], NEW)
+        hl = f"[`{h}`](historical-revision://{revision}/{h.split(':')[0]}#L{h.split(':')[1]})" if h else "none (retired)"
         w(f"#### `{c['method']} {c['path']}`\n")
         w(f"- **Operation** `{c['id']}` · {c['kind']} of `{c['resource']}` · node `{c['node']}` under `{c['parent_node']}`")
         gate = c["gate"]["contract"] if c["gate"]["contract"] == c["gate"]["as_built"] else f"{c['gate']['as_built']} → {c['gate']['contract']}"

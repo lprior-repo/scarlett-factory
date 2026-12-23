@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use scarlett_runtime::embed::semantic_index::{
+    LocalEmbedderIdentity, OwnedCatalogIndex, SemanticIndexRequest, VectorIndexMarker,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction, pool::PoolConnection};
@@ -339,22 +342,22 @@ SELECT COALESCE(n.nspowner = (SELECT oid FROM pg_roles WHERE rolname = current_u
 FROM pg_namespace n WHERE n.nspname = $1";
 
 const TABLE_SQL: &str = "
-SELECT to_regclass($1)::oid::bigint, COALESCE(
-    c.relkind = 'r' AND c.relowner = n.nspowner AND obj_description(c.oid, 'pg_class') = $2, false)
+SELECT c.oid::bigint, COALESCE(c.relkind = 'r' AND c.relowner = n.nspowner, false),
+       obj_description(c.oid, 'pg_class')
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.oid = to_regclass($1)";
 
 const INDEX_SQL: &str = "
 SELECT a.atttypmod, op.opcname
 FROM pg_class t
-JOIN pg_attribute a ON a.attrelid = t.oid AND a.attname = 'embedding' AND NOT a.attisdropped
+JOIN pg_attribute a ON a.attrelid = t.oid AND a.attname = 'embedding' AND a.attnum > 0 AND NOT a.attisdropped
 JOIN pg_type v ON v.oid = a.atttypid AND v.typname = 'vector'
 JOIN pg_namespace n ON n.oid = v.typnamespace AND n.nspname = $3
 JOIN pg_class c ON c.relnamespace = t.relnamespace AND c.relname = $2
 JOIN pg_am am ON am.oid = c.relam AND am.amname = 'ivfflat'
 JOIN pg_index i ON i.indexrelid = c.oid AND i.indrelid = t.oid
 JOIN pg_opclass op ON op.oid = i.indclass[0] AND op.opcnamespace = n.oid
-WHERE t.oid::bigint = $1 AND i.indisvalid AND i.indisready
+WHERE t.oid::bigint = $1 AND a.atttypmod > 0 AND i.indisvalid AND i.indisready
   AND i.indnatts = 1 AND i.indkey[0] = a.attnum AND i.indpred IS NULL
   AND EXISTS (
     SELECT 1 FROM pg_index pk JOIN pg_class p ON p.oid = pk.indexrelid
@@ -458,21 +461,30 @@ impl VectorPgStore {
         Ok(())
     }
 
+    async fn table_state(
+        &self,
+        conn: &mut PgConnection,
+        name: &IndexName<'_>,
+    ) -> Result<Option<(i64, String)>, VectorPgError> {
+        let table: Option<(i64, bool, Option<String>)> = sqlx::query_as(TABLE_SQL)
+            .bind(&name.table)
+            .fetch_optional(conn)
+            .await?;
+        match table {
+            Some((oid, true, Some(comment))) if VectorIndexMarker::parse(&comment).is_ok() => {
+                Ok(Some((oid, comment)))
+            }
+            Some((_, true, _)) | Some((_, false, _)) => Err(unowned_index()),
+            None => Ok(None),
+        }
+    }
+
     async fn table_oid(
         &self,
         conn: &mut PgConnection,
         name: &IndexName<'_>,
     ) -> Result<Option<i64>, VectorPgError> {
-        let table: Option<(i64, bool)> = sqlx::query_as(TABLE_SQL)
-            .bind(&name.table)
-            .bind(TABLE_MARKER)
-            .fetch_optional(conn)
-            .await?;
-        match table {
-            Some((oid, true)) => Ok(Some(oid)),
-            Some((_, false)) => Err(unowned_index()),
-            None => Ok(None),
-        }
+        Ok(self.table_state(conn, name).await?.map(|(oid, _)| oid))
     }
 
     async fn lock_index(
@@ -484,7 +496,11 @@ impl VectorPgStore {
     ) -> Result<IndexState, VectorPgError> {
         let lock = format!("LOCK TABLE ONLY {} IN {} MODE", name.table, mode.sql());
         sqlx::query(&lock).execute(&mut *conn).await?;
-        if self.table_oid(conn, name).await? != Some(oid) {
+        let (locked_oid, comment) = self
+            .table_state(conn, name)
+            .await?
+            .ok_or_else(unowned_index)?;
+        if locked_oid != oid {
             return Err(unowned_index());
         }
         let (dimension, opclass): (i32, String) = sqlx::query_as(INDEX_SQL)
@@ -501,6 +517,7 @@ impl VectorPgStore {
                 .filter(|dim| *dim > 0)
                 .ok_or_else(unowned_index)?,
             metric: Metric::from_opclass(&opclass)?,
+            table_comment: comment,
         })
     }
 
@@ -515,6 +532,45 @@ impl VectorPgStore {
             VectorPgError::new(404, format!("Vector index {:?} does not exist in this store; legacy relations are not adopted", name.logical))
         })?;
         self.lock_index(conn, name, oid, mode).await
+    }
+
+    fn check_semantic_index(
+        &self,
+        name: &IndexName<'_>,
+        state: &IndexState,
+        request: SemanticIndexRequest<'_>,
+        identity: LocalEmbedderIdentity<'_>,
+    ) -> Result<(), VectorPgError> {
+        if state.metric != Metric::Cosine {
+            return Err(VectorPgError::new(
+                409,
+                "Semantic vector indexes require the cosine metric in the PostgreSQL catalog",
+            ));
+        }
+        if i64::try_from(state.dimension)
+            .map_or(true, |dimension| dimension > self.config.max_dimension)
+        {
+            return Err(VectorPgError::new(
+                409,
+                "Semantic catalog dimension exceeds this vector store's configured maximum",
+            ));
+        }
+        let dimension = u32::try_from(state.dimension)
+            .ok()
+            .and_then(std::num::NonZeroU32::new)
+            .ok_or_else(unowned_index)?;
+        request
+            .check(
+                identity,
+                Some(OwnedCatalogIndex {
+                    store_name: &self.config.store_name,
+                    index_name: name.logical,
+                    dimension,
+                    table_comment: Some(&state.table_comment),
+                }),
+            )
+            .map(|_| ())
+            .map_err(|error| VectorPgError::new(409, error.to_string()))
     }
 
     pub async fn create_index(&self, body: &Value) -> Result<Value, VectorPgError> {
@@ -548,6 +604,12 @@ impl VectorPgStore {
                         ),
                     ));
                 }
+                if is_semantic_marker(&current.table_comment) && current.metric != metric {
+                    return Err(VectorPgError::new(
+                        409,
+                        "A bound semantic vector index cannot change its metric",
+                    ));
+                }
                 if current.metric != metric {
                     let physical = qualified(&self.config.schema, &name.metric_index);
                     sqlx::query(&format!("DROP INDEX {physical}"))
@@ -566,14 +628,55 @@ impl VectorPgStore {
     }
 
     pub async fn delete_index(&self, index_name: &str) -> Result<Value, VectorPgError> {
+        self.delete_index_checked(index_name, None).await
+    }
+
+    pub async fn delete_semantic_index(
+        &self,
+        request: SemanticIndexRequest<'_>,
+    ) -> Result<Value, VectorPgError> {
+        if request.store_name() != self.config.store_name {
+            return Err(VectorPgError::new(
+                409,
+                "Semantic index request targets a different vector store",
+            ));
+        }
+        self.delete_index_checked(request.index_name(), Some(request))
+            .await
+    }
+
+    async fn delete_index_checked(
+        &self,
+        index_name: &str,
+        semantic: Option<SemanticIndexRequest<'_>>,
+    ) -> Result<Value, VectorPgError> {
         let name = IndexName::new(&self.config.schema, index_name)?;
         within_budget(async {
             let mut conn = Checkout::start(&self.pool).await?;
             let mut tx = conn.begin().await?;
             self.require_schema(&mut tx).await?;
             self.ddl_lock(&mut tx, &name.table).await?;
-            if let Some(oid) = self.table_oid(&mut tx, &name).await? {
-                self.lock_index(&mut tx, &name, oid, LockMode::Exclusive).await?;
+            let Some(oid) = self.table_oid(&mut tx, &name).await? else {
+                if semantic.is_some() {
+                    return Err(VectorPgError::new(
+                        404,
+                        format!("Semantic vector index {:?} does not exist in this store", name.logical),
+                    ));
+                }
+                tx.commit().await?;
+                conn.committed = true;
+                return Ok(json!({"success":true}));
+            };
+            {
+                let state = self.lock_index(&mut tx, &name, oid, LockMode::Exclusive).await?;
+                match semantic {
+                    Some(request) if request.store_name() == self.config.store_name
+                        && request.index_name() == name.logical
+                        && valid_semantic_binding(&state) => (),
+                    Some(_) => return Err(VectorPgError::new(409, "Semantic delete requires the configured store and a valid locally bound owned index")),
+                    None if is_semantic_marker(&state.table_comment) => return Err(semantic_gate_error()),
+                    None => (),
+                }
                 let shared: bool = sqlx::query_scalar(&format!(
                     "SELECT EXISTS (SELECT 1 FROM ONLY {} WHERE namespace <> $1)", name.table))
                     .bind(&self.config.namespace).fetch_one(&mut *tx).await?;
@@ -586,7 +689,55 @@ impl VectorPgStore {
             }
             tx.commit().await?;
             conn.committed = true;
-            Ok(json!({"success": true}))
+            Ok(json!({"success":true}))
+        }).await
+    }
+
+    pub async fn bind_semantic_index(
+        &self,
+        request: SemanticIndexRequest<'_>,
+        identity: LocalEmbedderIdentity<'_>,
+    ) -> Result<(), VectorPgError> {
+        let name = IndexName::new(&self.config.schema, request.index_name())?;
+        if request.store_name() != self.config.store_name {
+            return Err(VectorPgError::new(
+                409,
+                "Semantic index request targets a different vector store",
+            ));
+        }
+        within_budget(async {
+            let mut conn = Checkout::start(&self.pool).await?;
+            let mut tx = conn.begin().await?;
+            self.require_schema(&mut tx).await?;
+            self.ddl_lock(&mut tx, &name.table).await?;
+            let mut state = self.require_index(&mut tx, &name, LockMode::Exclusive).await?;
+            match VectorIndexMarker::parse(&state.table_comment).map_err(|_| unowned_index())? {
+                VectorIndexMarker::Unbound => {
+                    let has_rows: bool = sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM ONLY {} LIMIT 1)", name.table))
+                        .fetch_one(&mut *tx).await?;
+                    if has_rows {
+                        return Err(VectorPgError::new(409, "A semantic index must be empty before its local embedder identity can be attached"));
+                    }
+                    let dimension = u32::try_from(state.dimension).ok().and_then(std::num::NonZeroU32::new)
+                        .ok_or_else(unowned_index)?;
+                    if dimension != identity.dimension() {
+                        return Err(VectorPgError::new(409, "Semantic embedder dimension does not match the PostgreSQL vector column"));
+                    }
+                    if request.embedder_selector() != identity.selector() {
+                        return Err(VectorPgError::new(409, "Semantic request does not select the configured local embedder"));
+                    }
+                    let marker = VectorIndexMarker::Local(identity).table_comment();
+                    let sql = format!("COMMENT ON TABLE {} IS '{}'", name.table, marker);
+                    sqlx::query(&sql).execute(&mut *tx).await?;
+                    state.table_comment = marker;
+                }
+                VectorIndexMarker::Local(stored) if stored == identity => (),
+                VectorIndexMarker::Local(_) => return Err(VectorPgError::new(409, "Semantic index is already bound to a different local embedder identity")),
+            }
+            self.check_semantic_index(&name, &state, request, identity)?;
+            tx.commit().await?;
+            conn.committed = true;
+            Ok(())
         }).await
     }
 
@@ -631,12 +782,38 @@ impl VectorPgStore {
     }
 
     pub async fn upsert(&self, body: &Value) -> Result<Value, VectorPgError> {
+        self.upsert_checked(body, None).await
+    }
+
+    pub async fn upsert_semantic(
+        &self,
+        body: &Value,
+        request: SemanticIndexRequest<'_>,
+        identity: LocalEmbedderIdentity<'_>,
+    ) -> Result<Value, VectorPgError> {
+        self.upsert_checked(body, Some((request, identity))).await
+    }
+
+    async fn upsert_checked(
+        &self,
+        body: &Value,
+        semantic: Option<(SemanticIndexRequest<'_>, LocalEmbedderIdentity<'_>)>,
+    ) -> Result<Value, VectorPgError> {
         let name = IndexName::new(&self.config.schema, index_name(body)?)?;
         let batch = Upsert::parse(body, &self.config)?;
         within_budget(async {
             let mut conn = Checkout::start(&self.pool).await?;
             let mut tx = conn.begin().await?;
             let state = self.require_index(&mut tx, &name, LockMode::Write).await?;
+            match semantic {
+                Some((request, identity)) => {
+                    self.check_semantic_index(&name, &state, request, identity)?
+                }
+                None if is_semantic_marker(&state.table_comment) => {
+                    return Err(semantic_gate_error());
+                }
+                None => (),
+            }
             batch.check_dimensions(name.logical, state.dimension)?;
             let mut unique = BTreeMap::new();
             for (position, id) in batch.ids.iter().enumerate() {
@@ -730,12 +907,38 @@ impl VectorPgStore {
     }
 
     pub async fn query(&self, body: &Value) -> Result<String, VectorPgError> {
+        self.query_checked(body, None).await
+    }
+
+    pub async fn query_semantic(
+        &self,
+        body: &Value,
+        request: SemanticIndexRequest<'_>,
+        identity: LocalEmbedderIdentity<'_>,
+    ) -> Result<String, VectorPgError> {
+        self.query_checked(body, Some((request, identity))).await
+    }
+
+    async fn query_checked(
+        &self,
+        body: &Value,
+        semantic: Option<(SemanticIndexRequest<'_>, LocalEmbedderIdentity<'_>)>,
+    ) -> Result<String, VectorPgError> {
         let name = IndexName::new(&self.config.schema, index_name(body)?)?;
         let input = QueryInput::parse(body, &self.config)?;
         within_budget(async {
             let mut conn = Checkout::start(&self.pool).await?;
             let mut tx = conn.begin().await?;
             let state = self.require_index(&mut tx, &name, LockMode::Read).await?;
+            match semantic {
+                Some((request, identity)) => {
+                    self.check_semantic_index(&name, &state, request, identity)?
+                }
+                None if is_semantic_marker(&state.table_comment) => {
+                    return Err(semantic_gate_error());
+                }
+                None => (),
+            }
             if input.dimension != state.dimension {
                 return Err(VectorPgError::new(
                     400,
@@ -816,13 +1019,26 @@ impl VectorPgStore {
             let mut conn = Checkout::start(&self.pool).await?;
             let mut tx = conn.begin().await?;
             self.require_schema(&mut tx).await?;
-            let names: Vec<String> = sqlx::query_scalar(
-                "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            let candidates: Vec<(String, Option<String>)> = sqlx::query_as(
+                "SELECT c.relname::text, obj_description(c.oid, 'pg_class') FROM pg_class c
+                 JOIN pg_namespace n ON n.oid = c.relnamespace
                  WHERE n.nspname = $1 AND c.relkind = 'r' AND c.relowner = n.nspowner
-                   AND obj_description(c.oid, 'pg_class') = $2 ORDER BY c.relname LIMIT $3",
+                   AND (obj_description(c.oid, 'pg_class') = $2 OR
+                        left(obj_description(c.oid, 'pg_class'), length('scarlett:vector-index:v2:local;')) = 'scarlett:vector-index:v2:local;')
+                 ORDER BY c.relname LIMIT $3",
             ).bind(&self.config.schema).bind(TABLE_MARKER).bind(MAX_INDEXES as i64 + 1).fetch_all(&mut *tx).await?;
-            if names.len() > MAX_INDEXES {
-                return Err(VectorPgError::new(413, "Vector index listing exceeds its size budget"));
+            if candidates.len() > MAX_INDEXES {
+                return Err(VectorPgError::new(
+                    413,
+                    "Vector index listing exceeds its size budget",
+                ));
+            }
+            let mut names = Vec::with_capacity(candidates.len());
+            for (name, comment) in candidates {
+                match comment.as_deref() {
+                    Some(comment) if comment == TABLE_MARKER || is_semantic_marker(comment) => names.push(name),
+                    _ => return Err(unowned_index()),
+                }
             }
             tx.commit().await?;
             conn.committed = true;
@@ -854,6 +1070,34 @@ impl LockMode {
 struct IndexState {
     dimension: usize,
     metric: Metric,
+    table_comment: String,
+}
+
+fn is_semantic_marker(comment: &str) -> bool {
+    matches!(
+        VectorIndexMarker::parse(comment),
+        Ok(VectorIndexMarker::Local(_))
+    )
+}
+
+fn valid_semantic_binding(state: &IndexState) -> bool {
+    let actual_dimension = u32::try_from(state.dimension)
+        .ok()
+        .and_then(std::num::NonZeroU32::new);
+    state.metric == Metric::Cosine
+        && actual_dimension.is_some_and(|actual| {
+            matches!(
+                VectorIndexMarker::parse(&state.table_comment),
+                Ok(VectorIndexMarker::Local(identity)) if identity.dimension() == actual
+            )
+        })
+}
+
+fn semantic_gate_error() -> VectorPgError {
+    VectorPgError::new(
+        409,
+        "This vector index is bound to a local semantic embedder; raw upsert and query are disabled",
+    )
 }
 
 fn index_name(body: &Value) -> Result<&str, VectorPgError> {

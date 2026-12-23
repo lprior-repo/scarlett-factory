@@ -765,7 +765,7 @@ pub async fn complete_pending_start(
 }
 
 #[derive(Clone, Copy)]
-pub enum PendingClaimUpdate {
+pub enum PendingClaimUpdate<'a> {
     Renew {
         until_ms: i64,
     },
@@ -778,7 +778,7 @@ pub enum PendingClaimUpdate {
         retry_at_ms: i64,
         run_attempt: i64,
         failure_code: &'static str,
-        last_error: &'static str,
+        last_error: &'a str,
     },
 }
 
@@ -801,7 +801,7 @@ pub async fn update_pending_claim(
     lease: LeaseIdentity<'_>,
     binding_id: &str,
     attempt: i64,
-    update: PendingClaimUpdate,
+    update: PendingClaimUpdate<'_>,
 ) -> Result<bool, sqlx::Error> {
     let (status, next_attempt, until_ms, failure_code, last_error) = match update {
         PendingClaimUpdate::Renew { until_ms } => ("leased", attempt, Some(until_ms), None, None),

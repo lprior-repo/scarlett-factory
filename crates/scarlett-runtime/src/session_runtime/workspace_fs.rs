@@ -14,6 +14,32 @@ use rustix::fs::{self, Dir, FileType, Mode, OFlags, ResolveFlags, Stat};
 use rustix::io::Errno;
 
 const MAX_FILE_BYTES: usize = 3 * 1024 * 1024;
+pub const PLAN_LIMIT: usize = 1_048_576;
+
+pub fn write_checkout_plan(root: &Path, path: &str, content: &[u8], stopped: impl Fn() -> bool) -> Result<(), FsError> {
+    let root = fs::open(root, DIRECTORY | OFlags::NOFOLLOW, Mode::empty())?;
+    mutations::write_plan_at(root, path, content, stopped)
+}
+
+#[cfg(test)]
+#[test]
+fn plan_write_is_confined_atomic_and_cancellable() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let outside = tempfile::tempdir()?;
+    let file = ".artifacts/plans/review.md";
+    let path = WorkspacePath::parse(file)?;
+    write_checkout_plan(root.path(), file, b"# First", || false)?;
+    let before = std::fs::File::open(root.path().join(file))?;
+    write_checkout_plan(root.path(), file, b"# Revised", || false)?;
+    assert!(write_checkout_plan(root.path(), file, b"# Stopped", || true).is_err());
+    assert_eq!(read_checkout_file(root.path(), &path, PLAN_LIMIT)?, b"# Revised");
+    assert_eq!(io::read_to_string(before)?, "# First");
+    std::os::unix::fs::symlink(outside.path(), root.path().join(".artifacts/plans/link.md"))?;
+    assert!(write_checkout_plan(root.path(), ".artifacts/plans/link.md", b"attempt", || false).is_err());
+    assert!(write_checkout_plan(root.path(), ".artifacts/plans/../escape.md", b"attempt", || false).is_err());
+    assert!(!root.path().join(".artifacts/escape.md").exists());
+    Ok(())
+}
 const MAX_PATH_BYTES: usize = 2048;
 const MAX_DEPTH: usize = 32;
 const MAX_ENTRIES: usize = 1024;
@@ -210,23 +236,7 @@ impl Checkout {
         limit: usize,
         prefix: bool,
     ) -> Result<Vec<u8>, FsError> {
-        let pinned = open_at(&self.root, path.name(), OFlags::PATH | OFlags::CLOEXEC)?;
-        let expected = fs::fstat(&pinned)?;
-        if kind(&expected)? != EntryKind::File {
-            return Err(FsError::Unsafe);
-        }
-        let size = usize::try_from(expected.st_size).map_err(|_| FsError::Limit)?;
-        if !prefix && size > limit {
-            return Err(FsError::Limit);
-        }
-        let file = reopen_regular(&pinned, &expected)?;
-        let mut bytes = Vec::with_capacity(size.min(limit));
-        let cap = if prefix { limit } else { limit + 1 };
-        File::from(file).take(cap as u64).read_to_end(&mut bytes)?;
-        if bytes.len() > limit {
-            return Err(FsError::Limit);
-        }
-        Ok(bytes)
+        read_regular_at(&self.root, path, limit, prefix)
     }
 
     pub fn stat(&self, path: &WorkspacePath) -> Result<FileStat, FsError> {
@@ -383,6 +393,31 @@ fn require_owned(dir: &OwnedFd) -> Result<(), FsError> {
 
 fn checkout_root(system_root: &OwnedFd, parent: &str, relative: &str) -> Result<OwnedFd, FsError> {
     open_at(&sandbox_parent(system_root, parent)?, relative, DIRECTORY)
+}
+
+pub fn read_checkout_file(root: &Path, path: &WorkspacePath, limit: usize) -> Result<Vec<u8>, FsError> {
+    let root = fs::open(root, DIRECTORY | OFlags::NOFOLLOW, Mode::empty())?;
+    read_regular_at(&root, path, limit.min(MAX_FILE_BYTES), false)
+}
+
+fn read_regular_at(root: &OwnedFd, path: &WorkspacePath, limit: usize, prefix: bool) -> Result<Vec<u8>, FsError> {
+    let pinned = open_at(root, path.name(), OFlags::PATH | OFlags::CLOEXEC)?;
+    let expected = fs::fstat(&pinned)?;
+    if kind(&expected)? != EntryKind::File {
+        return Err(FsError::Unsafe);
+    }
+    let size = usize::try_from(expected.st_size).map_err(|_| FsError::Limit)?;
+    if !prefix && size > limit {
+        return Err(FsError::Limit);
+    }
+    let file = reopen_regular(&pinned, &expected)?;
+    let mut bytes = Vec::with_capacity(size.min(limit));
+    let cap = if prefix { limit } else { limit + 1 };
+    File::from(file).take(cap as u64).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(FsError::Limit);
+    }
+    Ok(bytes)
 }
 
 fn reopen_regular(pinned: &OwnedFd, expected: &Stat) -> Result<OwnedFd, FsError> {

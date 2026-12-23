@@ -173,6 +173,11 @@ async fn mounted_provider_registry_lists_only_enabled_providers() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["providers"].as_array().map(Vec::len), Some(1));
     assert_eq!(body["providers"][0]["id"], "sample-tools");
+    assert_eq!(body["providers"][0]["capabilities"], json!({
+        "multipleConnectionsPerToolkit":false,
+        "batchConnectionStatus":false,
+        "reauthorizeReusesConnectionId":false
+    }));
 
     let (status, body) = get(&router, "/api/tool-providers/disabled-tools/health").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -233,6 +238,14 @@ async fn mounted_configured_provider_status_and_updates_require_native_authoriza
     .await
     .expect("create native public schema");
     let router = mounted(&url, ProviderRegistryConfig::new(Some(registry_path)));
+    let (status, listed) = get(&router, "/api/tool-providers").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["providers"][0]["capabilities"], json!({
+        "multipleConnectionsPerToolkit":true,
+        "batchConnectionStatus":true,
+        "reauthorizeReusesConnectionId":true,
+        "supportsRevoke":false
+    }));
     sqlx::query(
         "INSERT INTO scarlett_tool_provider_connections \
          (\"authorId\", \"providerId\", \"connectionId\", toolkit, label, scope, \"createdAt\", \"updatedAt\") \
@@ -856,3 +869,4 @@ mod providercatalog;
 
 #[path = "factory-mounted-contracts/providerusage.rs"]
 mod providerusage;
+

@@ -53,6 +53,9 @@ async fn drain_with_completion_check(
 ) -> Result<u64, BootImportError> {
     let deadline = Instant::now() + wall_budget;
     let mut retired = 0;
+    // Bias toward the page drain so a fully committed import is never overridden by
+    // the deadline arm when both become ready at the same instant; the redundant
+    // post-completion deadline check is dropped so `Complete` always opens the gate.
     let outcome = tokio::select! {
         biased;
         result = drain_pages(

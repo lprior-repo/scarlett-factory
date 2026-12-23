@@ -13,11 +13,13 @@ use ring::{
     rand::SystemRandom,
     signature::{Ed25519KeyPair, KeyPair},
 };
-use scarlett_core::verification::complete_harness_runs;
 use scarlett_runtime::artifacts::{
     ArtifactStore, MAX_ARTIFACT_BYTES, VerificationCache, VerificationInputs,
     access::AuthorizedAccess,
-    rejection::{RejectionCode, RejectionHistory, VerificationRejection},
+    rejection::{
+        CargoVerificationCommand, RejectionCode, RejectionHistory, TrustedTestPolicy as TrustedPolicy,
+        VerificationRejection, validate_required_tests,
+    },
 };
 use scarlett_runtime::run_start::checkout::candidate::{EditRules, FixedPaths, TrustedBuild};
 use scarlett_runtime::sandbox::{
@@ -31,16 +33,7 @@ mod serve;
 
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
-const MAX_REQUIRED_TESTS: usize = 32;
-const MAX_REQUIRED_TEST_NAME_BYTES: usize = 128;
 const TRUSTED_POLICY_FILE: &str = ".scarlett-verification-policy.json";
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-struct TrustedPolicy {
-    policy: String,
-    package: String,
-    required_tests: Vec<String>,
-}
 
 #[derive(Args)]
 struct Verification {
@@ -98,6 +91,15 @@ enum Operation {
     Keygen(Keygen),
     /// Answer verification requests until stopped.
     Serve(serve::Serve),
+    TrustCaller(TrustCaller),
+}
+
+#[derive(Args)]
+struct TrustCaller {
+    #[arg(long, env = "SCARLETT_ARTIFACT_STORE")]
+    store: PathBuf,
+    #[arg(long, env = "SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY")]
+    public_key: PathBuf,
 }
 
 #[derive(Args)]
@@ -108,94 +110,26 @@ struct Keygen {
     public_key: PathBuf,
 }
 
-/// Rejects malformed, oversized, or duplicate mandatory test names.
-fn validate_required_tests(tests: &[String]) -> Result<(), RejectionCode> {
-    if tests.len() > MAX_REQUIRED_TESTS
-        || tests.iter().any(|name| {
-            name.is_empty()
-                || name.len() > MAX_REQUIRED_TEST_NAME_BYTES
-                || name.contains([',', '\n'])
-        })
-    {
-        return Err(RejectionCode::InvalidManifest);
-    }
-    let mut sorted = tests.to_vec();
-    sorted.sort();
-    if sorted.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(RejectionCode::RequiredTestDuplicate);
-    }
-    Ok(())
-}
-
-/// Requires each mandatory name to appear exactly once as a passing harness
-/// line and never as ignored or failed. Rejects missing, skipped, failed, and
-/// ambiguous duplicate results across harnesses.
 fn validate_manifest(
     contents: &str,
     package: &str,
     requested: &[String],
 ) -> Result<(), RejectionCode> {
-    let policy: TrustedPolicy =
-        serde_json::from_str(contents).map_err(|_| RejectionCode::InvalidManifest)?;
-    if policy.policy.trim().is_empty() || policy.package.trim().is_empty() {
-        return Err(RejectionCode::InvalidManifest);
-    }
-    validate_required_tests(&policy.required_tests)?;
-    let mut expected_tests = policy.required_tests;
-    expected_tests.sort_unstable();
-    let mut requested_tests = requested.to_vec();
-    requested_tests.sort_unstable();
-    if policy.policy != "scarlett-cargo-v1"
-        || policy.package != package
-        || !expected_tests
-            .iter()
-            .all(|test| requested_tests.binary_search(test).is_ok())
-    {
-        return Err(RejectionCode::ManifestPolicy);
-    }
-    Ok(())
-}
-
-fn check_required_tests(stdout: &str, required: &[String]) -> Result<(), RejectionCode> {
-    for name in required {
-        let prefix = format!("test {name} ... ");
-        let mut ok = 0usize;
-        let mut ignored = 0usize;
-        let mut failed = 0usize;
-        for line in stdout.lines() {
-            let Some(rest) = line.trim_start().strip_prefix(&prefix) else {
-                continue;
-            };
-            match rest.trim_end() {
-                "ok" => ok += 1,
-                "ignored" => ignored += 1,
-                "FAILED" => failed += 1,
-                _ => {}
-            }
-        }
-        if failed > 0 {
-            return Err(RejectionCode::RequiredTestFailed);
-        }
-        if ignored > 0 {
-            return Err(RejectionCode::RequiredTestIgnored);
-        }
-        match ok {
-            0 => return Err(RejectionCode::RequiredTestMissing),
-            1 => {}
-            _ => return Err(RejectionCode::RequiredTestDuplicate),
-        }
+    let policy = TrustedPolicy::parse(contents, package)?;
+    if policy.required_tests.iter().any(|test| !requested.contains(test)) {
+        return Err(RejectionCode::RequiredTestMissing);
     }
     Ok(())
 }
 
 fn run_git(directory: &Path, args: &[&str]) -> Result<String> {
-    let output = Command::new("/usr/bin/git")
+    let output = Command::new("/usr/bin/setpriv")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .current_dir(directory)
-        .args(["-c", "core.hooksPath=/dev/null"])
+        .args(["--pdeathsig", "TERM", "--", "/usr/bin/git", "-c", "core.hooksPath=/dev/null"])
         .args(args)
         .output()?;
     if !output.status.success() {
@@ -258,7 +192,7 @@ impl Verification {
                 "--",
                 TRUSTED_POLICY_FILE,
             ])
-            .map_err(|_| RejectionCode::InvalidManifest)?;
+            .map_err(|_| RejectionCode::PolicyComparisonFailed)?;
         if names.is_empty() {
             return Ok(());
         }
@@ -268,18 +202,25 @@ impl Verification {
         let spec = format!("{}:{TRUSTED_POLICY_FILE}", self.base);
         let contents = self
             .git(&["show", &spec])
-            .map_err(|_| RejectionCode::InvalidManifest)?;
+            .map_err(|_| RejectionCode::PolicyComparisonFailed)?;
         validate_manifest(&contents, &self.package, &self.require_tests)
     }
 
     fn clone_private(&self, destination: &Path) -> Result<()> {
         let source = self.checkout.canonicalize()?;
-        let output = Command::new("/usr/bin/git")
+        let parent = destination.parent().ok_or("private checkout has no parent")?;
+        let target = destination.file_name().ok_or("private checkout has no name")?;
+        let output = Command::new("/usr/bin/setpriv")
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .current_dir(parent)
             .args([
+                "--pdeathsig",
+                "TERM",
+                "--",
+                "/usr/bin/git",
                 "clone",
                 "--no-local",
                 "--no-hardlinks",
@@ -287,7 +228,7 @@ impl Verification {
                 "--",
             ])
             .arg(source)
-            .arg(destination)
+            .arg(target)
             .output()?;
         if !output.status.success() {
             return Err("could not create private verification checkout".into());
@@ -302,7 +243,7 @@ fn parse_cli() -> Result<Cli> {
     let first = args.next();
     let mut normalized = vec![program.clone()];
     match first.as_deref() {
-        Some(value) if value == "keygen" || value == "verify" || value == "serve" => {
+        Some(value) if value == "keygen" || value == "verify" || value == "serve" || value == "trust-caller" => {
             normalized.push(first.ok_or("missing verifier operation")?);
         }
         Some(value) if value == "--help" || value == "-h" || value == "--version" || value == "-V" => {
@@ -316,6 +257,31 @@ fn parse_cli() -> Result<Cli> {
     }
     normalized.extend(args);
     Ok(Cli::parse_from(normalized))
+}
+
+fn read_caller_public_key(path: &Path) -> Result<Vec<u8>> {
+    if !path.is_absolute() {
+        return Err("trusted artifact caller public key path must be absolute".into());
+    }
+    let mut public_key = Vec::with_capacity(33);
+    fs::File::open(path)
+        .and_then(|file| file.take(33).read_to_end(&mut public_key))
+        .map_err(|error| {
+            format!("could not read trusted artifact caller public key {}: {error}", path.display())
+        })?;
+    if public_key.len() != 32 {
+        return Err("trusted artifact caller public key must contain exactly 32 raw bytes".into());
+    }
+    Ok(public_key)
+}
+
+fn trust_caller(trust: TrustCaller) -> Result<()> {
+    if !trust.store.is_absolute() {
+        return Err("artifact store path must be absolute".into());
+    }
+    let public_key = read_caller_public_key(&trust.public_key)?;
+    ArtifactStore::initialize_with_trusted_caller_authority(&trust.store, &public_key)?;
+    Ok(())
 }
 
 fn generate_key(keygen: Keygen) -> Result<()> {
@@ -402,6 +368,40 @@ fn report_detailed_rejection(
 
 fn reject<T>(store: &Path, code: RejectionCode) -> Result<T> {
     Err(report_rejection(store, code))
+}
+
+fn verified_test_count(
+    store: &Path,
+    command: CargoVerificationCommand,
+    stdout: &str,
+    required: &[String],
+) -> Result<u64> {
+    let passed = command
+        .count_with_required(stdout, required)
+        .map_err(|code| report_rejection(store, code))?;
+    if matches!(command, CargoVerificationCommand::UnfilteredTest)
+        && scarlett_core::verification::complete_harness_runs(stdout) != Some(passed)
+    {
+        return reject(store, RejectionCode::VerificationFailed);
+    }
+    Ok(passed)
+}
+
+fn certify_test_run(
+    v: &Verification,
+    source_checkout: &Path,
+    temp_root: &Path,
+    command: CargoVerificationCommand,
+    stdout: &str,
+    mut evidence: serde_json::Value,
+) -> Result<serde_json::Value> {
+    let passed = verified_test_count(&v.store, command, stdout, &v.require_tests)?;
+    evidence["passed"] = json!(passed);
+    if let Err(error) = issue_receipt(v, source_checkout, temp_root, &mut evidence) {
+        let _ = report_rejection(&v.store, RejectionCode::ReceiptIssueFailed);
+        return Err(error);
+    }
+    Ok(evidence)
 }
 
 fn validate_signing_inputs(v: &Verification) -> Result<()> {
@@ -569,16 +569,25 @@ async fn main() -> Result<()> {
         Operation::Verify(verification) => verification,
         Operation::Keygen(keygen) => return generate_key(keygen),
         Operation::Serve(options) => return serve::run(options).await,
+        Operation::TrustCaller(trust) => return trust_caller(trust),
     };
     let public_key_path = std::env::var_os("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .ok_or("trusted artifact caller public key is unavailable")?;
-    let public_key = fs::read(public_key_path)?;
-    if public_key.len() != 32 {
-        return Err("trusted artifact caller public key must contain exactly 32 raw bytes".into());
-    }
-    let store = ArtifactStore::open_with_trusted_caller_authority(&v.store, &public_key)?;
+    let public_key = read_caller_public_key(&public_key_path)?;
+    let store = ArtifactStore::open_with_trusted_caller_authority(&v.store, &public_key)
+        .map_err(|error| -> Box<dyn Error> {
+            if error.kind() == io::ErrorKind::NotFound {
+                format!(
+                    "artifact store {} has no trusted caller key; run scarlett-verify trust-caller --store <absolute store path> --public-key <absolute caller public key path>",
+                    v.store.display()
+                )
+                .into()
+            } else {
+                error.into()
+            }
+        })?;
     let binding = read_caller_binding(&mut io::stdin().lock())?;
     let access = store.authorize_signed_binding(&binding)?;
     validate_required_tests(&v.require_tests).map_err(|code| {
@@ -754,28 +763,30 @@ async fn verify_patch(
         log_tail(&outcome.stderr);
         return reject(&v.store, RejectionCode::VerificationFailed);
     }
-    let passed = match complete_harness_runs(&outcome.stdout) {
-        Some(passed) => passed,
-        None => return reject(&v.store, RejectionCode::VerificationFailed),
-    };
+    let passed = verified_test_count(
+        &v.store,
+        CargoVerificationCommand::UnfilteredTest,
+        &outcome.stdout,
+        &v.require_tests,
+    )?;
     if candidate.expected_passed.is_some_and(|expected| expected != passed) {
         return reject(&v.store, RejectionCode::Mismatch);
     }
-    check_required_tests(&outcome.stdout, &v.require_tests).map_err(|code| {
-        report_rejection(&v.store, code)
-    })?;
     v.check(&v.tree)?;
     let mut evidence = json!({"tree":v.tree, "base":v.base, "toolchain":toolchain, "policy":"scarlett-cargo-v1",
-        "artifact_id":artifact, "package":v.package, "passed":passed, "failed":0, "ignored":0});
+        "artifact_id":artifact, "package":v.package, "failed":0, "ignored":0});
     if !v.require_tests.is_empty() {
         evidence["required_tests"] = required_tests_json;
     }
     fs::create_dir_all(&v.cache)?;
-
-    if let Err(error) = issue_receipt(&v, &source_checkout, temp, &mut evidence) {
-        let _ = report_rejection(&v.store, RejectionCode::ReceiptIssueFailed);
-        return Err(error);
-    }
+    let evidence = certify_test_run(
+        &v,
+        &source_checkout,
+        temp,
+        CargoVerificationCommand::UnfilteredTest,
+        &outcome.stdout,
+        evidence,
+    )?;
     let bytes = serde_json::to_vec(&evidence)?;
     if let Some(public_key) = candidate.cache_authority
         && let Err(error) = VerificationCache::open_with_trusted_caller_authority(
@@ -795,12 +806,14 @@ async fn verify_patch(
 #[cfg(test)]
 mod tests {
     use super::{
-        Keygen, Result, TrustedPolicy, Verification, check_required_tests, generate_key,
+        Keygen, Result, TrustedPolicy, Verification, generate_key,
         issue_receipt, report_rejection, validate_manifest, validate_required_tests,
         validate_signing_inputs,
     };
     use ring::signature::{ED25519, KeyPair, UnparsedPublicKey};
-    use scarlett_runtime::artifacts::rejection::{RejectionCode, RejectionHistory};
+    use scarlett_runtime::artifacts::rejection::{
+        RejectionCode, RejectionHistory, check_required_tests,
+    };
     use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
     fn green_stdout() -> String {
@@ -921,6 +934,46 @@ mod tests {
             validate_manifest(&contents, "fixture", &["adds_pair".into()]),
             Err(RejectionCode::ManifestPolicy)
         );
+    }
+
+    #[test]
+    fn unsatisfied_manifest_persists_each_reason_and_issues_no_receipt() -> Result<()> {
+        use super::{CargoVerificationCommand::*, certify_test_run};
+        let green = green_stdout();
+        let filtered = green.replace("0 filtered out", "1 filtered out");
+        let empty = green.replace("1 passed", "0 passed");
+        let ignored = green
+            .replace("adds_pair ... ok", "adds_pair ... ignored, fixture")
+            .replace("0 ignored", "1 ignored");
+        for (command, stdout, required, code) in [
+            (FilteredTest, green.as_str(), "adds_pair", "tests_filtered"),
+            (UnfilteredTest, &filtered, "adds_pair", "tests_filtered"),
+            (UnfilteredTest, &empty, "adds_pair", "tests_empty"),
+            (UnfilteredTest, &ignored, "adds_pair", "required_test_ignored"),
+            (UnfilteredTest, &green, "not_run", "required_test_missing"),
+            (Check, &green, "adds_pair", "compile_only"),
+        ] {
+            let directory = tempfile::tempdir()?;
+            let mut v = signing_fixture(directory.path())?;
+            v.require_tests = vec![required.into()];
+            let evidence = serde_json::json!({"tree":v.tree});
+            let error = certify_test_run(&v, &v.checkout, &v.checkout, command, stdout, evidence)
+                .expect_err("unsatisfied evidence must block signing");
+            assert!(error.to_string().starts_with(&format!("{code}:")));
+            let records = RejectionHistory::open(&v.store)?.records()?;
+            assert_eq!(records.iter().map(|record| record.code()).collect::<Vec<_>>(), [code]);
+            assert_eq!(fs::read_dir(v.receipt_dir.ok_or("receipt directory")?)?.count(), 0);
+        }
+        let directory = tempfile::tempdir()?;
+        let mut v = signing_fixture(directory.path())?;
+        v.require_tests = vec!["adds_pair".into()];
+        let evidence = serde_json::json!({"tree":v.tree});
+        let accepted = certify_test_run(&v, &v.checkout, &v.checkout, UnfilteredTest, &green, evidence)?;
+        assert_eq!(accepted["passed"], 1);
+        let receipts = v.receipt_dir.ok_or("receipt directory")?;
+        assert!(receipts.join("tree.json").is_file());
+        assert!(receipts.join("tree.sig").is_file());
+        Ok(())
     }
 
     fn signing_fixture(directory: &Path) -> Result<Verification> {
@@ -1091,7 +1144,7 @@ mod tests {
         .expect("fixture policy serializes");
         assert_eq!(
             validate_manifest(&contents, "fixture", &["adds_pair".into()]),
-            Err(RejectionCode::ManifestPolicy)
+            Err(RejectionCode::RequiredTestMissing)
         );
         assert_eq!(
             validate_manifest(
@@ -1103,6 +1156,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn required_test_rejections_have_distinct_codes() {
         let passing = green_stdout();
         assert_eq!(

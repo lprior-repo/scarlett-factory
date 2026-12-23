@@ -856,7 +856,9 @@ async fn delete_messages(pool: &PgPool, body: &Value, headers: &axum::http::Head
             headers,
         ),
         Err(MemoryError::MessageScope) => session_not_found(headers),
-        Err(_) => storage_failure(headers),
+        Err(MemoryError::ThreadNotFound(_)) => thread_not_found(headers),
+        Err(MemoryError::TranscriptFormat(_)) => storage_failure(headers),
+        Err(MemoryError::Database(_)) => storage_failure(headers),
     }
 }
 

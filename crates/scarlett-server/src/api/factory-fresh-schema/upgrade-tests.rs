@@ -235,7 +235,7 @@ async fn upgrades_a_populated_database_from_before_the_table_rename() -> TestRes
 
     assert_eq!(
         ensure_public_schema(&mut db).await?,
-        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
+        StartupSchemaOutcome::Completed { missing: 1, altered: 0 }
     );
     assert_old_rows_work(&mut db).await?;
     assert_same_schema_as_fresh(&mut server, &mut db).await?;
@@ -265,7 +265,7 @@ async fn upgrades_a_populated_database_from_before_the_upgrade_ledger() -> TestR
     run(&mut db, RECENT_ROWS).await?;
     assert_eq!(
         ensure_public_schema(&mut db).await?,
-        StartupSchemaOutcome::AlreadyPresent { altered: 0 }
+        StartupSchemaOutcome::Completed { missing: 1, altered: 0 }
     );
     assert_same_schema_as_fresh(&mut server, &mut db).await?;
     let steps = ledger(&mut db).await?;

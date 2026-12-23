@@ -605,6 +605,8 @@ mod factory_work_item_split_migration;
 mod factory_work_item_split_pass;
 pub(crate) use factory_session_thread_move::migrate_sessions;
 pub(crate) use factory_work_item_split_pass::complete_legacy_split;
+pub(crate) use factory_metrics_storage::SplitWindow;
+pub(crate) use factory_intake_sources::run_boot_source_migrations;
 #[path = "factory-work-item-starters.rs"]
 mod factory_work_item_starters;
 #[path = "factory-work-item-transition.rs"]
@@ -762,6 +764,7 @@ pub struct ProjectReads {
     pub dispatch_limits: DispatchLimits,
     pub dispatch_pause: scarlett_runtime::dispatcher::pause::DispatchPause,
     pub vector_store: Option<Arc<factory_scarlett_api_vector_pg::VectorPgStore>>,
+    pub(crate) split_window: SplitWindow,
 }
 
 #[derive(serde::Deserialize)]

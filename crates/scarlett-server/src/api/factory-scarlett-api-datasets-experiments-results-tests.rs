@@ -1,6 +1,41 @@
 use super::*;
 
 #[tokio::test]
+async fn experiment_start_admits_validations_without_claiming_execution() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    let pool = &pool;
+    seed_item(pool, "ds", "start-item", 0, r#"{"q":"a"}"#, None).await?;
+    let path = "/api/datasets/ds/experiments";
+    assert_eq!(
+        path_request(
+            &router,
+            Method::POST,
+            path,
+            json!({"start":true,"targetType":"workflow","targetId":WORKFLOW_TARGET,"scorerIds":["missing-scorer"]}),
+        ).await?,
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Experiment scorers not found: missing-scorer"}),
+        )
+    );
+    assert_eq!(
+        path_request(
+            &router,
+            Method::POST,
+            path,
+            json!({"start":true,"targetType":"workflow","targetId":WORKFLOW_TARGET}),
+        ).await?,
+        (StatusCode::NOT_IMPLEMENTED, json!({"error":"native_route_unavailable"}))
+    );
+    let persisted: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM scarlett_experiments),(SELECT count(*) FROM scarlett_experiment_results)",
+    ).fetch_one(pool).await?;
+    assert_eq!(persisted, (0, 0));
+    Ok(())
+}
+
+#[tokio::test]
 async fn experiment_version_and_trial_never_wrap_or_silently_default() -> Result<(), Box<dyn Error>>
 {
     let db = ReplayDb::start(ToolPaths::from_path()?).await?;
@@ -964,6 +999,68 @@ async fn experiment_late_submit_after_finalize_rejected_on_row_lock() -> Result<
     .fetch_one(pool)
     .await?;
     assert_eq!(recorded, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn experiment_comparison_rejects_foreign_dataset_results() -> Result<(), Box<dyn Error>> {
+    let db = ReplayDb::start(ToolPaths::from_path()?).await?;
+    let (router, pool) = fixture(&db).await?;
+    seed_dataset(&pool, "ds2").await?;
+    seed_experiment(
+        &pool,
+        "e-local",
+        "ds",
+        "local experiment",
+        "completed",
+        1,
+        1,
+        0,
+        "2026-01-07 00:00:00",
+        Some("2026-01-07 01:00:00"),
+    )
+    .await?;
+    seed_experiment(
+        &pool,
+        "e-foreign",
+        "ds2",
+        "foreign experiment",
+        "completed",
+        1,
+        1,
+        0,
+        "2026-01-07 00:00:00",
+        Some("2026-01-07 01:00:00"),
+    )
+    .await?;
+    seed_result(
+        &pool,
+        "r-foreign",
+        "e-foreign",
+        "private-item",
+        r#"{"secret":"input"}"#,
+        Some(r#"{"secret":"output"}"#),
+        None,
+        "2026-01-07 10:00:00",
+        "2026-01-07 10:01:00",
+        0,
+        Some(0),
+    )
+    .await?;
+
+    assert_eq!(
+        path_request(
+            &router,
+            Method::POST,
+            "/api/datasets/ds/compare",
+            json!({"experimentIds":["e-local","e-foreign"]}),
+        )
+        .await?,
+        (
+            StatusCode::NOT_FOUND,
+            json!({"error":"Experiment not found: e-foreign"})
+        )
+    );
     Ok(())
 }
 

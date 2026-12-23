@@ -126,6 +126,8 @@ struct KindCounts {
 #[serde(rename_all = "camelCase")]
 struct Page {
     items: Vec<AttentionItem>,
+    #[serde(default)]
+    waiting_runs: Vec<AttentionItem>,
     kinds: BTreeMap<Kind, KindCounts>,
     has_more: bool,
     next_cursor: Option<String>,
@@ -389,11 +391,11 @@ pub(super) fn AttentionPage(project_id: String) -> Element {
     let read_all_disabled = pending() || view == View::Archived;
     let body = match &*inbox.read() {
         Some(Ok(page)) => rsx! {
-            if page.items.is_empty() {
+            if page.items.is_empty() && page.waiting_runs.is_empty() {
                 p { class: "muted", "{empty_message(&current)}" }
             }
             ul { class: "attention-list",
-                for item in &page.items {
+                for item in page.waiting_runs.iter().chain(&page.items) {
                     li { key: "{item.key}",
                         AttentionRow {
                             project_id: project_id.clone(),
@@ -596,6 +598,7 @@ fn AttentionRow(
                                 project_id: project_id.clone(),
                                 workspace_id: session_id.clone(),
                                 thread_id: thread,
+                                sessionId: None,
                             },
                             "Open thread"
                         }
@@ -603,6 +606,7 @@ fn AttentionRow(
                 }
             }
             div { class: "actions",
+                if item.kind != Kind::AgentWaiting {
                 if !item.read && !item.archived {
                     button { r#type: "button", disabled: pending,
                         onclick: {
@@ -637,6 +641,7 @@ fn AttentionRow(
                         },
                         "Retry"
                     }
+                }
                 }
             }
             }

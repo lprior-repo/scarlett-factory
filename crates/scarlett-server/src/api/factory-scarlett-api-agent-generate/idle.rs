@@ -149,7 +149,7 @@ pub(super) async fn handle(mut job: Generation) -> Response {
         body.shift_remove("maxIdleMs");
         body.shift_remove("untilIdle");
     }
-    let response = execute(job, None).await;
+    let response = execute(job, None, None).await;
     if response.status() != StatusCode::OK
         || !response
             .headers()
@@ -424,7 +424,7 @@ impl Relay {
         job.is_stream = true;
         job.run_id = Uuid::new_v4().to_string();
         let next_run_id = job.run_id.clone();
-        let response = execute(job, None).await;
+        let response = execute(job, None, None).await;
         if response.status() != StatusCode::OK
             || !response
                 .headers()

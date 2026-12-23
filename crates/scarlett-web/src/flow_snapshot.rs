@@ -290,7 +290,12 @@ fn render_board(board: &Board) -> Element {
     let p85 = optional_duration(board.flow_time_p85_ms);
     let efficiency = board.efficiency.map_or_else(
         || "Not measured".into(),
-        |value| format!("{:.0}% upper bound", value * 100.0),
+        |value| {
+            format!(
+                "{} upper bound",
+                scarlett_core::flow::efficiency_upper_bound_percent(value)
+            )
+        },
     );
     let constraint = board.constraint.as_deref().unwrap_or("Not measured");
     rsx! {

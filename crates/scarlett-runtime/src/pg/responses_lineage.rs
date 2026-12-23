@@ -56,6 +56,7 @@ pub async fn ensure_schema_in(tx: &mut Transaction<'_, Postgres>) -> Result<(), 
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('scarlett_responses_schema', 0))")
         .execute(&mut **tx)
         .await?;
+    sqlx::Executor::execute(&mut **tx, include_str!("responses_lineage_triggers.sql")).await?;
     let (occupied, complete) = response_schema_state(tx).await?;
     if complete {
         return Ok(());
@@ -429,3 +430,4 @@ pub async fn delete_in(
         .await?;
     Ok(())
 }
+

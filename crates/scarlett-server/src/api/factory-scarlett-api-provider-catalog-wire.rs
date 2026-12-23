@@ -86,36 +86,34 @@ fn provider(value: &Value) -> Result<Value, ()> {
     let name = string_field(info, "name").ok_or(())?;
     let mut result = Map::new();
     result.insert("id".into(), Value::String(id));
-    result.insert("name".into(), Value::String(name));
     if let Some(description) = optional_string(info, "description")? {
         result.insert("description".into(), Value::String(description));
     }
-    if let Some(display_name) = optional_string(object, "displayName")? {
-        result.insert("displayName".into(), Value::String(display_name));
-    }
-    if let Some(capabilities) = object.get("capabilities")
-        && let Some(capabilities) = capabilities.as_object()
-        && let Some(normalized) = capabilities_value(capabilities)
-    {
-        result.insert("capabilities".into(), normalized);
-    }
+    let display_name = optional_string(object, "displayName")?
+        .unwrap_or_else(|| name.clone());
+    result.insert("displayName".into(), Value::String(display_name));
+    result.insert("name".into(), Value::String(name));
+    result.insert("capabilities".into(), capabilities_value(object.get("capabilities"))?);
     Ok(Value::Object(result))
 }
 
-fn capabilities_value(value: &Map<String, Value>) -> Option<Value> {
-    let required = [
+fn capabilities_value(value: Option<&Value>) -> Result<Value, ()> {
+    if value.is_some_and(|value| !value.is_object()) {
+        return Err(());
+    }
+    let mut normalized = Map::new();
+    for field in [
         "multipleConnectionsPerToolkit",
         "batchConnectionStatus",
         "reauthorizeReusesConnectionId",
-    ];
-    if required.iter().any(|field| !value.get(*field).is_some_and(Value::is_boolean)) {
-        return None;
+        "supportsRevoke",
+    ] {
+        let enabled = match value.and_then(|value| value.get(field)) {
+            Some(value) => value.as_bool().ok_or(())?,
+            None if field == "supportsRevoke" => continue,
+            None => false,
+        };
+        normalized.insert(field.into(), Value::Bool(enabled));
     }
-    let mut normalized = Map::new();
-    for field in required.into_iter().chain(["supportsRevoke"]) {
-        if let Some(capability) = value.get(field).filter(|capability| capability.is_boolean()) {
-            normalized.insert(field.into(), capability.clone());
-        }
-    }
-    Some(Value::Object(normalized))
+    Ok(Value::Object(normalized))
 }

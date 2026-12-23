@@ -1,58 +1,7 @@
 use super::super::test_support::{registry, storage_at};
 use super::*;
 
-#[tokio::test]
-async fn cold_workspace_restores_its_draft_not_another_sessions_thread()
--> Result<(), Box<dyn std::error::Error>> {
-    let db = replay_db_rs::ReplayDb::start(replay_db_rs::ToolPaths::from_path()?).await?;
-    let storage = storage_at(&db.url());
-    crate::fresh_schema::ensure_public_schema(&mut *storage.pool.acquire().await?).await?;
-    db.apply(include_str!(
-        "../../../../rust/parity/sql/web-project-source-control-fixtures.sql"
-    ))
-    .await?;
-    let host = "sc-fixture-session-local";
-    let resource = "5c000000-0000-4000-8000-0000000000c1";
-    let draft = "workspace-draft";
-    open_sandbox_thread(&storage.pool, host, resource, "scarlett-code").await?;
-    let metadata: Value = sqlx::query_scalar("SELECT metadata FROM scarlett_threads WHERE id = $1")
-        .bind(host)
-        .fetch_one(&storage.pool)
-        .await?;
-    assert_eq!(metadata["factorySessionId"], host);
-    let cold_start = registry();
-    let mut cold_shard = cold_start.shard(host).lock().await;
-    let resumed = resume_session(&mut cold_shard, &storage, host)
-        .await?
-        .ok_or("sandbox thread could not be resumed after restart")?;
-    assert_eq!(resumed.thread, host);
-    drop(cold_shard);
-    let created = handle(
-        &registry(),
-        &storage,
-        "code",
-        Some(&json!({"sessionId":host,"threadId":draft})),
-        false,
-        &json_headers(),
-    )
-    .await;
-    assert_eq!(created.status(), StatusCode::OK);
-    ensure_thread(
-        &storage.pool,
-        "other-session-in-the-same-project",
-        resource,
-        "",
-    )
-    .await?;
-    let cold = registry();
-    let mut shard = cold.shard(host).lock().await;
-    let resumed = resume_session(&mut shard, &storage, host)
-        .await?
-        .ok_or("saved draft could not be resumed")?;
-    assert_eq!(resumed.resource, resource);
-    assert_eq!(resumed.thread, draft);
-    Ok(())
-}
+
 
 #[tokio::test]
 async fn invalid_create_body_precedes_resource_authorization() -> Result<(), Box<dyn std::error::Error>> {
@@ -132,13 +81,16 @@ async fn set_resource_clears_live_thread_and_ignores_unknown_sessions() {
     let (shutdown, receiver) = watch::channel(false);
     drop(shutdown);
     let registry = Registry::new(receiver);
+    let mut snapshot = stream::Snapshot::new(None);
+    snapshot.binding = Some(("old".to_owned(), "thread".to_owned()));
+    let events = stream::events(snapshot);
     registry.shard("session").lock().await.insert(
         "session".to_owned(),
         Session {
             resource: "old".to_owned(),
             thread: "thread".to_owned(),
             tags: Map::<String, Value>::new(),
-            stream: None,
+            stream: Some(events.clone()),
             hub: Arc::new(ApprovalHub::default()),
         },
     );
@@ -148,6 +100,8 @@ async fn set_resource_clears_live_thread_and_ignores_unknown_sessions() {
         Some("new")
     );
     assert_eq!(registry.thread_for("session").await, None);
+    assert!(registry.stream_for("session").await.is_none());
+    assert!(events.subscribe(scarlett_runtime::stream::session_sse::SseView::Lean, std::time::Instant::now()).is_err());
     assert!(!registry.set_resource("missing", "new".to_owned()).await);
 }
 

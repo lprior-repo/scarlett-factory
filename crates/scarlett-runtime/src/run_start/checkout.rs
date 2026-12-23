@@ -6,7 +6,9 @@ use std::process::{Command, Stdio};
 use crate::artifacts::ArtifactStore;
 use crate::artifacts::access::{ArtifactAccessScope, AuthorizedAccess, TrustedCallerScope};
 use crate::pg::factory_attempt_archive::MovedParentBoundary;
-use crate::artifacts::rejection::{RejectionContext, RejectionCode, VerificationRejection};
+use crate::artifacts::rejection::{
+    RejectionCode, RejectionContext, TrustedTestPolicy, VerificationRejection,
+};
 use crate::run_start::session::RunBinding;
 use crate::sandbox::AllowedRoots;
 use base64::Engine as _;
@@ -23,6 +25,41 @@ mod source_overlay;
 pub use publication::PublishError;
 
 const MAP_ENV: &str = "SCARLETT_LOCAL_REPOSITORY_MAP";
+pub const BUILD_SKILL: &str = "factory-build";
+pub const REPOSITORY_OPTIONAL_SKILLS: [&str; 2] = ["factory-plan", "factory-triage"];
+
+pub async fn check_build_repository(
+    org: &str,
+    project: &str,
+    repository: Option<&str>,
+) -> Result<(), String> {
+    let org = org.to_owned();
+    let project = project.to_owned();
+    let repository = repository.map(str::to_owned);
+    tokio::task::spawn_blocking(move || {
+        for key in ["SCARLETT_SANDBOX_WORKTREE", "SCARLETT_SANDBOX_TEMP"] {
+            let path = std::env::var(key).map_err(|_| format!("Set {key} to a sandbox directory"))?;
+            if path.is_empty() || !Path::new(&path).is_dir() {
+                return Err(format!("Set {key} to an existing sandbox directory"));
+            }
+        }
+        let path = std::env::var_os(MAP_ENV)
+            .ok_or_else(|| format!("Set {MAP_ENV} to the trusted local repository map"))?;
+        let check = || {
+            let mapping = load_mapping(PathBuf::from(path), &org, &project, repository.as_deref())?;
+            validate_revision(&mapping.revision)?;
+            validate_mapping_source(&mapping)?;
+            if mapping.mirror_path.as_deref().is_some_and(|path| !path.is_dir()) {
+                return Err("trusted local repository mirror directory is unavailable".to_owned());
+            }
+            Ok(())
+        };
+        check().map_err(|error| format!("Check {MAP_ENV}: {error}"))
+    })
+    .await
+    .map_err(|error| format!("Repository setup check failed: {error}"))?
+    .map_err(|error| format!("Cannot start factory-build without repository setup. {error}."))
+}
 const GIT_ENV: &str = "SCARLETT_GIT";
 const GIT_CA_ENV: &str = "SCARLETT_GIT_CA_FILE";
 const RELEASE_AUTHORIZATIONS_ENV: &str = "SCARLETT_RELEASE_AUTHORIZATIONS";
@@ -88,6 +125,33 @@ impl ProtectedIntegrationAuthorization {
     }
 }
 
+pub fn require_unchanged_verification_policy(
+    command: &mut Command,
+    base: &str,
+    tree: &str,
+) -> Result<(), RejectionCode> {
+    validate_revision(base).map_err(|_| RejectionCode::PolicyComparisonFailed)?;
+    validate_revision(tree).map_err(|_| RejectionCode::PolicyComparisonFailed)?;
+    let status = command
+        .args(["diff", "--quiet", "--no-ext-diff", "--no-renames", base, tree, "--"])
+        .args([
+            ":(glob)**/tests/**",
+            ":(glob)**/Cargo.toml",
+            ":(glob)**/Cargo.lock",
+            ":(glob)**/.scarlett-verification-policy.json",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|_| RejectionCode::PolicyComparisonFailed)?;
+    match status.code() {
+        Some(0) => Ok(()),
+        Some(1) => Err(RejectionCode::SeparatePolicyReview),
+        _ => Err(RejectionCode::PolicyComparisonFailed),
+    }
+}
+
 impl Checkout {
     pub fn remote_url(&self) -> Option<&str> {
         self.mapping.remote_url.as_deref()
@@ -111,6 +175,24 @@ impl Checkout {
 
     pub fn publication_lease(&self) -> Option<&PublicationLease> {
         self.publication_lease.as_ref()
+    }
+
+    pub fn required_verification_tests(&self, package: &str) -> Result<Vec<String>, RejectionCode> {
+        let git = Git::new(self.workspace.path(), &self.roots.worktree)
+            .map_err(|_| RejectionCode::PolicyComparisonFailed)?;
+        let policy_path = ".scarlett-verification-policy.json";
+        let base = &self.mapping.revision;
+        let entry = git.local(&["ls-tree", "--name-only", base, "--", policy_path])
+            .map_err(|_| RejectionCode::PolicyComparisonFailed)?;
+        if entry.is_empty() {
+            return Ok(Vec::new());
+        }
+        if entry != policy_path {
+            return Err(RejectionCode::InvalidManifest);
+        }
+        let contents = git.local(&["show", &format!("{base}:{policy_path}")])
+            .map_err(|_| RejectionCode::PolicyComparisonFailed)?;
+        Ok(TrustedTestPolicy::parse(&contents, package)?.required_tests)
     }
 
     pub fn observed_parent(&self) -> &str {
@@ -353,6 +435,7 @@ impl Checkout {
         package: &str,
         passed: u64,
     ) -> Result<ProtectedIntegrationAuthorization, String> {
+        self.require_receipt(tree, candidate_branch, package, passed).await?;
         let root = std::env::var_os(RELEASE_AUTHORIZATIONS_ENV)
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
@@ -414,8 +497,6 @@ impl Checkout {
             .as_ref()
             .ok_or("Automated publication requires a durable worker lease")?;
         let candidate_author = &lease.worker_id;
-        self.require_receipt(tree, candidate_branch, package, passed)
-            .await?;
         let release_owner_id = std::env::var(RELEASE_OWNER_ID_ENV)
             .ok()
             .filter(|value| !value.trim().is_empty() && value.trim() == value)
@@ -516,26 +597,48 @@ impl Checkout {
         package: &str,
         passed: u64,
     ) -> Result<(), String> {
+        self.require_receipt_with(
+            tree,
+            branch,
+            package,
+            passed,
+            || std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from),
+            || std::env::var("SCARLETT_VERIFIED_TOOLCHAIN").ok(),
+        )
+        .await
+    }
+
+    async fn require_receipt_with(
+        &self,
+        tree: &str,
+        branch: &str,
+        package: &str,
+        passed: u64,
+        key: impl FnOnce() -> Option<PathBuf>,
+        toolchain_policy: impl FnOnce() -> Option<String>,
+    ) -> Result<(), String> {
         let lease = self
             .publication_lease
             .as_ref()
             .ok_or("Automated publication requires a durable worker lease")?;
-        if let Err(rejection) = self.inspect_receipt(tree, branch, package, passed)? {
+        if self.applied_tree.as_deref() != Some(tree) {
+            return Err("Verification receipt tree does not match the applied checkout".into());
+        }
+        let policy = Git::new(self.workspace.path(), &self.roots.worktree)
+            .and_then(|git| git.command(None))
+            .map_err(|_| RejectionCode::PolicyComparisonFailed)
+            .and_then(|mut command| {
+                require_unchanged_verification_policy(&mut command, &self.mapping.revision, tree)
+            });
+        if let Err(code) = policy {
+            return Err(Self::record_receipt_rejection(lease, tree, code, code.safe_message()).await);
+        }
+        if let Err(rejection) =
+            self.inspect_receipt_with(tree, branch, package, passed, key, toolchain_policy)?
+        {
             let code = RejectionCode::parse(rejection.code())
                 .ok_or_else(|| "Receipt rejection code is not registered".to_owned())?;
-            VerificationRejection::new(code)
-                .record_pg(
-                    &lease.pool,
-                    RejectionContext {
-                        task_id: &lease.task_id,
-                        generation: lease.generation,
-                        worker_id: &lease.worker_id,
-                        tree,
-                    },
-                )
-                .await
-                .map_err(|_| "Could not persist typed receipt rejection".to_owned())?;
-            return Err(format!("{}: {}", rejection.code(), rejection.message()));
+            return Err(Self::record_receipt_rejection(lease, tree, code, rejection.message()).await);
         }
         Ok(())
     }
@@ -547,6 +650,25 @@ impl Checkout {
         branch: &str,
         package: &str,
         passed: u64,
+    ) -> Result<Result<(), publication::ReceiptRejection>, String> {
+        self.inspect_receipt_with(
+            tree,
+            branch,
+            package,
+            passed,
+            || std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from),
+            || std::env::var("SCARLETT_VERIFIED_TOOLCHAIN").ok(),
+        )
+    }
+
+    fn inspect_receipt_with(
+        &self,
+        tree: &str,
+        branch: &str,
+        package: &str,
+        passed: u64,
+        key: impl FnOnce() -> Option<PathBuf>,
+        toolchain_policy: impl FnOnce() -> Option<String>,
     ) -> Result<Result<(), publication::ReceiptRejection>, String> {
         let lease = self
             .publication_lease
@@ -562,9 +684,6 @@ impl Checkout {
             .ok_or("Artifact store is not configured")?
             .get_scoped(artifact_id, &self.artifact_access)
             .map_err(|error| format!("applied patch artifact could not be fetched: {error}"))?;
-        if self.applied_tree.as_deref() != Some(tree) {
-            return Err("Verification receipt tree does not match the applied checkout".into());
-        }
         let receipt_path = root.join(format!("{tree}.json"));
         let metadata =
             fs::symlink_metadata(&receipt_path).map_err(|_| "Missing independent tree receipt")?;
@@ -572,7 +691,7 @@ impl Checkout {
             return Err("Invalid receipt file".into());
         }
         let receipt_bytes = fs::read(receipt_path).map_err(|_| "Receipt read failed")?;
-        let public_key = self.verifier_public_key(&root)?;
+        let public_key = self.verifier_public_key_with(&root, key)?;
         let signature_path = root.join(format!("{tree}.sig"));
         let signature_meta = fs::symlink_metadata(&signature_path)
             .map_err(|_| "Missing independent receipt signature")?;
@@ -580,7 +699,9 @@ impl Checkout {
             return Err("Invalid independent receipt signature".into());
         }
         let signature = fs::read(signature_path).map_err(|_| "Receipt signature read failed")?;
-        let toolchain = verified_toolchain()?;
+        let toolchain = toolchain_policy()
+            .filter(|value| !value.trim().is_empty())
+            .ok_or("Missing SCARLETT_VERIFIED_TOOLCHAIN policy")?;
         Ok(publication::verify_receipt(
             &receipt_bytes,
             publication::ReceiptBinding {
@@ -624,8 +745,17 @@ impl Checkout {
     }
 
     fn verifier_public_key(&self, root: &Path) -> Result<Vec<u8>, String> {
-        let key_path = std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY")
-            .map(PathBuf::from)
+        self.verifier_public_key_with(root, || {
+            std::env::var_os("SCARLETT_VERIFIER_PUBLIC_KEY").map(PathBuf::from)
+        })
+    }
+
+    fn verifier_public_key_with(
+        &self,
+        root: &Path,
+        key: impl FnOnce() -> Option<PathBuf>,
+    ) -> Result<Vec<u8>, String> {
+        let key_path = key()
             .filter(|path| path.is_absolute())
             .ok_or("SCARLETT_VERIFIER_PUBLIC_KEY must be an absolute raw Ed25519 public-key path")?
             .canonicalize()
@@ -643,6 +773,29 @@ impl Checkout {
             return Err("Independent verifier public key must contain exactly 32 raw bytes".into());
         }
         Ok(public_key)
+    }
+
+    async fn record_receipt_rejection(
+        lease: &PublicationLease,
+        tree: &str,
+        code: RejectionCode,
+        message: &str,
+    ) -> String {
+        let result = VerificationRejection::new(code)
+            .record_pg(
+                &lease.pool,
+                RejectionContext {
+                    task_id: &lease.task_id,
+                    generation: lease.generation,
+                    worker_id: &lease.worker_id,
+                    tree,
+                },
+            )
+            .await;
+        if result.is_err() {
+            return format!("{}: {message}; could not persist typed receipt rejection", code.as_str());
+        }
+        format!("{}: {message}", code.as_str())
     }
 
     async fn prepare_protected_effect(
@@ -976,6 +1129,7 @@ pub async fn provision(
     roots: &AllowedRoots,
     publication_lease: Option<PublicationLease>,
     pinned_parent: Option<String>,
+    repository_optional: bool,
 ) -> Result<Option<Checkout>, String> {
     let scope = sqlx::query_as::<_, (String, String, Value)>(
         "SELECT b.org_id, b.factory_project_id, COALESCE(t.metadata, '{}'::jsonb) \
@@ -1039,7 +1193,7 @@ pub async fn provision(
     }
 
     let Some(map_path) = std::env::var_os(MAP_ENV) else {
-        return if repository_id.is_some() {
+        return if repository_id.is_some() && !repository_optional {
             Err(format!(
                 "{MAP_ENV} must point to the trusted local repository map"
             ))
@@ -1058,8 +1212,12 @@ pub async fn provision(
         .map_err(|error| format!("configured worktree root is unavailable: {error}"))?;
     let repository_id = repository_id.map(str::to_owned);
     tokio::task::spawn_blocking(move || {
-        let mut mapping =
-            load_mapping(map_path, &org_id, &project_id, repository_id.as_deref())?;
+        let mapping = find_mapping(map_path, &org_id, &project_id, repository_id.as_deref())?;
+        let mut mapping = match mapping {
+            Some(mapping) => mapping,
+            None if repository_optional => return Ok(None),
+            None => return Err(missing_mapping()),
+        };
         if let Some(parent) = pinned_parent {
             mapping.revision = parent;
         }
@@ -1085,11 +1243,10 @@ pub async fn provision(
             }
             None => None,
         };
-        provision_workspace(mapping, temp_root, artifact_store, publication_lease)
+        provision_workspace(mapping, temp_root, artifact_store, publication_lease).map(Some)
     })
     .await
     .map_err(|error| format!("repository checkout worker failed: {error}"))?
-    .map(Some)
 }
 
 fn load_mapping(
@@ -1098,6 +1255,19 @@ fn load_mapping(
     project_id: &str,
     repository_id: Option<&str>,
 ) -> Result<Mapping, String> {
+    find_mapping(map_path, org_id, project_id, repository_id)?.ok_or_else(missing_mapping)
+}
+
+fn missing_mapping() -> String {
+    "no trusted local repository mirror is mapped for this exact project scope".to_owned()
+}
+
+fn find_mapping(
+    map_path: PathBuf,
+    org_id: &str,
+    project_id: &str,
+    repository_id: Option<&str>,
+) -> Result<Option<Mapping>, String> {
     if !map_path.is_absolute() {
         return Err(format!("{MAP_ENV} must be an absolute path"));
     }
@@ -1110,9 +1280,7 @@ fn load_mapping(
             && mapping.factory_project_id == project_id
             && mapping.project_repository_id.as_deref() == repository_id
     });
-    let mapping = matching.next().ok_or_else(|| {
-        "no trusted local repository mirror is mapped for this exact project scope".to_owned()
-    })?;
+    let mapping = matching.next();
     if matching.next().is_some() {
         return Err("repository map contains duplicate entries for this exact scope".to_owned());
     }
@@ -1387,6 +1555,10 @@ fn make_git_auth(remote_url: &str, secret: String) -> GitAuth {
 pub(super) fn paths_overlap(a: &Path, b: &Path) -> bool {
     a.starts_with(b) || b.starts_with(a)
 }
+
+#[cfg(test)]
+#[path = "checkout/receipt_gate_tests.rs"]
+mod receipt_gate_tests;
 
 #[cfg(test)]
 mod receipt_invalidation_tests {

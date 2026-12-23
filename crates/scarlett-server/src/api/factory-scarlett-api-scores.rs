@@ -655,6 +655,16 @@ async fn entity_error(
         }
         "WORKFLOW" => {
             if workflow_is_registered(entity_id) {
+                return Ok(None);
+            }
+            let stored: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM public.scarlett_workflow_definitions WHERE id=$1 AND status='active')",
+            )
+            .bind(entity_id)
+            .fetch_one(pool)
+            .await
+            .map_err(|error| error.to_string())?;
+            if stored {
                 Ok(None)
             } else {
                 Ok(Some((

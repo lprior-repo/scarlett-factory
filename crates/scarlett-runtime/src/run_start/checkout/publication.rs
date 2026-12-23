@@ -959,6 +959,11 @@ where
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../tests/pg/support/factory_schema.rs"]
+mod race_schema;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ring::signature::KeyPair;
@@ -1983,6 +1988,8 @@ mod tests {
             };
             let mut child = Command::new(&git_daemon)
                 .current_dir(lab)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
                 .args([
                     "--listen=127.0.0.1",
                     &format!("--port={port}"),
@@ -2389,6 +2396,169 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires disposable loopback PostgreSQL"]
+    async fn sealed_candidates_requeue_and_reverify_only_against_the_winning_parent()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::funding_policy::FundingPolicy;
+        use crate::pg::{factory_attempt_archive as archive, work_item_funding as funding};
+        use crate::run_start::lineage::{self, PendingAttemptIdentity};
+        use std::future::ready;
+
+        let lab = tempfile::tempdir()?;
+        let seed = lab.path().join("seed");
+        fs::create_dir(&seed)?;
+        seed_race_repo(&seed)?;
+        git_output(&seed, &["branch", "-M", "main"])?;
+        let base = git_output(&seed, &["rev-parse", "HEAD"])?;
+        let bare = lab.path().join("trusted-fixture.git");
+        git_output(lab.path(), &["clone", "--bare", "--no-local",
+            seed.to_str().ok_or("seed path")?, bare.to_str().ok_or("bare path")?])?;
+        let (_daemon, remote) = loopback_remote(lab.path(), "trusted-fixture.git")?;
+        let target = "refs/heads/main";
+
+        super::race_schema::with_factory_pool("protected_race", |pool, _| async move {
+            sqlx::query(
+                "CREATE TABLE factory_run_bindings (
+                    id uuid PRIMARY KEY, org_id text NOT NULL, factory_project_id text NOT NULL,
+                    work_item_id text NOT NULL, status text NOT NULL,
+                    created_at timestamptz NOT NULL)"
+            ).execute(&pool).await?;
+            let mut tx = pool.begin().await?;
+            funding::ensure_schema_in(&mut tx).await?;
+            lineage::ensure_schema_in(&mut tx).await?;
+            archive::ensure_schema_in(&mut tx).await?;
+            tx.commit().await?;
+
+            let mut candidates = Vec::new();
+            for lane in 1..=4 {
+                let item = format!("candidate-{lane}");
+                let id = format!("c9120000-0000-4000-8000-{lane:012}");
+                git_output(&seed, &["reset", "--hard", &base])?;
+                let commit = candidate_commit(&seed, &item, &format!("@170000000{lane} +0000"))?;
+                let tree = git_output(&seed, &["rev-parse", "HEAD^{tree}"])?;
+                let binding = race_binding(&remote, &base, &tree, &item, 1);
+                let evidence = receipt(binding);
+                verify_signed(&evidence, binding)?;
+                sqlx::query("INSERT INTO factory_run_bindings VALUES ($1::uuid, 'org', 'project', $2, 'active', now())")
+                    .bind(&id).bind(&item).execute(&pool).await?;
+                sqlx::query(
+                    "INSERT INTO factory_pending_starts
+                     (id, org_id, factory_project_id, binding_id, kickoff_key, status, attempts,
+                      claim_generation, lease_owner, lease_expires_at, available_at, work_item_generation, created_at, updated_at)
+                     VALUES ($1::uuid,'org','project',$1::uuid::text,$2,'leased',1,1,'owner',now()+interval '5 minutes',now(),1,now(),now())"
+                ).bind(&id).bind(&item).execute(&pool).await?;
+                let mut tx = pool.begin().await?;
+                assert!(lineage::bind_initial_attempt(&mut *tx, &PendingAttemptIdentity {
+                    pending_start_id: id.clone(), org_id: "org".into(), factory_project_id: "project".into(),
+                    work_item_id: item.clone(), lease_owner: "owner".into(), claim_generation: 1,
+                }, &base, 1).await?);
+                tx.commit().await?;
+                let identity = funding::AttemptIdentity {
+                    pending_start_id: id, org_id: "org".into(), factory_project_id: "project".into(),
+                    work_item_id: item.clone(), work_item_generation: 1, attempt_ordinal: 1,
+                    parent: Some(base.clone()), lease_owner: "owner".into(), claim_generation: 1,
+                };
+                let limit = if lane <= 2 { 200 } else { 100 };
+                funding::set_work_item_limit(&pool, "org", "project", &item, limit).await?;
+                funding::reserve_initial_attempt(&pool, &identity, 100).await?;
+                let ticket = funding::reserve_next_call(&pool, &identity, 100, "provider", "model", "billing").await?;
+                funding::settle_call(&pool, &ticket.ticket_id, 100).await?;
+                candidates.push((identity, commit, tree, evidence, limit));
+            }
+            let command = || {
+                let mut command = Command::new("/usr/bin/git");
+                command.current_dir(&seed).env_clear()
+                    .env("PATH", "/usr/bin:/bin").env("GIT_CONFIG_GLOBAL", "/dev/null")
+                    .env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_ALLOW_PROTOCOL", "git")
+                    .args(["-c", "core.hooksPath=/dev/null"]);
+                command
+            };
+            let advertised = command().args(["ls-remote", &remote, target]).output()?;
+            assert!(advertised.status.success(), "loopback probe failed: {}", String::from_utf8_lossy(&advertised.stderr));
+            assert_eq!(String::from_utf8(advertised.stdout)?.trim_end(), format!("{base}\t{target}"));
+            let barrier = tokio::sync::Barrier::new(candidates.len());
+            let results = futures::future::join_all(candidates.iter().map(|(_, commit, _, _, _)| {
+                let barrier = &barrier;
+                let base = &base;
+                let remote = &remote;
+                let command = &command;
+                async move {
+                    barrier.wait().await;
+                    deliver_protected_effect(command(), command(), command(), remote, target,
+                        base, commit, false, || ready(true)).await
+                }
+            })).await;
+            assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1, "{results:?}");
+            let winner = git_output(&bare, &["rev-parse", target])?;
+            let mut successors = Vec::new();
+            for ((identity, commit, tree, evidence, limit), result) in candidates.iter().zip(results) {
+                let moved = match result {
+                    Ok(()) => {
+                        assert_eq!(commit, &winner);
+                        continue;
+                    }
+                    Err(PublishError::MovedParentAtDelivery { observed_parent }) => observed_parent,
+                    other => panic!("expected typed moved-parent conflict: {other:?}"),
+                };
+                assert_eq!(moved, winner);
+                let policy = FundingPolicy::from_json(&serde_json::to_vec(&json!({"entries":[{
+                    "logicalTurnId":"race", "providerFundingScope":"billing", "provider":"provider", "model":"model",
+                    "credentialScope":"user", "orgId":"org", "projectId":"project", "workItemId":identity.work_item_id,
+                    "limitMicrousd":limit, "perCallMaxMicrousd":100,
+                    "retryPolicy":{"generationCap":3,"reservationMicrousd":100,"retryDelayMs":0}
+                }]}))?)?;
+                let auth = policy.authorize_retry("race", "billing")?;
+                let mut tx = pool.begin().await?;
+                let outcome = archive::retire_moved_parent_attempt(&mut tx, archive::AttemptRetirement {
+                    identity: identity.clone(), observed_parent: moved, provider_funding_scope: "billing".into(),
+                    logical_turn_id: "race".into(), effect_history: json!({"candidateTree":tree,"commit":commit}),
+                    boundary: archive::MovedParentBoundary::Deliver, now_ms: chrono::Utc::now().timestamp_millis(),
+                }, &auth).await?;
+                tx.commit().await?;
+                let persisted: (String, Option<String>, String, Option<String>) = sqlx::query_as(
+                    "SELECT p.status, p.lease_owner, a.outcome, a.terminal_reason
+                     FROM factory_pending_starts p JOIN factory_work_item_attempt_archive a ON a.pending_start_id=p.id
+                     WHERE p.id=$1::uuid"
+                ).bind(&identity.pending_start_id).fetch_one(&pool).await?;
+                if *limit == 200 {
+                    let archive::RetirementOutcome::Queued { successor, .. } = outcome else {
+                        panic!("funded loser did not queue: {outcome:?}");
+                    };
+                    assert_eq!(persisted, ("retry".into(), None, "retrying".into(), None));
+                    assert_eq!(successor.work_item_generation, 2);
+                    assert_eq!(successor.parent.as_deref(), Some(winner.as_str()));
+                    let grant: i64 = sqlx::query_scalar(
+                        "SELECT granted_microusd FROM factory_work_item_funding_reservations
+                         WHERE pending_start_id=$1::uuid AND work_item_generation=2 AND status='reserved'"
+                    ).bind(&identity.pending_start_id).fetch_one(&pool).await?;
+                    assert_eq!(grant, 100);
+                    successors.push((successor, evidence));
+                } else {
+                    assert!(matches!(outcome, archive::RetirementOutcome::Exhausted {
+                        reason: archive::ExhaustionReason::BudgetExhausted,
+                    }), "{outcome:?}");
+                    assert_eq!(persisted, ("failed".into(), None, "exhausted-budget".into(), Some("budget-exhausted".into())));
+                }
+            }
+            assert!(!successors.is_empty());
+            assert_eq!(git_output(&bare, &["rev-parse", target])?, winner);
+            let (successor, old_evidence) = &successors[0];
+            git_output(&seed, &["reset", "--hard", &winner])?;
+            let new_commit = candidate_commit(&seed, "funded-successor", "@1700000009 +0000")?;
+            let new_tree = git_output(&seed, &["rev-parse", "HEAD^{tree}"])?;
+            assert_eq!(git_output(&seed, &["rev-parse", "HEAD^"])?, winner);
+            let new_binding = race_binding(&remote, &winner, &new_tree, &successor.work_item_id, 2);
+            assert!(verify_signed(old_evidence, new_binding).is_err());
+            assert_eq!(git_output(&bare, &["rev-parse", target])?, winner);
+            verify_signed(&receipt(new_binding), new_binding)?;
+            deliver_protected_effect(command(), command(), command(), &remote, target, &winner,
+                &new_commit, false, || ready(true)).await?;
+            assert_eq!(git_output(&bare, &["rev-parse", target])?, new_commit);
+            Ok(())
+        }).await
+    }
+
+    #[tokio::test]
     async fn loopback_race_elects_one_winner_and_blocks_the_stale_candidate_until_new_evidence()
     -> Result<(), Box<dyn std::error::Error>> {
         let lab = tempfile::tempdir()?;
@@ -2555,7 +2725,10 @@ mod tests {
     }
 
     fn git_output(cwd: &Path, args: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
-        let output = Command::new("git").current_dir(cwd).args(args).output()?;
+        let output = Command::new("git").current_dir(cwd)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(args).output()?;
         if !output.status.success() {
             return Err(format!(
                 "git {} failed: {}",

@@ -314,25 +314,33 @@ fn move_targets(board_id: &str, board: &api::Board, stages: &[String]) -> Vec<ap
     let Some(from) = board.phases.iter().find(|phase| phase.key == *stage) else {
         return Vec::new();
     };
-    // Mirrors `allowed` in the server's factory-work-item-transition.rs: only a resting card can be
-    // sent into a working phase, and a working phase with no other way out opens every exit.
-    let targets = board.phases.iter().filter(|target| {
-        target.key != *stage
-            && (from.kind == api::PhaseKind::Resting || target.kind != api::PhaseKind::Working)
-    });
-    let declared: Vec<_> = targets
-        .clone()
+    // Mirrors `allowed` in the server's factory-work-item-transition.rs: declared edges are
+    // offered, and a working phase with no resting or terminal exit opens those exits too.
+    let parks = |phase: &api::Phase| phase.kind != api::PhaseKind::Working;
+    let declared: Vec<_> = board
+        .phases
+        .iter()
         .filter(|target| {
-            from.next_phases
-                .as_ref()
-                .map_or(from.kind != api::PhaseKind::Terminal, |next| {
-                    next.contains(&target.key)
-                })
+            target.key != *stage
+                && from
+                    .next_phases
+                    .as_ref()
+                    .map_or(from.kind != api::PhaseKind::Terminal, |next| {
+                        next.contains(&target.key)
+                    })
         })
         .cloned()
         .collect();
-    if declared.is_empty() && from.kind == api::PhaseKind::Working {
-        return targets.cloned().collect();
+    if from.kind == api::PhaseKind::Working && !declared.iter().any(parks) {
+        return board
+            .phases
+            .iter()
+            .filter(|target| {
+                target.key != *stage
+                    && (parks(target) || declared.iter().any(|item| item.key == target.key))
+            })
+            .cloned()
+            .collect();
     }
     declared
 }
@@ -837,11 +845,11 @@ mod tests {
         for (kind, next, expected) in [
             ("resting", json!(["execute", "done"]), vec!["execute", "done"]),
             ("resting", json!([]), vec![]),
-            ("working", json!(["execute", "done"]), vec!["done"]),
-            ("working", json!(["execute"]), vec!["intake", "done"]),
+            ("working", json!(["execute", "done"]), vec!["execute", "done"]),
+            ("working", json!(["execute"]), vec!["intake", "execute", "done"]),
             ("working", json!([]), vec!["intake", "done"]),
-            ("working", json!(null), vec!["intake", "done"]),
-            ("terminal", json!(["intake", "execute"]), vec!["intake"]),
+            ("working", json!(null), vec!["intake", "execute", "done"]),
+            ("terminal", json!(["intake", "execute"]), vec!["intake", "execute"]),
             ("terminal", json!(null), vec![]),
         ] {
             assert_eq!(targets(kind, next.clone()), expected, "{kind} {next}");

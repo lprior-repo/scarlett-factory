@@ -276,6 +276,7 @@ async fn run_approved_budget_turn(
     max_steps: usize,
     user_text: &str,
     request_tokens: Arc<Mutex<Vec<usize>>>,
+    yolo: bool,
 ) -> Result<
     (scarlett_runtime::turn::controller_turn::TurnCompletion, usize, usize),
     scarlett_runtime::turn::FactoryError,
@@ -312,7 +313,7 @@ async fn run_approved_budget_turn(
         resource_id: RESOURCE_ID.to_owned(),
         tools: vec![tool],
         max_steps,
-        yolo: false,
+        yolo,
     };
     let deps = AsyncTurnDeps {
         provider: &provider,
@@ -383,6 +384,7 @@ async fn exhausted_budget_survives_controller_resume_after_approved_tool_call()
             1,
             "hi",
             Arc::clone(&request_tokens),
+            false,
         )
         .await?;
         assert_eq!(first_completion.terminal, TurnTerminalReason::Complete);
@@ -411,6 +413,7 @@ async fn exhausted_budget_survives_controller_resume_after_approved_tool_call()
             5,
             "resume",
             Arc::clone(&request_tokens),
+            false,
         )
         .await?;
         assert_eq!(calls.load(Ordering::SeqCst), 2);
@@ -441,6 +444,7 @@ async fn exhausted_budget_survives_controller_resume_after_approved_tool_call()
             5,
             "resume again",
             Arc::clone(&request_tokens),
+            false,
         )
         .await?;
         assert_eq!(resumed.terminal, TurnTerminalReason::BudgetExhausted);
@@ -452,6 +456,88 @@ async fn exhausted_budget_survives_controller_resume_after_approved_tool_call()
             Some((initial_rounds, initial_tokens, after_approval.remaining_rounds, after_approval.remaining_tokens)),
             "a reconstructed controller cannot replenish an exhausted durable budget"
         );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "subprocess fixture for exhausted_budget_survives_process_restart_in_both_approval_modes"]
+async fn run_budget_restart_process() -> Result<(), Box<dyn Error>> {
+    use scarlett_runtime::turn::controller_turn::TurnTerminalReason;
+
+    let Ok(database) = std::env::var("SCARLETT_BUDGET_RESTART_DB") else {
+        return Ok(());
+    };
+    assert!(database.starts_with("turn_budget_") && database.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'));
+    let admin = PgConnectOptions::from_str(&admin_url()?)?;
+    let pool = PgPoolOptions::new().max_connections(2).connect_with(admin.database(&database)).await?;
+    let mode = std::env::var("SCARLETT_BUDGET_RESTART_MODE")?;
+    let stage = std::env::var("SCARLETT_BUDGET_RESTART_STAGE")?;
+    let bypass = match mode.as_str() {
+        "approval" => false,
+        "bypass" => true,
+        _ => return Err("unexpected approval mode".into()),
+    };
+    let first = match stage.as_str() {
+        "spend" => true,
+        "restart" => false,
+        _ => return Err("unexpected subprocess stage".into()),
+    };
+    let before = stored(&pool, THREAD_ID, RESOURCE_ID, &mode).await?.ok_or("missing budget")?;
+    let calls = Arc::new(AtomicUsize::new(1));
+    let sizes = Arc::new(Mutex::new(Vec::new()));
+    let (completion, approvals, tools) = run_approved_budget_turn(
+        pool.clone(), Arc::clone(&calls), &mode, 5, "Continue", Arc::clone(&sizes), bypass,
+    ).await?;
+    assert_eq!(completion.terminal, TurnTerminalReason::BudgetExhausted);
+    assert_eq!(calls.load(Ordering::SeqCst), if first { 2 } else { 1 });
+    assert_eq!(tools, usize::from(first));
+    assert_eq!(approvals, usize::from(first && !bypass));
+    let after = stored(&pool, THREAD_ID, RESOURCE_ID, &mode).await?.ok_or("missing final budget")?;
+    if first {
+        let sizes = sizes.lock().expect("captured request sizes");
+        let [tokens] = sizes.as_slice() else { return Err("expected one inference request".into()); };
+        assert_eq!(before, (1, 100_000, 1, 100_000));
+        assert_eq!(after, (1, 100_000, 0, 100_000 - i64::try_from(*tokens)?));
+    } else {
+        assert_eq!(before.2, 0);
+        assert_eq!(after, before);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires disposable local SCARLETT_PG_TEST_URL"]
+async fn exhausted_budget_survives_process_restart_in_both_approval_modes() -> Result<(), Box<dyn Error>> {
+    for mode in ["approval", "bypass"] {
+        let pool = fresh_pool().await?;
+        seed_thread(&pool, THREAD_ID, RESOURCE_ID).await?;
+        sqlx::query(
+            "INSERT INTO public.scarlett_controller_turn_budgets
+             (thread_id, resource_id, logical_turn_id, initial_rounds, initial_tokens,
+              remaining_rounds, remaining_tokens) VALUES ($1, $2, $3, 1, 100000, 1, 100000)",
+        ).bind(THREAD_ID).bind(RESOURCE_ID).bind(mode).execute(&pool).await?;
+        let database: String = sqlx::query_scalar("SELECT current_database()").fetch_one(&pool).await?;
+        let mut after_spend = None;
+        for stage in ["spend", "restart"] {
+            let mut command = tokio::process::Command::new(std::env::current_exe()?);
+            command.args(["--exact", "controller_turn_budget::run_budget_restart_process", "--ignored", "--nocapture"])
+                .env("SCARLETT_BUDGET_RESTART_DB", &database)
+                .env("SCARLETT_BUDGET_RESTART_MODE", mode)
+                .env("SCARLETT_BUDGET_RESTART_STAGE", stage)
+                .kill_on_drop(true);
+            let output = tokio::time::timeout(std::time::Duration::from_secs(5), command.output()).await??;
+            assert!(output.status.success(), "{mode}/{stage} subprocess failed: {}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            let counters = stored(&pool, THREAD_ID, RESOURCE_ID, mode).await?.ok_or("missing persisted budget")?;
+            assert_eq!(counters.2, 0, "{mode}/{stage}: subprocess did not exhaust the round");
+            if let Some(previous) = after_spend {
+                assert_eq!(counters, previous, "{mode}: restart replenished or debited exhausted counters");
+            }
+            after_spend = Some(counters);
+        }
+        pool.close().await;
+        let admin = PgPool::connect(&admin_url()?).await?;
+        sqlx::query(&format!("DROP DATABASE \"{database}\"")).execute(&admin).await?;
     }
     Ok(())
 }

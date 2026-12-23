@@ -33,8 +33,9 @@ use scarlett_runtime::turn::approval_park::{ApprovalHub, Field, GateScope, Parki
 use scarlett_runtime::turn::controller_chat::{AsyncChatProvider, AsyncChatReply, CancelFlag};
 use scarlett_runtime::turn::controller_turn::{
     AsyncEventSink, AsyncRowSink, AsyncToolRunner, AsyncTurnDeps, Clock,
-    IdSource, RequestBudget, TurnConfig, TurnFuture as ControllerTurnFuture,
-    send_role_async_streaming, send_async_streaming,
+    IdSource, RequestBudget, ToolPermission, TurnCheckpoint, TurnConfig, TurnFuture as ControllerTurnFuture,
+    WaitAnswer, WaitKind, resume_async_streaming,
+    InitialSignal, send_role_async_streaming, send_async_streaming, send_signal_async_streaming,
 };
 use scarlett_runtime::turn::provider_endpoint::WireEndpoint;
 use scarlett_runtime::turn::role_config::{AgentRole, RoleModelConfig};
@@ -47,7 +48,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::time::{Duration, timeout};
 
-use super::lifecycle::{CreateError, Registry, resume_session};
+use super::lifecycle::{CreateError, Registry, SignalBinding, prepare_signal_binding, resume_session};
 use super::stream::{self, Snapshot};
 use super::{ProjectReads, controller_not_found, native_json, session_not_started};
 use crate::units::factory_model_credential_reads::{
@@ -64,6 +65,8 @@ struct Dispatch<'a> {
     run: &'a scarlett_runtime::pg::factory_open_runs::FactoryOpenRun,
     project: &'a str,
     role: Option<AgentRole>,
+    skill: Option<&'a str>,
+    cancel: &'a Arc<AtomicBool>,
     binding: &'a scarlett_runtime::run_start::session::RunBinding,
     claim: factory_run_outcome::OutcomeClaim,
     meter: Arc<Mutex<TurnMeter>>,
@@ -287,7 +290,7 @@ impl TurnMeter {
     }
 }
 
-fn completion_token_usage(usage: &Usage) -> Value {
+pub(in crate::units) fn completion_token_usage(usage: &Usage) -> Value {
     let mut fields = serde_json::Map::new();
     for (name, count) in [
         ("promptTokens", usage.input_tokens),
@@ -308,7 +311,7 @@ async fn settle_token_usage(
     pool: &PgPool,
     resource: &str,
     thread: &str,
-    events: &stream::Events,
+    events: &stream::RunEvents,
     meter: &Arc<Mutex<TurnMeter>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let increment = meter
@@ -325,16 +328,13 @@ async fn settle_token_usage(
         .lock()
         .map_err(|_| std::io::Error::other("controller usage meter lock poisoned"))?
         .acknowledge_token_usage(&increment);
-    stream::publish_model_events(
-        events,
-        [json!({
-            "type":"usage_update",
-            "usage":Snapshot::token_usage(Some(&increment)),
-            "total":total
-        })],
-    );
+    events.committed(json!({
+        "type":"usage_update",
+        "usage":Snapshot::token_usage(Some(&increment)),
+        "total":total
+    }));
     if let Some(snapshot) = Snapshot::load(pool, resource, thread).await? {
-        stream::rebind(events, snapshot);
+        events.refresh(snapshot);
     }
     Ok(())
 }
@@ -381,6 +381,14 @@ fn metered(meter: Option<&Arc<Mutex<TurnMeter>>>, change: impl FnOnce(&mut TurnM
     }
 }
 
+struct ResumeTurn {
+    state: TurnCheckpoint,
+    grants: Vec<String>,
+    kind: WaitKind,
+    answer: WaitAnswer,
+    authorization: Value,
+}
+
 const MAX_STEPS: usize = 12;
 const MAX_METERED_COMPLETIONS: usize = MAX_STEPS;
 const TURN_TIMEOUT: Duration = Duration::from_secs(600);
@@ -402,6 +410,15 @@ struct FundedRoute {
     provider: String,
     model: String,
     provider_funding_scope: String,
+}
+
+impl RouteAuthorization {
+    fn checkpoint(&self) -> Value {
+        use sha2::{Digest, Sha256};
+        let endpoint = format!("{:x}", Sha256::digest(self.endpoint.as_bytes()));
+        json!({"provider":self.provider,"model":self.model,"endpoint":endpoint,
+            "scope":route_credential_scope(self),"owner":self.owner})
+    }
 }
 
 fn route_credential_scope(route: &RouteAuthorization) -> &'static str {
@@ -514,6 +531,10 @@ struct ReauthorizingProvider {
 }
 
 impl ReauthorizingProvider {
+    async fn authorized_client(&self) -> Result<RigChatProvider, FactoryError> {
+        (self.resolve)(&self.route).await
+    }
+
     fn new(
         route: RouteAuthorization,
         resolve: Box<RouteResolver>,
@@ -531,7 +552,7 @@ impl AsyncChatProvider for ReauthorizingProvider {
         cancel: &'a CancelFlag,
     ) -> ControllerTurnFuture<'a, Result<AsyncChatReply, FactoryError>> {
         Box::pin(async move {
-            let client = (self.resolve)(&self.route).await?;
+            let client = self.authorized_client().await?;
             match &self.funding {
                 Some(funding) => FundedControllerProvider::new(
                     Arc::new(client),
@@ -649,7 +670,8 @@ pub struct TurnRuntime {
     funding_policy: Option<Arc<FundingPolicy>>,
 }
 
-struct AsyncTurnRowSink<N> {
+struct AsyncTurnRowSink<'a, N> {
+    finish_wait: Option<(&'a str, &'a super::pending::Context)>,
     inner: PgTurnRowSink,
     notify: N,
     saved_error: Arc<SavedError>,
@@ -670,13 +692,22 @@ impl<F: FnMut(Value) + Send> AsyncEventSink for TurnEventSink<F> {
         })
     }
 }
-impl<N: FnMut() + Send> AsyncRowSink for AsyncTurnRowSink<N> {
+impl<N: FnMut() + Send> AsyncRowSink for AsyncTurnRowSink<'_, N> {
     fn save<'a>(
         &'a mut self,
         rows: &'a [Value],
     ) -> ControllerTurnFuture<'a, Result<(), FactoryError>> {
         Box::pin(async move {
-            self.inner.save(rows).await?;
+            if let Some((run, context)) = self.finish_wait
+                && context.saved.load(Ordering::Acquire) {
+                let mut tx = self.inner.stage_terminal(rows).await?;
+                super::pending::close_owned(&mut *tx, self.inner.scope().thread_id(), run, context)
+                    .await.map_err(|error| FactoryError::new(error.to_string()))?;
+                tx.commit().await.map_err(|error| FactoryError::new(error.to_string()))?;
+                context.saved.store(false, Ordering::Release);
+            } else {
+                self.inner.save(rows).await?;
+            }
             if let Some(id) = rows.iter().rev().find_map(persisted_error_id) {
                 self.saved_error.record(id.to_owned());
             }
@@ -756,6 +787,20 @@ impl TurnCancellationRegistry {
             thread,
             id,
         }
+    }
+
+    fn cancel_thread(&self, thread: &str) {
+        let sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        for cancellations in sessions.values().filter_map(|threads| threads.get(thread)) {
+            for cancellation in cancellations.values() {
+                cancellation.cancel();
+            }
+        }
+    }
+
+    fn with_run<T>(&self, session: &str, thread: &str, run: &str, f: impl FnOnce(&TurnCancellation) -> T) -> Option<T> {
+        let sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        sessions.get(session)?.get(thread)?.values().find(|entry| entry.run == run).map(f)
     }
 
     fn cancel_session_thread(&self, session: &str, thread: &str) -> bool {
@@ -838,6 +883,18 @@ impl TurnRuntime {
         }
     }
 
+    pub(super) fn abort_thread_for_delete(&self, thread_id: &str) {
+        self.cancellations.cancel_thread(thread_id);
+    }
+
+    pub(in crate::units) fn owns_move_run(&self, session: &str, thread: &str, run: &str) -> bool {
+        self.cancellations.with_run(session, thread, run, |_| ()).is_some()
+    }
+
+    pub(in crate::units) fn abort_move_run(&self, session: &str, thread: &str, run: &str) {
+        self.cancellations.with_run(session, thread, run, TurnCancellation::cancel);
+    }
+
     pub(in crate::units) fn abort_session_thread(&self, session_id: &str, thread_id: &str) -> bool {
         self.cancellations.cancel_session_thread(session_id, thread_id)
     }
@@ -872,6 +929,28 @@ impl TurnRuntime {
                 run,
             },
         )
+    }
+
+    pub(in crate::units) async fn register_kickoff_cancellation(
+        &self,
+        registry: &Registry,
+        storage: &ProjectReads,
+        run: &scarlett_runtime::pg::factory_open_runs::FactoryOpenRun,
+    ) -> Result<(Arc<AtomicBool>, CancellationRegistration), TurnStartError> {
+        let mut sessions = registry.shard(&run.session_id).lock().await;
+        let session = resume_session(&mut sessions, storage, &run.session_id)
+            .await
+            .map_err(|error| TurnStartError::Failed(error.to_string()))?
+            .ok_or(TurnStartError::MissingSession)?;
+        if session.thread != run.thread_id {
+            return Err(TurnStartError::ThreadChanged);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let registration = self.register_cancellation(
+            run.session_id.clone(), Arc::clone(&cancel), Arc::clone(&session.hub),
+            run.thread_id.clone(), run.kickoff_id.clone(),
+        );
+        Ok((cancel, registration))
     }
 
     pub(in crate::units) fn enabled(&self) -> bool {
@@ -1054,6 +1133,7 @@ impl TurnRuntime {
                 session: session_id,
             },
             None,
+            true,
         )
         .await
         .map(|_| true)
@@ -1107,6 +1187,7 @@ impl TurnRuntime {
                 session: session_id.as_ref(),
             },
             route.as_ref(),
+            false,
         )
         .await
         .map(|_| ())
@@ -1124,7 +1205,7 @@ impl TurnRuntime {
         ),
         binding: &'a scarlett_runtime::run_start::session::RunBinding,
         claim: factory_run_outcome::OutcomeClaim,
-        text: &'a str,
+        prompt: (&'a str, Option<&'a str>, &'a Arc<AtomicBool>),
         admission: FleetAdmission,
         kickoff: Option<FleetKickoff<FleetPrepareError>>,
     ) -> std::pin::Pin<
@@ -1135,7 +1216,7 @@ impl TurnRuntime {
         >,
     > {
         Box::pin(self.dispatch_inner(
-            registry, storage, feed, binding, claim, text, admission, kickoff,
+            registry, storage, feed, binding, claim, prompt, admission, kickoff,
         ))
     }
 
@@ -1149,7 +1230,7 @@ impl TurnRuntime {
         ),
         binding: &scarlett_runtime::run_start::session::RunBinding,
         claim: factory_run_outcome::OutcomeClaim,
-        text: &str,
+        (text, skill, cancel): (&str, Option<&str>, &Arc<AtomicBool>),
         admission: FleetAdmission,
         kickoff: Option<FleetKickoff<FleetPrepareError>>,
     ) -> Result<(TurnMeter, TurnDisposition), FleetPrepareError> {
@@ -1171,6 +1252,8 @@ impl TurnRuntime {
             project: &feed.1.factory_project_id,
             fleet_plan: fleet_plan.clone(),
             role: AgentRole::from_binding(&feed.1.role),
+            skill,
+            cancel,
             binding,
             claim,
             meter: Arc::clone(&meter),
@@ -1198,8 +1281,9 @@ impl TurnRuntime {
                 if matches!(
                     error,
                     TurnStartError::SpendingPolicyRequired(_)
-                        | TurnStartError::SandboxToolchainUnavailable(_)
                         | TurnStartError::FundingExhausted(_)
+                        | TurnStartError::RunConfigurationInvalid(_)
+                        | TurnStartError::BuildRepositoryRequired(_)
                 ) {
                     return Err(FleetPrepareError::Setup(error));
                 }
@@ -1287,9 +1371,10 @@ impl TurnRuntime {
         address: Address<'_>,
         expected: &RouteAuthorization,
         fleet_route: Option<&FleetRoute>,
+        interactive: bool,
     ) -> Result<RigChatProvider, FactoryError> {
         let resolved = self
-            .turn_model(storage, address, fleet_route)
+            .turn_model(storage, address, fleet_route, interactive)
             .await
             .map_err(|_| FactoryError::new("session model authorization unavailable"))?;
         let (provider, model, client, _, _, current) = resolved;
@@ -1305,6 +1390,7 @@ impl TurnRuntime {
         storage: &ProjectReads,
         address: Address<'_>,
         fleet_route: Option<&FleetRoute>,
+        interactive: bool,
     ) -> Result<
         (
             String,
@@ -1445,11 +1531,21 @@ impl TurnRuntime {
                 },
             ));
         }
-        let selected_explicitly = matches!(
-            metadata["factoryModelSelection"]["kind"].as_str(),
-            Some("model" | "pack" | "default")
-        );
-        if !selected_explicitly && self.enabled() {
+        let selected_explicitly = scarlett_core::contracts::model_selection::parse_stored_model_selection(
+            &metadata["factoryModelSelection"],
+        ).is_some();
+        let resolved_policy = if interactive {
+            policy::resolve(&storage.pool, "local", address, storage.integrations).await?
+        } else {
+            None
+        };
+        if !selected_explicitly
+            && self.enabled()
+            && resolved_policy
+                .as_ref()
+                .and_then(|policy| policy.default_model_id())
+                .is_none()
+        {
             return Ok((
                 "openai".to_owned(),
                 self.model.clone(),
@@ -1470,9 +1566,11 @@ impl TurnRuntime {
                 },
             ));
         }
-        let policy = policy::resolve(&storage.pool, "local", address, storage.integrations)
-            .await?
-            .ok_or(TurnStartError::ModelUnavailable)?;
+        let policy = if interactive {
+            resolved_policy
+        } else {
+            policy::resolve(&storage.pool, "local", address, storage.integrations).await?
+        }.ok_or(TurnStartError::ModelUnavailable)?;
         let head = policy
             .selected_pack(Some(&metadata))
             .and_then(|pack| pack["models"].get(0));
@@ -1620,11 +1718,44 @@ impl TurnRuntime {
         dispatch: Option<Dispatch<'_>>,
         run_id: &str,
         text: &str,
-    ) -> Result<impl Future<Output = TurnDisposition> + Send + 'static + use<>, TurnStartError>
+    ) -> Result<impl Future<Output = TurnDisposition> + Send + 'static + use<>, TurnStartError> {
+        self.start_input(registry, storage, session_id, expected_thread, dispatch, run_id, (text, None), None)
+            .await.map(|(turn, _)| turn)
+    }
+
+    pub(super) async fn resume_wait(
+        &self, registry: &Registry, storage: &ProjectReads, wait: super::pending::Wait,
+        answer: WaitAnswer,
+    ) -> Result<(), TurnStartError> {
+        if wait.dispatched {
+            return Err(TurnStartError::Conflict("interrupted Factory attempt".to_owned()));
+        }
+        let super::pending::StoredTurn { state, mut grants } = wait.checkpoint(&self.pool).await?;
+        if matches!(answer, WaitAnswer::AlwaysApproved) { grants.push(wait.tool_name); }
+        let resumed = ResumeTurn { state, grants, kind: wait.kind.0, answer, authorization: wait.authorization };
+        let (task, _) = self.start_input(registry, storage, &wait.session_id, Some(&wait.thread_id),
+            None, &wait.run_id, ("", None), Some(resumed)).await?;
+        tokio::spawn(log_turn(task, wait.session_id, wait.run_id));
+        Ok(())
+    }
+
+    async fn start_input(
+        &self,
+        registry: &Registry,
+        storage: &ProjectReads,
+        session_id: &str,
+        expected_thread: Option<&str>,
+        dispatch: Option<Dispatch<'_>>,
+        run_id: &str,
+        input: (&str, Option<(&SignalBinding, &mut Value)>),
+        resumed: Option<ResumeTurn>,
+    ) -> Result<(std::pin::Pin<Box<dyn Future<Output = TurnDisposition> + Send>>, Option<sqlx::Transaction<'static, sqlx::Postgres>>), TurnStartError>
     {
+        let (text, signal) = input;
         if expected_thread.is_some_and(queue_reserved) {
             return Err(TurnStartError::ThreadReserved);
         }
+        let interactive = dispatch.is_none();
         let fleet_route = dispatch
             .as_ref()
             .and_then(|job| job.fleet_plan.as_ref())
@@ -1653,17 +1784,32 @@ impl TurnRuntime {
         } else {
             None
         };
-        let (thread, resource, events, hub, reservation, route_session, route, cancel, cancellation_registration) = {
+        let (thread, resource, events, hub, reservation, cancel, cancellation_registration) = {
             let mut sessions = registry.shard(session_id).lock().await;
-            let session = resume_session(&mut sessions, storage, session_id)
-                .await
-                .map_err(|error| TurnStartError::Failed(error.to_string()))?
-                .ok_or(TurnStartError::MissingSession)?;
+            let session = match signal.as_ref() {
+                Some((binding, _)) => match sessions.get_mut(session_id) {
+                    Some(session) if !binding.matches(session) => return Err(TurnStartError::ThreadChanged),
+                    session => session,
+                },
+                None => resume_session(&mut sessions, storage, session_id)
+                    .await.map_err(|error| TurnStartError::Failed(error.to_string()))?,
+            }.ok_or(TurnStartError::MissingSession)?;
             if queue_reserved(&session.thread) {
                 return Err(TurnStartError::ThreadReserved);
             }
             if expected_thread.is_some_and(|thread| thread != session.thread) {
                 return Err(TurnStartError::ThreadChanged);
+            }
+            if let Some(resumed) = &resumed {
+                if resumed.state.config.resource_id != session.resource || resumed.state.config.thread_id != session.thread {
+                    return Err(TurnStartError::ThreadChanged);
+                }
+            } else if let Some(wait) = super::pending::Wait::load(&self.pool, &session.resource, &session.thread).await? {
+                if wait.owner_id != registry.wait_owner && (wait.dispatched || wait.phase == "executing") || wait.phase == "interrupted" {
+                    super::pending::close(&self.pool, &wait.session_id, &session.thread, Some(&wait.run_id)).await?;
+                } else {
+                    return Err(TurnStartError::Conflict(wait.run_id));
+                }
             }
             if let Some(job) = &dispatch
                 && session.resource != job.binding.resource_id
@@ -1672,44 +1818,50 @@ impl TurnRuntime {
                     "controller session binding changed before dispatch".to_owned(),
                 ));
             }
-            let events = session
-                .events(&storage.pool)
-                .await
-                .map_err(|error| TurnStartError::Failed(error.to_string()))?;
+            let events = if signal.is_some() {
+                session.stream.clone().ok_or(TurnStartError::MissingSession)?
+            } else {
+                session.events(&storage.pool, session_id, &registry.wait_owner).await
+                    .map_err(|error| TurnStartError::Failed(error.to_string()))?
+            };
             let hub = Arc::clone(&session.hub);
+            if runs::thread_is_deleting(storage, &session.resource, &session.thread) {
+                return Err(TurnStartError::Conflict("thread deletion in progress".to_owned()));
+            }
             let reservation = self
                 .live_runs
                 .reserve(&session.thread)
                 .map_err(|blocking| TurnStartError::Conflict(blocking.run_id))?;
-            let cancel = Arc::new(AtomicBool::new(false));
-            let cancellation_registration = self.register_cancellation(
-                session_id.to_owned(),
-                Arc::clone(&cancel),
-                Arc::clone(&hub),
-                session.thread.clone(),
-                run_id.to_owned(),
-            );
+            let (cancel, cancellation_registration) = match &dispatch {
+                Some(job) => (Arc::clone(job.cancel), None),
+                None => {
+                    let cancel = Arc::new(AtomicBool::new(false));
+                    let registration = self.register_cancellation(
+                        session_id.to_owned(), Arc::clone(&cancel), Arc::clone(&hub),
+                        session.thread.clone(), run_id.to_owned(),
+                    );
+                    (cancel, Some(registration))
+                }
+            };
             (
                 session.thread.clone(),
                 session.resource.clone(),
                 events,
                 hub,
                 reservation,
-                session_id.to_owned(),
-                self.turn_model(
-                    storage,
-                    Address {
-                        resource: &session.resource,
-                        thread: &session.thread,
-                        session: session_id,
-                    },
-                    fleet_route.as_ref(),
-                )
-                .await?,
                 cancel,
                 cancellation_registration,
             )
         };
+        let route_session = session_id.to_owned();
+        let route = self.turn_model(
+            storage, Address { resource: &resource, thread: &thread, session: session_id },
+            fleet_route.as_ref(), interactive,
+        ).await?;
+        let route_scope = route.5.checkpoint();
+        if let Some(resumed) = &resumed && resumed.authorization["route"] != route_scope {
+            return Err(TurnStartError::Conflict("controller turn authorization changed".to_owned()));
+        }
         let meter = dispatch
             .as_ref()
             .map(|job| Arc::clone(&job.meter))
@@ -1760,18 +1912,43 @@ impl TurnRuntime {
             }
             _ => None,
         };
+        let dispatched_skill = dispatch.as_ref().and_then(|job| job.skill);
+        let repository_optional = dispatched_skill.is_some_and(|skill| {
+            scarlett_runtime::run_start::checkout::REPOSITORY_OPTIONAL_SKILLS.contains(&skill)
+        });
+        let is_build = dispatched_skill == Some(scarlett_runtime::run_start::checkout::BUILD_SKILL);
         let checkout = match (trusted, &dispatch) {
             (Some(roots), Some(job)) => {
                 let lease = job
                     .claim
                     .publication_lease(&self.pool)
                     .map_err(TurnStartError::Failed)?;
-                factory_turn_checkout::provision(&self.pool, job.binding, roots, Some(lease), pinned_parent)
+                factory_turn_checkout::provision(
+                    &self.pool,
+                    job.binding,
+                    roots,
+                    Some(lease),
+                    pinned_parent,
+                    repository_optional,
+                )
                     .await
-                    .map_err(TurnStartError::Failed)?
+                    .map_err(|reason| {
+                        if is_build {
+                            TurnStartError::BuildRepositoryRequired(format!(
+                                "Cannot start factory-build without a trusted repository checkout. {reason}"
+                            ))
+                        } else {
+                            TurnStartError::Failed(reason)
+                        }
+                    })?
             }
             _ => None,
         };
+        if is_build && checkout.is_none() {
+            return Err(TurnStartError::BuildRepositoryRequired(
+                "Cannot start factory-build without a trusted repository checkout.".to_owned(),
+            ));
+        }
         let (funding_identity, provider_funding_scope) = match (dispatch.as_ref(), checkout.as_ref(), server_attempt.as_ref()) {
             (Some(job), Some(checkout), Some(server_attempt)) if self.funding_policy.is_some() => {
                 let identity = funding_attempt_identity(&self.pool, server_attempt, checkout.observed_parent()).await?;
@@ -1789,6 +1966,7 @@ impl TurnRuntime {
             .or(trusted);
         let is_fleet_dispatch = fleet_route.is_some();
         let funding_logical_turn_id = dispatch.as_ref().map(|job| job.claim.logical_turn_id());
+        let dispatched = dispatch.is_some();
         let (outcome, feed) = match dispatch {
             Some(job) => {
                 let outcome = factory_run_outcome::prepare(storage, job.binding, run_id)
@@ -1826,7 +2004,7 @@ impl TurnRuntime {
                     let toolchain_unset = ["SCARLETT_CARGO is not set", "SCARLETT_RUSTC is not set"]
                         .contains(&message.as_str());
                     if no_policy_manual_attempt.is_some() && toolchain_unset {
-                        TurnStartError::SandboxToolchainUnavailable(
+                        TurnStartError::RunConfigurationInvalid(
                             "Workspace toolchain is not configured: set SCARLETT_CARGO and SCARLETT_RUSTC on the server",
                         )
                     } else {
@@ -1908,12 +2086,59 @@ impl TurnRuntime {
             return Err(TurnStartError::Failed("funding identity and authorization must be paired".to_owned()));
         }
         let funding_identity = funding_route.as_ref().map(|route| route.identity.clone());
+        #[cfg(target_os = "linux")]
+        if let Some(resumed) = &resumed
+            && let Some(expected) = resumed.authorization.get("workspace")
+            && expected.get("binding").is_some()
+            && storage.sessions.session_workspace(session_id).is_none()
+        {
+            super::super::factory_session_mutations::restore_controller_workspace(storage, session_id, &resource, expected).await?;
+        }
+        #[cfg(target_os = "linux")]
+        let workspace = if dispatched && (repository_optional || roots.is_some()) {
+            Some(interactive::PlanWorkspace::Draft(Arc::new(tempfile::tempdir()
+                .map_err(|error| TurnStartError::Failed(format!("Could not create the private plan workspace: {error}")))?)))
+        } else if let Some(entry) = storage.sessions.session_workspace(session_id) {
+            policy::resolve(&storage.pool, "local", Address {
+                resource: &resource, thread: &thread, session: session_id,
+            }, storage.integrations).await?.map(|authority| interactive::PlanWorkspace::Registered {
+                storage: storage.clone(), entry, user: authority.owner().to_owned(),
+            })
+        } else {
+            roots.map(|roots| interactive::PlanWorkspace::Root(roots.worktree.clone()))
+        };
+        #[cfg(not(target_os = "linux"))]
+        let workspace = None;
+        #[cfg(target_os = "linux")]
+        let workspace_scope = workspace.as_ref().map(interactive::PlanWorkspace::resume_scope);
+        #[cfg(not(target_os = "linux"))]
+        let workspace_scope: Option<Value> = None;
+        let policies = tool_permissions::Scoped {
+            pool: storage.pool.clone(),
+            hub: Arc::clone(&hub),
+            thread: thread.clone(),
+            resource: resource.clone(),
+            session: storage.sessions.get_session(session_id).filter(|session| session.resource_id() == resource),
+            dispatched,
+        };
+        let interactive_tools = interactive::InteractiveTools::new(
+            workspace, role.as_ref().map(|role| &role.allowed_tools),
+        );
+        if outcome.as_ref().is_some_and(|report| report.tool.plan_exit())
+            && (!interactive_tools.can_plan()
+                || matches!(policies.resolve("factory_write_plan").await, ToolPermission::Deny | ToolPermission::Unavailable)
+                || matches!(policies.resolve("submit_plan").await, ToolPermission::Deny | ToolPermission::Unavailable))
+        {
+            return Err(TurnStartError::RunConfigurationInvalid("Planning configuration requires a writable workspace and both factory_write_plan and submit_plan tools."));
+        }
+        schemas.extend(interactive_tools.schemas());
         let repository = match (checkout, server_attempt) {
             (Some(checkout), Some(server_attempt)) => Some(Repository::new(
                 checkout,
                 self.pool.clone(),
                 run_id,
                 Arc::clone(&cancel),
+                repository_optional,
                 server_attempt,
                 funding_identity,
                 funding_authorization,
@@ -1925,6 +2150,9 @@ impl TurnRuntime {
         };
         let published = repository.as_ref().map(Repository::published).unwrap_or_default();
         let tools = TurnTools {
+            interactive: interactive_tools,
+            policies,
+            cancel: Arc::clone(&cancel),
             sandbox,
             outcome,
             repository,
@@ -1936,7 +2164,6 @@ impl TurnRuntime {
                 if local_default && !is_fleet_dispatch {
                     model = role.model;
                 }
-                retain_role_tools(&mut schemas, &role.allowed_tools);
                 (role.instructions, Some(role.allowed_tools))
             }
             None => (self.instructions.clone(), None),
@@ -1944,7 +2171,7 @@ impl TurnRuntime {
         metered(Some(&meter), |meter| {
             meter.model = Some(format!("{provider}/{model}"))
         });
-        let config = TurnConfig {
+        let mut config = TurnConfig {
             model,
             provider,
             instructions,
@@ -1955,15 +2182,54 @@ impl TurnRuntime {
             max_steps: MAX_STEPS,
             yolo: false,
         };
-        let thread_run_guard = runs::begin_thread_run(
-            runs::storage_instance_id(storage),
-            "code",
-            Some(&resource),
-            &thread,
-            run_id,
-            &config.model,
-        )
-        .map_err(|error| TurnStartError::Conflict(format!("thread run rejected: {error:?}")))?;
+        let wait_context = super::pending::Context {
+            session: session_id.to_owned(), owner: registry.wait_owner.clone(), dispatched,
+            binding: registry.wait_binding(session_id),
+            saved: AtomicBool::new(resumed.is_some()),
+            authorization: json!({"route":route_scope,"workspace":workspace_scope}),
+        };
+        if let Some(resumed) = &resumed {
+            if resumed.authorization != wait_context.authorization
+                || resumed.state.config.logical_turn_id != run_id
+                || resumed.state.config.tools != config.tools
+            {
+                return Err(TurnStartError::Conflict("controller turn authorization changed".to_owned()));
+            }
+            config = resumed.state.config.clone();
+        }
+        #[cfg(test)]
+        if signal.is_some() {
+            let gate = registry.signal_start_gate.lock().await.take();
+            if let Some((reserved, release)) = gate {
+                let _ = reserved.send(());
+                let _ = release.await;
+            }
+        }
+        let initial = if let Some((_, payload)) = signal.as_ref() {
+            let id = UuidIds.next_id();
+            let created_at = WallClock.now();
+            let row = InitialSignal { id: &id, created_at: &created_at, payload }
+                .row(text, &thread, &resource);
+            let tx = PgTurnRowSink::stage_initial(
+                &self.pool, TurnScope { thread_id: &thread, resource_id: &resource }, &row,
+            ).await.map_err(|error| TurnStartError::Failed(error.to_string()))?;
+            Some((id, created_at, tx))
+        } else {
+            None
+        };
+        let instance = runs::storage_instance_id(storage);
+        let thread_run_guard = if let Some((binding, _)) = signal.as_ref() {
+            let sessions = registry.shard(session_id).try_lock()
+                .map_err(|_| TurnStartError::Conflict("controller binding is being updated".to_owned()))?;
+            match sessions.get(session_id) {
+                Some(session) if !binding.matches(session) => return Err(TurnStartError::ThreadChanged),
+                None => return Err(TurnStartError::MissingSession),
+                Some(_) => {}
+            }
+            runs::begin_controller_signal_run(instance, &resource, &thread, run_id, &config.model)
+        } else {
+            runs::begin_thread_run(instance, "code", Some(&resource), &thread, run_id, &config.model)
+        }.map_err(|error| TurnStartError::Conflict(format!("thread run rejected: {error:?}")))?;
         let mut shutdown = registry.shutdown_receiver();
         if *shutdown.borrow() {
             return Err(TurnStartError::Failed(
@@ -1982,14 +2248,24 @@ impl TurnRuntime {
         let expected_route = authorization.clone();
         let run_id = run_id.to_owned();
         let text = text.to_owned();
+        let (signal, initial) = match initial.zip(signal) {
+            Some(((id, created_at, tx), (_, signal))) =>
+                (Some((id, created_at, std::mem::take(signal))), Some(tx)),
+            None => (None, None),
+        };
+        self.live_runs.notify_admission_changed();
         let turn_cancel = Arc::clone(&cancel);
         let durable = feed.is_some();
         let turn_meter = Arc::clone(&meter);
         let cancellation_hub = Arc::clone(&hub);
         let cancellation_thread = thread.clone();
         let cancellation_run = run_id.clone();
-        Ok(async move {
+        let events = Arc::new(stream::RunEvents::new(events, &resource, &thread, &run_id));
+        Ok((Box::pin(async move {
             let _cancellation_registration = cancellation_registration;
+            if cancel.load(Ordering::Relaxed) {
+                return TurnDisposition::Cancelled;
+            }
             let terminal = Arc::new(TurnTerminal::default());
             let worker_terminal = Arc::clone(&terminal);
             let worker_events = Arc::clone(&events);
@@ -2003,7 +2279,14 @@ impl TurnRuntime {
                 cancellation_run,
             );
             let settlement_pool = pool.clone();
+            let wait_owner = wait_context.owner.clone();
+            let cancellation_run_id = run_id.clone();
+            let cancel_requested = Arc::clone(&cancel);
             let work = async move {
+                if signal.is_some() {
+                    thread_run_guard.open_inbox();
+                    runtime.live_runs.notify_admission_changed();
+                }
                 drop(reservation);
                 let mut config = config;
                 // Populate repository tool schemas once execution begins so
@@ -2031,7 +2314,7 @@ impl TurnRuntime {
                         if let Some(id) = worker_saved_error.take() {
                             event["persistedErrorMessageId"] = json!(id);
                         }
-                        stream::publish_model_events(&worker_events, [event]);
+                        worker_events.committed(event);
                     })
                 };
                 let redactor = redactor.as_ref();
@@ -2045,7 +2328,7 @@ impl TurnRuntime {
                     }
                     let changed = matches!(
                         event["type"].as_str(),
-                        Some("tool_approval_required" | "tool_end" | "agent_end")
+                        Some("tool_approval_required" | "tool_suspended" | "tool_end" | "agent_end")
                     );
                     let ended = event["type"] == "agent_end";
                     let suspended = event["reason"] == "suspend";
@@ -2067,13 +2350,16 @@ impl TurnRuntime {
                     }
                     worker_terminal.publish(ended, || {
                         attach_persisted_error(&mut event, &worker_saved_error);
-                        if ended || event["type"] == "agent_start" {
+                        if matches!(event["type"].as_str(), Some("agent_start" | "agent_end" | "error" | "message_update")) {
                             event["threadId"] = json!(config.thread_id);
                         }
                         if ended {
                             run_guard.agent_end(suspended);
                         }
-                        stream::publish_model_events(&worker_events, [event]);
+                        worker_events.publish(event);
+                        if ended {
+                            worker_events.finish();
+                        }
                         if changed && let Some((feed, project)) = &worker_feed {
                             feed.touch(project);
                         }
@@ -2124,6 +2410,7 @@ impl TurnRuntime {
                                 },
                                 expected,
                                 fleet_route.as_ref(),
+                                interactive,
                             ).await?;
                             Ok(observed_provider(
                                 client,
@@ -2140,8 +2427,12 @@ impl TurnRuntime {
                 let outcome = match schema_result {
                     Ok(()) => Box::pin(run_turn(
                         &config,
+                        &wait_context,
+                        resumed,
                         allowed_tools.as_ref(),
-                        &text,
+                        (&text, signal.as_ref().map(|(id, created_at, payload)| InitialSignal {
+                            id, created_at, payload,
+                        })),
                         &guarded,
                         tools,
                         &pool,
@@ -2160,6 +2451,10 @@ impl TurnRuntime {
                         Err(error)
                     }
                 };
+                if wait_context.saved.load(Ordering::Acquire)
+                    && let Err(error) = super::pending::close_owned(&pool, &config.thread_id, &run_id, &wait_context).await {
+                    tracing::error!(%error, "closing durable controller wait failed");
+                }
                 if let Err(error) = settle_token_usage(
                     &pool,
                     &config.resource_id,
@@ -2168,6 +2463,9 @@ impl TurnRuntime {
                     &turn_meter,
                 ).await {
                     tracing::error!(%error, thread = %config.thread_id, "controller token usage persistence failed");
+                }
+                if cancel_requested.load(Ordering::Acquire) {
+                    metered(Some(&turn_meter), |meter| meter.interrupted = true);
                 }
                 match outcome {
                     Err(error) => {
@@ -2208,19 +2506,25 @@ impl TurnRuntime {
                 }
             };
             drop(cancellation);
+            if !*shutdown.borrow() {
+                if let Err(error) = super::pending::timeout(&settlement_pool, &thread, &cancellation_run_id, &wait_owner).await {
+                    tracing::error!(%error, "controller wait timeout persistence failed");
+                }
+            }
             if let Err(error) = settle_token_usage(&settlement_pool, &resource, &thread, &events, &meter).await {
                 tracing::error!(%error, thread = %thread, "controller token usage persistence failed");
             }
             terminal.publish(true, || {
                 let mut event = json!({"type":"agent_end", "reason":"error", "threadId": thread});
                 attach_persisted_error(&mut event, &saved_error);
-                stream::publish_model_events(&events, [event]);
+                events.publish(event);
+                events.finish();
                 if let Some((feed, project)) = feed {
                     feed.touch(&project);
                 }
             });
             TurnDisposition::Unknown(result)
-        })
+        }), initial))
     }
 }
 
@@ -2293,17 +2597,12 @@ pub(super) async fn handle_message(
             headers,
         );
     };
-    let expected_thread = body.and_then(|body| body.get("threadId"));
-    let expected_thread = match expected_thread {
+    let expected_thread = match headers.get(super::THREAD_HEADER) {
+        Some(value) => match value.to_str() {
+            Ok(thread) => Some(thread),
+            Err(_) => return super::thread_conflict(headers),
+        },
         None => None,
-        Some(Value::String(id)) if !id.trim().is_empty() => Some(id.as_str()),
-        Some(_) => {
-            return native_json(
-                StatusCode::BAD_REQUEST,
-                json!({"error":"threadId must be a non-empty string"}),
-                headers,
-            );
-        }
     };
     submit_message(
         runtime,
@@ -2327,7 +2626,7 @@ pub(in crate::units) async fn submit_message(
     headers: &HeaderMap,
 ) -> Response {
     let run_id = uuid::Uuid::new_v4().to_string();
-    match runtime
+    let task = runtime
         .start(
             registry,
             storage,
@@ -2337,48 +2636,195 @@ pub(in crate::units) async fn submit_message(
             &run_id,
             text,
         )
-        .await
-    {
-        Ok(task) => {
+        .await;
+    turn_response(task, session_id, run_id, headers)
+}
+
+pub(super) async fn submit_signal(
+    runtime: &TurnRuntime,
+    registry: &Registry,
+    storage: &ProjectReads,
+    session_id: &str,
+    mut message: runs::FollowUp,
+    response: (&str, &HeaderMap),
+) -> Response {
+    let (operation, headers) = response;
+    let run_id = uuid::Uuid::new_v4().to_string();
+    let mut shutdown = registry.shutdown_receiver();
+    let failure = || native_json(StatusCode::INTERNAL_SERVER_ERROR, json!({"error":operation}), headers);
+    let declined = || native_json(StatusCode::OK, json!({"ok":false}), headers);
+    let admission = tokio::select! {
+        biased;
+        Ok(_) = shutdown.wait_for(|stopped| *stopped) => return declined(),
+        result = timeout(Duration::from_secs(5), Box::pin(async {
+            let mut pinned = None;
+            loop {
+                let changed = runtime.live_runs.admission_changed();
+                use super::lifecycle::SignalBindingState;
+                let binding = match prepare_signal_binding(registry, storage, session_id, pinned.as_ref()).await {
+                    Ok(SignalBindingState::Ready(binding)) => binding,
+                    Ok(SignalBindingState::Changed) => return Err(TurnStartError::ThreadChanged),
+                    Ok(SignalBindingState::Missing) | Err(CreateError::Denied | CreateError::Policy(_)) => return Err(TurnStartError::MissingSession),
+                    Err(error) => return Err(TurnStartError::Failed(error.to_string())),
+                };
+                let binding = pinned.get_or_insert(binding);
+                let admission = {
+                    let sessions = registry.shard(session_id).lock().await;
+                    match sessions.get(session_id) {
+                        Some(session) if !binding.matches(session) => return Err(TurnStartError::ThreadChanged),
+                        None => return Err(TurnStartError::MissingSession),
+                        Some(_) => {}
+                    }
+                    if super::thread_header_mismatch(headers, Some(&binding.thread)) {
+                        return Err(TurnStartError::ExpectedThreadMismatch);
+                    }
+                    if queue_reserved(&binding.thread) {
+                        return Err(TurnStartError::ThreadReserved);
+                    }
+                    runs::queue_controller_signal(
+                        runs::storage_instance_id(storage), "code", &binding.resource, &binding.thread, message,
+                    )
+                };
+                match admission {
+                    Ok(runs::ControllerAdmission::Queued) => return Ok(None),
+                    Ok(runs::ControllerAdmission::Idle(signal)) => message = signal,
+                    Ok(runs::ControllerAdmission::Starting(signal)) => {
+                        message = signal;
+                        #[cfg(test)]
+                        registry.signal_waiting.notify_one();
+                        changed.await;
+                        continue;
+                    }
+                    Ok(runs::ControllerAdmission::Closing(signal, mut completion)) => {
+                        message = signal;
+                        #[cfg(test)]
+                        registry.signal_waiting.notify_one();
+                        while completion.changed().await.is_ok() {}
+                        continue;
+                    }
+                    Err(error) => return Err(TurnStartError::Signal(error)),
+                }
+                match Box::pin(runtime.start_input(
+                    registry, storage, session_id, Some(&binding.thread), None, &run_id,
+                    (&message.text, Some((binding, &mut message.signal))), None,
+                )).await {
+                    Ok(turn) => return Ok(Some(turn)),
+                    Err(TurnStartError::Conflict(_)) => {
+                        #[cfg(test)]
+                        registry.signal_waiting.notify_one();
+                        changed.await;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        })) => result,
+    };
+    match admission {
+        Ok(Ok(None)) => native_json(StatusCode::OK, json!({"ok": true}), headers),
+        Ok(Ok(Some((task, Some(initial))))) => {
+            let (committed, result) = tokio::sync::oneshot::channel();
+            let live_runs = Arc::clone(&runtime.live_runs);
+            let session_id = session_id.to_owned();
             tokio::spawn(async move {
-                match task.await {
-                    TurnDisposition::Complete => {}
-                    TurnDisposition::Failed(error) | TurnDisposition::Unknown(error) => {
-                        // The text can quote the provider's reply, so it is reduced to its kind.
-                        let FailureLabel { kind, status, sqlstate, transport } = failure_label(&error);
-                        tracing::error!(kind, status, sqlstate, transport, session = %session_id, run = %run_id, "controller turn failed");
+                match initial.commit().await {
+                    Ok(()) => {
+                        let _ = committed.send(Ok(()));
+                        log_turn(task, session_id, run_id).await;
                     }
-                    TurnDisposition::Cancelled => {
-                        tracing::warn!(session = %session_id, run = %run_id, "controller turn cancelled");
-                    }
-                    TurnDisposition::Deferred { available_at_ms } => {
-                        tracing::warn!(%available_at_ms, session = %session_id, run = %run_id, "controller turn deferred");
+                    Err(error) => {
+                        drop(task);
+                        live_runs.notify_admission_changed();
+                        let _ = committed.send(Err(error));
                     }
                 }
             });
+            match result.await {
+                Ok(Ok(())) => native_json(StatusCode::OK, json!({"ok": true}), headers),
+                Ok(Err(error)) => {
+                    tracing::error!(%error, operation, "failed to commit initial controller signal");
+                    failure()
+                }
+                Err(error) => {
+                    tracing::error!(%error, operation, "initial controller task ended before reporting commit");
+                    failure()
+                }
+            }
+        }
+        Ok(Err(TurnStartError::ExpectedThreadMismatch)) => super::thread_conflict(headers),
+        Ok(Err(TurnStartError::ThreadChanged)) if headers.contains_key(super::THREAD_HEADER) =>
+            super::thread_conflict(headers),
+        Ok(Err(TurnStartError::MissingSession | TurnStartError::ThreadChanged)) =>
+            native_json(StatusCode::NOT_FOUND, json!({"error":"Session not found"}), headers),
+        Ok(Err(TurnStartError::Signal(error))) => super::steer::rejected_steer(error, headers),
+        Ok(Err(error)) => {
+            tracing::warn!(%error, operation, "controller signal rejected");
+            failure()
+        }
+        Err(_) => declined(),
+        Ok(Ok(Some((_, None)))) => failure(),
+    }
+}
+
+fn turn_response(
+    task: Result<impl Future<Output = TurnDisposition> + Send + 'static, TurnStartError>,
+    session_id: String,
+    run_id: String,
+    headers: &HeaderMap,
+) -> Response {
+    match task {
+        Ok(task) => {
+            tokio::spawn(log_turn(task, session_id, run_id));
             native_json(StatusCode::OK, json!({"ok": true}), headers)
         }
-        Err(TurnStartError::MissingSession) => native_json(
+        Err(error) => turn_error(error, &session_id, &run_id, headers),
+    }
+}
+
+async fn log_turn(task: impl Future<Output = TurnDisposition>, session_id: String, run_id: String) {
+    match task.await {
+        TurnDisposition::Complete => {}
+        TurnDisposition::Failed(error) | TurnDisposition::Unknown(error) => {
+            // The text can quote the provider's reply, so it is reduced to its kind.
+            let FailureLabel { kind, status, sqlstate, transport } = failure_label(&error);
+            tracing::error!(kind, status, sqlstate, transport, session = %session_id, run = %run_id, "controller turn failed");
+        }
+        TurnDisposition::Cancelled => {
+            tracing::warn!(session = %session_id, run = %run_id, "controller turn cancelled");
+        }
+        TurnDisposition::Deferred { available_at_ms } => {
+            tracing::warn!(%available_at_ms, session = %session_id, run = %run_id, "controller turn deferred");
+        }
+    }
+}
+
+fn turn_error(
+    error: TurnStartError,
+    session_id: &str,
+    run_id: &str,
+    headers: &HeaderMap,
+) -> Response {
+    match error {
+        TurnStartError::MissingSession => native_json(
             StatusCode::NOT_FOUND,
-            session_not_started(&session_id),
+            session_not_started(session_id),
             headers,
         ),
-        Err(TurnStartError::ThreadChanged) => native_json(
+        TurnStartError::ThreadChanged => native_json(
             StatusCode::CONFLICT,
             json!({"error": "This thread is no longer active for this session."}),
             headers,
         ),
-        Err(TurnStartError::ThreadReserved) => native_json(
+        TurnStartError::ThreadReserved => native_json(
             StatusCode::CONFLICT,
             json!({"error": RESERVED_QUEUE_THREAD_ERROR}),
             headers,
         ),
-        Err(TurnStartError::Conflict(blocking_run_id)) => native_json(
+        TurnStartError::Conflict(blocking_run_id) => native_json(
             StatusCode::CONFLICT,
             json!({"error": format!("thread already has blocking run {blocking_run_id}")}),
             headers,
         ),
-        Err(error) => {
+        error => {
             tracing::error!(%error, session = %session_id, run = %run_id, "controller turn preflight failed");
             native_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -2524,6 +2970,8 @@ pub(in crate::units) enum TurnStartError {
     MissingSession,
     #[error("controller session binding changed before dispatch")]
     ThreadChanged,
+    #[error("expected thread is no longer active")]
+    ExpectedThreadMismatch,
     #[error("thread is reserved for queued turns")]
     ThreadReserved,
     #[error("selected session model is unavailable")]
@@ -2536,6 +2984,8 @@ pub(in crate::units) enum TurnStartError {
     CredentialUnavailable(String),
     #[error("thread already has blocking run {0}")]
     Conflict(String),
+    #[error("controller signal rejected: {0:?}")]
+    Signal(runs::ThreadRunError),
     #[error("controller role configuration is invalid")]
     InvalidRoleConfig,
     #[error("{0}")]
@@ -2543,7 +2993,9 @@ pub(in crate::units) enum TurnStartError {
     #[error("{0}")]
     FundingExhausted(&'static str),
     #[error("{0}")]
-    SandboxToolchainUnavailable(&'static str),
+    RunConfigurationInvalid(&'static str),
+    #[error("{0}")]
+    BuildRepositoryRequired(String),
     #[error("{0}")]
     Failed(String),
 }
@@ -2885,10 +3337,12 @@ mod role_policy_tests {
 #[allow(clippy::too_many_arguments)]
 async fn run_turn(
     config: &TurnConfig,
+    wait_context: &super::pending::Context,
+    resumed: Option<ResumeTurn>,
     allowed_tools: Option<&std::collections::BTreeSet<String>>,
-    text: &str,
-    provider: &dyn AsyncChatProvider,
-    mut tools: TurnTools,
+    input: (&str, Option<InitialSignal<'_>>),
+    provider: &ReauthorizingProvider,
+    tools: TurnTools,
     pool: &PgPool,
     hub: Arc<scarlett_runtime::turn::approval_park::ApprovalHub>,
     history: impl ThreadHistory + Sync,
@@ -2902,8 +3356,20 @@ async fn run_turn(
 ) -> Result<(), FactoryError> {
     let mut ids = UuidIds;
     let clock = WallClock;
-    let mut approval = ParkingApprovalGate::new(hub, &config.thread_id, run_id);
+    let mut approval = super::pending::Gate {
+        live: ParkingApprovalGate::with_cancel(Arc::clone(&hub), &config.thread_id, run_id, Arc::clone(&cancel)),
+        hub,
+        pool, ctx: wait_context, resource: &config.resource_id, thread: &config.thread_id, run: run_id,
+        armed: resumed.is_some(), executing: false,
+    };
+    if let Some(resumed) = &resumed {
+        scarlett_runtime::turn::controller_turn::AsyncApprovalGate::begin_effect(&mut approval).await?;
+        approval.hub.with_state(|state| {
+            for grant in &resumed.grants { state.grant_category(grant, &config.thread_id); }
+        })?;
+    }
     let mut sink = AsyncTurnRowSink {
+        finish_wait: Some((run_id, wait_context)),
         inner: PgTurnRowSink::new(
             pool.clone(),
             TurnStoreScope::new(&config.thread_id, &config.resource_id),
@@ -2938,6 +3404,7 @@ async fn run_turn(
         history: &history,
         guard: &thread_run_guard,
     };
+    let mut tools = AuthorizedTools { tools, provider };
     let deps = AsyncTurnDeps {
         provider,
         ids: &mut ids,
@@ -2948,9 +3415,13 @@ async fn run_turn(
         history: &history,
         sink: &mut sink,
     };
-    let result = match allowed_tools {
-        Some(tools) => send_role_async_streaming(config, text, tools, deps, emit).await,
-        None => send_async_streaming(config, text, deps, emit).await,
+    let result = match (resumed, input, allowed_tools) {
+        (Some(resumed), _, _) => resume_async_streaming(resumed.state, resumed.kind, resumed.answer, deps, emit).await,
+        (None, (text, Some(signal)), tools) => {
+            send_signal_async_streaming(config, text, signal, tools, deps, emit).await
+        }
+        (None, (text, None), Some(tools)) => send_role_async_streaming(config, text, tools, deps, emit).await,
+        (None, (text, None), None) => send_async_streaming(config, text, deps, emit).await,
     };
     thread_run_guard.finish(if result.is_ok() { "complete" } else { "aborted" });
     match result {
@@ -3023,21 +3494,63 @@ struct ReportOutcome {
     claim: factory_run_outcome::OutcomeClaim,
 }
 
+#[path = "factory-controller-interactive.rs"]
+mod interactive;
+#[path = "factory-controller-tool-permissions.rs"]
+mod tool_permissions;
+
 struct TurnTools {
+    interactive: interactive::InteractiveTools,
+    policies: tool_permissions::Scoped,
+    cancel: CancelFlag,
     sandbox: Option<SandboxToolRunner>,
     outcome: Option<ReportOutcome>,
     repository: Option<Repository>,
 }
 
-impl AsyncToolRunner for TurnTools {
+struct AuthorizedTools<'a> {
+    tools: TurnTools,
+    provider: &'a ReauthorizingProvider,
+}
+
+impl AsyncToolRunner for AuthorizedTools<'_> {
+    fn tool_permission<'a>(&'a mut self, name: &'a str) -> ControllerTurnFuture<'a, ToolPermission> {
+        Box::pin(self.tools.policies.resolve(name))
+    }
+
+    fn interactive<'a>(
+        &'a mut self, name: &'a str, args: &'a Value,
+    ) -> ControllerTurnFuture<'a, Option<scarlett_runtime::turn::controller_turn::InteractiveTool>> {
+        Box::pin(self.tools.interactive.prepare(name, args))
+    }
+
+    fn resume_interactive<'a>(&'a mut self, name: &'a str, payload: Value, answer: Value) -> ControllerTurnFuture<'a, Result<Value, FactoryError>> {
+        Box::pin(async move {
+            self.provider.authorized_client().await?;
+            if name == "submit_plan" && answer["action"] == "approved"
+                && let Some(report) = &mut self.tools.outcome
+                && let Err(error) = report.tool.approve_plan(&report.storage, &report.feed, &report.claim).await
+            {
+                tracing::warn!(%error, "failed to save approved plan phase exit");
+                return Ok(json!({"toolId":name,"isError":true,"content":"The plan was approved, but the Factory phase exit could not be saved."}));
+            }
+            Ok(interactive::result(name, payload, answer))
+        })
+    }
+
     fn run<'a>(
         &'a mut self,
         name: &'a str,
         args: &'a Value,
     ) -> ControllerTurnFuture<'a, Result<Value, FactoryError>> {
         Box::pin(async move {
+            self.provider.authorized_client().await?;
+            let tools = &mut self.tools;
+            if name == "factory_write_plan" {
+                return Ok(tools.interactive.write(args, &tools.cancel).await);
+            }
             if name == "factory_report_outcome"
-                && let Some(report) = &mut self.outcome
+                && let Some(report) = &mut tools.outcome
             {
                 return report
                     .tool
@@ -3046,17 +3559,17 @@ impl AsyncToolRunner for TurnTools {
                     .map_err(FactoryError::new);
             }
             if matches!(name, repository::READ | repository::APPLY | repository::PUBLISH)
-                && let Some(repository) = &mut self.repository
+                && let Some(repository) = &mut tools.repository
             {
                 return repository.run(name, args).await;
             }
-            let result = self
+            let result = tools
                 .sandbox
                 .as_mut()
                 .ok_or_else(|| FactoryError::new(format!("unsupported tool: {name}")))?
                 .run(name, args)
                 .await;
-            if let Some(repository) = &mut self.repository {
+            if let Some(repository) = &mut tools.repository {
                 repository.record_build(name, args, &result);
             }
             result

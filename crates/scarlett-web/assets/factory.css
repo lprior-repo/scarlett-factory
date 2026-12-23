@@ -31,6 +31,15 @@ button, input, select, textarea {
 }
 button:not(:disabled) { cursor: pointer; }
 button:disabled { opacity: .55; }
+.dataset-page { padding: 1.5rem; min-width: 0; }
+.dataset-layout { display: grid; grid-template-columns: minmax(14rem, 1fr) minmax(20rem, 2fr); gap: 1.5rem; }
+.dataset-list, .dataset-editor { min-width: 0; padding: 1rem; border: 1px solid var(--rule); border-radius: .6rem; background: var(--panel); }
+.dataset-list ul { list-style: none; margin: 0; padding: 0; }
+.dataset-list li { padding: .45rem 0; border-bottom: 1px solid var(--rule); }
+.dataset-editor form { display: grid; gap: .8rem; max-width: 42rem; }
+.dataset-editor label { display: grid; gap: .35rem; }
+.dataset-editor textarea { min-height: 8rem; resize: vertical; }
+@media (max-width: 700px) { .dataset-layout { grid-template-columns: minmax(0, 1fr); } }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .app-frame { display: grid; grid-template-columns: minmax(12rem, 14rem) minmax(0, 1fr); min-height: 100vh; }
 .sidebar { background: var(--sidebar); border-inline-end: 1px solid var(--rule); padding: 1.25rem 1rem; }
@@ -342,6 +351,17 @@ button:disabled { opacity: .55; }
 
 .memory-card { display: grid; gap: .6rem; padding-block: .9rem; border-block-end: 1px solid var(--rule); }
 .memory-card h2 { margin: 0; font-size: 1rem; }
+.memory-role-field { display: grid; gap: .3rem; padding-block: .5rem; border-block-end: 1px solid var(--rule); }
+.memory-role-field label { color: var(--muted); font-size: .85rem; }
+.memory-role-info { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .15rem .6rem; margin: 0; }
+.memory-role-info dt { color: var(--muted); font-size: .8rem; }
+.memory-role-info dd { margin: 0; font-size: .85rem; }
+.memory-card h3 { margin: .5rem 0 .1rem; font-size: .8rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.memory-card > label { display: block; font-size: .85rem; color: var(--muted); margin-block: .3rem .15rem; }
+.memory-card input[type="number"] { max-width: 14rem; }
+.memory-attachments { display: grid; gap: .4rem; }
+.memory-attachments [role="group"] { display: flex; gap: .4rem; }
+.memory-attachments button[aria-pressed="true"] { font-weight: 650; }
 .memory-roles { display: grid; grid-template-columns: minmax(0, 1fr); gap: .2rem; margin: 0; }
 .memory-roles dt { color: var(--muted); font-size: .85rem; margin-block-start: .4rem; }
 .memory-roles dd { margin: 0; }
@@ -544,3 +564,23 @@ button:disabled { opacity: .55; }
 .workflow-run-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem 1rem; }
 .workflow-run-meta dd { margin: 0; }
 .workflow-history pre { max-block-size: 24rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: .75rem; background: var(--panel); border: 1px solid var(--rule); border-radius: .4rem; }
+
+
+.schedules-page { min-width: 0; padding: clamp(1rem, 3vw, 2rem); max-width: 68rem; margin-inline: auto; }
+.schedules-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-block-end: 1.5rem; }
+.schedules-header h1 { margin: 0; }
+.schedule-form, .schedule-card, .schedule-triggers { border: 1px solid var(--rule); border-radius: .7rem; background: var(--panel); padding: 1rem; margin-block: 1rem; }
+.schedule-form { display: grid; gap: .65rem; max-width: 36rem; }
+.schedule-form h2, .schedule-card h3, .schedule-triggers h2 { margin: 0; }
+.schedule-form :is(input, select, textarea) { width: 100%; min-width: 0; min-height: 2.6rem; border: 1px solid var(--rule); border-radius: .4rem; background: var(--panel); color: var(--text); padding: .45rem .6rem; }
+.schedule-form textarea { resize: vertical; font-family: monospace; }
+.schedule-form p { margin: 0; }
+.schedule-form button, .schedule-card button, .schedule-triggers button { min-height: 2.4rem; width: fit-content; border: 1px solid var(--rule); border-radius: .4rem; background: var(--panel); color: var(--text); padding: .4rem .7rem; cursor: pointer; }
+.schedule-form button[type="submit"] { background: var(--primary); color: var(--panel); }
+.schedule-card { display: grid; gap: .5rem; }
+.schedule-card p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.schedule-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.schedule-card button:disabled, .schedule-form button:disabled { cursor: not-allowed; opacity: .6; }
+.schedule-triggers ol { display: grid; gap: .5rem; padding-inline-start: 1.4rem; }
+.schedule-triggers li { overflow-wrap: anywhere; }
+@media (max-width: 550px) { .schedules-header { align-items: flex-start; flex-wrap: wrap; } }

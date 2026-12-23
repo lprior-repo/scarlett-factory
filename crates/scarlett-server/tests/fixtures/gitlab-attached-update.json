@@ -1,0 +1,47 @@
+{
+  "deliveryId": "native-gitlab-attached-update-7",
+  "identity": "gitlab:99:native-gitlab-attached-update-7",
+  "payload": {
+    "object_kind": "merge_request",
+    "event_type": "merge_request",
+    "user": { "username": "alice" },
+    "user_username": "alice",
+    "project": {
+      "id": 99,
+      "path_with_namespace": "octo/repo",
+      "web_url": "http://127.0.0.1/octo/repo"
+    },
+    "object_attributes": {
+      "action": "update",
+      "iid": 7,
+      "title": "Updated attached change request",
+      "state": "opened",
+      "source_branch": "fixture-attached-branch",
+      "source_project_id": 99,
+      "target_branch": "main",
+      "updated_at": "2026-02-01T00:00:00.000Z",
+      "url": "http://127.0.0.1/octo/repo/-/merge_requests/7",
+      "last_commit": {
+        "id": "abcdef0123456789abcdef0123456789abcdef01",
+        "timestamp": "2026-02-01T00:00:00.000Z"
+      }
+    },
+    "changes": {
+      "title": {
+        "previous": "Original attached change request",
+        "current": "Updated attached change request"
+      }
+    }
+  },
+  "expected": {
+    "headSha": "abcdef0123456789abcdef0123456789abcdef01",
+    "headAt": 1769904000000,
+    "cardRevision": 2,
+    "sourceRevision": 1,
+    "receiptStatus": "accepted",
+    "receiptItemId": "f4800000-0000-4000-8000-000000000001",
+    "receiptRevision": 2,
+    "receiptDecisions": [],
+    "receiptIdentity": "gitlab:99:native-gitlab-attached-update-7"
+  }
+}

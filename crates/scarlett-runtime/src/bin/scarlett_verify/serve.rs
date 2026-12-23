@@ -432,7 +432,10 @@ impl Verifier {
 fn clone_base(mirror: &Path, checkout: &Path, base: &str) -> Result<()> {
     let parent = checkout.parent().ok_or("verification checkout has no parent")?;
     let source = mirror.to_str().ok_or("non-UTF8 path")?;
-    let target = checkout.to_str().ok_or("non-UTF8 path")?;
+    let target = checkout
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("non-UTF8 path")?;
     run_git(
         parent,
         &["clone", "--no-local", "--no-checkout", "--no-tags", "--", source, target],

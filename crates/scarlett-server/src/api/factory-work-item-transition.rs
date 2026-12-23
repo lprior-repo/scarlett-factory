@@ -6,10 +6,8 @@ use axum::extract::{Path, Request, rejection::PathRejection};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use tokio::sync::Notify;
 
-use super::factory_audit_write::{self, Event};
 use super::factory_intake_board_compile::{CompiledBoard, compile, human_edges, identifier};
 use super::factory_intake_registry::registry_snapshot;
 use super::factory_js_text::{is_whitespace, parse_json_expected_revision};
@@ -18,7 +16,8 @@ use super::factory_projects::is_uuid;
 use super::factory_work_item_reads::scoped_project_exists;
 use super::factory_work_item_transition_store::supported_runner;
 use super::factory_work_item_transition_store::{
-    Allowance, Blocked, Move, Outcome, commit, replay_fingerprint, request_fingerprint,
+    Allowance, Blocked, ManualMove, Move, Outcome, interruptible_manual, replay_fingerprint,
+    request_fingerprint,
 };
 use super::{Feed, ProjectReads, native_json};
 
@@ -107,14 +106,37 @@ pub(super) async fn handle(
         );
     };
     let text = String::from_utf8_lossy(&bytes);
-    let body = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text));
-    let Some(input) = body.as_ref().ok().and_then(parse) else {
+    let Ok(body) = serde_json::from_str::<Value>(text.strip_prefix('\u{feff}').unwrap_or(&text)) else {
         return error(
             StatusCode::BAD_REQUEST,
             "invalid_transition_request",
             headers,
         );
     };
+    let headers = parts.headers;
+    let failure_headers = headers.clone();
+    match tokio::spawn(async move {
+        let Some(input) = parse(&body) else {
+            return error(StatusCode::BAD_REQUEST, "invalid_transition_request", &headers);
+        };
+        move_card(storage, feed, wake, turns, project, card, input, &headers).await
+    }).await {
+        Ok(response) => response,
+        Err(failure) => internal(failure, &failure_headers),
+    }
+}
+
+async fn move_card(
+    storage: ProjectReads,
+    feed: Arc<Feed>,
+    wake: Arc<Notify>,
+    turns: Arc<TurnRuntime>,
+    project: String,
+    card: String,
+    input: Input<'_>,
+    headers: &HeaderMap,
+) -> Response {
+    let pool = &storage.pool;
     let identity = format!("human:{LOCAL}:{}", input.request_id);
     let fingerprint = request_fingerprint(
         LOCAL,
@@ -186,39 +208,44 @@ pub(super) async fn handle(
             .iter()
             .find_map(|(phase, kind)| (phase == stage).then_some(kind.as_str()))
     };
-    let runner = match phase_kind(input.stage) {
-        Some("working") if input.board == "work" => {
-            let Some(runner) = board.definition["phases"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|phase| phase["key"] == input.stage)
-                .map(|phase| &phase["runner"])
-                .filter(|runner| supported_runner(runner))
-            else {
-                return unavailable();
-            };
-            match turns
-                .project_has_model_configuration(&storage, &project)
-                .await
-            {
-                Ok(true) => Some(runner),
-                Ok(false) => {
-                    return native_json(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        json!({
-                            "error": "factory_transition_unavailable",
-                            "message": "This stage needs a model. Set up a factory model pack in Settings → Models, then try the move again."
-                        }),
-                        headers,
-                    );
-                }
-                Err(failure) => return internal(failure, headers),
-            }
-        }
-        Some("resting" | "terminal") | None => None,
-        _ => return unavailable(),
+    let mode = match phase_kind(input.stage) {
+        Some("working") => ManualMove::Working,
+        Some("terminal") => ManualMove::Terminal,
+        _ => ManualMove::Resting,
     };
+    let runner = if matches!(mode, ManualMove::Working) {
+        board.definition["phases"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|phase| phase["key"] == input.stage)
+            .and_then(|phase| phase.get("runner"))
+            .filter(|runner| !runner.is_null())
+    } else {
+        None
+    };
+    if let Some(runner) = runner {
+        if !supported_runner(runner) {
+            return unavailable();
+        }
+        match turns
+            .project_has_model_configuration(&storage, &project)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                return native_json(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    json!({
+                        "error": "factory_transition_unavailable",
+                        "message": "This stage needs a model. Set up a factory model pack in Settings → Models, then try the move again."
+                    }),
+                    headers,
+                );
+            }
+            Err(failure) => return internal(failure, headers),
+        }
+    }
     let request = Move {
         org: LOCAL,
         project: &project,
@@ -233,12 +260,11 @@ pub(super) async fn handle(
         cause: input.cause,
         reenter: input.reenter,
         runner,
+        headers: Some(headers),
     };
-    match commit(pool, &request, |from| {
-        phase_kind(from).map(|kind| {
-            if kind != "resting" && phase_kind(input.stage) == Some("working") {
-                Allowance::Blocked(Blocked::WorkingStage)
-            } else if allowed(&compiled, from, input.stage) {
+    match interruptible_manual(pool, &request, mode, &turns, std::time::Duration::from_secs(120), |from| {
+        phase_kind(from).map(|_| {
+            if allowed(&compiled, from, input.stage) {
                 Allowance::Allowed
             } else {
                 Allowance::Refused(refusal(&compiled, &board.definition, from, input.stage))
@@ -252,12 +278,7 @@ pub(super) async fn handle(
             "An agent run is open or starting for this work item. Choose Stop run on the work item, or wait for the run to finish, then move the work item.",
             headers,
         ),
-        Ok(Outcome::Blocked(Blocked::WorkingStage)) => conflict(
-            "working_stage_move",
-            "Only a work item in a resting stage can be moved into a working stage by hand. Move it to a resting stage first.",
-            headers,
-        ),
-        Ok(Outcome::OutsideContract) => conflict(
+        Ok(Outcome::OutsideContract | Outcome::Interrupt(_)) => conflict(
             "work_item_move_unavailable",
             "Factory could not move this work item by hand. Reload the board and try again. If it still fails, use Start work on the work item to run it in a working stage.",
             headers,
@@ -269,27 +290,24 @@ pub(super) async fn handle(
         }
         Ok(Outcome::Evaluated {
             result,
-            from,
-            title,
             changed,
             queued,
+            retired_bindings,
         }) => {
+            for binding in retired_bindings {
+                if !turns.abort_session_thread(&binding.session_id, &binding.thread_id)
+                    && binding.has_open_run
+                {
+                    tracing::warn!(work_item_id = %card, session_id = %binding.session_id,
+                        "Terminal move revoked the binding but could not abort its open run");
+                }
+            }
             if queued {
                 wake.notify_one();
             }
             if changed || queued {
                 feed.touch(&project);
             }
-            audit(
-                pool,
-                &project,
-                &input,
-                from.as_deref(),
-                title.as_deref(),
-                &result,
-                headers,
-            )
-            .await;
             respond(result, headers)
         }
         Err(failure) => internal(failure, headers),
@@ -341,57 +359,6 @@ fn refusal(compiled: &CompiledBoard, board: &Value, from: &str, to: &str) -> Str
         None => "",
     };
     format!("The {name} board does not allow moving from {from} to {to}. {stages}")
-}
-
-async fn audit(
-    pool: &PgPool,
-    project: &str,
-    input: &Input<'_>,
-    from: Option<&str>,
-    title: Option<&str>,
-    result: &Value,
-    headers: &HeaderMap,
-) {
-    let Some(transition) = result["transitionId"].as_str() else {
-        return;
-    };
-    let accepted = result["status"] == "accepted";
-    if accepted && from.is_some_and(|from| result["stage"] == from) && !input.reenter {
-        return;
-    }
-    let mut metadata = json!({"transitionId":transition, "ingressType":"human", "cause":input.cause,
-        "configVersion":"factory-self-hosted-v1", "to":input.stage});
-    if let Some(from) = from {
-        metadata["from"] = json!(from);
-    }
-    if input.reenter {
-        metadata["reenter"] = json!(true);
-    }
-    let action = if accepted {
-        metadata["revision"] = result["revision"].clone();
-        "factory.work_item.stage_moved"
-    } else {
-        metadata["code"] = result["code"].clone();
-        metadata["reason"] = result["reason"].clone();
-        "factory.work_item.transition_rejected"
-    };
-    let mut target = json!({"type":"work_item", "id":result["itemId"]});
-    if let Some(title) = title {
-        target["name"] = json!(title);
-    }
-    let event = Event {
-        org: LOCAL,
-        actor: LOCAL,
-        project,
-        action,
-        targets: json!([target]),
-        metadata,
-    };
-    if let Err(failure) =
-        factory_audit_write::record_human_once(pool, event, transition, headers).await
-    {
-        eprintln!("Native work-item transition audit failed: {failure}");
-    }
 }
 
 fn respond(result: Value, headers: &HeaderMap) -> Response {

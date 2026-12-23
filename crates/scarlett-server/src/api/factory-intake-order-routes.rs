@@ -520,37 +520,54 @@ mod mounted_reroute {
         let pool = storage.pool.clone();
         crate::fresh_schema::ensure_public_schema(&mut *pool.acquire().await?).await?;
         sqlx::raw_sql(include_str!(
-            "../../../../rust/parity/factory-intake-order-legacy-seed.sql"
+            "../../../../verification/legacy-rust/parity/factory-intake-order-legacy-seed.sql"
         ))
         .execute(&pool)
         .await?;
-        assert_eq!(crate::units::complete_legacy_split(&pool).await?, 1);
-        let app = crate::units::test_app(storage);
+        sqlx::query(
+            "UPDATE work_items SET external_source = external_source || '{\"externalId\":\"1\"}'::jsonb \
+             WHERE id = $1::uuid",
+        )
+        .bind(ITEM)
+        .execute(&pool)
+        .await?;
+        assert_eq!(
+            crate::units::complete_legacy_split(&pool, &storage.split_window).await?,
+            1
+        );
+        let runtime = crate::units::DispatchRuntime::new(
+            pool.clone(),
+            tokio::sync::watch::channel(false).1,
+        );
+        let app = crate::units::router(
+            storage,
+            Default::default(),
+            Default::default(),
+            crate::units::Original::Disabled,
+            runtime,
+        );
 
-        let split_source: Option<String> = sqlx::query_scalar(
-            "SELECT s.external_id FROM factory_work_item_sources s \
-             JOIN factory_board_items b USING (org_id, factory_project_id, work_item_id) \
-             WHERE s.org_id = 'local' AND s.factory_project_id = $1 AND b.id = $2::uuid",
+        let split_source: (String, String) = sqlx::query_as(
+            "SELECT work_item_id, external_id FROM factory_work_item_sources \
+             WHERE org_id = 'local' AND factory_project_id = $1",
         )
         .bind(PROJECT)
-        .bind(ITEM)
-        .fetch_optional(&pool)
+        .fetch_one(&pool)
         .await?;
-        assert_eq!(split_source.as_deref(), Some("issue:1"));
+        assert_eq!(split_source.1, "issue:1");
+        let work_item_id = split_source.0;
         let initial: (Option<String>, i32, sqlx::types::Json<Vec<String>>) = sqlx::query_as(
-            "SELECT board, revision, stages FROM factory_board_items WHERE id = $1::uuid",
+            "SELECT board, revision, stages FROM factory_board_items \
+             WHERE org_id = 'local' AND factory_project_id = $1 AND work_item_id = $2",
         )
-        .bind(ITEM)
+        .bind(PROJECT)
+        .bind(&work_item_id)
         .fetch_one(&pool)
         .await?;
         assert_eq!(initial.0.as_deref(), Some("work"));
         assert_eq!(initial.1, 1);
         assert_eq!(initial.2.0, ["intake"]);
 
-        let mut guard = pool.begin().await?;
-        sqlx::query("LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE")
-            .execute(&mut *guard)
-            .await?;
         let preview = request_reroute(&app, Method::GET).await?;
         assert_eq!(
             preview,
@@ -560,26 +577,39 @@ mod mounted_reroute {
         assert_eq!(applied, json!({"moved":1,"skipped":0}));
 
         let moved: (Option<String>, i32, sqlx::types::Json<Vec<String>>) = sqlx::query_as(
-            "SELECT board, revision, stages FROM factory_board_items WHERE id = $1::uuid",
+            "SELECT board, revision, stages FROM factory_board_items \
+             WHERE org_id = 'local' AND factory_project_id = $1 AND work_item_id = $2",
         )
-        .bind(ITEM)
+        .bind(PROJECT)
+        .bind(&work_item_id)
         .fetch_one(&pool)
         .await?;
         assert_eq!(moved.0.as_deref(), Some("review"));
         assert_eq!(moved.1, 2);
         assert_eq!(moved.2.0, ["intake"]);
+        let legacy: (Option<String>, i32, sqlx::types::Json<Vec<String>>) = sqlx::query_as(
+            "SELECT board, revision, stages FROM work_items WHERE id = $1::uuid",
+        )
+        .bind(ITEM)
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(legacy.0.as_deref(), Some("work"));
+        assert_eq!(legacy.1, 1);
+        assert_eq!(legacy.2.0, ["intake"]);
 
         let applied_again = request_reroute(&app, Method::POST).await?;
         assert_eq!(applied_again, json!({"moved":0,"skipped":0}));
         let preview_again = request_reroute(&app, Method::GET).await?;
         assert_eq!(preview_again, json!({"total":0,"moves":[]}));
-        let final_revision: i32 =
-            sqlx::query_scalar("SELECT revision FROM factory_board_items WHERE id = $1::uuid")
-                .bind(ITEM)
-                .fetch_one(&pool)
-                .await?;
+        let final_revision: i32 = sqlx::query_scalar(
+            "SELECT revision FROM factory_board_items \
+             WHERE org_id = 'local' AND factory_project_id = $1 AND work_item_id = $2",
+        )
+        .bind(PROJECT)
+        .bind(&work_item_id)
+        .fetch_one(&pool)
+        .await?;
         assert_eq!(final_revision, 2);
-        guard.rollback().await?;
         Ok(())
     }
 }

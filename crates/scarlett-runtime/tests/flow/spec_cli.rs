@@ -72,7 +72,7 @@ fn spec_103_text_report_matches_the_layout() {
         "board work",
         "completed    1  (feature 1)",
         "flow time    p50 30m 0s  p85 30m 0s  (n=1)",
-        "efficiency   83% (upper bound)",
+        "efficiency   83.4% (upper bound)",
         "constraint   execute (most time in flow)",
         "phase       kind      load  dwell       in flow",
         "intake      resting      1  39m 20s     5m 0s",

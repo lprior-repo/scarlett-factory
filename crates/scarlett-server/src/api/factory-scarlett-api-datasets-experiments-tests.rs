@@ -429,6 +429,9 @@ async fn dataset_experiment_seeded_results_finalize_and_pagination() -> Result<(
         Some(0),
     )
     .await?;
+    sqlx::query("UPDATE scarlett_experiment_results SET status='needs-review',tags='[\"review\"]'::jsonb WHERE id='r-fail'")
+        .execute(pool)
+        .await?;
 
     // results ordered by startedAt; success row has no error, failure row carries it.
     let (status, listed) = path_request(
@@ -487,6 +490,51 @@ async fn dataset_experiment_seeded_results_finalize_and_pagination() -> Result<(
         json!({"total":2,"page":1,"perPage":1,"hasMore":false})
     );
     assert_eq!(page_one["results"][0]["id"], json!("r-fail"));
+    assert_eq!(page_one["results"][0]["tags"], json!(["review"]));
+    assert_eq!(page_one["results"][0]["status"], json!("needs-review"));
+
+    let (_, status_filtered) = path_request(
+        &router,
+        Method::GET,
+        "/api/datasets/ds/experiments/e-seed/results?status=needs-review",
+        Value::Null,
+    )
+    .await?;
+    assert_eq!(status_filtered["pagination"]["total"], json!(1));
+    assert_eq!(status_filtered["results"][0]["id"], json!("r-fail"));
+    let (_, tags_filtered) = path_request(
+        &router,
+        Method::GET,
+        "/api/datasets/ds/experiments/e-seed/results?tags=review",
+        Value::Null,
+    )
+    .await?;
+    assert_eq!(tags_filtered["pagination"]["total"], json!(1));
+    assert_eq!(tags_filtered["results"][0]["id"], json!("r-fail"));
+    let (_, no_match) = path_request(
+        &router,
+        Method::GET,
+        "/api/datasets/ds/experiments/e-seed/results?status=reviewed",
+        Value::Null,
+    )
+    .await?;
+    assert_eq!(no_match["pagination"]["total"], json!(0));
+    assert_eq!(no_match["results"], json!([]));
+
+    // The API accepts perPage=0; the empty page still advertises whether rows remain.
+    let (status, empty_page) = path_request(
+        &router,
+        Method::GET,
+        "/api/datasets/ds/experiments/e-seed/results?perPage=0&page=0",
+        Value::Null,
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        empty_page["pagination"],
+        json!({"total":2,"page":0,"perPage":0,"hasMore":true})
+    );
+    assert_eq!(empty_page["results"], json!([]));
 
     // negative page rejected by pagination validation.
     assert_eq!(

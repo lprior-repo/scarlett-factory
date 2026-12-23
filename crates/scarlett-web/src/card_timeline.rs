@@ -17,14 +17,37 @@ pub(super) struct StageEntry {
     pub exited_by: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(from = "Vec<serde_json::Value>")]
+pub(super) struct StageHistory {
+    pub(super) entries: Vec<StageEntry>,
+    pub(super) omitted: usize,
+}
+
+impl From<Vec<serde_json::Value>> for StageHistory {
+    fn from(raw: Vec<serde_json::Value>) -> Self {
+        let total = raw.len();
+        let entries: Vec<StageEntry> = raw
+            .into_iter()
+            .filter(serde_json::Value::is_object)
+            .filter_map(|entry| serde_json::from_value(entry).ok())
+            .collect();
+        Self {
+            omitted: total - entries.len(),
+            entries,
+        }
+    }
+}
+
 #[component]
 pub(super) fn CardTimeline(latest: ReadSignal<Option<Item>>) -> Element {
     let latest = latest.read();
     let Some(item) = latest.as_ref() else {
         return rsx! {};
     };
-    let entries = &item.stage_history;
-    if entries.is_empty() {
+    let entries = &item.stage_history.entries;
+    let omitted = item.stage_history.omitted;
+    if entries.is_empty() && omitted == 0 {
         return rsx! {
             p { class: "muted", "data-testid": "card-timeline-empty", "No stage history yet." }
         };
@@ -33,11 +56,16 @@ pub(super) fn CardTimeline(latest: ReadSignal<Option<Item>>) -> Element {
     rsx! {
         section { class: "card-timeline", "data-testid": "card-timeline", "aria-label": "Stage history",
             h3 { "Stage history" }
+            if omitted > 0 {
+                p { role: "status", "Stage history is incomplete. {omitted} invalid entries omitted." }
+            }
             ol {
                 for (index, entry) in entries.iter().enumerate() {
                     {
                         let current = entry.exited_at.is_none();
-                        let state = if current { "current" } else { "exited" };
+                        let state = if current {
+                            if omitted == 0 { "current" } else { "unknown" }
+                        } else { "exited" };
                         let count = visits.entry(entry.stage.as_str()).or_default();
                         *count += 1;
                         let visit = *count;
@@ -49,8 +77,8 @@ pub(super) fn CardTimeline(latest: ReadSignal<Option<Item>>) -> Element {
                                 "data-stage": "{entry.stage}", "data-state": "{state}", "data-visit": "{visit}",
                                 div { class: "card-timeline-head",
                                     strong { class: "card-timeline-stage", "data-testid": "card-timeline-stage", "{entry.stage}" }
-                                    if visit > 1 { span { class: "muted", "Visit {visit}" } }
-                                    if current {
+                                    if omitted == 0 && visit > 1 { span { class: "muted", "Visit {visit}" } }
+                                    if current && omitted == 0 {
                                         span { class: "badge", "data-testid": "card-timeline-current", "Current" }
                                     }
                                 }

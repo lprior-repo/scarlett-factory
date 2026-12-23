@@ -119,6 +119,7 @@ fn group(external_id: &str, payload: Value, open_count: i64) -> HistoryGroup {
         open_count,
         current_deleted: (open_count > 0).then_some(false),
         current_projection: (open_count > 0).then(|| payload.to_string()),
+        current_projection_bytes: None,
         projections_fit: true,
     }
 }

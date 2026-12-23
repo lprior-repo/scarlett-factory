@@ -80,6 +80,11 @@ async fn registered_workspace_search_enforces_limits_mode_and_owner_scope() -> T
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{limited}");
     assert_eq!(limited["error"], "Workspace search resource limit exceeded");
     fs::remove_file(fixture.checkout.join("large.rs"))?;
+    let (status, zero_top_k) = fixture
+        .request(Method::GET, &format!("{base}?query=needle&topK=0"), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{zero_top_k}");
+    assert_eq!(zero_top_k["results"], json!([]));
     for mode in ["vector", "hybrid"] {
         let (status, unsupported) = fixture
             .request(Method::GET, &format!("{base}?query=needle&mode={mode}"), None)

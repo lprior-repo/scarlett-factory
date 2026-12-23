@@ -1,3 +1,5 @@
+mod mutations;
+
 use dioxus::prelude::*;
 use gloo_net::http::Request;
 use js_sys::{Reflect, Uint8Array};
@@ -7,6 +9,7 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::{ReadableStreamDefaultReader, TextDecodeOptions, TextDecoder};
 
 use crate::{ErrorNotice, Route, api};
+use mutations::{Change, CreateAgent, DeleteAgent, Selection};
 
 const AGENTS: &str = "/api/stored/agents";
 const AGENT_PAGE_SIZE: u32 = 100;
@@ -200,7 +203,11 @@ fn draft_preview_error(
     let Ok((saved_instructions, saved_model)) = config.editable_fields() else {
         return Some("This draft cannot be previewed until its settings are editable.");
     };
-    if config.resolved_version_id.as_deref().is_none_or(str::is_empty) {
+    if config
+        .resolved_version_id
+        .as_deref()
+        .is_none_or(str::is_empty)
+    {
         return Some("This draft has no saved version to preview.");
     }
     (saved_instructions != instructions || saved_model != model)
@@ -455,7 +462,8 @@ fn accept_sse_frame(
                         matches!(
                             step.get("finishReason").and_then(serde_json::Value::as_str),
                             Some("suspended" | "error" | "abort")
-                        ) || step.pointer("/stepResult/reason")
+                        ) || step
+                            .pointer("/stepResult/reason")
                             .and_then(serde_json::Value::as_str)
                             .is_some_and(|reason| matches!(reason, "error" | "abort"))
                     })
@@ -469,7 +477,7 @@ fn accept_sse_frame(
 #[component]
 pub(super) fn StoredAgents() -> Element {
     let mut catalog = use_resource(agents);
-    let mut selected = use_signal(|| None::<String>);
+    let mut selected = use_signal(Selection::default);
     let mut versions_state = use_signal(|| None::<Result<Vec<Version>, String>>);
     let mut busy = use_signal(|| false);
     let mut notice = use_signal(|| None::<Result<String, String>>);
@@ -485,12 +493,26 @@ pub(super) fn StoredAgents() -> Element {
     let mut draft_preview_output = use_signal(String::new);
     let mut draft_preview_status = use_signal(|| None::<Result<String, String>>);
     let mut preview_busy = use_signal(|| false);
+    let on_change = use_callback(move |change: Change| {
+        let update = selected.write().apply(change);
+        if update.refresh {
+            catalog.restart();
+        }
+        if update.cleared {
+            versions_state.set(None);
+            editor_open.set(false);
+            editor_state.set(None);
+            editor_error.set(None);
+        }
+        notice.set(Some(update.notice));
+    });
 
     rsx! {
         main { class: "workflow-history", "data-testid": "stored-agents",
             Link { to: Route::Home {}, "Back to Scarlett" }
             h1 { "Stored agents" }
             p { "Choose a published stored agent to review versions, edit a durable draft, or preview its published version." }
+            CreateAgent { on_change: move |change| on_change.call(change) }
             match &*catalog.read() {
                 None => rsx! { p { role: "status", "Loading stored agents…" } },
                 Some(Err(error)) => rsx! { ErrorNotice { message: format!("Could not load stored agents: {error}") } },
@@ -509,7 +531,7 @@ pub(super) fn StoredAgents() -> Element {
                                             if busy() || preview_busy() { return; }
                                             let request = versions_request() + 1;
                                             versions_request.set(request);
-                                            selected.set(Some(id.clone()));
+                                            selected.write().select(id.clone());
                                             versions_state.set(None);
                                             notice.set(None);
                                             editor_open.set(false);
@@ -536,9 +558,10 @@ pub(super) fn StoredAgents() -> Element {
                     }
                 },
             }
-            if let Some(agent_id) = selected.read().clone() {
+            DeleteAgent { selection: selected, blocked: busy() || preview_busy(), on_change: move |change| on_change.call(change) }
+            if let Some(agent_id) = selected.read().as_deref().map(str::to_owned) {
                 h2 { "Stored agent: {agent_id}" }
-                section { class: "stored-agent-editor", "aria-label": "Stored agent settings",
+                section { class: "stored-agent-editor factory-details-form", "aria-label": "Stored agent settings",
                     button {
                         r#type: "button",
                         disabled: busy() || preview_busy(),
@@ -673,7 +696,7 @@ pub(super) fn StoredAgents() -> Element {
                         }
                     }
                 }
-                section { class: "stored-agent-preview", "aria-label": "Stored agent preview",
+                section { class: "stored-agent-preview session-composer", "aria-label": "Stored agent preview",
                     h3 { "Preview published agent" }
                     p { "This sends a real request to the selected published agent. Preview messages are not saved." }
                     label { r#for: "stored-agent-preview-prompt", "Prompt" }
@@ -724,7 +747,7 @@ pub(super) fn StoredAgents() -> Element {
                         ErrorNotice { message: format!("Preview did not complete: {message}") }
                     }
                 }
-                section { class: "stored-agent-preview", "aria-label": "Stored agent draft preview",
+                section { class: "stored-agent-preview session-composer", "aria-label": "Stored agent draft preview",
                     h3 { "Preview saved draft" }
                     p { "Save settings first, then send a real request using the durable draft. Preview messages are not saved." }
                     label { r#for: "stored-agent-draft-preview-prompt", "Prompt" }
@@ -851,141 +874,4 @@ pub(super) fn StoredAgents() -> Element {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{AgentConfig, MAX_INSTRUCTIONS_CHARS, MAX_MODEL_CHARS, validate_editor};
-
-    #[test]
-    fn editor_fields_accept_only_the_supported_stored_agent_config() {
-        let supported: AgentConfig = serde_json::from_value(serde_json::json!({
-            "id":"agent-1",
-            "instructions":"Use durable instructions",
-            "model":{"provider":"openai","name":"gpt-4o-mini"},
-            "resolvedVersionId":"version-2"
-        }))
-        .unwrap();
-        assert_eq!(
-            supported.editable_fields().unwrap(),
-            ("Use durable instructions", "gpt-4o-mini")
-        );
-
-        let block_instructions: AgentConfig = serde_json::from_value(serde_json::json!({
-            "id":"agent-1",
-            "instructions":[{"type":"text","content":"generated"}],
-            "model":{"provider":"openai","name":"gpt-4o-mini"}
-        }))
-        .unwrap();
-        assert!(block_instructions.editable_fields().is_err());
-
-        let other_provider: AgentConfig = serde_json::from_value(serde_json::json!({
-            "id":"agent-1",
-            "instructions":"plain",
-            "model":{"provider":"anthropic","name":"claude"}
-        }))
-        .unwrap();
-        assert!(other_provider.editable_fields().is_err());
-    }
-
-    #[test]
-    fn editor_rejects_oversized_instructions_and_non_native_model_ids() {
-        assert!(validate_editor(&"x".repeat(MAX_INSTRUCTIONS_CHARS), "gpt-4o-mini").is_ok());
-        assert!(validate_editor(&"x".repeat(MAX_INSTRUCTIONS_CHARS + 1), "gpt-4o-mini").is_err());
-        assert!(validate_editor("plain", &"m".repeat(MAX_MODEL_CHARS + 1)).is_err());
-        assert!(validate_editor("plain", "gpt / latest").is_err());
-        assert!(validate_editor("plain", "gpt-4o-mini").is_ok());
-    }
-
-    #[test]
-    fn preview_stream_requires_finish_and_done_and_rejects_suspension() {
-        let mut saw_finish = false;
-        let mut saw_failure = false;
-        let mut saw_done = false;
-        let mut reply_chars = 0;
-        super::accept_sse_frame(
-            "data: {\"type\":\"finish\",\"payload\":{\"output\":{\"steps\":[{\"finishReason\":\"suspended\"}]}}}",
-            &mut saw_finish,
-            &mut saw_failure,
-            &mut saw_done,
-            &mut reply_chars,
-            &mut |_| {},
-        )
-        .unwrap();
-        assert!(!super::successful_terminal(saw_finish, saw_failure, saw_done));
-        super::accept_sse_frame(
-            "data: [DONE]",
-            &mut saw_finish,
-            &mut saw_failure,
-            &mut saw_done,
-            &mut reply_chars,
-            &mut |_| {},
-        )
-        .unwrap();
-        assert!(!super::successful_terminal(saw_finish, saw_failure, saw_done));
-
-        saw_finish = false;
-        saw_failure = false;
-        saw_done = false;
-        super::accept_sse_frame(
-            "data: {\"type\":\"finish\",\"payload\":{\"output\":{\"steps\":[{\"finishReason\":\"stop\"}]},\"stepResult\":{\"reason\":\"stop\"}}}",
-            &mut saw_finish,
-            &mut saw_failure,
-            &mut saw_done,
-            &mut reply_chars,
-            &mut |_| {},
-        )
-        .unwrap();
-        assert!(!super::successful_terminal(saw_finish, saw_failure, saw_done));
-        super::accept_sse_frame(
-            "data: [DONE]",
-            &mut saw_finish,
-            &mut saw_failure,
-            &mut saw_done,
-            &mut reply_chars,
-            &mut |_| {},
-        )
-        .unwrap();
-        assert!(super::successful_terminal(saw_finish, saw_failure, saw_done));
-    }
-
-    #[test]
-    fn preview_stream_parser_emits_text_deltas_and_surfaces_stream_errors() {
-        let mut reply = String::new();
-        let mut saw_finish = false;
-        let mut saw_failure = false;
-        let mut saw_done = false;
-        let mut reply_chars = 0;
-        super::accept_sse_frame(
-            "data: {\"type\":\"text-delta\",\"payload\":{\"text\":\"hé\"}}",
-            &mut saw_finish,
-            &mut saw_failure,
-            &mut saw_done,
-            &mut reply_chars,
-            &mut |text| reply.push_str(text),
-        )
-        .unwrap();
-        assert_eq!(reply, "hé");
-
-        let error = super::accept_sse_frame(
-            "data: {\"type\":\"error\",\"payload\":{\"error\":{\"message\":\"provider failed\"}}}",
-            &mut saw_finish,
-            &mut saw_failure,
-            &mut saw_done,
-            &mut reply_chars,
-            &mut |_| {},
-        )
-        .unwrap_err();
-        assert_eq!(error, "provider failed");
-    }
-
-    #[test]
-    fn preview_stream_framer_accepts_lf_and_crlf_frames() {
-        assert_eq!(
-            super::next_sse_frame("data: first\n\ndata: second"),
-            Some((11, 2))
-        );
-        assert_eq!(
-            super::next_sse_frame("data: first\r\n\r\ndata: second"),
-            Some((11, 4))
-        );
-        assert_eq!(super::next_sse_frame("data: unfinished"), None);
-    }
-}
+mod tests;

@@ -12,17 +12,12 @@ use crate::sandbox::{JobRequest, SandboxError, Toolchain};
 
 const CP: &str = "/usr/bin/cp";
 
-/// An open handle on a cached toolchain directory whose integrity stamp
-/// matched when it was opened.
-///
-/// A job that mounts the handle keeps the directory it verified even if the
-/// cache path is renamed or replaced afterwards. The handle does not freeze
-/// the files: in-place edits stay possible, and only the stamp check of the
-/// next preparation catches them.
 #[derive(Debug)]
 pub(crate) struct PinnedToolchain {
     pub(crate) image_key: String,
+    image: File,
     directory: File,
+    stamp: String,
 }
 
 impl PinnedToolchain {
@@ -130,17 +125,7 @@ impl CompilerImageStore {
         let image = images.join(&image_key);
         let staged_toolchain = image.join("toolchain");
 
-        let lock_path = images.join(format!("{image_key}.lock"));
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(&lock_path)
-            .map_err(|error| staging_error(&lock_path, error))?;
-        lock.lock()
-            .map_err(|error| staging_error(&lock_path, error))?;
+        let _lock = lock_image(&images, &image_key)?;
         match fs::symlink_metadata(&image) {
             Ok(metadata) => {
                 if metadata.file_type().is_symlink() || !metadata.is_dir() {
@@ -200,6 +185,23 @@ impl CompilerImageStore {
             },
             Err(error) => Err(staging_error(&image, error)),
         }
+    }
+
+    pub(crate) fn verify_completed_toolchain(&self, pinned: &PinnedToolchain) -> Result<(), SandboxError> {
+        let images = self.root.join("images");
+        let image = images.join(&pinned.image_key);
+        let mounted = pinned_toolchain_path(&pinned.directory);
+        match tree_metadata_digest_from(&mounted) {
+            Ok(stamp) if stamp == pinned.stamp => return Ok(()),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(staging_error(&image, error)),
+        }
+        let quarantine_detail = match quarantine_pinned_image(&images, &image, pinned) {
+            Ok(()) => String::new(),
+            Err(error) => format!("; quarantine failed: {error}"),
+        };
+        Err(SandboxError::CompilerImageChanged { quarantine_detail })
     }
 
     pub(crate) async fn prepare_target(
@@ -937,6 +939,48 @@ fn valid_digest(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+fn lock_image(images: &Path, key: &str) -> Result<File, SandboxError> {
+    let lock_path = images.join(format!("{key}.lock"));
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(&lock_path)
+        .map_err(|error| staging_error(&lock_path, error))?;
+    lock.lock().map_err(|error| staging_error(&lock_path, error))?;
+    Ok(lock)
+}
+
+fn quarantine_pinned_image(
+    images: &Path,
+    image: &Path,
+    pinned: &PinnedToolchain,
+) -> Result<(), SandboxError> {
+    let _lock = lock_image(images, &pinned.image_key)?;
+    if same_directory(image, &pinned.image)?
+        && same_directory(&image.join("toolchain"), &pinned.directory)?
+    {
+        quarantine_corrupt_image(images, image)?;
+    }
+    Ok(())
+}
+
+fn same_directory(path: &Path, pinned: &File) -> Result<bool, SandboxError> {
+    let present = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(staging_error(path, error)),
+    };
+    let pinned = pinned.metadata().map_err(|error| staging_error(path, error))?;
+    Ok(present.is_dir() && present.dev() == pinned.dev() && present.ino() == pinned.ino())
+}
+
+fn pinned_toolchain_path(directory: &File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}/.", directory.as_raw_fd()))
+}
+
 fn quarantine_corrupt_image(images: &Path, image: &Path) -> Result<(), SandboxError> {
     let entry = image.file_name().ok_or_else(|| SandboxError::Staging {
         message: "compiler image cache entry is unnamed".into(),
@@ -1076,7 +1120,7 @@ fn pin_verified_toolchain(
     // can be said about its bytes.
     let proc_fd = Path::new("/proc/self/fd");
     fs::metadata(proc_fd).map_err(|error| PinError::Unverified(staging_error(proc_fd, error)))?;
-    let toolchain_path = PathBuf::from(format!("/proc/self/fd/{}/.", toolchain.as_raw_fd()));
+    let toolchain_path = pinned_toolchain_path(&toolchain);
     if !usable_toolchain(&toolchain_path) {
         return Err(corrupt("cached Rust toolchain is incomplete"));
     }
@@ -1089,7 +1133,9 @@ fn pin_verified_toolchain(
     }
     Ok(PinnedToolchain {
         image_key: expected_key.to_owned(),
+        image: File::from(image_fd),
         directory: toolchain,
+        stamp: actual_stamp,
     })
 }
 

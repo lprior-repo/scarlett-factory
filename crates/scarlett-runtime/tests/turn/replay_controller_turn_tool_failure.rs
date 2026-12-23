@@ -8,7 +8,8 @@ use scarlett_runtime::turn::controller_chat::{
 };
 use scarlett_runtime::turn::controller_turn::{
     ApprovalDecision, AsyncApprovalGate, AsyncEventSink, AsyncRowSink, AsyncToolRunner, AsyncTurnDeps,
-    Clock, IdSource, RequestBudget, TurnCompletion, TurnConfig, send_async_streaming,
+    Clock, IdSource, InteractiveTool, RequestBudget, ToolPermission, TurnCompletion, TurnConfig,
+    TurnTerminalReason, send_async_streaming,
 };
 use scarlett_runtime::turn::thread_history::ThreadHistory;
 use serde_json::{Value, json};
@@ -88,6 +89,14 @@ impl AsyncToolRunner for ScriptedTools {
 struct ApproveAll;
 
 impl AsyncApprovalGate for ApproveAll {
+    fn arm_interactive(&mut self, _call: &str, _name: &str) -> Result<String, FactoryError> {
+        Ok("fixture-run".to_owned())
+    }
+
+    fn await_interactive<'a>(&'a mut self, _call: &'a str) -> TurnFuture<'a, Result<Option<Value>, FactoryError>> {
+        Box::pin(async { Ok(Some(json!("yes"))) })
+    }
+
     fn arm<'a>(
         &'a mut self,
         _call_id: &'a str,
@@ -260,7 +269,7 @@ impl AsyncEventSink for TestEvents {
 
 async fn send_case(
     chunks: Vec<Value>,
-    tools: &mut ScriptedTools,
+    tools: &mut dyn AsyncToolRunner,
     approval: &mut dyn AsyncApprovalGate,
     sink: &mut dyn AsyncRowSink,
     cancel: CancelFlag,
@@ -331,6 +340,55 @@ fn assert_live_closed_once(events: &[Value], id: &Value) -> TestResult {
         1,
         "assistant message_end must be emitted exactly once"
     );
+    Ok(())
+}
+
+struct PolicyChanges {
+    checks: usize,
+    executions: usize,
+    suspended: bool,
+}
+
+impl AsyncToolRunner for PolicyChanges {
+    fn tool_permission<'a>(&'a mut self, _name: &'a str) -> TurnFuture<'a, ToolPermission> {
+        self.checks += 1;
+        let permission = if self.checks == 1 { ToolPermission::Ask } else { ToolPermission::Unavailable };
+        Box::pin(async move { permission })
+    }
+
+    fn interactive<'a>(&'a mut self, _name: &'a str, _args: &'a Value) -> TurnFuture<'a, Option<InteractiveTool>> {
+        let suspended = self.suspended;
+        Box::pin(async move { suspended.then(|| InteractiveTool::Suspend(json!({}))) })
+    }
+
+    fn run<'a>(&'a mut self, _name: &'a str, _args: &'a Value) -> TurnFuture<'a, Result<Value, FactoryError>> {
+        self.executions += 1;
+        Box::pin(async { Ok(Value::Null) })
+    }
+
+    fn resume_interactive<'a>(&'a mut self, _name: &'a str, _payload: Value, answer: Value) -> TurnFuture<'a, Result<Value, FactoryError>> {
+        self.executions += 1;
+        Box::pin(async move { Ok(answer) })
+    }
+}
+
+#[tokio::test]
+async fn unavailable_policy_after_human_response_blocks_both_execution_paths() -> TestResult {
+    for suspended in [false, true] {
+        let mut tools = PolicyChanges { checks: 0, executions: 0, suspended };
+        let result = send_case(
+            vec![tool_call_chunk(0, "call", "echo", "{}"), finish_chunk()],
+            &mut tools,
+            &mut ApproveAll,
+            &mut SavedRows::default(),
+            Arc::new(AtomicBool::new(false)),
+        ).await;
+        assert_eq!(tools.executions, 0);
+        assert_eq!(count_events(&result.events, if suspended { "tool_suspended" } else { "tool_approval_required" }), 1);
+        assert!(result.events.iter().any(|event| event["type"] == "tool_end"
+            && event["denied"] == true
+            && event["result"].as_str().is_some_and(|reason| reason.contains("permissions are unavailable"))));
+    }
     Ok(())
 }
 
@@ -450,7 +508,7 @@ async fn failing_sink_on_tool_failure_propagates_sink_error() -> TestResult {
 }
 
 #[tokio::test]
-async fn cancellation_mid_tool_skips_persistence_entirely() -> TestResult {
+async fn cancellation_at_approval_saves_only_the_finished_tool() -> TestResult {
     for released in [
         ApprovalDecision::Approved,
         ApprovalDecision::Denied {
@@ -480,12 +538,34 @@ async fn check_cancelled_gate(released: ApprovalDecision) -> TestResult {
         released,
     };
     let outcome = send_case(chunks, &mut tools, &mut gate, &mut sink, cancel).await;
-    let error = outcome
-        .result
-        .err()
-        .ok_or("cancellation reported as success")?;
-    assert_eq!(error.to_string(), "controller turn cancelled");
-    assert!(sink.0.is_empty(), "cancelled turn must persist nothing");
+    assert_eq!(outcome.result?.terminal, TurnTerminalReason::Aborted);
+    let [user, assistant] = sink.0.as_slice() else {
+        return Err(format!("expected user and assistant rows, got {:?}", sink.0).into());
+    };
+    assert_eq!(user["content"]["parts"][0]["text"], PROMPT);
+    let saved_calls: Vec<_> = assistant["content"]["parts"]
+        .as_array()
+        .ok_or("assistant parts missing")?
+        .iter()
+        .filter(|part| part["type"] == "tool-invocation")
+        .map(|part| {
+            (
+                part["toolInvocation"]["toolCallId"].as_str(),
+                part["toolInvocation"]["state"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(saved_calls, [(Some("call_0"), Some("result"))]);
+    assert!(!assistant.to_string().contains("not approved"));
+    let ends: Vec<_> = outcome
+        .events
+        .iter()
+        .filter(|event| event["type"] == "agent_end")
+        .map(|event| event["reason"].as_str())
+        .collect();
+    assert_eq!(ends, [Some("aborted")]);
+    let ids = assistant_message_ids(&outcome.events);
+    assert_live_closed_once(&outcome.events, &ids[0])?;
     assert_eq!(tools.runs, 1, "only the pre-cancellation call ran");
     assert_eq!(count_events(&outcome.events, "tool_end"), 1);
     assert_eq!(outcome.provider_calls, 1);

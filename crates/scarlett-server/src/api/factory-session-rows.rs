@@ -38,6 +38,17 @@ const SESSIONS: &str = "SELECT s.id::text AS id, s.session_id, s.project_reposit
         AND (s.visibility IS DISTINCT FROM 'private' OR s.user_id = $1) \
     LIMIT $4";
 
+const ACTIVE_REPOSITORY_FREE_SESSIONS: &str = "SELECT DISTINCT ON (r.session_id) r.binding_id AS id, \
+    r.session_id, ''::text AS project_repository_id, 'factory-project:' || $2 AS user_id, \
+    r.branch, r.work_item_name AS title, false AS private, \
+    to_timestamp(r.started_at::double precision / 1000) AS created_at, \
+    to_timestamp(r.started_at::double precision / 1000) AS updated_at \
+    FROM factory_open_runs r \
+    WHERE r.org_id=$1 AND r.factory_project_id=$2 AND r.closed_at IS NULL AND r.started_at IS NOT NULL \
+    AND r.thread_id=ANY($3) AND NOT EXISTS (SELECT 1 FROM source_control_sessions s \
+        WHERE s.org_id=r.org_id AND s.session_id=r.session_id) \
+    ORDER BY r.session_id, r.started_at DESC, r.kickoff_id DESC LIMIT $4";
+
 const RAW_SCOPE_STORED: &str = "SELECT EXISTS (SELECT 1 FROM source_control_sessions \
     WHERE org_id = $1 AND factory_project_id = $2) \
     OR EXISTS (SELECT 1 FROM factory_boards WHERE org_id = $1 AND factory_project_id = $2) \
@@ -245,10 +256,18 @@ pub(super) async fn get(
             ))?));
         }
     }
-    let sessions = visible_sessions(&mut tx, project_id, integrations).await?;
+    let mut sessions = visible_sessions(&mut tx, project_id, integrations).await?;
     let cards = project_cards(&mut tx, LOCAL, project_id).await?;
     let awaiting = waiting_cards(&mut tx, LOCAL, project_id, CardDecision::AwaitingPerson).await?;
-    let running_threads: HashSet<String> = live_runs.active_thread_ids().into_iter().collect();
+    let live_threads = live_runs.active_thread_ids();
+    if !live_threads.is_empty() {
+        let remaining = MAX_SESSIONS - sessions.len() as i64;
+        let active: Vec<Session> = sqlx::query_as(ACTIVE_REPOSITORY_FREE_SESSIONS)
+            .bind(LOCAL).bind(project_id).bind(&live_threads).bind(remaining)
+            .fetch_all(&mut *tx).await?;
+        sessions.extend(active);
+    }
+    let running_threads: HashSet<String> = live_threads.into_iter().collect();
     let mut running = running_threads.clone();
     let mut parked = HashSet::new();
     for session in &sessions {
@@ -265,6 +284,12 @@ pub(super) async fn get(
             }
         }
     }
+    let session_ids: Vec<&str> = sessions.iter().map(|session| session.session_id.as_str()).collect();
+    let saved: Vec<String> = sqlx::query_scalar(
+        "SELECT session_id FROM public.controller_pending_invocations
+         WHERE session_id=ANY($1) AND (phase='waiting' OR (phase='answered' AND owner_id<>$2)) AND (NOT dispatched OR owner_id=$2)",
+    ).bind(session_ids).bind(&registry.wait_owner).fetch_all(&mut *tx).await?;
+    parked.extend(saved.iter().map(String::as_str));
     let Some(entries) = session_entries(&sessions, &cards, &awaiting, &running, &parked) else {
         return Ok(Read::ServerError("Failed to build session rows"));
     };
