@@ -14,6 +14,7 @@ const MAX_WINDOW: usize = 999_999;
 
 #[path = "board_start.rs"]
 pub(crate) mod board_start;
+mod drag;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Options {
@@ -126,6 +127,7 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
         view.restart();
         queue.restart();
     };
+    let drag = drag::use_drag(&project_id, &board_id, settlements, refresh);
     let loaded = definition.read();
     let board = match &*loaded {
         Some(Ok(board)) => board,
@@ -176,6 +178,7 @@ pub(super) fn BoardScreen(project_id: String, board_id: String, item: Option<Str
                         settlements,
                         card_refresh,
                         refresh: EventHandler::new(refresh),
+                        drag,
                     }),
                 Some(Err(error)) => rsx! {
                     ErrorNotice { message: error.to_string() }
@@ -267,6 +270,7 @@ struct ViewActions {
     settlements: Signal<VecDeque<feed::Settlement>>,
     card_refresh: Signal<u64>,
     refresh: EventHandler<()>,
+    drag: drag::Drag,
 }
 
 fn render_view(
@@ -286,7 +290,8 @@ fn render_view(
     match item.and_then(|id| cards.get(id)) {
         Some(card) => {
             let targets = move_targets(board_id, board, &card.stages);
-            rsx! { CardDetails { key: "{card.id}", project_id: project.to_string(), board_id: board_id.to_string(),
+            rsx! {
+                CardDetails { key: "{card.id}", project_id: project.to_string(), board_id: board_id.to_string(),
             card: (**card).clone(), targets, phases: board.phases.clone(), settlements: actions.settlements,
             card_refresh: (actions.card_refresh)(), on_refresh: actions.refresh } }
         }
@@ -296,13 +301,7 @@ fn render_view(
                 Link { to: board_route(project, board_id, None), "Back to board" }
             }
             p { class: "board-result-count muted", "{data.matching_total} of {data.board_total} work items" }
-            div { class: "phase-list",
-                for view in &data.phases {
-                    if let Some(phase) = board.phases.iter().find(|phase| phase.key == view.phase) {
-                        { render_phase(phase, view, &cards, project, board_id, positions, actions.show_more) }
-                    }
-                }
-            }
+            { drag::phases(board, data, &cards, project, board_id, positions, actions) }
         },
     }
 }
@@ -317,57 +316,6 @@ fn phase_kind_label(kind: api::PhaseKind) -> &'static str {
 
 pub(super) fn render_queue_badge(position: u64) -> Element {
     rsx! { span { class: "run-queue-badge", "Queued (#{position})" } }
-}
-
-fn render_phase(
-    phase: &api::Phase,
-    view: &api::PhaseView,
-    cards: &HashMap<&str, &api::Card>,
-    project: &str,
-    board_id: &str,
-    positions: &HashMap<&str, u64>,
-    show_more: EventHandler<String>,
-) -> Element {
-    let phase_id = phase.key.clone();
-    let icon = match phase.key.as_str() {
-        "intake" => Icon::Intake,
-        "planning" => Icon::Plan,
-        "execute" => Icon::Build,
-        "pr-review" | "review" => Icon::Review,
-        "done" => Icon::Done,
-        "canceled" => Icon::Cancel,
-        _ => Icon::Workflow,
-    };
-    rsx! {
-        details { key: "{phase.key}", class: "phase", open: !view.cards.is_empty(),
-            "data-phase": "{phase.key}",
-            "data-phase-kind": phase_kind_label(phase.kind),
-            summary {
-                span { class: "phase-icon", {icon.draw()} }
-                span { "{phase.name}" }
-                span { class: "count", "{view.total}" }
-            }
-            ul { class: "cards",
-                for stamp in &view.cards {
-                    if let Some(card) = cards.get(stamp.id.as_str()) {
-                        li { key: "{card.id}",
-                            Link { to: board_route(project, board_id, Some(card.id.clone())),
-                                {Icon::Item.draw()}
-                                span { "{card.title}" }
-                                if let Some(position) = positions.get(card.id.as_str()) {
-                                    { render_queue_badge(*position) }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if view.cards.is_empty() { p { class: "muted", "No work items" } }
-            if view.cards.len() < view.total && view.cards.len() < MAX_WINDOW {
-                button { onclick: move |_| show_more.call(phase_id.clone()), "Show more" }
-            }
-        }
-    }
 }
 
 fn move_targets(board_id: &str, board: &api::Board, stages: &[String]) -> Vec<api::Phase> {
@@ -432,7 +380,7 @@ fn CreateCardForm(
     if !open {
         return rsx! {
             if let Some(id) = created() {
-                p { role: "status", "Work item created. "
+                p { class: "actions board-move-status", role: "status", "Work item created. "
                     Link { to: board_route(&project_id, &board_id, Some(id)), "Open new work item" }
                     button { onclick: move |_| created.set(None), "Dismiss" }
                 }
@@ -486,6 +434,14 @@ enum MoveStatus {
     Waiting(String),
     Moved,
     Failed(String),
+}
+
+async fn submit_move(project: &str, board: &str, item: &(String, u64), stage: &str) -> MoveStatus {
+    match api::move_card(project, board, &item.0, item.1, stage).await {
+        Ok(api::MoveResponse::Settled { result }) => move_status(&result),
+        Ok(api::MoveResponse::Pending { input_id }) => MoveStatus::Waiting(input_id),
+        Err(error) => MoveStatus::Failed(error.to_string()),
+    }
 }
 
 fn move_status(result: &api::MoveResult) -> MoveStatus {
@@ -591,13 +547,8 @@ fn MoveForm(
                     if matches!(status(), MoveStatus::Sending | MoveStatus::Waiting(_)) { return; }
                     let Some(stage) = form_text(&event, "phase").filter(|value| !value.is_empty()) else { return; };
                     status.set(MoveStatus::Sending);
-                    let result = api::move_card(&project_id, &board_id, &card(), &stage).await;
-                    let settled = match result {
-                        Ok(api::MoveResponse::Settled { result }) => move_status(&result),
-                        Ok(api::MoveResponse::Pending { input_id }) => MoveStatus::Waiting(input_id),
-                        Err(error) => MoveStatus::Failed(error.to_string()),
-                    };
-                    status.set(settled);
+                    let item = card.with(|c| (c.id.clone(), c.revision));
+                    status.set(submit_move(&project_id, &board_id, &item, &stage).await);
                     on_refresh.call(());
                 }
             },
@@ -664,6 +615,7 @@ mod tests {
                 settlements: use_signal(VecDeque::new),
                 card_refresh: use_signal(|| 0),
                 refresh: EventHandler::new(|_| {}),
+                drag: super::drag::use_drag("project", board_id, use_signal(VecDeque::new), |_| {}),
             },
         )
     }

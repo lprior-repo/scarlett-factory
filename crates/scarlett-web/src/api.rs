@@ -710,7 +710,8 @@ pub(super) struct MoveResult {
 pub(super) async fn move_card(
     id: &str,
     board: &str,
-    card: &Card,
+    card_id: &str,
+    expected_revision: u64,
     stage: &str,
 ) -> Result<MoveResponse, ApiError> {
     let request_id = web_sys::window()
@@ -720,14 +721,14 @@ pub(super) async fn move_card(
     let path = format!(
         "{}/work-items/{}/transition",
         project_path(id),
-        encode(&card.id)
+        encode(card_id)
     );
     post(
         &path,
         &MoveCard {
             board,
             stage,
-            expected_revision: card.revision,
+            expected_revision,
             request_id,
             cause: "Moved in Scarlett",
         },

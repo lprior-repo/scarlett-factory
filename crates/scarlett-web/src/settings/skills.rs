@@ -280,11 +280,13 @@ fn SkillEditor(
                 p { role: "alert", "{message}" }
             }
             if can_edit {
-                crate::ui::Button { primary: true, disabled: busy(), onclick: save, "Save skill" }
-                if reverts && (skill.edited.is_some()) {
-                    button { disabled: busy(), onclick: remove, "Revert to shipped" }
-                } else if !reverts {
-                    button { disabled: busy(), onclick: remove, "Delete skill" }
+                crate::ui::Actions {
+                    crate::ui::Button { primary: true, disabled: busy(), onclick: save, "Save skill" }
+                    if reverts && skill.edited.is_some() {
+                        button { disabled: busy(), onclick: remove, "Revert to shipped" }
+                    } else if !reverts {
+                        button { class: "danger", disabled: busy(), onclick: remove, "Delete skill" }
+                    }
                 }
             }
         }

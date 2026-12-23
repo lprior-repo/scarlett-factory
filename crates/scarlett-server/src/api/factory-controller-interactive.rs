@@ -56,8 +56,7 @@ impl PlanWorkspace {
         }
     }
 
-    async fn capture(&self, path: &str) -> Option<String> {
-        let relative = WorkspacePath::parse(path).ok()?;
+    async fn capture(&self, relative: WorkspacePath, limit: usize) -> Option<String> {
         let bytes = if let Self::Registered {
             storage,
             entry,
@@ -68,20 +67,18 @@ impl PlanWorkspace {
                 .try_read(&storage.pool, storage.integrations, "local", user)
                 .ok()??;
             checkout
-                .run(move |checkout| checkout.read_bounded(&relative, PLAN_LIMIT))
+                .run(move |checkout| checkout.read_bounded(&relative, limit))
                 .await
                 .ok()??
                 .ok()?
         } else {
             let root = self.root()?;
-            tokio::task::spawn_blocking(move || read_checkout_file(&root, &relative, PLAN_LIMIT))
+            tokio::task::spawn_blocking(move || read_checkout_file(&root, &relative, limit))
                 .await
                 .ok()?
                 .ok()?
         };
-        String::from_utf8(bytes)
-            .ok()
-            .filter(|text| !text.trim().is_empty())
+        String::from_utf8(bytes).ok()
     }
 
     async fn write(&self, path: String, content: String, cancel: CancelFlag) -> Option<()> {
@@ -137,6 +134,12 @@ impl InteractiveTools {
         {
             offered.push("factory_write_plan");
         }
+        #[cfg(target_os = "linux")]
+        if matches!(workspace, Some(PlanWorkspace::Registered { .. }))
+            && allowed(super::repository::READ)
+        {
+            offered.push(super::repository::READ);
+        }
         Self { offered, workspace }
     }
 
@@ -146,6 +149,7 @@ impl InteractiveTools {
 
     pub(super) fn schemas(&self) -> impl Iterator<Item = Value> + '_ {
         self.offered.iter().filter_map(|name| match *name {
+            super::repository::READ => Some(super::repository::read_schema()),
             "factory_write_plan" => Some(json!({"type":"function","function":{
                 "name":"factory_write_plan", "description":"Write or replace a private Markdown plan, then pass the returned path to submit_plan for review.",
                 "parameters":{"type":"object","required":["name","content"],"additionalProperties":false,
@@ -176,6 +180,21 @@ impl InteractiveTools {
             "factory_write_plan" => return None,
             _ => reject("The tool arguments are invalid."),
         })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) async fn read(&self, args: &Value) -> Value {
+        if self.offered.contains(&super::repository::READ)
+            && let Some(workspace @ PlanWorkspace::Registered { entry, .. }) = &self.workspace
+            && args.as_object().is_some_and(|fields| fields.len() == 1)
+            && let Some(path) = args["path"].as_str()
+            && let Some(relative) = super::repository::read_path(path)
+            && let Some(text) = workspace.capture(relative, 65536).await
+            && !text.contains('\0')
+        {
+            return json!({"path":path,"content":text,"revision":entry.binding().pinned_revision});
+        }
+        json!({"isError":true,"content":"Expected a readable UTF-8 repository file up to 64 KiB"})
     }
 
     pub(super) async fn write(&self, args: &Value, cancel: &CancelFlag) -> Value {
@@ -216,7 +235,9 @@ impl InteractiveTools {
             && let Some(name) = path.strip_prefix(".artifacts/plans/")
             && name.ends_with(".md")
             && !name.contains(['/', '\\', '\0'])
-            && let Some(plan) = workspace.capture(path).await
+            && let Ok(relative) = WorkspacePath::parse(path)
+            && let Some(plan) = workspace.capture(relative, PLAN_LIMIT).await
+            && !plan.trim().is_empty()
         {
             return InteractiveTool::Suspend(json!({"path":path,"plan":plan}));
         }

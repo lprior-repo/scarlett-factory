@@ -472,7 +472,7 @@ fn IntakeRules(
             header { class: "intake-header",
                 h1 { "Intake routing" }
                 if list.can_edit {
-                    button { r#type: "button", "data-testid": "intake-new-rule",
+                    crate::ui::Button { primary: true, icon: crate::ui::Icon::Add, test_id: "intake-new-rule",
                         onclick: move |_| drafting.toggle(), "New rule" }
                 }
             }
@@ -503,6 +503,7 @@ fn IntakeRules(
             if let Some(message) = notice() { ErrorNotice { message } }
             if let Some(name) = deleted() { p { role: "status", "Deleted “{name}”" } }
             if order_saved() { p { role: "status", "Intake order saved." } }
+            h2 { "Routing rules" }
             if rules.is_empty() { p { class: "muted", "No intake rules route to this board." } }
             ol { class: "intake-routes", "data-testid": "intake-routes",
                 for (route, places) in rules.into_iter().zip(placed) {
@@ -681,17 +682,7 @@ fn RouteRow(
     let order = route.position + 1;
     let target = target_label(&route.target);
     let events = route.on.join(", ");
-    let labels: Vec<String> = placements
-        .iter()
-        .map(|placement| {
-            format!(
-                "{}: {} of {}",
-                placement.event,
-                placement.place + 1,
-                placement.count
-            )
-        })
-        .collect();
+    let single_event = route.on.len() == 1;
     let toggle = {
         let (project, id, revision) = (project_id.clone(), route.id.clone(), route.revision);
         move |event: Event<FormData>| {
@@ -714,23 +705,32 @@ fn RouteRow(
     };
     rsx! {
         li { class: "intake-route", "data-testid": "intake-route", "data-enabled": "{route.enabled}",
-            span { class: "intake-order", "{order}." }
+            span { class: "intake-order", "{order}" }
             strong { "{route.name}" }
-            span { class: "intake-state", "data-testid": "intake-route-state", "{state}" }
-            span { class: "intake-target", "Routes to {target}" }
-            span { class: "intake-events", "On {events}" }
+            label { class: "intake-state", "data-testid": "intake-route-state",
+                if can_edit {
+                    input { r#type: "checkbox", "data-testid": "intake-route-enabled",
+                        aria_label: "Enable {route.name}",
+                        checked: route.enabled, disabled: busy() || editing() || moving, onchange: toggle }
+                }
+                "{state}"
+            }
+            if can_edit && !editing() {
+                button { class: "intake-edit", r#type: "button", disabled: busy() || moving,
+                    onclick: move |_| editing.set(true), "Edit" }
+            }
+            div { class: "intake-flow",
+                code { class: "intake-events", "{events}" }
+                span { aria_hidden: "true", "→" }
+                span { class: "intake-target", span { class: "visually-hidden", "Routes to " } "{target}" }
+            }
             for problem in &route.problems { p { class: "warning", "{problem}" } }
             if can_edit {
-                label {
-                    input { r#type: "checkbox", "data-testid": "intake-route-enabled",
-                        checked: route.enabled, disabled: busy() || editing(), onchange: toggle }
-                    " Enabled"
-                }
-                if !editing() {
-                    button { r#type: "button", disabled: busy() || moving, onclick: move |_| editing.set(true), "Edit" }
-                }
-                for (placement, label) in placements.into_iter().zip(labels) {
-                    span { class: "intake-placement", "data-testid": "intake-route-placement", "{label}" }
+                for placement in placements {
+                    span { class: "intake-placement", "data-testid": "intake-route-placement",
+                        if !single_event { "{placement.event} · " }
+                        "Priority {placement.place + 1} of {placement.count}"
+                    }
                     button { r#type: "button", disabled: busy() || editing() || moving || placement.place == 0,
                         onclick: move |_| on_move.call((placement.event, placement.place, placement.place - 1)),
                         "Check earlier" }
@@ -924,13 +924,15 @@ fn RouteEditor(
                     retest::Comparison { project_id, subject: test, on: checked }
                 }
             }
-            button { r#type: "submit", disabled: busy() || conflict(), "Save rule" }
-            if changed {
-                button { r#type: "button", disabled: busy(), onclick: discard, "Discard changes" }
-            } else if !conflict() {
-                button { r#type: "button", disabled: busy(), onclick: move |_| on_done.call(()), "Close editor" }
+            crate::ui::Actions {
+                crate::ui::Button { primary: true, submit: true, disabled: busy() || conflict(), "Save rule" }
+                if changed {
+                    button { r#type: "button", disabled: busy(), onclick: discard, "Discard changes" }
+                } else if !conflict() {
+                    button { r#type: "button", disabled: busy(), onclick: move |_| on_done.call(()), "Close editor" }
+                }
+                button { class: "danger", r#type: "button", disabled: busy() || conflict(), onclick: delete, "Delete rule" }
             }
-            button { r#type: "button", disabled: busy() || conflict(), onclick: delete, "Delete rule" }
             if conflict() {
                 p { class: "error", role: "alert", "data-testid": "intake-route-conflict",
                     "This rule changed elsewhere. Your draft is preserved. Reload the latest version to continue." }
@@ -992,7 +994,7 @@ fn RuleForm(
                     label { input { r#type: "checkbox", name: "{event}" } "{event}" }
                 }
             }
-            button { r#type: "submit", disabled: busy(), "Create rule" }
+            crate::ui::Button { primary: true, submit: true, disabled: busy(), "Create rule" }
             if let Some(message) = error() { ErrorNotice { message } }
         }
     }

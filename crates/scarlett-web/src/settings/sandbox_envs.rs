@@ -283,7 +283,7 @@ fn EditVariable(
                 if let Some(message) = error() { ErrorNotice { message } }
                 footer {
                     button { r#type: "button", disabled: pending(), onclick: move |_| on_cancel.call(()), "Cancel" }
-                    button { r#type: "submit", disabled: !can_save, "Save" }
+                    crate::ui::Button { primary: true, submit: true, disabled: !can_save, "Save" }
                 }
             }
         }

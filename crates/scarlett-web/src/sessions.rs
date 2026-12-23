@@ -3,6 +3,7 @@ use std::collections::HashSet;
 mod approvals;
 mod composer;
 mod model_picker;
+mod prose;
 mod thread_actions;
 mod title;
 #[cfg(test)]
@@ -528,7 +529,7 @@ fn part_view(part: &Part) -> Option<PartView<'_>> {
 
 fn part_element(part: PartView<'_>) -> Element {
     match part {
-        PartView::Text(text) => rsx! { div { class: "message-text", "{text}" } },
+        PartView::Text(text) => prose::message(text),
         PartView::Error(text) => rsx! { p { class: "error", "{text}" } },
         PartView::Reasoning(text) => rsx! {
             details { class: "message-reasoning",
@@ -727,7 +728,7 @@ fn transcript_body(feed: &Feed, on_older: EventHandler<()>, has_live_message: bo
                     "{label}"
                 }
             } else {
-                p { class: "muted", "No older messages." }
+                p { class: "thread-start", "No older messages." }
             }
             if let Some(message) = &feed.older_error {
                 ErrorNotice { message: message.clone() }
@@ -1033,7 +1034,7 @@ pub(super) fn SessionPage(
         main { class: "session-page",
             header { class: "session-page-header",
                 nav { class: "session-page-nav",
-                    Link { to: Route::FactoryHome { project_id: project_id.clone() }, "Back to factory" }
+                    Link { to: Route::FactoryHome { project_id: project_id.clone() }, "← Back to factory" }
                     ui::SessionSharingPopover { share_url: share_url.clone() }
                     thread_actions::ThreadActions {
                         project_id: project_id.clone(),
@@ -1046,17 +1047,19 @@ pub(super) fn SessionPage(
                 }
             }
             title::SessionTitle { key: "{controller}", id: controller.clone() }
-            workspace::WakeWorkspace {
-                key: "workspace-{controller}",
-                session_id: controller.clone(),
-                on_started: move |()| {
-                    models.restart();
-                    threads_revision += 1;
-                },
-            }
-            model_picker::SessionModelPicker {
-                key: "{controller}-{thread_id}",
-                data: models,
+            div { class: "thread-controls",
+                workspace::WakeWorkspace {
+                    key: "workspace-{controller}",
+                    session_id: controller.clone(),
+                    on_started: move |()| {
+                        models.restart();
+                        threads_revision += 1;
+                    },
+                }
+                model_picker::SessionModelPicker {
+                    key: "{controller}-{thread_id}",
+                    data: models,
+                }
             }
             approvals::ToolApprovals {
                 key: "{share_url}",
@@ -1087,7 +1090,7 @@ pub(super) fn SessionPage(
                     header { class: "message-header",
                         span { class: "message-role", if message.user { "You" } else { "Assistant" } }
                     }
-                    div { class: "message-text", "{message.text}" }
+                    {prose::message(&message.text)}
                 }
             }
             if matches!(&*state, Some(Ok(_))) {

@@ -3961,6 +3961,10 @@ impl AsyncToolRunner for AuthorizedTools<'_> {
             if name == "factory_write_plan" {
                 return Ok(tools.interactive.write(args, &tools.cancel).await);
             }
+            #[cfg(target_os = "linux")]
+            if name == repository::READ && tools.repository.is_none() {
+                return Ok(tools.interactive.read(args).await);
+            }
             if name == "factory_report_outcome"
                 && let Some(report) = &mut tools.outcome
             {

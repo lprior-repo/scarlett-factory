@@ -57,7 +57,7 @@ pub(super) fn SessionTitle(id: String) -> Element {
     let title = saved()
         .or_else(|| session.title.clone())
         .unwrap_or_default();
-    let heading = super::or_label(Some(&title), "Session transcript");
+    let heading = super::non_blank(&title).unwrap_or("Session transcript");
     let save_path = path.clone();
     let save = EventHandler::new(move |title: String| {
         if *busy.peek() {

@@ -231,12 +231,9 @@ fn FactoryDetailsForm(project_id: String, saved: Details) -> Element {
                 if dirty {
                     p { class: "muted", "Unsaved changes." }
                 }
-                crate::ui::Button { primary: true, submit: true, disabled: save_disabled, "Save factory details" }
-                button {
-                    r#type: "button",
-                    disabled: pending() || !dirty,
-                    onclick: cancel,
-                    "Cancel changes"
+                crate::ui::Actions {
+                    crate::ui::Button { primary: true, submit: true, disabled: save_disabled, "Save factory details" }
+                    crate::ui::Button { disabled: pending() || !dirty, onclick: cancel, "Cancel changes" }
                 }
             }
             if let Some(message) = status() {

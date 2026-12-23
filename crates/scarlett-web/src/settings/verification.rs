@@ -193,11 +193,13 @@ pub(super) fn Verification() -> Element {
                         } }
                     }
                     if let Some(message) = failure() { p { class: "error", role: "alert", "Review failed: {message}" } }
-                    button { r#type: "button", disabled: !value.enabled || value.running || busy(), onclick: action,
-                        if busy() || value.running { "Review in progress…" } else { "Run verification review" }
-                    }
-                    button { r#type: "button", disabled: busy(), onclick: refresh,
-                        if value.running { "Refresh review status" } else { "Refresh status" }
+                    crate::ui::Actions {
+                        crate::ui::Button { primary: true, disabled: !value.enabled || value.running || busy(), onclick: action,
+                            if busy() || value.running { "Review in progress…" } else { "Run verification review" }
+                        }
+                        crate::ui::Button { icon: crate::ui::Icon::Refresh, disabled: busy(), onclick: refresh,
+                            if value.running { "Refresh review status" } else { "Refresh status" }
+                        }
                     }
                 },
             }

@@ -380,8 +380,10 @@ pub(super) fn CardMetadataEditor(
                         p { "Server title: {server.title}" }
                         p { class: "description", "Server description: ", {server.description.as_deref().unwrap_or_default()} }
                     }
-                    button { r#type: "button", onclick: review, "Review my edits on latest version" }
-                    button { r#type: "button", onclick: reload, "Load server version (discards edits)" }
+                    crate::ui::Actions {
+                        button { r#type: "button", onclick: review, "Review my edits on latest version" }
+                        button { r#type: "button", onclick: reload, "Load server version (discards edits)" }
+                    }
                 }
             }
             div { class: "card-metadata-actions",
@@ -393,8 +395,10 @@ pub(super) fn CardMetadataEditor(
                 section { class: "card-delete-confirm", "data-testid": "card-delete-confirm", role: "alertdialog", "aria-labelledby": "card-delete-title", "aria-describedby": "card-delete-description",
                     h2 { id: "card-delete-title", "Delete {delete_title}?" }
                     p { id: "card-delete-description", "This removes the card, its source links, and its subscriptions. Child cards are unlinked. Linked sessions, runs, and worktrees are not deleted." }
-                    button { r#type: "button", autofocus: true, "data-testid": "card-delete-cancel", disabled: busy(), onclick: move |_| confirming_delete.set(false), "Cancel" }
-                    button { r#type: "button", "data-testid": "card-delete-submit", disabled: busy(), onclick: confirm_delete, "Confirm deletion" }
+                    crate::ui::Actions {
+                        button { r#type: "button", autofocus: true, "data-testid": "card-delete-cancel", disabled: busy(), onclick: move |_| confirming_delete.set(false), "Cancel" }
+                        button { class: "danger", r#type: "button", "data-testid": "card-delete-submit", disabled: busy(), onclick: confirm_delete, "Confirm deletion" }
+                    }
                 }
             }
             if let Some(Notice::Message(message)) = notice() { p { role: "status", "{message}" } }

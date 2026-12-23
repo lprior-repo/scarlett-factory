@@ -32,6 +32,13 @@ pub(super) const APPLY: &str = "factory_apply_patch";
 pub(super) const PUBLISH: &str = "factory_publish";
 const CANDIDATE_BRANCH_PREFIX: &str = "scarlett/";
 
+pub(super) fn read_schema() -> Value {
+    json!({"type":"function","function":{
+        "name":READ,"description":"Read a UTF-8 file up to 64 KiB from the checked out repository.",
+        "parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}
+    }})
+}
+
 pub(super) struct Repository {
     checkout: Checkout,
     pool: PgPool,
@@ -322,11 +329,7 @@ impl Repository {
             json!({"type":"function","function":{"name":name,"description":description,
                 "parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}})
         };
-        tools.push(tool(
-            READ,
-            "Read a UTF-8 file up to 64 KiB from the checked out repository.",
-            json!({"path":{"type":"string"}}),
-        ));
+        tools.push(read_schema());
         if self.writable().await? {
             tools.push(tool(APPLY,"Add, edit or delete ordinary files. Send either *** Begin Patch with *** Add File, *** Update File and *** Delete File sections, closed by *** End Patch, or a unified diff. A refused patch changes nothing and returns the reason. The independent verifier accepts only paths that its operator allows, by default the .rs files in the src directory of the verified package. Repair a failed unfiltered root run_cargo_test with another diff. After each edit rerun unfiltered run_cargo_test and obtain independent verification for the exact new tree before publishing.",json!({"patch":{"type":"string"}})));
             if self
@@ -1231,15 +1234,22 @@ async fn active_write_binding(
 }
 
 #[cfg(target_os = "linux")]
-fn read_file(root: &Path, path: &str) -> Result<Value, FactoryError> {
-    use scarlett_runtime::session_runtime::workspace_fs::{WorkspacePath, read_checkout_file};
-    let invalid = || FactoryError::new("Expected a regular repository file up to 64 KiB");
+pub(super) fn read_path(
+    path: &str,
+) -> Option<scarlett_runtime::session_runtime::workspace_fs::WorkspacePath> {
     if Path::new(path).components().any(
         |part| !matches!(part, Component::Normal(segment) if !segment.eq_ignore_ascii_case(".git")),
     ) {
-        return Err(invalid());
+        return None;
     }
-    let path_in_checkout = WorkspacePath::parse(path).map_err(|_| invalid())?;
+    scarlett_runtime::session_runtime::workspace_fs::WorkspacePath::parse(path).ok()
+}
+
+#[cfg(target_os = "linux")]
+fn read_file(root: &Path, path: &str) -> Result<Value, FactoryError> {
+    use scarlett_runtime::session_runtime::workspace_fs::read_checkout_file;
+    let invalid = || FactoryError::new("Expected a regular repository file up to 64 KiB");
+    let path_in_checkout = read_path(path).ok_or_else(invalid)?;
     let bytes = read_checkout_file(root, &path_in_checkout, 65536).map_err(|_| invalid())?;
     let text = String::from_utf8(bytes).map_err(|_| invalid())?;
     if text.contains('\0') {

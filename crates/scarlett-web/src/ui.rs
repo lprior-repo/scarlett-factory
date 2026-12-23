@@ -120,6 +120,26 @@ pub(super) fn Button(
 }
 
 #[component]
+pub(super) fn Field(id: String, label: String, children: Element) -> Element {
+    rsx! {
+        div { class: "field",
+            label { r#for: id, "{label}" }
+            {children}
+        }
+    }
+}
+
+#[component]
+pub(super) fn Actions(children: Element) -> Element {
+    rsx! { div { class: "actions", {children} } }
+}
+
+#[component]
+pub(super) fn SectionHeader(title: String, children: Element) -> Element {
+    rsx! { header { class: "section-header", h2 { "{title}" } {children} } }
+}
+
+#[component]
 pub(super) fn Panel(
     heading: &'static str,
     #[props(default)] class: &'static str,

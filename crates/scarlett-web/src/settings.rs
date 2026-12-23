@@ -495,7 +495,7 @@ fn ProfileView(session: Session) -> Element {
         section { class: "settings-group", "aria-labelledby": "settings-profile",
             h1 { id: "settings-profile", "Profile" }
             p { class: "muted", "Your signed-in identity for this Scarlett deployment." }
-            dl {
+            dl { class: "facts",
                 dt { "Name" }
                 dd { "{user.name.as_deref().unwrap_or(\"Not provided\")}" }
                 dt { "Email" }

@@ -450,7 +450,7 @@ pub(super) fn ToolApprovals(
                             }
                         },
                         _ => rsx! {
-                            PlanMarkdown { content: payload["plan"].as_str().unwrap_or_default().to_owned() }
+                            {super::prose::body(payload["plan"].as_str().unwrap_or_default())}
                             label { "Revision feedback"
                                 textarea { value: "{reply}", oninput: move |event| reply.set(event.value()) }
                             }
@@ -491,25 +491,6 @@ pub(super) fn ToolApprovals(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn PlanMarkdown(content: String) -> Element {
-    rsx! {
-        article {
-            for line in content.lines().filter(|line| !line.trim().is_empty()) {
-                if let Some(text) = line.strip_prefix("# ") {
-                    h3 { "{text}" }
-                } else if let Some(text) = line.strip_prefix("## ") {
-                    h4 { "{text}" }
-                } else if let Some(text) = line.strip_prefix("- ") {
-                    p { "• {text}" }
-                } else {
-                    p { "{line}" }
                 }
             }
         }

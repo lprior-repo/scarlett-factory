@@ -82,7 +82,7 @@ pub(super) fn Composer(
                         if stopping() { "Stopping…" } else { "Stop" }
                     }
                 }
-                button { r#type: "submit", disabled: (!active && !running) || sending() || stopping() || draft.read().trim().is_empty(),
+                crate::ui::Button { primary: true, submit: true, disabled: (!active && !running) || sending() || stopping() || draft.read().trim().is_empty(),
                     if sending() { "Sending…" } else { "Send message" }
                 }
             }
