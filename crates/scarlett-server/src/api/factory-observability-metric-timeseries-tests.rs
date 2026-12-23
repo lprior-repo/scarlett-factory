@@ -472,3 +472,35 @@ async fn validation_precedes_storage_and_disabled_store_reports_pinned_501() -> 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn grouped_labels_with_delimiters_remain_distinct() -> TestResult<()> {
+    let f = Fixture::start().await?;
+    let router = f.router(true);
+    f.metric(
+        "first",
+        "2026-02-10T10:00:00Z",
+        json!({"name":"latency","value":2,"labels":{"first":"east|blue","second":"green"}}),
+    )
+    .await?;
+    f.metric(
+        "second",
+        "2026-02-10T10:00:00Z",
+        json!({"name":"latency","value":3,"labels":{"first":"east","second":"blue|green"}}),
+    )
+    .await?;
+    let result = timeseries(
+        &router,
+        json!({"name":["latency"],"interval":"1h","aggregation":"sum","groupBy":["first","second"]}),
+    )
+    .await?;
+    let series = result["series"].as_array().ok_or("missing series")?;
+    assert_eq!(series.len(), 2);
+    assert!(series.iter().any(|group| {
+        group["name"] == r"east\|blue|green" && group["points"][0]["value"] == 2
+    }));
+    assert!(series.iter().any(|group| {
+        group["name"] == r"east|blue\|green" && group["points"][0]["value"] == 3
+    }));
+    Ok(())
+}
