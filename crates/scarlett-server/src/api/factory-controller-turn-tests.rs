@@ -1212,9 +1212,14 @@ async fn resumed_controller_dispatch_enforces_role_with_persisted_history() -> R
         // Rig groups consecutive user turns into ordered text blocks.
         assert!(
             messages.iter().any(|message| {
+                let texts = message["content"].as_array().into_iter().flatten()
+                    .filter_map(|part| part["text"].as_str()).collect::<Vec<_>>();
                 message["role"] == "user"
-                    && message["content"][0]["text"] == RESUMED_ROLE_HISTORY
-                    && message["content"][1]["text"] == "Resume using the saved plan."
+                    && matches!(texts.as_slice(), [history, phase, card, request]
+                        if *history == RESUMED_ROLE_HISTORY
+                            && phase.starts_with("<factory-phase ") && phase.contains("role=\"work\"")
+                            && card.starts_with("<factory-work-item ")
+                            && *request == "Resume using the saved plan.")
             }),
             "{messages:?}"
         );

@@ -43,6 +43,7 @@ use scarlett_runtime::turn::sandbox_tool_runner::{RUN_CARGO_CHECK, RUN_CARGO_TES
 use scarlett_runtime::turn::thread_history::ThreadHistory;
 use crate::units::factory_scarlett_api_agent_subscribe::{self as runs, ThreadRunGuard};
 use scarlett_runtime::turn::turn_wire::WireKind;
+use crate::units::factory_webhooks::authoring::RunStateError;
 use scarlett_runtime::turn_pg::{PgTurnRowSink, TurnStoreScope, history::load_prompt_history};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1861,6 +1862,16 @@ impl TurnRuntime {
             .map(|raw| parse_role_config(&raw))
             .transpose()?;
         let run_guard = self.live_runs.begin_run(&thread, run_id, true);
+        if resumed.is_none() {
+            crate::units::factory_webhooks::authoring::append_run_state(
+                &self.pool, session_id, &thread, &resource,
+            )
+            .await
+            .map_err(|error| match error {
+                RunStateError::Database(error) => TurnStartError::from(error),
+                RunStateError::Card(message) => TurnStartError::Failed(message),
+            })?;
+        }
         let history = load_prompt_history(
             &self.pool,
             TurnScope {

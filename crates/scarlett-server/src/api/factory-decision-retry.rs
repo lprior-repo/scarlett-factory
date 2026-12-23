@@ -49,7 +49,12 @@ struct ManualRetryGate {
 const LOCK_MANUAL_RETRY_CARD: &str = "SELECT b.revision::bigint AS revision, b.autonomy_armed_at IS NOT NULL AS armed, \
     CASE WHEN c.decision_id IS NOT NULL THEN \
       b.revision::bigint IS DISTINCT FROM COALESCE(c.prepared_revision, c.authorized_revision) \
-    ELSE (i.result->>'revision')::numeric IS DISTINCT FROM b.revision::numeric END AS stale, \
+    ELSE (i.result->>'revision')::numeric IS DISTINCT FROM b.revision::numeric \
+      AND NOT (b.revision::numeric = (i.result->>'revision')::numeric + 1 AND EXISTS ( \
+        SELECT 1 FROM factory_pending_starts own WHERE own.org_id = d.org_id \
+          AND own.factory_project_id = d.factory_project_id \
+          AND own.kickoff_key = 'decision:' || d.id::text || ':' || COALESCE(d.delivery_generation, 0)::text \
+          AND own.prepared_response #>> '{prepared,revision}' = b.revision::text)) END AS stale, \
     EXISTS (SELECT 1 FROM factory_open_runs r WHERE r.org_id = d.org_id \
       AND r.factory_project_id = d.factory_project_id AND r.work_item_id = d.work_item_id \
       AND r.end_reason IS NULL AND r.ended_at IS NULL AND r.closed_at IS NULL) AS live_run, \
