@@ -1,6 +1,6 @@
 //! Request and answer files shared by the server and the independent verifier.
 //!
-//! The server asks; `scarlett-verify serve` answers. Nothing in this directory
+//! The server asks; `dev verify serve` answers. Nothing in this directory
 //! grants publication: `Checkout::require_receipt` still checks the signature.
 use std::collections::BTreeSet;
 use std::fs;
@@ -207,10 +207,15 @@ pub fn write_request(root: &Path, request: &VerificationRequest) -> io::Result<(
 /// Publishes the answer first and then retires the request, so an interrupted
 /// verifier repeats the work instead of losing it.
 pub fn finish_request(root: &Path, id: &str, answer: &VerificationAnswer) -> io::Result<()> {
+    let answer_path = root.join(format!("{id}{ANSWER_SUFFIX}"));
     if request_pending(root, id) {
         write_atomic(root, &format!("{id}{ANSWER_SUFFIX}"), answer)?;
     }
-    remove_if_present(&root.join(format!("{id}{REQUEST_SUFFIX}")))
+    match fs::remove_file(root.join(format!("{id}{REQUEST_SUFFIX}"))) {
+        // The server withdrew the request, so nobody will collect the answer.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => remove_if_present(&answer_path),
+        result => result,
+    }
 }
 
 pub fn read_answer(root: &Path, id: &str) -> io::Result<Option<VerificationAnswer>> {
@@ -367,7 +372,7 @@ impl Checkout {
                 let advice = if seconds < limit {
                     "This turn has no time left to wait longer".to_owned()
                 } else {
-                    format!("Check that the scarlett-verify service is running, or raise {WAIT_ENV}")
+                    format!("Check that scarlett-native-verifier.service is running, or raise {WAIT_ENV}")
                 };
                 return Err(format!(
                     "No answer from the independent verifier within {seconds} seconds. {advice}"

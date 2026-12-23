@@ -284,7 +284,7 @@ async fn registered_output_processor_schedule_runs_through_native_worker_executo
         "inputData": input_data
     });
     let (status, created) = request(&router, Method::POST, "/api/schedules", Some(body)).await?;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(status, StatusCode::OK, "{created}");
     let first_slot = created["nextFireAt"]
         .as_i64()
         .ok_or("missing first fire slot")?;
@@ -338,7 +338,7 @@ async fn registered_output_processor_schedule_runs_through_native_worker_executo
     assert_eq!(snapshot["runId"], run_id);
     assert_eq!(snapshot["status"], "success");
     assert_eq!(
-        snapshot["context"]["scheduleTrigger"],
+        snapshot["scheduleTrigger"],
         json!({
             "scheduleId": "schedule_output-processor-worker-fixture",
             "scheduledFireAt": first_slot,

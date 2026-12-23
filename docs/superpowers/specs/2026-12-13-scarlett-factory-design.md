@@ -1024,7 +1024,6 @@ The existing software factory is the production reference, and its Rust implemen
 | Run start and end | `factory_open_runs`, written in `rust/parity/factory-dispatch-runtime.rs` | One choke point opens and closes every kickoff run. Rows are deleted 24 hours after they close. |
 | Work-in-progress limits | `rust/factory-dispatcher`, `rust/scarlett-contracts` | Dispatcher lanes with caps (interactive, automated, bookkeeping) |
 | Model choice | `rust/scarlett-contracts`, `rust/scarlett-settings-core` | Per project and per mode pack, with a fallback chain |
-| Feeder and merger | `rust/velvet-feeder-rs`, `rust/velvet-merge-rs` | Native workers for claiming beads and merging approved pull requests |
 | Sandbox | `rust/factory-sandbox` | Bubblewrap around Cargo checks and tests |
 | Audit trail | `audit_events` | Append-only, human moves only |
 | Flow report (A1) | `rust/scarlett-flow-rs` | Flow time, velocity, load, dwell per phase, efficiency (upper bound) and the constraint, read from stage history |

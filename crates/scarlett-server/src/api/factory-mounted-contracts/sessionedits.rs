@@ -382,6 +382,37 @@ async fn mounted_user_session_delete_removes_session_row() -> TestResult {
 }
 
 #[tokio::test]
+async fn owner_transfer_reports_a_branch_the_caller_already_works_on() -> TestResult {
+    let fx = fixture().await?;
+    seed_sessions(&fx.pool).await?;
+    sqlx::query(
+        "UPDATE source_control_sessions SET branch = (SELECT branch FROM source_control_sessions \
+         WHERE session_id = $1) WHERE session_id = $2",
+    )
+    .bind(SESSION_OWNER)
+    .bind(SESSION_PEER)
+    .execute(&fx.pool)
+    .await?;
+    let router = integration_router(&fx, INTEGRATIONS);
+    let (status, body) = send(
+        &router,
+        Method::POST,
+        &format!("/web/user-sessions/{SESSION_PEER}/owner"),
+        Some(json!({"expectedOwnerId":"peer-user"})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["reason"], "branch_session_exists");
+    let owner: String =
+        sqlx::query_scalar("SELECT user_id FROM source_control_sessions WHERE session_id = $1")
+            .bind(SESSION_PEER)
+            .fetch_one(&fx.pool)
+            .await?;
+    assert_eq!(owner, "peer-user");
+    Ok(())
+}
+
+#[tokio::test]
 async fn mounted_user_session_owner_transfer_checks_expected_owner_and_persists_audit() -> TestResult
 {
     let fx = fixture().await?;

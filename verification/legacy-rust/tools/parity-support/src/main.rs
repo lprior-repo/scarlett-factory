@@ -10,11 +10,8 @@ use parity_support::original_home::{
     copy_factory_index, original_home, record_original_http, start_replay_server,
 };
 use parity_support::original_lab::{OriginalLabConfig, run_original_lab};
-use parity_support::run_worker::run_worker;
-use parity_support::run_worker_service::run_worker_service;
 use parity_support::util::{Result, SupportError, default_repo_root};
 use parity_support::wait_ready::{mono_cs, wait_ready};
-use parity_support::worker_source::stage_worker_source;
 
 fn usage_text() -> &'static str {
     "usage: parity-support <subcommand> [args...]\n\
@@ -33,10 +30,7 @@ subcommands:\n\
   launch-native-release [--repo-root <dir>] [--build-only] [args...]\n\
   build-fake-provider [--parity-root <dir>]\n\
   git-remote-serve [--lab <dir>]\n\
-  git-remote-verify <lab> <mirror-revision> <branch> <tree> [mode]\n\
-  stage-worker-source [--repo-root <dir>] [--optional] [--rev <rev>] <lab> <file>\n\
-  run-worker [--repo-root <dir>] <merge|feeder> <node-bin> <recorder-bin> <driver-bin> [candidate-bin]\n\
-  run-worker-service [--repo-root <dir>] <node-bin> <merge-bin> <feeder-bin> <harness-bin>"
+  git-remote-verify <lab> <mirror-revision> <branch> <tree> [mode]"
 }
 
 fn take_flag_value(args: &[String], flag: &str) -> (Option<String>, Vec<String>) {
@@ -225,76 +219,6 @@ fn dispatch(args: &[String]) -> Result<()> {
             }
             let mode = rest.get(4).map(String::as_str).unwrap_or("");
             verify_publish(Path::new(&rest[0]), &rest[1], &rest[2], &rest[3], mode)
-        }
-        "stage-worker-source" => {
-            let (repo_opt, rem1) = take_flag_value(rest, "--repo-root");
-            let (rev_opt, rem2) = take_flag_value(&rem1, "--rev");
-            let mut optional = false;
-            let mut pos = Vec::new();
-            for item in rem2 {
-                if item == "--optional" {
-                    optional = true;
-                } else {
-                    pos.push(item);
-                }
-            }
-            if pos.len() != 2 {
-                return Err(SupportError::new(
-                    2,
-                    "usage: parity-support stage-worker-source [--repo-root <dir>] [--optional] [--rev <rev>] <lab> <file>",
-                ));
-            }
-            let repo_root = repo_opt
-                .map(PathBuf::from)
-                .unwrap_or_else(default_repo_root);
-            stage_worker_source(
-                &repo_root,
-                Path::new(&pos[0]),
-                &pos[1],
-                optional,
-                rev_opt.as_deref(),
-            )
-        }
-        "run-worker" => {
-            let (repo_opt, pos) = take_flag_value(rest, "--repo-root");
-            if pos.len() != 4 && pos.len() != 5 {
-                return Err(SupportError::new(
-                    2,
-                    "usage: parity-support run-worker [--repo-root <dir>] <merge|feeder> <node-bin> <recorder-bin> <driver-bin> [candidate-bin]",
-                ));
-            }
-            let repo_root = repo_opt
-                .map(PathBuf::from)
-                .unwrap_or_else(default_repo_root);
-            let evidence = run_worker(
-                &repo_root,
-                &pos[0],
-                Path::new(&pos[1]),
-                Path::new(&pos[2]),
-                Path::new(&pos[3]),
-                pos.get(4).map(Path::new),
-            )?;
-            println!("{} recordings: {}/app-cases", pos[0], evidence.display());
-            Ok(())
-        }
-        "run-worker-service" => {
-            let (repo_opt, pos) = take_flag_value(rest, "--repo-root");
-            if pos.len() != 4 {
-                return Err(SupportError::new(
-                    2,
-                    "usage: parity-support run-worker-service [--repo-root <dir>] <node-bin> <merge-bin> <feeder-bin> <harness-bin>",
-                ));
-            }
-            let repo_root = repo_opt
-                .map(PathBuf::from)
-                .unwrap_or_else(default_repo_root);
-            run_worker_service(
-                &repo_root,
-                Path::new(&pos[0]),
-                Path::new(&pos[1]),
-                Path::new(&pos[2]),
-                Path::new(&pos[3]),
-            )
         }
         other => Err(SupportError::new(
             2,

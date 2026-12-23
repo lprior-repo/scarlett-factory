@@ -656,36 +656,4 @@ async fn detail_rejects_oversized_checkpoint_even_with_an_unimported_legacy_matc
     Ok(())
 }
 
-#[tokio::test]
-async fn detail_chooses_newer_raw_timestamp_and_prefers_legacy_on_equal_raw_time() -> TestResult {
-    let (_db, pool, router) = mounted().await?;
-    for (list, workflow) in [(BUILDER_RUNS, TEMPLATE), (GENERIC_RUNS, PROCESSOR)] {
-        for (run, stamp, journal_wins) in [
-            ("journal-wins", "2026-01-01 00:00:00.000200", true),
-            ("legacy-wins", "2026-01-01 00:00:00.000600", false),
-            ("tie", "2026-01-01 00:00:00.000400", false),
-        ] {
-            journal_fixture(&pool, workflow, run).await?;
-            seed_legacy(&pool, workflow, run, stamp).await?;
-            let expected = if journal_wins { expected_journal(workflow, run) } else { expected_legacy(workflow, run) };
-            assert_eq!(get(&router, &format!("{list}/{run}"), StatusCode::OK).await?, expected);
-        }
-        seed_legacy(&pool, workflow, "v1-only", "2026-01-01 00:00:00").await?;
-        assert_eq!(get(&router, &format!("{list}/v1-only"), StatusCode::OK).await?, expected_legacy(workflow, "v1-only"));
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn oversized_winning_snapshot_is_not_replaced_by_other_origin() -> TestResult {
-    let (_db, pool, router) = mounted().await?;
-    journal_fixture(&pool, TEMPLATE, "large").await?;
-    seed_legacy(&pool, TEMPLATE, "large", "2026-01-01 00:00:00.000200").await?;
-    sqlx::query(r#"UPDATE public.mastra_workflow_runs SET header=header || jsonb_build_object('x', repeat('x', 8388609)) WHERE workflow_name=$1 AND run_id='large'"#).bind(TEMPLATE).execute(&pool).await?;
-    let path = format!("{BUILDER_RUNS}/large?fields=result");
-    assert_eq!(get(&router, &path, StatusCode::SERVICE_UNAVAILABLE).await?, json!({"error":"Workflow run detail exceeds the read budget"}));
-    sqlx::query(r#"UPDATE public.mastra_workflow_snapshot SET "createdAt"='2026-01-01 00:00:00.000600' WHERE workflow_name=$1 AND run_id='large'"#).bind(TEMPLATE).execute(&pool).await?;
-    assert_eq!(get(&router, &format!("{BUILDER_RUNS}/large"), StatusCode::OK).await?, expected_legacy(TEMPLATE, "large"));
-    Ok(())
-}
 

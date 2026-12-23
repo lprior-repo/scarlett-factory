@@ -17,7 +17,7 @@ The second check runs an independent lab. On a source checkout with the same dep
 ```bash
 export CARGO_TARGET_DIR=/absolute/path/to/your/target
 export PATH="/usr/lib/postgresql/17/bin:$PATH"
-cargo build --locked -p scarlett-server --bin dev -p scarlett-runtime --bin scarlett-verify
+cargo build --locked -p scarlett-server --bin dev
 cargo build --locked -p scarlett-server --example acceptance
 cargo build --locked --manifest-path verification/legacy-rust/tools/parity-support/Cargo.toml
 bash scripts/verified-one.sh
@@ -29,7 +29,7 @@ For all eight cases in one invocation, use `"$CARGO_TARGET_DIR/debug/examples/ac
 2. Create a fresh fixture, pin its Git parent and require the protected adds_pair test to fail. Start PostgreSQL and a loopback Git service. Create a project, work item and model session.
 3. Submit the failing Rust source to Qwen through Scarlett and Rig. Require a persisted answer from that model. Accept a narrow expression or matching function, derive a diff and record the expected tree. An invalid answer stops the run.
 4. Restart two workers sharing PostgreSQL. The live model requests the four tools; the operator approves intake and checks each tool and its exact arguments on the owning worker before allowing it. `SCARLETT_WITNESS_EXECUTION=scripted` selects a recorded tool sequence for deterministic replay only.
-5. Before publication, `scarlett-verify` checks the approved patch against the BLAKE3 store, applies it in a separate fresh clone, and runs the package tests in a separate sandbox. The verifier compares the staged tree and test evidence, using its own compiler cache. The operator also checks the protected test and signs the short-lived receipt. A prior evidence record never grants publication.
+5. Before publication, `dev verify` checks the approved patch against the BLAKE3 store, applies it in a separate fresh clone, and runs the package tests in a separate sandbox. The verifier compares the staged tree and test evidence, using its own compiler cache. The operator also checks the protected test and signs the short-lived receipt. A prior evidence record never grants publication.
 6. Publish to the disposable branch. Require a completed run, identical canonical messages after restart, replay of the original request with one decision and one pending start, the expected parent and tree, and green tests from a new clone. Look for PASS with base, tree and commit, and require exit code zero.
 
 The printed witness directory contains result.json with the model, execution mode, tree, commit and elapsed milliseconds. It also contains private database state and keys. Never distribute the directory. The service started by final stays available until `bash scarlett.sh down`. The lab processes stop on exit.
@@ -68,7 +68,7 @@ Use Unix seconds for expires, strictly in the future and at most one hour ahead.
 Before the first verification on a new artifact store, pin the raw 32-byte public key of the service that signs verifier requests. Run this once as the operator who owns the store:
 
 ```bash
-scarlett-verify trust-caller \
+dev verify trust-caller \
   --store /absolute/path/to/artifacts \
   --public-key /absolute/path/to/caller.pub
 ```

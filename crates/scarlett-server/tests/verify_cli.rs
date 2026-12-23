@@ -37,7 +37,8 @@ fn run_verifier(
         &caller_key_path,
         if forged_key { forged.public_key().as_ref() } else { private.public_key().as_ref() },
     )?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_scarlett-verify"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dev"))
+        .arg("verify")
         .env("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY", &caller_key_path)
         .env("SCARLETT_AUTHENTICATED_TENANT", "worker-forged-tenant")
         .env("SCARLETT_AUTHENTICATED_RESOURCE", "worker-forged-resource")
@@ -54,11 +55,11 @@ fn run_verifier(
             cache_path.to_str().ok_or("non-UTF8 cache path")?,
             "--store",
             store_path.to_str().ok_or("non-UTF8 store path")?,
-            "--cargo",
-            "/usr/bin/false",
-            "--rustc",
-            "/usr/bin/false",
         ])
+        .arg("--cargo")
+        .arg(env!("CARGO"))
+        .arg("--rustc")
+        .arg(std::path::Path::new(env!("CARGO")).with_file_name("rustc"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -110,7 +111,21 @@ fn evaluator_rejects_candidate_patch_that_changes_a_protected_test() -> TestResu
 
     let protected_test = repository.join("crates/fixture/tests/protected.rs");
     fs::write(&protected_test, "#[test]\nfn protected_behavior() { assert_eq!(2 + 3, 5); }\n")?;
-    git(&repository, &["add", "--", "crates/fixture/tests/protected.rs"]);
+    fs::create_dir(repository.join("crates/fixture/src"))?;
+    fs::write(repository.join("crates/fixture/src/lib.rs"), "")?;
+    fs::write(
+        repository.join("crates/fixture/Cargo.toml"),
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    fs::write(
+        repository.join("Cargo.toml"),
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/fixture\"]\n",
+    )?;
+    fs::write(
+        repository.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
+    )?;
+    git(&repository, &["add", "."]);
     git(
         &repository,
         &[
@@ -187,7 +202,10 @@ fn evaluator_rejects_candidate_patch_that_changes_a_protected_test() -> TestResu
 
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("manifest_policy"), "unexpected verifier result: {stderr}");
+    assert!(
+        stderr.contains("manifest_policy") && stderr.contains("crates/fixture/tests/protected.rs"),
+        "unexpected verifier result: {stderr}"
+    );
     let records = RejectionHistory::open(&store_path)?.records()?;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].code(), "manifest_policy");
@@ -207,7 +225,8 @@ fn operator_pins_one_caller_key_and_cannot_replace_it() -> TestResult {
     fs::write(&second, [2; 32])?;
     fs::write(&short, [3; 31])?;
     let trust = |key: &std::path::Path| {
-        Command::new(env!("CARGO_BIN_EXE_scarlett-verify"))
+        Command::new(env!("CARGO_BIN_EXE_dev"))
+            .arg("verify")
             .arg("trust-caller")
             .arg("--store")
             .arg(&store)
@@ -220,7 +239,7 @@ fn operator_pins_one_caller_key_and_cannot_replace_it() -> TestResult {
         temporary.path(), "base", "tree", b"", &store, temporary.path(), "tenant", "resource", false,
     )?;
     assert!(!missing.status.success());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("scarlett-verify trust-caller"));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("dev verify trust-caller"));
 
     assert!(!trust(&short)?.status.success());
     assert!(!store.join("trusted-caller.pub").exists());

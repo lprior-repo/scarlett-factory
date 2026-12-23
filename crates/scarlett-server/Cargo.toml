@@ -63,6 +63,7 @@ saphyr = "=0.0.6"
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 
 [dev-dependencies]
+assert_cmd = "2"
 toml = "1"
 replay-db-rs = { path = "../replay-db-rs" }
 tokio = { version = "1", features = ["test-util"] }

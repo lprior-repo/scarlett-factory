@@ -89,7 +89,6 @@ impl Lab {
         }
         for name in [
             "dev",
-            "scarlett-verify",
             "parity-support",
             "parity-ops",
             "factory-cli",
@@ -147,7 +146,8 @@ impl Lab {
             (&caller_private_key, &caller_public_key),
         ] {
             output(
-                &mut Command::new(bin.join("scarlett-verify"))
+                &mut Command::new(bin.join("dev"))
+                    .arg("verify")
                     .arg("keygen")
                     .arg("--private-key")
                     .arg(private)

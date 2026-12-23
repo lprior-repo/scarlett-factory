@@ -1,5 +1,5 @@
 //! End-to-end checks of the request exchange between the server side
-//! (`Checkout`) and the real `scarlett-verify serve` process.
+//! (`Checkout`) and the real `dev verify serve` process.
 use std::{
     error::Error,
     fs,
@@ -210,7 +210,7 @@ impl Lab {
             }])
             .to_string(),
         )?;
-        let keygen = Command::new(env!("CARGO_BIN_EXE_scarlett-verify"))
+        let keygen = Command::new(env!("CARGO_BIN_EXE_dev")).arg("verify")
             .arg("keygen")
             .arg("--private-key")
             .arg(lab.file("keys/verifier.pk8"))
@@ -258,7 +258,8 @@ impl Lab {
     }
 
     fn serve_command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_scarlett-verify"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_dev"));
+        command.arg("verify");
         command
             .arg("serve")
             .env_clear()
@@ -454,7 +455,7 @@ async fn publication_waits_for_a_receipt_that_the_real_gate_accepts() -> TestRes
     };
     let (checkout, tree, pool, schema) = leased_checkout(&lab).await?;
     let missing = checkout.require_receipt(&tree, BRANCH, "fixture", 2).await;
-    assert_eq!(missing, Err("Missing independent tree receipt".into()));
+    assert!(missing.is_err_and(|error| error.starts_with("invalid_receipt: Missing independent tree receipt")));
     checkout
         .await_independent_receipt(&tree, BRANCH, "fixture", 2, turn_end(600), || async {
             checkout.publication_lease_current().await == Ok(true)
@@ -477,7 +478,7 @@ async fn an_absent_verifier_or_cancelled_run_ends_the_wait() -> TestResult {
         .await
         .err()
         .ok_or("a missing verifier must not pass")?;
-    assert!(error.contains("within 2 seconds") && error.contains("scarlett-verify"), "{error}");
+    assert!(error.contains("within 2 seconds") && error.contains("scarlett-native-verifier"), "{error}");
     assert!(started.elapsed() < Duration::from_secs(10));
     assert_eq!(fs::read_dir(lab.file("requests"))?.count(), 0);
 
@@ -504,10 +505,8 @@ async fn an_absent_verifier_or_cancelled_run_ends_the_wait() -> TestResult {
     let wait = checkout.await_independent_receipt(&tree, BRANCH, "fixture", 2, turn_end(600), || async { true });
     assert!(tokio::time::timeout(Duration::from_millis(500), wait).await.is_err());
     assert_eq!(fs::read_dir(lab.file("requests"))?.count(), 0);
-    assert_eq!(
-        checkout.require_receipt(&tree, BRANCH, "fixture", 2).await,
-        Err("Missing independent tree receipt".into())
-    );
+    let missing = checkout.require_receipt(&tree, BRANCH, "fixture", 2).await;
+    assert!(missing.is_err_and(|error| error.starts_with("invalid_receipt: Missing independent tree receipt")));
     drop_schema(pool, &schema).await
 }
 
@@ -700,7 +699,7 @@ fn the_one_shot_command_still_verifies_and_signs() -> TestResult {
         encode_signed_binding(&scope, caller.sign(&signed_scope_payload(&scope)).as_ref())?;
     input.extend(store.get_scoped(&request.artifact_id, &access)?);
     git(&lab.dir, &["clone", "-q", "mirror.git", "checkout"])?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_scarlett-verify"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dev")).arg("verify")
         .arg("verify")
         .args(["--base", &request.base, "--tree", &request.tree, "--package", "fixture"])
         .args(["--require-test", "adds_pair", "--generation", "1"])
@@ -1012,7 +1011,7 @@ fn old_scratch_never_stops_an_unprivileged_verifier() -> TestResult {
     let foreign = lab.file("scratch/verify-foreign/locked");
     if root {
         let binary = lab.file("verifier");
-        fs::copy(env!("CARGO_BIN_EXE_scarlett-verify"), &binary)?;
+        fs::copy(env!("CARGO_BIN_EXE_dev"), &binary)?;
         let owned = Command::new("chown").args(["-R", "65534:65534"]).arg(&lab.dir).status()?;
         assert!(owned.success());
         // Belongs to somebody else: nothing the verifier does can remove it.
@@ -1026,7 +1025,7 @@ fn old_scratch_never_stops_an_unprivileged_verifier() -> TestResult {
         serve
             .args(["--reuid=65534", "--regid=65534", "--clear-groups"])
             .arg(&binary)
-            .arg("serve")
+            .args(["verify", "serve"])
             .env_clear()
             .envs(environment);
     }

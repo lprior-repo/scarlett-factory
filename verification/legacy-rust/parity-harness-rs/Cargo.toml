@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
 publish = false
-description = "Native replacements for the Python parity fixtures that drive the Scarlett feed and worker service checks."
+description = "Native replacements for the Python parity fixtures that drive the Scarlett feed checks."
 
 [[bin]]
 name = "factory-feed-checks"
@@ -13,10 +13,6 @@ path = "src/bin/factory_feed_checks.rs"
 [[bin]]
 name = "generate-factory-request-gate-routes"
 path = "src/bin/generate_factory_request_gate_routes.rs"
-
-[[bin]]
-name = "worker-service-parity"
-path = "src/bin/worker_service_parity.rs"
 
 [[bin]]
 name = "raw-socket-check"

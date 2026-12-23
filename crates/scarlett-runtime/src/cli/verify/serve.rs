@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use clap::Args;
-use scarlett_runtime::artifacts::{ArtifactStore, access::AuthorizedAccess, rejection::RejectionCode};
-use scarlett_runtime::run_start::checkout::exchange::{
+use crate::artifacts::{ArtifactStore, access::AuthorizedAccess, rejection::RejectionCode};
+use crate::run_start::checkout::exchange::{
     VerificationAnswer, VerificationRequest, VerifiedPackage, VerifiedRepository, VerifierPolicy,
     finish_request, is_leftover_name, is_request_name, private_directory, read_request, request_id,
     request_pending,
 };
-use scarlett_runtime::sandbox::compiler_image::make_removable;
+use crate::sandbox::compiler_image::make_removable;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::watch;
 

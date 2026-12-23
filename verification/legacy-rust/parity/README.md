@@ -30,62 +30,7 @@ rust-anything bench rust/review-approval-rs
 rust-anything gate rust/review-approval-rs --json-events
 ```
 
-Observed: 289/289 exact recorded matches, 50 fresh and 50 perturbed inputs matched, and every gate check passed. The measured per-call costs were about 10 ns in TypeScript and 396 ns in Rust **through N-API**. The merge worker now calls the Rust predicate directly (the TypeScript merge worker, which used the TypeScript predicate, was removed in the cutover). The Rust predicate forbids unsafe code; the generated N-API adapter contains the five documented unsafe uses checked by the gate. JS strings with lone surrogates cannot travel through this adapter, so the scaffold is not a drop-in for arbitrary JavaScript values.
-
-## Merge worker
-
-Both worker runners read the reference sources from the checkout when present and retrieve missing sources from Git at `049d691^` by default. The checkout needs that history. Set `PARITY_ORACLE_REV` to select another reference commit. The replay inputs always come from the current checkout.
-
-Build the worker and replay driver, then point the runner at the real Node executable, the native Rust Anything executable from the npm package, and both binaries:
-
-```sh
-cargo build --locked --manifest-path rust/velvet-merge-rs/Cargo.toml
-cargo build --locked --manifest-path rust/browser-parity/Cargo.toml --bin merge-worker-replay
-bash rust/parity/run-worker.sh merge /path/to/node /path/to/rust-anything \
-  rust/browser-parity/target/debug/merge-worker-replay \
-  rust/velvet-merge-rs/target/debug/velvet-merge
-```
-
-The runner copies the reference sources and uses Bubblewrap with no external network and no real home directory. Each case that touches a repository starts with a fresh local bare Git remote and exercises real Git and JJ. Local fixtures stand in for Factory HTTP, the GitHub CLI, and `moon ci`. Rust Anything records and replays the exit status, stdout, stderr, and fixture observations: the remote main commit and tree, the GitHub and gate calls, and the saved refusal or deferral JSON. It normalizes timestamps; the other observations are compared as recorded. The runner prints where it stored the cases and report.
-
-Both implementations matched all 20 one-shot cases. The cases cover stale and terminal approvals, one merge per pass, closed and moved PRs, conflicts, green and red main, retry after main advances, the 60-line gate failure report, and bad CLI usage. This is a CLI replay result, not a Rust Anything unit gate or a live cutover. It does not cover real GitHub access or gate cancellation.
-
-## Factory feeder
-
-Build the candidate, then use the isolated runner to record the original and replay both binaries:
-
-```sh
-cargo build --locked --manifest-path rust/velvet-feeder-rs/Cargo.toml
-cargo build --locked --manifest-path rust/browser-parity/Cargo.toml --bin feeder-worker-replay
-bash rust/parity/run-worker.sh feeder /path/to/node /path/to/rust-anything \
-  rust/browser-parity/target/debug/feeder-worker-replay \
-  rust/velvet-feeder-rs/target/debug/velvet-feeder
-```
-
-Omit the final argument to replay only the original. The lab uses disposable loopback Factory endpoints, a fixture `bd`, and a fresh home. No real bead tracker, Dolt remote, or Factory project is accessed. The transcript records HTTP methods, paths, bodies and response statuses, the ordered bead commands, the resulting beads and the feeder's saved state. Transition IDs are compared as unique UUID v4 values rather than literal random strings; Rust Anything normalizes timestamps.
-
-Both runners use Node only in the original's namespace. Native replay checks that the Node executable is inaccessible.
-
-Both binaries matched 15/15 cases: five named scenarios and ten CLI traps. Named cases cover idempotent board and repository updates, review policy, both intake-route gates, priority and model assignment, legacy deduplication, owner-held claims, settlement, failed Dolt push recovery, and resumption of a stranded intake card. Decision cases cover paging, stale-stage rejection, retry after `429`, parking after `422`, and comment deduplication. After a card-create `503`, both binaries released the claim, pushed, exited `1`, and dispatched the bead next pass. The fixture records both exit statuses and bead states, omitting only V8 stack frames.
-
-This is CLI replay evidence, not a Rust Anything unit gate or a live cutover. Live Factory/Dolt and all JavaScript date and text-boundary cases are not covered. The shipped workers are now the Rust binaries; the original TypeScript scripts were removed in the cutover and remain available only in git history (`84cdf9e`) as the oracle for these replays. Request-for-request parity is additionally pinned by `rust/velvet-feeder-rs/tests/feeder_parity.rs` and `rust/velvet-merge-rs/tests/merge_parity.rs`, whose fixtures were recorded from that original.
-
-## Bounded worker service loops
-
-Build the unmodified Rust workers as shown above and pass their binaries, the Rust `worker-service-parity` harness from `rust/parity-harness-rs`, and the real Node executable:
-
-```sh
-bash rust/parity/run-worker-service.sh /path/to/node \
-  rust/velvet-merge-rs/target/debug/velvet-merge \
-  rust/velvet-feeder-rs/target/debug/velvet-feeder \
-  rust/parity-harness-rs/target/debug/worker-service-parity
-```
-
-The removed TypeScript workers are staged from git history (`049d691^`; set `PARITY_ORACLE_REV` to use another commit). This checks immediate execution and idle SIGTERM with both the original TypeScript and the Rust binaries. Merge checks local gate effects, red-main deferral, and a restart that reads the saved key without running the gates again. During an active gate, SIGTERM to only the worker leaves its gate processes alive until fixture cleanup. SIGTERM to the worker's process group stops and reaps the worker and both gate processes. Neither signal case changes remote refs, saves state, or records a completed gate.
-
-Feeder checks state persistence across its immediate pass and restart when Factory is unavailable. Separate namespaces keep Node inaccessible for the native processes. This does not exercise real systemd units, the full two- or five-minute cadence, or live providers.
-
-The service check also omits `FACTORY_URL`: merge must reach the listener on `127.0.0.1:4111` and complete both local gates, and feeder must request the model catalog there once per start and preserve state after a `503`. These startup checks also run against the older lane-based TypeScript scripts; they do not establish full feeder dispatch parity between baseline versions.
+Observed: 289/289 exact recorded matches, 50 fresh and 50 perturbed inputs matched, and every gate check passed. The measured per-call costs were about 10 ns in TypeScript and 396 ns in Rust **through N-API**. The Rust predicate forbids unsafe code; the generated N-API adapter contains the five documented unsafe uses checked by the gate. JS strings with lone surrogates cannot travel through this adapter, so the scaffold is not a drop-in for arbitrary JavaScript values.
 
 ## HTTP baseline
 

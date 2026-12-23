@@ -26,8 +26,8 @@ Run it from a clean directory with a dedicated database and encryption key.
 A project-local UI or an explicit `SCARLETT_UI_DIST` can override the
 installed assets. Repeating the packaging command switches the current
 release and retains the previous one. This package contains the server and
-UI only. The user service installer also builds both workers. Both paths
-use `build-web`.
+UI only. `scripts/install-service.sh` installs the same two parts as a user
+service. Both paths use `build-web`.
 
 The following receipt checklist describes a separate offline review bundle.
 

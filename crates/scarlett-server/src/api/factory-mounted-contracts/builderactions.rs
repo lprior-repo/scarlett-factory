@@ -173,7 +173,7 @@ async fn clarification_then_approval_survives_remount_and_replays_observed_event
     let ctx = Context::new().await?;
     let router = ctx.router(&fx).await?;
     let (_, info) = send(&router, Method::GET, BASE, None).await?;
-    assert_eq!(info["steps"]["task-execution"]["canSuspend"], true);
+    assert_eq!(info["steps"]["task-execution"], json!({"id":"task-execution"}));
     let events = stream(&router, "stream", "ask", start("clarify-first")).await?;
     assert_eq!(events[0]["type"], "workflow-start");
     assert_eq!(

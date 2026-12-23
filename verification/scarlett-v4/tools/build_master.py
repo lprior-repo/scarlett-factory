@@ -218,7 +218,7 @@ f("- **Generic outcomes.** v3's `Outcome` fixed which job loses and how many pub
   "`FourSpec` runs four.\n"
   "- **The catalog is generated.** The catalog block is rendered from the YAML. The historical `CatalogOK` record "
   "checks the captured implementation inventory at 42db5275: 548 generated base declarations, 7 conditional GitLab "
-  "declarations and 4 wrapper checks (559 declarations total), across 456 path patterns, 41 manifests, and 11 "
+  "declarations and 4 wrapper checks (559 declarations total), across 456 path patterns, 39 manifests, and 11 "
   "requirements in dependency order. Wildcards expand to 562 live method/path operations; the cleaned model includes "
   "the retired operation for 563 contract operations.\n"
   "- **Action coverage is complete.** Every action and branch fires in some reachable state. The only never-evaluated "
@@ -283,7 +283,7 @@ once(between("**Present.** The design baseline is", "### Changes since the previ
      f"and **{status['repository']['cargo_manifests']} Cargo manifests**. One Cargo workspace with four members owns the "
      "application: `scarlett-core` holds deterministic decisions, `scarlett-runtime` holds adapters and workers, "
      "`scarlett-server` serves HTTP and `scarlett-web` builds the Dioxus interface. The workspace forbids unsafe code and "
-     "shares one lockfile. `rust/` keeps tools, replay, Velvet workloads and the Verified Factory workspace outside it.\n\n"
+     "shares one lockfile. `rust/` keeps tools, replay and the Verified Factory workspace outside it.\n\n"
      "| Area | Rust lines |\n|---|---:|\n" + "".join(f"| `{k}` | {v:,} |\n" for k, v in crates.items()) +
      "\nThis is an inventory and a focused review of execution, verification, storage and HTTP paths. It does not "
      "establish line-by-line review, successful execution of every endpoint or passing tests for this revision.\n\n")

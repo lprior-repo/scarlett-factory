@@ -1,6 +1,7 @@
 //! Independently verifies an operator-controlled checkout and can issue a signed receipt.
 //! Signing identity is derived from the configured verifier key, never supplied by the builder.
 use std::error::Error;
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -13,7 +14,7 @@ use ring::{
     rand::SystemRandom,
     signature::{Ed25519KeyPair, KeyPair},
 };
-use scarlett_runtime::artifacts::{
+use crate::artifacts::{
     ArtifactStore, MAX_ARTIFACT_BYTES, VerificationCache, VerificationInputs,
     access::AuthorizedAccess,
     rejection::{
@@ -21,14 +22,13 @@ use scarlett_runtime::artifacts::{
         VerificationRejection, validate_required_tests,
     },
 };
-use scarlett_runtime::run_start::checkout::candidate::{EditRules, FixedPaths, TrustedBuild};
-use scarlett_runtime::sandbox::{
+use crate::run_start::checkout::candidate::{EditRules, FixedPaths, TrustedBuild};
+use crate::sandbox::{
     AllowedRoots, DEFAULT_STAGING_LIMIT_BYTES, JobRequest, JobSpec, JobStatus, ResourceLimits,
     Toolchain, supervisor,
 };
 use serde_json::json;
 
-#[path = "scarlett_verify/serve.rs"]
 mod serve;
 
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
@@ -237,11 +237,9 @@ impl Verification {
     }
 }
 
-fn parse_cli() -> Result<Cli> {
-    let mut args = std::env::args_os();
-    let program = args.next().ok_or("missing verifier executable name")?;
+fn parse_cli(mut args: impl Iterator<Item = OsString>) -> Result<Cli> {
     let first = args.next();
-    let mut normalized = vec![program.clone()];
+    let mut normalized = vec![OsString::from("dev verify")];
     match first.as_deref() {
         Some(value) if value == "keygen" || value == "verify" || value == "serve" || value == "trust-caller" => {
             normalized.push(first.ok_or("missing verifier operation")?);
@@ -563,9 +561,9 @@ fn read_caller_binding(reader: &mut impl Read) -> Result<Vec<u8>> {
     Ok(binding)
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
-    let v = match parse_cli()?.command {
+/// Runs the subcommand with the arguments that follow its name.
+pub async fn run(arguments: impl Iterator<Item = OsString>) -> Result<()> {
+    let v = match parse_cli(arguments)?.command {
         Operation::Verify(verification) => verification,
         Operation::Keygen(keygen) => return generate_key(keygen),
         Operation::Serve(options) => return serve::run(options).await,
@@ -580,7 +578,7 @@ async fn main() -> Result<()> {
         .map_err(|error| -> Box<dyn Error> {
             if error.kind() == io::ErrorKind::NotFound {
                 format!(
-                    "artifact store {} has no trusted caller key; run scarlett-verify trust-caller --store <absolute store path> --public-key <absolute caller public key path>",
+                    "artifact store {} has no trusted caller key; run dev verify trust-caller --store <absolute store path> --public-key <absolute caller public key path>",
                     v.store.display()
                 )
                 .into()
@@ -811,7 +809,7 @@ mod tests {
         validate_signing_inputs,
     };
     use ring::signature::{ED25519, KeyPair, UnparsedPublicKey};
-    use scarlett_runtime::artifacts::rejection::{
+    use crate::artifacts::rejection::{
         RejectionCode, RejectionHistory, check_required_tests,
     };
     use std::{fs, os::unix::fs::PermissionsExt, path::Path};

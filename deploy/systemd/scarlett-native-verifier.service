@@ -22,7 +22,7 @@ Environment=SCARLETT_VERIFIED_RECEIPTS=%h/.local/state/scarlett/verification/rec
 Environment=SCARLETT_VERIFIER_SCRATCH=%h/.local/state/scarlett/verification/scratch
 Environment=SCARLETT_COMPILER_IMAGE_DIR=%h/.cache/scarlett/verifier-images
 UMask=0077
-ExecStart=%h/.local/lib/scarlett-native/current/scarlett-verify serve
+ExecStart=%h/.local/lib/scarlett-native/current/scarlett-native verify serve
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=60

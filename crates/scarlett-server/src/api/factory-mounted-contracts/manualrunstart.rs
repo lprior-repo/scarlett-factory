@@ -262,6 +262,47 @@ async fn assigned_gpu_survives_controller_restart_and_kickoff_replay() -> TestRe
 }
 
 #[tokio::test]
+async fn private_session_keeps_its_owner_scope_when_a_run_starts() -> TestResult {
+    for restarted in [false, true] {
+        let fx = fixture().await?;
+        seed_registered_run_target(&fx.pool).await?;
+        crate::units::factory_intake_registry::registry_snapshot(&fx.pool, "local", PROJECT)
+            .await?;
+        let mut router = integration_router(&fx, &["github"]);
+        let session = "d2810000-0000-4000-8000-000000000022";
+        let (status, created) = send(
+            &router,
+            Method::POST,
+            &format!("/web/source-control/projects/{LINK}/sessions"),
+            Some(json!({"sessionId":session,"baseBranch":"main","visibility":"private"})),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        if restarted {
+            router = integration_router(&fx, &["github"]);
+        }
+        let (status, started) = send(
+            &router,
+            Method::POST,
+            &format!("/web/factory/projects/{PROJECT}/runs/start"),
+            Some(json!({
+                "sessionId": session, "threadTitle": "Private run", "kickoffKey": KICKOFF,
+                "workItem": {"id":CARD, "role":"work", "input":{"title":"Private work"}}
+            })),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "restarted={restarted}: {started}");
+        let resource: String =
+            sqlx::query_scalar("SELECT \"resourceId\" FROM scarlett_threads WHERE id = $1")
+                .bind(session)
+                .fetch_one(&fx.pool)
+                .await?;
+        assert_eq!(resource, "local", "restarted={restarted}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn manual_run_start_replays_only_the_same_launch_attempt_and_scope() -> TestResult {
     let fx = fixture().await?;
     seed_registered_run_target(&fx.pool).await?;

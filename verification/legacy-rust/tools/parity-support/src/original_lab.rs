@@ -37,7 +37,7 @@ impl OriginalLabConfig {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| {
-                PathBuf::from("/home/lewis/.cache/scarlett-VelvetIntegrate-lab/node_modules")
+                PathBuf::from("/home/lewis/.cache/scarlett-lab/node_modules")
             });
         let disposable_db = env::var("SCARLETT_PARITY_DISPOSABLE_DB").ok();
         let database_url = env::var("DATABASE_URL").ok();

@@ -36,13 +36,13 @@ type Bootstrap = (Arc<Snapshot>, Option<PendingApproval>, Option<LiveTurn>);
 
 pub(super) struct LiveTurn {
     id: Arc<str>,
-    messages: Vec<LiveText>,
+    messages: Vec<LiveMessage>,
     running: bool,
 }
 
-struct LiveText {
-    id: String,
-    text: String,
+enum LiveMessage {
+    User(Value),
+    Assistant { id: String, text: String },
 }
 
 impl LiveTurn {
@@ -59,15 +59,23 @@ impl LiveTurn {
                     let text = message["content"]["parts"].as_array().into_iter().flatten()
                         .filter(|part| part["type"] == "text")
                         .filter_map(|part| part["text"].as_str()).collect::<String>();
-                    self.messages.push(LiveText { id: id.to_owned(), text });
+                    self.messages.push(LiveMessage::Assistant { id: id.to_owned(), text });
                 }
             }
+            Some("message_start") if message["role"] == "signal"
+                && message["content"]["metadata"]["signal"]["type"] == "user" =>
+            {
+                self.messages.push(LiveMessage::User(event.clone()));
+            }
             Some("message_update") if event["event"]["type"] == "text-delta" => {
-                if let Some(message) = self.messages.last_mut()
-                    && event["id"].as_str() == Some(&message.id)
+                if let Some(target) = event["id"].as_str()
                     && let Some(delta) = event["event"]["delta"].as_str()
+                    && let Some(text) = self.messages.iter_mut().rev().find_map(|message| match message {
+                        LiveMessage::Assistant { id, text } if id == target => Some(text),
+                        _ => None,
+                    })
                 {
-                    message.text.push_str(delta);
+                    text.push_str(delta);
                 }
             }
             _ => {}
@@ -76,9 +84,12 @@ impl LiveTurn {
 
     fn bootstrap<'a>(&'a self, thread: &'a str) -> impl Iterator<Item = SseMessage> + 'a {
         std::iter::once(json!({"type":"agent_start","threadId":thread}))
-            .chain(self.messages.iter().map(move |message| {
-                json!({"type":"message_start","message":{"id":message.id,"role":"assistant",
-                    "threadId":thread,"content":{"parts":[{"type":"text","text":message.text}]}}})
+            .chain(self.messages.iter().map(move |message| match message {
+                LiveMessage::User(event) => event.clone(),
+                LiveMessage::Assistant { id, text } => {
+                    json!({"type":"message_start","message":{"id":id,"role":"assistant",
+                        "threadId":thread,"content":{"parts":[{"type":"text","text":text}]}}})
+                }
             }))
             .map(|event| SseMessage::raw(SseFrame::new(format!("data: {event}\n\n"))))
     }
@@ -576,6 +587,13 @@ mod tests {
             run.publish(json!({"type":"message_update","threadId":thread,"id":id,
                 "event":{"type":"text-delta","delta":text}}));
         };
+        let user = json!({"type":"message_start","message":{"id":"user-1","role":"signal",
+            "content":{"metadata":{"signal":{"type":"user","contents":"Fix it"}}}}});
+        let steered = RunEvents::new(events.clone(), "resource-a", "a", "zero");
+        steered.publish(json!({"type":"agent_start","threadId":"a"}));
+        steered.publish(user.clone());
+        assert_eq!(reconnect()[1], user);
+        drop(steered);
         let first = RunEvents::new(events.clone(), "resource-a", "a", "one");
         start(&first, "a", "first");
         delta(&first, "a", "first", "hello ");

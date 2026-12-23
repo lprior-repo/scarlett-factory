@@ -4710,6 +4710,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
+ "assert_cmd",
  "axum",
  "base64 0.22.1",
  "blake3",

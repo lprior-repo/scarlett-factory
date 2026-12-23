@@ -64,7 +64,11 @@ pub(super) fn info(action: &str) -> Option<Value> {
             }
         }
         if let Some(id) = graph["step"]["id"].as_str() {
-            steps.insert(id.into(), graph["step"].clone());
+            let mut step = graph["step"].clone();
+            if let Some(step) = step.as_object_mut() {
+                step.remove("canSuspend");
+            }
+            steps.insert(id.into(), step);
         }
         if let Some(children) = graph.get("steps") {
             collect(children, steps);
