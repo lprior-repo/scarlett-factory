@@ -423,6 +423,10 @@ async fn fetch(
     let labels_expression = normalized_labels_expression();
     let mut selection = Vec::new();
     let mut grouping = Vec::new();
+    let mut ordering = vec![format!(
+        "\"value\" {} NULLS LAST",
+        validated.order_direction
+    )];
     let mut projections = vec![
         "overflow".to_owned(),
         "\"value\"".to_owned(),
@@ -433,6 +437,7 @@ async fn fetch(
     for (index, key) in validated.group_by.iter().enumerate() {
         let typed = METRIC_TYPED_COLUMNS.contains(&key.as_str());
         let alias = format!("group_by_{index}");
+        ordering.push(format!("{alias} ASC NULLS LAST"));
         projections.push(format!(
             "CASE WHEN NOT overflow THEN {alias} END AS {alias}"
         ));
@@ -467,15 +472,15 @@ async fn fetch(
     }
     let value = value_expression(Signal::Metric, request)?;
     let limit = validated.limit.unwrap_or((MAX_GROUPS + 1) as i64);
-    let direction = validated.order_direction;
+    let ordering = ordering.join(", ");
     let sql = format!(
         "WITH grouped AS MATERIALIZED (\
             SELECT {}, {value} AS \"value\", {COST_SUM_EXPRESSION} AS \"agg_estimatedCost\", {COST_UNIT_EXPRESSION} AS \"agg_costUnit\" \
             FROM {TABLE} WHERE {} \
-            GROUP BY {} ORDER BY \"value\" {direction} NULLS LAST LIMIT {limit}\
+            GROUP BY {} ORDER BY {ordering} LIMIT {limit}\
          ), bounded AS (\
             SELECT *, COUNT(*) OVER () > {MAX_GROUPS} OR SUM({}) OVER () > {TRANSFER_BUDGET} AS overflow FROM grouped\
-         ) SELECT {} FROM bounded ORDER BY \"value\" {direction} NULLS LAST",
+         ) SELECT {} FROM bounded ORDER BY {ordering}",
         selection.join(", "),
         conditions.join(" AND "),
         grouping.join(", "),
