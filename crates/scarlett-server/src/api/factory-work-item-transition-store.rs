@@ -229,7 +229,7 @@ pub(super) struct RetiredBinding {
     pub(super) has_open_run: bool,
 }
 
-#[derive(FromRow)]
+#[derive(Clone, FromRow)]
 pub(super) struct MoveRun {
     binding: String,
     session: String,
@@ -237,6 +237,30 @@ pub(super) struct MoveRun {
     run: String,
     may_stop: bool,
     stopping: bool,
+}
+
+#[derive(FromRow)]
+struct BindingRunRow {
+    binding: String,
+    session: String,
+    thread: String,
+    run: String,
+    may_stop: bool,
+    stopping: bool,
+    is_open: bool,
+}
+
+impl From<BindingRunRow> for MoveRun {
+    fn from(row: BindingRunRow) -> Self {
+        Self {
+            binding: row.binding,
+            session: row.session,
+            thread: row.thread,
+            run: row.run,
+            may_stop: row.may_stop,
+            stopping: row.stopping,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -480,27 +504,37 @@ async fn commit_once(
             "The running work was asked to stop, but it did not end in time. The card did not move. Try again after the run ends.",
         ).await;
     }
-    let drained;
+    let (drained, interruptible);
     let resumed = match interrupt {
-        Interrupt::Resume(runs) => runs,
+        Interrupt::Resume(runs) => {
+            interruptible = Vec::new();
+            runs
+        }
         Interrupt::Try(turns) if working && entering => {
-            drained = stopped_runs(&mut tx, request, turns).await?;
+            (drained, interruptible) = active_binding_runs(&mut tx, request, turns).await?;
             drained.as_slice()
         }
-        _ => &[],
+        _ => {
+            interruptible = Vec::new();
+            &[]
+        }
     };
     if working && entering && has_busy_binding(&mut tx, request, resumed, true).await? {
         if let Interrupt::Try(turns) = interrupt {
-            let runs = interruptible_runs(&mut tx, request).await?;
+            let runs = interruptible;
+            let mut accounted = runs.clone();
+            accounted.extend_from_slice(resumed);
             if !runs.is_empty()
                 && runs.iter().all(|run| {
                     run.may_stop && (run.stopping
                         || turns.owns_move_run(&run.session, &run.thread, &run.run))
                 })
-                && !has_busy_binding(&mut tx, request, &runs, false).await?
+                && !has_busy_binding(&mut tx, request, &accounted, false).await?
             {
                 mark_stopping(&mut tx, request, &runs, now).await?;
-                retire_interrupted(&mut tx, request, &runs).await?;
+                if !resumed.is_empty() {
+                    retire_interrupted(&mut tx, request, resumed).await?;
+                }
                 tx.commit().await?;
                 return Ok(Outcome::Interrupt(runs));
             }
@@ -561,42 +595,42 @@ async fn lock_card_bindings(tx: &mut PgConnection, request: &Move<'_>) -> Result
     Ok(())
 }
 
-async fn interruptible_runs(tx: &mut PgConnection, request: &Move<'_>) -> Result<Vec<MoveRun>, sqlx::Error> {
-    sqlx::query_as(
+async fn active_binding_runs(
+    tx: &mut PgConnection, request: &Move<'_>, turns: &TurnRuntime,
+) -> Result<(Vec<MoveRun>, Vec<MoveRun>), sqlx::Error> {
+    let rows: Vec<BindingRunRow> = sqlx::query_as(
         "SELECT b.id::text AS binding, b.session_id AS session, b.thread_id AS thread,
                 r.kickoff_id AS run,
                 (s.session_id IS NULL OR (s.org_id=$1 AND (s.visibility<>'private' OR s.user_id=$4)))
-                   AS may_stop, b.stop_requested_at IS NOT NULL AS stopping
-         FROM factory_run_bindings b JOIN factory_open_runs r ON r.binding_id=b.id::text
-           AND r.org_id=b.org_id AND r.factory_project_id=b.factory_project_id
-           AND r.session_id=b.session_id AND r.thread_id=b.thread_id
-         LEFT JOIN source_control_sessions s ON s.session_id=b.session_id
-         WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.work_item_id=$3 AND b.status='active'
-           AND r.ended_at IS NULL AND r.closed_at IS NULL",
-    ).bind(request.org).bind(request.project).bind(request.card).bind(request.actor).fetch_all(tx).await
-}
-
-async fn stopped_runs(
-    tx: &mut PgConnection, request: &Move<'_>, turns: &TurnRuntime,
-) -> Result<Vec<MoveRun>, sqlx::Error> {
-    let mut runs: Vec<MoveRun> = sqlx::query_as(
-        "SELECT b.id::text AS binding, b.session_id AS session, b.thread_id AS thread,
-                r.kickoff_id AS run, true AS may_stop, true AS stopping
+                   AS may_stop, b.stop_requested_at IS NOT NULL AS stopping, r.is_open
          FROM factory_run_bindings b
          JOIN LATERAL (
-             SELECT kickoff_id FROM factory_open_runs r WHERE r.binding_id=b.id::text
+             SELECT r.kickoff_id, (r.ended_at IS NULL AND r.closed_at IS NULL) AS is_open
+             FROM factory_open_runs r
+             WHERE r.binding_id=b.id::text
                AND r.org_id=b.org_id AND r.factory_project_id=b.factory_project_id
                AND r.session_id=b.session_id AND r.thread_id=b.thread_id
-               AND (r.ended_at IS NOT NULL OR r.closed_at IS NOT NULL)
-             ORDER BY r.created_at DESC, r.kickoff_id DESC LIMIT 1
+               AND ((r.ended_at IS NULL AND r.closed_at IS NULL) OR b.stop_requested_at IS NOT NULL)
+             ORDER BY (r.ended_at IS NULL AND r.closed_at IS NULL) DESC, r.created_at DESC, r.kickoff_id DESC
+             LIMIT 1
          ) r ON true
          LEFT JOIN source_control_sessions s ON s.session_id=b.session_id
-         WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.work_item_id=$3
-           AND b.status='active' AND b.stop_requested_at IS NOT NULL
-           AND (s.session_id IS NULL OR (s.org_id=$1 AND (s.visibility<>'private' OR s.user_id=$4)))",
+         WHERE b.org_id=$1 AND b.factory_project_id=$2 AND b.work_item_id=$3 AND b.status='active'",
     ).bind(request.org).bind(request.project).bind(request.card).bind(request.actor).fetch_all(tx).await?;
-    runs.retain(|run| !turns.owns_move_run(&run.session, &run.thread, &run.run));
-    Ok(runs)
+    let mut ready = Vec::new();
+    let mut interruptible = Vec::new();
+    for row in rows {
+        if row.is_open {
+            interruptible.push(row.into());
+        } else if row.may_stop {
+            if turns.owns_move_run(&row.session, &row.thread, &row.run) {
+                interruptible.push(row.into());
+            } else {
+                ready.push(row.into());
+            }
+        }
+    }
+    Ok((ready, interruptible))
 }
 
 async fn mark_stopping(

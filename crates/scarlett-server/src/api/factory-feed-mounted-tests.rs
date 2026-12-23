@@ -1338,7 +1338,7 @@ async fn a_refused_move_leaves_the_queued_start_alone() -> Result<(), Box<dyn Er
 async fn a_claim_and_a_move_never_both_win() -> Result<(), Box<dyn Error>> {
     use scarlett_runtime::pg::factory_dispatch_leases::{LeaseClaim, claim_pending_starts_for_org};
     let claim = || {
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = chrono::Utc::now().timestamp_millis() + 1_000;
         LeaseClaim {
             owner_id: "factory:test",
             now_ms: now,

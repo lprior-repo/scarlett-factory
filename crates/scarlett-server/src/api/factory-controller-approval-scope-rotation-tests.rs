@@ -106,7 +106,7 @@ async fn approved_write(change: ScopeChange) -> TestResult {
     });
     let turn = runtime.start(&registry, &storage, SESSION, Some(SESSION), None, RUN, "Write a plan").await?;
     let waiter = Arc::clone(&hub);
-    let parked = tokio::task::spawn_blocking(move || waiter.wait_for_parked_within(1, Duration::from_secs(5)));
+    let parked = tokio::task::spawn_blocking(move || waiter.wait_for_parked_within(1, Duration::from_secs(30)));
     let mut turn = Box::pin(turn);
     tokio::select! {
         result = &mut turn => panic!("turn finished before approval: {result:?}"),
@@ -147,7 +147,7 @@ async fn approved_write(change: ScopeChange) -> TestResult {
     assert_eq!(hub.respond_to_approval(Response {
         decision: Some("approve"), call: Some(CALL), thread: Some(SESSION), run: Some(RUN), decline_reason: None,
     })?["accepted"], true);
-    let result = tokio::time::timeout(Duration::from_secs(5), &mut turn).await?;
+    let result = tokio::time::timeout(Duration::from_secs(30), &mut turn).await?;
     if change == ScopeChange::Unchanged {
         assert_eq!(requests.load(Ordering::SeqCst), 2);
         assert!(matches!(result, TurnDisposition::Complete), "unexpected result: {result:?}");

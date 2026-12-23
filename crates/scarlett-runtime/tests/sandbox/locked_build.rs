@@ -188,7 +188,17 @@ async fn cancellation_leaves_no_process_group_member() -> TestResult {
         )?,
         rx,
     ));
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let started = std::fs::read_dir(temp.path())?
+            .filter_map(Result::ok)
+            .any(|entry| entry.path().join("scratch").is_dir());
+        if started || tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
     if tx.send(true).is_err() {
         return Err("cancel send failed".into());
     }

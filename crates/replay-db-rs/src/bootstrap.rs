@@ -12,7 +12,7 @@ pub(crate) const HOST: &str = "127.0.0.1";
 pub(crate) const DB_USER: &str = "factory";
 pub(crate) const DB_NAME: &str = "postgres";
 pub(crate) const TOOL_TIMEOUT: Duration = Duration::from_secs(180);
-pub(crate) const PG_STOP_TIMEOUT_SECS: &str = "30";
+pub(crate) const PG_STOP_TIMEOUT_SECS: &str = "120";
 pub(crate) const READINESS_ATTEMPTS: u32 = 400;
 pub(crate) const READINESS_INTERVAL: Duration = Duration::from_millis(50);
 pub(crate) const TCP_PROBE_TIMEOUT: Duration = Duration::from_millis(300);
@@ -38,7 +38,8 @@ pub(crate) async fn run_initdb(
         .arg("--username")
         .arg(DB_USER)
         .arg("--no-locale")
-        .arg("--encoding=UTF8");
+        .arg("--encoding=UTF8")
+        .arg("--no-sync");
     check_output("initdb", command.kill_on_drop(true).output()).await
 }
 
@@ -57,7 +58,7 @@ pub(crate) async fn run_pg_ctl_start(
         .arg("-l")
         .arg(log_path)
         .arg("-o")
-        .arg(format!("-h {HOST} -p {port} -k {}", socket_dir.display()))
+        .arg(format!("-h {HOST} -p {port} -k {} -c fsync=off", socket_dir.display()))
         .arg("start");
     check_output("pg_ctl", command.kill_on_drop(true).output())
         .await

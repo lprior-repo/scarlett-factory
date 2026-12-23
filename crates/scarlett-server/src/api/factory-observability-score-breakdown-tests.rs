@@ -829,6 +829,7 @@ async fn count_distinct_resolves_to_sum_like_the_pinned_handler() -> TestResult<
 async fn cancelling_a_blocked_breakdown_leaves_shared_pool_usable_for_writes_and_reads()
 -> TestResult<()> {
     let f = Fixture::start().await?;
+    let _saturation = super::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION.write().await;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect(&f.db.url())

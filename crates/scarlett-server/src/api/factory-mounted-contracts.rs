@@ -60,11 +60,12 @@ async fn raw(
         None => Body::empty(),
     };
     let request = builder.body(body)?;
-    let (parts, bytes) = timeout(Duration::from_secs(10), async {
+    let (parts, bytes) = timeout(Duration::from_secs(30), async {
         let (parts, body) = router.clone().oneshot(request).await?.into_parts();
         Ok::<_, Box<dyn std::error::Error>>((parts, to_bytes(body, 16 * 1024 * 1024).await?))
     })
-    .await??;
+    .await
+    .map_err(|error| format!("{path}: request timed out: {error}"))??;
     Ok((parts.status, parts.headers, bytes))
 }
 

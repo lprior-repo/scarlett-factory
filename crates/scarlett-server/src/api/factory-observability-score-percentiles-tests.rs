@@ -581,7 +581,7 @@ async fn resource_rejection_fails_explicitly_when_buckets_times_percentiles_exce
 #[tokio::test]
 async fn queued_admission_returns_retry_after_when_deadline_expires() -> TestResult<()> {
     let f = Fixture::start().await?;
-    let _saturation = super::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION.lock().await;
+    let _saturation = super::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION.write().await;
     let router = f.router(true);
     let body = r#"{"scorerId":"judge","percentiles":[0.5],"interval":"1h"}"#;
     use crate::units::observability_analytics::{OBSERVABILITY_ADMISSION, OBSERVABILITY_ADMISSION_LIMIT};
@@ -604,6 +604,7 @@ async fn queued_admission_returns_retry_after_when_deadline_expires() -> TestRes
 #[tokio::test]
 async fn cancelling_a_blocked_percentile_leaves_shared_pool_usable() -> TestResult<()> {
     let f = Fixture::start().await?;
+    let _saturation = super::observability_score_aggregate_tests::DELIBERATE_ADMISSION_SATURATION.write().await;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect(&f.db.url())

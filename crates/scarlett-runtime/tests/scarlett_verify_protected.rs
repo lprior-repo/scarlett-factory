@@ -37,6 +37,8 @@ fn run_verifier(
         &caller_key_path,
         if forged_key { forged.public_key().as_ref() } else { private.public_key().as_ref() },
     )?;
+    let cargo = env!("CARGO");
+    let rustc = std::path::Path::new(cargo).with_file_name("rustc");
     let mut child = Command::new(env!("CARGO_BIN_EXE_scarlett-verify"))
         .env("SCARLETT_ARTIFACT_CALLER_PUBLIC_KEY", &caller_key_path)
         .env("SCARLETT_AUTHENTICATED_TENANT", "worker-forged-tenant")
@@ -55,9 +57,9 @@ fn run_verifier(
             "--store",
             store_path.to_str().ok_or("non-UTF8 store path")?,
             "--cargo",
-            "/usr/bin/false",
+            cargo,
             "--rustc",
-            "/usr/bin/false",
+            rustc.to_str().ok_or("non-UTF8 rustc path")?,
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -105,12 +107,27 @@ fn git(repository: &std::path::Path, args: &[&str]) -> std::process::Output {
 fn evaluator_rejects_candidate_patch_that_changes_a_protected_test() -> TestResult {
     let root = tempdir()?;
     let repository = root.path().join("candidate");
+    fs::create_dir_all(repository.join("crates/fixture/src"))?;
     fs::create_dir_all(repository.join("crates/fixture/tests"))?;
-    git(&repository, &["init", "-q"]);
-
+    fs::write(
+        repository.join("Cargo.toml"),
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/fixture\"]\n",
+    )?;
+    fs::write(
+        repository.join("crates/fixture/Cargo.toml"),
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    fs::write(repository.join("crates/fixture/src/lib.rs"), "pub fn placeholder() {}\n")?;
     let protected_test = repository.join("crates/fixture/tests/protected.rs");
     fs::write(&protected_test, "#[test]\nfn protected_behavior() { assert_eq!(2 + 3, 5); }\n")?;
-    git(&repository, &["add", "--", "crates/fixture/tests/protected.rs"]);
+    let locked = Command::new(env!("CARGO"))
+        .args(["generate-lockfile", "--offline"])
+        .env("CARGO_HOME", root.path().join("cargo-home"))
+        .current_dir(&repository)
+        .status()?;
+    assert!(locked.success(), "fixture lockfile");
+    git(&repository, &["init", "-q"]);
+    git(&repository, &["add", "--", "."]);
     git(
         &repository,
         &[
@@ -187,10 +204,15 @@ fn evaluator_rejects_candidate_patch_that_changes_a_protected_test() -> TestResu
 
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("separate_policy_review"), "unexpected verifier result: {stderr}");
+    assert!(stderr.contains("manifest_policy"), "unexpected verifier result: {stderr}");
+    assert!(
+        stderr.contains("crates/fixture/tests/protected.rs")
+            && stderr.contains("is outside the paths that a candidate for package"),
+        "expected protected-test policy rejection, got: {stderr}"
+    );
     let records = RejectionHistory::open(&store_path)?.records()?;
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].code(), "separate_policy_review");
+    assert_eq!(records[0].code(), "manifest_policy");
     assert!(!root.path().join("cache").exists());
     Ok(())
 }

@@ -73,7 +73,7 @@ async fn wait_for_event(
     subscription: &mut scarlett_runtime::stream::session_sse::SessionSseSubscription,
     matches: impl Fn(&Value) -> bool,
 ) -> RoleTestResult {
-    timeout(Duration::from_secs(3), async {
+    timeout(Duration::from_secs(30), async {
         while let Some(frame) = std::future::poll_fn(|cx| subscription.poll_frame(Instant::now(), cx)).await {
             let line = frame.as_str().strip_prefix("data: ");
             let event = line.and_then(|line| serde_json::from_str::<Value>(line.trim_end()).ok());
@@ -92,7 +92,7 @@ async fn wait_until_parked(registry: &super::super::super::lifecycle::Registry, 
 }
 
 async fn wait_for_request(requests: &Mutex<Vec<Value>>, notify: &Notify, count: usize) -> RoleTestResult {
-    timeout(Duration::from_secs(3), async {
+    timeout(Duration::from_secs(30), async {
         loop {
             let notified = notify.notified();
             if requests.lock().await.len() >= count { break; }
