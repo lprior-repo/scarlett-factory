@@ -19,7 +19,9 @@ use scarlett_runtime::fleet_turn_lease::{
     ProviderOutcome, ReserveTurnOutcome, ReservedTurn, TurnExecution, TurnLeaseError,
     execute_reserved_turn, release_reserved_turn, reserve_turn, retry_at_ms,
 };
-use scarlett_runtime::funding_policy::{FundingAuthorization, FundingPolicy};
+use scarlett_runtime::funding_policy::{
+    FundedRun, FundingAuthorization, FundingPolicy, ProviderRoute,
+};
 use scarlett_runtime::live_sessions::live_runs::LiveRunRegistry;
 use scarlett_runtime::pg::controller_turn_messages::TurnScope;
 use scarlett_runtime::pg::fleet::{DEFAULT_LEASE_MS, ReserveRequest};
@@ -449,29 +451,18 @@ fn route_credential_scope(route: &RouteAuthorization) -> &'static str {
 
 fn funding_authorization(
     policy: &FundingPolicy,
-    logical_turn_id: &str,
+    run: FundedRun<'_>,
     route: &RouteAuthorization,
     provider_funding_scope: Option<&str>,
 ) -> Result<FundingAuthorization, TurnStartError> {
-    let result = match provider_funding_scope {
-        Some(scope) => policy.authorize_route_with_scope(
-            logical_turn_id,
-            &route.provider,
-            &route.model,
-            route_credential_scope(route),
-            route.owner.as_deref(),
-            Some(&route.endpoint),
-            scope,
-        ),
-        None => policy.authorize_route(
-            logical_turn_id,
-            &route.provider,
-            &route.model,
-            route_credential_scope(route),
-            route.owner.as_deref(),
-            Some(&route.endpoint),
-        ),
+    let route = ProviderRoute {
+        provider: &route.provider,
+        model: &route.model,
+        credential_scope: route_credential_scope(route),
+        owner: route.owner.as_deref(),
+        endpoint: Some(&route.endpoint),
     };
+    let result = policy.authorize_route(run, route, provider_funding_scope);
     result.map_err(|_| {
         TurnStartError::Failed(
             "funding policy does not authorize the resolved provider route".to_owned(),
@@ -2234,7 +2225,12 @@ impl TurnRuntime {
                 authorized_route.model = model.clone();
                 let authorization = funding_authorization(
                     policy,
-                    logical_turn_id,
+                    FundedRun {
+                        logical_turn_id,
+                        org_id: &identity.org_id,
+                        project_id: &identity.factory_project_id,
+                        work_item_id: &identity.work_item_id,
+                    },
                     &authorized_route,
                     provider_funding_scope.as_deref(),
                 )?;
@@ -2242,6 +2238,15 @@ impl TurnRuntime {
                 let limit = i64::try_from(authorization.limit_microusd()).map_err(|_| {
                     TurnStartError::Failed("funding limit exceeds ledger range".to_owned())
                 })?;
+                let project_limit = authorization
+                    .project_limit_microusd()
+                    .map(i64::try_from)
+                    .transpose()
+                    .map_err(|_| {
+                        TurnStartError::Failed(
+                            "project funding limit exceeds ledger range".to_owned(),
+                        )
+                    })?;
                 let grant = authorization.retry_policy().reservation_microusd();
                 let grant = i64::try_from(grant).map_err(|_| {
                     TurnStartError::Failed("funding grant exceeds ledger range".to_owned())
@@ -2250,14 +2255,18 @@ impl TurnRuntime {
                     self.pool.begin().await.map_err(|error| {
                         TurnStartError::Failed(FactoryError::database(&error).0)
                     })?;
-                work_item_funding::set_work_item_limit_in(
-                    &mut tx,
+                let (org, project, item) = (
                     authorization.org_id(),
                     authorization.project_id(),
                     authorization.work_item_id(),
-                    limit,
-                )
-                .await
+                );
+                if authorization.covers_project() {
+                    work_item_funding::follow_work_item_limit_in(&mut tx, org, project, item, limit)
+                        .await
+                } else {
+                    work_item_funding::set_work_item_limit_in(&mut tx, org, project, item, limit)
+                        .await
+                }
                 .map_err(funding_failure)?;
                 let claimed = server_attempt
                     .as_ref()
@@ -2268,6 +2277,7 @@ impl TurnRuntime {
                     claimed,
                     authorization.retry_policy().generation_cap(),
                     grant,
+                    project_limit,
                 )
                 .await
                 .map_err(funding_failure)?;
@@ -3314,6 +3324,9 @@ fn funding_failure(error: work_item_funding::FundingError) -> TurnStartError {
         ),
         FundingError::InsufficientFunds { .. } => TurnStartError::FundingExhausted(
             "The work item's remaining budget does not cover another attempt",
+        ),
+        FundingError::ProjectLimitReached { .. } => TurnStartError::FundingExhausted(
+            "The project's remaining budget does not cover another attempt",
         ),
         FundingError::Database(error) => TurnStartError::Failed(FactoryError::database(&error).0),
         error => TurnStartError::Failed(error.to_string()),

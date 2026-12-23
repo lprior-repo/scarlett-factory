@@ -163,7 +163,7 @@ async fn assert_capped(pool: &PgPool) -> TestResult {
 /// Retires the running attempt as a publication that met `parent` does. The
 /// call in flight is settled first: publication runs between calls.
 async fn move_parent(pool: &PgPool, parent: &str) -> TestResult {
-    use scarlett_runtime::funding_policy::FundingPolicy;
+    use scarlett_runtime::funding_policy::{FundedRun, FundingPolicy};
     use scarlett_runtime::pg::factory_attempt_archive::{
         AttemptRetirement, MovedParentBoundary, RetirementOutcome, retire_moved_parent_attempt,
     };
@@ -183,7 +183,15 @@ async fn move_parent(pool: &PgPool, parent: &str) -> TestResult {
     let turn = format!("factory-kickoff:{start}");
     let authorization = FundingPolicy::load_from_env()?
         .ok_or("the child has no funding policy")?
-        .authorize_retry(&turn, "telemetry")?;
+        .authorize(
+            FundedRun {
+                logical_turn_id: &turn,
+                org_id: "local",
+                project_id: PROJECT,
+                work_item_id: &item,
+            },
+            "telemetry",
+        )?;
     let run = units::factory_run_outcome::AttemptIdentity {
         pending_start_id: start.clone(),
         run_id: format!("{turn}:1"),

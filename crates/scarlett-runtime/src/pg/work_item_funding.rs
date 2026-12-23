@@ -121,6 +121,13 @@ pub enum FundingError {
         available_microusd: i64,
         requested_microusd: i64,
     },
+    #[error(
+        "Insufficient project funds: {available_microusd} available, {requested_microusd} requested"
+    )]
+    ProjectLimitReached {
+        available_microusd: i64,
+        requested_microusd: i64,
+    },
     #[error("The spending policy's generation cap of {cap} is reached")]
     GenerationCapReached { cap: u32 },
     #[error("No matching attempt reservation exists")]
@@ -253,6 +260,34 @@ pub async fn set_work_item_limit_in(
     }
 }
 
+pub async fn follow_work_item_limit_in(
+    tx: &mut Transaction<'_, Postgres>,
+    org_id: &str,
+    factory_project_id: &str,
+    work_item_id: &str,
+    limit_microusd: i64,
+) -> Result<(), FundingError> {
+    validate_scope(org_id, factory_project_id, work_item_id)?;
+    if limit_microusd < 0 {
+        return Err(FundingError::InvalidAmount);
+    }
+    sqlx::query(
+        "INSERT INTO factory_work_item_funding AS f \
+         (org_id, factory_project_id, work_item_id, limit_microusd) \
+         VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (org_id, factory_project_id, work_item_id) DO UPDATE \
+         SET limit_microusd = GREATEST(EXCLUDED.limit_microusd, f.spent_microusd + f.reserved_microusd), \
+         updated_at = clock_timestamp()",
+    )
+    .bind(org_id)
+    .bind(factory_project_id)
+    .bind(work_item_id)
+    .bind(limit_microusd)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 /// Reserves the first attempt's grant. Call this only with an explicit configured policy amount.
 pub async fn reserve_initial_attempt(
     pool: &PgPool,
@@ -277,23 +312,16 @@ async fn reserve_attempt(
     amount_microusd: i64,
 ) -> Result<RetryReservation, FundingError> {
     let mut tx = pool.begin().await?;
-    let reservation = reserve_retry_in(&mut tx, identity, amount_microusd).await?;
+    let reservation = reserve_retry_in(&mut tx, identity, amount_microusd, None).await?;
     tx.commit().await?;
     Ok(reservation)
-}
-
-pub async fn reserve_initial_attempt_in(
-    tx: &mut Transaction<'_, Postgres>,
-    identity: &AttemptIdentity,
-    amount_microusd: i64,
-) -> Result<RetryReservation, FundingError> {
-    reserve_retry_in(tx, identity, amount_microusd).await
 }
 
 pub async fn reserve_retry_in(
     tx: &mut Transaction<'_, Postgres>,
     identity: &AttemptIdentity,
     amount_microusd: i64,
+    project_limit_microusd: Option<i64>,
 ) -> Result<RetryReservation, FundingError> {
     identity.validate()?;
     if amount_microusd <= 0 {
@@ -340,6 +368,9 @@ pub async fn reserve_retry_in(
             None => Err(FundingError::MissingPolicy),
         };
     }
+    if let Some(limit_microusd) = project_limit_microusd {
+        check_project_limit(tx, identity, amount_microusd, limit_microusd).await?;
+    }
     sqlx::query(
         "INSERT INTO factory_work_item_funding_reservations \
          (pending_start_id, org_id, factory_project_id, work_item_id, work_item_generation, \
@@ -361,6 +392,38 @@ pub async fn reserve_retry_in(
     read_reservation(tx, identity, true)
         .await?
         .ok_or(FundingError::MissingReservation)
+}
+
+async fn check_project_limit(
+    tx: &mut Transaction<'_, Postgres>,
+    identity: &AttemptIdentity,
+    amount_microusd: i64,
+    limit_microusd: i64,
+) -> Result<(), FundingError> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended(\
+         'factory_project_funding:' || jsonb_build_array($1::text, $2::text)::text, 0))",
+    )
+    .bind(&identity.org_id)
+    .bind(&identity.factory_project_id)
+    .execute(&mut **tx)
+    .await?;
+    let committed: i64 = sqlx::query_scalar(
+        "SELECT SUM(spent_microusd + reserved_microusd)::bigint FROM factory_work_item_funding \
+         WHERE org_id = $1 AND factory_project_id = $2",
+    )
+    .bind(&identity.org_id)
+    .bind(&identity.factory_project_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if committed > limit_microusd {
+        let before = committed - amount_microusd;
+        return Err(FundingError::ProjectLimitReached {
+            available_microusd: (limit_microusd - before).max(0),
+            requested_microusd: amount_microusd,
+        });
+    }
+    Ok(())
 }
 
 pub async fn lock_retry_reservation(
@@ -504,6 +567,7 @@ pub async fn fund_attempt_in(
     attempt_ordinal: i64,
     generation_cap: u32,
     amount_microusd: i64,
+    project_limit_microusd: Option<i64>,
 ) -> Result<AttemptIdentity, FundingError> {
     stored.validate()?;
     if attempt_ordinal < stored.attempt_ordinal {
@@ -512,7 +576,7 @@ pub async fn fund_attempt_in(
     if attempt_ordinal == stored.attempt_ordinal {
         match adopt_current_retry_in(tx, stored).await {
             Err(FundingError::MissingReservation) => {
-                reserve_retry_in(tx, stored, amount_microusd).await?;
+                reserve_retry_in(tx, stored, amount_microusd, project_limit_microusd).await?;
             }
             adopted => {
                 adopted?;
@@ -551,7 +615,7 @@ pub async fn fund_attempt_in(
     .bind(retry.attempt_ordinal)
     .execute(&mut **tx)
     .await?;
-    reserve_retry_in(tx, &retry, amount_microusd).await?;
+    reserve_retry_in(tx, &retry, amount_microusd, project_limit_microusd).await?;
     Ok(retry)
 }
 

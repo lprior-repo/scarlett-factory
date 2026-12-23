@@ -2506,7 +2506,7 @@ mod tests {
     #[ignore = "requires disposable loopback PostgreSQL"]
     async fn sealed_candidates_requeue_and_reverify_only_against_the_winning_parent()
     -> Result<(), Box<dyn std::error::Error>> {
-        use crate::funding_policy::FundingPolicy;
+        use crate::funding_policy::{FundedRun, FundingPolicy};
         use crate::pg::{factory_attempt_archive as archive, work_item_funding as funding};
         use crate::run_start::lineage::{self, PendingAttemptIdentity};
         use std::future::ready;
@@ -2622,7 +2622,11 @@ mod tests {
                     "limitMicrousd":limit, "perCallMaxMicrousd":100,
                     "retryPolicy":{"generationCap":3,"reservationMicrousd":100,"retryDelayMs":0}
                 }]}))?)?;
-                let auth = policy.authorize_retry("race", "billing")?;
+                let run = FundedRun {
+                    logical_turn_id: "race", org_id: "org", project_id: "project",
+                    work_item_id: &identity.work_item_id,
+                };
+                let auth = policy.authorize(run, "billing")?;
                 let mut tx = pool.begin().await?;
                 let outcome = archive::retire_moved_parent_attempt(&mut tx, archive::AttemptRetirement {
                     identity: identity.clone(), observed_parent: moved, provider_funding_scope: "billing".into(),

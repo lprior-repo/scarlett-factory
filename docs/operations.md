@@ -285,18 +285,17 @@ Every provider call that an agent makes is charged against a funding policy. The
 SCARLETT_FUNDING_POLICY=/absolute/path/to/funding-policy.json
 ```
 
-The file has one list, `entries`. Each entry uses camelCase names:
+The file has one list, `entries`. One entry can fund every card of a project. It uses camelCase names:
 
 ```json
 {"entries": [{
-  "logicalTurnId": "example-turn",
   "providerFundingScope": "example-scope",
   "provider": "openai",
   "model": "example-model",
   "credentialScope": "user",
   "orgId": "local",
   "projectId": "<factory project id>",
-  "workItemId": "<work item id>",
+  "projectLimitMicrousd": 200000000,
   "limitMicrousd": 50000000,
   "perCallMaxMicrousd": 5000000,
   "retryPolicy": {"generationCap": 2, "reservationMicrousd": 5000000, "retryDelayMs": 5000},
@@ -311,6 +310,15 @@ The file has one list, `entries`. Each entry uses camelCase names:
 ```
 
 The numbers above are examples, not a price list.
+
+`projectLimitMicrousd` is the spending cap of the project. `limitMicrousd` is the most that one card may use.
+
+- The cap covers all cards of the project together, for the whole life of the project. It does not reset.
+- Money that running attempts hold counts too. Each attempt holds `retryPolicy.reservationMicrousd` until it ends, so the cap also limits how many cards run at once.
+- When the cap does not cover another attempt, the start fails at once and the card says so. Running attempts keep the money they already hold.
+- To raise or lower the cap or the card limit, change the entry and restart the server. Cards that already have a budget follow the new values.
+
+To fund one run only, leave out `projectLimitMicrousd` and set both `logicalTurnId` (`factory-kickoff:<start id>`) and `workItemId`. A run with an entry of its own uses only that entry. The cap of its project still applies if the project has one. The `limitMicrousd` of such an entry cannot change once the card has a budget.
 
 Rules the server checks:
 
@@ -329,15 +337,14 @@ Rules the server checks:
 `pricing` is optional. Without it, every call keeps its full reservation until an operator settles it. With it, the server computes each charge from the tokens the provider reports.
 
 - All four prices are required, in micro-USD per million tokens. The maximum is 10,000,000,000. Use 0 for a free class or a local model.
-- The cached input price applies to cached input tokens. If an OpenAI-compatible provider does not report cached input tokens, set the cached input price equal to the input price. Then all input is billed at that one price. This is an upper bound if cached input is really cheaper. At any other cached price, including 0, the calls stay unknown.
+- The cached input price applies to cached input tokens. If an OpenAI-compatible provider does not report cached input tokens, all input of that call is billed at the higher of the two input prices. The recorded charge is then an upper bound, and the call's `settled_reason` says so.
 - The cache-write price applies to cache writes. Set it to 0 only if the provider has no cache-write fee. A gateway that charges one without reporting the count is under-billed.
 - `reportedModels` lists other model names the provider may report for this entry, such as the dated snapshot behind an alias. Names that are not listed are not priced.
 
 A charge stays unknown, and the call stays held, in these cases:
 
 - The provider's reported total is not input plus output.
-- A counter that has a price was not reported.
-- An OpenAI-style response has no cached count and the cached price differs from the input price.
+- A counter that has a price was not reported. A missing cached count alone does not matter here.
 
 Failures settle like this:
 

@@ -221,11 +221,15 @@ impl FundedStream {
         let charge = resolve_charge(outcome, &ticket, self.pricing.as_ref());
         let observer = self.settle_observer.clone();
         Some(Box::pin(async move {
-            let (usage, actual) = match charge {
+            let (usage, actual, bound) = match charge {
                 Ok(charge) => charge,
                 Err(reason) => return hold_unknown(&pool, &ticket, &reason).await,
             };
-            match settle_call(&pool, &ticket.ticket_id, actual).await {
+            let settled = match bound {
+                Some(reason) => settle_call_because(&pool, &ticket.ticket_id, actual, reason).await,
+                None => settle_call(&pool, &ticket.ticket_id, actual).await,
+            };
+            match settled {
                 Ok(_) => {
                     if let Some(observer) = observer {
                         observer(&ticket.ticket_id, &usage);
@@ -355,14 +359,13 @@ async fn settle_free(pool: &PgPool, ticket: &CallTicket, reason: &str) -> bool {
     }
 }
 
-/// The exact charge for a finished call, or why it cannot be known.
 fn resolve_charge(
     outcome: Option<ProviderUsageOutcome>,
     ticket: &CallTicket,
     pricing: Option<&ModelPricing>,
-) -> Result<(CompletedUsage, i64), String> {
-    if let Some(charge) = terminal_charge(outcome.clone(), ticket) {
-        return Ok(charge);
+) -> Result<(CompletedUsage, i64, Option<&'static str>), String> {
+    if let Some((usage, amount)) = terminal_charge(outcome.clone(), ticket) {
+        return Ok((usage, amount, None));
     }
     let usage = match outcome {
         Some(ProviderUsageOutcome::Completed(usage)) => usage,
@@ -401,7 +404,8 @@ fn resolve_charge(
             ticket.reserved_microusd
         ));
     }
-    Ok((usage, amount))
+    let bound = pricing.upper_bound_reason(&usage.billable);
+    Ok((usage, amount, bound))
 }
 
 fn terminal_charge(

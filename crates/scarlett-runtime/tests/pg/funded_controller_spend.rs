@@ -4,7 +4,7 @@ use std::{error::Error, sync::Arc};
 
 use futures::StreamExt;
 use scarlett_runtime::{
-    funding_policy::{FundingAuthorization, FundingPolicy},
+    funding_policy::{FundedRun, FundingAuthorization, FundingPolicy},
     pg::factory_dispatch_leases::{
         LeaseIdentity, PendingClaimUpdate, PendingStartFailure, complete_pending_start,
         fail_pending_start, update_pending_claim,
@@ -51,7 +51,13 @@ fn authorization(
         entry["pricing"] = pricing;
     }
     let bytes = serde_json::to_vec(&json!({"entries": [entry]}))?;
-    Ok(FundingPolicy::from_json(&bytes)?.authorize(TURN, "bill-scope")?)
+    let run = FundedRun {
+        logical_turn_id: TURN,
+        org_id: ORG,
+        project_id: PROJECT,
+        work_item_id: ITEM,
+    };
+    Ok(FundingPolicy::from_json(&bytes)?.authorize(run, "bill-scope")?)
 }
 
 fn completion(model: &str, usage: Option<Value>) -> String {
@@ -226,10 +232,49 @@ async fn priced_calls_settle_and_release_the_rest_for_the_next_call() -> TestRes
 
 #[tokio::test]
 #[ignore = "requires a disposable local PostgreSQL database"]
+async fn an_unreported_cached_count_settles_at_the_higher_input_price() -> TestResult {
+    factory_schema::with_factory_pool("cachebound", |pool, _| async move {
+        schema_setup(&pool).await?;
+        let identity = setup(&pool, 1, GRANT).await?;
+        reserve_initial_attempt(&pool, &identity, GRANT).await?;
+        let usage = json!({"prompt_tokens":6,"completion_tokens":5,"total_tokens":11});
+        let replies = vec![
+            completion("model", Some(usage)),
+            completion("model", Some(ten_microusd())),
+        ];
+        let provider = funded(&pool, &identity, 60, Some(unit_pricing()), replies).await?;
+        assert_eq!(call(&provider).await, None);
+        assert_eq!(ledger(&pool).await?, (GRANT - 11, 11, GRANT - 11));
+        assert_eq!(call(&provider).await, None);
+        assert_eq!(ledger(&pool).await?, (GRANT - 21, 21, GRANT - 21));
+        let settled: Vec<(String, Option<i64>, Option<String>)> = sqlx::query_as(
+            "SELECT status, actual_microusd, settled_reason \
+             FROM factory_work_item_funding_tickets ORDER BY call_number",
+        )
+        .fetch_all(&pool)
+        .await?;
+        let [
+            (bound_status, Some(11), Some(reason)),
+            (exact_status, Some(10), None),
+        ] = settled.as_slice()
+        else {
+            panic!("expected a bounded and an exact charge, got {settled:?}");
+        };
+        assert_eq!(
+            (bound_status.as_str(), exact_status.as_str()),
+            ("settled", "settled")
+        );
+        assert!(reason.contains("cached input"), "{reason}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable local PostgreSQL database"]
 async fn charges_that_cannot_be_known_stay_held_with_a_reason() -> TestResult {
     let over = json!({"prompt_tokens":101,"completion_tokens":0,"total_tokens":101,
         "prompt_tokens_details":{"cached_tokens":0}});
-    let no_cache_count = json!({"prompt_tokens":6,"completion_tokens":5,"total_tokens":11});
     let hidden_reasoning = json!({"prompt_tokens":10,"completion_tokens":2,"total_tokens":92,
         "prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":80}});
     let truncated = completion("model", None)
@@ -249,21 +294,6 @@ async fn charges_that_cannot_be_known_stay_held_with_a_reason() -> TestResult {
             Some(unit_pricing()),
             completion("model", None),
             "not reported",
-        ),
-        (
-            "no cache count",
-            Some(unit_pricing()),
-            completion("model", Some(no_cache_count.clone())),
-            "cached input",
-        ),
-        (
-            "free but unreported cache",
-            Some(json!({
-                "inputMicrousdPerMillion": 1_000_000, "outputMicrousdPerMillion": 1_000_000,
-                "cachedInputReadMicrousdPerMillion": 0, "cacheWriteMicrousdPerMillion": 0
-            })),
-            completion("model", Some(no_cache_count.clone())),
-            "cached input",
         ),
         (
             "reasoning outside output",
@@ -892,7 +922,7 @@ async fn fund(
     amount: i64,
 ) -> Result<AttemptIdentity, FundingError> {
     let mut tx = pool.begin().await?;
-    let funded = fund_attempt_in(&mut tx, stored, ordinal, cap, amount).await?;
+    let funded = fund_attempt_in(&mut tx, stored, ordinal, cap, amount, None).await?;
     tx.commit().await?;
     Ok(funded)
 }
