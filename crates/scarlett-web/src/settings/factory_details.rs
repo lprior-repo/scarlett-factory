@@ -198,6 +198,7 @@ fn FactoryDetailsForm(project_id: String, saved: Details) -> Element {
                     id: "settings-factory-name",
                     value: "{name}",
                     disabled: pending(),
+                    aria_describedby: name_error.as_ref().map(|_| "settings-factory-name-error"),
                     "aria-invalid": if name_error.is_some() { "true" } else { "false" },
                     oninput: move |event| {
                         name.set(event.value());
@@ -213,7 +214,11 @@ fn FactoryDetailsForm(project_id: String, saved: Details) -> Element {
                     id: "settings-factory-description",
                     value: "{description}",
                     disabled: pending(),
-                    aria_describedby: "settings-factory-description-hint",
+                    aria_describedby: if description_error.is_some() {
+                        "settings-factory-description-hint settings-factory-description-error"
+                    } else {
+                        "settings-factory-description-hint"
+                    },
                     "aria-invalid": if description_error.is_some() { "true" } else { "false" },
                     oninput: move |event| {
                         description.set(event.value());
