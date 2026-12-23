@@ -453,8 +453,13 @@ async fn fetch(
                 payload["previousValue"] = finite_or_null(previous_value);
                 payload["previousEstimatedCost"] = finite_or_null(previous_estimated_cost);
                 payload["changePercent"] = change_percent(value, previous_value);
-                payload["costChangePercent"] =
-                    change_percent(estimated_cost, previous_estimated_cost);
+                let previous_cost_unit = prev.get("cost_unit").and_then(Value::as_str);
+                payload["costChangePercent"] = cost_change_percent(
+                    estimated_cost,
+                    previous_estimated_cost,
+                    cost_unit,
+                    previous_cost_unit,
+                );
             }
             payload
         }
@@ -475,4 +480,44 @@ async fn fetch(
         }
     };
     Ok((StatusCode::OK, payload))
+}
+
+fn cost_change_percent(
+    current: Option<f64>,
+    previous: Option<f64>,
+    current_unit: Option<&str>,
+    previous_unit: Option<&str>,
+) -> Value {
+    if matches!((current_unit, previous_unit), (Some(current), Some(previous)) if !current.trim().is_empty() && current == previous) {
+        change_percent(current, previous)
+    } else {
+        Value::Null
+    }
+}
+
+#[cfg(test)]
+mod cost_unit_tests {
+    use super::cost_change_percent;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn only_matching_known_units_are_comparable() {
+        let current = Some(2.0);
+        let previous = Some(1.0);
+        assert_eq!(cost_change_percent(current, previous, Some("USD"), Some("USD")), json!(100.0));
+        assert_eq!(cost_change_percent(current, previous, Some("EUR"), Some("EUR")), json!(100.0));
+        for (unit, previous_unit) in [
+            (Some("USD"), Some("EUR")),
+            (Some("USD"), None),
+            (None, Some("USD")),
+            (None, None),
+            (Some(""), Some("")),
+            (Some(" "), Some(" ")),
+        ] {
+            assert_eq!(cost_change_percent(current, previous, unit, previous_unit), Value::Null);
+        }
+        assert_eq!(cost_change_percent(current, Some(0.0), Some("USD"), Some("USD")), Value::Null);
+        assert_eq!(cost_change_percent(None, previous, Some("USD"), Some("USD")), Value::Null);
+        assert_eq!(cost_change_percent(Some(0.0), previous, Some("USD"), Some("USD")), json!(-100.0));
+    }
 }
